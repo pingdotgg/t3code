@@ -23,7 +23,6 @@ import {
   Launcher,
   main,
   readServiceEnvironment,
-  type BackupSpaceProbe,
   readServiceState,
   registerServiceTask,
   serviceLauncherIsRunning,
@@ -565,9 +564,9 @@ process.exit(0);
     }),
   );
 
-  it.effect.each([{ unitVersion: "1.0.0", replacement: "an intentional downgrade" }])(
-    "recovers a rolled-back update with unit $unitVersion and preserves $replacement",
-    ({ unitVersion, replacement }) =>
+  it.effect(
+    "recovers a rolled-back update with unit 1.0.0 and preserves an intentional downgrade",
+    () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -591,10 +590,8 @@ process.exit(0);
             },
           }),
         );
-        const unit = yield* fakeServiceUnit(fs, path, root, unitVersion);
-        const expected = renderBootServiceUnit(
-          unitPlan(root, unitVersion === "1.0.0" ? "1.1.0" : unitVersion),
-        );
+        const unit = yield* fakeServiceUnit(fs, path, root, "1.0.0");
+        const expected = renderBootServiceUnit(unitPlan(root, "1.1.0"));
         const createLauncher = Effect.gen(function* () {
           return new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)), {
             serviceUnit: unit,
@@ -628,36 +625,28 @@ process.exit(0);
           }),
         );
         const staleLauncher = yield* createLauncher;
-        // A local install can replace the selection or service owner without stopping this launcher.
-        const selectedRoot =
-          replacement === "another T3 home" ? path.join(root, "other-home") : root;
+        // A local install can replace the selection without stopping this launcher.
         yield* writeFakeRuntime(
           fs,
           path,
-          path.join(selectedRoot, "runtime", "versions", "1.0.0"),
+          path.join(root, "runtime", "versions", "1.0.0"),
           "setInterval(() => {}, 1_000);\n",
         );
-        const selectedStatePath = path.join(selectedRoot, "runtime", "service-state.json");
         yield* Effect.promise(() =>
-          writeServiceState(selectedStatePath, {
+          writeServiceState(statePath, {
             protocol: SERVICE_LAUNCHER_PROTOCOL,
             activeVersion: "1.0.0",
           }),
         );
-        const selectedUnit = renderBootServiceUnit({
-          ...unitPlan(selectedRoot, "1.0.0"),
-          unitPath: unit.path,
-        });
+        const selectedUnit = renderBootServiceUnit(unitPlan(root, "1.0.0"));
         yield* fs.writeFileString(unit.path, selectedUnit);
         yield* Effect.promise(() => unit.reload());
-        const oldHomeState = yield* fs.readFileString(statePath);
-        const selectedState = yield* fs.readFileString(selectedStatePath);
+        const selectedState = yield* fs.readFileString(statePath);
 
         yield* run(staleLauncher);
-        assert.equal(yield* fs.readFileString(statePath), oldHomeState);
-        assert.equal(yield* fs.readFileString(selectedStatePath), selectedState);
-        assert.equal(yield* fs.readFileString(unit.path), selectedUnit, replacement);
-        assert.equal(unit.loadedContents, selectedUnit, replacement);
+        assert.equal(yield* fs.readFileString(statePath), selectedState);
+        assert.equal(yield* fs.readFileString(unit.path), selectedUnit);
+        assert.equal(unit.loadedContents, selectedUnit);
       }),
   );
 
@@ -1294,7 +1283,7 @@ if (context.update?.status === "pending") {
       }),
   );
 
-  const requestRejectedUpdate = (backupSpaceProbe: Partial<BackupSpaceProbe>) =>
+  it.effect("refuses a backup that cannot fit and leaves the server running", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1344,7 +1333,12 @@ if (context.update?.status === "pending") {
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
-        { backupSpaceProbe },
+        {
+          backupSpaceProbe: {
+            readFreeBytes: () => Promise.resolve(0),
+            canClone: () => Promise.resolve(true),
+          },
+        },
       );
       yield* Effect.promise(() =>
         launcher.run().then(
@@ -1353,23 +1347,11 @@ if (context.update?.status === "pending") {
         ),
       );
 
-      return {
-        reason: yield* fs.readFileString(replyPath),
-        trialStarted: yield* fs.exists(trialMarker),
-        state: yield* Effect.promise(() => readServiceState(statePath)),
-      };
-    });
-
-  it.effect("refuses a backup that cannot fit and leaves the server running", () =>
-    Effect.gen(function* () {
-      const { reason, trialStarted, state } = yield* requestRejectedUpdate({
-        readFreeBytes: () => Promise.resolve(0),
-        canClone: () => Promise.resolve(true),
-      });
-
+      const reason = yield* fs.readFileString(replyPath);
+      const state = yield* Effect.promise(() => readServiceState(statePath));
       assert.include(reason, "Not enough free disk space");
       assert.include(reason, "The server was not stopped");
-      assert.isFalse(trialStarted);
+      assert.isFalse(yield* fs.exists(trialMarker));
       assert.equal(state.activeVersion, "1.0.0");
       assert.isUndefined(state.update);
     }),

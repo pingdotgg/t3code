@@ -28,23 +28,14 @@ import {
   openStartupBrowser,
 } from "./serverRuntimeStartup.ts";
 
-interface ExportedRequest {
-  readonly url: string;
-  readonly headers: Readonly<Record<string, string>>;
-  readonly body: string;
-}
-
-const layerCollector = (requests: Array<ExportedRequest>) =>
+const layerCollector = (bodies: Array<string>) =>
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
       Effect.sync(() => {
-        requests.push({
-          url: request.url,
-          headers: request.headers,
-          body:
-            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
-        });
+        bodies.push(
+          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
+        );
         return HttpClientResponse.fromWeb(request, new Response(null, { status: 200 }));
       }),
     ),
@@ -88,16 +79,15 @@ const layerExternalLauncher = (
   );
 
 /**
- * Runs `program` (one log line by default) inside a span so the tracer logger
- * has somewhere to attach an event, then reports both what the collector
- * received and what landed on the span.
+ * Runs `program` inside a span so the tracer logger has somewhere to attach an
+ * event, then reports both what the collector received and what landed on the span.
  */
 const logInSpanThrough = (
   overrides: Partial<ServerConfig.ServerConfig["Service"]>,
-  program: Effect.Effect<void> = Effect.log("server logger under test"),
+  program: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
-    const requests: Array<ExportedRequest> = [];
+    const bodies: Array<string> = [];
     const spans: Array<Tracer.NativeSpan> = [];
     const layerTracer = Layer.succeed(
       Tracer.Tracer,
@@ -115,19 +105,23 @@ const logInSpanThrough = (
         Layer.mergeAll(
           ServerLogger.layer.pipe(
             Layer.provide(layerConfig(overrides)),
-            Layer.provide(layerCollector(requests)),
+            Layer.provide(layerCollector(bodies)),
           ),
           layerTracer,
         ),
       ),
     );
-    return { requests, spans };
+    return { bodies, spans };
   });
+
+const printedLines = Effect.map(TestConsole.logLines, (lines) =>
+  lines.map((line) => (Array.isArray(line) ? line.join(" ") : String(line))),
+);
 
 describe("ServerLoggerLive", () => {
   it.effect("exports logged request failures without their connection tickets", () =>
     Effect.gen(function* () {
-      const { requests } = yield* logInSpanThrough(
+      const { bodies } = yield* logInSpanThrough(
         { otlpLogsUrl: "https://collector.example.com/v1/logs" },
         Effect.logError(
           Cause.die(
@@ -136,7 +130,7 @@ describe("ServerLoggerLive", () => {
         ),
       );
 
-      const body = requests.map((request) => request.body).join("\n");
+      const body = bodies.join("\n");
       assert.include(body, "wsTicket=<redacted>&dpop=<redacted>");
       assert.notInclude(body, "ticket-secret");
       assert.notInclude(body, "proof-secret");
@@ -152,25 +146,40 @@ describe("ServerLoggerLive", () => {
 
     it.effect("prints the full URL but keeps its token out of exported log records", () =>
       Effect.gen(function* () {
-        const { requests } = yield* logInSpanThrough(
+        const { bodies } = yield* logInSpanThrough(
           { otlpLogsUrl: "https://collector.example.com/v1/logs" },
           announce,
         );
 
-        const body = requests.map((request) => request.body).join("\n");
+        const body = bodies.join("\n");
         assert.include(body, "Authentication required");
         assert.notInclude(body, pairingToken);
-        const printed = (yield* TestConsole.logLines).map((line) =>
-          Array.isArray(line) ? line.join(" ") : String(line),
-        );
-        assert.isTrue(printed.some((line) => line.includes(`pairingUrl: ${pairingUrl}`)));
+        const printed = yield* printedLines;
+        assert.isTrue(printed.some((line) => line.trim() === `pairingUrl: ${pairingUrl}`));
       }).pipe(Effect.provide(TestConsole.layer)),
     );
 
     it.effect("prints the pairing URL and opens the browser on the server's own URL", () =>
       Effect.gen(function* () {
         const launched: Array<string> = [];
-        const layerAuth = EnvironmentAuth.layer.pipe(
+        let issuedPairingUrl: string | undefined;
+        const layerAuth = Layer.effect(
+          EnvironmentAuth.EnvironmentAuth,
+          Effect.map(EnvironmentAuth.EnvironmentAuth, (real) =>
+            EnvironmentAuth.EnvironmentAuth.of({
+              ...real,
+              issueStartupPairingUrl: (baseUrl) =>
+                real.issueStartupPairingUrl(baseUrl).pipe(
+                  Effect.tap((url) =>
+                    Effect.sync(() => {
+                      issuedPairingUrl = url;
+                    }),
+                  ),
+                ),
+            }),
+          ),
+        ).pipe(
+          Layer.provide(EnvironmentAuth.layer),
           Layer.provide(ManagedPolicy.layerTest()),
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(Sqlite.layerMemory),
@@ -190,12 +199,10 @@ describe("ServerLoggerLive", () => {
 
         // Another OS account can read a launcher's command line, so the token stays off it.
         assert.deepStrictEqual(launched, ["http://localhost:3773"]);
-        const printed = (yield* TestConsole.logLines).map((line) =>
-          Array.isArray(line) ? line.join(" ") : String(line),
-        );
-        assert.isTrue(
-          printed.some((line) => /pairingUrl: http:\/\/localhost:3773\/pair#token=\S+/.test(line)),
-        );
+        assert.isDefined(issuedPairingUrl);
+        assert.isTrue(issuedPairingUrl.startsWith("http://localhost:3773/pair#token="));
+        const printed = yield* printedLines;
+        assert.isTrue(printed.some((line) => line.trim() === `pairingUrl: ${issuedPairingUrl}`));
       }).pipe(Effect.provide(TestConsole.layer)),
     );
 

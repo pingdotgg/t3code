@@ -375,7 +375,6 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
         ),
         Effect.provide([
           ServerConfig.layer({ ...config, otlpTracesUrl }),
-          Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth),
           Layer.succeed(
             BrowserTraceCollector.BrowserTraceCollector,
             BrowserTraceCollector.BrowserTraceCollector.of({ record: () => Effect.void }),

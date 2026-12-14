@@ -16,6 +16,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -38,6 +39,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
+import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
 import * as ServerConfig from "./config.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
@@ -183,6 +185,273 @@ const localStatusDetails = (
   ...overrides,
 });
 
+const layerStartupDependencies = (options: {
+  readonly cwd: string;
+  readonly config?: Partial<ServerConfig.ServerConfig["Service"]>;
+  readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly git?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
+  readonly wrapProjectService?: (
+    base: ProjectService.ProjectService["Service"],
+  ) => Effect.Effect<ProjectService.ProjectService["Service"]>;
+  readonly launchThread?: ThreadLaunch.ThreadLaunchService["Service"]["launch"];
+  readonly launcherClient?: ServiceLauncherClient.ServiceLauncherClient["Service"];
+}) => {
+  const layerDatabase = Sqlite.layerMemory;
+  const layerConfig = Layer.effect(
+    ServerConfig.ServerConfig,
+    Effect.map(ServerConfig.ServerConfig, (config) => ({
+      ...config,
+      mode: "web" as const,
+      cwd: options.cwd,
+      host: "localhost",
+      port: 3773,
+      noBrowser: true,
+      startupPresentation: "browser" as const,
+      autoBootstrapProjectFromCwd: false,
+      ...options.config,
+    })),
+  ).pipe(
+    Layer.provide(
+      ServerConfig.layerTest(options.cwd, { prefix: "t3code-startup-test-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+  );
+  const layerSettings = ServerSettings.layerTest(options.settings);
+  const layerPlatform = Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }))),
+      ),
+    ),
+  );
+  const layerGit = layerGitVcsDriver(options.git);
+  const layerWorkflow = GitWorkflowService.layerGitOnly.pipe(
+    Layer.provide(Layer.mergeAll(layerGit, layerStubVcsDriverRegistry, layerPlatform)),
+  );
+  const layerWorkspacePaths = Layer.succeed(
+    WorkspacePaths.WorkspacePaths,
+    WorkspacePaths.WorkspacePaths.of({
+      normalizeWorkspaceRoot: (root) => Effect.succeed(root.replace(/\/$/, "")),
+      resolveRelativePathWithinRoot: ({ workspaceRoot: root, relativePath }) =>
+        Effect.succeed({ absolutePath: `${root}/${relativePath}`, relativePath }),
+    }),
+  );
+  const layerProjectMetadata = Layer.mergeAll(
+    Layer.succeed(
+      RepositoryIdentityResolver.RepositoryIdentityResolver,
+      RepositoryIdentityResolver.RepositoryIdentityResolver.of({
+        resolve: () => Effect.succeed(null),
+      }),
+    ),
+    Layer.succeed(
+      ProjectFaviconResolver.ProjectFaviconResolver,
+      ProjectFaviconResolver.ProjectFaviconResolver.of({
+        invalidate: () => Effect.void,
+        resolvePath: () => Effect.succeed(null),
+      }),
+    ),
+  );
+  const layerCoreBase = Layer.mergeAll(
+    RuntimeLayer.layerCore,
+    RuntimeLayer.layerEventSink,
+    EffectOutbox.layer,
+    PreviewAgentActivity.layer,
+    ThreadCommandExecutor.layer,
+    WorktreeSetupTracker.layer,
+    ProjectStore.layer,
+  ).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ProjectionStore.layer,
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        ProviderContinuationRequests.layer,
+        McpProviderSessions.layer,
+        McpSessionRegistryTestkit.layer,
+        ProviderInstanceRegistry.layerEmpty,
+        CommandOutputHub.layer.pipe(
+          Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, ProjectionStore.layer)),
+        ),
+        TextGeneration.layer.pipe(
+          Layer.provide(
+            Layer.merge(ProviderInstallationGate.layer, ProviderInstanceRegistry.layerEmpty),
+          ),
+        ),
+        Layer.succeed(
+          RuntimePolicy.RuntimePolicyV2,
+          RuntimePolicy.RuntimePolicyV2.of({
+            resolve: (input) =>
+              Effect.succeed({
+                runtimeMode: input.thread.runtimeMode,
+                interactionMode: input.thread.interactionMode,
+                cwd: input.thread.worktreePath ?? options.cwd,
+              }),
+          }),
+        ),
+        Layer.succeed(
+          ThreadWorktreeRestore,
+          ThreadWorktreeRestore.of({
+            restore: () => Effect.void,
+            restoreLeased: () => Effect.void,
+            markSetupPending: () => Effect.void,
+            pendingSetup: () => Effect.undefined,
+            setupDone: () => Effect.void,
+            runSetupOnce: (_worktreePath, setup) => setup,
+          }),
+        ),
+        Layer.succeed(
+          ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+          ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+            runForThread: () => Effect.succeed({ status: "no-script" }),
+          }),
+        ),
+        CheckpointStore.layer.pipe(
+          Layer.provide(Layer.merge(layerStubVcsDriverRegistry, layerUnusedVcsProcess)),
+        ),
+        ProviderTurnStartServiceTestkit.layer,
+      ),
+    ),
+    Layer.provideMerge(
+      Layer.effect(
+        SourceControlProviderRegistry.SourceControlProviderRegistry,
+        SourceControlProviderRegistry.makeWithProviders([]),
+      ).pipe(Layer.provide(Layer.merge(layerStubVcsDriverRegistry, TestSourceControlHost.layer()))),
+    ),
+    Layer.provideMerge(layerSettings),
+    Layer.provideMerge(layerConfig),
+    Layer.provideMerge(layerDatabase),
+    Layer.provideMerge(layerPlatform),
+  );
+
+  const baseProjectService = RuntimeLayer.layerProjectService.pipe(
+    Layer.provide(ProjectEnrichmentService.layer),
+    Layer.provide(layerWorkspacePaths),
+    Layer.provide(layerProjectMetadata),
+    Layer.provide(layerCoreBase),
+  );
+  const layerProjectService = options.wrapProjectService
+    ? Layer.effect(
+        ProjectService.ProjectService,
+        Effect.flatMap(ProjectService.ProjectService, options.wrapProjectService),
+      ).pipe(Layer.provide(baseProjectService))
+    : baseProjectService;
+
+  const layerAuth = EnvironmentAuth.layer.pipe(
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provide(layerCoreBase),
+  );
+
+  return Layer.mergeAll(
+    layerCoreBase,
+    layerProjectService,
+    layerAuth,
+    ServerLifecycleEvents.layer,
+    layerGit,
+    layerWorkflow,
+    Keybindings.layer.pipe(Layer.provide(layerCoreBase)),
+    BackgroundPolicy.layer.pipe(
+      Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+      Layer.provide(layerCoreBase),
+    ),
+    Layer.succeed(
+      DirectEndpoints.DirectEndpoints,
+      DirectEndpoints.DirectEndpoints.of({
+        resolve: () => Effect.succeed([]),
+        resolveAvailable: () => Effect.succeed([]),
+      }),
+    ),
+    Layer.succeed(
+      AgentAwarenessRelay.AgentAwarenessRelay,
+      AgentAwarenessRelay.AgentAwarenessRelay.of({
+        publishThread: () => Effect.void,
+        drain: Effect.void,
+        requestCatchUp: () => Effect.void,
+        start: () => Effect.void,
+      }),
+    ),
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironment,
+      ServerEnvironment.ServerEnvironment.of({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("startup-test-environment")),
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("startup-test-environment"),
+          label: "Test environment",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0-test",
+          capabilities: { repositoryIdentity: true },
+        }),
+      }),
+    ),
+    Layer.succeed(
+      ThreadLaunch.ThreadLaunchService,
+      ThreadLaunch.ThreadLaunchService.of({
+        launch:
+          options.launchThread ??
+          ((input) =>
+            Effect.fail(
+              new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
+                projectId: input.projectId,
+                instanceId: input.modelSelection.instanceId,
+              }),
+            )),
+        checkWorktreeBase: () => Effect.void,
+        isNonGitProject: () => Effect.succeed(false),
+        childWorktreeRepositories: () => Effect.undefined,
+        resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
+        retryPreparation: () =>
+          Effect.fail(
+            new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
+              projectId: ProjectId.make("bootstrap-project"),
+              instanceId: ProviderInstanceId.make("codex"),
+            }),
+          ),
+        prepareRun: () => Effect.void,
+      }),
+    ),
+    Layer.succeed(
+      ServiceLauncherClient.ServiceLauncherClient,
+      options.launcherClient ??
+        ServiceLauncherClient.ServiceLauncherClient.of({
+          managed: false,
+          protocol: undefined,
+          requestUpdate: () => Effect.succeed("unused"),
+          prepareTrial: () => Effect.undefined,
+        }),
+    ),
+    Layer.succeed(
+      AnalyticsService.AnalyticsService,
+      AnalyticsService.AnalyticsService.of({
+        record: () => Effect.succeed(false),
+        flush: Effect.void,
+        recordOwners: () => Effect.void,
+      }),
+    ),
+    Layer.succeed(
+      ExternalLauncher.ExternalLauncher,
+      ExternalLauncher.ExternalLauncher.of({
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+        resolveSettledAvailableEditors: () => Effect.succeed([]),
+        resolveSettledFileManagerRevealKind: () => Effect.undefined,
+        launchBrowser: () => Effect.void,
+        launchEditor: () => Effect.void,
+      }),
+    ),
+    Layer.succeed(
+      HttpServer.HttpServer,
+      HttpServer.make({
+        address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+        serve: () => Effect.void,
+      }),
+    ),
+  );
+};
+
 it.effect.each([
   "disabled-codex",
   "disabled-default",
@@ -200,303 +469,62 @@ it.effect.each([
     );
     let bootstrappedProjectId: ProjectId | undefined;
 
-    const layerDatabase = Sqlite.layerMemory;
-    const layerConfig = Layer.effect(
-      ServerConfig.ServerConfig,
-      Effect.map(ServerConfig.ServerConfig, (config) => ({
-        ...config,
-        mode: "web" as const,
-        cwd: workspaceRoot,
-        host: "localhost",
-        port: 3773,
-        noBrowser: true,
-        startupPresentation: "browser" as const,
-        autoBootstrapProjectFromCwd: true,
-      })),
-    ).pipe(
-      Layer.provide(
-        ServerConfig.layerTest(workspaceRoot, { prefix: "t3code-startup-test-" }).pipe(
-          Layer.provide(NodeServices.layer),
-        ),
-      ),
-    );
-    const layerSettings = ServerSettings.layerTest({
-      defaultModelSelection:
-        scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
-      providerInstances: {
-        [instanceId]: {
-          driver: ProviderDriverKind.make("codex"),
-          enabled: false,
-          config: {},
+    const dependencies = layerStartupDependencies({
+      cwd: workspaceRoot,
+      config: { autoBootstrapProjectFromCwd: true },
+      settings: {
+        defaultModelSelection:
+          scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
+        providerInstances: {
+          [instanceId]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: false,
+            config: {},
+          },
         },
       },
-    });
-    const layerPlatform = Layer.mergeAll(
-      NodeServices.layer,
-      NodeCrypto.layer,
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }))),
-        ),
-      ),
-    );
-    const layerGit = layerGitVcsDriver();
-    const layerWorkflow = GitWorkflowService.layerGitOnly.pipe(
-      Layer.provide(Layer.mergeAll(layerGit, layerStubVcsDriverRegistry, layerPlatform)),
-    );
-    const layerWorkspacePaths = Layer.succeed(
-      WorkspacePaths.WorkspacePaths,
-      WorkspacePaths.WorkspacePaths.of({
-        normalizeWorkspaceRoot: (root) => Effect.succeed(root.replace(/\/$/, "")),
-        resolveRelativePathWithinRoot: ({ workspaceRoot: root, relativePath }) =>
-          Effect.succeed({ absolutePath: `${root}/${relativePath}`, relativePath }),
-      }),
-    );
-    const layerProjectMetadata = Layer.mergeAll(
-      Layer.succeed(
-        RepositoryIdentityResolver.RepositoryIdentityResolver,
-        RepositoryIdentityResolver.RepositoryIdentityResolver.of({
-          resolve: () => Effect.succeed(null),
-        }),
-      ),
-      Layer.succeed(
-        ProjectFaviconResolver.ProjectFaviconResolver,
-        ProjectFaviconResolver.ProjectFaviconResolver.of({
-          invalidate: () => Effect.void,
-          resolvePath: () => Effect.succeed(null),
-        }),
-      ),
-    );
-    const layerCoreBase = Layer.mergeAll(
-      RuntimeLayer.layerCore,
-      RuntimeLayer.layerEventSink,
-      EffectOutbox.layer,
-      PreviewAgentActivity.layer,
-      ThreadCommandExecutor.layer,
-      WorktreeSetupTracker.layer,
-      ProjectStore.layer,
-    ).pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(
-          ProjectionStore.layer,
-          ProviderAdapterRegistry.layerFromAdapters([]),
-          ProviderContinuationRequests.layer,
-          McpProviderSessions.layer,
-          McpSessionRegistryTestkit.layer,
-          ProviderInstanceRegistry.layerEmpty,
-          CommandOutputHub.layer.pipe(
-            Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, ProjectionStore.layer)),
-          ),
-          TextGeneration.layer.pipe(
-            Layer.provide(
-              Layer.merge(ProviderInstallationGate.layer, ProviderInstanceRegistry.layerEmpty),
-            ),
-          ),
-          Layer.succeed(
-            RuntimePolicy.RuntimePolicyV2,
-            RuntimePolicy.RuntimePolicyV2.of({
-              resolve: (input) =>
-                Effect.succeed({
-                  runtimeMode: input.thread.runtimeMode,
-                  interactionMode: input.thread.interactionMode,
-                  cwd: input.thread.worktreePath ?? workspaceRoot,
-                }),
-            }),
-          ),
-          Layer.succeed(
-            ThreadWorktreeRestore,
-            ThreadWorktreeRestore.of({
-              restore: () => Effect.void,
-              restoreLeased: () => Effect.void,
-              markSetupPending: () => Effect.void,
-              pendingSetup: () => Effect.undefined,
-              setupDone: () => Effect.void,
-              runSetupOnce: (_worktreePath, setup) => setup,
-            }),
-          ),
-          Layer.succeed(
-            ProjectSetupScriptRunner.ProjectSetupScriptRunner,
-            ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
-              runForThread: () => Effect.succeed({ status: "no-script" }),
-            }),
-          ),
-          CheckpointStore.layer.pipe(
-            Layer.provide(Layer.merge(layerStubVcsDriverRegistry, layerUnusedVcsProcess)),
-          ),
-          ProviderTurnStartServiceTestkit.layer,
-        ),
-      ),
-      Layer.provideMerge(
-        Layer.effect(
-          SourceControlProviderRegistry.SourceControlProviderRegistry,
-          SourceControlProviderRegistry.makeWithProviders([]),
-        ).pipe(
-          Layer.provide(Layer.merge(layerStubVcsDriverRegistry, TestSourceControlHost.layer())),
-        ),
-      ),
-      Layer.provideMerge(layerSettings),
-      Layer.provideMerge(layerConfig),
-      Layer.provideMerge(layerDatabase),
-      Layer.provideMerge(layerPlatform),
-    );
-
-    const layerProjectService = Layer.effect(
-      ProjectService.ProjectService,
-      Effect.map(ProjectService.ProjectService, (base) =>
-        ProjectService.ProjectService.of({
-          ...base,
-          bootstrap: (input) =>
-            scenario === "project-failure"
-              ? Effect.die("project bootstrap failed")
-              : scenario === "project-refused"
-                ? Effect.fail(
-                    new ProjectService.ProjectInvalidError({
-                      projectId: input.projectId,
-                      detail: "refused folder",
-                    }),
-                  )
-                : base.bootstrap(input).pipe(
-                    Effect.tap(({ project }) =>
-                      Effect.sync(() => {
-                        bootstrappedProjectId = project.id;
+      wrapProjectService: (base) =>
+        Effect.succeed(
+          ProjectService.ProjectService.of({
+            ...base,
+            bootstrap: (input) =>
+              scenario === "project-failure"
+                ? Effect.die("project bootstrap failed")
+                : scenario === "project-refused"
+                  ? Effect.fail(
+                      new ProjectService.ProjectInvalidError({
+                        projectId: input.projectId,
+                        detail: "refused folder",
                       }),
+                    )
+                  : base.bootstrap(input).pipe(
+                      Effect.tap(({ project }) =>
+                        Effect.sync(() => {
+                          bootstrappedProjectId = project.id;
+                        }),
+                      ),
                     ),
-                  ),
-        }),
-      ),
-    ).pipe(
-      Layer.provide(
-        RuntimeLayer.layerProjectService.pipe(
-          Layer.provide(ProjectEnrichmentService.layer),
-          Layer.provide(layerWorkspacePaths),
-          Layer.provide(layerProjectMetadata),
-          Layer.provide(layerCoreBase),
-        ),
-      ),
-    );
-
-    const layerAuth = EnvironmentAuth.layer.pipe(
-      Layer.provide(ManagedPolicy.layerTest()),
-      Layer.provideMerge(ServerSecretStore.layer),
-      Layer.provide(ServerEnvironment.layerIdentity),
-      Layer.provide(layerCoreBase),
-    );
-
-    const layerLifecycle = ServerLifecycleEvents.layer;
-
-    const dependencies = Layer.mergeAll(
-      layerCoreBase,
-      layerProjectService,
-      layerAuth,
-      layerLifecycle,
-      layerGit,
-      layerWorkflow,
-      Keybindings.layer.pipe(Layer.provide(layerCoreBase)),
-      BackgroundPolicy.layer.pipe(
-        Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
-        Layer.provide(layerCoreBase),
-      ),
-      Layer.succeed(
-        DirectEndpoints.DirectEndpoints,
-        DirectEndpoints.DirectEndpoints.of({
-          resolve: () => Effect.succeed([]),
-          resolveAvailable: () => Effect.succeed([]),
-        }),
-      ),
-      Layer.succeed(
-        AgentAwarenessRelay.AgentAwarenessRelay,
-        AgentAwarenessRelay.AgentAwarenessRelay.of({
-          publishThread: () => Effect.void,
-          drain: Effect.void,
-          requestCatchUp: () => Effect.void,
-          start: () => Effect.void,
-        }),
-      ),
-      Layer.succeed(
-        ServerEnvironment.ServerEnvironment,
-        ServerEnvironment.ServerEnvironment.of({
-          getEnvironmentId: Effect.succeed(EnvironmentId.make("bootstrap-environment")),
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("bootstrap-environment"),
-            label: "Test environment",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "0.0.0-test",
-            capabilities: { repositoryIdentity: true },
           }),
-        }),
-      ),
-      Layer.succeed(
-        ThreadLaunch.ThreadLaunchService,
-        ThreadLaunch.ThreadLaunchService.of({
-          launch: (input) => {
-            assert.equal(input.modelSelection.instanceId, instanceId);
-            return scenario === "launch-failure"
-              ? Effect.fail(
-                  new ThreadLaunch.ThreadLaunchError({
-                    operation: "create-thread",
-                    commandId: CommandId.make("bootstrap-command"),
-                    projectId: input.projectId,
-                    cause: "test launch failure",
-                  }),
-                )
-              : Effect.fail(
-                  new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
-                    projectId: input.projectId,
-                    instanceId,
-                  }),
-                );
-          },
-          checkWorktreeBase: () => Effect.void,
-          isNonGitProject: () => Effect.succeed(false),
-          childWorktreeRepositories: () => Effect.undefined,
-          resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
-          retryPreparation: () =>
-            Effect.fail(
+        ),
+      launchThread: (input) => {
+        assert.equal(input.modelSelection.instanceId, instanceId);
+        return scenario === "launch-failure"
+          ? Effect.fail(
+              new ThreadLaunch.ThreadLaunchError({
+                operation: "create-thread",
+                commandId: CommandId.make("bootstrap-command"),
+                projectId: input.projectId,
+                cause: "test launch failure",
+              }),
+            )
+          : Effect.fail(
               new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
-                projectId: ProjectId.make("bootstrap-project"),
+                projectId: input.projectId,
                 instanceId,
               }),
-            ),
-          prepareRun: () => Effect.void,
-        }),
-      ),
-      Layer.succeed(
-        ServiceLauncherClient.ServiceLauncherClient,
-        ServiceLauncherClient.ServiceLauncherClient.of({
-          managed: false,
-          protocol: undefined,
-          requestUpdate: () => Effect.succeed("unused"),
-          prepareTrial: () => Effect.undefined,
-        }),
-      ),
-      Layer.succeed(
-        AnalyticsService.AnalyticsService,
-        AnalyticsService.AnalyticsService.of({
-          record: () => Effect.succeed(false),
-          flush: Effect.void,
-          recordOwners: () => Effect.void,
-        }),
-      ),
-      Layer.succeed(
-        ExternalLauncher.ExternalLauncher,
-        ExternalLauncher.ExternalLauncher.of({
-          resolveAvailableEditors: () => Effect.succeed([]),
-          resolveFileManagerRevealKind: () => Effect.undefined,
-          resolveSettledAvailableEditors: () => Effect.succeed([]),
-          resolveSettledFileManagerRevealKind: () => Effect.undefined,
-          launchBrowser: () => Effect.void,
-          launchEditor: () => Effect.void,
-        }),
-      ),
-      Layer.succeed(
-        HttpServer.HttpServer,
-        HttpServer.make({
-          address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-          serve: () => Effect.void,
-        }),
-      ),
-    );
+            );
+      },
+    });
 
     yield* Effect.gen(function* () {
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
@@ -529,6 +557,80 @@ it.effect.each([
       ),
       Effect.provideService(ServerActivation, Effect.never),
     );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("parks automatic pull until activation without delaying command readiness", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-auto-pull-project-" });
+    const activation = yield* Deferred.make<void>();
+    const prepared = yield* Deferred.make<void>();
+    const commitTrial = yield* Deferred.make<void>();
+    const statusCalled = yield* Deferred.make<{
+      readonly root: string;
+      readonly activatedWhenCalled: boolean;
+    }>();
+    const statusInterrupted = yield* Deferred.make<void>();
+    const projectId = ProjectId.make("auto-pull-project");
+
+    const dependencies = layerStartupDependencies({
+      cwd,
+      config: { mode: "desktop" },
+      settings: { defaultAutoPull: true },
+      git: {
+        statusDetailsRemote: (root) =>
+          Effect.gen(function* () {
+            const activatedWhenCalled = yield* Deferred.isDone(activation);
+            yield* Deferred.succeed(statusCalled, { root, activatedWhenCalled });
+            return yield* Effect.never;
+          }).pipe(Effect.onInterrupt(() => Deferred.succeed(statusInterrupted, undefined))),
+      },
+      wrapProjectService: (base) =>
+        base
+          .create({
+            commandId: CommandId.make("seed-auto-pull-project"),
+            projectId,
+            title: "Auto pull project",
+            workspaceRoot: cwd,
+          })
+          .pipe(Effect.orDie, Effect.as(base)),
+      launcherClient: ServiceLauncherClient.ServiceLauncherClient.of({
+        managed: true,
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        requestUpdate: () => Effect.succeed("unused"),
+        prepareTrial: () =>
+          Deferred.succeed(prepared, undefined).pipe(
+            Effect.andThen(Deferred.await(commitTrial)),
+            Effect.as(undefined),
+          ),
+      }),
+    });
+
+    yield* Effect.gen(function* () {
+      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      yield* startup.markHttpListening;
+
+      yield* Effect.raceFirst(Deferred.await(prepared), Deferred.await(statusCalled));
+      assert.isFalse(yield* Deferred.isDone(activation));
+      assert.isFalse(yield* Deferred.isDone(statusCalled));
+      assert.isTrue(yield* Deferred.isDone(prepared));
+
+      yield* Deferred.succeed(commitTrial, undefined);
+      yield* Deferred.await(activation);
+      const call = yield* Deferred.await(statusCalled);
+      assert.strictEqual(call.root, cwd);
+      assert.isTrue(call.activatedWhenCalled);
+      yield* startup.awaitCommandReady;
+    }).pipe(
+      Effect.provide(
+        ServerRuntimeStartup.layerWithOptions({
+          activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
+        }).pipe(Layer.provide(dependencies)),
+      ),
+      Effect.provideService(ServerActivation, Deferred.await(activation)),
+    );
+    assert.isTrue(yield* Deferred.isDone(statusInterrupted));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

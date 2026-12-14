@@ -179,6 +179,7 @@ describe("headlessServeOutput", () => {
   const layerHeadlessServe = (options?: {
     readonly configOverrides?: Partial<ServerConfig.ServerConfig["Service"]>;
     readonly resolveEndpoints?: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
+    readonly onCredentialIssued?: (credential: string) => void;
   }) => {
     const resolveEndpoints = options?.resolveEndpoints ?? (() => Effect.succeed([]));
     const layerConfig = Layer.effect(
@@ -194,7 +195,23 @@ describe("headlessServeOutput", () => {
         }).pipe(Layer.provide(NodeServices.layer)),
       ),
     );
-    const layerAuth = EnvironmentAuth.layer.pipe(
+    const layerAuth = Layer.effect(
+      EnvironmentAuth.EnvironmentAuth,
+      Effect.map(EnvironmentAuth.EnvironmentAuth, (real) =>
+        EnvironmentAuth.EnvironmentAuth.of({
+          ...real,
+          issueStartupPairingCredential: () =>
+            real.issueStartupPairingCredential().pipe(
+              Effect.tap((issued) =>
+                Effect.sync(() => {
+                  options?.onCredentialIssued?.(issued.credential);
+                }),
+              ),
+            ),
+        }),
+      ),
+    ).pipe(
+      Layer.provide(EnvironmentAuth.layer),
       Layer.provide(ManagedPolicy.layerTest()),
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(Sqlite.layerMemory),
@@ -216,38 +233,61 @@ describe("headlessServeOutput", () => {
     );
   };
 
-  const output = (serviceManaged: boolean) =>
-    Effect.gen(function* () {
+  const expectIssuedCredentialInOutput = (
+    text: string,
+    expectedOrigin: string,
+    issuedCredentials: ReadonlyArray<string>,
+  ) => {
+    expect(issuedCredentials).toHaveLength(1);
+    const credential = issuedCredentials[0]!;
+    const tokenMatch = /^Token: (.+)$/m.exec(text);
+    const pairingUrlMatch = /^Pairing URL: (\S+)$/m.exec(text);
+    expect(tokenMatch?.[1]).toBe(credential);
+    expect(pairingUrlMatch?.[1]).toBeDefined();
+    const pairingUrl = new URL(pairingUrlMatch![1]!);
+    expect(pairingUrl.origin).toBe(expectedOrigin);
+    expect(pairingUrl.pathname).toBe("/pair");
+    expect(new URLSearchParams(pairingUrl.hash.slice(1)).get("token")).toBe(credential);
+  };
+
+  const output = (serviceManaged: boolean) => {
+    const issuedCredentials: Array<string> = [];
+    return Effect.gen(function* () {
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
       const text = yield* headlessServeOutput({ serviceManaged });
       const issued = (yield* auth.listPairingLinks({ excludeSubjects: [] })).length;
-      return { text, issued };
-    }).pipe(Effect.provide(layerHeadlessServe()));
+      return { text, issued, issuedCredentials };
+    }).pipe(
+      Effect.provide(
+        layerHeadlessServe({
+          onCredentialIssued: (credential) => void issuedCredentials.push(credential),
+        }),
+      ),
+    );
+  };
 
   it.effect("prints pairing details for a server run in a terminal", () =>
     Effect.gen(function* () {
-      const { text, issued } = yield* output(false);
+      const { text, issued, issuedCredentials } = yield* output(false);
       expect(issued).toBe(1);
-      const tokenMatch = /Token: (\S+)/.exec(text);
-      expect(tokenMatch?.[1]).toBeTruthy();
-      expect(text).toContain(`#token=${tokenMatch![1]}`);
+      expectIssuedCredentialInOutput(text, "http://127.0.0.1:3773", issuedCredentials);
     }),
   );
 
   it.effect("prints the Tailscale Serve address when Serve publishes this server", () =>
     Effect.gen(function* () {
       const servedUrl = "https://devbox.tail1234.ts.net:8443";
+      const issuedCredentials: Array<string> = [];
       const text = yield* headlessServeOutput({ serviceManaged: false }).pipe(
         Effect.provide(
           layerHeadlessServe({
             configOverrides: { tailscaleServeEnabled: true, tailscaleServePort: 8443 },
             resolveEndpoints: () => Effect.succeed([{ kind: "tailnet", httpBaseUrl: servedUrl }]),
+            onCredentialIssued: (credential) => void issuedCredentials.push(credential),
           }),
         ),
       );
-      const tokenMatch = /Token: (\S+)/.exec(text);
-      expect(tokenMatch?.[1]).toBeTruthy();
-      expect(text).toContain(`Pairing URL: ${servedUrl}/pair#token=${tokenMatch![1]}`);
+      expectIssuedCredentialInOutput(text, servedUrl, issuedCredentials);
     }),
   );
 
@@ -255,6 +295,7 @@ describe("headlessServeOutput", () => {
     Effect.gen(function* () {
       const servedUrl = "https://devbox.tail1234.ts.net:8443/";
       let resolved = 0;
+      const issuedCredentials: Array<string> = [];
       const fiber = yield* headlessServeOutput({
         serviceManaged: false,
         awaitTailscaleServePublished,
@@ -267,17 +308,18 @@ describe("headlessServeOutput", () => {
                 resolved += 1;
                 return [{ kind: "tailnet", httpBaseUrl: servedUrl }];
               }),
+            onCredentialIssued: (credential) => void issuedCredentials.push(credential),
           }),
         ),
         Effect.forkChild({ startImmediately: true }),
       );
-      return { fiber, resolved: () => resolved };
+      return { fiber, resolved: () => resolved, issuedCredentials };
     });
 
   it.effect("waits for Tailscale Serve setup before reading the Serve address", () =>
     Effect.gen(function* () {
       const published = yield* Deferred.make<boolean>();
-      const { fiber, resolved } = yield* serveOutput(Deferred.await(published));
+      const { fiber, resolved, issuedCredentials } = yield* serveOutput(Deferred.await(published));
       // Longer than any wait the output could give up after: only setup ending releases it.
       yield* TestClock.adjust("10 minutes");
       expect(fiber.pollUnsafe()).toBeUndefined();
@@ -286,26 +328,29 @@ describe("headlessServeOutput", () => {
       yield* Deferred.succeed(published, true);
       const text = yield* Fiber.join(fiber);
       expect(text).toContain("Connection string: https://devbox.tail1234.ts.net:8443\n");
-      expect(text).toContain("Pairing URL: https://devbox.tail1234.ts.net:8443/pair#token=");
+      expectIssuedCredentialInOutput(
+        text,
+        "https://devbox.tail1234.ts.net:8443",
+        issuedCredentials,
+      );
       expect(text).not.toContain("plain HTTP");
     }),
   );
 
   it.effect("prints the bound address when Tailscale Serve setup did not publish", () =>
     Effect.gen(function* () {
-      const { fiber, resolved } = yield* serveOutput(Effect.succeed(false));
+      const { fiber, resolved, issuedCredentials } = yield* serveOutput(Effect.succeed(false));
       const text = yield* Fiber.join(fiber);
       expect(resolved()).toBe(0);
-      const tokenMatch = /Token: (\S+)/.exec(text);
-      expect(tokenMatch?.[1]).toBeTruthy();
-      expect(text).toContain(`Pairing URL: http://127.0.0.1:3773/pair#token=${tokenMatch![1]}`);
+      expectIssuedCredentialInOutput(text, "http://127.0.0.1:3773", issuedCredentials);
     }),
   );
 
   it.effect("prints the address and the pair command for the background service", () =>
     Effect.gen(function* () {
-      const { text, issued } = yield* output(true);
+      const { text, issued, issuedCredentials } = yield* output(true);
       expect(issued).toBe(0);
+      expect(issuedCredentials).toEqual([]);
       expect(text).not.toContain("oken");
       expect(text).toBe(
         [

@@ -1,4 +1,3 @@
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
@@ -56,7 +55,6 @@ import {
   expandCompactServerConfig,
   expandProviderModelCapabilities,
   type AuthAccessStreamEvent,
-  type AuthClientSession,
   type OrchestrationV2AppThread,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
@@ -69,7 +67,6 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationProjectShell,
-  type Project,
   type ProviderOptionDescriptor,
   type ServerProvider,
   UsageLimitSourceId,
@@ -80,7 +77,6 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
-import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
@@ -111,118 +107,36 @@ import {
 } from "../../../packages/client-runtime/src/state/shellReducer.ts";
 import * as Statement from "effect/sql/Statement";
 
-import * as AssetSigner from "./assets/AssetSigner.ts";
-import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
-import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
-import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
-import * as ProviderInstallation from "./provider/providerInstallation.ts";
-import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
-import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
-import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
-import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
-import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
-import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
-import * as CodexInstallation from "./provider/CodexInstallation.ts";
-import * as DeviceService from "./device/DeviceService.ts";
-import * as DocumentText from "./provider/DocumentText.ts";
 import {
   applyThreadStreamItem,
   initialThreadStreamState,
 } from "../../../packages/client-runtime/src/state/threadStream.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
-import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
-import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
-import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
-import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as McpSignIn from "./mcpApps/McpSignIn.ts";
-import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
-import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
-import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
-import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
-import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
-import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
-import * as PeerLinks from "./peer/PeerLinks.ts";
-import * as PortScanner from "./preview/PortScanner.ts";
-import * as PreviewManager from "./preview/Manager.ts";
-import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
-import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
-import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
-import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
-import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
-import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
-import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
-import * as IssueService from "./issue/IssueService.ts";
-import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
-import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
-import * as PullRequestService from "./pullRequest/PullRequestService.ts";
-import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
-import * as RelayClient from "@t3tools/shared/relayClient";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
-import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
-import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
-import * as ReviewService from "./review/ReviewService.ts";
-import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
-import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
-import * as SecretRequests from "./secrets/SecretRequests.ts";
-import * as FeedbackStore from "./feedback/FeedbackStore.ts";
-import * as GuestShareService from "./guest/GuestShareService.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
-import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
-import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
-import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
-import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
-import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
-import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
-import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
-import * as StorageCleanup from "./storageCleanup.ts";
-import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
-import * as TerminalManager from "./terminal/Manager.ts";
-import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
-import * as UsageService from "./usage/UsageService.ts";
-import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
-import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
-import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
-import { ThreadWorktreeRestore } from "./workspace/restoreMissingWorktree.ts";
-import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
-import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
-import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
-import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
-import * as TriageService from "./triage/TriageService.ts";
-import * as TextGenerators from "./textGeneration/TextGenerators.ts";
-import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
-import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
-import * as SecretCheck from "./secrets/SecretCheck.ts";
-import * as ServerConfigModule from "./config.ts";
 import * as Keybindings from "./keybindings.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSettings from "./serverSettings.ts";
-import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 import * as EventStore from "./orchestration-v2/EventStore.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
@@ -236,6 +150,39 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import {
+  layerDefaultServerBrowser,
+  layerWsRpcConfigSources,
+  layerWsRpcTestDefaults,
+  makeAcpRegistryCatalog,
+  makeAcpRegistryRuntimeCoordinator,
+  makeAgentSessionImporter,
+  makeAnalyticsService,
+  makeDirectEndpoints,
+  makeEnvironmentAuth,
+  makeExternalLauncher,
+  makeGitWorkflowService,
+  makeManagedProjectFolders,
+  makePairingGrantStore,
+  makeProjectEnrichmentService,
+  makeProjectService,
+  makeProjectStoreV2,
+  makeProviderInstanceRegistry,
+  makeProviderRegistry,
+  makeRemoteOpenTargets,
+  makeServerBrowser,
+  makeServerEnvironment,
+  makeSessionStore,
+  makeTaskFolders,
+  makeThreadManagementService,
+  makeUsageLimitSources,
+  makeVcsProcess,
+  makeVcsStatusBroadcaster,
+  makeWorkflows,
+  unusedEffect,
+  unusedMethod,
+  unusedStream,
+} from "../testkit/WsRpcTestLayers.ts";
 import {
   layerWsRpc,
   sameProvidersIgnoringCheckedAt,
@@ -326,11 +273,6 @@ it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches rea
     ),
   );
 });
-const unusedEffect = Effect.die("unused");
-const unusedMethod = () => unusedEffect;
-const unusedStream = Stream.die("unused");
-const unusedStreamMethod = () => unusedStream;
-
 const TEST_DEFAULT_ISO = "2026-10-27T00:00:00.000Z";
 const TEST_DEFAULT_DATE = DateTime.makeUnsafe(TEST_DEFAULT_ISO);
 
@@ -470,503 +412,141 @@ const makeTestProviderInstance = (overrides: Partial<ProviderInstance> = {}): Pr
   };
 };
 
-const makeAcpRegistryRuntimeCoordinator = (
-  overrides: Partial<AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator["Service"]> = {},
-): AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator["Service"] =>
-  AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator.of({
-    withForegroundStartup: unusedMethod,
-    runBackgroundProbe: unusedMethod,
-    withSessionMutation: unusedMethod,
-    clearAvailableCommands: unusedMethod,
-    publishAvailableCommands: unusedMethod,
-    getAvailableCommands: unusedMethod,
-    watchAvailableCommands: unusedMethod,
-    clearLiveConfiguration: unusedMethod,
-    clearLiveConfigurationIfRevision: unusedMethod,
-    publishLiveConfiguration: unusedMethod,
-    getLiveConfiguration: unusedMethod,
-    getLiveConfigurationWithRevision: unusedMethod,
-    watchLiveConfiguration: unusedMethod,
-    requestUrlAuthentication: unusedMethod,
-    acceptUrlAuthentication: unusedMethod,
-    getUrlAuthAction: unusedMethod,
-    watchUrlAuthAction: unusedMethod,
+const makeTestAppThread = (
+  overrides: Partial<OrchestrationV2AppThread> & { readonly id: ThreadId },
+): OrchestrationV2AppThread => {
+  const instanceId = overrides.providerInstanceId ?? ProviderInstanceId.make("codex");
+  return {
+    createdBy: "user",
+    creationSource: "web",
+    projectId: ProjectId.make("project:test"),
+    title: overrides.id,
+    providerInstanceId: instanceId,
+    modelSelection: { instanceId, model: "default" },
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: overrides.id },
+    forkedFrom: null,
+    createdAt: TEST_DEFAULT_DATE,
+    updatedAt: TEST_DEFAULT_DATE,
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
     ...overrides,
-  });
+  };
+};
 
-const makeAcpRegistrySessions = (
-  overrides: Partial<AcpRegistrySessions.AcpRegistrySessions["Service"]> = {},
-): AcpRegistrySessions.AcpRegistrySessions["Service"] =>
-  AcpRegistrySessions.AcpRegistrySessions.of({
-    project: unusedMethod,
-    sessionManager: unusedMethod,
-    findOwner: unusedMethod,
-    importSession: unusedMethod,
-    ...overrides,
-  });
+const pickWsRpcs = <
+  const Tags extends ReadonlyArray<keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES>,
+>(
+  tags: Tags,
+) =>
+  WsRpcGroup.omit(
+    ...[...WsRpcGroup.requests.keys()].filter(
+      (tag): tag is Exclude<keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES, Tags[number]> =>
+        !(tags as ReadonlyArray<string>).includes(tag),
+    ),
+  );
 
-const makeAcpRegistryCatalog = (
-  overrides: Partial<AcpRegistrySupport.AcpRegistryCatalog["Service"]> = {},
-): AcpRegistrySupport.AcpRegistryCatalog["Service"] =>
-  AcpRegistrySupport.AcpRegistryCatalog.of({
-    search: unusedMethod,
-    prepare: unusedMethod,
-    refreshIndex: unusedMethod,
-    invalidateIndex: unusedMethod,
-    inspect: unusedMethod,
-    resolve: unusedMethod,
-    uninstallManagedBinary: unusedMethod,
-    ...overrides,
-  });
+const makeTestWsRpcLayer = (
+  id: string,
+  browser: ServerBrowser.ServerBrowser["Service"],
+  scopes: ReadonlyArray<AuthEnvironmentScope> = [],
+) =>
+  layerWsRpc(
+    {
+      sessionId: AuthSessionId.make(id),
+      subject: id,
+      method: "browser-session-cookie",
+      scopes: [...scopes],
+    },
+    {},
+    browser,
+    () => Effect.void,
+    { secretReferences: true },
+  );
 
-const makeAgentSessionImporter = (
-  overrides: Partial<AgentSessionImporter.AgentSessionImporter["Service"]> = {},
-): AgentSessionImporter.AgentSessionImporter["Service"] =>
-  AgentSessionImporter.AgentSessionImporter.of({
-    importRecentAgentThreads: unusedMethod,
-    importNativeHistory: unusedMethod,
-    ...overrides,
-  });
+const layerServerConfigRpcServices = (id: string) =>
+  Layer.mergeAll(
+    layerWsRpcTestDefaults,
+    Layer.succeed(
+      ExternalLauncher.ExternalLauncher,
+      makeExternalLauncher({
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveSettledAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+        resolveSettledFileManagerRevealKind: () => Effect.undefined,
+      }),
+    ),
+    Layer.succeed(
+      ProviderRegistry.ProviderRegistry,
+      makeProviderRegistry({
+        getProviders: Effect.succeed([]),
+        streamChanges: Stream.never,
+      }),
+    ),
+    Layer.succeed(
+      UsageLimitSources.UsageLimitSources,
+      makeUsageLimitSources({
+        current: Effect.succeed([]),
+        streamChanges: Stream.make([]),
+      }),
+    ),
+    Layer.succeed(
+      RemoteOpenTargets.RemoteOpenTargets,
+      makeRemoteOpenTargets({
+        resolveTargets: () => Effect.succeed([]),
+        resolveSettledTargets: () => Effect.succeed([]),
+      }),
+    ),
+    Layer.succeed(
+      DirectEndpoints.DirectEndpoints,
+      makeDirectEndpoints({
+        resolve: () => Effect.succeed([]),
+        resolveAvailable: () => Effect.succeed([]),
+      }),
+    ),
+    Layer.succeed(
+      ManagedProjectFolders.ManagedProjectFolders,
+      makeManagedProjectFolders({
+        scratchRoot: Effect.succeedNone,
+        namedProjectsRoot: process.cwd(),
+      }),
+    ),
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironment,
+      makeServerEnvironment({
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make(id),
+          label: id,
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "1.0.0",
+          capabilities: { repositoryIdentity: false },
+        }),
+      }),
+    ),
+    Layer.succeed(
+      EnvironmentAuth.EnvironmentAuth,
+      makeEnvironmentAuth({
+        getDescriptor: () =>
+          Effect.succeed({
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: ["browser-session-cookie"],
+            sessionCookieName: `${id}-session`,
+          }),
+      }),
+    ),
+  );
 
-const makeAnalyticsService = (
-  overrides: Partial<AnalyticsService.AnalyticsService["Service"]> = {},
-): AnalyticsService.AnalyticsService["Service"] =>
-  AnalyticsService.AnalyticsService.of({
-    record: unusedMethod,
-    flush: unusedEffect,
-    recordOwners: unusedMethod,
-    ...overrides,
-  });
-
-const makeDirectEndpoints = (
-  overrides: Partial<DirectEndpoints.DirectEndpoints["Service"]> = {},
-): DirectEndpoints.DirectEndpoints["Service"] =>
-  DirectEndpoints.DirectEndpoints.of({
-    resolveAvailable: unusedMethod,
-    resolve: unusedMethod,
-    ...overrides,
-  });
-
-const makeEnvironmentAuth = (
-  overrides: Partial<EnvironmentAuth.EnvironmentAuth["Service"]> = {},
-): EnvironmentAuth.EnvironmentAuth["Service"] =>
-  EnvironmentAuth.EnvironmentAuth.of({
-    getDescriptor: unusedMethod,
-    getSessionState: unusedMethod,
-    createBrowserSession: unusedMethod,
-    exchangeBootstrapCredentialForAccessToken: unusedMethod,
-    renewAccessToken: unusedMethod,
-    createPairingLink: unusedMethod,
-    issueConnectCredential: unusedMethod,
-    approveConnectDevice: unusedMethod,
-    connectRequestsShowingCode: unusedMethod,
-    connectDevicesShowingCode: unusedMethod,
-    listConnectDevices: unusedMethod,
-    revokeConnectDevice: unusedMethod,
-    issuePairingCredential: unusedMethod,
-    issueStartupPairingCredential: unusedMethod,
-    listPairingLinks: unusedMethod,
-    revokePairingLink: unusedMethod,
-    issueSession: unusedMethod,
-    listSessions: unusedMethod,
-    revokeSession: unusedMethod,
-    listClientSessions: unusedMethod,
-    revokeClient: unusedMethod,
-    revokeClientSession: unusedMethod,
-    revokeOtherClientSessions: unusedMethod,
-    authenticateHttpRequest: unusedMethod,
-    authenticateWebSocketUpgrade: unusedMethod,
-    issueWebSocketTicket: unusedMethod,
-    issueStartupPairingUrl: unusedMethod,
-    authenticateMcpClient: unusedMethod,
-    revokeMcpClientToken: unusedMethod,
-    otherSessionRevocationCount: unusedEffect,
-    issueMcpClientSession: unusedMethod,
-    consumeMcpApprovalCode: unusedMethod,
-    ...overrides,
-  });
-
-const makeExternalLauncher = (
-  overrides: Partial<ExternalLauncher.ExternalLauncher["Service"]> = {},
-): ExternalLauncher.ExternalLauncher["Service"] =>
-  ExternalLauncher.ExternalLauncher.of({
-    resolveAvailableEditors: unusedMethod,
-    resolveFileManagerRevealKind: unusedMethod,
-    resolveSettledAvailableEditors: unusedMethod,
-    resolveSettledFileManagerRevealKind: unusedMethod,
-    launchBrowser: unusedMethod,
-    launchEditor: unusedMethod,
-    ...overrides,
-  });
-
-const makeGitWorkflowService = (
-  overrides: Partial<GitWorkflowService.GitWorkflowService["Service"]> = {},
-): GitWorkflowService.GitWorkflowService["Service"] =>
-  GitWorkflowService.GitWorkflowService.of({
-    repositoryRoot: unusedMethod,
-    hasCommit: unusedMethod,
-    hasRefNamed: unusedMethod,
-    status: unusedMethod,
-    localStatus: unusedMethod,
-    currentBranch: unusedMethod,
-    upstreamDivergence: unusedMethod,
-    remoteStatus: unusedMethod,
-    invalidateLocalStatus: unusedMethod,
-    invalidateRemoteStatus: unusedMethod,
-    readStatusRefreshRefs: unusedMethod,
-    readStatusPoll: unusedMethod,
-    readRefSnapshot: unusedMethod,
-    invalidateStatus: unusedMethod,
-    headPath: unusedMethod,
-    pullCurrentBranch: unusedMethod,
-    autoPullDefaultBranch: unusedMethod,
-    runStackedAction: unusedMethod,
-    resolvePullRequest: unusedMethod,
-    preparePullRequestThread: unusedMethod,
-    listRefs: unusedMethod,
-    createWorktree: unusedMethod,
-    updateWorktreeSubmodules: unusedMethod,
-    listLocalBranchNames: unusedMethod,
-    fetchRemote: unusedMethod,
-    remoteExists: unusedMethod,
-    remoteBranchExists: unusedMethod,
-    resolvePrimaryRemoteName: unusedMethod,
-    resolvePublishedBranchRef: unusedMethod,
-    resolveRemoteTrackingCommit: unusedMethod,
-    resolveWorktreeBaseRemote: unusedMethod,
-    fetchWorktreeBaseCommit: unusedMethod,
-    resolveDefaultBranchName: unusedMethod,
-    removeWorktree: unusedMethod,
-    pruneWorktrees: unusedMethod,
-    deleteLocalBranch: unusedMethod,
-    createRef: unusedMethod,
-    switchRef: unusedMethod,
-    renameBranch: unusedMethod,
-    ...overrides,
-  });
-
-const makeLayoutCommandApprovalWrites = (
-  overrides: Partial<LayoutCommandApprovalWrites.LayoutCommandApprovalWrites["Service"]> = {},
-): LayoutCommandApprovalWrites.LayoutCommandApprovalWrites["Service"] =>
-  LayoutCommandApprovalWrites.LayoutCommandApprovalWrites.of({
-    set: unusedMethod,
-    ...overrides,
-  });
-
-const makeManagedProjectFolders = (
-  overrides: Partial<ManagedProjectFolders.ManagedProjectFolders["Service"]> = {},
-): ManagedProjectFolders.ManagedProjectFolders["Service"] =>
-  ManagedProjectFolders.ManagedProjectFolders.of({
-    scratchRoot: unusedEffect,
-    settledScratchRoot: unusedEffect,
-    ensureScratchProject: unusedEffect,
-    isScratchProject: unusedMethod,
-    folderForThread: unusedMethod,
-    namedProjectsRoot: "/unused",
-    createNamedProject: unusedMethod,
-    ...overrides,
-  });
-
-const makePairingGrantStore = (
-  overrides: Partial<PairingGrantStore.PairingGrantStore["Service"]> = {},
-): PairingGrantStore.PairingGrantStore["Service"] =>
-  PairingGrantStore.PairingGrantStore.of({
-    issueOneTimeToken: unusedMethod,
-    findPendingConnect: unusedMethod,
-    recordConnectRequestClient: unusedMethod,
-    approveConnectRequest: unusedMethod,
-    isConnectDeviceTrusted: unusedMethod,
-    trustConnectDevice: unusedMethod,
-    listConnectDevices: unusedMethod,
-    revokeConnectDevice: unusedMethod,
-    revokeConnectDevicesExcept: unusedMethod,
-    listActive: unusedMethod,
-    streamChanges: unusedStream,
-    revoke: unusedMethod,
-    consume: unusedMethod,
-    ...overrides,
-  });
-
-const makeProjectEnrichmentService = (
-  overrides: Partial<ProjectEnrichment.ProjectEnrichmentService["Service"]> = {},
-): ProjectEnrichment.ProjectEnrichmentService["Service"] =>
-  ProjectEnrichment.ProjectEnrichmentService.of({
-    peek: unusedMethod,
-    request: unusedMethod,
-    getAvailable: unusedMethod,
-    readRepositoryIdentity: unusedMethod,
-    invalidate: unusedMethod,
-    refreshRepositoryIdentity: unusedMethod,
-    subscribeChanges: unusedEffect,
-    ...overrides,
-  });
-
-const makeProjectService = (
-  overrides: Partial<ProjectService.ProjectService["Service"]> = {},
-): ProjectService.ProjectService["Service"] =>
-  ProjectService.ProjectService.of({
-    create: unusedMethod,
-    bootstrap: unusedMethod,
-    update: unusedMethod,
-    finishClone: unusedMethod,
-    delete: unusedMethod,
-    getById: unusedMethod,
-    getByWorkspaceRoot: unusedMethod,
-    workspaceScanDirectory: unusedMethod,
-    snapshot: unusedEffect,
-    listPage: unusedMethod,
-    getShell: unusedMethod,
-    listShells: unusedMethod,
-    topologyRevision: unusedEffect,
-    ...overrides,
-  });
-
-const makeProjectStoreV2 = (
-  overrides: Partial<ProjectStore.ProjectStoreV2["Service"]> = {},
-): ProjectStore.ProjectStoreV2["Service"] =>
-  ProjectStore.ProjectStoreV2.of({
-    apply: unusedMethod,
-    get: unusedMethod,
-    list: unusedMethod,
-    findActiveByWorkspaceRoot: unusedMethod,
-    getShell: unusedMethod,
-    listShells: unusedMethod,
-    ...overrides,
-  });
-
-const makeProviderInstanceRegistry = (
-  overrides: Partial<ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]> = {},
-): ProviderInstanceRegistry.ProviderInstanceRegistry["Service"] =>
-  ProviderInstanceRegistry.ProviderInstanceRegistry.of({
-    getInstance: unusedMethod,
-    listInstances: unusedEffect,
-    listUnavailable: unusedEffect,
-    streamChanges: unusedStream,
-    subscribeChanges: unusedEffect,
-    ...overrides,
-  });
-
-const makeProviderRegistry = (
-  overrides: Partial<ProviderRegistry.ProviderRegistry["Service"]> = {},
-): ProviderRegistry.ProviderRegistry["Service"] =>
-  ProviderRegistry.ProviderRegistry.of({
-    getProviders: unusedEffect,
-    refresh: unusedMethod,
-    refreshInstance: unusedMethod,
-    reloadSecretsAndRefresh: unusedMethod,
-    rebuildMissingAndRefresh: unusedEffect,
-    applySecretAndRefresh: unusedMethod,
-    prepareUpdate: unusedMethod,
-    refreshAfterUpdate: unusedMethod,
-    refreshWorkspaceSnapshot: unusedMethod,
-    runtimeModeLimits: unusedMethod,
-    invalidateModelCaches: unusedMethod,
-    refreshModelCatalog: unusedEffect,
-    refreshUsageLimits: unusedMethod,
-    getProviderMaintenanceCapabilitiesForInstance: unusedMethod,
-    setProviderMaintenanceActionState: unusedMethod,
-    streamChanges: unusedStream,
-    ...overrides,
-  });
-
-const makeRemoteOpenTargets = (
-  overrides: Partial<RemoteOpenTargets.RemoteOpenTargets["Service"]> = {},
-): RemoteOpenTargets.RemoteOpenTargets["Service"] =>
-  RemoteOpenTargets.RemoteOpenTargets.of({
-    resolveTargets: unusedMethod,
-    resolveSettledTargets: unusedMethod,
-    ...overrides,
-  });
-
-const makeServerBrowser = (
-  overrides: Partial<ServerBrowser.ServerBrowser["Service"]> = {},
-): ServerBrowser.ServerBrowser["Service"] =>
-  ServerBrowser.ServerBrowser.of({
-    attachViewer: unusedMethod,
-    answerFileChooser: unusedMethod,
-    openDownload: unusedMethod,
-    clearProfile: unusedMethod,
-    profileReporter: unusedEffect,
-    ...overrides,
-  });
-
-const layerDefaultServerBrowser = Layer.succeed(ServerBrowser.ServerBrowser, makeServerBrowser());
-
-const makeServerEnvironment = (
-  overrides: Partial<ServerEnvironment.ServerEnvironment["Service"]> = {},
-): ServerEnvironment.ServerEnvironment["Service"] =>
-  ServerEnvironment.ServerEnvironment.of({
-    getEnvironmentId: unusedEffect,
-    getDescriptor: unusedEffect,
-    ...overrides,
-  });
-
-const makeSessionStore = (
-  overrides: Partial<SessionStore.SessionStore["Service"]> = {},
-): SessionStore.SessionStore["Service"] =>
-  SessionStore.SessionStore.of({
-    cookieName: "config-test",
-    legacyCookieName: undefined,
-    issue: unusedMethod,
-    renew: unusedMethod,
-    verify: unusedMethod,
-    extend: unusedMethod,
-    issueWebSocketToken: unusedMethod,
-    verifyWebSocketToken: unusedMethod,
-    listActive: unusedMethod,
-    streamChanges: unusedStream,
-    awaitInvalidation: unusedMethod,
-    revoke: unusedMethod,
-    revokeAllExcept: unusedMethod,
-    proofKeyThumbprintOf: unusedMethod,
-    revokeByProofKey: unusedMethod,
-    markConnected: unusedMethod,
-    markDisconnected: unusedMethod,
-    ...overrides,
-  });
-
-const makeTaskFolders = (
-  overrides: Partial<TaskFolders.TaskFolders["Service"]> = {},
-): TaskFolders.TaskFolders["Service"] =>
-  TaskFolders.TaskFolders.of({
-    plan: unusedMethod,
-    create: unusedMethod,
-    createForProjectFolder: unusedMethod,
-    addRepository: unusedMethod,
-    find: unusedMethod,
-    remove: unusedMethod,
-    removeWorktree: unusedMethod,
-    worktreeThreadIds: unusedMethod,
-    renameBranch: unusedMethod,
-    restore: unusedMethod,
-    layoutCommands: unusedMethod,
-    ...overrides,
-  });
-
-const makeThreadManagementService = (
-  overrides: Partial<ThreadManagement.ThreadManagementService["Service"]> = {},
-): ThreadManagement.ThreadManagementService["Service"] =>
-  ThreadManagement.ThreadManagementService.of({
-    searchThreadStream: unusedStreamMethod,
-    searchThread: unusedMethod,
-    ensureLegacyTranscript: unusedMethod,
-    dispatch: unusedMethod,
-    getThreadHistoryPage: unusedMethod,
-    getTimelinePage: unusedMethod,
-    getMessageCount: unusedMethod,
-    getRunCount: unusedMethod,
-    getMessagesById: unusedMethod,
-    getTurnItem: unusedMethod,
-    getThreadRecords: unusedMethod,
-    getWorkspaceMoveBlocker: unusedMethod,
-    hasUnsettledCheckpointCapture: unusedMethod,
-    hasUnreadSteer: unusedMethod,
-    awaitActiveSteerDelivery: unusedMethod,
-    getThreadProjection: unusedMethod,
-    getCheckpointContext: unusedMethod,
-    getThreadSnapshot: unusedMethod,
-    getThreadTranscript: unusedMethod,
-    getThreadSnapshotWindow: unusedMethod,
-    getProjectThreadRecords: unusedMethod,
-    getAgentAwarenessSnapshot: unusedMethod,
-    getShellSnapshot: unusedMethod,
-    listActiveSubagentThreadIds: unusedMethod,
-    countThreads: unusedMethod,
-    listActiveShellIndex: unusedMethod,
-    listOlderSettledThreads: unusedMethod,
-    readShellSnapshot: unusedMethod,
-    getThreadShell: unusedMethod,
-    listAppOwnedChildThreadIds: unusedMethod,
-    findAppOwnedTaskThreadId: unusedMethod,
-    getThreadLinkMetadata: unusedMethod,
-    getThreadTitles: unusedMethod,
-    listProjectThreads: unusedMethod,
-    sendToThread: unusedMethod,
-    steerQueuedRun: unusedMethod,
-    submitRunOutput: unusedMethod,
-    assertProviderInstanceEnabled: unusedMethod,
-    isProviderInstanceEnabledForProject: unusedMethod,
-    hasReceipt: unusedMethod,
-    waitForThread: unusedMethod,
-    settleAfterRun: unusedMethod,
-    settleThread: unusedMethod,
-    interruptThread: unusedMethod,
-    stopWorkflow: unusedMethod,
-    forceStopThread: unusedMethod,
-    awaitBackgroundTasks: unusedMethod,
-    stopDelegatedTasks: unusedMethod,
-    getThreadEventSequence: unusedMethod,
-    recoverDelegatedTask: unusedMethod,
-    cancelDelegatedTask: unusedMethod,
-    delegatedTaskResultPending: unusedMethod,
-    streamStoredEvents: unusedStream,
-    streamStoredEventsFrom: unusedStreamMethod,
-    streamDomainEvents: unusedStream,
-    streamDomainEventsFrom: unusedStreamMethod,
-    ...overrides,
-  });
-
-const makeUsageLimitSources = (
-  overrides: Partial<UsageLimitSources.UsageLimitSources["Service"]> = {},
-): UsageLimitSources.UsageLimitSources["Service"] =>
-  UsageLimitSources.UsageLimitSources.of({
-    current: unusedEffect,
-    streamChanges: unusedStream,
-    refresh: unusedEffect,
-    consumeResetCredit: unusedMethod,
-    ...overrides,
-  });
-
-const makeVcsProcess = (
-  overrides: Partial<VcsProcess.VcsProcess["Service"]> = {},
-): VcsProcess.VcsProcess["Service"] =>
-  VcsProcess.VcsProcess.of({
-    run: unusedMethod,
-    ...overrides,
-  });
-
-const makeVcsStatusBroadcaster = (
-  overrides: Partial<VcsStatusBroadcaster.VcsStatusBroadcaster["Service"]> = {},
-): VcsStatusBroadcaster.VcsStatusBroadcaster["Service"] =>
-  VcsStatusBroadcaster.VcsStatusBroadcaster.of({
-    streamBranchStatus: unusedStreamMethod,
-    refreshBranchStatus: unusedMethod,
-    streamBranchChanges: unusedStream,
-    getStatus: unusedMethod,
-    refreshLocalStatus: unusedMethod,
-    refreshAfterCheckout: unusedMethod,
-    refreshStatus: unusedMethod,
-    refreshPullRequestStatus: unusedMethod,
-    streamStatus: unusedStreamMethod,
-    ...overrides,
-  });
-
-const makeWorkflows = (
-  overrides: Partial<Workflows.Workflows["Service"]> = {},
-): Workflows.Workflows["Service"] =>
-  Workflows.Workflows.of({
-    start: unusedMethod,
-    signal: unusedMethod,
-    answer: unusedMethod,
-    resume: unusedMethod,
-    cancel: unusedMethod,
-    withdraw: unusedMethod,
-    get: unusedMethod,
-    list: unusedMethod,
-    about: unusedMethod,
-    waitFor: unusedMethod,
-    questions: unusedEffect,
-    unfinished: unusedEffect,
-    hooks: unusedEffect,
-    deliver: unusedMethod,
-    stored: unusedMethod,
-    storeSet: unusedMethod,
-    storeDelete: unusedMethod,
-    watch: unusedStream,
-    counts: unusedStream,
-    sweep: unusedEffect,
-    ...overrides,
-  });
+const layerConfigSources = LayoutCommandApprovalWrites.layer.pipe(
+  Layer.provideMerge(layerWsRpcConfigSources),
+);
 
 const ReplayTestLayer = OrchestrationEventStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -979,15 +559,13 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
     const now = "2026-01-05T00:00:00.000Z";
     const threadId = ThreadId.make("thread:replay");
     const projectId = ProjectId.make("project:replay");
-    const project = {
+    const project = makeTestProjectShell({
       id: projectId,
       title: "Replay",
       workspaceRoot: "/tmp/replay",
-      defaultModelSelection: null,
-      scripts: [],
       createdAt: now,
       updatedAt: now,
-    } satisfies OrchestrationProjectShell;
+    });
     const insert = (version: number, unknown = false) => sql<{ sequence: number }>`
         INSERT INTO orchestration_events (
           event_id, aggregate_kind, stream_id, stream_version, event_type,
@@ -1358,15 +936,13 @@ it.effect(
       const now = "2026-10-27T00:00:00.000Z";
       const subagentId = ThreadId.make("thread:filtered-subagent");
       const projectId = ProjectId.make("project:filtered-replay");
-      const project = {
+      const project = makeTestProjectShell({
         id: projectId,
         title: "Filtered",
         workspaceRoot: "/tmp/filtered",
-        defaultModelSelection: null,
-        scripts: [],
         createdAt: now,
         updatedAt: now,
-      } satisfies OrchestrationProjectShell;
+      });
       let nextVersion = 0;
       const insertProject = (sequence?: number) =>
         sequence === undefined
@@ -2313,910 +1889,104 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-// Build the production RPC layer; unrelated capabilities fail if this test calls them.
-const layerWsRpcTestDefaults = Layer.mergeAll(
-  ModelManifest.layerTest,
-  PortScanner.layerTest,
-  ProviderInstanceRegistry.layerEmpty,
-  ProviderRegistry.layerEmpty,
-  ServerLifecycleEvents.layer,
-  WorktreeSetupTracker.layer,
-  ThreadViewers.layer,
-  McpProviderSessions.layer,
-  Workflows.layerDisabled,
-  FeatureFlags.layerTest(),
-  Layer.succeed(
-    AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
-    makeAcpRegistryRuntimeCoordinator(),
-  ),
-  Layer.succeed(AcpRegistrySessions.AcpRegistrySessions, makeAcpRegistrySessions()),
-  Layer.succeed(AcpRegistrySupport.AcpRegistryCatalog, makeAcpRegistryCatalog()),
-  Layer.succeed(AgentSessionImporter.AgentSessionImporter, makeAgentSessionImporter()),
-  Layer.succeed(
-    AgentSessionScanner.AgentSessionScanner,
-    AgentSessionScanner.AgentSessionScanner.of({
-      scan: unusedEffect,
-      recentThreads: unusedStreamMethod,
-    }),
-  ),
-  Layer.succeed(AnalyticsService.AnalyticsService, makeAnalyticsService()),
-  Layer.succeed(
-    AntigravityInstallation.AntigravityInstallation,
-    AntigravityInstallation.AntigravityInstallation.of({
-      managedDirectory: "/unused",
-      supported: true,
-      resolve: unusedMethod,
-      acquire: unusedMethod,
-      compatibility: unusedMethod,
-      resolveCompatiblePath: unusedMethod,
-      start: unusedEffect,
-      cancel: unusedMethod,
-      state: unusedEffect,
-      changes: unusedStream,
-      latestVersion: unusedEffect,
-      latestVersionChanges: unusedStream,
-      checkForUpdate: unusedEffect,
-      fetchChannelVersion: unusedEffect,
-      invalidateUpdateCheck: unusedEffect,
-      remove: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    BackgroundPolicy.BackgroundPolicy,
-    BackgroundPolicy.BackgroundPolicy.of({
-      reportClientActivity: unusedMethod,
-      removeRpcClient: unusedMethod,
-      snapshot: unusedEffect,
-      shouldRunScopeWork: unusedMethod,
-      shouldRunOpportunisticWork: unusedEffect,
-      shouldRunHostWork: unusedEffect,
-    }),
-  ),
-  Layer.succeed(
-    BuiltInDrivers.SourceControlDrivers,
-    BuiltInDrivers.SourceControlDrivers.of({
-      kinds: [],
-      get: unusedMethod,
-      loaded: () => [],
-    }),
-  ),
-  Layer.succeed(
-    CheckpointDiffQuery.CheckpointDiffQuery,
-    CheckpointDiffQuery.CheckpointDiffQuery.of({
-      getTurnDiff: unusedMethod,
-      getFullThreadDiff: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    CodexInstallation.CodexInstallation,
-    CodexInstallation.CodexInstallation.of({
-      managedDirectory: "/unused",
-      resolve: unusedMethod,
-      acquire: unusedMethod,
-      compatibility: unusedMethod,
-      start: unusedEffect,
-      cancel: unusedMethod,
-      state: unusedEffect,
-      changes: unusedStream,
-      checkForUpdate: unusedEffect,
-      remove: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    CommandOutputHub.CommandOutputHub,
-    CommandOutputHub.CommandOutputHub.of({
-      append: unusedMethod,
-      finish: unusedMethod,
-      withLiveOutput: unusedMethod,
-      subscribe: unusedStreamMethod,
-    }),
-  ),
-  Layer.succeed(
-    DatabaseStorage.DatabaseStorage,
-    DatabaseStorage.DatabaseStorage.of({
-      reclaim: unusedEffect,
-      status: unusedStream,
-      requestReclaim: unusedEffect,
-    }),
-  ),
-  Layer.succeed(
-    DeviceService.DeviceService,
-    DeviceService.DeviceService.of({
-      testHost: unusedMethod,
-      easAccount: unusedMethod,
-      simlockIdentity: unusedMethod,
-      agentTarget: unusedMethod,
-      agentLauncher: unusedMethod,
-      state: unusedEffect,
-      subscribe: unusedEffect,
-      configure: unusedMethod,
-      list: unusedEffect,
-      updateTool: unusedMethod,
-      inspect: unusedEffect,
-      retryHost: unusedMethod,
-      open: unusedMethod,
-      close: unusedMethod,
-      shutdown: unusedMethod,
-      detail: unusedMethod,
-      action: unusedMethod,
-      screenshot: unusedMethod,
-      locateDevice: unusedMethod,
-      locateSession: unusedMethod,
-      readiness: unusedMethod,
-      readinessIfSupported: unusedMethod,
-      agentReadinessIfSupported: unusedMethod,
-      currentReadiness: unusedMethod,
-      sessionsForThread: unusedMethod,
-      agentClaims: unusedMethod,
-      releaseIdleClaim: unusedMethod,
-    }),
-  ),
-  Layer.succeed(DirectEndpoints.DirectEndpoints, makeDirectEndpoints()),
-  Layer.succeed(EnvironmentAuth.EnvironmentAuth, makeEnvironmentAuth()),
-  Layer.succeed(
-    EnvironmentTheme.EnvironmentThemeService,
-    EnvironmentTheme.EnvironmentThemeService.of({
-      current: unusedEffect,
-      read: unusedMethod,
-      apply: unusedMethod,
-      streamChanges: unusedStream,
-    }),
-  ),
-  Layer.succeed(ExternalLauncher.ExternalLauncher, makeExternalLauncher()),
-  Layer.succeed(
-    FeedbackStore.FeedbackStore,
-    FeedbackStore.FeedbackStore.of({
-      store: unusedMethod,
-      showCard: unusedMethod,
-      answer: unusedMethod,
-    }),
-  ),
-  Layer.succeed(GitWorkflowService.GitWorkflowService, makeGitWorkflowService()),
-  Layer.succeed(
-    GuestShareService.GuestShareService,
-    GuestShareService.GuestShareService.of({
-      create: unusedMethod,
-      redeem: unusedMethod,
-      check: unusedMethod,
-      submit: unusedMethod,
-      stream: unusedMethod,
-      render: unusedMethod,
-      item: unusedMethod,
-      history: unusedMethod,
-      commandOutput: unusedMethod,
-      attachment: unusedMethod,
-      media: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    HostResources.HostResources,
-    HostResources.HostResources.of({
-      read: unusedEffect,
-      pressure: unusedStream,
-      readPressure: unusedEffect,
-    }),
-  ),
-  Layer.succeed(
-    IssueService.IssueService,
-    IssueService.IssueService.of({
-      list: unusedMethod,
-      summaries: unusedMethod,
-      detail: unusedMethod,
-      linkMetadata: unusedMethod,
-      comments: unusedMethod,
-      templates: unusedMethod,
-      candidates: unusedMethod,
-      create: unusedMethod,
-      comment: unusedMethod,
-      update: unusedMethod,
-      setState: unusedMethod,
-      react: unusedMethod,
-      projectScope: unusedMethod,
-      resolveUrl: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    IssueTrackerConnections.IssueTrackerConnections,
-    IssueTrackerConnections.IssueTrackerConnections.of({
-      list: unusedEffect,
-      connect: unusedMethod,
-      bindProject: unusedMethod,
-    }),
-  ),
-  Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, makeManagedProjectFolders()),
-  Layer.succeed(
-    McpAppRequests.McpAppRequests,
-    McpAppRequests.McpAppRequests.of({
-      callTool: unusedMethod,
-      toolInfo: unusedMethod,
-      readResource: unusedMethod,
-      updateModelContext: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    McpSignIn.McpSignIn,
-    McpSignIn.McpSignIn.of({
-      start: unusedMethod,
-      complete: unusedMethod,
-      gatewayServers: unusedEffect,
-      serverIcons: unusedEffect,
-      gatewaySignInStart: unusedMethod,
-      gatewaySignInComplete: unusedMethod,
-      gatewaySignOut: unusedMethod,
-      saveServer: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    NativeChildWorkQuery.NativeChildWorkQuery,
-    NativeChildWorkQuery.NativeChildWorkQuery.of({
-      getNativeChildWork: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    NpmRelease.NpmRelease,
-    NpmRelease.NpmRelease.of({
-      get: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    Orchestrator.OrchestratorV2,
-    Orchestrator.OrchestratorV2.of({
-      resumeQueuedRuns: unusedEffect,
-      recoverDelegatedTasks: unusedEffect,
-      recoverDelegatedTask: unusedMethod,
-      cancelDelegatedTask: unusedMethod,
-      delegatedTaskResultPending: unusedMethod,
-      interruptRunFollowingRestart: unusedMethod,
-      restartContinuationPending: unusedMethod,
-      awaitRestartContinuation: unusedMethod,
-      dispatch: unusedMethod,
-      autoArmLimitRecovery: unusedMethod,
-      searchThreadStream: unusedStreamMethod,
-      searchThread: unusedMethod,
-      getThreadHistoryPage: unusedMethod,
-      getTimelinePage: unusedMethod,
-      getMessageCount: unusedMethod,
-      getRunCount: unusedMethod,
-      getMessagesById: unusedMethod,
-      getTranscriptByteFloor: unusedMethod,
-      getTurnItem: unusedMethod,
-      getThreadRecords: unusedMethod,
-      getWorkspaceMoveBlocker: unusedMethod,
-      hasUnsettledCheckpointCapture: unusedMethod,
-      hasUnreadSteer: unusedMethod,
-      awaitActiveSteerDelivery: unusedMethod,
-      listAppOwnedChildThreadIds: unusedMethod,
-      findAppOwnedTaskThreadId: unusedMethod,
-      getThreadProjection: unusedMethod,
-      getCheckpointContext: unusedMethod,
-      getThreadSnapshot: unusedMethod,
-      getThreadSnapshotWindow: unusedMethod,
-      getPullRequestSnapshot: unusedMethod,
-      getAgentAwarenessSnapshot: unusedMethod,
-      getShellSnapshot: unusedMethod,
-      listActiveSubagentThreadIds: unusedMethod,
-      countThreads: unusedMethod,
-      listActiveShellIndex: unusedMethod,
-      listActiveThreads: unusedMethod,
-      listOlderSettledThreads: unusedMethod,
-      readShellSnapshot: unusedMethod,
-      getThreadShell: unusedMethod,
-      findGuestShareThreadId: unusedMethod,
-      getThreadLinkMetadata: unusedMethod,
-      getThreadTitles: unusedMethod,
-      getThreadEventSequence: unusedMethod,
-      streamStoredEvents: unusedStream,
-      streamStoredEventsFrom: unusedStreamMethod,
-      streamDomainEvents: unusedStream,
-      streamDomainEventsFrom: unusedStreamMethod,
-    }),
-  ),
-  Layer.succeed(
-    OtlpEndpointCheck.OtlpEndpointCheck,
-    OtlpEndpointCheck.OtlpEndpointCheck.of({
-      check: unusedMethod,
-    }),
-  ),
-  Layer.succeed(PairingGrantStore.PairingGrantStore, makePairingGrantStore()),
-  Layer.succeed(
-    PeerClientPairing.PeerClientPairing,
-    PeerClientPairing.PeerClientPairing.of({
-      request: unusedMethod,
-      requestForLink: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    PeerLinkRequests.PeerLinkRequests,
-    PeerLinkRequests.PeerLinkRequests.of({
-      request: unusedMethod,
-      answer: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    PeerLinks.PeerLinks,
-    PeerLinks.PeerLinks.of({
-      link: unusedMethod,
-      linkUnlessLinked: unusedMethod,
-      list: unusedEffect,
-      names: unusedEffect,
-      get: unusedMethod,
-      unlink: unusedMethod,
-      resolve: unusedMethod,
-      recordOutcome: unusedMethod,
-      recordExpiry: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    PeerThreadRelay.PeerThreadRelay,
-    PeerThreadRelay.PeerThreadRelay.of({
-      subscribe: unusedStreamMethod,
-      historyPage: unusedMethod,
-      item: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ProcessDiagnostics.ProcessDiagnostics,
-    ProcessDiagnostics.ProcessDiagnostics.of({
-      read: unusedEffect,
-      signal: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ProcessResourceMonitor.ProcessResourceMonitor,
-    ProcessResourceMonitor.ProcessResourceMonitor.of({
-      readHistory: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ProjectCloneTracker.ProjectCloneTracker,
-    ProjectCloneTracker.ProjectCloneTracker.of({
-      start: unusedMethod,
-      cancel: unusedMethod,
-      retry: unusedMethod,
-      discard: unusedMethod,
-      get: unusedMethod,
-      stream: unusedStream,
-    }),
-  ),
-  Layer.succeed(ProjectEnrichment.ProjectEnrichmentService, makeProjectEnrichmentService()),
-  Layer.succeed(
-    ProjectFaviconResolver.ProjectFaviconResolver,
-    ProjectFaviconResolver.ProjectFaviconResolver.of({
-      resolvePath: unusedMethod,
-      invalidate: unusedMethod,
-    }),
-  ),
-  Layer.succeed(ProjectService.ProjectService, makeProjectService()),
-  Layer.succeed(
-    ProjectSetupScriptRunner.ProjectSetupScriptRunner,
-    ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
-      runForThread: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ProviderAuthService.ProviderAuthService,
-    ProviderAuthService.ProviderAuthService.of({
-      reconnectProfile: unusedMethod,
-      importProfile: unusedMethod,
-      start: unusedMethod,
-      complete: unusedMethod,
-      respond: unusedMethod,
-      cancel: unusedMethod,
-      removeMethod: unusedMethod,
-      logout: unusedMethod,
-      subscribe: unusedStreamMethod,
-      tryHandlePromptCommand: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ProviderInstallation.ProviderInstallation,
-    ProviderInstallation.ProviderInstallation.of({
-      start: unusedMethod,
-      cancel: unusedMethod,
-      subscribe: unusedStreamMethod,
-      remove: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ProviderLatestVersions.ProviderLatestVersions,
-    ProviderLatestVersions.ProviderLatestVersions.of({
-      cached: unusedMethod,
-      lastKnown: unusedMethod,
-      invalidate: unusedMethod,
-      invalidateAll: unusedEffect,
-    }),
-  ),
-  Layer.succeed(
-    ProviderMaintenanceRunner.ProviderMaintenanceRunner,
-    ProviderMaintenanceRunner.ProviderMaintenanceRunner.of({
-      updateProvider: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ProviderSessionManager.ProviderSessionManagerV2,
-    ProviderSessionManager.ProviderSessionManagerV2.of({
-      shutdown: unusedEffect,
-      open: unusedMethod,
-      checkCompatible: unusedMethod,
-      get: unusedMethod,
-      isLive: unusedMethod,
-      close: unusedMethod,
-      closeInstance: unusedMethod,
-      release: unusedMethod,
-      detach: unusedMethod,
-      holdForTurnStart: unusedMethod,
-      releaseUnlessBusy: unusedMethod,
-      otherWorkingThreads: unusedMethod,
-      forgetLoadedProviderThread: unusedMethod,
-      subscribePromptSuggestion: unusedStreamMethod,
-    }),
-  ),
-  Layer.succeed(
-    PullRequestReviewGuideService.PullRequestReviewGuideService,
-    PullRequestReviewGuideService.PullRequestReviewGuideService.of({
-      get: unusedMethod,
-      generate: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    PullRequestService.PullRequestService,
-    PullRequestService.PullRequestService.of({
-      list: unusedMethod,
-      listStats: unusedMethod,
-      filterOptions: unusedMethod,
-      routing: unusedMethod,
-      routingIdentity: unusedMethod,
-      withRoutingCredential: unusedMethod,
-      summary: unusedMethod,
-      batchesReads: unusedMethod,
-      stack: unusedMethod,
-      subscribeMerges: unusedEffect,
-      subscribeStateChanges: unusedEffect,
-      reportState: unusedMethod,
-      subscribeRefreshes: unusedStream,
-      subscribeRefreshEvents: unusedStream,
-      subscribeLinkedThreadRefreshes: unusedStream,
-      notifyLinkedThreadsChanged: unusedEffect,
-      refreshAfterTurn: unusedMethod,
-      withSharedProjectReads: unusedMethod,
-      detail: unusedMethod,
-      preview: unusedMethod,
-      checks: unusedMethod,
-      watchFingerprint: unusedMethod,
-      activity: unusedMethod,
-      changes: unusedStreamMethod,
-      servesProject: unusedMethod,
-      addressedProject: unusedMethod,
-      threadComments: unusedMethod,
-      diff: unusedMethod,
-      diffFileContents: unusedMethod,
-      filesViewed: unusedMethod,
-      setFilesViewed: unusedMethod,
-      changeBreakdown: unusedMethod,
-      runAction: unusedMethod,
-      checkLogs: unusedMethod,
-      rerunChecks: unusedMethod,
-      update: unusedMethod,
-      comment: unusedMethod,
-      updateComment: unusedMethod,
-      submitReview: unusedMethod,
-      replyToThread: unusedMethod,
-      setThreadResolution: unusedMethod,
-      setReaction: unusedMethod,
-      reviewerCandidates: unusedMethod,
-      requestReviewers: unusedMethod,
-      labelCandidates: unusedMethod,
-      setLabels: unusedMethod,
-      invalidate: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    PullRequestSyncReactor.PullRequestSyncReactor,
-    PullRequestSyncReactor.PullRequestSyncReactor.of({
-      start: unusedMethod,
-      drain: unusedEffect,
-      requestSync: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    RelayClient.RelayClient,
-    RelayClient.RelayClient.of({
-      resolve: unusedEffect,
-      install: unusedEffect,
-      installWithProgress: unusedMethod,
-      pruneManagedVersions: unusedEffect,
-    }),
-  ),
-  Layer.succeed(RemoteOpenTargets.RemoteOpenTargets, makeRemoteOpenTargets()),
-  Layer.succeed(
-    RepositoryIdentityResolver.RepositoryIdentityResolver,
-    RepositoryIdentityResolver.RepositoryIdentityResolver.of({
-      resolve: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ResourceTelemetry.ResourceTelemetry,
-    ResourceTelemetry.ResourceTelemetry.of({
-      latest: unusedEffect,
-      changes: unusedStream,
-      subscribe: unusedEffect,
-      readHistory: unusedMethod,
-      refresh: unusedEffect,
-      retry: unusedEffect,
-    }),
-  ),
-  Layer.succeed(
-    ReviewService.ReviewService,
-    ReviewService.ReviewService.of({
-      getBranchCommits: unusedMethod,
-      getDiffPreview: unusedMethod,
-      getDiffFileContents: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ScheduledTasks.ScheduledTaskService,
-    ScheduledTasks.ScheduledTaskService.of({
-      list: unusedMethod,
-      find: unusedMethod,
-      findSettled: unusedMethod,
-      subscribeList: unusedStreamMethod,
-      upsert: unusedMethod,
-      setEnabled: unusedMethod,
-      delete: unusedMethod,
-      deleteForThread: unusedMethod,
-      moveThreadTasks: unusedMethod,
-      runNow: unusedMethod,
-      rotateWebhookToken: unusedMethod,
-      listWebhookDeliveries: unusedMethod,
-      getWebhookDelivery: unusedMethod,
-      triggerWebhook: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    SecretCheck.SecretCheck,
-    SecretCheck.SecretCheck.of({
-      check: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    SecretRequests.SecretRequests,
-    SecretRequests.SecretRequests.of({
-      answer: unusedMethod,
-      savedRef: unusedMethod,
-      consume: unusedMethod,
-      saveToFile: unusedMethod,
-      savePasted: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    SecretResolver.SecretResolver,
-    SecretResolver.SecretResolver.of({
-      read: unusedMethod,
-      invalidate: unusedMethod,
-      label: unusedMethod,
-    }),
-  ),
-  layerDefaultServerBrowser,
-  Layer.succeed(ServerEnvironment.ServerEnvironment, makeServerEnvironment()),
-  Layer.succeed(
-    ServerRuntimeStartup.ServerRuntimeStartup,
-    ServerRuntimeStartup.ServerRuntimeStartup.of({
-      awaitCommandReady: unusedEffect,
-      markHttpListening: unusedEffect,
-      enqueueCommand: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ServerSelfUpdate.ServerSelfUpdate,
-    ServerSelfUpdate.ServerSelfUpdate.of({
-      update: unusedMethod,
-      commitDesktopUpdate: unusedMethod,
-    }),
-  ),
-  Layer.succeed(SessionStore.SessionStore, makeSessionStore()),
-  Layer.succeed(
-    SourceControlDiscovery.SourceControlDiscovery,
-    SourceControlDiscovery.SourceControlDiscovery.of({
-      discover: unusedEffect,
-    }),
-  ),
-  Layer.succeed(
-    SourceControlRepositoryService.SourceControlRepositoryService,
-    SourceControlRepositoryService.SourceControlRepositoryService.of({
-      lookupRepository: unusedMethod,
-      prepareClone: unusedMethod,
-      cloneRepository: unusedMethod,
-      discardClone: unusedMethod,
-      publishRepository: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    SourceControlSignIn.SourceControlSignIn,
-    SourceControlSignIn.SourceControlSignIn.of({
-      start: unusedMethod,
-      wait: unusedMethod,
-      cancel: unusedMethod,
-      access: unusedMethod,
-      starred: unusedMethod,
-      star: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    StorageCleanup.StorageCleanup,
-    StorageCleanup.StorageCleanup.of({
-      runNow: unusedEffect,
-      latestReport: unusedEffect,
-      reports: unusedStream,
-      drain: unusedEffect,
-    }),
-  ),
-  Layer.succeed(TaskFolders.TaskFolders, makeTaskFolders()),
-  Layer.succeed(
-    TerminalManager.TerminalManager,
-    TerminalManager.TerminalManager.of({
-      open: unusedMethod,
-      getShell: unusedMethod,
-      attachStream: unusedMethod,
-      attachOutputStream: unusedStreamMethod,
-      observeStream: unusedMethod,
-      resyncStream: unusedMethod,
-      write: unusedMethod,
-      writeAuthorized: unusedMethod,
-      resize: unusedMethod,
-      clear: unusedMethod,
-      close: unusedMethod,
-      closeOnSettle: unusedMethod,
-      closeIdle: unusedMethod,
-      hasActiveSubprocess: unusedMethod,
-      subscribe: unusedMethod,
-      listMetadata: unusedEffect,
-      subscribeMetadata: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    TextGenerators.TextGenerators,
-    TextGenerators.TextGenerators.of({
-      runner: unusedMethod,
-      listModels: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ThreadHandoff.ThreadHandoff,
-    ThreadHandoff.ThreadHandoff.of({
-      options: unusedMethod,
-      propose: unusedMethod,
-      start: unusedMethod,
-      cancel: unusedMethod,
-      adopt: unusedMethod,
-      start_: unusedMethod,
-      settle: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ThreadIssueService.ThreadIssueService,
-    ThreadIssueService.ThreadIssueService.of({
-      link: unusedMethod,
-      unlink: unusedMethod,
-      linkedThreads: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ThreadLaunchService.ThreadLaunchService,
-    ThreadLaunchService.ThreadLaunchService.of({
-      launch: unusedMethod,
-      checkWorktreeBase: unusedMethod,
-      isNonGitProject: unusedMethod,
-      childWorktreeRepositories: unusedMethod,
-      resolveClientWorkspaceStrategy: unusedMethod,
-      retryPreparation: unusedMethod,
-      prepareRun: unusedMethod,
-    }),
-  ),
-  Layer.succeed(ThreadManagement.ThreadManagementService, makeThreadManagementService()),
-  Layer.succeed(
-    ThreadWorkspaceService.ThreadWorkspaceService,
-    ThreadWorkspaceService.ThreadWorkspaceService.of({
-      moveWorkspace: unusedMethod,
-      promote: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    ThreadWorktreeRestore,
-    ThreadWorktreeRestore.of({
-      restore: unusedMethod,
-      restoreLeased: unusedMethod,
-      markSetupPending: unusedMethod,
-      pendingSetup: unusedMethod,
-      setupDone: unusedMethod,
-      runSetupOnce: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    TriageService.TriageService,
-    TriageService.TriageService.of({
-      prepare: unusedMethod,
-    }),
-  ),
-  Layer.succeed(UsageLimitSources.UsageLimitSources, makeUsageLimitSources()),
-  Layer.succeed(
-    UsageService.UsageService,
-    UsageService.UsageService.of({
-      readSummary: unusedMethod,
-      refreshRates: unusedEffect,
-    }),
-  ),
-  Layer.succeed(VcsProcess.VcsProcess, makeVcsProcess()),
-  Layer.succeed(
-    VcsProvisioningService.VcsProvisioningService,
-    VcsProvisioningService.VcsProvisioningService.of({
-      initRepository: unusedMethod,
-    }),
-  ),
-  Layer.succeed(VcsStatusBroadcaster.VcsStatusBroadcaster, makeVcsStatusBroadcaster()),
-  Layer.succeed(
-    WorkflowRuntime.WorkflowDefinitions,
-    WorkflowRuntime.WorkflowDefinitions.of({
-      read: unusedEffect,
-      save: unusedMethod,
-      remove: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    WorkspaceEntries.WorkspaceEntries,
-    WorkspaceEntries.WorkspaceEntries.of({
-      browse: unusedMethod,
-      list: unusedMethod,
-      search: unusedMethod,
-      listIgnoredFiles: unusedMethod,
-      searchContents: unusedMethod,
-      refresh: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    WorkspaceFileSystem.WorkspaceFileSystem,
-    WorkspaceFileSystem.WorkspaceFileSystem.of({
-      getMetadata: unusedMethod,
-      readFile: unusedMethod,
-      writeFile: unusedMethod,
-    }),
-  ),
-  Layer.succeed(
-    WorkspaceFolders.WorkspaceFolders,
-    WorkspaceFolders.WorkspaceFolders.of({
-      forThread: unusedMethod,
-      submodules: unusedMethod,
-      list: unusedMethod,
-      scan: unusedMethod,
-    }),
-  ),
-);
-
-const layerConfigSources = Layer.mergeAll(
-  Keybindings.layer,
-  AssetSigner.layer,
-  WorkspacePreviewRevisions.layer,
-  ServerSettings.layer.pipe(Layer.provide(ManagedPolicy.layerTest())),
-  OrchestrationEventStore.layer,
-  ProjectStore.layer,
-  ThreadSearch.layer,
-  LayoutCommandApprovalWrites.layer,
-  PreviewManager.layer,
-  TraceDiagnostics.layer,
-  WorkspacePaths.layer,
-  DocumentText.layer,
-  AgentMcpServers.layer,
-  layerDefaultServerBrowser,
-).pipe(
-  Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
-  Layer.provideMerge(
-    Layer.fresh(
-      ServerConfigModule.layerTest(process.cwd(), { prefix: "t3-config-subscription-test-" }),
-    ),
-  ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
-);
-
 it.live.each([
-  { subject: "desktop-bootstrap", extensions: "", framed: false },
-  { subject: "one-time-token", extensions: "permessage-deflate", framed: false },
-])(
-  "negotiates compression for $subject sessions (framed=$framed)",
-  ({ subject, extensions, framed }) =>
-    Effect.gen(function* () {
-      const services = Layer.mergeAll(
-        layerWsRpcTestDefaults,
-        Layer.succeed(
-          ServerBrowser.ServerBrowser,
-          makeServerBrowser({
-            profileReporter: Effect.succeed(() => Effect.void),
-          }),
-        ),
-        Layer.succeed(
-          EnvironmentAuth.EnvironmentAuth,
-          makeEnvironmentAuth({
-            authenticateWebSocketUpgrade: () =>
-              Effect.succeed({
-                sessionId: AuthSessionId.make("compression-test"),
-                subject,
-                method: "bearer-access-token",
-                scopes: [],
-              }),
-          }),
-        ),
-        Layer.succeed(
-          SessionStore.SessionStore,
-          makeSessionStore({
-            cookieName: "compression-test",
-            legacyCookieName: undefined,
-            markConnected: () => Effect.void,
-            markDisconnected: () => Effect.void,
-            awaitInvalidation: () => Effect.never,
-          }),
-        ),
-        Layer.succeed(
-          AnalyticsService.AnalyticsService,
-          makeAnalyticsService({ recordOwners: () => Effect.void }),
-        ),
-        Layer.succeed(
-          ManagedProjectFolders.ManagedProjectFolders,
-          makeManagedProjectFolders({
-            namedProjectsRoot: process.cwd(),
-          }),
-        ),
-        Layer.succeed(
-          VcsProcess.VcsProcess,
-          makeVcsProcess({
-            run: (input) =>
-              Effect.fail(
-                new VcsProcessSpawnError({
-                  operation: input.operation,
-                  command: input.command,
-                  cwd: input.cwd,
-                  cause: "No VCS commands in the compression fixture",
-                }),
-              ),
-          }),
-        ),
-        ProviderInstallationGate.layer,
-        FetchHttpClient.layer,
-      );
-      const context = yield* Layer.build(
-        HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
-          Layer.provideMerge(
-            NodeHttpServer.layer(NodeHttp.createServer, {
-              host: "127.0.0.1",
-              port: 0,
-              websocket: { perMessageDeflate: true },
+  { subject: "desktop-bootstrap", extensions: "" },
+  { subject: "one-time-token", extensions: "permessage-deflate" },
+])("negotiates compression for $subject sessions", ({ subject, extensions }) =>
+  Effect.gen(function* () {
+    const services = Layer.mergeAll(
+      layerWsRpcTestDefaults,
+      Layer.succeed(
+        ServerBrowser.ServerBrowser,
+        makeServerBrowser({
+          profileReporter: Effect.succeed(() => Effect.void),
+        }),
+      ),
+      Layer.succeed(
+        EnvironmentAuth.EnvironmentAuth,
+        makeEnvironmentAuth({
+          authenticateWebSocketUpgrade: () =>
+            Effect.succeed({
+              sessionId: AuthSessionId.make("compression-test"),
+              subject,
+              method: "bearer-access-token",
+              scopes: [],
             }),
-          ),
-          Layer.provide(services),
-          Layer.provide(layerConfigSources),
-        ),
-      );
-      const server = Context.get(context, HttpServer.HttpServer);
-      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-      const socket = yield* Effect.acquireRelease(
-        Effect.sync(
-          () =>
-            new WebSocket(
-              `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}`,
-              {
-                origin: "t3code://app",
-              },
+        }),
+      ),
+      Layer.succeed(
+        SessionStore.SessionStore,
+        makeSessionStore({
+          cookieName: "compression-test",
+          legacyCookieName: undefined,
+          markConnected: () => Effect.void,
+          markDisconnected: () => Effect.void,
+          awaitInvalidation: () => Effect.never,
+        }),
+      ),
+      Layer.succeed(
+        AnalyticsService.AnalyticsService,
+        makeAnalyticsService({ recordOwners: () => Effect.void }),
+      ),
+      Layer.succeed(
+        ManagedProjectFolders.ManagedProjectFolders,
+        makeManagedProjectFolders({
+          namedProjectsRoot: process.cwd(),
+        }),
+      ),
+      Layer.succeed(
+        VcsProcess.VcsProcess,
+        makeVcsProcess({
+          run: (input) =>
+            Effect.fail(
+              new VcsProcessSpawnError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                cause: "No VCS commands in the compression fixture",
+              }),
             ),
-        ),
-        (socket) => Effect.sync(() => socket.terminate()),
-      );
-      yield* Effect.promise(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            socket.once("open", resolve);
-            socket.once("error", reject);
+        }),
+      ),
+      ProviderInstallationGate.layer,
+      FetchHttpClient.layer,
+    );
+    const context = yield* Layer.build(
+      HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
+        Layer.provideMerge(
+          NodeHttpServer.layer(NodeHttp.createServer, {
+            host: "127.0.0.1",
+            port: 0,
+            websocket: { perMessageDeflate: true },
           }),
-      );
-      assert.equal(socket.extensions, extensions);
-    }).pipe(Effect.scoped),
+        ),
+        Layer.provide(services),
+        Layer.provide(layerConfigSources),
+      ),
+    );
+    const server = Context.get(context, HttpServer.HttpServer);
+    const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(
+        () =>
+          new WebSocket(
+            `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+            {
+              origin: "t3code://app",
+            },
+          ),
+      ),
+      (socket) => Effect.sync(() => socket.terminate()),
+    );
+    yield* Effect.promise(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          socket.once("open", resolve);
+          socket.once("error", reject);
+        }),
+    );
+    assert.equal(socket.extensions, extensions);
+  }).pipe(Effect.scoped),
 );
 
 it.effect.each([
@@ -3269,7 +2039,7 @@ it.effect.each([
       let resolveAvailableCalls = 0;
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
-        layerWsRpcTestDefaults,
+        layerServerConfigRpcServices("config-test"),
         Layer.succeed(
           ExternalLauncher.ExternalLauncher,
           makeExternalLauncher({
@@ -3286,17 +2056,6 @@ it.effect.each([
             resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
             resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
           }),
-        ),
-        Layer.succeed(
-          ProviderRegistry.ProviderRegistry,
-          makeProviderRegistry({
-            getProviders: Effect.succeed([]),
-            streamChanges: Stream.never,
-          }),
-        ),
-        Layer.succeed(
-          UsageLimitSources.UsageLimitSources,
-          makeUsageLimitSources({ streamChanges: Stream.make([]) }),
         ),
         Layer.succeed(
           RemoteOpenTargets.RemoteOpenTargets,
@@ -3359,37 +2118,6 @@ it.effect.each([
                 : Effect.succeed(bound),
           }),
         ),
-        Layer.succeed(
-          ManagedProjectFolders.ManagedProjectFolders,
-          makeManagedProjectFolders({
-            scratchRoot: Effect.succeedNone,
-            namedProjectsRoot: process.cwd(),
-          }),
-        ),
-        Layer.succeed(
-          ServerEnvironment.ServerEnvironment,
-          makeServerEnvironment({
-            getDescriptor: Effect.succeed({
-              environmentId: EnvironmentId.make("config-test"),
-              label: "Config test",
-              platform: { os: "linux", arch: "x64" },
-              serverVersion: "0.0.0",
-              capabilities: { repositoryIdentity: false },
-            }),
-          }),
-        ),
-        Layer.succeed(
-          EnvironmentAuth.EnvironmentAuth,
-          makeEnvironmentAuth({
-            getDescriptor: () =>
-              Effect.succeed({
-                policy: "loopback-browser",
-                bootstrapMethods: [],
-                sessionMethods: ["browser-session-cookie"],
-                sessionCookieName: "config-test-session",
-              }),
-          }),
-        ),
         // Signal subscription on either accessor so the test also fails, rather
         // than hangs, against a handler that subscribes after the snapshot.
         Layer.succeed(Keybindings.Keybindings, {
@@ -3416,18 +2144,9 @@ it.effect.each([
         },
       ).pipe(
         Effect.provide(
-          layerWsRpc(
-            {
-              sessionId: AuthSessionId.make("config-test"),
-              subject: "config-test",
-              method: "browser-session-cookie",
-              scopes: [],
-            },
-            {},
-            yield* ServerBrowser.ServerBrowser,
-            () => Effect.void,
-            { secretReferences: true },
-          ).pipe(Layer.provide(configRpcServices)),
+          makeTestWsRpcLayer("config-test", yield* ServerBrowser.ServerBrowser).pipe(
+            Layer.provide(configRpcServices),
+          ),
         ),
       );
       const requestId = RpcMessage.RequestId("config");
@@ -3571,7 +2290,7 @@ it.effect(
       ];
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
-        layerWsRpcTestDefaults,
+        layerServerConfigRpcServices("config-delta-test"),
         Layer.succeed(
           ExternalLauncher.ExternalLauncher,
           makeExternalLauncher({
@@ -3582,17 +2301,6 @@ it.effect(
             resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
             resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
           }),
-        ),
-        Layer.succeed(
-          ProviderRegistry.ProviderRegistry,
-          makeProviderRegistry({
-            getProviders: Effect.succeed([]),
-            streamChanges: Stream.never,
-          }),
-        ),
-        Layer.succeed(
-          UsageLimitSources.UsageLimitSources,
-          makeUsageLimitSources({ streamChanges: Stream.make([]) }),
         ),
         Layer.succeed(
           RemoteOpenTargets.RemoteOpenTargets,
@@ -3606,37 +2314,6 @@ it.effect(
           makeDirectEndpoints({
             resolveAvailable: () => Effect.succeed(bound),
             resolve: () => Deferred.await(finishDirect).pipe(Effect.as(endpoints)),
-          }),
-        ),
-        Layer.succeed(
-          ManagedProjectFolders.ManagedProjectFolders,
-          makeManagedProjectFolders({
-            scratchRoot: Effect.succeedNone,
-            namedProjectsRoot: process.cwd(),
-          }),
-        ),
-        Layer.succeed(
-          ServerEnvironment.ServerEnvironment,
-          makeServerEnvironment({
-            getDescriptor: Effect.succeed({
-              environmentId: EnvironmentId.make("config-delta-test"),
-              label: "Config delta test",
-              platform: { os: "linux", arch: "x64" },
-              serverVersion: "0.0.0",
-              capabilities: { repositoryIdentity: false },
-            }),
-          }),
-        ),
-        Layer.succeed(
-          EnvironmentAuth.EnvironmentAuth,
-          makeEnvironmentAuth({
-            getDescriptor: () =>
-              Effect.succeed({
-                policy: "loopback-browser",
-                bootstrapMethods: [],
-                sessionMethods: ["browser-session-cookie"],
-                sessionCookieName: "config-delta-test-session",
-              }),
           }),
         ),
       );
@@ -3653,18 +2330,9 @@ it.effect(
         },
       ).pipe(
         Effect.provide(
-          layerWsRpc(
-            {
-              sessionId: AuthSessionId.make("config-delta-test"),
-              subject: "config-delta-test",
-              method: "browser-session-cookie",
-              scopes: [],
-            },
-            {},
-            yield* ServerBrowser.ServerBrowser,
-            () => Effect.void,
-            { secretReferences: true },
-          ).pipe(Layer.provide(configRpcServices)),
+          makeTestWsRpcLayer("config-delta-test", yield* ServerBrowser.ServerBrowser).pipe(
+            Layer.provide(configRpcServices),
+          ),
         ),
       );
       const requestId = RpcMessage.RequestId("config-delta");
@@ -3725,41 +2393,7 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
     const gitAnswers = yield* Deferred.make<void>();
     const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
     const configRpcServices = Layer.mergeAll(
-      layerWsRpcTestDefaults,
-      Layer.succeed(
-        ExternalLauncher.ExternalLauncher,
-        makeExternalLauncher({
-          resolveAvailableEditors: () => Effect.succeed([]),
-          resolveSettledAvailableEditors: () => Effect.succeed([]),
-          resolveFileManagerRevealKind: () => Effect.undefined,
-          resolveSettledFileManagerRevealKind: () => Effect.undefined,
-        }),
-      ),
-      Layer.succeed(
-        ProviderRegistry.ProviderRegistry,
-        makeProviderRegistry({
-          getProviders: Effect.succeed([]),
-          streamChanges: Stream.never,
-        }),
-      ),
-      Layer.succeed(
-        UsageLimitSources.UsageLimitSources,
-        makeUsageLimitSources({ streamChanges: Stream.make([]) }),
-      ),
-      Layer.succeed(
-        RemoteOpenTargets.RemoteOpenTargets,
-        makeRemoteOpenTargets({
-          resolveTargets: () => Effect.succeed([]),
-          resolveSettledTargets: () => Effect.succeed([]),
-        }),
-      ),
-      Layer.succeed(
-        DirectEndpoints.DirectEndpoints,
-        makeDirectEndpoints({
-          resolve: () => Effect.succeed([]),
-          resolveAvailable: () => Effect.succeed([]),
-        }),
-      ),
+      layerServerConfigRpcServices("config-scratch-test"),
       Layer.succeed(
         ManagedProjectFolders.ManagedProjectFolders,
         makeManagedProjectFolders({
@@ -3768,30 +2402,6 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
             Effect.as(Option.some("/t3/scratch")),
           ),
           namedProjectsRoot: process.cwd(),
-        }),
-      ),
-      Layer.succeed(
-        ServerEnvironment.ServerEnvironment,
-        makeServerEnvironment({
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("config-scratch-test"),
-            label: "Config scratch test",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "0.0.0",
-            capabilities: { repositoryIdentity: false },
-          }),
-        }),
-      ),
-      Layer.succeed(
-        EnvironmentAuth.EnvironmentAuth,
-        makeEnvironmentAuth({
-          getDescriptor: () =>
-            Effect.succeed({
-              policy: "loopback-browser",
-              bootstrapMethods: [],
-              sessionMethods: ["browser-session-cookie"],
-              sessionCookieName: "config-scratch-test-session",
-            }),
         }),
       ),
     );
@@ -3805,18 +2415,9 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
           : Effect.void,
     }).pipe(
       Effect.provide(
-        layerWsRpc(
-          {
-            sessionId: AuthSessionId.make("config-scratch-test"),
-            subject: "config-scratch-test",
-            method: "browser-session-cookie",
-            scopes: [],
-          },
-          {},
-          yield* ServerBrowser.ServerBrowser,
-          () => Effect.void,
-          { secretReferences: true },
-        ).pipe(Layer.provide(configRpcServices)),
+        makeTestWsRpcLayer("config-scratch-test", yield* ServerBrowser.ServerBrowser).pipe(
+          Layer.provide(configRpcServices),
+        ),
       ),
     );
     const requestId = RpcMessage.RequestId("config-scratch");
@@ -3870,18 +2471,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
           : Effect.void,
     }).pipe(
       Effect.provide(
-        layerWsRpc(
-          {
-            sessionId: AuthSessionId.make("current"),
-            subject: "current",
-            method: "browser-session-cookie",
-            scopes: [],
-          },
-          {},
-          yield* ServerBrowser.ServerBrowser,
-          () => Effect.void,
-          { secretReferences: true },
-        ).pipe(
+        makeTestWsRpcLayer("current", yield* ServerBrowser.ServerBrowser).pipe(
           Layer.merge(RpcAuthorization.layer([AuthAccessReadScope])),
           Layer.provide(
             Layer.mergeAll(
@@ -3999,19 +2589,10 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       makeTestProviderInstance({
         instanceId,
         driverKind: ProviderDriverKind.make("claudeAgent"),
-        ...(scansCwd ? { snapshotForCwd: () => Effect.die("unused") } : {}),
+        ...(scansCwd ? { snapshotForCwd: unusedMethod } : {}),
       });
     const configRpcServices = Layer.mergeAll(
-      layerWsRpcTestDefaults,
-      Layer.succeed(
-        ExternalLauncher.ExternalLauncher,
-        makeExternalLauncher({
-          resolveAvailableEditors: () => Effect.succeed([]),
-          resolveSettledAvailableEditors: () => Effect.succeed([]),
-          resolveFileManagerRevealKind: () => Effect.undefined,
-          resolveSettledFileManagerRevealKind: () => Effect.undefined,
-        }),
-      ),
+      layerServerConfigRpcServices("config-test"),
       Layer.succeed(
         ProviderRegistry.ProviderRegistry,
         makeProviderRegistry({
@@ -4044,51 +2625,6 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           refresh: Effect.void,
         }),
       ),
-      Layer.succeed(
-        RemoteOpenTargets.RemoteOpenTargets,
-        makeRemoteOpenTargets({
-          resolveTargets: () => Effect.succeed([]),
-          resolveSettledTargets: () => Effect.succeed([]),
-        }),
-      ),
-      Layer.succeed(
-        DirectEndpoints.DirectEndpoints,
-        makeDirectEndpoints({
-          resolve: () => Effect.succeed([]),
-          resolveAvailable: () => Effect.succeed([]),
-        }),
-      ),
-      Layer.succeed(
-        ManagedProjectFolders.ManagedProjectFolders,
-        makeManagedProjectFolders({
-          scratchRoot: Effect.succeedNone,
-          namedProjectsRoot: process.cwd(),
-        }),
-      ),
-      Layer.succeed(
-        ServerEnvironment.ServerEnvironment,
-        makeServerEnvironment({
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("config-test"),
-            label: "Config test",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "0.0.0",
-            capabilities: { repositoryIdentity: false },
-          }),
-        }),
-      ),
-      Layer.succeed(
-        EnvironmentAuth.EnvironmentAuth,
-        makeEnvironmentAuth({
-          getDescriptor: () =>
-            Effect.succeed({
-              policy: "loopback-browser",
-              bootstrapMethods: [],
-              sessionMethods: ["browser-session-cookie"],
-              sessionCookieName: "config-test-session",
-            }),
-        }),
-      ),
     );
     const server = yield* RpcServer.makeNoSerialization(
       RpcGroup.make(WsSubscribeServerConfigRpc, WsServerRefreshProvidersRpc),
@@ -4105,18 +2641,9 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       },
     ).pipe(
       Effect.provide(
-        layerWsRpc(
-          {
-            sessionId: AuthSessionId.make("config-test"),
-            subject: "config-test",
-            method: "browser-session-cookie",
-            scopes: [],
-          },
-          {},
-          yield* ServerBrowser.ServerBrowser,
-          () => Effect.void,
-          { secretReferences: true },
-        ).pipe(Layer.provide(configRpcServices)),
+        makeTestWsRpcLayer("config-test", yield* ServerBrowser.ServerBrowser).pipe(
+          Layer.provide(configRpcServices),
+        ),
       ),
     );
     const configRequest = RpcMessage.RequestId("config");
@@ -4488,16 +3015,7 @@ it.effect(
       const sourceChanges = yield* PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
-        layerWsRpcTestDefaults,
-        Layer.succeed(
-          ExternalLauncher.ExternalLauncher,
-          makeExternalLauncher({
-            resolveAvailableEditors: () => Effect.succeed([]),
-            resolveSettledAvailableEditors: () => Effect.succeed([]),
-            resolveFileManagerRevealKind: () => Effect.undefined,
-            resolveSettledFileManagerRevealKind: () => Effect.undefined,
-          }),
-        ),
+        layerServerConfigRpcServices("check-stamp-delta-test"),
         Layer.succeed(
           ProviderRegistry.ProviderRegistry,
           makeProviderRegistry({
@@ -4514,7 +3032,7 @@ it.effect(
               makeTestProviderInstance({
                 instanceId,
                 driverKind: ProviderDriverKind.make("claudeAgent"),
-                snapshotForCwd: () => Effect.die("unused"),
+                snapshotForCwd: unusedMethod,
               }),
             ]),
           }),
@@ -4528,51 +3046,6 @@ it.effect(
                 Stream.concat(Stream.make([initialSource]), Stream.fromSubscription(subscription)),
               ),
             ),
-          }),
-        ),
-        Layer.succeed(
-          RemoteOpenTargets.RemoteOpenTargets,
-          makeRemoteOpenTargets({
-            resolveTargets: () => Effect.succeed([]),
-            resolveSettledTargets: () => Effect.succeed([]),
-          }),
-        ),
-        Layer.succeed(
-          DirectEndpoints.DirectEndpoints,
-          makeDirectEndpoints({
-            resolveAvailable: () => Effect.succeed([]),
-            resolve: () => Effect.succeed([]),
-          }),
-        ),
-        Layer.succeed(
-          ManagedProjectFolders.ManagedProjectFolders,
-          makeManagedProjectFolders({
-            scratchRoot: Effect.succeedNone,
-            namedProjectsRoot: process.cwd(),
-          }),
-        ),
-        Layer.succeed(
-          ServerEnvironment.ServerEnvironment,
-          makeServerEnvironment({
-            getDescriptor: Effect.succeed({
-              environmentId: EnvironmentId.make("check-stamp-delta-test"),
-              label: "Check stamp delta test",
-              platform: { os: "linux", arch: "x64" },
-              serverVersion: "0.0.0",
-              capabilities: { repositoryIdentity: false },
-            }),
-          }),
-        ),
-        Layer.succeed(
-          EnvironmentAuth.EnvironmentAuth,
-          makeEnvironmentAuth({
-            getDescriptor: () =>
-              Effect.succeed({
-                policy: "loopback-browser",
-                bootstrapMethods: [],
-                sessionMethods: ["browser-session-cookie"],
-                sessionCookieName: "check-stamp-delta-test-session",
-              }),
           }),
         ),
       );
@@ -4590,18 +3063,9 @@ it.effect(
         },
       ).pipe(
         Effect.provide(
-          layerWsRpc(
-            {
-              sessionId: AuthSessionId.make("check-stamp-delta-test"),
-              subject: "check-stamp-delta-test",
-              method: "browser-session-cookie",
-              scopes: [],
-            },
-            {},
-            yield* ServerBrowser.ServerBrowser,
-            () => Effect.void,
-            { secretReferences: true },
-          ).pipe(Layer.provide(configRpcServices)),
+          makeTestWsRpcLayer("check-stamp-delta-test", yield* ServerBrowser.ServerBrowser).pipe(
+            Layer.provide(configRpcServices),
+          ),
         ),
       );
 
@@ -4765,12 +3229,6 @@ it.effect(
               removeWorktree: (input) => Effect.sync(() => seen.push(input.projectCommands)),
             }),
           ),
-          Layer.succeed(
-            VcsStatusBroadcaster.VcsStatusBroadcaster,
-            makeVcsStatusBroadcaster({
-              refreshStatus: () => Effect.die("unused"),
-            }),
-          ),
         );
         const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
           ...WS_RPC_SERVER_OPTIONS,
@@ -4778,18 +3236,10 @@ it.effect(
             response._tag === "Exit" ? Queue.offer(exits, response.exit._tag) : Effect.void,
         }).pipe(
           Effect.provide(
-            layerWsRpc(
-              {
-                sessionId: AuthSessionId.make("worktree-test"),
-                subject: "worktree-test",
-                method: "browser-session-cookie",
-                scopes: [...scopes],
-              },
-              {},
-              browser,
-              () => Effect.void,
-              { secretReferences: true },
-            ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+            makeTestWsRpcLayer("worktree-test", browser, scopes).pipe(
+              Layer.provide(services),
+              Layer.merge(RpcAuthorization.layer(scopes)),
+            ),
           ),
         );
         yield* server.write(0, {
@@ -4846,7 +3296,7 @@ it.effect(
           ),
           Layer.succeed(
             LayoutCommandApprovalWrites.LayoutCommandApprovalWrites,
-            makeLayoutCommandApprovalWrites({
+            LayoutCommandApprovalWrites.LayoutCommandApprovalWrites.of({
               set: (input) => Effect.sync(() => void recorded.push(input)),
             }),
           ),
@@ -4857,18 +3307,10 @@ it.effect(
             response._tag === "Exit" ? Queue.offer(exits, response.exit._tag) : Effect.void,
         }).pipe(
           Effect.provide(
-            layerWsRpc(
-              {
-                sessionId: AuthSessionId.make("layout-test"),
-                subject: "layout-test",
-                method: "browser-session-cookie",
-                scopes: [...scopes],
-              },
-              {},
-              browser,
-              () => Effect.void,
-              { secretReferences: true },
-            ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+            makeTestWsRpcLayer("layout-test", browser, scopes).pipe(
+              Layer.provide(services),
+              Layer.merge(RpcAuthorization.layer(scopes)),
+            ),
           ),
         );
         yield* server.write(0, {
@@ -4931,18 +3373,9 @@ it.effect("a git action that fails partway still refreshes the repository status
         response._tag === "Exit" ? Queue.offer(exits, response.exit) : Effect.void,
     }).pipe(
       Effect.provide(
-        layerWsRpc(
-          {
-            sessionId: AuthSessionId.make("git-test"),
-            subject: "git-test",
-            method: "browser-session-cookie",
-            scopes: [AuthSourceControlWriteScope],
-          },
-          {},
-          yield* ServerBrowser.ServerBrowser,
-          () => Effect.void,
-          { secretReferences: true },
-        ).pipe(
+        makeTestWsRpcLayer("git-test", yield* ServerBrowser.ServerBrowser, [
+          AuthSourceControlWriteScope,
+        ]).pipe(
           Layer.provide(services),
           Layer.merge(RpcAuthorization.layer([AuthSourceControlWriteScope])),
         ),
@@ -5654,48 +4087,15 @@ it.effect(
           Schema.decodeSync(codec)(JSON.parse(JSON.stringify(Schema.encodeSync(codec)(item)))),
         );
 
-      const initialProjection: OrchestrationV2ThreadProjection = {
-        thread: {
+      const initialProjection = makeEmptyThreadProjection(
+        makeTestAppThread({
           id: threadId,
           projectId,
           title: "Resume delta test",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "default" },
-          runtimeMode: "approval-required",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdBy: "user",
-          creationSource: "web",
           createdAt: t0,
           updatedAt: t0,
-          archivedAt: null,
-          deletedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-        },
-        runs: [],
-        attempts: [],
-        nodes: [],
-        messages: [],
-        turnItems: [],
-        visibleTurnItems: [],
-        checkpointScopes: [],
-        checkpoints: [],
-        plans: [],
-        subagents: [],
-        runtimeRequests: [],
-        contextHandoffs: [],
-        contextTransfers: [],
-        providerSessions: [],
-        providerThreads: [],
-        providerTurns: [],
-        updatedAt: t0,
-      };
+        }),
+      );
       const seed = applyThreadStreamItem(initialThreadStreamState, {
         kind: "snapshot",
         snapshotSequence: 0,
@@ -5871,15 +4271,13 @@ it.effect.each([
             },
           } as const)
         : null;
-      const project = {
+      const project = makeTestProjectShell({
         id: ProjectId.make("project:idle"),
         title: "Idle",
         workspaceRoot: "/tmp/idle",
-        defaultModelSelection: null,
-        scripts: [],
         createdAt: now,
         updatedAt: now,
-      } satisfies OrchestrationProjectShell;
+      });
       const subscription = Effect.gen(function* () {
         if (scope === "thread") {
           return yield* subscribeOrchestrationV2Thread({
@@ -5962,22 +4360,12 @@ const acpThreadId = (sessionId: string) =>
     providerInstanceId: acpInstanceId,
     nativeThreadId: sessionId,
   });
-const acpSessionTags = [
+const acpSessionRpcs = pickWsRpcs([
   WS_METHODS.serverListAcpRegistrySessions,
   WS_METHODS.serverImportAcpRegistrySession,
   WS_METHODS.serverDeleteAcpRegistrySession,
   WS_METHODS.serverPrepareAcpRegistryAgent,
-] as const;
-const acpSessionRpcs = WsRpcGroup.omit(
-  ...[...WsRpcGroup.requests.keys()].filter(
-    (
-      tag,
-    ): tag is Exclude<
-      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-      (typeof acpSessionTags)[number]
-    > => !(acpSessionTags as ReadonlyArray<string>).includes(tag),
-  ),
-);
+]);
 const acpStores = Layer.mergeAll(
   EventStore.layer,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
@@ -5990,30 +4378,15 @@ const seedAcpThread = Effect.fn(function* (
   const sink = yield* EventSink.EventSinkV2;
   const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
   const threadId = acpThreadId(sessionId);
-  const thread: OrchestrationV2AppThread = {
-    createdBy: "user",
-    creationSource: "web",
+  const thread = makeTestAppThread({
     id: threadId,
     projectId: acpProjectId,
     title: sessionId,
     providerInstanceId: acpInstanceId,
-    modelSelection: { instanceId: acpInstanceId, model: "default" },
-    runtimeMode: "approval-required",
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
-    activeProviderThreadId: null,
     ...(state.imported ? { historyOrigin: "v1_import" as const } : {}),
-    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-    forkedFrom: null,
     createdAt: now,
     updatedAt: now,
-    archivedAt: null,
-    deletedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    lastVisitedAt: null,
-  };
+  });
   const events: Array<OrchestrationV2DomainEvent> = [
     {
       id: EventId.make(`${threadId}:created`),
@@ -6199,18 +4572,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     const services = AcpRegistrySessions.layer.pipe(Layer.provideMerge(dependencies));
     const client = yield* RpcTest.makeClient(acpSessionRpcs).pipe(
       Effect.provide(
-        layerWsRpc(
-          {
-            sessionId: AuthSessionId.make("acp-test"),
-            subject: "acp-test",
-            method: "browser-session-cookie",
-            scopes: [],
-          },
-          {},
-          yield* ServerBrowser.ServerBrowser,
-          () => Effect.void,
-          { secretReferences: true },
-        ).pipe(
+        makeTestWsRpcLayer("acp-test", yield* ServerBrowser.ServerBrowser).pipe(
           Layer.provide(services),
           Layer.merge(
             RpcAuthorization.layer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
@@ -6293,22 +4655,12 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
   ),
 );
 
-const workflowTags = [
+const workflowRpcs = pickWsRpcs([
   WS_METHODS.workflowsGet,
   WS_METHODS.workflowsAnswer,
   WS_METHODS.workflowsResume,
   WS_METHODS.workflowsCancel,
-] as const;
-const workflowRpcs = WsRpcGroup.omit(
-  ...[...WsRpcGroup.requests.keys()].filter(
-    (
-      tag,
-    ): tag is Exclude<
-      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-      (typeof workflowTags)[number]
-    > => !(workflowTags as ReadonlyArray<string>).includes(tag),
-  ),
-);
+]);
 const workflowRun: WorkflowRun = {
   runId: "run-1",
   workflow: "release",
@@ -6345,41 +4697,8 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   calls: Array<unknown>,
 ) {
-  const workflowSessions: ReadonlyArray<AuthClientSession> = [
-    {
-      sessionId: AuthSessionId.make("desktop-session"),
-      subject: "desktop",
-      scopes: [...scopes],
-      method: "browser-session-cookie",
-      client: { label: "Desktop", deviceType: "desktop" },
-      issuedAt: TEST_DEFAULT_DATE,
-      expiresAt: TEST_DEFAULT_DATE,
-      lastConnectedAt: TEST_DEFAULT_DATE,
-      connected: true,
-      current: false,
-    },
-    {
-      sessionId: AuthSessionId.make("workflow-test"),
-      subject: "workflow-test",
-      scopes: [...scopes],
-      method: "browser-session-cookie",
-      client: { label: "Pixel 9", deviceType: "mobile" },
-      issuedAt: TEST_DEFAULT_DATE,
-      expiresAt: TEST_DEFAULT_DATE,
-      lastConnectedAt: TEST_DEFAULT_DATE,
-      connected: true,
-      current: true,
-    },
-  ];
   const services = Layer.mergeAll(
     layerWsRpcTestDefaults,
-    Layer.succeed(
-      EnvironmentAuth.EnvironmentAuth,
-      makeEnvironmentAuth({
-        // Another client's session beside this one: the answer names only the one that sent it.
-        listClientSessions: () => Effect.succeed(workflowSessions),
-      }),
-    ),
     Layer.succeed(
       Workflows.Workflows,
       makeWorkflows({
@@ -6401,71 +4720,23 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
   );
   return yield* RpcTest.makeClient(workflowRpcs).pipe(
     Effect.provide(
-      layerWsRpc(
-        {
-          sessionId: AuthSessionId.make("workflow-test"),
-          subject: "workflow-test",
-          method: "browser-session-cookie",
-          scopes: [...scopes],
-        },
-        {},
-        yield* ServerBrowser.ServerBrowser,
-        () => Effect.void,
-        { secretReferences: true },
-      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+      makeTestWsRpcLayer("workflow-test", yield* ServerBrowser.ServerBrowser, scopes).pipe(
+        Layer.provide(services),
+        Layer.merge(RpcAuthorization.layer(scopes)),
+      ),
     ),
   );
 });
-const layerWorkflowRpcTest = Layer.fresh(layerConfigSources);
 
-/** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */
+/** A client for the ACP Registry RPCs; `calls` records what reached the catalog. */
 const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* (
   calls: Array<string>,
-  options: {
-    readonly nativeSessions?: { readonly canList: boolean };
-    readonly managedPolicy?: ManagedPolicySummary;
-  },
+  managedPolicy?: ManagedPolicySummary,
 ) {
-  const scopes = [AuthOrchestrationReadScope, AuthProvidersManageScope];
-  const acpProject: Project = {
-    id: acpProjectId,
-    title: "ACP",
-    workspaceRoot: "/workspace/acp",
-    defaultModelSelection: null,
-    scripts: [],
-    createdAt: TEST_DEFAULT_ISO,
-    updatedAt: TEST_DEFAULT_ISO,
-    deletedAt: null,
-  };
-  const instance = makeTestProviderInstance({
-    instanceId: acpInstanceId,
-    driverKind: acpDriver,
-    snapshot: {
-      resolveMaintenance: unusedMethod,
-      getSnapshot: Effect.succeed(
-        makeTestServerProvider({
-          instanceId: acpInstanceId,
-          driver: acpDriver,
-          ...(options.nativeSessions === undefined
-            ? {}
-            : {
-                nativeSessions: {
-                  canList: options.nativeSessions.canList,
-                  canLoad: false,
-                  canResume: false,
-                  canDelete: false,
-                },
-              }),
-        }),
-      ),
-      refresh: unusedEffect,
-      streamChanges: unusedStream,
-      applyUsageLimits: unusedMethod,
-    },
-  });
+  const scopes = [AuthProvidersManageScope];
   const services = Layer.mergeAll(
     layerWsRpcTestDefaults,
-    ServerSettings.layerTest({}, options.managedPolicy),
+    ServerSettings.layerTest({}, managedPolicy),
     Layer.succeed(
       AcpRegistrySupport.AcpRegistryCatalog,
       makeAcpRegistryCatalog({
@@ -6475,43 +4746,13 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
           ),
       }),
     ),
-    Layer.succeed(
-      AcpRegistrySessions.AcpRegistrySessions,
-      makeAcpRegistrySessions({
-        project: () => Effect.succeed(acpProject),
-        sessionManager: () =>
-          Effect.succeed({
-            instance,
-            manager: makeTestAcpSessionManagement({
-              listSessions: () =>
-                Effect.sync(() => calls.push("listSessions")).pipe(
-                  Effect.as({
-                    sessions: [],
-                    nextCursor: null,
-                    canLoad: false,
-                    canResume: false,
-                    canDelete: false,
-                  }),
-                ),
-            }),
-          }),
-      }),
-    ),
   );
   return yield* RpcTest.makeClient(acpSessionRpcs).pipe(
     Effect.provide(
-      layerWsRpc(
-        {
-          sessionId: AuthSessionId.make("acp-test"),
-          subject: "acp-test",
-          method: "browser-session-cookie",
-          scopes,
-        },
-        {},
-        yield* ServerBrowser.ServerBrowser,
-        () => Effect.void,
-        { secretReferences: true },
-      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+      makeTestWsRpcLayer("acp-test", yield* ServerBrowser.ServerBrowser, scopes).pipe(
+        Layer.provide(services),
+        Layer.merge(RpcAuthorization.layer(scopes)),
+      ),
     ),
   );
 });
@@ -6533,7 +4774,7 @@ it.effect("preparing an ACP Registry agent follows the policy's allowed provider
       },
     });
 
-    const excluded = yield* makeAcpRegistryClient(calls, { managedPolicy: policy() });
+    const excluded = yield* makeAcpRegistryClient(calls, policy());
     const refused = yield* excluded[WS_METHODS.serverPrepareAcpRegistryAgent]({
       agentId: "example-agent",
     }).pipe(Effect.flip);
@@ -6543,14 +4784,12 @@ it.effect("preparing an ACP Registry agent follows the policy's allowed provider
     );
     assert.deepEqual(calls, []);
 
-    const included = yield* makeAcpRegistryClient(calls, {
-      managedPolicy: policy("acpRegistry"),
-    });
+    const included = yield* makeAcpRegistryClient(calls, policy("acpRegistry"));
     yield* included[WS_METHODS.serverPrepareAcpRegistryAgent]({ agentId: "example-agent" });
-    const unmanaged = yield* makeAcpRegistryClient(calls, {});
+    const unmanaged = yield* makeAcpRegistryClient(calls);
     yield* unmanaged[WS_METHODS.serverPrepareAcpRegistryAgent]({ agentId: "example-agent" });
     assert.deepEqual(calls, ["prepare:example-agent", "prepare:example-agent"]);
-  }).pipe(Effect.provide(layerWorkflowRpcTest)),
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect("a session that can only read sees a workflow run but cannot steer it", () =>
@@ -6571,23 +4810,14 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
       Array.from({ length: 3 }, () => "EnvironmentAuthorizationError"),
     );
     assert.deepEqual(calls, []);
-  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
 const omittableShellTags = [
   ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
   ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
 ] as const;
-const omittableShellRpcs = WsRpcGroup.omit(
-  ...[...WsRpcGroup.requests.keys()].filter(
-    (
-      tag,
-    ): tag is Exclude<
-      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-      (typeof omittableShellTags)[number]
-    > => !(omittableShellTags as ReadonlyArray<string>).includes(tag),
-  ),
-);
+const omittableShellRpcs = pickWsRpcs(omittableShellTags);
 const omittableShellStores = Layer.mergeAll(
   EventStore.layer,
   OrchestrationEventStore.layer,
@@ -6613,33 +4843,22 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
   const sink = yield* EventSink.EventSinkV2;
   const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
   const parentThreadId = input.parentThreadId ?? null;
-  const baseThread: OrchestrationV2AppThread = {
-    createdBy: "user",
-    creationSource: "web",
+  const baseThread = makeTestAppThread({
     id: input.id,
     projectId: input.projectId,
     title: `Thread ${input.id}`,
     providerInstanceId: input.instanceId,
     modelSelection: { instanceId: input.instanceId, model: "gpt-5.4" },
     runtimeMode: "full-access",
-    interactionMode: "default",
-    branch: null,
     worktreePath: input.worktreePath ?? null,
-    activeProviderThreadId: null,
     lineage: {
       parentThreadId,
       relationshipToParent: parentThreadId === null ? null : "subagent",
       rootThreadId: input.rootThreadId ?? input.id,
     },
-    forkedFrom: null,
     createdAt: now,
     updatedAt: now,
-    archivedAt: null,
-    deletedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    lastVisitedAt: null,
-  };
+  });
   const events: Array<OrchestrationV2DomainEvent> = [
     {
       id: EventId.make(`${input.id}:created`),
@@ -6730,18 +4949,10 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
 
   yield* RpcServer.make(omittableShellRpcs, WS_RPC_SERVER_OPTIONS).pipe(
     Effect.provide(
-      layerWsRpc(
-        {
-          sessionId: AuthSessionId.make("omittable-shell-test"),
-          subject: "omittable-shell-test",
-          method: "browser-session-cookie",
-          scopes,
-        },
-        {},
-        yield* ServerBrowser.ServerBrowser,
-        () => Effect.void,
-        { secretReferences: true },
-      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+      makeTestWsRpcLayer("omittable-shell-test", yield* ServerBrowser.ServerBrowser, scopes).pipe(
+        Layer.provide(services),
+        Layer.merge(RpcAuthorization.layer(scopes)),
+      ),
     ),
     Effect.provideService(RpcServer.Protocol, protocol),
     Effect.forkScoped,
@@ -6943,22 +5154,11 @@ const decodeServerSettingsUpdateResultJson = Schema.decodeUnknownSync(
   serverSettingsUpdateResultJsonCodec,
 );
 
-const compactConfigTags = [
+const compactConfigRpcs = pickWsRpcs([
   WS_METHODS.subscribeServerConfig,
   WS_METHODS.serverUpdateSettings,
   WS_METHODS.serverUpsertKeybinding,
-  WS_METHODS.serverRemoveKeybinding,
-] as const;
-const compactConfigRpcs = WsRpcGroup.omit(
-  ...[...WsRpcGroup.requests.keys()].filter(
-    (
-      tag,
-    ): tag is Exclude<
-      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-      (typeof compactConfigTags)[number]
-    > => !(compactConfigTags as ReadonlyArray<string>).includes(tag),
-  ),
-);
+]);
 type CompactConfigRpcError = Rpc.ErrorExit<RpcGroup.Rpcs<typeof compactConfigRpcs>>;
 type CompactConfigRpcSuccess = Rpc.SuccessExit<RpcGroup.Rpcs<typeof compactConfigRpcs>>;
 
@@ -7161,16 +5361,7 @@ it.effect(
       ]);
       const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
       const services = Layer.mergeAll(
-        layerWsRpcTestDefaults,
-        Layer.succeed(
-          ExternalLauncher.ExternalLauncher,
-          makeExternalLauncher({
-            resolveAvailableEditors: () => Effect.succeed([]),
-            resolveSettledAvailableEditors: () => Effect.succeed([]),
-            resolveFileManagerRevealKind: () => Effect.undefined,
-            resolveSettledFileManagerRevealKind: () => Effect.undefined,
-          }),
-        ),
+        layerServerConfigRpcServices("compact-config-test"),
         Layer.succeed(
           ProviderRegistry.ProviderRegistry,
           makeProviderRegistry({
@@ -7187,73 +5378,16 @@ it.effect(
             ),
           }),
         ),
-        Layer.succeed(
-          UsageLimitSources.UsageLimitSources,
-          makeUsageLimitSources({ streamChanges: Stream.make([]) }),
-        ),
-        Layer.succeed(
-          RemoteOpenTargets.RemoteOpenTargets,
-          makeRemoteOpenTargets({
-            resolveTargets: () => Effect.succeed([]),
-            resolveSettledTargets: () => Effect.succeed([]),
-          }),
-        ),
-        Layer.succeed(
-          DirectEndpoints.DirectEndpoints,
-          makeDirectEndpoints({
-            resolve: () => Effect.succeed([]),
-            resolveAvailable: () => Effect.succeed([]),
-          }),
-        ),
-        Layer.succeed(
-          ManagedProjectFolders.ManagedProjectFolders,
-          makeManagedProjectFolders({
-            scratchRoot: Effect.succeedNone,
-            namedProjectsRoot: process.cwd(),
-          }),
-        ),
-        Layer.succeed(
-          ServerEnvironment.ServerEnvironment,
-          makeServerEnvironment({
-            getDescriptor: Effect.succeed({
-              environmentId: EnvironmentId.make("compact-config-test"),
-              label: "Compact Config Test",
-              platform: { os: "linux", arch: "x64" },
-              serverVersion: "1.0.0",
-              capabilities: { repositoryIdentity: false },
-            }),
-          }),
-        ),
-        Layer.succeed(
-          EnvironmentAuth.EnvironmentAuth,
-          makeEnvironmentAuth({
-            getDescriptor: () =>
-              Effect.succeed({
-                policy: "loopback-browser",
-                bootstrapMethods: [],
-                sessionMethods: ["browser-session-cookie"],
-                sessionCookieName: "compact-config-session",
-              }),
-          }),
-        ),
       );
       const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
         ...WS_RPC_SERVER_OPTIONS,
         onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
       }).pipe(
         Effect.provide(
-          layerWsRpc(
-            {
-              sessionId: AuthSessionId.make("compact-test"),
-              subject: "compact-test",
-              method: "browser-session-cookie",
-              scopes,
-            },
-            {},
-            yield* ServerBrowser.ServerBrowser,
-            () => Effect.void,
-            { secretReferences: true },
-          ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+          makeTestWsRpcLayer("compact-test", yield* ServerBrowser.ServerBrowser, scopes).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
         ),
       );
 
@@ -7552,70 +5686,12 @@ it.effect(
       ]);
       const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
       const services = Layer.mergeAll(
-        layerWsRpcTestDefaults,
-        Layer.succeed(
-          ExternalLauncher.ExternalLauncher,
-          makeExternalLauncher({
-            resolveAvailableEditors: () => Effect.succeed([]),
-            resolveSettledAvailableEditors: () => Effect.succeed([]),
-            resolveFileManagerRevealKind: () => Effect.undefined,
-            resolveSettledFileManagerRevealKind: () => Effect.undefined,
-          }),
-        ),
+        layerServerConfigRpcServices("digest-mismatch-test"),
         Layer.succeed(
           ProviderRegistry.ProviderRegistry,
           makeProviderRegistry({
             getProviders: Effect.succeed(providers),
             streamChanges: Stream.never,
-          }),
-        ),
-        Layer.succeed(
-          UsageLimitSources.UsageLimitSources,
-          makeUsageLimitSources({ streamChanges: Stream.make([]) }),
-        ),
-        Layer.succeed(
-          RemoteOpenTargets.RemoteOpenTargets,
-          makeRemoteOpenTargets({
-            resolveTargets: () => Effect.succeed([]),
-            resolveSettledTargets: () => Effect.succeed([]),
-          }),
-        ),
-        Layer.succeed(
-          DirectEndpoints.DirectEndpoints,
-          makeDirectEndpoints({
-            resolve: () => Effect.succeed([]),
-            resolveAvailable: () => Effect.succeed([]),
-          }),
-        ),
-        Layer.succeed(
-          ManagedProjectFolders.ManagedProjectFolders,
-          makeManagedProjectFolders({
-            scratchRoot: Effect.succeedNone,
-            namedProjectsRoot: process.cwd(),
-          }),
-        ),
-        Layer.succeed(
-          ServerEnvironment.ServerEnvironment,
-          makeServerEnvironment({
-            getDescriptor: Effect.succeed({
-              environmentId: EnvironmentId.make("digest-mismatch-test"),
-              label: "Digest Mismatch Test",
-              platform: { os: "linux", arch: "x64" },
-              serverVersion: "1.0.0",
-              capabilities: { repositoryIdentity: false },
-            }),
-          }),
-        ),
-        Layer.succeed(
-          EnvironmentAuth.EnvironmentAuth,
-          makeEnvironmentAuth({
-            getDescriptor: () =>
-              Effect.succeed({
-                policy: "loopback-browser",
-                bootstrapMethods: [],
-                sessionMethods: ["browser-session-cookie"],
-                sessionCookieName: "digest-mismatch-session",
-              }),
           }),
         ),
       );
@@ -7624,18 +5700,10 @@ it.effect(
         onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
       }).pipe(
         Effect.provide(
-          layerWsRpc(
-            {
-              sessionId: AuthSessionId.make("digest-mismatch"),
-              subject: "digest-mismatch",
-              method: "browser-session-cookie",
-              scopes,
-            },
-            {},
-            yield* ServerBrowser.ServerBrowser,
-            () => Effect.void,
-            { secretReferences: true },
-          ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+          makeTestWsRpcLayer("digest-mismatch", yield* ServerBrowser.ServerBrowser, scopes).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
         ),
       );
 
@@ -7772,22 +5840,12 @@ it.effect(
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
-const txCleanupTags = [
+const txCleanupRpcs = pickWsRpcs([
   ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
   ORCHESTRATION_V2_WS_METHODS.searchThread,
   ORCHESTRATION_V2_WS_METHODS.searchThreadStream,
   WS_METHODS.serverGetConfig,
-] as const;
-const txCleanupRpcs = WsRpcGroup.omit(
-  ...[...WsRpcGroup.requests.keys()].filter(
-    (
-      tag,
-    ): tag is Exclude<
-      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-      (typeof txCleanupTags)[number]
-    > => !(txCleanupTags as ReadonlyArray<string>).includes(tag),
-  ),
-);
+]);
 
 it.effect(
   "getThreadProjection serves targeted slices without materializing full snapshots and keeps full legacy reads working",
@@ -7797,29 +5855,16 @@ it.effect(
       const threadId = ThreadId.make("thread-targeted-projection");
       const projectId = ProjectId.make("project-targeted-projection");
       const providerInstanceId = ProviderInstanceId.make("claudeAgent");
-      const thread: OrchestrationV2AppThread = {
-        createdBy: "user",
-        creationSource: "web",
+      const thread = makeTestAppThread({
         id: threadId,
         projectId,
         title: "Targeted",
         providerInstanceId,
         modelSelection: { instanceId: providerInstanceId, model: "claude-sonnet-4-5" },
         runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: null,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
         createdAt: now,
         updatedAt: now,
-        archivedAt: null,
-        deletedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-      };
+      });
       const session: OrchestrationV2ProviderSession = {
         id: ProviderSessionId.make("session-targeted"),
         driver: ProviderDriverKind.make("claudeAgent"),
@@ -8111,18 +6156,9 @@ it.effect(
       );
       const client = yield* RpcTest.makeClient(txCleanupRpcs).pipe(
         Effect.provide(
-          layerWsRpc(
-            {
-              sessionId: AuthSessionId.make("targeted-projection-test"),
-              subject: "targeted-projection-test",
-              method: "browser-session-cookie",
-              scopes: [AuthOrchestrationReadScope],
-            },
-            {},
-            yield* ServerBrowser.ServerBrowser,
-            () => Effect.void,
-            { secretReferences: true },
-          ).pipe(
+          makeTestWsRpcLayer("targeted-projection-test", yield* ServerBrowser.ServerBrowser, [
+            AuthOrchestrationReadScope,
+          ]).pipe(
             Layer.provide(services),
             Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
           ),
@@ -8248,7 +6284,7 @@ it.effect(
         assert.deepEqual(omittedVisibleCheckpointItem.filesTotal, expectedFilesTotal);
         assert.strictEqual(omittedVisibleCheckpointItem.filesOmitted, true);
       }
-    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
 it.effect(
@@ -8341,68 +6377,11 @@ it.effect(
         match: null,
       };
       const services = Layer.mergeAll(
-        layerWsRpcTestDefaults,
-        Layer.succeed(
-          ExternalLauncher.ExternalLauncher,
-          makeExternalLauncher({
-            resolveAvailableEditors: () => Effect.succeed([]),
-            resolveFileManagerRevealKind: () => Effect.undefined,
-          }),
-        ),
+        layerServerConfigRpcServices("search-skills-test"),
         Layer.succeed(
           ProviderRegistry.ProviderRegistry,
           makeProviderRegistry({
             getProviders: Effect.succeed(providers),
-          }),
-        ),
-        Layer.succeed(
-          UsageLimitSources.UsageLimitSources,
-          makeUsageLimitSources({
-            current: Effect.succeed([]),
-          }),
-        ),
-        Layer.succeed(
-          RemoteOpenTargets.RemoteOpenTargets,
-          makeRemoteOpenTargets({
-            resolveTargets: () => Effect.succeed([]),
-            resolveSettledTargets: () => Effect.succeed([]),
-          }),
-        ),
-        Layer.succeed(
-          DirectEndpoints.DirectEndpoints,
-          makeDirectEndpoints({
-            resolve: () => Effect.succeed([]),
-          }),
-        ),
-        Layer.succeed(
-          ManagedProjectFolders.ManagedProjectFolders,
-          makeManagedProjectFolders({
-            scratchRoot: Effect.succeedNone,
-            namedProjectsRoot: "/unused",
-          }),
-        ),
-        Layer.succeed(
-          ServerEnvironment.ServerEnvironment,
-          makeServerEnvironment({
-            getDescriptor: Effect.succeed({
-              environmentId: EnvironmentId.make("search-skills-test"),
-              label: "Search skills test",
-              platform: { os: "linux", arch: "x64" },
-              serverVersion: "0.0.0",
-              capabilities: { repositoryIdentity: false },
-            }),
-          }),
-        ),
-        Layer.succeed(
-          EnvironmentAuth.EnvironmentAuth,
-          makeEnvironmentAuth({
-            getDescriptor: () =>
-              Effect.succeed({
-                policy: "loopback-browser",
-                bootstrapMethods: [],
-                sessionMethods: ["browser-session-cookie"],
-                sessionCookieName: "search-skills-session",
-              }),
           }),
         ),
         Layer.succeed(
@@ -8426,33 +6405,19 @@ it.effect(
           makeThreadManagementService({
             getThreadRecords: () =>
               Effect.sync(() =>
-                makeEmptyThreadProjection({
-                  createdBy: "user",
-                  creationSource: "web",
-                  id: threadId,
-                  projectId,
-                  title: "Search",
-                  providerInstanceId: defaultProviderId,
-                  modelSelection: { instanceId: defaultProviderId, model: "claude-sonnet-4-5" },
-                  runtimeMode: "full-access",
-                  interactionMode: "default",
-                  branch: null,
-                  worktreePath,
-                  activeProviderThreadId: null,
-                  lineage: {
-                    parentThreadId: null,
-                    relationshipToParent: null,
-                    rootThreadId: threadId,
-                  },
-                  forkedFrom: null,
-                  createdAt: now,
-                  updatedAt: now,
-                  archivedAt: null,
-                  deletedAt: null,
-                  settledOverride: null,
-                  settledAt: null,
-                  lastVisitedAt: null,
-                }),
+                makeEmptyThreadProjection(
+                  makeTestAppThread({
+                    id: threadId,
+                    projectId,
+                    title: "Search",
+                    providerInstanceId: defaultProviderId,
+                    modelSelection: { instanceId: defaultProviderId, model: "claude-sonnet-4-5" },
+                    runtimeMode: "full-access",
+                    worktreePath,
+                    createdAt: now,
+                    updatedAt: now,
+                  }),
+                ),
               ),
             searchThread: (input) =>
               Effect.sync(() => {
@@ -8471,18 +6436,9 @@ it.effect(
       );
       const client = yield* RpcTest.makeClient(txCleanupRpcs).pipe(
         Effect.provide(
-          layerWsRpc(
-            {
-              sessionId: AuthSessionId.make("search-skills-test"),
-              subject: "search-skills-test",
-              method: "browser-session-cookie",
-              scopes: [AuthOrchestrationReadScope],
-            },
-            {},
-            yield* ServerBrowser.ServerBrowser,
-            () => Effect.void,
-            { secretReferences: true },
-          ).pipe(
+          makeTestWsRpcLayer("search-skills-test", yield* ServerBrowser.ServerBrowser, [
+            AuthOrchestrationReadScope,
+          ]).pipe(
             Layer.provide(services),
             Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
           ),
@@ -8529,19 +6485,10 @@ it.effect(
         receivedStreamInputs.map((entry) => entry.skills),
         [[{ name: "project-skill", displayName: "Project Skill" }]],
       );
-    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
-const vcsRefreshStatusRpcs = WsRpcGroup.omit(
-  ...[...WsRpcGroup.requests.keys()].filter(
-    (
-      tag,
-    ): tag is Exclude<
-      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-      typeof WS_METHODS.vcsRefreshStatus
-    > => tag !== WS_METHODS.vcsRefreshStatus,
-  ),
-);
+const vcsRefreshStatusRpcs = pickWsRpcs([WS_METHODS.vcsRefreshStatus]);
 
 it.effect("vcs.refreshStatus omits the full status payload when omitResult is true", () =>
   Effect.gen(function* () {
@@ -8585,18 +6532,10 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
     );
     const client = yield* RpcTest.makeClient(vcsRefreshStatusRpcs).pipe(
       Effect.provide(
-        layerWsRpc(
-          {
-            sessionId: AuthSessionId.make("vcs-refresh-test"),
-            subject: "vcs-refresh-test",
-            method: "browser-session-cookie",
-            scopes,
-          },
-          {},
-          yield* ServerBrowser.ServerBrowser,
-          () => Effect.void,
-          { secretReferences: true },
-        ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+        makeTestWsRpcLayer("vcs-refresh-test", yield* ServerBrowser.ServerBrowser, scopes).pipe(
+          Layer.provide(services),
+          Layer.merge(RpcAuthorization.layer(scopes)),
+        ),
       ),
     );
 
@@ -8620,5 +6559,5 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
       { cwd: "/repo", localOnly: false },
       { cwd: "/repo", localOnly: true },
     ]);
-  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
