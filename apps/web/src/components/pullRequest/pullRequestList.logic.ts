@@ -795,7 +795,9 @@ export function scorePullRequestMatch(entry: PullRequestListEntry, query: string
   if (title === needle) return 90;
   if (title.includes(needle)) return 80;
   if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
-  if (foldPullRequestCompletionSearch(entry.headBranch).includes(needle)) return 60;
+  if (foldPullRequestCompletionSearch(`${entry.headBranch} ${entry.baseBranch}`).includes(needle)) {
+    return 60;
+  }
   if (foldPullRequestCompletionSearch(entry.author?.login ?? "").includes(needle)) return 50;
   if (foldPullRequestCompletionSearch(entry.repository).includes(needle)) return 40;
   if (terms.some((term) => title.includes(term))) return 30;
