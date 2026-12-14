@@ -94,7 +94,7 @@ const registrySteering = {
         // Keep the normal prompt lifecycle if the turn ends before delivery.
         _meta: { steering: { idleBehavior: "promptRequired" } },
       })
-      .pipe(Effect.timeoutOption("10 seconds"), Effect.map(Option.getOrUndefined));
+      .pipe(Effect.timeout("10 seconds"));
     if (promptRequired(result)) return false as const;
     // Older agents can start a turn themselves. Resending would duplicate the message.
     if (acceptedSteer(result)) return undefined;

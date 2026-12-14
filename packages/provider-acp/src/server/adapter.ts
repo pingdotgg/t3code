@@ -722,7 +722,7 @@ export interface AcpAdapterV2Flavor {
       sessionId: string,
       text: string,
       images: ReadonlyArray<EffectAcpSchema.ContentBlock>,
-    ) => Effect.Effect<string | undefined | false, EffectAcpErrors.AcpError>;
+    ) => Effect.Effect<string | undefined | false, EffectAcpErrors.AcpError | Cause.TimeoutError>;
     readonly injectedSteerId?: (
       notification: EffectAcpSchema.SessionNotification,
     ) => string | undefined;
@@ -6382,15 +6382,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ignoreTool?: (tool: AcpToolCallState) => boolean,
         ): boolean => {
           if (flavor.wakeOnDetachedRequest && agentRequests.size > 0) return true;
-          if (flavor.toolOutlivesPrompt !== undefined) {
-            // A tool that never started has nothing to report later.
+          // A v1 steering continuation has no prompt response to signal completion.
+          // Silence while a foreground tool runs is not the end of the reply.
+          const steeringContinuation =
+            activeSteering !== undefined &&
+            !followsAgentWorkState &&
+            acpIsProviderContinuationMessage(context.input.message);
+          if (steeringContinuation || flavor.toolOutlivesPrompt !== undefined) {
             for (const tool of context.tools.values()) {
-              if (ignoreTool?.(tool) === true) continue;
+              if (ignoreTool?.(tool) || context.unawaitedToolCallIds.has(tool.toolCallId)) continue;
               if (
-                toolStatus(tool.status) === "running" &&
-                !context.unawaitedToolCallIds.has(tool.toolCallId) &&
-                flavor.toolOutlivesPrompt(tool)
+                steeringContinuation &&
+                acpCompletedTurnShouldTerminalizeTool(tool, { ...flavor, extractSubagentUpdate })
               )
+                return true;
+              if (toolStatus(tool.status) === "running" && flavor.toolOutlivesPrompt?.(tool))
                 return true;
             }
           }
@@ -13804,12 +13810,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : appContextEntries.map(formatAcpAppContextEntry).join("\n");
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
-              const steerId = yield* steering.send(
-                runtime,
-                context.nativeThreadId,
-                steerText,
-                images,
-              );
+              const steerId = yield* steering
+                .send(runtime, context.nativeThreadId, steerText, images)
+                .pipe(
+                  Effect.tapError((cause) =>
+                    Cause.isTimeoutError(cause)
+                      ? emitNotice(context, {
+                          severity: "warning",
+                          title: "Steer delivery not confirmed",
+                          description:
+                            "The agent may have received your message. Check its reply before resending.",
+                        })
+                      : Effect.void,
+                  ),
+                );
               if (steerId === false) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver,
@@ -13866,6 +13880,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         driver,
                         providerThreadId: turnInput.providerThread.id,
                         providerTurnId: turnInput.providerTurnId,
+                        ...(Cause.isTimeoutError(cause)
+                          ? { deliveryUnconfirmed: true as const }
+                          : {}),
                         cause,
                       }),
                 ),

@@ -994,6 +994,12 @@ describe("AcpRegistryAdapterV2", () => {
       assert.lengthOf(reg.offers, 1);
       yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
       const cont = yield* reg.thread.startTurn("continue", reg.continuation);
+      yield* emit(reg.controller(), u.bash("late-tool", "sleep 5"));
+      yield* reg.awaitMarker("late tool running");
+      yield* TestClock.adjust("4 seconds");
+      assert.lengthOf(reg.harness.terminals(), 1, "a quiet tool is still running");
+      yield* emit(reg.controller(), u.tool("late-tool", { status: "completed" }));
+      yield* reg.awaitMarker("late tool completed");
       yield* TestClock.adjust("3 seconds");
       assert.equal((yield* cont.awaitTerminal()).status, "completed");
       assert.equal(reg.harness.assistantText(cont), "Only the tests.");
@@ -1029,22 +1035,28 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("does not treat an unanswered steering request as a refusal", () =>
+  it.effect("keeps delivery unconfirmed when a steer times out after prompt completion", () =>
     Effect.gen(function* () {
       const sent = yield* Deferred.make<void>();
       const reg = yield* openRegistryHarness({
         settings: "example-agent",
         runtime: {
           initializeResult: STEERING_INIT,
-          onPrompt: () => Effect.never,
+          onPrompt: () => Deferred.await(sent).pipe(Effect.as(END_TURN)),
           onRequest: () => Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never)),
         },
       });
       const turn = yield* reg.thread.startTurn("First prompt");
       const steer = yield* turn.steer("Correction").pipe(Effect.flip, Effect.forkScoped);
-      yield* Deferred.await(sent);
+      yield* turn.awaitTerminal();
       yield* TestClock.adjust("10 seconds");
-      assert.equal((yield* Fiber.join(steer))._tag, "ProviderAdapterSteerRunError");
+      const error = yield* Fiber.join(steer);
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterSteerRunError);
+      assert.isTrue(error.deliveryUnconfirmed);
+      yield* reg.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "system_notice" && e.turnItem.level === "warning",
+      );
       assert.equal(reg.controller().cancels(), 0);
     }).pipe(Effect.provide(layerTest)),
   );

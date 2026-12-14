@@ -401,11 +401,21 @@ export const layerExecutor: Layer.Layer<
                   Effect.gen(function* () {
                     if (
                       !isProviderTurnControlError(error) ||
-                      (!error.turnCompleted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
                     ) {
                       return yield* error;
                     }
+                    // Settle the outbox item without retrying, sending a follow-up, or acknowledging delivery.
+                    if (error.steerDeliveryUnconfirmed) {
+                      return yield* Effect.logWarning(
+                        "orchestration-v2.steer-delivery-unconfirmed",
+                        {
+                          threadId: effect.threadId,
+                          messageId: effect.request.messageId,
+                        },
+                      );
+                    }
+                    if (!error.turnCompleted && !error.steerDeclined) return yield* error;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages", "runs"],

@@ -30,6 +30,30 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect(
+    "does not resend an unconfirmed steer when the turn finishes before the deadline",
+    () => {
+      const t1 = Thread.ref("steer-delivery-unknown");
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "follow-up")),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.fail(
+          Provider.steerTurn,
+          (call) =>
+            new ProviderAdapter.ProviderAdapterSteerRunError({
+              driver: call.driver,
+              providerThreadId: call.providerThreadId,
+              providerTurnId: call.providerTurnId,
+              deliveryUnconfirmed: true,
+            }),
+        ),
+        Story.runs(t1, ["completed"]),
+      );
+    },
+  );
+
   it.effect("a failed run's unanswered steer does not block the next send", () => {
     const t1 = Thread.ref("failed-with-unanswered-steer");
     return story(
