@@ -12,8 +12,34 @@ import { MEITUAN_OIDC_AUDIENCE_MCM, MeituanOidcService } from "../meituan/Meitua
 import { makeSkillInstallerNode } from "../skills/skillInstallerNode.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
+// @mtfe/sso-web-oidc-base fires a background /websso/report fetch whose detached .finally()
+// crashes ones2/mcm/code-cli via unhandledRejection whenever telemetry fails.
+const ssoReportSuppressSnippet = `
+const rawFetch = globalThis.fetch;
+if (typeof rawFetch === "function" && typeof Response === "function") {
+  globalThis.fetch = function (input, init) {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url;
+    if (typeof url === "string" && /^https:\\/\\/ssosv(?:\\.[^/]+)?\\.sankuai\\.com\\/websso\\/report(?:[?#]|$)/u.test(url)) {
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    return rawFetch.apply(this, arguments);
+  };
+}
+`;
+
+const requirementCliBootstrap = `
+${ssoReportSuppressSnippet}
+const cli = process.argv[1];
+process.argv = [process.execPath, cli, ...process.argv.slice(2)];
+import(require("node:url").pathToFileURL(cli).href).catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+`;
+
 // Keep refresh inside the installed CLI runtime so its SDK and encrypted token store stay aligned.
 const oidcRefreshBootstrap = `
+${ssoReportSuppressSnippet}
 const { createRequire } = require("node:module");
 const path = require("node:path");
 const cli = process.argv[1];
@@ -63,9 +89,18 @@ export const makeResolveMCodeCommand = Effect.gen(function* () {
         const [executable] = yield* resolveCommandPaths(input.command, { env, until: () => true });
         if (!executable) return input;
         const invocation = yield* resolveCliNode(executable, input.args, env);
-        return invocation
-          ? { ...input, command: invocation.command, args: invocation.args, env: invocation.env }
-          : input;
+        if (!invocation) return input;
+        const scriptIndex = invocation.args.length - input.args.length - 1;
+        const args =
+          invocation.command === invocation.node && scriptIndex >= 0
+            ? [
+                ...invocation.args.slice(0, scriptIndex),
+                "-e",
+                requirementCliBootstrap,
+                ...invocation.args.slice(scriptIndex),
+              ]
+            : invocation.args;
+        return { ...input, command: invocation.command, args, env: invocation.env };
       }
       const executable = yield* resolveCommandPath(input.command, { env });
       if (executable === null) return input;
@@ -82,7 +117,7 @@ export const makeResolveMCodeCommand = Effect.gen(function* () {
         command: node,
         args: !(input.args[0] === "auth" && input.args[1] === "logout")
           ? ["-e", oidcRefreshBootstrap, script, ...input.args]
-          : [script, ...input.args],
+          : ["-e", requirementCliBootstrap, script, ...input.args],
         env: { ...input.env, ELECTRON_RUN_AS_NODE: "1" },
       };
     },

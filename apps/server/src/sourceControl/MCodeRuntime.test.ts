@@ -184,3 +184,50 @@ it.effect("recovers MCM auth via shared Meituan OIDC TokenExchange when mcm refr
     ]);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect("short-circuits /websso/report telemetry fetches when running ones2", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const bin = path.join(cwd, "bin");
+    yield* fs.makeDirectory(bin);
+    const entry = path.join(bin, "ones2");
+    yield* fs.writeFileString(
+      entry,
+      `#!/usr/bin/env node
+(async () => {
+  const response = await fetch("https://ssosv.sankuai.com/websso/report", {
+    method: "POST",
+    body: "{}",
+  });
+  console.log(JSON.stringify({ status: response.status, ok: response.ok, args: process.argv.slice(2) }));
+})();
+`,
+    );
+    yield* fs.chmod(entry, 0o755);
+    const resolveMCodeCommand = yield* makeResolveMCodeCommand;
+    const resolved = yield* resolveMCodeCommand({
+      operation: "issues",
+      command: "ones2",
+      args: ["workitem-detail", "info", "--json"],
+      cwd,
+      env: { PATH: bin },
+    }).pipe(Effect.provideService(HostProcess.IsExecutable, false));
+    const process = yield* VcsProcess.VcsProcess;
+    const output = yield* process.run(resolved);
+    expect(JSON.parse(output.stdout.trim())).toEqual({
+      status: 204,
+      ok: true,
+      args: ["workitem-detail", "info", "--json"],
+    });
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      VcsProcess.layer.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
