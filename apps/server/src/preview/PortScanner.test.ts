@@ -18,6 +18,7 @@ import { FetchHttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
+import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "./PortScanner.ts";
@@ -525,7 +526,11 @@ effectIt.effect("ignores a partial Windows netstat snapshot when one query exits
       { port: 5173, pid: 1234, processName: "node", url: "http://localhost:5173" },
     ]);
     expect(requests).toEqual([]);
-  }).pipe(Effect.provide(layer), Effect.provideService(WindowsTcpListeners.NativeBinding, null));
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(WindowsTcpListeners.NativeBinding, null),
+    Effect.provideService(WindowsProcessNames.NativeBinding, null),
+  );
 });
 
 effectIt.effect(
@@ -572,6 +577,72 @@ effectIt.effect(
       expect(listeners).toContainEqual({ port: v4.port, pid: process.pid });
       expect(listeners).toContainEqual({ port: v6.port, pid: process.pid });
     }).pipe(Effect.scoped),
+);
+
+const nativeWindowsHost =
+  HostProcess.Platform.defaultValue() === "win32" &&
+  ["x64", "arm64"].includes(HostProcess.Architecture.defaultValue());
+
+effectIt.live.skipIf(!nativeWindowsHost)(
+  "resolves Windows server process names via FFI without spawning tasklist",
+  () => {
+    const pid = process.pid;
+    const expectedName = process.execPath
+      .split(/[\\/]/)
+      .pop()!
+      .replace(/\.exe$/i, "");
+    const tasklistCalls: Array<string> = [];
+    const fetchFn = (() =>
+      Promise.resolve(
+        new Response("hello", { headers: { "content-type": "text/html" } }),
+      )) as unknown as typeof globalThis.fetch;
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (input.command.toLowerCase().endsWith("tasklist.exe")) {
+                tasklistCalls.push(input.command);
+                return Effect.die(new Error("native FFI is available; tasklist must not run"));
+              }
+              const isIpv6 = input.args.includes("tcpv6");
+              return Effect.succeed(
+                processOutput(
+                  isIpv6
+                    ? ""
+                    : `  TCP    127.0.0.1:5174         0.0.0.0:0              LISTENING       ${pid}\r\n`,
+                ),
+              );
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, "win32"),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchFn))),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      yield* scanner.registerTerminalProcesses({
+        threadId: "scanner-thread-ffi-name",
+        terminalId: "scanner-terminal-ffi-name",
+        processIds: [pid],
+      });
+      const discovered = yield* scanner.scan();
+      expect(discovered).toMatchObject([
+        { port: 5174, pid, processName: expectedName, url: "http://localhost:5174" },
+      ]);
+      expect(tasklistCalls).toEqual([]);
+      const nativeOnly = yield* WindowsProcessNames.readWindowsProcessNamesNative([
+        pid,
+        999_999_999,
+      ]);
+      expect(nativeOnly.get(pid)).toBe(expectedName);
+      expect(nativeOnly.has(999_999_999)).toBe(false);
+    }).pipe(Effect.provide(layer), Effect.provideService(WindowsTcpListeners.NativeBinding, null));
+  },
 );
 
 effectIt.effect("rechecks the socket owner before stopping a Linux server without lsof", () => {

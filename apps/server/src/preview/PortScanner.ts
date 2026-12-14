@@ -28,6 +28,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
+import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
@@ -969,7 +970,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return { discovered: servers.filter(isOwned), configured } satisfies WebProbeSnapshot;
   });
 
-  // tasklist costs 200-300ms per PID; query visible servers with bounded concurrency and cache names.
+  // Query visible server process names via FFI, falling back to tasklist for inaccessible PIDs.
   const withWindowsProcessNames = Effect.fn("PortDiscovery.withWindowsProcessNames")(function* (
     snapshot: WebProbeSnapshot,
   ) {
@@ -981,33 +982,48 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     );
     const cachedPids = new Set(cached.map(([pid]) => pid));
     const expiresAtMillis = nowMillis + WINDOWS_PROCESS_NAME_TTL_MS;
-    const tasklist = windowsSystem32Path(yield* HostProcess.Environment, "tasklist.exe");
-    const fetched = yield* Effect.forEach(
-      [...pids].filter((pid) => !cachedPids.has(pid)),
-      (pid) =>
-        processRunner
-          .run({
-            command: tasklist,
-            args: ["/FO", "CSV", "/NH", "/FI", `PID eq ${pid}`],
-            timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
-            maxOutputBytes: 64 * 1024,
-          })
-          .pipe(
-            Effect.map((result) =>
-              exitedWithError(result)
-                ? []
-                : [
-                    [
-                      pid,
-                      { name: parseTasklistProcessName(result.stdout, pid), expiresAtMillis },
-                    ] as const,
-                  ],
-            ),
-            Effect.orElseSucceed(() => []),
-          ),
-      { concurrency: WINDOWS_PROCESS_NAME_CONCURRENCY },
+    const missingPids = [...pids].filter((pid) => !cachedPids.has(pid));
+    const nativeNames = yield* WindowsProcessNames.readWindowsProcessNamesNative(missingPids);
+    const nativeEntries = [...nativeNames].map(
+      ([pid, name]) => [pid, { name, expiresAtMillis }] as const,
     );
-    const names = new Map([...cached, ...fetched.flat()]);
+    const fallbackPids = missingPids.filter((pid) => !nativeNames.has(pid));
+    const tasklist =
+      fallbackPids.length > 0
+        ? windowsSystem32Path(yield* HostProcess.Environment, "tasklist.exe")
+        : "";
+    const fetched =
+      fallbackPids.length === 0
+        ? []
+        : yield* Effect.forEach(
+            fallbackPids,
+            (pid) =>
+              processRunner
+                .run({
+                  command: tasklist,
+                  args: ["/FO", "CSV", "/NH", "/FI", `PID eq ${pid}`],
+                  timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
+                  maxOutputBytes: 64 * 1024,
+                })
+                .pipe(
+                  Effect.map((result) =>
+                    exitedWithError(result)
+                      ? []
+                      : [
+                          [
+                            pid,
+                            {
+                              name: parseTasklistProcessName(result.stdout, pid),
+                              expiresAtMillis,
+                            },
+                          ] as const,
+                        ],
+                  ),
+                  Effect.orElseSucceed(() => []),
+                ),
+            { concurrency: WINDOWS_PROCESS_NAME_CONCURRENCY },
+          );
+    const names = new Map([...cached, ...nativeEntries, ...fetched.flat()]);
     yield* Ref.set(windowsProcessNamesRef, names);
     const withName = (server: DiscoveredLocalServer): DiscoveredLocalServer =>
       server.pid === null || server.processName !== null
