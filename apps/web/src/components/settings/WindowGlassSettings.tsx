@@ -7,9 +7,10 @@ import {
   MIN_GLASS_OPACITY,
   MAX_GLASS_OPACITY,
   type WindowMaterial,
+  resolveWindowMaterial,
 } from "@t3tools/contracts/settings";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
-import { isMacPlatform } from "../../lib/utils";
+import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -90,9 +91,9 @@ export function WindowGlassSettings() {
   const material = useScopedSettings((settings) => settings.windowMaterial);
   const update = useUpdateScopedSettings();
   const reduced = useMediaQuery("(prefers-reduced-transparency: reduce)");
-  // Vibrancy is macOS only. Elsewhere the window is see-through and the compositor owns the blur.
   const mac = isMacPlatform(navigator.platform);
-  const selected = !mac && material !== "off" ? "clear" : material;
+  const windows = isWindowsPlatform(navigator.platform);
+  const selected = resolveWindowMaterial(material, mac ? "darwin" : windows ? "win32" : "linux");
   const labels: Partial<Record<WindowMaterial, string>> = mac
     ? {
         off: gt`Off`,
@@ -101,7 +102,9 @@ export function WindowGlassSettings() {
         hud: gt`Smoked`,
         clear: gt`Clear (no blur)`,
       }
-    : { off: gt`Off`, clear: gt({ context: "setting value" })`On` };
+    : windows
+      ? { off: gt`Off`, mica: gt`Mica`, acrylic: gt`Acrylic`, tabbed: gt`Mica Alt` }
+      : { off: gt`Off`, clear: gt({ context: "setting value" })`On` };
   return (
     <SettingsSection
       id="window-glass"
@@ -109,7 +112,11 @@ export function WindowGlassSettings() {
       description={
         reduced && mac
           ? gt`Reduce Transparency is on in macOS. Turn it off to see the desktop through the window.`
-          : gt`Lower the tint to see more of the desktop. Set all tints to 100% for a solid window.`
+          : reduced && windows
+            ? gt`Turn on Transparency effects in Windows Settings to see window glass.`
+            : windows
+              ? gt`Mica and Mica Alt use your wallpaper. Acrylic blurs what’s behind the window.`
+              : gt`Lower the tint to see more of the desktop. Set all tints to 100% for a solid window.`
       }
       headerAction={
         <Button
@@ -144,6 +151,9 @@ export function WindowGlassSettings() {
                   value === "sidebar" ||
                   value === "menu" ||
                   value === "hud" ||
+                  value === "mica" ||
+                  value === "acrylic" ||
+                  value === "tabbed" ||
                   value === "clear"
                 )
                   update({ windowMaterial: value });

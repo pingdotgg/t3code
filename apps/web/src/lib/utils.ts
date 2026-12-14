@@ -31,7 +31,7 @@ export function isWindowsPlatform(platform: string): boolean {
 export function supportsWindowGlass(platform: string): boolean {
   return (
     isMacPlatform(platform) ||
-    (typeof window !== "undefined" && window.desktopBridge?.linuxWindowGlass === true)
+    (typeof window !== "undefined" && window.desktopBridge?.supportsWindowGlass === true)
   );
 }
 

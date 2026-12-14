@@ -23,6 +23,7 @@ import {
 import { isElectron } from "../../env";
 import { supportsWindowGlass } from "../../lib/utils";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
+
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";

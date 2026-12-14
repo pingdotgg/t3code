@@ -15,6 +15,7 @@ import { msg } from "gt-i18n";
 import {
   type DatabaseMigrationProgress,
   type WindowMaterial,
+  resolveWindowMaterial,
   type DesktopSnapShotEvent,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
@@ -119,6 +120,7 @@ type WorkspaceWindowOptions = Pick<
   | "transparent"
   | "vibrancy"
   | "visualEffectState"
+  | "backgroundMaterial"
   | "backgroundColor"
 >;
 
@@ -354,7 +356,10 @@ function concealPendingQuitWindow(
 }
 
 const windowVibrancy = (material: WindowMaterial) =>
-  material === "off" || material === "clear" ? null : material;
+  material === "sidebar" || material === "menu" || material === "hud" ? material : null;
+
+const windowsBackdrop = (material: WindowMaterial) =>
+  material === "mica" || material === "acrylic" || material === "tabbed" ? material : "none";
 
 const windowBackgroundColor = (shouldUseDarkColors: boolean, material: WindowMaterial) =>
   material === "off" ? getInitialWindowBackgroundColor(shouldUseDarkColors) : "#00000000";
@@ -387,6 +392,9 @@ function getWorkspaceWindowOptions(
     // the title bar buttons from a transparent window, but a clear background alone still reports an
     // opaque region, so the compositor leaves stale pixels behind it.
     ...(platform === "linux" && supportsGlass ? { transparent: true } : {}),
+    ...(platform === "win32" && supportsGlass
+      ? { backgroundMaterial: windowsBackdrop(material) }
+      : {}),
     titleBarStyle: "hidden",
     titleBarOverlay: {
       color: TITLEBAR_COLOR,
@@ -522,7 +530,7 @@ export const make = Effect.gen(function* () {
     if (environment.supportsWindowGlass) {
       const saved = yield* clientSettings.get.pipe(Effect.orElseSucceed(() => Option.none()));
       const settings = Option.getOrElse(saved, () => DEFAULT_CLIENT_SETTINGS);
-      windowMaterial = settings.windowMaterial;
+      windowMaterial = resolveWindowMaterial(settings.windowMaterial, environment.platform);
     }
     const persistedSettings = yield* desktopSettings.get;
     const persistedBounds = persistedSettings.mainWindowBounds;
@@ -566,9 +574,7 @@ export const make = Effect.gen(function* () {
       webPreferences: {
         preload: environment.preloadPath,
         scrollBounce: true,
-        ...(environment.supportsWindowGlass && environment.platform === "linux"
-          ? { additionalArguments: ["--t3-linux-window-glass"] }
-          : {}),
+        ...(environment.supportsWindowGlass ? { additionalArguments: ["--t3-window-glass"] } : {}),
 
         // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
         backgroundThrottling: false,
@@ -1523,11 +1529,15 @@ export const make = Effect.gen(function* () {
       else if (command === "forceReload") webContents.reloadIgnoringCache();
       else webContents.toggleDevTools();
     }),
-    setWindowMaterial: Effect.fn("desktop.window.setWindowMaterial")(function* (material) {
+    setWindowMaterial: Effect.fn("desktop.window.setWindowMaterial")(function* (requested) {
+      const material = resolveWindowMaterial(requested, environment.platform);
       if (!environment.supportsWindowGlass || material === windowMaterial) return;
       const main = yield* electronWindow.main;
       for (const window of [...Option.toArray(main), ...threadPopouts.values()]) {
         if (window.isDestroyed()) continue;
+        if (environment.platform === "win32") {
+          window.setBackgroundMaterial(windowsBackdrop(material));
+        }
         if ((material === "off") !== (windowMaterial === "off")) {
           window.setBackgroundColor(windowBackgroundColor(shouldUseDarkColors, material));
         }

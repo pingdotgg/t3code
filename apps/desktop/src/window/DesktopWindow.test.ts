@@ -136,6 +136,7 @@ function makeFakeBrowserWindow() {
     restore: vi.fn(),
     setBackgroundColor: vi.fn(),
     setVibrancy: vi.fn(),
+    setBackgroundMaterial: vi.fn(),
     setAutoHideCursor: vi.fn(),
     setFullScreen: vi.fn(),
     setOpacity: vi.fn(),
@@ -214,8 +215,17 @@ const layerElectronTheme = Layer.succeed(ElectronTheme.ElectronTheme, {
   onUpdated: () => Effect.void,
 } satisfies ElectronTheme.ElectronTheme["Service"]);
 
-const layerDesktopEnvironmentFor = (platform: NodeJS.Platform, linuxWindowGlass = false) =>
-  DesktopEnvironment.layer({ ...environmentInput, platform, linuxWindowGlass }).pipe(
+const layerDesktopEnvironmentFor = (
+  platform: NodeJS.Platform,
+  linuxWindowGlass = false,
+  windowsRelease = "",
+) =>
+  DesktopEnvironment.layer({
+    ...environmentInput,
+    platform,
+    linuxWindowGlass,
+    windowsRelease,
+  }).pipe(
     Layer.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -255,6 +265,7 @@ function layerTest(input: {
   readonly focusedWindow?: Electron.BrowserWindow;
   readonly fallbackWindow?: Electron.BrowserWindow;
   readonly platform?: NodeJS.Platform;
+  readonly windowsRelease?: string;
   readonly linuxWindowGlass?: boolean;
   readonly appearanceWindows?: ReadonlyArray<{
     readonly window: Electron.BrowserWindow;
@@ -343,7 +354,11 @@ function layerTest(input: {
         }),
         input.platform === undefined
           ? layerDesktopEnvironment
-          : layerDesktopEnvironmentFor(input.platform, input.linuxWindowGlass),
+          : layerDesktopEnvironmentFor(
+              input.platform,
+              input.linuxWindowGlass,
+              input.windowsRelease,
+            ),
         layerDesktopAppSettings,
         layerDesktopClientSettings,
         layerDesktopServerExposure,
@@ -1063,6 +1078,46 @@ describe("DesktopWindow", () => {
       }),
   );
 
+  it.effect("switches Windows backdrops without losing native controls or repainting glass", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
+      const layer = layerTest({
+        window: fake.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "win32",
+        windowsRelease: "10.0.22621",
+        createdWindowOptions,
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopWindow.DesktopWindow;
+        yield* desktop.createMain;
+        yield* desktop.setWindowMaterial("menu");
+        yield* desktop.setWindowMaterial("mica");
+        yield* desktop.syncAppearance;
+        yield* desktop.setWindowMaterial("acrylic");
+        yield* desktop.setWindowMaterial("tabbed");
+        yield* desktop.setWindowMaterial("off");
+      }).pipe(Effect.provide(layer));
+      const [options] = createdWindowOptions;
+      assert.isUndefined(options?.transparent);
+      assert.isObject(options?.titleBarOverlay);
+      assert.equal(options?.backgroundMaterial, "none");
+      assert.include(options?.webPreferences?.additionalArguments ?? [], "--t3-window-glass");
+      assert.deepEqual(vi.mocked(fake.window.setBackgroundMaterial).mock.calls, [
+        ["mica"],
+        ["acrylic"],
+        ["tabbed"],
+        ["none"],
+      ]);
+      assert.deepEqual(vi.mocked(fake.window.setBackgroundColor).mock.calls, [
+        ["#00000000"],
+        ["#ffffff"],
+      ]);
+    }),
+  );
+
   it.effect("clears the Linux window for glass and keeps it clear when the theme changes", () =>
     Effect.gen(function* () {
       const fake = makeFakeBrowserWindow();
@@ -1086,7 +1141,7 @@ describe("DesktopWindow", () => {
 
       const [options] = createdWindowOptions;
       assert.isTrue(options?.transparent);
-      assert.include(options?.webPreferences?.additionalArguments ?? [], "--t3-linux-window-glass");
+      assert.include(options?.webPreferences?.additionalArguments ?? [], "--t3-window-glass");
       assert.equal(options?.backgroundColor, "#ffffff");
       assert.isObject(options?.titleBarOverlay);
       assert.equal(vi.mocked(fake.window.setVibrancy).mock.calls.length, 0);
@@ -1111,6 +1166,7 @@ describe("DesktopWindow", () => {
           createCount: yield* Ref.make(0),
           mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
           platform,
+          windowsRelease: "10.0.22000",
           createdWindowOptions,
         });
 
@@ -1122,6 +1178,8 @@ describe("DesktopWindow", () => {
 
         assert.equal(createdWindowOptions.length, 1);
         assert.isUndefined(createdWindowOptions[0]?.transparent);
+        assert.isUndefined(createdWindowOptions[0]?.backgroundMaterial);
+        assert.isEmpty(vi.mocked(fakeWindow.window.setBackgroundMaterial).mock.calls);
         assert.isUndefined(createdWindowOptions[0]?.vibrancy);
         assert.equal(vi.mocked(fakeWindow.window.setVibrancy).mock.calls.length, 0);
         assert.equal(vi.mocked(fakeWindow.window.setBackgroundColor).mock.calls.length, 0);

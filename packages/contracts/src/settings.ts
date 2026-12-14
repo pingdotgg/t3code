@@ -155,8 +155,26 @@ export const DEFAULT_SNOOZE_PRESETS: ReadonlyArray<SnoozePresetSetting> = [
 /** A wake so far out it never comes; the thread stays snoozed until woken by hand. */
 export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
 
-export const WindowMaterial = Schema.Literals(["off", "sidebar", "menu", "hud", "clear"]);
+export const WindowMaterial = Schema.Literals([
+  "off",
+  "sidebar",
+  "menu",
+  "hud",
+  "clear",
+  "mica",
+  "acrylic",
+  "tabbed",
+]);
 export type WindowMaterial = typeof WindowMaterial.Type;
+// A profile may move between operating systems. Never pass a foreign material to Electron.
+export function resolveWindowMaterial(material: WindowMaterial, platform: string) {
+  if (material === "off") return material;
+  const windows = material === "mica" || material === "acrylic" || material === "tabbed";
+  if (platform === "win32") return windows ? material : "mica";
+  if (platform === "darwin" && !windows) return material;
+  return "clear";
+}
+
 const GlassTint = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
 export const MAX_GLASS_BLUR = 48;
 const GlassBlur = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_GLASS_BLUR }));

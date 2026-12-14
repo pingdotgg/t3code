@@ -107,6 +107,7 @@ const layerDesktopEnvironment = Layer.unwrap(
       homeDirectory: NodeOS.homedir(),
       platform,
       processArch,
+      windowsRelease: platform === "win32" ? NodeOS.release() : "",
       linuxWindowGlass:
         platform === "linux" &&
         supportsLinuxWindowGlass(
