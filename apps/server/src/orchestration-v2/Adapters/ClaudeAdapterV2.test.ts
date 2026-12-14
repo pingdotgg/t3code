@@ -3072,9 +3072,11 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
           type: "user" | "assistant",
           content: unknown,
           stopReason?: string,
+          toolUseResult?: object,
         ) =>
           encodeJsonString({
             type,
+            toolUseResult,
             uuid: uuid(index),
             parentUuid: index === 1 ? null : uuid(index - 1),
             sessionId: sourceSessionId,
@@ -3101,7 +3103,10 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
         const beforeCut = [
           entry(1, "user", [pdfBlock, { type: "text", text: "Run the steps" }]),
           entry(2, "assistant", toolUse("tool-1"), "tool_use"),
-          entry(3, "user", toolResult("tool-1", "step one done")),
+          entry(3, "user", toolResult("tool-1", "step one done"), undefined, {
+            backgroundTaskId: "job-1",
+            stdout: "step one done",
+          }),
           entry(4, "assistant", toolUse("tool-2"), "tool_use"),
         ];
         const afterCut = [
@@ -3142,9 +3147,11 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
                 if (copyId === undefined) return;
                 const copyPath = NodePath.join(projectDir, `${copyId}.jsonl`);
                 const copied = (yield* fileSystem.readFileString(copyPath)).trim().split("\n");
-                const head = copied
-                  .map((line) => JSON.parse(line))
-                  .findLast((row) => row.forkedFrom)?.uuid;
+                const rows = copied.map((line) => JSON.parse(line));
+                const head = rows.findLast((row) => row.forkedFrom)?.uuid;
+                const result = rows.find((row) => row.forkedFrom?.messageUuid === uuid(3));
+                assert.deepEqual(result.toolUseResult, { stdout: "step one done" });
+                assert.deepEqual(result.message.content, toolResult("tool-1", "step one done"));
                 yield* fileSystem.writeFileString(
                   copyPath,
                   `${[
@@ -3239,6 +3246,7 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
         yield* fileSystem.writeFileString(sourcePath, `${beforeCut.join("\n")}\n`);
         const prepared = yield* prepare;
         assert.isNotNull(prepared);
+        assert.equal(yield* fileSystem.readFileString(sourcePath), `${beforeCut.join("\n")}\n`);
         const applyInput = {
           providerThread: {
             ...h.providerThread,

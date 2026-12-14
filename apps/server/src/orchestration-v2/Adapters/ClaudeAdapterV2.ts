@@ -36,9 +36,11 @@ import {
   claudeCopyOf,
   claudeCursorInTranscript,
   claudePreparedCompactionTail,
+  detachClaudeCompactionTasks,
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { pastedUrl } from "@t3tools/shared/oauthCallback";
@@ -17149,6 +17151,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (copy, exit) =>
                 Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
             );
+            if (prepared.nativeThreadId === sourceNativeThreadId) return null;
+            if (source?.text.includes('"backgroundTaskId"')) {
+              const copy = yield* readTranscript(prepared.nativeThreadId);
+              if (!copy) return null;
+              const contents = detachClaudeCompactionTasks(copy.text, sourceNativeThreadId);
+              if (contents === undefined) return null;
+              if (contents !== copy.text) {
+                if ((yield* fileSystem.readFileString(copy.path)) !== copy.text) return null;
+                yield* writeFileStringAtomically({ filePath: copy.path, contents }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                  Effect.provideService(HostProcess.Platform, hostPlatform),
+                );
+              }
+            }
             const compaction = yield* compactCopy(live, threadId, prepared.nativeThreadId).pipe(
               Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
             );
