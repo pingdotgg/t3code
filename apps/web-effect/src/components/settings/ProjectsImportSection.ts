@@ -3,6 +3,8 @@ import type { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { textDirection } from "@t3tools/shared/textDirection";
+
 import { LinkButton, Settings } from "../../ui/index.ts";
 
 /**
@@ -22,7 +24,9 @@ export const ProjectsImportSection = <Msg>(
     children: [
       Settings.Row(h, {
         title,
-        description: environment.label,
+        description: h.span
+          .attr("dir", textDirection(environment.label))
+          .children(environment.label),
         control: LinkButton(h, {
           href: `/welcome#projects:${environment.environmentId}`,
           external: false,
