@@ -260,7 +260,7 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   const rows = Array.from(
     event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-effort-row]:not(:disabled)"),
   );
-  const index = rows.findIndex((row) => row === document.activeElement);
+  const index = rows.findIndex((row) => row === event.currentTarget.ownerDocument.activeElement);
   const next = arrow
     ? rows[Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))]
     : [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
