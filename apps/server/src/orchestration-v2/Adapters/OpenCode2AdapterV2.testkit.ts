@@ -3,8 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ProviderInstanceId,
   ProviderReplayEntry,
-  ProviderSessionId,
-  ThreadId,
   type ProviderReplayTranscript,
   type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
@@ -345,12 +343,14 @@ function layerRegistry(
     ),
   ).pipe(
     Layer.provide(
-      Layer.mergeAll(layerReplayHost, IdAllocator.layer, NodeServices.layer, NodeCrypto.layer),
+      Layer.mergeAll(layerReplayHost, IdAllocator.layer).pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
     ),
   );
 }
 
-export const openCode2ReplayRuntime = (
+export const openCode2ReplayAdapter = (
   entries: ReadonlyArray<ProviderReplayEntry>,
   options?: {
     readonly external?: boolean;
@@ -369,7 +369,7 @@ export const openCode2ReplayRuntime = (
 ) =>
   Effect.gen(function* () {
     const fileSystem = options?.fileSystem ?? (yield* FileSystem.FileSystem);
-    const adapter = yield* makeReplayAdapter(
+    return yield* makeReplayAdapter(
       {
         provider: OPENCODE_PROVIDER,
         protocol: OPENCODE2_HTTP_PROTOCOL,
@@ -379,19 +379,6 @@ export const openCode2ReplayRuntime = (
       },
       options,
     ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
-    return yield* adapter.openSession({
-      threadId: ThreadId.make("thread:opencode2-adapter"),
-      providerSessionId: ProviderSessionId.make("provider-session:opencode2-adapter"),
-      modelSelection: {
-        instanceId: ProviderInstanceId.make("opencode"),
-        model: "opencode/big-pickle",
-      },
-      runtimePolicy: {
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: "/work/opencode2",
-      },
-    });
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -402,9 +389,7 @@ export const openCode2ReplayRuntime = (
               options.resolveExtractedTextPath,
             ),
         IdAllocator.layer,
-        NodeServices.layer,
-        NodeCrypto.layer,
-      ),
+      ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
   );
 

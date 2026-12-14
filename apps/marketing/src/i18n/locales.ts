@@ -41,7 +41,7 @@ export const localeStaticPaths = () =>
     props: { locale: entry.code as Locale },
   }));
 
-/** Splits `"On ARM? {deb} or {appimage}."` so callers can render each `{key}` as markup. */
+/** Splits `"On an Intel Mac? {link}."` so callers can render each `{key}` as markup. */
 export const templateParts = (template: string): Array<string | { key: string }> =>
   template
     .split(/(\{\w+\})/)

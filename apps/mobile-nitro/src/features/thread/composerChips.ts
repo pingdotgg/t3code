@@ -41,9 +41,10 @@ interface Look {
 }
 
 const PRESENTATIONS = {
-  image: { accent: "#0090cd", symbol: "photo", icon: "image" },
-  video: { accent: "#d06217", symbol: "film", icon: "film" },
-  file: { accent: "#0090cd", symbol: "doc", icon: null },
+  // Attachments take the text's color: their tiles show them, the words only name them.
+  image: { accent: "", symbol: "photo", icon: "image" },
+  video: { accent: "", symbol: "film", icon: "film" },
+  file: { accent: "", symbol: "doc", icon: null },
   mention: { accent: "#0096af", symbol: "doc", icon: null },
   terminal: { accent: "#009f6e", symbol: "terminal", icon: "terminal" },
   element: { accent: "#b87501", symbol: "cursorarrow.click", icon: "mouse-pointer-click" },
@@ -54,6 +55,11 @@ const PRESENTATIONS = {
   },
   "review-comment": { accent: "#8a70dd", symbol: "text.bubble", icon: "message-circle" },
   citation: { accent: "#8a70dd", symbol: "text.bubble", icon: "message-circle" },
+  "pull-request": {
+    accent: "#7079e4",
+    symbol: "arrow.triangle.pull",
+    icon: "git-pull-request-arrow",
+  },
   skill: { accent: "#b261be", symbol: "cube", icon: "skill" },
   thread: { accent: "#009c96", symbol: "bubble.left.and.bubble.right", icon: "messages-square" },
   environment: { accent: "#3f9a4f", symbol: "server.rack", icon: "server" },
@@ -87,6 +93,7 @@ function presentation(kind: string, record: KnownRecord | undefined) {
     if (Object.hasOwn(PULL_REQUEST_PRESENTATIONS, state)) {
       return PULL_REQUEST_PRESENTATIONS[state as keyof typeof PULL_REQUEST_PRESENTATIONS];
     }
+    return PRESENTATIONS["pull-request"];
   }
   return Object.hasOwn(PRESENTATIONS, kind)
     ? PRESENTATIONS[kind as keyof typeof PRESENTATIONS]
@@ -97,7 +104,8 @@ const readableAccents = new WeakMap<Theme, Map<string, string>>();
 
 /** apps/mobile's contextChipAccent: the accent at a readable contrast on the composer's surfaces. */
 function chipColor(theme: Theme, accent: string): string {
-  if (accent === "") return "";
+  // Android's Color.parseColor throws on an empty string, so "no accent" is the text's own color.
+  if (accent === "") return theme.foreground;
   let cache = readableAccents.get(theme);
   if (cache === undefined) {
     cache = new Map();

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- isolated CLI worker; no server runtime is loaded here.
 import * as NodeDns from "node:dns";
 import * as NodeReadline from "node:readline";
 
