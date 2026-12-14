@@ -162,7 +162,10 @@ const OptionBody = <M>(h: Html.H<M>, option: FilterOption) => [
           .class("size-2.5 shrink-0 rounded-full bg-muted-foreground")
           .style(option.dot === null ? {} : { backgroundColor: option.dot })
       : OptionIcon(h, option.icon),
-  h.span.class("min-w-0 flex-1 truncate").children(option.label),
+  h.span
+    .class("min-w-0 flex-1 truncate")
+    .attr("dir", textDirection(option.label))
+    .children(option.label),
   option.detail === undefined
     ? null
     : h.span.class("shrink-0 text-xs text-muted-foreground tabular-nums").children(option.detail),
@@ -420,7 +423,10 @@ export function ChoiceMenu<M>(
                       .class("flex min-w-0 items-center gap-2")
                       .children(
                         OptionIcon(h, option.icon),
-                        h.span.class("min-w-0 flex-1 truncate").children(option.label),
+                        h.span
+                          .class("min-w-0 flex-1 truncate")
+                          .attr("dir", textDirection(option.label))
+                          .children(option.label),
                         option.unavailable === undefined
                           ? null
                           : h.span
@@ -610,6 +616,7 @@ export function SaveViewDialog<M>(
                   m(msg("View name")),
                   Input(h, { value: input.editor.name, onUpdate: input.onUpdateName })
                     .attr("maxlength", String(SAVED_VIEW_NAME_MAX_LENGTH))
+                    .attr("dir", "auto")
                     .attr("placeholder", m(input.placeholder))
                     .attr("autofocus", "")
                     .attr("aria-invalid", showError ? "true" : undefined),
