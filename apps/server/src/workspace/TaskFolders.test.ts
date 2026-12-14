@@ -460,6 +460,39 @@ it.live("resumes without a clone in place of a nested repository the project no 
   ),
 );
 
+it.live("does not bring back a missing nested worktree the project no longer finds", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, run, repository } = yield* fixture;
+      const project = yield* repository("p");
+      yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "/deps/\n");
+      yield* run(project, "add", ".");
+      yield* run(project, "commit", "-m", "ignore deps");
+      const dep = yield* repository("p/deps/fake_dep");
+      state.workspaceRoot = project;
+      state.trackedFolders = [{ ...tracked(dep)[0]!, discovered: true }];
+      const { taskFolder } = yield* create("feature");
+      const taskFolders = yield* TaskFolders.TaskFolders;
+
+      // A Mix project's deps/ is no longer scanned, and the thread's copy of the dependency is gone.
+      yield* fileSystem.writeFileString(path.join(project, "mix.exs"), "");
+      yield* fileSystem.remove(path.join(taskFolder.root, "deps", "fake_dep"), {
+        recursive: true,
+      });
+      yield* run(dep, "worktree", "prune");
+      state.trackedFolders = [];
+
+      yield* taskFolders.restore({
+        taskFolder: (yield* taskFolders.find(taskFolder.root))!,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("nothing to recreate"),
+      });
+      assert.deepEqual((yield* taskFolders.find(taskFolder.root))!.repositories, []);
+    }),
+  ),
+);
+
 it.live("adopts the checkouts a project's own layout command makes, and runs its teardown", () =>
   withState((state) =>
     Effect.gen(function* () {

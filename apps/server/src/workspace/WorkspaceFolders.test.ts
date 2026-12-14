@@ -493,6 +493,13 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       ]) {
         yield* fileSystem.makeDirectory(directory, { recursive: true });
       }
+      for (const source of [app, lib]) {
+        yield* fileSystem.makeDirectory(path.join(source, ".git", "objects"), { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(source, ".git", "HEAD"),
+          "ref: refs/heads/main\n",
+        );
+      }
       yield* fileSystem.symlink(realWorktrees, worktrees);
       const trackedFolders = [
         { name: "app", path: app },
@@ -555,6 +562,15 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             path.join(realWorktrees, "x", "feature-0123", "app", "src"),
           ),
           taskFolder,
+        );
+        // A repository deleted from the project is no longer the thread's, though the record keeps it.
+        yield* fileSystem.remove(lib, { recursive: true });
+        assert.deepEqual(
+          (yield* workspaceFolders.forThread({
+            projectId,
+            worktreePath: path.join(taskRoot, "ctx"),
+          })).folders,
+          expected.folders.slice(0, 1),
         );
         // A single worktree beside it is no task folder.
         assert.deepEqual(

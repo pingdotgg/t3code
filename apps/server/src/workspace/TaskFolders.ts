@@ -1919,36 +1919,34 @@ const make = Effect.gen(function* () {
     // A project that lays its own folder out rebuilds it; whatever is still missing after that
     // comes back as a plain checkout below.
     const config = yield* projectFile(taskFolder.projectRoot);
-    // A package manager may replace a dependency's worktree with its own clone. The thread resumes
-    // without it once the project excludes it or no longer finds it, unless it was added by hand.
+    // A dependency's worktree that is gone, or that a package manager replaced with its own clone,
+    // is not brought back once the project excludes it or no longer finds it, unless added by hand.
     const ignored = (config?.ignoreRepositories ?? []).map((entry) =>
       path.resolve(taskFolder.projectRoot, entry),
     );
     const nested = (repository: TaskFolderCheckout) =>
       isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) &&
       isWithinRoot(path, repository.worktreePath, taskFolder.projectPath);
-    const cloned = yield* Effect.filter(taskFolder.repositories, (repository) =>
-      nested(repository)
+    const projectPresent = yield* exists(taskFolder.projectRoot);
+    const replaced = yield* Effect.filter(taskFolder.repositories, (repository) =>
+      projectPresent && nested(repository)
         ? fileSystem.lstat(path.join(repository.worktreePath, ".git")).pipe(
             Effect.map((stat) => stat.type === "Directory"),
-            Effect.orElseSucceed(() => false),
+            Effect.orElseSucceed(() => true),
           )
         : Effect.succeed(false),
     );
     // A nested repository deleted from the project has nothing to recreate its worktree from. A
     // checkout still on disk stays recorded so cleanup keeps guarding the edits in it.
-    const sourceGone = (yield* exists(taskFolder.projectRoot))
-      ? yield* Effect.filter(taskFolder.repositories, (repository) =>
-          nested(repository)
-            ? isRepository(repository.repositoryPath).pipe(Effect.map((found) => !found))
-            : Effect.succeed(false),
-        )
-      : [];
+    const sourceGone = yield* TaskFolderStore.missingSources(taskFolder).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     const unrestorable = yield* Effect.filter(sourceGone, (repository) =>
       exists(repository.worktreePath),
     );
     let stale = sourceGone.filter((repository) => !unrestorable.includes(repository));
-    if (cloned.length > 0) {
+    if (replaced.length > 0) {
       const project = yield* readProject("create", taskFolder.projectId);
       const listed = new Set(
         (yield* trackedFolders(project)).map((folder) => path.resolve(folder.path)),
@@ -1960,7 +1958,7 @@ const make = Effect.gen(function* () {
       );
       stale = [
         ...stale,
-        ...cloned.filter((repository) => {
+        ...replaced.filter((repository) => {
           const source = path.resolve(repository.repositoryPath);
           return (
             !explicit.has(source) &&

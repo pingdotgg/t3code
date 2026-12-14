@@ -74,6 +74,7 @@ import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
@@ -2018,9 +2019,17 @@ const make = Effect.gen(function* () {
         input.parentWorktreePath === null
           ? null
           : yield* taskFolders.find(input.parentWorktreePath);
-      const repositories = parentFolder?.repositories.map((repository) => ({
-        path: repository.repositoryPath,
-      }));
+      // A recorded repository deleted from the project has nothing to branch from.
+      const gone =
+        parentFolder === null
+          ? []
+          : yield* TaskFolderStore.missingSources(parentFolder).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+      const repositories = parentFolder?.repositories
+        .filter((repository) => !gone.includes(repository))
+        .map((repository) => ({ path: repository.repositoryPath }));
       yield* TaskFolders.requireSomeRepository(
         yield* taskFolders.plan({ projectId: input.projectId, repositories }),
       );

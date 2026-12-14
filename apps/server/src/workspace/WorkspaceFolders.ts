@@ -561,7 +561,12 @@ const make = Effect.gen(function* () {
   // and checkpoints only those, never the checkouts they were made from.
   const forTaskFolder = Effect.fnUntraced(function* (worktreePath: string, taskFolder: TaskFolder) {
     const cwd = yield* realPath(worktreePath);
-    const recorded = taskFolder.repositories.map((repository) => ({
+    const gone = yield* TaskFolderStore.missingSources(taskFolder).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    const active = taskFolder.repositories.filter((repository) => !gone.includes(repository));
+    const recorded = active.map((repository) => ({
       name: repository.name,
       path: repository.worktreePath,
       isGitRepository: true,

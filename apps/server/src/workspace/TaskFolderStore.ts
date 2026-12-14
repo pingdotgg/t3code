@@ -4,11 +4,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+
+import { isWithinRoot } from "./KnownWorkspaces.ts";
 
 /**
  * The record of each task folder. Reads live here so the services that only need to know where a
@@ -24,6 +27,32 @@ export class TaskFolderStore extends Context.Service<
     readonly remove: (root: string) => Effect.Effect<void, TaskFolderError>;
   }
 >()("t3/workspace/TaskFolderStore") {}
+
+/**
+ * The recorded nested repositories whose source was deleted from the project. Their checkouts
+ * cannot be restored, so a thread works without them; the record keeps any still on disk.
+ */
+export const missingSources = Effect.fn("TaskFolderStore.missingSources")(function* (
+  taskFolder: TaskFolder,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const exists = (target: string) =>
+    fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
+  if (!(yield* exists(taskFolder.projectRoot))) return [];
+  // Git needs a gitfile or a `.git` directory with HEAD; tools can leave just `.git/info/exclude`.
+  const isRepository = Effect.fnUntraced(function* (folder: string) {
+    const info = yield* fileSystem.stat(path.join(folder, ".git")).pipe(Effect.option);
+    if (Option.isNone(info)) return false;
+    return info.value.type !== "Directory" || (yield* exists(path.join(folder, ".git", "HEAD")));
+  });
+  return yield* Effect.filter(taskFolder.repositories, (repository) =>
+    isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) &&
+    isWithinRoot(path, repository.worktreePath, taskFolder.projectPath)
+      ? isRepository(repository.repositoryPath).pipe(Effect.map((found) => !found))
+      : Effect.succeed(false),
+  );
+});
 
 const TaskFolderRow = Schema.Struct({
   root: Schema.String,
