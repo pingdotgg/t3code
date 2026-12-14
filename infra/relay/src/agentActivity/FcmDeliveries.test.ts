@@ -202,6 +202,11 @@ function harness() {
   return {
     sent,
     queued,
+    firstQueued: () => {
+      const [job] = queued;
+      if (!job) throw new Error("no FCM job was queued");
+      return job;
+    },
     marked,
     current,
     layer: FcmDeliveries.layer.pipe(Layer.provide(layerServices)),
@@ -240,9 +245,10 @@ describe("Android delivery routing", () => {
         const delivery = yield* FcmDeliveries.FcmDeliveries;
         yield* delivery.process(h.job);
         h.current.state = { ...state, phase: firstPhase };
-        h.current.otherStates = [{ ...secondState, phase: secondPhase }];
+        const second = { ...secondState, phase: secondPhase };
+        h.current.otherStates = [second];
         yield* delivery.process({ ...h.job, state: h.current.state });
-        yield* delivery.process({ ...h.job, state: h.current.otherStates[0] });
+        yield* delivery.process({ ...h.job, state: second });
         yield* delivery.process({ ...h.job, state: h.current.state });
         const alerts = h.sent.filter((message) => message.alert);
         expect(alerts).toHaveLength(1);
@@ -268,7 +274,7 @@ describe("Android delivery routing", () => {
         h.current.otherStates = [];
         h.current.state = { ...state, phase };
         yield* delivery.enqueue({ target, state: null });
-        yield* delivery.process(h.queued[0]);
+        yield* delivery.process(h.firstQueued());
         expect(h.sent.at(-1)?.alert).toBe(false);
         yield* delivery.process({ ...h.job, state: h.current.state });
         expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
@@ -285,7 +291,7 @@ describe("Android delivery routing", () => {
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       yield* delivery.enqueue({ target, state: null, replay: true });
-      yield* delivery.process(h.queued[0]);
+      yield* delivery.process(h.firstQueued());
       yield* delivery.process({ ...h.job, state: h.current.state });
       expect(h.sent.every((message) => !message.alert)).toBe(true);
       expect(h.marked[0]?.aggregate?.activities).toHaveLength(2);
@@ -338,7 +344,7 @@ describe("Android delivery routing", () => {
         const delivery = yield* FcmDeliveries.FcmDeliveries;
         yield* delivery.enqueue({ target, state });
         h.current.state = { ...state, phase: "completed" };
-        yield* delivery.process(h.queued[0]);
+        yield* delivery.process(h.firstQueued());
         expect(h.sent).toHaveLength(0);
         yield* delivery.process({ ...h.job, state: h.current.state });
         expect(h.sent[0]?.data).toMatchObject({

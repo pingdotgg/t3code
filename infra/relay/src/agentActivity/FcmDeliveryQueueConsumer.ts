@@ -1,7 +1,8 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -9,13 +10,55 @@ import * as FcmDeliveries from "./FcmDeliveries.ts";
 
 type Message = Cloudflare.Queues.Message<unknown>;
 
+interface Delivery {
+  readonly message: Message;
+  readonly job: FcmDeliveries.FcmDeliveryJob;
+}
+
 const decodeJob = Schema.decodeUnknownOption(FcmDeliveries.FcmDeliveryJob);
 
-export const processMessage = Effect.fn("relay.fcm_delivery_queue.process_message")(function* (
-  message: Message,
-) {
+// Publishes can race, so the newest job carries the latest thread state, not the latest enqueue.
+const byStateThenQueueTime = Order.combine(
+  Order.mapInput(Order.String, (delivery: Delivery) => delivery.job.state?.updatedAt ?? ""),
+  Order.mapInput(Order.Number, (delivery: Delivery) => delivery.job.queuedAt),
+);
+
+// Card refreshes and replays carry no state, so each collapses to one job per device.
+const threadOf = ({ job }: Delivery) => ({
+  userId: job.userId,
+  deviceId: job.deviceId,
+  token: job.token,
+  environmentId: job.state?.environmentId ?? null,
+  threadId: job.state?.threadId ?? null,
+  replay: job.replay === true,
+});
+
+// Processing re-reads the device's current card and thread state, so an older job for the same
+// device and thread would only resend what the newest one sends. The newest job takes the first
+// one's place, so a replay queued between them cannot record the transition before it alerts.
+function newestPerThread(deliveries: ReadonlyArray<Delivery>) {
+  const newest = MutableHashMap.empty<ReturnType<typeof threadOf>, Delivery>();
+  for (const delivery of deliveries) {
+    MutableHashMap.modifyAt(newest, threadOf(delivery), (current) =>
+      Option.isSome(current) && Order.isGreaterThan(byStateThenQueueTime)(current.value, delivery)
+        ? current
+        : Option.some(delivery),
+    );
+  }
+  return deliveries.flatMap((delivery) => {
+    const thread = threadOf(delivery);
+    const kept = MutableHashMap.get(newest, thread);
+    MutableHashMap.remove(newest, thread);
+    return Option.toArray(kept);
+  });
+}
+
+const processDelivery = Effect.fn("relay.fcm_delivery_queue.process_message")(function* ({
+  message,
+  job,
+}: Delivery) {
   const deliveries = yield* FcmDeliveries.FcmDeliveries;
-  yield* deliveries.process(message.body).pipe(
+  yield* deliveries.process(job).pipe(
     Effect.matchEffect({
       // The enclosing operation owns the span for this inline handler.
       onFailure: Effect.fnUntraced(function* (error) {
@@ -31,62 +74,40 @@ export const processMessage = Effect.fn("relay.fcm_delivery_queue.process_messag
   );
 });
 
-// Processing re-reads the device's current card and thread state, so an older job for the same
-// device and thread would only resend what the newest one sends. Skipping it saves its queries.
-// Newest means the latest thread state; enqueue order can differ when publishes race. The newest
-// job runs where the first one sat, so a later replay cannot record its transition without alerting.
-function newestPerDeviceThread(messages: ReadonlyArray<Message>) {
-  const slots: Array<{ message: Message; updatedAt: string; queuedAt: number }> = [];
-  const slotByKey = new Map<string, (typeof slots)[number]>();
-  for (const message of messages) {
-    const job = decodeJob(message.body);
-    if (Option.isNone(job)) {
-      slots.push({ message, updatedAt: "", queuedAt: 0 });
-      continue;
-    }
-    const { userId, deviceId, token, state, replay, queuedAt } = job.value;
-    const key = JSON.stringify([
-      userId,
-      deviceId,
-      token,
-      state ? [state.environmentId, state.threadId] : replay === true,
-    ]);
-    const updatedAt = state?.updatedAt ?? "";
-    const slot = slotByKey.get(key);
-    if (!slot) {
-      const created = { message, updatedAt, queuedAt };
-      slots.push(created);
-      slotByKey.set(key, created);
-    } else if (
-      updatedAt > slot.updatedAt ||
-      (updatedAt === slot.updatedAt && queuedAt >= slot.queuedAt)
-    ) {
-      Object.assign(slot, { message, updatedAt, queuedAt });
-    }
-  }
-  const pending = slots.map((slot) => slot.message);
-  const kept = new Set(pending);
-  return { pending, superseded: messages.filter((message) => !kept.has(message)) };
-}
-
-const deviceKey = (message: Message) =>
-  Option.match(decodeJob(message.body), {
-    onNone: () => "",
-    onSome: (job) => JSON.stringify([job.userId, job.deviceId]),
-  });
-
 export const processBatch = Effect.fn("relay.fcm_delivery_queue.process_batch")(function* (
   stream: Stream.Stream<Message>,
 ) {
-  const { pending, superseded } = newestPerDeviceThread(yield* Stream.runCollect(stream));
+  const messages = yield* Stream.runCollect(stream);
+  const deliveries: Array<Delivery> = [];
+  for (const message of messages) {
+    const job = decodeJob(message.body);
+    if (Option.isSome(job)) {
+      deliveries.push({ message, job: job.value });
+      continue;
+    }
+    message.retry();
+    yield* Effect.logWarning("FCM queue message is not a delivery job; retrying message", {
+      messageId: message.id,
+    });
+  }
+
+  const kept = newestPerThread(deliveries);
+  const keptMessages = new Set(kept.map((delivery) => delivery.message));
+  const superseded = deliveries.filter((delivery) => !keptMessages.has(delivery.message));
   yield* Effect.annotateCurrentSpan({ "relay.fcm.superseded_jobs": superseded.length });
-  yield* Effect.sync(() => {
-    for (const message of superseded) message.ack();
-  });
+  for (const delivery of superseded) delivery.message.ack();
+
+  const byDevice = MutableHashMap.empty<{ userId: string; deviceId: string }, Array<Delivery>>();
+  for (const delivery of kept) {
+    const device = { userId: delivery.job.userId, deviceId: delivery.job.deviceId };
+    MutableHashMap.modifyAt(byDevice, device, (group) =>
+      Option.some([...Option.getOrElse(group, () => []), delivery]),
+    );
+  }
   // One device's jobs run in order so its card updates land in sequence.
   yield* Effect.forEach(
-    Object.values(Arr.groupBy(pending, deviceKey)),
-    (group) => Effect.forEach(group, processMessage, { discard: true }),
+    MutableHashMap.values(byDevice),
+    (group) => Effect.forEach(group, processDelivery, { discard: true }),
     { concurrency: 10, discard: true },
   );
 });
