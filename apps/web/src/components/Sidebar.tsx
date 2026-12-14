@@ -1305,7 +1305,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     draggedProjectKey === null
       ? undefined
       : projectGroups.find((group) => group.projectKey === draggedProjectKey);
-  const dropProject = (target: SidebarProjectSnapshot) => {
+  const dropProject = useStableCallback((target: SidebarProjectSnapshot) => {
     if (!draggedProject) return;
     useUiStateStore
       .getState()
@@ -1315,7 +1315,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         projectGroups.indexOf(target),
       );
     setDraggedProjectKey(null);
-  };
+  });
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
     const [entry] = buildSidebarProjectPickerEntries({
