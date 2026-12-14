@@ -183,13 +183,13 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
   },
   approval: {
     label: msg({ context: "thread status, waiting for approval" })`Approval`,
-    icon: "exclamationmark.shield",
+    icon: "exclamationmark.shield.fill",
     className: "text-warning-foreground",
     iconTintClassName: "accent-warning-foreground",
   },
   input: {
     label: msg({ context: "thread status, waiting for user input" })`Input`,
-    icon: "questionmark.bubble",
+    icon: "questionmark.circle.fill",
     className: "text-adaptive-indigo-600-300",
     iconTintClassName: "accent-adaptive-indigo-600-300",
   },
@@ -203,7 +203,7 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
   },
   request: {
     label: msg({ context: "thread status, a guest request is waiting" })`Request`,
-    icon: "person.crop.circle",
+    icon: "person.crop.circle.badge.exclamationmark.fill",
     className: "text-adaptive-fuchsia-600-300",
     iconTintClassName: "accent-adaptive-fuchsia-600-300",
   },

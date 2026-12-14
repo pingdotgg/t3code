@@ -60,6 +60,9 @@ import sym_mail from "./android/mail.svg";
 import sym_exclamation_mark from "./android/exclamation-mark.svg";
 import sym_alert_circle from "./android/alert-circle.svg";
 import sym_alert_circle_filled from "./android/alert-circle-filled.svg";
+import sym_help_circle_filled from "./android/help-circle-filled.svg";
+import sym_shield_exclamation from "./android/shield-exclamation.svg";
+import sym_user_exclamation from "./android/user-exclamation.svg";
 import sym_shield_question from "./android/shield-question.svg";
 import sym_alert_triangle from "./android/alert-triangle.svg";
 import sym_alert_triangle_filled from "./android/alert-triangle-filled.svg";
@@ -222,6 +225,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "exclamationmark.circle": sym_alert_circle,
   "exclamationmark.circle.fill": sym_alert_circle_filled,
   "exclamationmark.shield": sym_shield_question,
+  "exclamationmark.shield.fill": sym_shield_exclamation,
   "exclamationmark.triangle": sym_alert_triangle,
   "exclamationmark.triangle.fill": sym_alert_triangle_filled,
   eye: sym_eye,
@@ -266,6 +270,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "person.badge.clock": sym_user_question,
   "person.badge.plus": sym_user_plus,
   "person.crop.circle": sym_user_circle,
+  "person.crop.circle.badge.exclamationmark.fill": sym_user_exclamation,
   "person.crop.circle.fill": sym_user_circle,
   "person.fill.checkmark": sym_user_check,
   "person.fill.xmark": sym_user_x,
@@ -281,6 +286,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "point.topleft.down.curvedto.point.bottomright.up": sym_git_merge,
   "qrcode.viewfinder": sym_qrcode,
   "questionmark.bubble": sym_message_circle_question,
+  "questionmark.circle.fill": sym_help_circle_filled,
   "rectangle.portrait.and.arrow.right": sym_logout,
   safari: sym_external_link,
   "server.rack": sym_server,

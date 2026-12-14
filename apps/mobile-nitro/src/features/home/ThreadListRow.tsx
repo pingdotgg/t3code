@@ -469,12 +469,12 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
   offline: { ...CONNECTION_STATUS, label: msg({ context: "connection status" })`Offline` },
   approval: {
     label: msg({ context: "thread status, waiting for approval" })`Approval`,
-    icon: "exclamationmark.shield",
+    icon: "exclamationmark.shield.fill",
     color: (theme) => theme.warningForeground,
   },
   input: {
     label: msg({ context: "thread status, waiting for user input" })`Input`,
-    icon: "questionmark.bubble",
+    icon: "questionmark.circle.fill",
     color: (theme) => theme.input,
   },
   action: {
@@ -486,7 +486,7 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
   },
   request: {
     label: msg({ context: "thread status, a guest request is waiting" })`Request`,
-    icon: "person.crop.circle",
+    icon: "person.crop.circle.badge.exclamationmark.fill",
     color: (theme) => theme.request,
   },
   preparing: {
