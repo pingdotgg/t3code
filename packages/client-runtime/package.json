@@ -6,6 +6,7 @@
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./moorage-repositories": "./src/moorageRepositories.ts",
     "./moorage-sample-work": "./src/moorageSampleWork.ts",
+    "./state/moorage-artifacts": "./src/state/moorageArtifacts.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",

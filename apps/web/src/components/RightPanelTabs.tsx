@@ -1,3 +1,4 @@
+import { artifactsSurfaceAction } from "~/moorage/artifacts/thread/surfaceAction";
 import { MoorageSurfaceIcon } from "../moorage/panel/MoorageSurfaceContent";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
@@ -191,6 +192,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
+  /** Absent where a thread has no artifacts of its own, as in a draft. */
+  onAddArtifacts?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -385,6 +388,8 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
+  /** Absent where a thread has no artifacts of its own, as in a draft. */
+  onAddArtifacts?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -462,6 +467,7 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
+    ...artifactsSurfaceAction(props.onAddArtifacts),
     ...(props.onAddSubagents
       ? [
           {
@@ -1437,6 +1443,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
+    ...artifactsSurfaceAction(props.onAddArtifacts),
     ...(props.onAddSubagents
       ? [
           {
@@ -2007,6 +2014,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
+            onAddArtifacts={props.onAddArtifacts}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}

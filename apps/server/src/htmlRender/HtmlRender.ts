@@ -38,6 +38,7 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
+import * as ArtifactCapture from "../moorage/artifacts/ArtifactCapture.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
@@ -507,6 +508,7 @@ const make = Effect.gen(function* () {
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const threadViewers = yield* ThreadViewers.ThreadViewers;
+  const artifacts = yield* ArtifactCapture.ArtifactCapture;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
@@ -683,7 +685,17 @@ const make = Effect.gen(function* () {
             },
             reference,
           )
-          .pipe(Effect.as(reference));
+          .pipe(
+            Effect.andThen(
+              artifacts.capture({
+                type: "page",
+                threadId: input.threadId,
+                attachmentId,
+                title: input.title,
+              }),
+            ),
+            Effect.as(reference),
+          );
       }),
       // An interrupted publish must leave neither an attachment nor a recoverable reference.
       Effect.onError(() =>

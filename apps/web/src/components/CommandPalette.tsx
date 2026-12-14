@@ -1,4 +1,4 @@
-import { moorageWorkPaletteItem } from "../moorage/panel/palette";
+import { moorageArtifactsPaletteItems, moorageWorkPaletteItem } from "../moorage/panel/palette";
 import { inScope, useProjectScope } from "../moorage/products/scope";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -1843,6 +1843,7 @@ function OpenCommandPaletteDialog(props: {
       },
     });
     actionItems.push(moorageWorkPaletteItem(threadRef, ITEM_ICON_CLASS));
+    actionItems.push(...moorageArtifactsPaletteItems(threadRef, ITEM_ICON_CLASS));
   }
 
   if (activeThread !== null && canShareActiveThreadWithGuest) {

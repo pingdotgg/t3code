@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { Navigate, useNavigate, useRouter } from "@tanstack/react-router";
+import { Navigate, useNavigate } from "@tanstack/react-router";
 import { BoxesIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
@@ -15,6 +15,7 @@ import { useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { goalAddress, goalRows, goalsOf } from "../goals/goal";
 import { GoalsSidebar } from "../goals/GoalsSidebar";
+import { ArtifactServerSelect, ArtifactsPage } from "../artifacts/ArtifactsPage";
 import { GoalsMain } from "../pages/GoalsPage";
 import { MilestonesMain, MilestonesSidebar } from "../pages/MilestonesPage";
 import { PageTopBar } from "../pages/PageTopBar";
@@ -23,7 +24,8 @@ import { WorkMain, WorkSidebar } from "../pages/WorkPage";
 import { milestoneRows } from "../panel/milestone";
 import { goalPage } from "../panel/MoorageSurfaceContent";
 import { pagePanelRef, registerPageOpener } from "../panel/pageItem";
-import { PageItemPanel, useItemPlace } from "../panel/PageItemPanel";
+import { PageItemPanel } from "../panel/PageItemPanel";
+import { useItemPlace } from "../panel/PagePanel";
 import { keyOfNumber } from "../panel/workItem";
 import { KIND_ICON } from "../shared/look";
 import { filterWork, type WorkFilter } from "../shared/workFilter";
@@ -34,6 +36,7 @@ import { workOf, type WorkRowView } from "./model";
 import type { ProjectSearch } from "./projectSearch";
 import { checkoutsOf, chooseScope, defaultCheckout } from "./scope";
 import { lastScopeSlug, useProducts, useScope } from "./store";
+import { useOpenItem } from "./useOpenItem";
 
 function NoProjects() {
   const navigate = useNavigate();
@@ -102,37 +105,6 @@ export function ProjectPage({
   return <ProjectPageFor key={projectSlug} scope={scope} address={address} />;
 }
 
-/** The page's open item. The address holds it, so a link, Back and a reload all find it. */
-function useOpenItem(slug: string, address: ProjectSearch) {
-  const navigate = useNavigate();
-  const router = useRouter();
-  const go = (item: number | undefined, how: { replace: boolean; depth: number | undefined }) =>
-    void navigate({
-      to: "/products/$projectSlug",
-      params: { projectSlug: slug },
-      search: { ...address, item },
-      replace: how.replace,
-      state: how.depth === undefined ? {} : { moorageItemDepth: how.depth },
-    });
-  const depth = () => router.state.location.state.moorageItemDepth;
-  const isOpen = address.item !== undefined;
-  return {
-    /** From the list. It takes the place of the open item, so Back goes to the list. */
-    choose: (row: WorkRowView) => go(row.number, { replace: isOpen, depth: isOpen ? depth() : 1 }),
-    /** From within an item, where Back returns to that item. */
-    follow: (row: WorkRowView) => {
-      const steps = depth();
-      go(row.number, { replace: false, depth: steps === undefined ? undefined : steps + 1 });
-    },
-    close: () => {
-      const steps = depth();
-      // Opened from this page: going back keeps a later Back from opening it again.
-      if (steps !== undefined) router.history.go(-steps);
-      else go(undefined, { replace: true, depth: undefined });
-    },
-  };
-}
-
 function ProjectPageFor({
   scope,
   address,
@@ -156,7 +128,7 @@ function ProjectPageFor({
   const { handleNewThread } = useHandleNewThread();
   const panelRef = pagePanelRef(slug);
   const place = useItemPlace(openKey);
-  const item = useOpenItem(slug, address);
+  const item = useOpenItem(slug, address, "item");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- this page's address names the Project, so a link, Back and Forward bring back its scope
   useEffect(() => {
     chooseScope(slug);
@@ -187,6 +159,7 @@ function ProjectPageFor({
             null,
           )
         : [],
+    artifacts: () => [],
   }[view]();
 
   // Another Goal or Milestone is another place, so the open item doesn't come along.
@@ -216,6 +189,15 @@ function ProjectPageFor({
     else openCommandPalette({ open: "new-thread-in" });
   };
 
+  if (view === "artifacts")
+    return (
+      <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+        <PageTopBar scope={scope} view={view} onNewThread={newThread}>
+          <ArtifactServerSelect asked={address.env} onChoose={(env) => show({ view, env })} />
+        </PageTopBar>
+        <ArtifactsPage slug={slug} address={address} />
+      </SidebarInset>
+    );
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <PageSidebar>

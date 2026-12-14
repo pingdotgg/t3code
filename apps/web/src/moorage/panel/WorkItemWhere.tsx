@@ -11,6 +11,7 @@ import { goalOfItem, type GoalView } from "../goals/goal";
 import { workOf, type MilestoneView, type WorkRowView } from "../products/model";
 import { useProducts } from "../products/store";
 import { KIND_ICON, STATUS_LOOK } from "../shared/look";
+import { useOpenThreadNamed } from "./openThreadNamed";
 import { pretend } from "./pretend";
 import { projectItem } from "./workItem";
 
@@ -20,7 +21,8 @@ interface Place {
   readonly label: string;
   readonly title: string;
   readonly aside?: ReactNode;
-  readonly onOpen: () => void;
+  /** Absent for a place that is gone, which is only named. */
+  readonly onOpen?: (() => void) | undefined;
 }
 
 /** Each place takes one line, so the column reads as a short list however long the titles are. */
@@ -37,11 +39,15 @@ function PlaceRow({
         <SharedTooltipTrigger
           label={title}
           render={
-            <button
-              type="button"
-              onClick={onOpen}
-              className="min-w-0 cursor-pointer truncate rounded-sm py-1 text-left text-info-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11"
-            />
+            onOpen === undefined ? (
+              <span className="min-w-0 truncate py-1 text-muted-foreground" />
+            ) : (
+              <button
+                type="button"
+                onClick={onOpen}
+                className="min-w-0 cursor-pointer truncate rounded-sm py-1 text-left text-info-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11"
+              />
+            )
           }
         >
           {title}
@@ -65,6 +71,7 @@ export function usePlaces(
 ): ReadonlyArray<Place> {
   const resolve = useMessages();
   const products = useProducts();
+  const openThread = useOpenThreadNamed();
   const { record, project } = row;
   const goal = goalOfItem(products, row);
   const item = (label: string, number: number | undefined): ReadonlyArray<Place> => {
@@ -91,7 +98,7 @@ export function usePlaces(
         thread.state === "waiting" ? (
           <span className="text-decision-foreground">Waits for you</span>
         ) : undefined,
-      onOpen: () => pretend(thread.title),
+      onOpen: () => openThread(thread.title),
     })),
     ...(record.pullRequests ?? []).map((pullRequest) => {
       const checks = pullRequestChecksStatePresentation(pullRequest.checks, resolve);

@@ -1,3 +1,4 @@
+import { AttachArtifactMenuItem } from "~/moorage/artifacts/thread/AttachArtifactMenuItem";
 import type {
   ChatAttachment,
   ChatFileAttachment,
@@ -803,15 +804,18 @@ export function ComposerAttachInput({
 export function ComposerAttachButton({
   onOpenPicker,
   onPickFolder,
+  onPickArtifact,
 }: {
   readonly onOpenPicker: () => void;
   /** Present when a folder can be attached; the button then opens a Files / Folder menu. */
   readonly onPickFolder?: (() => void) | undefined;
+  /** Present when the thread has artifacts to choose from. */
+  readonly onPickArtifact?: (() => void) | undefined;
 }) {
   const gt = useGT();
   // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
   const icon = <PaperclipIcon className="translate-y-px" />;
-  if (onPickFolder === undefined) {
+  if (onPickFolder === undefined && onPickArtifact === undefined) {
     return (
       <SharedTooltipTrigger
         render={
@@ -844,16 +848,12 @@ export function ComposerAttachButton({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label={gt`Attach files or a folder`}
+                aria-label={onPickFolder ? gt`Attach files or a folder` : gt`Attach files`}
               />
             }
           />
         }
-        label={
-          <>
-            <T>Attach files or a folder</T>
-          </>
-        }
+        label={<>{onPickFolder ? <T>Attach files or a folder</T> : <T>Attach files</T>}</>}
       >
         {icon}
       </SharedTooltipTrigger>
@@ -862,10 +862,13 @@ export function ComposerAttachButton({
           <FileIcon />
           <T context="attach menu item, opens a file picker">Files…</T>
         </MenuItem>
-        <MenuItem onClick={onPickFolder}>
-          <FolderIcon />
-          <T context="attach menu item, opens a folder picker">Folder…</T>
-        </MenuItem>
+        {onPickFolder ? (
+          <MenuItem onClick={onPickFolder}>
+            <FolderIcon />
+            <T context="attach menu item, opens a folder picker">Folder…</T>
+          </MenuItem>
+        ) : null}
+        {onPickArtifact ? <AttachArtifactMenuItem onClick={onPickArtifact} /> : null}
       </MenuPopup>
     </Menu>
   );

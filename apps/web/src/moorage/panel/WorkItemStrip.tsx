@@ -12,6 +12,7 @@ import { setFirstStart } from "../products/firstStart";
 import type { WorkRowView } from "../products/model";
 import { defaultCheckout, useCheckouts } from "../products/scope";
 import { itemStatus } from "../shared/look";
+import { useOpenThreadNamed } from "./openThreadNamed";
 import { pretend } from "./pretend";
 import { itemName, linesToAgree, nextStep, type Action } from "./workItem";
 
@@ -28,6 +29,7 @@ export function WorkItemStrip({ row }: { readonly row: WorkRowView }) {
   const { handleNewThread } = useHandleNewThread();
   const checkout = defaultCheckout(useCheckouts(row.project), usePrimaryEnvironmentId());
   const [pending, setPending] = useState<Pending | null>(null);
+  const openThread = useOpenThreadNamed();
   const { title, note, actions } = nextStep(row);
   const needsYou = itemStatus(row).key === "needs-you";
   const agree = linesToAgree(row);
@@ -35,7 +37,8 @@ export function WorkItemStrip({ row }: { readonly row: WorkRowView }) {
   const act = (action: Action) => {
     if (action === "accept") return pretend(`Accepted ${name}`);
     if (action === "mark-done") return pretend(`Marked ${name} done`);
-    if (action === "open-thread") return pretend(`The thread of ${name}`);
+    if (action === "open-thread")
+      return openThread(row.record.threads?.[0]?.title ?? `The thread of ${name}`);
     if (!checkout) return setFirstStart([row.project]);
     if (action === "start") return setPending({ kind: "item", row });
     // Working on a Proposed item accepts it.

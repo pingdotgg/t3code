@@ -4,10 +4,14 @@ import { useSyncExternalStore } from "react";
 
 import { createMemoryStorage } from "./lib/storage";
 
-export type ThreadDetailsExpandableSection = "pullRequests" | "issues";
+export type ThreadDetailsExpandableSection = "pullRequests" | "issues" | "artifactsFolded";
 
 const THREAD_DETAILS_EXPANDED_KEY_PREFIX = "t3code:thread-details-expanded:v1:";
-const SECTIONS: ReadonlyArray<ThreadDetailsExpandableSection> = ["pullRequests", "issues"];
+const SECTIONS: ReadonlyArray<ThreadDetailsExpandableSection> = [
+  "pullRequests",
+  "issues",
+  "artifactsFolded",
+];
 
 const fallbackStorage = createMemoryStorage();
 const memoryOverrides = new Map<string, boolean>();

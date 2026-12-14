@@ -67,11 +67,57 @@ fork's file.
 - Automatic updates: `apps/server/src/moorage/AutomaticUpdates.ts`, its switch in
   `apps/web/src/moorage/updates/`, and the `automaticServerUpdates` setting in
   `packages/contracts/src/settings.ts`.
+- Artifacts, the server's side. Ours alone: `apps/server/src/moorage/`,
+  `packages/contracts/src/moorageArtifacts.ts` and
+  `packages/client-runtime/src/state/moorageArtifacts.ts`. T3 Code's files hold a few lines each:
+  - Where things are made or deleted, they tell `ArtifactCapture`: `htmlRender/HtmlRender.ts` (pages),
+    `mcp/McpHttpServer.ts` (`saveScreenshot`), `mcp/toolkits/preview/handlers.ts`
+    (`claimPreviewRecording`) and `orchestration-v2/EffectWorker.ts` (`attachment.cleanup`, before
+    files are deleted). A merge that drops one of these lines breaks no type. It fails in
+    `ArtifactHooks.test.ts` or `McpHttpServer.test.ts`.
+  - Wiring: `server.ts` (the layer), `ws.ts` (the handlers, and the new tag among the assets that need
+    no workspace), `assets/AssetAccess.ts` (signed addresses), `auth/RpcAuthorization.ts`,
+    `observability/RpcInstrumentation.ts`, `environment/ServerEnvironment.ts` (the capability) and
+    `persistence/Sqlite.ts` (two functions exported).
+  - Contracts: `rpc.ts`, `assets.ts`, `clientRpcPermissions.ts`, `environment.ts` and `index.ts` in
+    `packages/contracts/src`.
+  - Client: `rpc/client.ts` (the subscription's name) and `package.json` in `packages/client-runtime`.
+- Artifacts, the app's side. Ours alone: `apps/web/src/moorage/artifacts/`. It shows only what the
+  server keeps, and nothing where a server lacks the capability `moorageArtifacts`. An artifact put on
+  a message travels as an ordinary T3 Code attachment, so it also reaches a thread on another server.
+  T3 Code's files hold a few lines each. In `apps/web/src/components`: `ChatView.tsx`,
+  `CommandPalette.tsx`, `RightPanelTabs.tsx`, `chat/ChatComposer.tsx`,
+  `chat/ComposerAttachmentStrip.tsx`, `chat/ComposerCommandMenu.tsx`, `chat/ThreadDetailsPanel.tsx`,
+  `chat/TimelineAssistantRows.tsx`, `chat/useComposerMenuItems.ts`, `files/AttachmentFilePreview.tsx`
+  and `workflows/useWorkflowEnvironmentIds.ts`. Also `apps/web/src/lib/attachmentUploadQueue.ts`.
+- `knip.jsonc`: the script that fills the dev version.
+- `apps/server/scripts/dev-replay-agent.ts`: our example conversations, turns that stay at work or
+  fail, and real calls of T3 Code's own tools.
 - `README.md`, `MOORAGE.md`, the second copyright line in `LICENSE`, `.local/` in `.gitignore`, and
   `scripts/moorage-next/`.
 
 Internal names stay upstream's: package scopes (`@t3tools/*`), the server's `t3` command (the
 service runs `t3 serve`), `T3CODE_*` environment variables and ids.
+
+## The fork's own storage
+
+Moorage Next keeps its own data beside T3 Code's, in the same state folder (`userdata`):
+
+- `moorage.sqlite`, with numbered steps of its own in `apps/server/src/moorage/migrations`. T3 Code
+  skips its migrator once its own newest step is reached, so a step of ours in its list would not run
+  after a merge. Never change a step that was released; add the next one to `MoorageDatabase.ts`.
+- `moorage/artifacts`, one copy of every kept file, named by its SHA-256. T3 Code deletes from its own
+  folders, so a record never points there. A file goes only when the bin is emptied and nothing else
+  uses it.
+
+Back up both together, with the server stopped. The backup an update makes and the dev seed
+(`vp run migrate-dev-db`) copy only `statev2.sqlite`. If `moorage.sqlite` is lost, the files in
+`moorage/artifacts` stay but nothing names them.
+
+An older release that finds steps it does not know leaves the storage alone: the server runs, the
+artifact calls answer that the storage did not open, and the log says why. The next release that knows
+the steps reads the events it missed and keeps what T3 Code still holds. A file T3 Code deleted in
+between is gone.
 
 ## GitHub Actions
 
@@ -158,6 +204,31 @@ scripts/moorage-next/pair.sh
 ```
 
 and open the link it prints in the browser. The browser then stays signed in while it is used.
+
+## The dev version on this machine
+
+A second service, `moorage-next-dev.service`, always runs the newest work in T3 Code's dev mode, at
+`https://<machine>.<tailnet>.ts.net:9452`. Its code and data are in `~/.local/share/moorage-next-dev`,
+apart from the installed version and from `~/.t3`.
+
+```sh
+scripts/moorage-next/dev.sh              # puts this checkout's last commit on it
+scripts/moorage-next/dev.sh <branch>     # or another branch or commit
+scripts/moorage-next/dev.sh pair         # a sign-in link for a new browser
+scripts/moorage-next/dev.sh examples     # makes the example projects, threads and artifacts again
+scripts/moorage-next/dev.sh stop
+```
+
+The examples are threads in each state: one at work, two that ask something, one that waits for a
+permission, one that failed, and finished, pinned, snoozed and settled ones. T3 Code's Replay agent
+plays them from `apps/server/scripts/dev-replay/moorageConversations.ts`, so they cost nothing. They
+carry the names the example Work Items use, so links between them open. The example artifacts are in
+`example-artifacts.ts` and `example-files/` beside the script, which adds them the way the app does.
+
+`examples` deletes only projects inside the dev version's own `examples` folder and the artifacts it
+made itself, which it lists in `examples/made.json`. The server can only empty the whole bin, so the
+script takes those out of `moorage.sqlite` directly; this is for the dev version's data alone. A
+restart ends the thread that is at work; `examples` brings it back.
 
 ### Toolchain
 

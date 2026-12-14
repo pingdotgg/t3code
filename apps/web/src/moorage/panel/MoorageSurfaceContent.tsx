@@ -1,10 +1,9 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { FlagIcon, SquareKanbanIcon } from "lucide-react";
-import { lazy, Suspense, type ReactNode } from "react";
+import { FlagIcon, PackageIcon, SquareKanbanIcon } from "lucide-react";
+import { lazy, Suspense } from "react";
 
-import { Dialog, DialogPopup } from "~/components/ui/dialog";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import {
   Select,
@@ -16,6 +15,7 @@ import {
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
+import { ThreadArtifactsPanel } from "../artifacts/thread/ThreadArtifactsPanel";
 import { goalAddress, type GoalView } from "../goals/goal";
 import { productScope } from "../products/data";
 import type { WorkRowView } from "../products/model";
@@ -27,6 +27,7 @@ import { useWorkListChoice, workListOf } from "./itemList";
 import { MilestoneView } from "./MilestoneView";
 import { readOpenMode, setOpenMode, useOpenMode, type OpenMode } from "./openMode";
 import { openOnPage } from "./pageItem";
+import { PanelWindow } from "./PagePanel";
 import { moorageSurface, type MoorageSurface } from "./surface";
 import { findItem, itemKey, itemName } from "./workItem";
 
@@ -39,8 +40,13 @@ export const WorkItemView = lazy(() =>
 
 export function MoorageSurfaceIcon({ surface }: { readonly surface: MoorageSurface }) {
   const row = findItem(useProducts(), surface.view === "work-item" ? surface.key : "");
-  const Icon =
-    surface.view === "milestone" ? FlagIcon : row ? KIND_ICON[row.kind] : SquareKanbanIcon;
+  const Icon = surface.view.startsWith("artifact")
+    ? PackageIcon
+    : surface.view === "milestone"
+      ? FlagIcon
+      : row
+        ? KIND_ICON[row.kind]
+        : SquareKanbanIcon;
   return <Icon className="size-3 shrink-0" />;
 }
 
@@ -204,33 +210,10 @@ function WorkItemSurface({
       {threadList !== null ? (
         <WorkListSurface slug={threadList.slug} threadRef={threadRef} selected={surface.key} />
       ) : null}
-      <ItemWindow row={row} onClose={close}>
+      <PanelWindow label={itemName(row)} onClose={close}>
         {view}
-      </ItemWindow>
+      </PanelWindow>
     </>
-  );
-}
-
-/** An item in a window over the page. */
-export function ItemWindow({
-  row,
-  onClose,
-  children,
-}: {
-  readonly row: WorkRowView;
-  readonly onClose: () => void;
-  readonly children: ReactNode;
-}) {
-  return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogPopup
-        aria-label={itemName(row)}
-        showCloseButton={false}
-        className="h-[85vh] max-w-5xl"
-      >
-        {children}
-      </DialogPopup>
-    </Dialog>
   );
 }
 
@@ -255,6 +238,8 @@ export function MoorageSurfaceContent({
   readonly surface: MoorageSurface;
   readonly threadRef: ScopedThreadRef;
 }) {
+  if (surface.view.startsWith("artifact"))
+    return <ThreadArtifactsPanel surface={surface} threadRef={threadRef} />;
   if (surface.view === "work-item")
     return <WorkItemSurface surface={surface} threadRef={threadRef} />;
   if (surface.view === "milestone")
