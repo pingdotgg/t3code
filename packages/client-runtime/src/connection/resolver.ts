@@ -44,7 +44,11 @@ import type {
   RelayConnectionTarget,
   SshConnectionTarget,
 } from "./model.ts";
-import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
+import {
+  ConnectionBlockedError,
+  type ConnectionAttemptError,
+  skippedDescriptorRead,
+} from "./model.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import {
   appendOrchestrationProtocol,
@@ -56,8 +60,14 @@ import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 export class ConnectionResolver extends Context.Service<
   ConnectionResolver,
   {
+    /**
+     * With `connecting`, the caller opens the socket right away. A saved direct DPoP route may
+     * then come back without `descriptor`, and the caller checks the socket's first
+     * `ServerConfig` instead.
+     */
     readonly prepare: (
       entry: ConnectionCatalogEntry,
+      options?: { readonly connecting?: boolean },
     ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
     /**
      * Authorizes a socket without the orchestration protocol gate, for hosts
@@ -130,6 +140,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
+    connecting: boolean,
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -171,6 +182,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
             connectionId: credentialConnectionId(target.connectionId),
             httpBaseUrl: profile.httpBaseUrl,
             wsBaseUrl: profile.wsBaseUrl,
+            ...(connecting ? { connecting: { label: target.label } } : {}),
           })
         : yield* remote.authorizeBearer({
             expectedEnvironmentId: target.environmentId,
@@ -282,8 +294,9 @@ export const make = Effect.gen(function* () {
   const ssh = yield* makeSshBroker();
   const httpClient = yield* HttpClient.HttpClient;
 
-  const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
+  const authorizeTarget = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
     entry: ConnectionCatalogEntry,
+    connecting: boolean,
   ) {
     const target: ConnectionTarget = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -297,13 +310,21 @@ export const make = Effect.gen(function* () {
         case "PrimaryConnectionTarget":
           return primary(target);
         case "BearerConnectionTarget":
-          return bearer({ ...entry, target });
+          return bearer({ ...entry, target }, connecting);
         case "RelayConnectionTarget":
           return relay(target);
         case "SshConnectionTarget":
           return ssh({ ...entry, target });
       }
     })();
+    return authorized;
+  });
+
+  const describe = Effect.fnUntraced(function* (
+    entry: ConnectionCatalogEntry,
+    authorized: Effect.Success<ReturnType<typeof authorizeTarget>>,
+  ) {
+    const target = entry.target;
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;
     const descriptor =
       authorizedDescriptor ??
@@ -324,8 +345,13 @@ export const make = Effect.gen(function* () {
 
   const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (
     entry: ConnectionCatalogEntry,
+    options?: { readonly connecting?: boolean },
   ) {
-    const { prepared, descriptor } = yield* authorize(entry);
+    const authorized = yield* authorizeTarget(entry, options?.connecting === true);
+    if (skippedDescriptorRead(authorized)) {
+      return { ...authorized, socketUrl: appendOrchestrationProtocol(authorized.socketUrl) };
+    }
+    const { prepared, descriptor } = yield* describe(entry, authorized);
     const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
     if (compatibilityError !== null) {
       return yield* compatibilityError;
@@ -337,7 +363,14 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  return ConnectionResolver.of({ prepare, prepareForUpdate: authorize });
+  return ConnectionResolver.of({
+    prepare,
+    prepareForUpdate: Effect.fn("clientRuntime.connection.broker.prepareForUpdate")(
+      function* (entry) {
+        return yield* describe(entry, yield* authorizeTarget(entry, false));
+      },
+    ),
+  });
 });
 
 export const layer = Layer.effect(ConnectionResolver, make);

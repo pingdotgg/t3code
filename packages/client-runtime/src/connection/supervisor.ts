@@ -31,6 +31,7 @@ import {
   type NetworkStatus,
   NO_REFUSED_ROUTES,
   type PreparedConnection,
+  skippedDescriptorRead,
   type SupervisorConnectionState,
 } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
@@ -814,7 +815,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     progress: ConnectionDriver.ConnectionDriverProgress,
   ) {
     if ("prepared" in progress) {
-      yield* setLease(prepared, Option.some(progress.prepared));
+      // A socket that skipped the descriptor read has not shown it reached the expected host,
+      // so HTTP callers wait for the connected lease. Its opening session still pipelines.
+      yield* setLease(
+        prepared,
+        skippedDescriptorRead(progress.prepared) ? Option.none() : Option.some(progress.prepared),
+      );
       yield* setLease(
         openingSession,
         progress.stage === "synchronizing"

@@ -22,6 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
   PrimaryConnectionTarget,
   type PreparedConnection,
   type SupervisorConnectionState,
@@ -1196,6 +1197,8 @@ describe("environment shell cold start", () => {
           options?: {
             readonly relay?: boolean;
             readonly holdEarlyLoad?: boolean;
+            /** A socket that skipped the descriptor read, and the held rows' origin, if any. */
+            readonly skippedDescriptor?: Persistence.ShellCacheOrigin | null;
           },
         ) {
           const subscriptions = yield* Queue.unbounded<{
@@ -1204,6 +1207,8 @@ describe("environment shell cold start", () => {
           }>();
           const saved = yield* Queue.unbounded<OrchestrationV2ShellSnapshot>();
           const releaseLoad = yield* Deferred.make<void>();
+          const httpLoads = yield* Ref.make(0);
+          const heldOrigin = options?.skippedDescriptor;
           const client = {
             [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
               Stream.unwrap(
@@ -1220,19 +1225,22 @@ describe("environment shell cold start", () => {
               initialConfig,
             }),
           );
+          // The supervisor withholds a skipped-descriptor connection until its config checks out.
           const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
-            Option.some({
-              ...PREPARED,
-              ...(options?.relay === true
-                ? {
-                    target: {
-                      ...PREPARED.target,
-                      _tag: "RelayConnectionTarget",
-                    } as unknown as PreparedConnection["target"],
-                  }
-                : {}),
-              descriptor: FAMILY_DESCRIPTOR,
-            }),
+            heldOrigin !== undefined
+              ? Option.none()
+              : Option.some({
+                  ...PREPARED,
+                  ...(options?.relay === true
+                    ? {
+                        target: {
+                          ...PREPARED.target,
+                          _tag: "RelayConnectionTarget",
+                        } as unknown as PreparedConnection["target"],
+                      }
+                    : {}),
+                  descriptor: FAMILY_DESCRIPTOR,
+                }),
           );
           const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
           const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -1246,7 +1254,14 @@ describe("environment shell cold start", () => {
             retryNow: Effect.void,
           } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
           const cache = Persistence.EnvironmentCacheStore.of({
-            loadShell: () => Effect.succeedNone,
+            loadShell: () =>
+              heldOrigin == null
+                ? Effect.succeedNone
+                : Effect.succeedSome({
+                    ...v2ShellSnapshot,
+                    snapshotSequence: CACHED_SEQUENCE,
+                    origin: heldOrigin,
+                  }),
             saveShell: (_environmentId, snapshot) =>
               Queue.offer(saved, snapshot).pipe(Effect.asVoid),
             loadThread: () => Effect.succeedNone,
@@ -1262,9 +1277,13 @@ describe("environment shell cold start", () => {
           });
           const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
             load: () =>
-              options?.holdEarlyLoad === true
-                ? Deferred.await(releaseLoad).pipe(Effect.as(Option.none()))
-                : Effect.succeedNone,
+              Ref.update(httpLoads, (count) => count + 1).pipe(
+                Effect.andThen(
+                  options?.holdEarlyLoad === true
+                    ? Deferred.await(releaseLoad).pipe(Effect.as(Option.none()))
+                    : Effect.succeedNone,
+                ),
+              ),
           });
           const shellState = yield* makeEnvironmentShellState().pipe(
             Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -1276,6 +1295,7 @@ describe("environment shell cold start", () => {
             saved,
             shellState,
             releaseLoad,
+            httpLoads,
             openingSession,
             supervisorState,
             client,
@@ -1432,6 +1452,65 @@ describe("environment shell cold start", () => {
         });
         yield* TestClock.adjust("1 millis");
         expect((yield* SubscriptionRef.get(cancelled.shellState)).status).toBe("live");
+
+        // 5. A socket that skipped the descriptor read resumes recent held rows on the opening
+        // session. Another environment's config applies nothing and sends no HTTP request.
+        const skippedConfig = yield* Deferred.make<never>();
+        const skipped = yield* makeOpeningHarness(Deferred.await(skippedConfig) as never, {
+          skippedDescriptor: { ...CURRENT_ORIGIN, ...FAMILY_FLAGS, snapshotAt: 0 },
+        });
+        const skippedSub = yield* Queue.take(skipped.subscriptions);
+        expect(skippedSub.input).toMatchObject({ afterSequence: CACHED_SEQUENCE, ...FAMILY_FLAGS });
+        yield* Queue.offerAll(skippedSub.events, [
+          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 99 } },
+          { kind: "synchronized" },
+        ]);
+        yield* Deferred.succeed(skippedConfig, {
+          ...FAMILY_CONFIG,
+          environment: {
+            ...FAMILY_CONFIG.environment,
+            environmentId: EnvironmentId.make("environment-other"),
+          },
+        } as never);
+        yield* TestClock.adjust("500 millis");
+        expect(yield* SubscriptionRef.get(skipped.shellState)).toMatchObject({
+          status: "synchronizing",
+          snapshot: Option.some({ snapshotSequence: CACHED_SEQUENCE }),
+        });
+        expect(yield* Queue.size(skipped.saved)).toBe(0);
+        expect(yield* Ref.get(skipped.httpLoads)).toBe(0);
+
+        // With no held rows, nothing is asked of the host until its config checks out: a failed
+        // config sends no subscription and no HTTP request, and a valid one takes the socket
+        // snapshot instead of an HTTP load.
+        for (const verified of [false, true]) {
+          const config = yield* Deferred.make<never, ConnectionTransientError>();
+          const unchecked = yield* makeOpeningHarness(Deferred.await(config) as never, {
+            skippedDescriptor: null,
+          });
+          yield* TestClock.adjust("1 millis");
+          expect(yield* Queue.size(unchecked.subscriptions)).toBe(0);
+          if (verified) {
+            yield* Deferred.succeed(config, {
+              ...FAMILY_CONFIG,
+              environment: { ...FAMILY_CONFIG.environment, environmentId: TARGET.environmentId },
+            } as never);
+            const sub = yield* Queue.take(unchecked.subscriptions);
+            expect(sub.input).toEqual({
+              ...FAMILY_FLAGS,
+              ...SHELL_WIRE_FLAGS,
+              requestCompletionMarker: true,
+            });
+          } else {
+            yield* Deferred.fail(
+              config,
+              new ConnectionTransientError({ reason: "transport", detail: "Closed." }),
+            );
+            yield* TestClock.adjust("1 millis");
+            expect(yield* Queue.size(unchecked.subscriptions)).toBe(0);
+          }
+          expect(yield* Ref.get(unchecked.httpLoads)).toBe(0);
+        }
       }),
   );
 

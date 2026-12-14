@@ -175,9 +175,24 @@ export interface PreparedConnection {
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization | null;
   readonly target: ConnectionTarget;
-  /** What the server said about itself while this connection was prepared. */
+  /**
+   * What the server said about itself while this connection was prepared. Missing while a
+   * socket that skipped the descriptor read waits for its first config, which then fills it.
+   */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
 }
+
+/**
+ * A DPoP socket that carries its credential in upgrade headers and skipped the descriptor read.
+ * Its first `ServerConfig` must name the expected environment and protocol before anything uses
+ * the connection over HTTP.
+ */
+export const skippedDescriptorRead = (
+  prepared: Pick<PreparedConnection, "descriptor" | "socketHeaders" | "httpAuthorization">,
+) =>
+  prepared.descriptor === undefined &&
+  prepared.socketHeaders !== undefined &&
+  prepared.httpAuthorization?._tag === "Dpop";
 
 export type SupervisorConnectionPhase =
   | "available"

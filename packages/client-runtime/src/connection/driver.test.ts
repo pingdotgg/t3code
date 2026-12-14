@@ -440,4 +440,142 @@ describe("ConnectionDriver", () => {
       }),
     );
   });
+  describe("direct DPoP upgrade headers", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const target = new BearerConnectionTarget({
+      environmentId,
+      label: "Saved label",
+      connectionId: "direct-1",
+    });
+    const entry: ConnectionCatalogEntry = {
+      target,
+      profile: Option.none(),
+      enabled: true,
+      alternateRoutes: [],
+    };
+    const base = {
+      environmentId,
+      label: "Saved label",
+      httpBaseUrl: "https://host.example.test",
+      httpAuthorization: {
+        _tag: "Dpop",
+        accessToken: "direct-token",
+        expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+      },
+      target,
+    } satisfies Partial<PreparedConnection>;
+    const fast: PreparedConnection = {
+      ...base,
+      socketUrl: "wss://host.example.test/ws",
+      socketHeaders: { authorization: "DPoP direct-token", dpop: "proof" },
+    };
+    const checked: PreparedConnection = {
+      ...base,
+      socketUrl: "wss://host.example.test/ws?wsTicket=ticket",
+      descriptor: { environmentId, label: "Checked label" } as NonNullable<
+        PreparedConnection["descriptor"]
+      >,
+    };
+
+    // The fast socket fails as given. Only a refused upgrade, which carries the HTTP status,
+    // retries once the checked way, after the refused socket's scope closed.
+    it.effect.each([
+      {
+        label: "a refused upgrade retries by ticket",
+        failure: new ConnectionTransientError({
+          reason: "transport",
+          detail: "x",
+          httpStatus: 401,
+        }),
+        retries: true,
+      },
+      {
+        label: "a network failure does not retry",
+        failure: new ConnectionTransientError({ reason: "transport", detail: "x" }),
+        retries: false,
+      },
+      {
+        label: "another environment does not retry",
+        failure: new ConnectionBlockedError({ reason: "configuration", detail: "x" }),
+        retries: false,
+      },
+      { label: "a verified first config connects", failure: undefined, retries: false },
+    ])("$label", ({ failure, retries }) =>
+      Effect.gen(function* () {
+        const events: Array<string> = [];
+        const layer = ConnectionDriver.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ConnectionResolver.ConnectionResolver, {
+                prepare: (_entry, options) =>
+                  Effect.sync(() => {
+                    events.push(options?.connecting === true ? "prepare fast" : "prepare checked");
+                    return options?.connecting === true ? fast : checked;
+                  }),
+                prepareForUpdate: () => Effect.die("unused"),
+              }),
+              Layer.succeed(RpcSession.RpcSessionFactory, {
+                connect: (prepared) =>
+                  Effect.gen(function* () {
+                    const kind = prepared === fast ? "fast" : "checked";
+                    events.push(`open ${kind}`);
+                    yield* Effect.addFinalizer(() =>
+                      Effect.sync(() => events.push(`close ${kind}`)),
+                    );
+                    return {
+                      ready: Effect.void,
+                      initialConfig:
+                        failure === undefined
+                          ? Effect.succeed({
+                              environment: { environmentId, label: "Live label" },
+                            })
+                          : Effect.fail(failure),
+                    } as unknown as RpcSession.RpcSession;
+                  }),
+              }),
+              Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
+                authorizeBearer: () => Effect.die("unused"),
+                rememberCheckedDescriptor: () => Effect.void,
+                authorizeDpop: () => Effect.die("unused"),
+                authorizeDirectDpop: () => Effect.die("unused"),
+                authorizeDirectDpopHttp: () => Effect.die("unused"),
+                authorizeDpopHttp: () => Effect.die("unused"),
+                renewDpopBeforeExpiry: () => Effect.never,
+              }),
+              FetchHttpClient.layer,
+            ),
+          ),
+        );
+
+        const result = yield* Effect.gen(function* () {
+          const driver = yield* ConnectionDriver.ConnectionDriver;
+          return yield* driver.connect(entry, () => Effect.void);
+        }).pipe(Effect.scoped, Effect.provide(layer), Effect.result);
+
+        if (failure === undefined) {
+          expect(result._tag).toBe("Success");
+          if (result._tag === "Success") {
+            expect(result.success.prepared).toMatchObject({
+              label: "Live label",
+              descriptor: { environmentId, label: "Live label" },
+            });
+          }
+          expect(events).toEqual(["prepare fast", "open fast", "close fast"]);
+        } else if (retries) {
+          expect(result._tag).toBe("Success");
+          expect(events).toEqual([
+            "prepare fast",
+            "open fast",
+            "close fast",
+            "prepare checked",
+            "open checked",
+            "close checked",
+          ]);
+        } else {
+          expect(result).toMatchObject({ _tag: "Failure", failure });
+          expect(events).toEqual(["prepare fast", "open fast", "close fast"]);
+        }
+      }),
+    );
+  });
 });

@@ -1019,7 +1019,23 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           yield* Deferred.succeed(previousSubscription.verification, { kind: "rejected" });
         }
         const currentPrepared = Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
-        const descriptorIdentity = descriptorShellIdentity(currentPrepared?.descriptor);
+        // The supervisor withholds the connection of a socket that skipped the descriptor read
+        // until its first config checks out, so only such an opening session has none.
+        const beforeDescriptor =
+          currentPrepared === null &&
+          supervisor.openingSession !== undefined &&
+          Option.getOrNull(yield* SubscriptionRef.get(supervisor.openingSession)) === session;
+        // Then recent held rows name the identity to expect, so they resume on the opening
+        // session. Its items wait until the session's config confirms them.
+        const heldOrigin = yield* Ref.get(origin);
+        const expectedIdentity =
+          descriptorShellIdentity(currentPrepared?.descriptor) ??
+          (beforeDescriptor &&
+          heldOrigin !== undefined &&
+          Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
+          canResumeFrom(heldOrigin, heldOrigin, yield* Clock.currentTimeMillis)
+            ? heldOrigin
+            : null);
         let identity: ShellOriginIdentity | null;
         let verification: Deferred.Deferred<OpeningVerification> | undefined;
         let reloadQueued = false;
@@ -1034,11 +1050,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         if (verifiedConfigIdentity.has(session)) {
           identity = verifiedConfigIdentity.get(session) ?? null;
         } else if (
-          descriptorIdentity !== null &&
+          expectedIdentity !== null &&
           supervisor.openingSession !== undefined &&
           readySession !== session
         ) {
-          identity = descriptorIdentity;
+          identity = expectedIdentity;
           verification = yield* Deferred.make<OpeningVerification>();
           const currentVerification = verification;
           const openingSessionRef = supervisor.openingSession;
@@ -1068,7 +1084,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                 }
                 const liveIdentity = shellIdentity(config.environment, config);
                 verifiedConfigIdentity.set(session, liveIdentity);
-                if (sameShellIdentity(descriptorIdentity, liveIdentity)) {
+                if (sameShellIdentity(expectedIdentity, liveIdentity)) {
                   return Deferred.succeed(currentVerification, {
                     kind: "matched",
                     identity: liveIdentity,
@@ -1099,10 +1115,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             Effect.forkIn(stateScope),
           );
         } else {
-          identity = yield* session.initialConfig.pipe(
+          const configIdentity = session.initialConfig.pipe(
             Effect.map((config) => shellIdentity(config.environment, config)),
-            Effect.orElseSucceed(() => null),
           );
+          identity = yield* beforeDescriptor
+            ? // Nothing is asked of a host no config has checked. The failed session is withdrawn.
+              configIdentity.pipe(Effect.catch(() => Effect.never))
+            : configIdentity.pipe(Effect.orElseSucceed(() => null));
           verifiedConfigIdentity.set(session, identity);
         }
         const early = yield* useEarlyLoad(currentPrepared, session);
@@ -1186,7 +1205,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           loaded?.kind !== "snapshot" &&
           Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
           canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis);
-        if (!resumingHeldRows && loaded === null && !canPipelineDirectSocket(currentPrepared)) {
+        if (
+          !resumingHeldRows &&
+          loaded === null &&
+          !beforeDescriptor &&
+          !canPipelineDirectSocket(currentPrepared)
+        ) {
           const prepared = yield* SubscriptionRef.get(supervisor.prepared).pipe(
             Effect.flatMap(
               Option.match({

@@ -1,3 +1,4 @@
+import type { WebSocketWithUpgradeStatus } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
@@ -8,7 +9,8 @@ type EventType = "open" | "message" | "error" | "close";
 interface NativeEvents {
   readonly open: { readonly id: number };
   readonly message: { readonly id: number; readonly text?: string; readonly data?: Uint8Array };
-  readonly error: { readonly id: number; readonly message: string };
+  /** `status` is the HTTP status of a refused upgrade. */
+  readonly error: { readonly id: number; readonly message: string; readonly status?: number };
   readonly close: {
     readonly id: number;
     readonly code: number;
@@ -19,6 +21,12 @@ interface NativeEvents {
 
 export interface NativeModule {
   connect(url: string, protocols: ReadonlyArray<string>): number;
+  /** Missing from dev clients built before upgrade headers. */
+  connectWithHeaders?(
+    url: string,
+    protocols: ReadonlyArray<string>,
+    headers: Readonly<Record<string, string>>,
+  ): number;
   sendText(id: number, text: string): void;
   sendBinary(id: number, bytes: Uint8Array): void;
   close(id: number, code: number, reason: string): void;
@@ -34,7 +42,7 @@ interface Listener {
 }
 
 /** Subset of the WHATWG WebSocket API that Effect's socket layer touches, over the native module. */
-export class Connection implements Socket.WebSocketLike {
+export class Connection implements WebSocketWithUpgradeStatus {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static readonly CLOSING = 2;
@@ -42,18 +50,31 @@ export class Connection implements Socket.WebSocketLike {
 
   readonly url: string;
   readyState: number = Connection.CONNECTING;
+  /** The HTTP status of a refused upgrade, which a browser's socket hides. */
+  upgradeStatus: number | undefined;
 
   readonly #id: number;
   readonly #sockets: Sockets;
   readonly #listeners = new Map<EventType, Array<Listener>>();
 
-  constructor(sockets: Sockets, url: string, protocols?: string | ReadonlyArray<string>) {
+  constructor(
+    sockets: Sockets,
+    url: string,
+    protocols?: string | ReadonlyArray<string>,
+    headers?: Readonly<Record<string, string>>,
+  ) {
     this.url = url;
     this.#sockets = sockets;
-    this.#id = sockets.native.connect(
-      url,
-      protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols,
-    );
+    const protocolList =
+      protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols;
+    const native = sockets.native;
+    if (headers === undefined) {
+      this.#id = native.connect(url, protocolList);
+    } else if (native.connectWithHeaders !== undefined) {
+      this.#id = native.connectWithHeaders(url, protocolList, headers);
+    } else {
+      throw new TypeError("This build's native WebSocket cannot send upgrade headers");
+    }
     sockets.register(this.#id, this);
   }
 
@@ -109,6 +130,7 @@ export class Connection implements Socket.WebSocketLike {
 
   handleError(event: NativeEvents["error"]): void {
     if (this.readyState === Connection.CLOSED) return;
+    if (this.readyState === Connection.CONNECTING) this.upgradeStatus = event.status;
     this.#dispatch("error", { type: "error", message: event.message });
   }
 
@@ -176,17 +198,17 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
         Effect.sync(() => new Sockets(native)),
         (sockets) => Effect.sync(() => sockets.dispose()),
       ),
-      (sockets) => (url, options) => {
-        if (options !== undefined && typeof options !== "string" && !Array.isArray(options)) {
-          throw new TypeError("WebSocket client options are not supported by the native WebSocket");
-        }
-        return new Connection(sockets, url, options);
-      },
+      (sockets) => (url, options) =>
+        options === undefined || typeof options === "string" || Array.isArray(options)
+          ? new Connection(sockets, url, options)
+          : new Connection(sockets, url, options.protocols, options.headers),
     ),
   );
 }
 
 const native = requireOptionalNativeModule<NativeModule>("T3WebSocket");
+
+export const supportsUpgradeHeaders = native?.connectWithHeaders !== undefined;
 
 // A dev client built before this module shipped still has SocketRocket.
 export const layer: Layer.Layer<Socket.WebSocketConstructor> =

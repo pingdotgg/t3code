@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -16,7 +17,7 @@ import type {
   ConnectionAttemptStage,
   PreparedConnection,
 } from "./model.ts";
-import { ConnectionTransientError } from "./model.ts";
+import { ConnectionTransientError, skippedDescriptorRead } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
@@ -314,32 +315,65 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
+    const open = Effect.fnUntraced(function* (prepared: PreparedConnection) {
+      yield* reportProgress({ stage: "opening", prepared });
+      const session = yield* sessions.connect(prepared);
+      yield* reportProgress({ stage: "synchronizing", prepared, session });
+      if (!skippedDescriptorRead(prepared)) {
+        yield* session.ready;
+        return { prepared, session } satisfies RouteConnection;
+      }
+      // The session's first config, checked against the expected environment and protocol,
+      // takes the place of the skipped descriptor.
+      const { environment } = yield* session.initialConfig;
+      return {
+        prepared: { ...prepared, label: environment.label, descriptor: environment },
+        session,
+      } satisfies RouteConnection;
+    });
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
+        const fast = yield* resolver.prepare(routeEntry(entry, route), { connecting: true });
         const directBearerToken =
-          prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
-            ? prepared.httpAuthorization.token
+          fast.socketHeaders !== undefined && fast.httpAuthorization?._tag === "Bearer"
+            ? fast.httpAuthorization.token
             : undefined;
-        const session = yield* Effect.gen(function* () {
-          yield* reportProgress({ stage: "opening", prepared });
-          const opened = yield* sessions.connect(prepared);
-          yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
-          yield* opened.ready;
-          return opened;
-        }).pipe(
-          Effect.catchIf(
-            (error) =>
-              directBearerToken !== undefined &&
-              error._tag === "ConnectionTransientError" &&
-              error.reason === "transport",
-            (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
-          ),
-        );
+        let opened: RouteConnection;
+        if (!skippedDescriptorRead(fast)) {
+          opened = yield* open(fast).pipe(
+            Effect.catchIf(
+              (error) =>
+                directBearerToken !== undefined &&
+                error._tag === "ConnectionTransientError" &&
+                error.reason === "transport",
+              (transportError) =>
+                probeDirectBearerHandshakeFailure(fast, directBearerToken!, transportError),
+            ),
+          );
+        } else {
+          const socketScope = yield* Scope.fork(yield* Scope.Scope);
+          const first = yield* open(fast).pipe(Scope.provide(socketScope), Effect.result);
+          if (Result.isSuccess(first)) {
+            opened = first.success;
+          } else {
+            yield* Scope.close(socketScope, Exit.void);
+            // A refused header upgrade, as from a proxy that strips headers or a host that no
+            // longer takes the credential, retries once the checked way: descriptor, then a
+            // ticket with fresh proofs. That path renews or reports why the host refused.
+            if (
+              first.failure._tag !== "ConnectionTransientError" ||
+              first.failure.httpStatus === undefined
+            ) {
+              return yield* first.failure;
+            }
+            yield* reportProgress({ stage: "preparing" });
+            opened = yield* open(yield* resolver.prepare(routeEntry(entry, route)));
+          }
+        }
+        const { prepared, session } = opened;
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
           yield* remote
