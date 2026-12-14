@@ -1343,23 +1343,35 @@ it.layer(
       writeExecutable(brewPath);
       const kegBinary = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0", "bin", "tool");
       writeExecutable(kegBinary);
+      const kegDir = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0");
+      NodeFS.mkdirSync(NodePath.join(tempDir, "opt"));
+      NodeFS.symlinkSync(kegDir, NodePath.join(tempDir, "opt", "package-tool"));
+      NodeFS.symlinkSync(kegBinary, NodePath.join(tempDir, "bin", "tool"));
+      const resolve = (binaryPath: string) =>
+        resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath,
+          env: { PATH: "" },
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner((_command, args) => (args[0] === "--prefix" ? `${tempDir}\n` : "{}")),
+          ),
+        );
 
-      const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
-        binaryPath: kegBinary,
-        env: { PATH: "" },
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "darwin"),
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          stdoutSpawner((_command, args) => (args[0] === "--prefix" ? `${tempDir}\n` : "{}")),
-        ),
-      );
-
+      const capabilities = yield* resolve(kegBinary);
       expect(capabilities.update).toMatchObject({
         executable: brewPath,
         args: ["upgrade", "package-tool"],
         lockKey: "homebrew",
       });
+      // The keg's `opt` and `bin` links name one installation, whichever version is current.
+      for (const link of [
+        NodePath.join(tempDir, "opt", "package-tool", "bin", "tool"),
+        NodePath.join(tempDir, "bin", "tool"),
+      ]) {
+        expect((yield* resolve(link)).commandPath).toBe(capabilities.commandPath);
+      }
     }),
   );
 
