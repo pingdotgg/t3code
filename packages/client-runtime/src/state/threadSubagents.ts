@@ -531,7 +531,8 @@ export function hasAnyThreadSubagents(input: {
 /**
  * Builds the all-turn subagent overview for a thread (active first, then previous turns),
  * deduplicating follow-ups, reconciling settled subagents with live child shells,
- * and nesting sub-subagents (including workflow member descendants) from loaded family shells.
+ * and nesting sub-subagents by native parent node or loaded family shells (including workflow
+ * member descendants).
  */
 export function deriveThreadSubagentsOverview(input: {
   readonly currentThreadId: ThreadId;
@@ -591,10 +592,11 @@ export function deriveThreadSubagentsOverview(input: {
     threadlessNative.push(subagent);
   }
 
+  const visibleByChildThread = [...latestByChildThread].filter(
+    ([childThreadId]) => !isHidden(childThreadId),
+  );
   const renderedProjected: Subagent[] = [
-    ...[...latestByChildThread.entries()]
-      .filter(([childThreadId]) => !isHidden(childThreadId))
-      .map(([, subagent]) => subagent),
+    ...visibleByChildThread.map(([, subagent]) => subagent),
     ...latestByRemoteKey.values(),
     ...threadlessNative,
   ];
@@ -615,6 +617,63 @@ export function deriveThreadSubagentsOverview(input: {
 
   const visited = new Set<ThreadId>([input.currentThreadId, ...workflowMemberThreadIds]);
 
+  // Visible agents owned by this thread. Each one's launcher id is its subagent node id, which a
+  // shell-only child carries as forkedFrom. A native agent launched by another agent is owned by
+  // this thread too, so it nests by parentNodeId rather than shell lineage.
+  interface LocalEntry {
+    readonly key: string;
+    readonly childThreadId: ThreadId | null;
+    readonly projected: Subagent | null;
+    readonly launcherId: NodeId | null;
+  }
+  const localEntries: LocalEntry[] = [];
+  for (const [childThreadId, projected] of visibleByChildThread) {
+    if (visited.has(childThreadId)) continue;
+    localEntries.push({
+      key: `thread:${childThreadId}`,
+      childThreadId,
+      projected,
+      launcherId: projected.id,
+    });
+  }
+  for (const shell of childSubagentsByParentId.get(input.currentThreadId) ?? []) {
+    if (
+      visited.has(shell.id) ||
+      latestByChildThread.has(shell.id) ||
+      rolledBackOnlyChildThreadIds.has(shell.id)
+    ) {
+      continue;
+    }
+    localEntries.push({
+      key: `thread:${shell.id}`,
+      childThreadId: shell.id,
+      projected: null,
+      launcherId: shell.forkedFrom?.type === "node" ? shell.forkedFrom.nodeId : null,
+    });
+  }
+  for (const projected of threadlessNative) {
+    localEntries.push({
+      key: `subagent:${projected.id}`,
+      childThreadId: null,
+      projected,
+      launcherId: projected.id,
+    });
+  }
+  const launcherIds = new Set(localEntries.map((entry) => entry.launcherId));
+  const nativeParentIdOf = (entry: LocalEntry) =>
+    entry.projected?.origin === "provider_native" && launcherIds.has(entry.projected.parentNodeId)
+      ? entry.projected.parentNodeId
+      : null;
+  const nestedByLauncherId = new Map<NodeId, LocalEntry[]>();
+  for (const entry of localEntries) {
+    const parentId = nativeParentIdOf(entry);
+    if (parentId === null) continue;
+    const list = nestedByLauncherId.get(parentId);
+    if (list) list.push(entry);
+    else nestedByLauncherId.set(parentId, [entry]);
+  }
+  const placedEntries = new Set<LocalEntry>();
+
   const buildNode = (params: {
     readonly key: string;
     readonly depth: number;
@@ -622,6 +681,7 @@ export function deriveThreadSubagentsOverview(input: {
     readonly childThreadId: ThreadId | null;
     readonly projected: Subagent | null;
     readonly workflowGroup?: SubagentWorkflowGroup | null;
+    readonly launcherId?: NodeId | null;
   }): OverviewTreeNode => {
     const { childThreadId, projected } = params;
     if (childThreadId !== null) visited.add(childThreadId);
@@ -661,6 +721,12 @@ export function deriveThreadSubagentsOverview(input: {
       null;
 
     const childNodes: OverviewTreeNode[] = [];
+    const nestedEntries =
+      params.launcherId == null ? undefined : nestedByLauncherId.get(params.launcherId);
+    for (const nested of nestedEntries ?? []) {
+      const node = buildLocalNode(nested, params.depth + 1);
+      if (node !== null) childNodes.push(node);
+    }
     if (childThreadId !== null) {
       for (const nestedShell of childSubagentsByParentId.get(childThreadId) ?? []) {
         if (!visited.has(nestedShell.id)) {
@@ -675,8 +741,8 @@ export function deriveThreadSubagentsOverview(input: {
           );
         }
       }
-      childNodes.sort(compareOverviewNodes);
     }
+    childNodes.sort(compareOverviewNodes);
 
     return {
       row: {
@@ -713,32 +779,22 @@ export function deriveThreadSubagentsOverview(input: {
     };
   };
 
+  /** Builds a row owned by this thread, or null when it is already shown. */
+  const buildLocalNode = (entry: LocalEntry, depth: number): OverviewTreeNode | null => {
+    if (placedEntries.has(entry)) return null;
+    if (entry.childThreadId !== null && visited.has(entry.childThreadId)) return null;
+    placedEntries.add(entry);
+    return buildNode({ ...entry, depth, parentThreadId: input.currentThreadId });
+  };
+
   let rootNodes: OverviewTreeNode[] = [];
-  for (const [childThreadId, projected] of latestByChildThread.entries()) {
-    if (!visited.has(childThreadId) && !isHidden(childThreadId)) {
-      rootNodes.push(
-        buildNode({
-          key: `thread:${childThreadId}`,
-          depth: 0,
-          parentThreadId: input.currentThreadId,
-          childThreadId,
-          projected,
-        }),
-      );
-    }
-  }
-  for (const directShell of childSubagentsByParentId.get(input.currentThreadId) ?? []) {
-    if (!visited.has(directShell.id) && !rolledBackOnlyChildThreadIds.has(directShell.id)) {
-      rootNodes.push(
-        buildNode({
-          key: `thread:${directShell.id}`,
-          depth: 0,
-          parentThreadId: input.currentThreadId,
-          childThreadId: directShell.id,
-          projected: null,
-        }),
-      );
-    }
+  // Later entries pick up a parent cycle (or self-parent), which has no entry point otherwise.
+  for (const entry of [
+    ...localEntries.filter((entry) => nativeParentIdOf(entry) === null),
+    ...localEntries,
+  ]) {
+    const node = buildLocalNode(entry, 0);
+    if (node !== null) rootNodes.push(node);
   }
   for (const [remoteKey, remoteSubagent] of latestByRemoteKey.entries()) {
     rootNodes.push(
@@ -749,17 +805,6 @@ export function deriveThreadSubagentsOverview(input: {
         childThreadId: null,
         projected: remoteSubagent,
         workflowGroup: null,
-      }),
-    );
-  }
-  for (const nativeSubagent of threadlessNative) {
-    rootNodes.push(
-      buildNode({
-        key: `subagent:${nativeSubagent.id}`,
-        depth: 0,
-        parentThreadId: input.currentThreadId,
-        childThreadId: null,
-        projected: nativeSubagent,
       }),
     );
   }

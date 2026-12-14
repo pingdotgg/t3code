@@ -599,6 +599,7 @@ export const ProviderEvents = {
     input: {
       readonly child: ThreadId;
       readonly status: "running" | "completed" | "failed" | "interrupted";
+      readonly nativeTaskId?: string;
       readonly members?: ReadonlyArray<ThreadId>;
       readonly result?: string;
       /** The model the provider reports the child running on, once it knows. */
@@ -652,7 +653,10 @@ export const ProviderEvents = {
                 providerInstanceId: turn.instanceId,
                 providerThreadId: childProviderThreadId(input.child),
                 childThreadId: input.child,
-                nativeTaskRef: null,
+                nativeTaskRef:
+                  input.nativeTaskId === undefined
+                    ? null
+                    : { driver: turn.driver, nativeId: input.nativeTaskId, strength: "strong" },
                 prompt: `work for ${input.child}`,
                 title: input.child,
                 model: input.model ?? null,

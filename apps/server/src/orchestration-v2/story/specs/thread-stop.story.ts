@@ -1,4 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -151,6 +153,115 @@ describe("Spec: Thread Stop & Held Queues", () => {
       Story.rejected("OrchestratorDispatchError", /Parent run .* is not active/),
       Story.projection(t1, (p) => {
         assert.equal(p.subagents.length, 0);
+      }),
+    );
+  });
+
+  it.effect("settles a stopped run when the adapter has already lost the native turn", () => {
+    const t1 = Thread.ref("stop-lost-native-turn");
+    return story(
+      Story.runningTurn(t1, "work"),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.fail(
+        Provider.interruptTurn,
+        (call) =>
+          new ProviderAdapter.ProviderAdapterInterruptError({
+            driver: call.driver,
+            providerThreadId: call.providerThreadId,
+            providerTurnId: call.providerTurnId,
+            cause: "Provider turn is not active.",
+          }),
+      ),
+
+      Story.runs(t1, ["interrupted"]),
+    );
+  });
+
+  it.effect(
+    "leaves the run running and flags Stop when the provider times out on interrupt",
+    () => {
+      const t1 = Thread.ref("stop-unresponsive-timeout");
+      return story(
+        Story.runningTurn(t1, "stuck work"),
+        Story.when(Thread.stop(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.fail(
+          Provider.interruptTurn,
+          (call) =>
+            new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+              driver: call.driver,
+              providerThreadId: call.providerThreadId,
+              providerTurnId: call.providerTurnId,
+              timeoutMs: 10_000,
+            }),
+        ),
+
+        Story.runs(t1, ["running"]),
+        Story.projection(t1, (p) => {
+          assert.isTrue(
+            p.turnItems.some(
+              (item) => item.type === "run_interrupt_request" && item.unresponsiveAt !== undefined,
+            ),
+          );
+        }),
+      );
+    },
+  );
+
+  const claudeStory = Story.make({
+    name: "thread-stop-claude",
+    providers: { claudeAgent: { driver: "claudeAgent" } },
+  });
+
+  it.effect("settles a stopped native subagent only when the provider confirms its outcome", () => {
+    const confirmedParent = Thread.ref("stop-native-confirmed-parent");
+    const confirmedChild = Thread.ref("stop-native-confirmed-child");
+    const unconfirmedParent = Thread.ref("stop-native-unconfirmed-parent");
+    const unconfirmedChild = Thread.ref("stop-native-unconfirmed-child");
+    const confirmedAt = DateTime.makeUnsafe("2026-10-19T12:00:00.000Z");
+
+    return claudeStory(
+      Story.runningTurn(confirmedParent, "spawn confirmed child"),
+      Story.emit(
+        Provider.nativeChild(confirmedParent, {
+          child: confirmedChild,
+          status: "running",
+          nativeTaskId: "native-task-confirmed",
+        }),
+      ),
+      Story.when(Thread.stopSubagent(confirmedParent, confirmedChild)),
+      Story.call(Provider.stopSubagent, {
+        threadId: confirmedParent,
+        nativeTaskId: "native-task-confirmed",
+      }),
+      Story.succeed(Provider.stopSubagent, {
+        status: "cancelled",
+        completedAt: confirmedAt,
+        result: "Stopped by Claude",
+      }),
+      Story.projection(confirmedParent, (p) => {
+        const subagent = p.subagents[0];
+        assert.equal(subagent?.status, "cancelled");
+        assert.equal(subagent?.result, "Stopped by Claude");
+      }),
+
+      Story.runningTurn(unconfirmedParent, "spawn unconfirmed child"),
+      Story.emit(
+        Provider.nativeChild(unconfirmedParent, {
+          child: unconfirmedChild,
+          status: "running",
+          nativeTaskId: "native-task-unconfirmed",
+        }),
+      ),
+      Story.when(Thread.stopSubagent(unconfirmedParent, unconfirmedChild)),
+      Story.call(Provider.stopSubagent, {
+        threadId: unconfirmedParent,
+        nativeTaskId: "native-task-unconfirmed",
+      }),
+      Story.succeed(Provider.stopSubagent, undefined),
+      Story.projection(unconfirmedParent, (p) => {
+        assert.equal(p.subagents[0]?.status, "running");
       }),
     );
   });

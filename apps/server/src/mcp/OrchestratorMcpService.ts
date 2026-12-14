@@ -3919,34 +3919,24 @@ const make = Effect.gen(function* () {
       }
       const listFailure = (error: unknown) =>
         failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
-      const projectThreads = yield* threadManagement
-        .listProjectThreads({
-          projectId: projectId ?? undefined,
-          includeSubagents: input.includeSubagents !== false,
-        })
-        .pipe(Effect.mapError(listFailure));
-      const nowMs = yield* Clock.currentTimeMillis;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
         input.statuses === undefined || input.statuses.length === 0
           ? null
           : new Set(input.statuses);
+      const projectThreads = yield* threadManagement
+        .listProjectThreads({
+          projectId: projectId ?? undefined,
+          includeSubagents: input.includeSubagents !== false,
+          // The index can rule out inactive threads. Shells still determine the exact status.
+          liveCandidatesOnly:
+            statuses !== null &&
+            [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)),
+        })
+        .pipe(Effect.mapError(listFailure));
+      const nowMs = yield* Clock.currentTimeMillis;
       const titleContains = input.titleContains?.normalize("NFC").toLocaleLowerCase();
-      // A live status needs a source the index's mayBeLive covers, so a live-only filter
-      // skips building shells for every thread that cannot match.
-      const mayBeLiveIds =
-        statuses !== null &&
-        [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status))
-          ? new Set(
-              (yield* threadManagement
-                .listActiveShellIndex()
-                .pipe(Effect.mapError(listFailure))).flatMap((entry) =>
-                entry.mayBeLive ? [entry.id] : [],
-              ),
-            )
-          : null;
       const candidates = projectThreads
-        .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
         .filter(
           (thread) =>
             input.settled === undefined || threadSettlement(thread).settled === input.settled,

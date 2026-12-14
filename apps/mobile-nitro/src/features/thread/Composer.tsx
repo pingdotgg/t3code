@@ -1495,12 +1495,16 @@ export function Composer(props: {
       )}
       <ComposerFeedback composerKey={composerKey} />
       {dictation.state.error !== null ? (
-        <ComposerNotice
-          icon="exclamationmark.circle"
-          text={dictation.state.error}
-          tone="danger"
-          onDismiss={dictation.cancel}
-        />
+        dictation.state.errorCode === "no-speech" ? (
+          <ComposerNotice icon="mic" text={dictation.state.error} />
+        ) : (
+          <ComposerNotice
+            icon="exclamationmark.circle"
+            text={dictation.state.error}
+            tone="danger"
+            onDismiss={dictation.cancel}
+          />
+        )
       ) : message === null ? null : (
         <Text
           fontSize={13}

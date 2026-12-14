@@ -175,7 +175,7 @@ function ProviderLedger({
   const first = next?.steps[0];
   return (
     <View className="rounded-2xl border-continuous bg-grouped-card px-4">
-      <View className="min-h-[46px] flex-row flex-wrap items-center gap-x-2">
+      <View className="min-h-[46px] flex-row flex-wrap content-center items-center gap-x-2">
         <ProviderIcon provider={pool.driver} size={18} />
         <Text className="text-base font-t3-medium text-foreground">{provider}</Text>
         {count > 1 && <Text className="text-xs text-foreground-muted">{summary}</Text>}

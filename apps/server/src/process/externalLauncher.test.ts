@@ -984,6 +984,79 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)(
+  "discovers the Windows Cursor launcher in WSL without running it",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-wsl-" });
+      // Under WSL even `cursor --version` makes Cursor's Remote WSL scripts download its server.
+      const binDir = path.join(home, "AppData/Local/Programs/cursor/resources/app/bin");
+      const runs = path.join(home, "runs.log");
+      yield* fs.makeDirectory(binDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(binDir, "cursor"),
+        `#!/bin/sh\necho "$@" >> '${runs}'\necho 3.33.34\n`,
+      );
+      yield* fs.chmod(path.join(binDir, "cursor"), 0o755);
+      const editor = EDITORS.find((editor) => editor.id === "cursor")!;
+
+      const resolved = yield* resolveEditorCommand(editor, {
+        HOME: home,
+        PATH: binDir,
+        WSL_DISTRO_NAME: "Ubuntu",
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(Path.Path, withSystemBin(path, path.join(home, "system-bin"))),
+      );
+
+      assert.isTrue(Option.isSome(resolved));
+      assert.isFalse(yield* fs.exists(runs), "editor discovery ran the Cursor launcher");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "finds Cursor in WSL behind a cursor that is not the IDE, as a link or a wrapper",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-wsl-link-" });
+      const runs = path.join(home, "runs.log");
+      const agentBin = path.join(home, "agent/bin");
+      const ideBin = path.join(home, "Cursor/resources/app/bin");
+      const local = path.join(home, ".local/bin/cursor");
+      const write = Effect.fn(function* (file: string, script: string) {
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, script);
+        yield* fs.chmod(file, 0o755);
+      });
+      yield* write(path.join(agentBin, "cursor"), "#!/bin/sh\nexit 1\n");
+      yield* write(path.join(ideBin, "cursor"), `#!/bin/sh\necho "$@" >> '${runs}'\n`);
+      yield* fs.makeDirectory(path.dirname(local), { recursive: true });
+      yield* fs.symlink(path.join(ideBin, "cursor"), local);
+      const editor = EDITORS.find((editor) => editor.id === "cursor")!;
+      const resolve = resolveEditorCommand(editor, {
+        HOME: home,
+        PATH: agentBin,
+        WSL_INTEROP: "/run/WSL/8_interop",
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(Path.Path, withSystemBin(path, path.join(home, "system-bin"))),
+      );
+      const found = Option.some({ command: local, baseArgs: ["--classic"] as const });
+
+      assert.deepEqual(yield* resolve, found);
+      assert.isFalse(yield* fs.exists(runs), "editor discovery ran the Cursor launcher");
+
+      // A wrapper around an AppImage has no install layout to recognize, so it is still asked.
+      yield* fs.remove(local);
+      yield* write(local, "#!/bin/sh\necho 3.33.34\n");
+      assert.deepEqual(yield* resolve, found);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect.each([
   { editor: "webstorm", installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm" },
 ] as const)(

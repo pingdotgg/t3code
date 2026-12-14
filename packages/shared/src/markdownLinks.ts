@@ -1092,6 +1092,7 @@ export function maskMultilineCodeSpans(text: string): string {
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
+  if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
     if (image) {

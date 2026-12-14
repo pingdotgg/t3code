@@ -122,7 +122,7 @@ import Animated, {
 import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
-import { useThreadShell } from "../../state/entities";
+import { useQuietThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -1033,7 +1033,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     (environment) => environment?.connection.phase ?? null,
   );
   const targetConnected = targetConnectionPhase === "connected";
-  const readShell = useThreadShell(readRef);
+  const readShell = useQuietThreadShell(readRef);
   const readTitleLookup = useEnvironmentQuery(
     readRef && readShell === null && (!remoteRead || targetConnected)
       ? orchestrationEnvironment.threadTitles({

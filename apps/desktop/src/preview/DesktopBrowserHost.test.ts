@@ -764,8 +764,8 @@ describe("DesktopBrowserHost", () => {
         answer: (method, sessionId) => {
           if (method === "Runtime.evaluate") {
             return sessionId === undefined
-              ? { result: { type: "object", value: false, objectId: "FOCUSED-IFRAME" } }
-              : { result: { type: "undefined" } };
+              ? { result: { type: "object", objectId: "FOCUSED-IFRAME" } }
+              : { result: { type: "object", subtype: "null", value: null } };
           }
           if (method === "DOM.describeNode") return { node: { frameId: "FRAME" } };
           if (method === "Runtime.releaseObject") return {};

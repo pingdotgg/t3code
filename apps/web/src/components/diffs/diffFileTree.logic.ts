@@ -45,14 +45,15 @@ export function diffFileTreeEntries(
 // files an invisible suffix, keeping real paths at the diff/viewer boundary.
 export function diffFileTreeModel(paths: ReadonlyArray<string>) {
   const directories = new Set(collectDirectoryPaths(paths));
-  // Icon overrides match basenames case-insensitively, so aliases must also avoid
-  // real names in other directories, including names that already contain the suffix.
-  const occupiedNames = new Set(paths.flatMap((path) => path.toLowerCase().split("/")));
+  let occupiedNames: Set<string> | undefined;
   const selectionByModelPath = new Map<string, string>();
   const modelBySelectionPath = new Map<string, string>();
   const byFileName: FileTreeIconConfig["byFileName"] = { ...T3_PIERRE_ICONS.byFileName };
   const modelPaths = paths.map((path) => {
     if (!directories.has(`${path}/`)) return path;
+    // Icon overrides match basenames case-insensitively, so aliases must also avoid
+    // real names in other directories, including names that already contain the suffix.
+    occupiedNames ??= new Set(paths.flatMap((part) => part.toLowerCase().split("/")));
     let modelPath = path;
     do {
       modelPath += "\u200b";

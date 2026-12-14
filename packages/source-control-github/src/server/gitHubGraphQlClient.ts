@@ -23,6 +23,11 @@ const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const CREDENTIAL_SOURCE_HEADER = "x-t3code-credential-source";
 const CREDENTIAL_ACCOUNT_HEADER = "x-t3code-credential-account";
 const isCredentialSource = Schema.is(GitHubCredentials.GitHubCredentialSource);
+const hasQueryCost = Schema.is(
+  Schema.Struct({
+    rateLimit: Schema.Struct({ cost: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+  }),
+);
 
 /**
  * The credential a refused answer was given to, as the not-found error records it, and whether
@@ -115,10 +120,19 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
         execute: Effect.fn("GitHubGraphQlAuth.execute")(function* ({ request, next }) {
           const target = yield* GitHubGraphQlTarget;
           const host = normalizeHost(target.host);
+          // Effect has already rendered all aliases. Add one root field to the generated
+          // query so each batch reports its cost once and the result schemas stay unchanged.
+          const query =
+            request.kind === "query"
+              ? request.query.replace(/^query \w+(?:\([^{}]*\))?\{/, "$&rateLimit{cost} ")
+              : request.query;
           yield* Effect.annotateCurrentSpan({
             "github.kind": "graphql",
-            "github.graphql.query_hash": queryHash(request.query),
+            "github.graphql.operation_name": request.operationName,
+            "github.graphql.query_hash": queryHash(query),
           });
+          // The policy can retry with a personal credential on the same span.
+          let cost = 0;
           return yield* policy.request(
             {
               host,
@@ -127,7 +141,12 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
               allowReserve: target.allowReserve ?? (yield* SourceControlRateLimit.Interactive),
             },
             (headers, held) =>
-              next({ ...request, headers: Headers.setAll(request.headers, headers) }).pipe(
+              next({ ...request, query, headers: Headers.setAll(request.headers, headers) }).pipe(
+                Effect.tap(({ data }) => {
+                  if (request.kind !== "query" || !hasQueryCost(data)) return Effect.void;
+                  cost += data.rateLimit.cost;
+                  return Effect.annotateCurrentSpan("github.graphql.cost", cost);
+                }),
                 Effect.map((answer) => {
                   const status = answer.status;
                   const responseHeaders = answer.headers ?? Headers.empty;

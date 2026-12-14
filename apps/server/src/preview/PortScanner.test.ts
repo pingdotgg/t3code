@@ -18,6 +18,7 @@ import { FetchHttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
+import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "./PortScanner.ts";
@@ -525,7 +526,11 @@ effectIt.effect("ignores a partial Windows netstat snapshot when one query exits
       { port: 5173, pid: 1234, processName: "node", url: "http://localhost:5173" },
     ]);
     expect(requests).toEqual([]);
-  }).pipe(Effect.provide(layer), Effect.provideService(WindowsTcpListeners.NativeBinding, null));
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(WindowsTcpListeners.NativeBinding, null),
+    Effect.provideService(WindowsProcessNames.NativeBinding, null),
+  );
 });
 
 effectIt.effect(
