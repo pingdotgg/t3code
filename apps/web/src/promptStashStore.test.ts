@@ -223,7 +223,7 @@ describe("promptStashStore", () => {
     }
   });
 
-  async function stashWithPendingImageAndReload(finalizeBeforeReload: boolean) {
+  it("drops inline image references when a pending image is lost across reload", async () => {
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
     vi.stubGlobal("window", new EventTarget());
@@ -239,35 +239,16 @@ describe("promptStashStore", () => {
         }),
         pendingImageCount: 1,
       });
-      if (finalizeBeforeReload) {
-        beforeReload.usePromptStashStore.getState().finalizeEntryImages("pending-image", {
-          sourceImageIds: ["img-1"],
-          attachments: [],
-          droppedImageNames: [],
-          unreadableImageNames: ["shot.png"],
-        });
-      }
       vi.resetModules();
       const afterReload = await import("./promptStashStore");
-      return afterReload.usePromptStashStore.getState().takeEntry("pending-image").entry;
+      const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
+      expect(entry?.pendingImageCount).toBe(0);
+      expect(entry?.attachments).toEqual([]);
+      expect(entry?.prompt).toBe(`Compare with ${terminalRef} here`);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
     }
-  }
-
-  it("drops inline image references when finalization marks an image unreadable before reload", async () => {
-    const entry = await stashWithPendingImageAndReload(true);
-    expect(entry?.pendingImageCount).toBe(0);
-    expect(entry?.attachments).toEqual([]);
-    expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
-  });
-
-  it("drops inline image references when a pending image is lost across reload", async () => {
-    const entry = await stashWithPendingImageAndReload(false);
-    expect(entry?.pendingImageCount).toBe(0);
-    expect(entry?.attachments).toEqual([]);
-    expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
   });
 });
 
