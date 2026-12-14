@@ -52,8 +52,12 @@ export function ChangeBreakdownGrid({
   );
 }
 
-function BreakdownRow(props: DiffTotals & { label: string; formatCount: typeof formatDiffCount }) {
-  const { label, additions, deletions, formatCount } = props;
+function BreakdownRow({
+  label,
+  additions,
+  deletions,
+  formatCount,
+}: DiffTotals & { label: string; formatCount: typeof formatDiffCount }) {
   const gt = useGT();
   return (
     <>
