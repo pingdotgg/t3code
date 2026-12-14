@@ -54,6 +54,7 @@ import * as Statement from "effect/sql/Statement";
 import { vi } from "vite-plus/test";
 import * as ServerSettings from "../serverSettings.ts";
 import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget.ts";
+import { packNodesStep } from "../persistence/HistoryNodes.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -291,6 +292,145 @@ function nodeComparisonEvent(thread: OrchestrationV2AppThread, now: DateTime.Utc
     },
   } satisfies OrchestrationV2DomainEvent;
 }
+
+it.effect(
+  "reads packed leaves and restores a late update exactly once, even after a failed commit",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("node-history"), now);
+      const threadId = thread.id;
+      const runId = RunId.make("run");
+      const rootNodeId = NodeId.make("root");
+      const parent = NodeId.make("parent");
+      const base = nodeComparisonEvent(thread, now);
+      const node = (id: NodeId, parentNodeId: NodeId | null) => ({
+        ...base,
+        id: EventId.make(`event:${id}`),
+        runId,
+        payload: {
+          ...base.payload,
+          id,
+          runId,
+          rootNodeId,
+          parentNodeId,
+          kind: id === rootNodeId ? ("root_turn" as const) : ("tool_call" as const),
+          status: "completed" as const,
+          completedAt: now,
+        },
+      });
+      const leaf = node(NodeId.make("leaf"), parent);
+      const sibling = node(NodeId.make("sibling"), parent);
+      yield* sink.write({
+        events: [
+          threadCreatedEvent({ id: "thread", thread, now }),
+          {
+            type: "run.created",
+            id: EventId.make("run"),
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("message"),
+              rootNodeId,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          node(rootNodeId, null),
+          node(parent, rootNodeId),
+          leaf,
+          sibling,
+          { ...base, payload: { ...base.payload, status: "completed", completedAt: now } },
+          {
+            type: "turn-item.updated",
+            id: EventId.make("item"),
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item"),
+              threadId,
+              runId,
+              nodeId: leaf.payload.id,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "done",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "command_execution",
+              input: "echo done",
+            },
+          },
+        ],
+      });
+      yield* sql`UPDATE orchestration_v2_projection_nodes SET provider_turn_id = 'legacy'
+      WHERE node_id = ${sibling.payload.id}`;
+      const before = yield* store.getThreadProjection(threadId);
+      const page = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 1 });
+      const sequence = yield* sink.latestSequence();
+      const pack = (cutoff: DateTime.Utc) =>
+        packNodesStep(sql, DateTime.formatIso(cutoff), null, () => Effect.void);
+      assert.equal((yield* pack(DateTime.subtract(now, { seconds: 1 }))).packedRows, 0);
+      yield* sql`INSERT INTO orchestration_v2_effect_outbox
+      (effect_id,command_id,thread_id,effect_type,payload_json,status,attempt_count,available_at,created_at,updated_at)
+      VALUES ('pending','command',${threadId},'checkpoint.capture','{}','pending',0,'','','')`;
+      assert.equal((yield* pack(now)).packedRows, 0);
+      yield* sql`DELETE FROM orchestration_v2_effect_outbox`;
+      assert.equal((yield* pack(now)).packedRows, 2);
+      assert.equal((yield* pack(now)).packedRows, 0);
+      assert.deepEqual(yield* store.getThreadProjection(threadId), before);
+      assert.deepEqual(yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 1 }), page);
+      assert.deepEqual(yield* sql`SELECT node_id FROM history_nodes ORDER BY node_id`, [
+        { node_id: "leaf" },
+        { node_id: "sibling" },
+      ]);
+      const repeat = { ...leaf, id: EventId.make("repeat") };
+      assert.deepEqual(yield* sink.write({ events: [repeat], skipUnchangedNode: true }), []);
+      assert.deepEqual(
+        yield* sink.withProviderBatch(sink.write({ events: [repeat], skipUnchangedNode: true })),
+        [],
+      );
+      assert.equal(yield* sink.latestSequence(), sequence);
+      const changed = { ...repeat, payload: { ...leaf.payload, status: "failed" as const } };
+      yield* sql`CREATE TRIGGER reject_late BEFORE UPDATE ON orchestration_v2_projection_nodes
+      BEGIN SELECT RAISE(ABORT, 'rejected'); END`;
+      yield* sink.write({ events: [changed], skipUnchangedNode: true }).pipe(Effect.flip);
+      assert.equal(yield* sink.latestSequence(), sequence);
+      assert.lengthOf(yield* sql`SELECT block_id FROM history_blocks`, 1);
+      assert.isTrue(yield* store.isNodeStored(leaf.payload));
+      yield* sql`DROP TRIGGER reject_late`;
+      assert.lengthOf(yield* sink.write({ events: [changed], skipUnchangedNode: true }), 1);
+      assert.isTrue(yield* store.isNodeStored(changed.payload));
+      assert.deepEqual(
+        yield* sql`SELECT provider_turn_id FROM orchestration_v2_projection_nodes
+      WHERE node_id = ${sibling.payload.id}`,
+        [{ provider_turn_id: "legacy" }],
+      );
+      assert.isEmpty(yield* sql`SELECT block_id FROM history_blocks`);
+      assert.isEmpty(yield* sql`SELECT block_id FROM history_nodes`);
+      assert.equal(yield* sink.latestSequence(), sequence + 1);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
 
 it.effect(
   "isolates a rejected progress write and skips repeated tool state without touching its thread",
