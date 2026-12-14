@@ -56,6 +56,8 @@ describe("splitMarkdownBlocks", () => {
     '## `foo`\n\ntext\n\n```html\n<p>\n```\n\n<a id="foo">x</a>\n\n[foo](#foo)',
     "- item\n\n  ```html\n  <p>\n<details>\n\nbody\n\n</details>",
     "★ Insight ───\n```html\n<details>\n\nbody\n```\n───\n\nafter",
+    "## Install\n\n[Plugin](#install-1)\n\n- ```sh\n  bun install\n  ```\n  <h3>Install</h3>",
+    "## Install\n\n[Plugin](#install-1)\n\n- step\n\n    ```sh\n    bun install\n  ```\n  <h3>Install</h3>",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
