@@ -508,6 +508,8 @@ private class TableGridView(context: Context) : View(context) {
       setBoundsInScreenFromBoundsInParent(node, row?.bounds ?: Rect())
       node.text = row?.label.orEmpty()
       node.isHeading = row != null && id == 0
+      // TalkBack can otherwise group the text under the focusable horizontal scroller.
+      node.isScreenReaderFocusable = row != null
       node.isFocusable = false
     }
 
