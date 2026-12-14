@@ -3,6 +3,7 @@ import {
   isOrchestrationV2WorkActive,
   MessageId,
   type OrchestrationV2Notification,
+  type OrchestrationV2ServerCommand,
   type PullRequestActivity,
   type PullRequestComment,
   type PullRequestDetail,
@@ -90,8 +91,13 @@ const FINGERPRINT_REREAD_MS = 30 * 60_000;
 
 const isProviderError = Schema.is(PullRequestProviderError);
 
+const rejectedDraft = (error: Orchestrator.OrchestratorV2Error) =>
+  error._tag === "OrchestratorCommandRejectedError" && isLaunchDraftChangedError(error.cause)
+    ? error.cause
+    : undefined;
+
 const isDraftRejection = (error: Orchestrator.OrchestratorV2Error) =>
-  error._tag === "OrchestratorCommandRejectedError" && isLaunchDraftChangedError(error.cause);
+  rejectedDraft(error) !== undefined;
 
 const providerFailureReason = (cause: Cause.Cause<PullRequestService.PullRequestError>) =>
   Option.match(Cause.findErrorOption(cause), {
@@ -334,6 +340,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const ended = (target: WatchTarget, reason: WatchEndReason) =>
     Effect.suspend(() => reportEnd(lifeKey(target), lifeOf(target), reason));
 
+  // Keep the unread watches on an older checkout until the user checks it.
+  const awaitingPrompt = new Set<ThreadId>();
+  const dispatchWatch = (
+    command: Extract<OrchestrationV2ServerCommand, { type: "thread.pull-request-watch.sync" }>,
+  ) =>
+    engine.dispatch(command).pipe(
+      Effect.tapError((error) =>
+        Effect.sync(() => {
+          if (rejectedDraft(error)?.reason === "unknown-setup")
+            awaitingPrompt.add(command.threadId);
+        }),
+      ),
+    );
   const readFailures = new Map<string, number>();
   /** The last sweep's groups, whose pull requests get host change feeds. */
   let currentGroups: ReadonlyArray<WatchGroup> = [];
@@ -380,7 +399,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     endedWatch?: ThreadPullRequestWatch,
   ) {
     const uuid = yield* random.uuidV4();
-    yield* engine.dispatch({
+    yield* dispatchWatch({
       type: "thread.pull-request-watch.sync",
       commandId: CommandId.make(`server:pr-watch:${target.thread.id}:${uuid}`),
       threadId: target.thread.id,
@@ -533,7 +552,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   ) {
     const [first, ...rest] = items;
     const uuid = yield* random.uuidV4();
-    yield* engine.dispatch({
+    yield* dispatchWatch({
       type: "thread.pull-request-watch.sync",
       commandId: CommandId.make(`server:pr-watch:${first.target.thread.id}:${uuid}`),
       threadId: first.target.thread.id,
@@ -835,6 +854,18 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ),
     );
     if (changed === undefined) {
+      // Check each paused thread only on a full sweep. A change feed for just one
+      // PR must not split the first update after a prompt or an explicit move.
+      for (const threadId of awaitingPrompt) {
+        if (!targets.some((target) => target.thread.id === threadId)) {
+          awaitingPrompt.delete(threadId);
+          continue;
+        }
+        const unverified = yield* engine
+          .isLegacyWorkspaceDraft(threadId)
+          .pipe(Effect.orElseSucceed(() => true));
+        if (!unverified) awaitingPrompt.delete(threadId);
+      }
       const present = new Set(targets.map(lifeKey));
       yield* Effect.forEach(
         [...lives].filter(([key]) => !present.has(key)),
@@ -853,6 +884,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       }
       // The watch must survive a failed handoff, but it cannot wake the source during the move.
       if (target.thread.handoff?.state === "departing") continue;
+      if (awaitingPrompt.has(target.thread.id)) continue;
       // Group by project because checkout access differs; one failure must not end another project's watches.
       const key = `${target.thread.projectId} ${threadPullRequestKeyOf(target.link)}`;
       byPullRequest.set(key, [...(byPullRequest.get(key) ?? []), target]);

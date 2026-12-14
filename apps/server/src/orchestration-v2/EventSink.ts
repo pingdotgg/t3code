@@ -276,6 +276,9 @@ export interface EventSinkV2Shape {
     expected: RunSetup | null,
     next: RunSetup,
   ) => Effect.Effect<boolean, EventSinkV2Error>;
+  readonly isLegacyWorkspaceDraft: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EventSinkStreamError>;
   readonly isPendingLegacyMcpLaunch: (
     threadId: ThreadId,
     projectId: ProjectId,
@@ -1703,6 +1706,19 @@ const layerBase: Layer.Layer<
 
     return EventSinkV2.of({
       isPendingLegacyMcpLaunch,
+      isLegacyWorkspaceDraft: Effect.fn("orchestrationV2.EventSink.isLegacyWorkspaceDraft")(
+        (threadId) =>
+          sql`
+            SELECT 1 FROM (${latestWorkspaceBinding(threadId)}) WHERE legacy = 1
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}
+              )
+          `.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError((cause) => new EventSinkStreamError({ cause })),
+          ),
+      ),
       getRunSetup: Effect.fn("orchestrationV2.EventSink.getRunSetup")((runId) =>
         sql<{ readonly workspace_setup: string | null }>`
           SELECT workspace_setup FROM orchestration_v2_projection_runs WHERE run_id = ${runId}
