@@ -164,10 +164,13 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   };
 
   if (activeReceipt !== null) {
+    const confirmed = activeReceipt.settled && activeReceipt.succeeded;
     const positive =
-      activeReceipt.decision === "accept" || activeReceipt.decision === "acceptForSession";
-    const receiptLabel =
-      activeReceipt.decision === "accept"
+      confirmed &&
+      (activeReceipt.decision === "accept" || activeReceipt.decision === "acceptForSession");
+    const receiptLabel = !confirmed
+      ? gt`Submitting…`
+      : activeReceipt.decision === "accept"
         ? gt`Approved`
         : activeReceipt.decision === "acceptForSession"
           ? gt`Allowed for this session`
@@ -189,7 +192,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
             : "bg-muted text-muted-foreground",
         )}
       >
-        <ApprovalReceiptMark positive={positive} />
+        {confirmed ? <ApprovalReceiptMark positive={positive} /> : null}
         <span>{receiptLabel}</span>
       </span>
     );

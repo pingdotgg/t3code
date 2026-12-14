@@ -128,7 +128,7 @@ Options:
   --no-auto-install-vp      Do not auto-install Vite+ (vp) when missing
   --skip-electron-check     Skip Electron runtime verification/repair
   --init-env                Copy .env.example to .env if .env does not exist
-  --home-dir <path>         Override T3 Code base directory (forwarded to dev-runner; ~/.t3/userdata forbidden)
+  --home-dir <path>         Override T3 Code base directory (forwarded to dev-runner; state lives under <dir>/userdata, which must not be a live install)
   --no-seed                 Skip worktree database seeding (forwarded to dev-runner)
   -h, --help                Show this help
 
@@ -208,10 +208,10 @@ func run(ctx context.Context, opts cliOptions, log *logger) error {
 	if err != nil {
 		log.warn("could not determine user home directory: %v", err)
 	}
-	if err := validateAllT3Homes(opts, os.Getenv("T3CODE_HOME"), userHome); err != nil {
+	if err := validateAllT3Homes(opts, os.Getenv("ZERO_HOME"), userHome, repoRoot); err != nil {
 		return err
 	}
-	log.ok("state isolation verified (never pointing at ~/.t3/userdata)")
+	log.ok("state isolation verified (never pointing at live userdata)")
 
 	var checkFailures []string
 	recordFailure := func(msg string) {
@@ -342,15 +342,15 @@ func run(ctx context.Context, opts cliOptions, log *logger) error {
 		}
 	}
 
-	if fileExists(filepath.Join(repoRoot, ".t3", "setup-failed")) {
-		log.warn("previous background worktree setup recorded .t3/setup-failed; re-verifying dependencies")
+	if fileExists(filepath.Join(repoRoot, ".zero", "setup-failed")) {
+		log.warn("previous background worktree setup recorded .zero/setup-failed; re-verifying dependencies")
 	}
 
 	needsInstall, reason, fingerprint, err := checkDependencyState(repoRoot)
 	if err != nil {
 		return err
 	}
-	stampPath := filepath.Join(repoRoot, ".t3", "caches", "dev-desktop-deps.sha256")
+	stampPath := filepath.Join(repoRoot, ".zero", "caches", "dev-desktop-deps.sha256")
 
 	switch {
 	case opts.skipInstall:
@@ -533,17 +533,17 @@ func parseRootManifest(repoRoot string) (rootManifest, error) {
 	return m, nil
 }
 
-func validateAllT3Homes(opts cliOptions, envT3Home, userHome string) error {
-	if err := validateSafeT3Home(opts.homeDir, userHome); err != nil {
+func validateAllT3Homes(opts cliOptions, envT3Home, userHome, repoRoot string) error {
+	if err := validateSafeT3Home(opts.homeDir, userHome, repoRoot); err != nil {
 		return fmt.Errorf("invalid --home-dir: %w", err)
 	}
 	for _, argVal := range extractHomeDirArgs(opts.passthroughArgs) {
-		if err := validateSafeT3Home(argVal, userHome); err != nil {
+		if err := validateSafeT3Home(argVal, userHome, repoRoot); err != nil {
 			return fmt.Errorf("invalid --home-dir in passthrough args: %w", err)
 		}
 	}
-	if err := validateSafeT3Home(envT3Home, userHome); err != nil {
-		return fmt.Errorf("invalid T3CODE_HOME: %w", err)
+	if err := validateSafeT3Home(envT3Home, userHome, repoRoot); err != nil {
+		return fmt.Errorf("invalid ZERO_HOME: %w", err)
 	}
 	return nil
 }
@@ -568,7 +568,7 @@ func extractHomeDirArgs(args []string) []string {
 	return values
 }
 
-func validateSafeT3Home(candidate, userHome string) error {
+func validateSafeT3Home(candidate, userHome, repoRoot string) error {
 	trimmed := strings.TrimSpace(candidate)
 	if trimmed == "" || userHome == "" {
 		return nil
@@ -577,6 +577,9 @@ func validateSafeT3Home(candidate, userHome string) error {
 	expanded, err := expandHomePath(trimmed, userHome)
 	if err != nil {
 		return err
+	}
+	if !filepath.IsAbs(expanded) && repoRoot != "" {
+		expanded = filepath.Join(repoRoot, expanded)
 	}
 	absCandidate, err := filepath.Abs(expanded)
 	if err != nil {
@@ -588,31 +591,58 @@ func validateSafeT3Home(candidate, userHome string) error {
 	if err != nil {
 		return fmt.Errorf("resolve user home %q: %w", userHome, err)
 	}
-	liveUserdata := filepath.Clean(filepath.Join(absHome, ".t3", "userdata"))
+	absHome = filepath.Clean(absHome)
 
 	caseInsensitive := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
-	if isSameOrSubpath(absCandidate, liveUserdata, caseInsensitive) {
-		return fmt.Errorf(
-			"refusing to target live T3 Code database directory %q (resolves under %q)",
-			candidate,
-			liveUserdata,
-		)
+	// dev-runner redirects an exact ~/.zero match (case-sensitive ===) to ~/.zero/dev.
+	if absCandidate == filepath.Join(absHome, ".zero") {
+		return nil
 	}
 
-	if realCand, err1 := filepath.EvalSymlinks(absCandidate); err1 == nil {
-		realLive := liveUserdata
-		if evalLive, err2 := filepath.EvalSymlinks(liveUserdata); err2 == nil {
-			realLive = evalLive
-		}
-		if isSameOrSubpath(filepath.Clean(realCand), filepath.Clean(realLive), caseInsensitive) {
-			return fmt.Errorf(
-				"refusing to target live T3 Code database directory %q (symlink resolves under %q)",
-				candidate,
-				liveUserdata,
-			)
+	// dev-runner stores an explicit base directory's state in <base>/userdata.
+	effective := filepath.Join(absCandidate, "userdata")
+	for _, name := range []string{".t3", ".zero"} {
+		live := filepath.Join(absHome, name, "userdata")
+		realLive := resolveExistingPath(live)
+		for _, probe := range []string{absCandidate, effective} {
+			if isSameOrSubpath(probe, live, caseInsensitive) {
+				return fmt.Errorf(
+					"refusing to target live database directory %q (state would resolve under %q)",
+					candidate,
+					live,
+				)
+			}
+			if isSameOrSubpath(resolveExistingPath(probe), realLive, caseInsensitive) {
+				return fmt.Errorf(
+					"refusing to target live database directory %q (symlink resolves under %q)",
+					candidate,
+					live,
+				)
+			}
 		}
 	}
 	return nil
+}
+
+// resolveExistingPath resolves symlinks in the longest existing prefix of p,
+// so a path that does not exist yet still resolves through linked parents.
+func resolveExistingPath(p string) string {
+	p = filepath.Clean(p)
+	var tail []string
+	for cur := p; ; {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return filepath.Clean(real)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 func expandHomePath(p, userHome string) (string, error) {
@@ -1087,7 +1117,7 @@ func waitForWorktreeSetup(
 	aliveFn func(int) bool,
 	logf func(string, ...any),
 ) error {
-	markerPath := filepath.Join(repoRoot, ".t3", "setup-running")
+	markerPath := filepath.Join(repoRoot, ".zero", "setup-running")
 	readLivePid := func() (pid int, active bool) {
 		data, err := os.ReadFile(markerPath)
 		if err != nil {
@@ -1183,7 +1213,7 @@ func checkDependencyState(repoRoot string) (needsInstall bool, reason string, fi
 		return false, "", "", fpErr
 	}
 
-	stampPath := filepath.Join(repoRoot, ".t3", "caches", "dev-desktop-deps.sha256")
+	stampPath := filepath.Join(repoRoot, ".zero", "caches", "dev-desktop-deps.sha256")
 	stampBytes, stampErr := os.ReadFile(stampPath)
 	if stampErr == nil {
 		if strings.TrimSpace(string(stampBytes)) == fingerprint {

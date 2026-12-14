@@ -3153,12 +3153,12 @@ html[data-theme-id="claude-code"]
     );
     mask-image: linear-gradient(90deg, transparent 22%, #000 78%);
     -webkit-mask-image: linear-gradient(90deg, transparent 22%, #000 78%);
-    animation: effort-heat-flicker 1.9s linear infinite;
+    animation: effort-heat-flicker 1.9s linear 2;
   }
 
   .effort-heat-bloom {
     background-image: radial-gradient(closest-side, var(--eh-bloom), transparent);
-    animation: effort-heat-flicker 2.3s linear infinite;
+    animation: effort-heat-flicker 2.3s linear 2;
   }
 
   .effort-heat-tongue {
@@ -3173,7 +3173,7 @@ html[data-theme-id="claude-code"]
     filter: blur(1.5px);
     animation-name: effort-heat-lick;
     animation-timing-function: ease-in-out;
-    animation-iteration-count: infinite;
+    animation-iteration-count: 3;
 
     @variant dark {
       mix-blend-mode: plus-lighter;
@@ -3186,7 +3186,8 @@ html[data-theme-id="claude-code"]
     box-shadow: 0 0 4px 1px var(--eh-spark-glow);
     animation-name: effort-heat-rise;
     animation-timing-function: cubic-bezier(0.3, 0.6, 0.4, 1);
-    animation-iteration-count: infinite;
+    animation-iteration-count: 2;
+    animation-fill-mode: forwards;
 
     @variant dark {
       box-shadow: 0 0 6px 2px var(--eh-spark-glow);
@@ -3196,7 +3197,7 @@ html[data-theme-id="claude-code"]
   .effort-heat-flame {
     transform-box: fill-box;
     transform-origin: 50% 100%;
-    animation: effort-heat-flame 1.15s ease-in-out infinite;
+    animation: effort-heat-flame 1.15s ease-in-out 3;
   }
 
   @media (prefers-reduced-motion: reduce) {

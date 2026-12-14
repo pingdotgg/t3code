@@ -227,7 +227,14 @@ function EffortOptions(props: { traits: TraitsSelectionInput }) {
     effort?.descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
   return (
     <>
-      {effort ? <ReasoningLevels control={effort} traits={traits} locked={locked} /> : null}
+      {effort ? (
+        <ReasoningLevels
+          key={`${props.traits.provider}:${props.traits.instanceId ?? ""}:${props.traits.model ?? ""}:${effort.descriptor.id}`}
+          control={effort}
+          traits={traits}
+          locked={locked}
+        />
+      ) : null}
       {others.length > 0 ? (
         <div
           className={cn(
@@ -318,6 +325,9 @@ function EffortSlider(props: {
   );
   const { choices, value, locked } = props;
   const max = choices.length - 1;
+  // Once the parent's value moves off the one the pick started from, the pick is confirmed (or
+  // superseded by another model), so the optimistic target must not outlive it.
+  if (pendingPick && pendingPick.fromValue !== value) setPendingPick(null);
   const activeValue = pendingPick && pendingPick.fromValue === value ? pendingPick.targetId : value;
   const selected = choices.findIndex((choice) => choice.id === activeValue);
   const committedIndex = Math.max(0, selected);
@@ -419,7 +429,10 @@ function EffortSlider(props: {
               )}
               style={{ opacity: glowOpacity * 0.65, clipPath: fillClip }}
             >
-              <span className="effort-heat-glow absolute inset-0 rounded-full dark:opacity-100" />
+              <span
+                key={committedIndex}
+                className="effort-heat-glow absolute inset-0 rounded-full dark:opacity-100"
+              />
             </span>
 
             {/* Radial heat bloom centered on the knob at high/max effort */}
@@ -431,7 +444,10 @@ function EffortSlider(props: {
               )}
               style={{ left: knobLeft, opacity: isMax ? 1 : glowOpacity * 0.45 }}
             >
-              <span className="effort-heat-bloom absolute -top-7 -left-7 size-14 rounded-full" />
+              <span
+                key={committedIndex}
+                className="effort-heat-bloom absolute -top-7 -left-7 size-14 rounded-full"
+              />
             </span>
 
             {/* Flame tongues rising behind the knob at max effort */}
@@ -446,7 +462,7 @@ function EffortSlider(props: {
             >
               {HEAT_TONGUES.map((tongue) => (
                 <span
-                  key={tongue.left}
+                  key={`${tongue.left}-${committedIndex}`}
                   className="effort-heat-tongue absolute bottom-px origin-bottom"
                   style={{
                     left: tongue.left,
@@ -480,6 +496,7 @@ function EffortSlider(props: {
                     style={{ left: ember.left, top: -12 }}
                   >
                     <span
+                      key={committedIndex}
                       className="effort-heat-ember block rounded-full"
                       style={
                         {
@@ -570,6 +587,7 @@ function EffortSlider(props: {
                   )}
                 >
                   <svg
+                    key={committedIndex}
                     aria-hidden="true"
                     viewBox="0 0 12 16"
                     className="effort-heat-flame size-full overflow-visible drop-shadow-xs"

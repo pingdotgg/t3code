@@ -87,23 +87,78 @@ func TestValidateSafeT3Home(t *testing.T) {
 		"~/.t3/userdata/nested",
 		filepath.Join(home, ".t3", "userdata"),
 		filepath.Join(home, ".t3", "userdata", "db"),
+		"~/.t3",
+		filepath.Join(home, ".t3"),
+		filepath.Join(home, ".zero", "userdata"),
+		filepath.Join(home, "nested", "..", ".t3"),
 	}
 	for _, candidate := range rejected {
-		if err := validateSafeT3Home(candidate, home); err == nil {
+		if err := validateSafeT3Home(candidate, home, ""); err == nil {
 			t.Errorf("validateSafeT3Home(%q) = nil, want error", candidate)
 		}
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		if err := validateSafeT3Home("~/.ZERO", home, ""); err == nil {
+			t.Errorf("validateSafeT3Home(\"~/.ZERO\") = nil, want error on case-insensitive OS")
+		}
+	}
+	if err := validateSafeT3Home("../.t3", home, filepath.Join(home, "repo")); err == nil {
+		t.Errorf("validateSafeT3Home(\"../.t3\") relative to repoRoot = nil, want error")
 	}
 
 	accepted := []string{
 		"",
 		"~/.t3/dev",
-		"~/.t3",
+		"~/.zero",
 		filepath.Join(home, "worktree", ".t3"),
 		filepath.Join(t.TempDir(), "custom-home"),
 	}
 	for _, candidate := range accepted {
-		if err := validateSafeT3Home(candidate, home); err != nil {
+		if err := validateSafeT3Home(candidate, home, ""); err != nil {
 			t.Errorf("validateSafeT3Home(%q) unexpected error: %v", candidate, err)
+		}
+	}
+}
+
+func TestValidateSafeT3HomeSymlink(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "userhome")
+	if err := os.MkdirAll(filepath.Join(home, ".t3", "userdata"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".zero", "userdata"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "alias")
+	if err := os.Symlink(filepath.Join(home, ".t3"), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := validateSafeT3Home(link, home, ""); err == nil {
+		t.Errorf("validateSafeT3Home(%q) = nil, want error", link)
+	}
+	zeroLink := filepath.Join(root, "zero-alias")
+	if err := os.Symlink(filepath.Join(home, ".zero"), zeroLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := validateSafeT3Home(zeroLink, home, ""); err == nil {
+		t.Errorf("validateSafeT3Home(%q) = nil, want error", zeroLink)
+	}
+}
+
+func TestValidateAllT3Homes(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "userhome")
+	live := filepath.Join(home, ".t3")
+	cases := map[string]struct {
+		opts cliOptions
+		env  string
+	}{
+		"flag":        {opts: cliOptions{homeDir: live}},
+		"passthrough": {opts: cliOptions{passthroughArgs: []string{"--home-dir=" + live}}},
+		"ZERO_HOME":   {env: live},
+	}
+	for name, tc := range cases {
+		if err := validateAllT3Homes(tc.opts, tc.env, home, ""); err == nil {
+			t.Errorf("%s: want error for %q", name, live)
 		}
 	}
 }
@@ -249,7 +304,7 @@ func TestCheckDependencyState(t *testing.T) {
 		if err != nil {
 			t.Fatalf("computeDepsFingerprint error: %v", err)
 		}
-		stampPath := filepath.Join(repo, ".t3", "caches", "dev-desktop-deps.sha256")
+		stampPath := filepath.Join(repo, ".zero", "caches", "dev-desktop-deps.sha256")
 		if err := writeStamp(stampPath, fp); err != nil {
 			t.Fatalf("writeStamp error: %v", err)
 		}
@@ -291,7 +346,7 @@ func TestWaitForWorktreeSetup(t *testing.T) {
 
 	t.Run("stale dead PID marker", func(t *testing.T) {
 		repo := t.TempDir()
-		writeTestFile(t, filepath.Join(repo, ".t3", "setup-running"), "999999\n")
+		writeTestFile(t, filepath.Join(repo, ".zero", "setup-running"), "999999\n")
 		err := waitForWorktreeSetup(context.Background(), repo, false, time.Millisecond, func(int) bool {
 			return false
 		}, noopLog)
@@ -302,7 +357,7 @@ func TestWaitForWorktreeSetup(t *testing.T) {
 
 	t.Run("checkOnly fails when PID is alive", func(t *testing.T) {
 		repo := t.TempDir()
-		writeTestFile(t, filepath.Join(repo, ".t3", "setup-running"), "12345\n")
+		writeTestFile(t, filepath.Join(repo, ".zero", "setup-running"), "12345\n")
 		err := waitForWorktreeSetup(context.Background(), repo, true, time.Millisecond, func(pid int) bool {
 			return pid == 12345
 		}, noopLog)
@@ -313,7 +368,7 @@ func TestWaitForWorktreeSetup(t *testing.T) {
 
 	t.Run("waits until marker disappears", func(t *testing.T) {
 		repo := t.TempDir()
-		marker := filepath.Join(repo, ".t3", "setup-running")
+		marker := filepath.Join(repo, ".zero", "setup-running")
 		writeTestFile(t, marker, "12345\n")
 
 		var checks atomic.Int32
@@ -336,7 +391,7 @@ func TestWaitForWorktreeSetup(t *testing.T) {
 
 	t.Run("returns context error on cancellation", func(t *testing.T) {
 		repo := t.TempDir()
-		writeTestFile(t, filepath.Join(repo, ".t3", "setup-running"), "12345\n")
+		writeTestFile(t, filepath.Join(repo, ".zero", "setup-running"), "12345\n")
 		ctx, cancel := context.WithCancel(context.Background())
 		var checks atomic.Int32
 		err := waitForWorktreeSetup(ctx, repo, false, 2*time.Millisecond, func(int) bool {

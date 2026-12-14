@@ -33,4 +33,14 @@ if [ -z "$GO_BIN" ]; then
   exit 1
 fi
 
-exec "$GO_BIN" run -C "$SCRIPT_DIR/dev-desktop" . "$@"
+# Build first and exec the binary: `exec go run` leaves the launcher as a child
+# of the Go tool, so signalling the recorded PID would not reach it.
+CACHE_DIR="$SCRIPT_DIR/../.zero/caches"
+LAUNCHER_BIN="$CACHE_DIR/dev-desktop"
+TMP_BIN="$CACHE_DIR/dev-desktop.$$.tmp"
+mkdir -p "$CACHE_DIR"
+trap 'rm -f "$TMP_BIN"' EXIT INT TERM
+"$GO_BIN" build -C "$SCRIPT_DIR/dev-desktop" -o "$TMP_BIN" .
+mv -f "$TMP_BIN" "$LAUNCHER_BIN"
+trap - EXIT INT TERM
+exec "$LAUNCHER_BIN" "$@"

@@ -17,11 +17,17 @@ vi.mock("../../state/threads", () => ({
 
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 
-function setup() {
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function setup(firstResponse: Promise<unknown>, secondResponse: Promise<unknown>) {
   state.respond.mockReset();
-  state.respond
-    .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Child environment offline"))))
-    .mockResolvedValueOnce(AsyncResult.success(undefined));
+  state.respond.mockReturnValueOnce(firstResponse).mockReturnValueOnce(secondResponse);
   const thread = {
     environmentId: EnvironmentId.make("child-env"),
     threadId: ThreadId.make("child"),
@@ -43,14 +49,21 @@ function setup() {
 }
 
 it("shows a failed decision, clears the error when retried, and renders an in-place receipt on success", async () => {
-  const thread = setup();
+  const first = deferred<unknown>();
+  const second = deferred<unknown>();
+  const thread = setup(first.promise, second.promise);
   await using screen = await render(<ChildThreadApprovals threadRef={thread} />);
   await expect
     .element(screen.getByRole("button", { name: "Always allow this session", exact: true }))
     .toBeVisible();
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Submitting…");
+  first.resolve(AsyncResult.failure(Cause.fail(new Error("Child environment offline"))));
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
+  await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Submitting…");
+  second.resolve(AsyncResult.success(undefined));
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("status")).toHaveTextContent("Approved");
 });
