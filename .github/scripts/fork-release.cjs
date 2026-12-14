@@ -522,19 +522,33 @@ function isTaggedMacosRun(run, repository) {
   );
 }
 
-// Each ARM64 pool's newest outcome in recent runs: a pool that served a job and has not missed
-// since is the best bet; with none, a pool never seen missing beats the one that missed longest ago.
-function leastStarvedArm64Runner(runs, repository, api, missed) {
-  const newest = new Map();
-  for (const run of runs) {
-    if (!isTaggedMacosRun(run, repository)) continue;
-    for (const job of macosAttemptJobs(repository, run.id, run.run_attempt, api)) {
-      const label = macosRunnerLabel(job, MACOS_ARM64_RUNNERS);
-      if (!label || newest.has(label)) continue;
-      if (job.runner_id && (job.steps ?? []).length > 0) newest.set(label, "served");
-      else if (gotNoRunner([job])) newest.set(label, "missed");
-    }
+function arm64OutcomeTime(job) {
+  const completed = Date.parse(job.completed_at);
+  if (Number.isFinite(completed)) return completed;
+  // An untimed assignment cannot prove that a pool recovered. Carried jobs can get
+  // higher IDs on reruns, so keep a miss until a later assignment is known.
+  return job.runner_id ? -Infinity : Infinity;
+}
+
+function recordArm64Outcomes(newest, jobs) {
+  const observed = jobs.filter(
+    (job) =>
+      macosRunnerLabel(job, MACOS_ARM64_RUNNERS) &&
+      ((job.runner_id && job.steps?.length) || gotNoRunner([job])),
+  );
+  observed.sort(
+    (a, b) =>
+      arm64OutcomeTime(b) - arm64OutcomeTime(a) ||
+      Number(!b.runner_id) - Number(!a.runner_id) ||
+      b.id - a.id,
+  );
+  for (const job of observed) {
+    const label = macosRunnerLabel(job, MACOS_ARM64_RUNNERS);
+    if (!newest.has(label)) newest.set(label, job.runner_id ? "served" : "missed");
   }
+}
+
+function leastStarvedArm64Runner(newest, missed) {
   const from = MACOS_ARM64_RUNNERS.indexOf(missed);
   const others = [...MACOS_ARM64_RUNNERS.slice(from + 1), ...MACOS_ARM64_RUNNERS.slice(0, from)];
   const observed = [...newest].filter(([label]) => others.includes(label));
@@ -565,20 +579,17 @@ function selectMacosRunners(
   const { workflow_runs: runs } = api(
     `repos/${repository}/actions/workflows/${MACOS_WORKFLOW}/runs?event=workflow_dispatch&status=completed&per_page=6`,
   );
+  const newest = new Map();
+  let missed;
   // A newer pending release can replace a same-tag retry before it starts.
   for (const run of runs) {
     if (!isTaggedMacosRun(run, repository)) continue;
     const jobs = macosAttemptJobs(repository, run.id, run.run_attempt, api);
 
     if (!runner) {
-      const missed = missingMacosRunner(jobs, MACOS_ARM64_RUNNERS);
-      if (missed) {
-        // Hosted pools starve for hours and each miss costs about 15 minutes, so pick by the
-        // pools' recent outcomes, not by rotation order, which lands on a pool that just missed.
-        runner =
-          leastStarvedArm64Runner(runs, repository, api, missed) ??
-          nextRunner(MACOS_ARM64_RUNNERS, missed);
-      } else {
+      recordArm64Outcomes(newest, jobs);
+      missed ??= [...newest].find(([, outcome]) => outcome === "missed")?.[0];
+      if (!missed) {
         const ordered = [
           ...jobs.filter((job) => job.name !== SIGN_JOB_NAME),
           ...jobs.filter((job) => job.name === SIGN_JOB_NAME),
@@ -610,11 +621,11 @@ function selectMacosRunners(
       }
     }
 
-    if (runner && signRunner) break;
+    if (signRunner && (runner || newest.size === MACOS_ARM64_RUNNERS.length)) break;
   }
 
   return {
-    runner: runner ?? MACOS_ARM64_RUNNERS[0],
+    runner: runner ?? (missed ? leastStarvedArm64Runner(newest, missed) : MACOS_ARM64_RUNNERS[0]),
     signRunner: signRunner ?? MACOS_INTEL_RUNNERS[0],
   };
 }

@@ -19,8 +19,10 @@ links pointing back at that release, so Macs stay on the build they have instead
 update check. Only one macOS build runs at a time; a newer release's waiting build replaces an
 older one's. On starting, the waiting build uses recent runner assignments to choose a
 standard hosted ARM64 image for `Build`/`Verify` and an Intel-first macOS image for `Sign`.
-If the preceding build got no runner, it rotates that role to the next image
-even when a newer release supersedes the preceding tag before recovery can retry it.
+If an ARM64 job got no runner, automatic selection prefers another image that recently served a
+job, then one with no recorded miss, then the one that missed longest ago. Each image's latest
+result counts, so a failed assignment for `Verify` overrides an earlier assignment for `Build`
+on the same image. This history carries across release tags.
 
 The release is marked latest in the fork's own repository, with the updater manifests, so
 desktop apps built by that workflow offer each new release through the update button. The server,
@@ -51,7 +53,7 @@ standard hosted ARM64 images (`macos-26`, `macos-15`, or `xcode-27`), while `Sig
 packaged code and uses standard hosted Intel macOS images first (`macos-26-intel` or
 `macos-15-intel`, falling back to the ARM64 pools if both Intel pools miss), keeping signing off
 the congested ARM64 pool. When GitHub gives a job no runner, recovery records the failed label and
-rotates that role to the ARM64 image whose newest outcome in recent runs is a served job, else to one not seen missing, else to the one that missed longest ago. A replacement run checks earlier runs of the same release
+can request the next image for that role. A replacement run checks earlier runs of the same release
 tag and commit and resumes from the furthest verified completed stage (`Sign` from
 `desktop-stage-mac-arm64`, or `Verify` from `desktop-mac-arm64`) while keeping `Build`, `Sign`, and
 `Verify` as separate jobs so signing secrets stay isolated from build scripts and packaged code. For
