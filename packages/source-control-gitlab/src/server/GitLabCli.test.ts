@@ -58,12 +58,10 @@ layer("GitLabCli.layer", (it) => {
         ),
       );
 
-      const result = yield* Effect.gen(function* () {
-        const glab = yield* GitLabCli.GitLabCli;
-        return yield* glab.getMergeRequest({
-          cwd: "/repo",
-          reference: "42",
-        });
+      const glab = yield* GitLabCli.GitLabCli;
+      const result = yield* glab.getMergeRequest({
+        cwd: "/repo",
+        reference: "42",
       });
 
       assert.deepStrictEqual(result, {
@@ -156,13 +154,11 @@ layer("GitLabCli.layer", (it) => {
         ),
       );
 
-      const result = yield* Effect.gen(function* () {
-        const glab = yield* GitLabCli.GitLabCli;
-        return yield* glab.listMergeRequests({
-          cwd: "/repo",
-          headSelector: "feature/mr-list",
-          state: "all",
-        });
+      const glab = yield* GitLabCli.GitLabCli;
+      const result = yield* glab.listMergeRequests({
+        cwd: "/repo",
+        headSelector: "feature/mr-list",
+        state: "all",
       });
 
       assert.deepStrictEqual(result, [
@@ -191,6 +187,27 @@ layer("GitLabCli.layer", (it) => {
             "20",
             "--output",
             "json",
+          ],
+        }),
+      );
+    }),
+  );
+
+  it.effect("lists another project's MRs through the checkout's host", () =>
+    Effect.gen(function* () {
+      mockedRun.mockReturnValueOnce(Effect.succeed(processOutput("[]")));
+      const glab = yield* GitLabCli.GitLabCli;
+      yield* glab.listMergeRequests({
+        cwd: "/repo",
+        headSelector: "feature/fork-work",
+        state: "all",
+        repository: "you/repo",
+      });
+      expect(mockedRun).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          args: [
+            "api",
+            "projects/you%2Frepo/merge_requests?source_branch=feature%2Ffork-work&state=all&per_page=20&page=1",
           ],
         }),
       );

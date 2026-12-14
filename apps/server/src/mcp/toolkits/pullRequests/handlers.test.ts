@@ -36,7 +36,7 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import {
   type PullRequestTestThread,
   v2PullRequestThread,
-} from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
+} from "../../../../testkit/PullRequestFixtures.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
@@ -303,6 +303,117 @@ describe("pull request toolkit handlers", () => {
           source: "agent",
         },
       ]);
+    }),
+  );
+
+  it.effect.each([
+    {
+      url: "https://VCS.example.com/review/123456?view=files#comments",
+      host: "vcs.example.com",
+    },
+    { url: "http://VCS.example.com:8080/review/123456", host: "vcs.example.com:8080" },
+  ])("preserves an unrecognised URL $url with an explicit repository and number", ({ url, host }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ project: makeProject(null) });
+      const result = yield* harness.call("link_pull_request", {
+        url,
+        repository: "Team/Project",
+        number: 123456,
+        host: "ignored.example.com",
+      });
+      expect(result).toEqual({
+        host,
+        repository: "team/project",
+        number: 123456,
+        url,
+        alreadyLinked: false,
+      });
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
+        { type: "thread.pull-request.link", host, repository: "team/project", url },
+      ]);
+    }),
+  );
+
+  it.effect("keeps recognised URL fields authoritative over explicit target fields", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const result = yield* harness.call("link_pull_request", {
+        url: "https://github.com/T3Tools/T3Code/pull/123",
+        host: "vcs.example.com",
+        repository: "team/project",
+        number: 456,
+      });
+      expect(result).toMatchObject({
+        host: "github.com",
+        repository: "t3tools/t3code",
+        number: 123,
+      });
+    }),
+  );
+
+  it.effect("deduplicates and unlinks an unrecognised URL by its explicit key", () =>
+    Effect.gen(function* () {
+      const url = "https://vcs.example.com/review/123456";
+      const harness = yield* makeHarness({
+        thread: makeThread([
+          makeLink(123456, { host: "vcs.example.com", repository: "team/project", url }),
+        ]),
+      });
+      const input = { url, repository: "Team/Project", number: 123456 };
+      expect(yield* harness.call("link_pull_request", input)).toMatchObject({
+        alreadyLinked: true,
+      });
+      expect(yield* Ref.get(harness.commands)).toEqual([]);
+      expect(yield* harness.call("unlink_pull_request", input)).toMatchObject({
+        host: "vcs.example.com",
+        repository: "team/project",
+        number: 123456,
+        wasLinked: true,
+      });
+    }),
+  );
+
+  it.effect.each([
+    { url: "https://vcs.example.com/review/123456", repository: "team/project" },
+    { url: "https://vcs.example.com/review/123456", number: 123456 },
+    { url: "file:///review/123456", repository: "team/project", number: 123456 },
+    { url: "https://github.com/team/project/issues/5", repository: "team/project", number: 5 },
+    {
+      url: "https://gitlab.acme.com/team/project/-/issues/5",
+      repository: "team/project",
+      number: 5,
+    },
+  ])("rejects an invalid or incomplete URL target %j", (input) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const error = yield* harness.call("link_pull_request", input).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "PullRequestUrlInvalidError" });
+      expect(yield* Ref.get(harness.commands)).toEqual([]);
+    }),
+  );
+
+  it.effect("rejects a non-PR URL on the project's own self-hosted forge", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        project: makeProject({
+          canonicalKey: "code.acme.com/team/project",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "git@code.acme.com:team/project.git",
+          },
+          provider: SourceControlProviderKind.make("gitlab"),
+          displayName: "team/project",
+        }),
+      });
+      const error = yield* harness
+        .call("link_pull_request", {
+          url: "https://code.acme.com/team/project/-/issues/5",
+          repository: "team/project",
+          number: 5,
+        })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "PullRequestUrlInvalidError" });
     }),
   );
 
@@ -612,12 +723,32 @@ describe("source control tools", () => {
   it.effect("reads the thread's branch PR compactly, adding only the sections asked", () =>
     Effect.gen(function* () {
       const asked: Array<PullRequestRef> = [];
+      const edited = {
+        id: "edited",
+        author: null,
+        body: "Review completed",
+        createdAt: "2026-11-01T00:00:00Z",
+        editedAt: "2026-11-01T00:03:00Z",
+        url: null,
+      };
       let reviewThreadsTruncated = false;
       const harness = yield* makeHarness({
         thread: branchThread,
         pullRequests: {
           detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
-          activity: () => Effect.sync(() => ({ ...activity, reviewThreadsTruncated })),
+          activity: () =>
+            Effect.sync(() => ({
+              ...activity,
+              comments: [
+                { ...edited, kind: "issue-comment" as const, path: null, reviewState: null },
+              ],
+              commentCount: 1,
+              reviewThreads: activity.reviewThreads.map((thread) => ({
+                ...thread,
+                comments: [edited],
+              })),
+              reviewThreadsTruncated,
+            })),
         },
       });
       const compact = yield* harness.call("pull_request_read", {});
@@ -653,6 +784,9 @@ describe("source control tools", () => {
       });
       const commentsOnly = yield* harness.call("pull_request_read", { include: ["comments"] });
       expect(commentsOnly.conversation?.truncated).toBe(false);
+      const timestamps = { createdAt: edited.createdAt, editedAt: edited.editedAt };
+      expect(commentsOnly.conversation?.comments?.[0]).toMatchObject(timestamps);
+      expect(result.conversation?.reviewThreads?.[0]?.comments[0]).toMatchObject(timestamps);
       const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
       expect(threadsOnly.conversation?.truncated).toBe(true);
     }),
@@ -688,6 +822,81 @@ describe("source control tools", () => {
       });
       expect(asked).toMatchObject([
         { host: "dev.azure.com", repository: "contoso/project/_git/repo", number: 123 },
+      ]);
+    }),
+  );
+
+  it.effect("reads a linked PR by number, keeping a recognised project host", () =>
+    Effect.gen(function* () {
+      const asked: Array<PullRequestRef> = [];
+      const linked = {
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 55282,
+        url: "https://github.com/pingdotgg/t3code/pull/55282",
+        source: "agent" as const,
+        linkedAt: "2026-12-13T00:00:00Z",
+        snapshot: null,
+        stack: null,
+      };
+      const dismissed = {
+        host: "github.com",
+        repository: "other/repo",
+        number: 55282,
+        url: "https://github.com/other/repo/pull/55282",
+        source: "stack-dismissed" as const,
+        linkedAt: "2026-12-12T00:00:00Z",
+        snapshot: null,
+        stack: null,
+      };
+      const harness = yield* makeHarness({
+        project: { ...makeProject(), repositoryIdentity: null },
+        thread: makeThread([dismissed, linked]),
+        pullRequests: {
+          detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+          activity: () => Effect.succeed(activity),
+        },
+      });
+      const byRepoAndNumber = yield* harness.call("pull_request_read", {
+        repository: "pingdotgg/t3code",
+        number: 55282,
+      });
+      expect(byRepoAndNumber).toMatchObject({
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 55282,
+        url: linked.url,
+      });
+      const byNumberOnly = yield* harness.call("pull_request_read", { number: 55282 });
+      expect(byNumberOnly).toMatchObject({
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 55282,
+      });
+      expect(asked).toMatchObject([
+        { host: "github.com", repository: "pingdotgg/t3code", number: 55282 },
+        { host: "github.com", repository: "pingdotgg/t3code", number: 55282 },
+      ]);
+
+      // A recognised project host wins over a link to the same repository and number elsewhere.
+      const projectAsked: Array<PullRequestRef> = [];
+      const onGitHub = yield* makeHarness({
+        thread: makeThread([
+          {
+            ...linked,
+            host: "gitlab.com",
+            repository: "t3tools/t3code",
+            url: "https://gitlab.com/t3tools/t3code/-/merge_requests/55282",
+          },
+        ]),
+        pullRequests: {
+          detail: (ref) => Effect.sync(() => projectAsked.push(ref)).pipe(Effect.as(detail)),
+          activity: () => Effect.succeed(activity),
+        },
+      });
+      yield* onGitHub.call("pull_request_read", { number: 55282 });
+      expect(projectAsked).toMatchObject([
+        { host: "github.com", repository: "t3tools/t3code", number: 55282 },
       ]);
     }),
   );
@@ -1482,7 +1691,8 @@ describe("source control tools", () => {
         },
         second: {
           patch:
-            "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -9,1 +9,2 @@\n kept\n+added\n",
+            "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -9,1 +9,2 @@\n kept\n+added\n" +
+            "diff --git a/old.ts b/renamed.ts\n--- a/old.ts\n+++ b/renamed.ts\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n",
           truncated: false,
           nextCursor: null,
         },
@@ -1500,6 +1710,7 @@ describe("source control tools", () => {
         comments: [
           { path: "b.ts", line: 10, startLine: 9, body: "Why?" },
           { path: "a.ts", line: 1, side: "old", body: "Keep this." },
+          { path: "renamed.ts", line: 2, startLine: 1, body: "Check rename." },
         ],
       });
       expect(reviews).toMatchObject([
@@ -1514,9 +1725,17 @@ describe("source control tools", () => {
               startPosition: { kind: "context", oldLine: 9, newLine: 9, side: "right" },
             },
             { path: "a.ts", position: { kind: "deleted", oldLine: 1 } },
+            {
+              path: "renamed.ts",
+              oldPath: "old.ts",
+              position: { kind: "added", newLine: 2 },
+              startPosition: { kind: "context", oldLine: 1, newLine: 1, side: "right" },
+            },
           ],
         },
       ]);
+      expect(reviews[0]!.comments[0]).not.toHaveProperty("oldPath");
+      expect(reviews[0]!.comments[1]).not.toHaveProperty("oldPath");
 
       // A line the diff never shows fails before anything is posted.
       const error = yield* harness

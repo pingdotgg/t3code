@@ -1,13 +1,13 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ChildProcessSpawner } from "effect/process";
 import { describe, expect, it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
@@ -19,7 +19,8 @@ import {
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
-  waitForAntigravityProfileMcpServers,
+  makeAntigravityAcpRuntime,
+  readAntigravityProfileMcpNames,
 } from "./AntigravityAcpSupport.ts";
 
 const modelConfig = {
@@ -42,6 +43,7 @@ function makeModelRuntime(
     if (failure) return yield* failure;
     selections.push(model);
   });
+  // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful runtime method that only records the call; Effect.fn keeps the same traced shape as setModel above
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
@@ -68,7 +70,7 @@ describe("antigravityServesT3Code", () => {
   });
 });
 
-describe("Antigravity system prompt append", () => {
+describe("Antigravity session _meta", () => {
   it.each([false, true])("advertised append %s", (advertisedAppend) => {
     const initialize = {
       protocolVersion: 1,
@@ -83,6 +85,29 @@ describe("Antigravity system prompt append", () => {
         ? { antigravity: { systemPrompt: { append: "<pull_request_linking/>" } } }
         : undefined,
     );
+  });
+
+  it("names eager MCP servers from agy 1.5.26", () => {
+    const initialize = (version?: string, append = false) => ({
+      protocolVersion: 1,
+      ...(version === undefined ? {} : { agentInfo: { name: "agy", version } }),
+      ...(append
+        ? { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } }
+        : {}),
+    });
+    const eager = ["t3-code"];
+    expect(antigravitySessionMeta(initialize(), undefined, eager)).toBeUndefined();
+    expect(antigravitySessionMeta(initialize("1.5.25"), undefined, eager)).toBeUndefined();
+    expect(antigravitySessionMeta(initialize("1.5.25", true), "<x/>", eager)).toEqual({
+      antigravity: { systemPrompt: { append: "<x/>" } },
+    });
+    expect(antigravitySessionMeta(initialize("1.5.26"))).toBeUndefined();
+    expect(antigravitySessionMeta(initialize("1.5.26"), undefined, eager)).toEqual({
+      antigravity: { eagerMcpServers: ["t3-code"] },
+    });
+    expect(antigravitySessionMeta(initialize("1.5.30", true), "<x/>", eager)).toEqual({
+      antigravity: { systemPrompt: { append: "<x/>" }, eagerMcpServers: ["t3-code"] },
+    });
   });
 });
 
@@ -251,6 +276,17 @@ describe("applyAntigravityAcpModelSelection", () => {
       });
       expect(fallback).toBe("gemini-default");
       expect(otherSelections).toEqual([]);
+
+      // A runtime 1.3 ID also sets a thinking level, so the alias selects its listed family.
+      const { runtime: legacy, selections: legacySelections } = makeModelRuntime();
+      const family = yield* applyAntigravityAcpModelSelection({
+        runtime: legacy,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+        defaultModel: "gemini-saved-high",
+        mapError: (cause) => cause,
+      });
+      expect(family).toBe("gemini-saved");
+      expect(legacySelections).toEqual(["gemini-saved"]);
     }),
   );
 
@@ -521,59 +557,75 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
   );
 });
 
-it.layer(NodeServices.layer)("waitForAntigravityProfileMcpServers", (it) => {
-  const spawnedAt = Date.UTC(2026, 0, 1);
-  const writeProfile = Effect.fn(function* (servers: Record<string, number | "disabled">) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const profile = yield* fs.makeTempDirectoryScoped();
-    const mcpServers: Record<string, object> = {};
-    for (const [name, loadedAt] of Object.entries(servers)) {
-      mcpServers[name] =
-        loadedAt === "disabled" ? { command: "x", disabled: true } : { command: "x" };
-      if (loadedAt === "disabled") continue;
-      const directory = path.join(profile, "antigravity-acp", "mcp", name);
-      yield* fs.makeDirectory(directory, { recursive: true });
-      // Numbers are seconds here.
-      yield* fs.utimes(directory, loadedAt / 1000, loadedAt / 1000);
-    }
-    yield* fs.makeDirectory(path.join(profile, "config"));
-    yield* fs.writeFileString(
-      path.join(profile, "config", "mcp_config.json"),
-      JSON.stringify({ mcpServers }),
-    );
-    return profile;
-  });
-
-  it.effect("ignores tools left by an earlier process and gives up after the cap", () =>
+describe("readAntigravityProfileMcpNames", () => {
+  it.effect("waits only for servers of plugins agy loads", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const profile = yield* writeProfile({ hub: spawnedAt - 1_000 });
-      const staleInfo = yield* fs.stat(path.join(profile, "antigravity-acp", "mcp", "hub"));
-      const firstCheck = yield* Deferred.make<void>();
-      const secondCheck = yield* Deferred.make<void>();
-      let checks = 0;
-      const fiber = yield* Effect.forkChild(
-        waitForAntigravityProfileMcpServers(profile, spawnedAt).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            // Synchronous, so each check is judged and the next sleep starts before the test resumes.
-            stat: () =>
-              Effect.succeed(staleInfo).pipe(
-                Effect.tap(() =>
-                  Deferred.succeed(++checks === 1 ? firstCheck : secondCheck, undefined),
-                ),
-              ),
-          }),
-        ),
-      );
-      yield* Deferred.await(firstCheck);
-      yield* TestClock.adjust("100 millis");
-      // A second check means the stale folder did not count as ready.
-      yield* Deferred.await(secondCheck);
-      yield* TestClock.adjust("5 seconds");
-      yield* Fiber.join(fiber);
-    }),
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const plugins = path.join(profile, "config", "plugins");
+      const mcpConfig = JSON.stringify({ mcpServers: { srv: { command: "x" } } });
+      const addPlugin = Effect.fn("addPlugin")(function* (name: string, manifest?: object) {
+        const directory = path.join(plugins, name);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(path.join(directory, "mcp_config.json"), mcpConfig);
+        if (manifest !== undefined) {
+          yield* fs.writeFileString(path.join(directory, "plugin.json"), JSON.stringify(manifest));
+        }
+      });
+      yield* addPlugin("on", { name: "on" });
+      yield* addPlugin("shipoff", { name: "shipoff", disabled: true });
+      yield* addPlugin("nomanifest");
+
+      expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["on_srv"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "leaves out of every session a server the profile's mcp_config.json already loads",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const logs = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-profile-mcp-" });
+        const requestLog = path.join(logs, "requests.ndjson");
+        const t3 = { name: "t3-code", command: "t3", args: [], env: [] };
+        const echoes = { name: "echoes", command: "node", args: ["echoes.mjs"], env: [] };
+        const other = { name: "other", command: "node", args: ["other.mjs"], env: [] };
+        const runtime = yield* makeAntigravityAcpRuntime({
+          cwd: logs,
+          childProcessSpawner,
+          spawn: {
+            command: process.execPath,
+            args: [mockAgentPath],
+            cwd: logs,
+            env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_REQUEST_LOG_PATH: requestLog },
+          },
+          mcpServers: [t3, echoes, other],
+          profileMcpNames: ["echoes"],
+        });
+        yield* runtime.start();
+        yield* runtime.newSession({ mcpServers: [t3, echoes, other] });
+        const sessionNews = (yield* fs.readFileString(requestLog))
+          .trim()
+          .split("\n")
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                method?: string;
+                params?: { mcpServers?: ReadonlyArray<{ name: string }> };
+              },
+          )
+          .filter((request) => request.method === "session/new")
+          .map((request) => request.params?.mcpServers?.map((server) => server.name));
+        expect(sessionNews).toEqual([
+          ["t3-code", "other"],
+          ["t3-code", "other"],
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

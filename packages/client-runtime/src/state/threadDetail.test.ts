@@ -20,7 +20,10 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ThreadTextDelta,
+} from "./orchestrationV2Projection.ts";
 import type { ThreadStructureVisibleTurnItem } from "./models.ts";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -90,12 +93,33 @@ function withItem(
   };
 }
 
+function withOpens(
+  projection: OrchestrationV2ThreadProjection,
+  opens: NonNullable<OrchestrationV2ThreadProjection["thread"]["opens"]>,
+): OrchestrationV2ThreadProjection {
+  return { ...projection, thread: { ...projection.thread, opens } };
+}
+
 describe("sameThreadStructure", () => {
   const before = withItem(assistant);
 
   it("sees a new item", () => {
     const next = { ...before, turnItems: [assistant, { ...assistant, id: TurnItemId.make("b") }] };
     expect(sameThreadStructure(before, next)).toBe(false);
+  });
+
+  it("holds through a recorded open", () => {
+    const opened = withOpens(before, { openedAt: 1_000, score: 1, picks: [] });
+    const reopened = withOpens(before, {
+      openedAt: 2_000,
+      scoredAt: 2_000,
+      score: 1.9,
+      picks: [{ query: "bench", at: 2_000 }],
+    });
+    expect(sameThreadStructure(opened, reopened)).toBe(true);
+    // The server answers an open with its visit mark in the same update.
+    const thread = { ...reopened.thread, lastVisitedAt: later, updatedAt: later };
+    expect(sameThreadStructure(opened, { ...reopened, thread })).toBe(true);
   });
 
   it("sees other thread changes", () => {
@@ -243,6 +267,70 @@ describe("timelineVisibleTurnItemsAtom", () => {
 
     push("\nHi");
     expect(registry.get(timelineAtom)[0]?.item).toMatchObject({ text: "\nHi" });
+    registry.dispose();
+  });
+
+  it("holds quiet and timeline atoms steady across text-delta chunks until done", () => {
+    const initial = withItem(assistant);
+    const stateAtom = Atom.make(
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some<OrchestrationV2ThreadProjection>(initial),
+      }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const quietAtom = details.quietThreadAtom(ref);
+    const timelineAtom = details.timelineVisibleTurnItemsAtom(ref);
+    const textAtom = details.assistantMessageTextAtom(ref, assistant.id);
+    const registry = AtomRegistry.make();
+    registry.mount(quietAtom);
+    registry.mount(timelineAtom);
+    registry.mount(textAtom);
+
+    const firstQuiet = registry.get(quietAtom);
+    const firstTimeline = registry.get(timelineAtom);
+    const mid = applyOrchestrationV2ThreadTextDelta(initial, {
+      kind: "text-delta",
+      sequence: 2,
+      target: "message",
+      id: assistantMessage.id,
+      mirrorItemId: assistant.id,
+      offset: 3,
+      chunk: "lo world",
+      occurredAt: later,
+    });
+    expect(mid).not.toBeNull();
+    registry.set(
+      stateAtom,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(mid!) }),
+    );
+    expect(registry.get(quietAtom)).toBe(firstQuiet);
+    expect(registry.get(timelineAtom)).toBe(firstTimeline);
+    expect(registry.get(textAtom)).toBe("Hello world");
+
+    const done = applyOrchestrationV2ThreadTextDelta(mid, {
+      kind: "text-delta",
+      sequence: 3,
+      target: "message",
+      id: assistantMessage.id,
+      mirrorItemId: assistant.id,
+      offset: 11,
+      chunk: "!",
+      occurredAt: later,
+      done: true,
+    });
+    expect(done).not.toBeNull();
+    registry.set(
+      stateAtom,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(done!) }),
+    );
+    expect(registry.get(quietAtom)).not.toBe(firstQuiet);
+    expect(registry.get(timelineAtom)).not.toBe(firstTimeline);
+    expect(registry.get(timelineAtom)[0]?.item).toMatchObject({
+      text: "Hello world!",
+      streaming: false,
+      status: "completed",
+    });
     registry.dispose();
   });
 });
@@ -457,6 +545,41 @@ it("blocks promoting a queued message when only the Stop marker arrives", () => 
   registry.dispose();
 });
 
+it("follows a Stop and its unresponsive mark through the quiet thread", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const running = {
+    ...v2Projection,
+    runs: [{ id: "active", ordinal: 1, status: "running" }],
+  } as unknown as OrchestrationV2ThreadProjection;
+  const stop = {
+    id: "stop",
+    runId: "active",
+    type: "run_interrupt_request",
+    status: "running",
+    startedAt: v2Now,
+    updatedAt: v2Now,
+  } as unknown as OrchestrationV2TurnItem;
+  const state = (projection: OrchestrationV2ThreadProjection) =>
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
+  const stateAtom = Atom.make(state(running));
+  const runStop = createEnvironmentThreadDetailAtoms(() => stateAtom).runStopAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(runStop);
+  expect(registry.get(runStop)).toBeNull();
+
+  registry.set(stateAtom, state({ ...running, turnItems: [stop] }));
+  expect(registry.get(runStop)?.state).toBe("stopping");
+
+  const unresponsive = {
+    ...stop,
+    unresponsiveAt: later,
+    updatedAt: later,
+  } as unknown as OrchestrationV2TurnItem;
+  registry.set(stateAtom, state({ ...running, turnItems: [unresponsive] }));
+  expect(registry.get(runStop)?.state).toBe("unresponsive");
+  registry.dispose();
+});
+
 function replaceItem(projection: OrchestrationV2ThreadProjection, item: OrchestrationV2TurnItem) {
   return applyOrchestrationV2ProjectionEvent(projection, {
     id: EventId.make(`event-${item.id}`),
@@ -557,4 +680,67 @@ describe("deriveWorkspaceMutationId", () => {
       ),
     ).toBe(JSON.stringify(["mcp", null]));
   });
+
+  it("changes when an earlier background tool finishes after a later one", () => {
+    const running = [
+      item("background-write", "command_execution", "running"),
+      item("check", "command_execution", "completed"),
+    ];
+    const finished = [item("background-write", "command_execution", "completed"), running[1]!];
+    expect(deriveWorkspaceMutationId(finished, null)).not.toBe(
+      deriveWorkspaceMutationId(running, null),
+    );
+  });
+});
+
+it("finds a streaming reply's text without rescanning the thread on each delta", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  let itemReads = 0;
+  const items = Array.from({ length: 100 }, (_, index) => ({
+    ...assistant,
+    id: TurnItemId.make(`item-${index}`),
+    ordinal: index,
+  }));
+  const target = items.at(-1)!;
+  const initial: OrchestrationV2ThreadProjection = {
+    ...v2Projection,
+    turnItems: items,
+    visibleTurnItems: items.map((item, position) => ({
+      get item() {
+        itemReads++;
+        return item;
+      },
+      position,
+      visibility: "local" as const,
+      sourceThreadId: v2ThreadId,
+      sourceItemId: item.id,
+    })),
+  };
+  const stateAtom = Atom.make(
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(initial) }),
+  );
+  const textAtom = createEnvironmentThreadDetailAtoms(() => stateAtom).assistantMessageTextAtom(
+    ref,
+    target.id,
+  );
+  const registry = AtomRegistry.make();
+  registry.mount(textAtom);
+  let projection = initial;
+  for (const text of ["Hello", "Hello world"]) {
+    projection = applyOrchestrationV2ProjectionEvent(projection, {
+      id: EventId.make(`delta-${text}`),
+      type: "turn-item.updated",
+      threadId: v2ThreadId,
+      occurredAt: later,
+      payload: { ...target, text, updatedAt: later },
+    })!;
+    itemReads = 0;
+    registry.set(
+      stateAtom,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
+    );
+    expect(registry.get(textAtom)).toBe(text);
+    expect(itemReads).toBeLessThanOrEqual(2);
+  }
+  registry.dispose();
 });

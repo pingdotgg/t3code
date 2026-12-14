@@ -78,9 +78,17 @@ function matchListItemFence(line: string): { marker: string; indent: number } | 
   return fence ? { marker: fence[2]!, indent: col } : null;
 }
 
+// Slice equality uses V8's fast string comparison instead of startsWith's code-unit loop on growing snapshots.
+export function extendsPrefix(text: string, prefix: string): boolean {
+  if (prefix.length === 0) return true;
+  if (text.length < prefix.length) return false;
+  return text.length === prefix.length ? text === prefix : text.slice(0, prefix.length) === prefix;
+}
+
 /** Scans the terminated lines of `text`, resuming after `previous` when `text` extends it. */
 function advanceScan(previous: AssistantTextScan, text: string): AssistantTextScan {
-  const resumed = text.startsWith(previous.text);
+  if (text === previous.text) return previous;
+  const resumed = extendsPrefix(text, previous.text);
   let { openFence, boundary, lineStart, titleAwaitingContent } = resumed ? previous : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
   if (resumed && text.charCodeAt(searchFrom - 1) === 13 && text.charCodeAt(searchFrom) === 10) {
@@ -177,12 +185,12 @@ interface StreamTrack {
   readonly text: string;
   readonly at: number;
   // Latest snapshot whose text has not all been delivered yet.
-  readonly held: ProviderAdapter.ProviderAdapterV2Event | null;
+  readonly held: ProviderAdapter.ProviderAdapterEvent | null;
   readonly dueAt: number;
   readonly scan: AssistantTextScan;
 }
 
-function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): StreamedMessage | null {
+function streamedMessage(event: ProviderAdapter.ProviderAdapterEvent): StreamedMessage | null {
   if (event.type === "message.updated" && event.message.role === "assistant") return event.message;
   if (
     event.type === "turn_item.updated" &&
@@ -193,9 +201,9 @@ function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): Streame
 }
 
 function withText(
-  event: ProviderAdapter.ProviderAdapterV2Event,
+  event: ProviderAdapter.ProviderAdapterEvent,
   text: string,
-): ProviderAdapter.ProviderAdapterV2Event {
+): ProviderAdapter.ProviderAdapterEvent {
   if (event.type === "message.updated") return { ...event, message: { ...event.message, text } };
   if (
     event.type === "turn_item.updated" &&
@@ -225,10 +233,10 @@ export function makeAssistantStreamingFilter(
   };
   // What `filter` does with `event` at `now`: the event it delivers and the track it records.
   const plan = (
-    event: ProviderAdapter.ProviderAdapterV2Event,
+    event: ProviderAdapter.ProviderAdapterEvent,
     now: number,
   ): {
-    readonly delivered: ProviderAdapter.ProviderAdapterV2Event | null;
+    readonly delivered: ProviderAdapter.ProviderAdapterEvent | null;
     readonly key?: string;
     /** Recorded under `key`; null forgets the message. */
     readonly track?: StreamTrack | null;
@@ -263,7 +271,7 @@ export function makeAssistantStreamingFilter(
     const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
     // An idle delivery may already show more than the next boundary; never shrink it. A
     // provider rewrite or truncation is not a prefix and replaces it.
-    if (delivered.startsWith(ready)) return hold(scan);
+    if (extendsPrefix(delivered, ready)) return hold(scan);
     return {
       delivered: withText(event, ready),
       key,
@@ -278,9 +286,9 @@ export function makeAssistantStreamingFilter(
   };
   return {
     filter(
-      event: ProviderAdapter.ProviderAdapterV2Event,
+      event: ProviderAdapter.ProviderAdapterEvent,
       now: number,
-    ): ProviderAdapter.ProviderAdapterV2Event | null {
+    ): ProviderAdapter.ProviderAdapterEvent | null {
       const { delivered, key, track: next } = plan(event, now);
       if (key !== undefined && next !== undefined) {
         if (next === null) tracks.delete(key);
@@ -289,12 +297,12 @@ export function makeAssistantStreamingFilter(
       return delivered;
     },
     /** Whether `filter` would deliver nothing for `event` at `now`. Records nothing. */
-    holds: (event: ProviderAdapter.ProviderAdapterV2Event, now: number): boolean =>
+    holds: (event: ProviderAdapter.ProviderAdapterEvent, now: number): boolean =>
       plan(event, now).delivered === null,
     nextIdleFlushAt: (): number | null => nextDueAt,
     /** Returns the held snapshots due by `now` and counts them as delivered. */
-    takeIdleFlushes(now: number): ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> {
-      const due: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    takeIdleFlushes(now: number): ReadonlyArray<ProviderAdapter.ProviderAdapterEvent> {
+      const due: Array<ProviderAdapter.ProviderAdapterEvent> = [];
       nextDueAt = null;
       for (const [key, current] of tracks) {
         const event = current.held;

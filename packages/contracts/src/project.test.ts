@@ -17,6 +17,24 @@ effectIt.effect("project favicon paths accept only supported image files", () =>
     assert.strictEqual((yield* Effect.exit(decodeFaviconPath(".env")))._tag, "Failure");
   }),
 );
+
+effectIt.effect("project favicon paths keep edge whitespace in file names", () =>
+  Effect.gen(function* () {
+    assert.strictEqual(yield* decodeFaviconPath(" logo.png"), " logo.png");
+    assert.strictEqual((yield* Effect.exit(decodeFaviconPath("   ")))._tag, "Failure");
+    const shell = yield* decodeProjectShell({
+      id: "project-1",
+      title: "Project",
+      workspaceRoot: "/tmp/project",
+      defaultModelSelection: null,
+      scripts: [],
+      faviconPath: " logo.png",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    assert.strictEqual(shell.faviconPath, " logo.png");
+  }),
+);
 const decodeReceivedIcon = Schema.decodeUnknownEffect(ReceivedProjectIcon);
 const decodeProjectShell = Schema.decodeUnknownEffect(OrchestrationProjectShell);
 

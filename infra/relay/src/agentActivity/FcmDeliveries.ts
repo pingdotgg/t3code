@@ -41,7 +41,6 @@ export const FcmDeliveryJob = Schema.Struct({
   replay: Schema.optional(Schema.Boolean),
 });
 export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
-const decodeJob = Schema.decodeUnknownEffect(FcmDeliveryJob);
 const decodePreferences = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentAwarenessPreferences),
 );
@@ -50,7 +49,7 @@ const decodePreviousActivity = Schema.decodeUnknownOption(
 );
 
 export class FcmDeliveryError extends Schema.TaggedError<FcmDeliveryError>()("FcmDeliveryError", {
-  operation: Schema.Literals(["enqueue", "decode-job", "invalidate-token"]),
+  operation: Schema.Literals(["enqueue", "invalidate-token"]),
   cause: Schema.Defect(),
 }) {
   override get message() {
@@ -75,7 +74,7 @@ export function androidAlertForState(
 }
 
 export function androidAlertForAggregate(input: {
-  readonly previousAggregate: RelayAgentActivityAggregateState;
+  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities">;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences;
   readonly nowMs: number;
@@ -122,7 +121,7 @@ export class FcmDeliveries extends Context.Service<
       readonly replay?: boolean;
     }) => Effect.Effect<RelayDeliveryResult | null, FcmDeliveryError>;
     readonly process: (
-      body: unknown,
+      job: FcmDeliveryJob,
     ) => Effect.Effect<
       void,
       | FcmDeliveryError
@@ -182,10 +181,7 @@ const make = Effect.gen(function* () {
         apnsId: null,
       };
     }),
-    process: Effect.fn("relay.fcm.process")(function* (body) {
-      const job = yield* decodeJob(body).pipe(
-        Effect.mapError((cause) => new FcmDeliveryError({ operation: "decode-job", cause })),
-      );
+    process: Effect.fn("relay.fcm.process")(function* (job) {
       const now = yield* DateTime.now;
       if (now.epochMilliseconds - job.queuedAt > 5 * 60_000) return;
       const targets = yield* devices.listTargets({ userId: job.userId });
@@ -208,9 +204,13 @@ const make = Effect.gen(function* () {
         terminalState: null,
         nowMs: now.epochMilliseconds,
       });
+      // A cleared card still has a delivery timestamp. Compare all queued threads against
+      // an empty card so the first job cannot silently acknowledge another thread's alert.
       const previousAggregate = target.last_aggregate_json
         ? Option.getOrNull(decodePreviousActivity(target.last_aggregate_json))
-        : null;
+        : target.last_live_activity_delivery_at && aggregate
+          ? { activities: [] }
+          : null;
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;

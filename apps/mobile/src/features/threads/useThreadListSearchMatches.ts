@@ -23,12 +23,12 @@ const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
 /**
  * Shared thread-list search state: scopes multi-environment server search,
  * matches non-scratch project titles and environment labels, and returns a
- * stable map of settled message matches for list rows and `useThreadListV2`.
+ * stable map of settled message matches for list rows and `useThreadList`.
  */
 export function useThreadListSearchMatches(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly projects: ReadonlyArray<EnvironmentProject>;
-  readonly savedConnectionsById: Readonly<Record<string, { readonly environmentLabel: string }>>;
+  readonly environmentLabelsById: ReadonlyMap<EnvironmentId, string>;
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   readonly projectRefs: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -38,15 +38,8 @@ export function useThreadListSearchMatches(input: {
 }) {
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
-  const environmentLabelById = useMemo(() => {
-    if (Object.keys(input.savedConnectionsById).length <= 1) return undefined;
-    return new Map(
-      Object.entries(input.savedConnectionsById).map(
-        ([environmentId, connection]) =>
-          [environmentId as EnvironmentId, connection.environmentLabel] as const,
-      ),
-    );
-  }, [input.savedConnectionsById]);
+  const environmentLabelById =
+    input.environmentLabelsById.size <= 1 ? undefined : input.environmentLabelsById;
   const projectTitleByKey = useMemo(
     () =>
       new Map(
