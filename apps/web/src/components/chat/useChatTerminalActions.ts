@@ -257,10 +257,11 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     const launched = terminalActions.launchTerminal({
       // The drawer opens with the target already placed: opening it empty would claim
       // DEFAULT_THREAD_TERMINAL_ID, which a right-panel terminal may already own.
-      place: (terminalId) =>
-        reusableTerminalId === null
-          ? storeNewTerminal(activeThreadRef, terminalId)
-          : storeEnsureTerminal(activeThreadRef, terminalId, { open: true }),
+      // A reused id may hold a shell that exited while detached; mounting its view before the
+      // open lands would attach to that exited session, and the view would then close it.
+      place: (terminalId) => {
+        if (reusableTerminalId === null) storeNewTerminal(activeThreadRef, terminalId);
+      },
       ...(reusableTerminalId === null
         ? { size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS } }
         : { terminalId: reusableTerminalId }),
@@ -270,8 +271,12 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     });
     if (!launched) return;
     const targetTerminalId = launched.terminalId;
-    focusTerminal(activeThreadRef, targetTerminalId);
+    if (reusableTerminalId === null) focusTerminal(activeThreadRef, targetTerminalId);
     const openResult = await launched.result;
+    if (reusableTerminalId !== null) {
+      storeEnsureTerminal(activeThreadRef, targetTerminalId, { open: true });
+      focusTerminal(activeThreadRef, targetTerminalId);
+    }
     if (openResult._tag === "Failure") {
       if (!isAtomCommandInterrupted(openResult)) {
         const error = squashAtomCommandFailure(openResult);
