@@ -15,6 +15,7 @@ import { expect, vi } from "vite-plus/test";
 import { FetchHttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "./PortScanner.ts";
 
@@ -980,22 +981,6 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                   ),
                 );
               }
-              if (input.command.endsWith("powershell.exe")) {
-                const rows: Record<string, string> = {
-                  "4242": reused
-                    ? "4242\t1\t0\t\tnode dev-a.js"
-                    : `4242\t1\t1\t${threadA}\tnode dev-a.js`,
-                  "4243": `4243\t1\t1\t${threadB}\tnode dev-b.js`,
-                  "4500": "4500\t1\t0\t\tnginx",
-                  "4300": `4300\t${process.pid}\t1\t${cliThread}\tclaude`,
-                };
-                const requested = (input.stdin ?? "").split(",");
-                return Effect.succeed(
-                  processOutput(
-                    requested.flatMap((pid) => (rows[pid] ? [rows[pid]] : [])).join("\r\n"),
-                  ),
-                );
-              }
               if (input.command === "lsof") {
                 return Effect.succeed(
                   processOutput(
@@ -1020,6 +1005,36 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
           }),
           Layer.succeed(HostProcess.Platform, platform),
           Layer.succeed(HostProcess.Environment, {}),
+          Layer.succeed(
+            WindowsProcessEnvironment.Query,
+            mode === "win32"
+              ? (pids) => {
+                  const rows = new Map<number, WindowsProcessEnvironment.WindowsProcessEnvironment>(
+                    [
+                      [
+                        4242,
+                        {
+                          parentPid: 1,
+                          value: reused ? null : threadA,
+                          commandLine: "node dev-a.js",
+                        },
+                      ],
+                      [4243, { parentPid: 1, value: threadB, commandLine: "node dev-b.js" }],
+                      [4500, { parentPid: 1, value: null, commandLine: "nginx" }],
+                      [4300, { parentPid: process.pid, value: cliThread, commandLine: "claude" }],
+                    ],
+                  );
+                  return Effect.succeed(
+                    new Map(
+                      pids.flatMap((pid) => {
+                        const row = rows.get(pid);
+                        return row === undefined ? [] : [[pid, row] as const];
+                      }),
+                    ),
+                  );
+                }
+              : undefined,
+          ),
           FetchHttpClient.layer,
         ),
       ),

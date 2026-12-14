@@ -606,6 +606,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const fileSystem = yield* FileSystem.FileSystem;
   const hostPlatform = yield* HostProcess.Platform;
   const hostEnvironment = yield* HostProcess.Environment;
+  const windowsProcessEnvQuery = yield* WindowsProcessEnvironment.Query;
   const listenerDiscovery = hostEnvironment[PORT_DISCOVERY_ENV] !== "0";
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope);
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
@@ -711,11 +712,15 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         ]),
       );
     });
-    const readWindowsListeners = WindowsProcessEnvironment.queryWindowsProcessEnvironments(
-      processRunner,
-      hostEnvironment,
-      unread,
-      AGENT_THREAD_ENV,
+    const readWindowsListeners = (
+      windowsProcessEnvQuery !== undefined
+        ? windowsProcessEnvQuery(unread, AGENT_THREAD_ENV)
+        : WindowsProcessEnvironment.queryWindowsProcessEnvironments(
+            processRunner,
+            hostEnvironment,
+            unread,
+            AGENT_THREAD_ENV,
+          )
     ).pipe(
       Effect.map((processes) =>
         processes === null ? null : windowsAgentListeners(processes, process.pid, launcherPid),
