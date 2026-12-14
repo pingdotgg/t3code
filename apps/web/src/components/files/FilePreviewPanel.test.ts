@@ -878,7 +878,7 @@ describe("document preview contents", () => {
       )
       .file(
         "a.xhtml",
-        '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1 hidden="">Draft</h1><h1>Epilogue<span hidden="hidden"> <b>(spoiler)</b></span></h1></body></html>',
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><section hidden=""><h1>Draft</h1></section><h1 hidden="">Alternate</h1><h1>Epilogue<span hidden="hidden"> <b>(spoiler)</b></span></h1></body></html>',
       );
     expect((await (await openEpub(archive)).page(0)).title).toBe("Epilogue");
   });
