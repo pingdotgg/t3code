@@ -1,6 +1,6 @@
 import { summarizeWrapped } from "./wrapped.ts";
 import { wrappedFrame, wrappedPosition, wrappedSlides } from "./wrappedSlides.ts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import {
   EnvironmentId,
   WrappedSummary,
@@ -190,7 +190,7 @@ describe("Wrapped", () => {
       origin: a,
       pair: { time: 3, mix: 1 },
     });
-    expect(wrappedSlides([b, a], "UTC", "en", mFallback)).toHaveLength(9);
+    expect(wrappedSlides([b, a], "UTC", "en", mSource)).toHaveLength(9);
   });
   it("combines each time profile with every model mix", () => {
     const mixes = [[20], [14, 6], [10, 7, 3], [8, 6, 6]];
@@ -204,8 +204,8 @@ describe("Wrapped", () => {
   });
   it("keeps the same slide when a machine with mobile prompts reconnects", () => {
     const base = [machine(1, 4, [20]), machine(3, 4, [20])];
-    const before = wrappedSlides(base, "UTC", "en", mFallback);
-    const after = wrappedSlides([...base, machine(5, 4, [20], 20)], "UTC", "en", mFallback);
+    const before = wrappedSlides(base, "UTC", "en", mSource);
+    const after = wrappedSlides([...base, machine(5, 4, [20], 20)], "UTC", "en", mSource);
     const current = wrappedPosition(before, "Models");
     expect(current.previous).toBe("Personality");
     const loading = wrappedPosition([], current.page?.id);
@@ -222,9 +222,9 @@ describe("Wrapped", () => {
       b = machine(3, 6, [15]);
     expect(summarizeWrapped([a, b])?.pair).toEqual({ time: 5, mix: 0 });
     const legacy = { ...b, unknownSurface: 15, models: [] };
-    expect(wrappedSlides([{ ...a, mobile: 2 }, legacy], "UTC", "en", mFallback)).toHaveLength(7);
+    expect(wrappedSlides([{ ...a, mobile: 2 }, legacy], "UTC", "en", mSource)).toHaveLength(7);
     const unsafe = { ...b, models: [{ model: "</text><script>", count: 15 }] };
-    const slides = wrappedSlides([a, unsafe], "UTC", "en", mFallback);
+    const slides = wrappedSlides([a, unsafe], "UTC", "en", mSource);
     expect(slides.some((s) => s.mobile.includes("&lt;script&gt;"))).toBe(true);
     expect(slides.some((s) => s.desktop.includes("<script>"))).toBe(false);
     const models = slides.find((slide) => slide.id === "Models");
