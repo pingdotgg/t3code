@@ -21,7 +21,6 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
@@ -350,15 +349,24 @@ it.effect(
         assert.deepEqual(reopened, { threadId: owned, imported: false });
         assert.deepEqual(repaired, [{ threadId: pending, workspaceRoot: "/workspace/acp" }]);
 
-        const deletion = yield* acpSessions
+        const ownershipRefusal = yield* acpSessions
           .deleteSession({
             instanceId: acpInstanceId,
             projectId: acpProjectId,
             sessionId: "owned-session",
           })
-          .pipe(Effect.exit);
-        assert.isTrue(Exit.isFailure(deletion));
+          .pipe(Effect.flip);
+        assert.strictEqual(ownershipRefusal._tag, "AcpRegistryOperationError");
+        assert.include(ownershipRefusal.message, "Delete the imported T3 thread");
         assert.deepEqual(deleted, []);
+
+        const unownedDeletion = yield* acpSessions.deleteSession({
+          instanceId: acpInstanceId,
+          projectId: acpProjectId,
+          sessionId: "new",
+        });
+        assert.deepEqual(unownedDeletion, { deleted: true });
+        assert.deepEqual(deleted, ["new"]);
 
         // The owner project moved, and a new project now points to the session's original directory.
         ownerRoot = "/workspace/moved";
