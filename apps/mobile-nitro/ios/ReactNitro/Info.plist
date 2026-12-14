@@ -27,7 +27,7 @@
 		<string>_nitroui._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Allow T3 Code to access your camera so you can scan pairing QR codes.</string>
+	<string>Allow T3 Code to use your camera to scan pairing QR codes and take photos to attach.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find NitroUI dev servers on your network.</string>
 	<key>NSMicrophoneUsageDescription</key>

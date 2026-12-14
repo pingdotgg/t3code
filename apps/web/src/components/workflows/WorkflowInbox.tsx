@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
   isAtomCommandInterrupted,
@@ -36,7 +36,7 @@ import {
   PanelsTopLeftIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -47,6 +47,7 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -262,7 +263,11 @@ export function WorkflowInbox({
   const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(() => new Map());
   const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [reasons, setReasons] = useAtom(workflowReasonsAtom(environmentId));
+  // Read on demand: only the preview shows the draft, so typing re-renders it, not the list.
+  const registry = useContext(RegistryContext);
+  const reasonFor = (key: string) =>
+    registry.get(workflowReasonsAtom(environmentId)).get(key)?.trim() ?? "";
+  const setReasons = useAtomSet(workflowReasonsAtom(environmentId));
   const [armed, setArmed] = useState<{ readonly key: string; readonly choice: string } | null>(
     null,
   );
@@ -675,7 +680,7 @@ export function WorkflowInbox({
   const submit = async (row: WorkflowInboxRow, choice: WorkflowQuestionChoice) => {
     const question = row.ask;
     if (!askOpen(question) || pending.has(question.key) || !canAnswer) return;
-    const reason = reasons.get(question.key)?.trim() ?? "";
+    const reason = reasonFor(question.key);
     if (choice.requireReason && reason === "") {
       setArmed({ key: question.key, choice: choice.value });
       reasonInput.current?.focus();
@@ -716,6 +721,8 @@ export function WorkflowInbox({
       if (
         event.key === "Enter" &&
         (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
         event.target === reasonInput.current &&
         selected !== null &&
         ask !== null &&
@@ -748,7 +755,7 @@ export function WorkflowInbox({
       if (choice === undefined || pending.has(ask.key)) return false;
       event.preventDefault();
       setArmed({ key: ask.key, choice: choice.value });
-      if (choice.requireReason && (reasons.get(ask.key)?.trim() ?? "") === "") {
+      if (choice.requireReason && reasonFor(ask.key) === "") {
         reasonInput.current?.focus();
       } else if (toList) {
         focusList();
@@ -1366,14 +1373,13 @@ export function WorkflowInbox({
               error={errors.get(ask.key) ?? null}
               armed={armed?.key === ask.key ? armed.choice : null}
               canAnswer={canAnswer}
-              reason={reasons.get(ask.key) ?? ""}
+              environmentId={environmentId}
               reasonRef={reasonInput}
               steps={detail.data?.steps ?? []}
               links={links ?? { inApp: [], external: [] }}
               isShown={(reference) => showsReference(shownTab, reference)}
               onOpenLink={openLink}
               keysHere={KEY_AREAS.has(focusArea)}
-              reasonFocused={focusArea === "field"}
               viewer={viewer}
               narrow={!wide}
               onBack={() => setReading(false)}
@@ -1514,7 +1520,7 @@ function InboxRowItem({
       className={cn(
         "group flex h-8 cursor-pointer items-center gap-2 border-l-2 pr-3 pl-2.5 text-sm",
         current
-          ? "border-l-primary bg-accent group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset"
+          ? "border-l-primary bg-accent group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
           : "border-l-transparent hover:bg-accent/50",
         answered !== null && "text-muted-foreground",
       )}
@@ -1587,14 +1593,13 @@ function InboxPreview({
   error,
   armed,
   canAnswer,
-  reason,
+  environmentId,
   reasonRef,
   steps,
   links,
   isShown,
   onOpenLink,
   keysHere,
-  reasonFocused,
   viewer,
   narrow,
   onBack,
@@ -1614,7 +1619,7 @@ function InboxPreview({
   readonly error: string | null;
   readonly armed: string | null;
   readonly canAnswer: boolean;
-  readonly reason: string;
+  readonly environmentId: EnvironmentId;
   readonly reasonRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly steps: ReadonlyArray<WorkflowStep>;
   readonly links: WorkflowInboxLinks;
@@ -1622,8 +1627,6 @@ function InboxPreview({
   readonly onOpenLink: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
   /** Focus is where the queue's keys work, so the decision hint can offer them. */
   readonly keysHere: boolean;
-  /** Typing in the reason: Enter there is a new line, so the modified Enter sends. */
-  readonly reasonFocused: boolean;
   /** The linked item's own view, shown over the question; the decision below stays. */
   readonly viewer: ReactNode;
   readonly narrow: boolean;
@@ -1637,11 +1640,14 @@ function InboxPreview({
   readonly runDetail: ReactNode;
 }) {
   const gt = useGT();
+  const reason = useAtomValue(workflowReasonsAtom(environmentId)).get(ask.key) ?? "";
+  const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
   const { run } = row;
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = answered !== null || closedElsewhere || pending !== null || !canAnswer;
+  if (locked && reasonFocused) setReasonFocused(false);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* The run's own header stands in for this one while the run shows; kept mounted so the
@@ -1793,9 +1799,12 @@ function InboxPreview({
               rows={2}
               className="mt-2"
               value={reason}
+              dir={textDirection(reason) ?? "auto"}
               disabled={locked}
               aria-label={gt`Reason for ${{ title: view.title }}`}
               placeholder={gt`Reason (r). Goes with whichever answer you pick.`}
+              onFocus={() => setReasonFocused(true)}
+              onBlur={() => setReasonFocused(false)}
               onChange={(event) => onReason(event.currentTarget.value)}
             />
             <div className="mt-2 flex min-h-5 items-center gap-2 text-xs" aria-live="polite">
@@ -1825,7 +1834,7 @@ function InboxPreview({
                     )}
                   </span>
                   <Kbd>
-                    {needsReason || (armedChoice.requireReason === true && reasonFocused)
+                    {needsReason || reasonFocused
                       ? isMacPlatform(navigator.platform)
                         ? "⌘ Enter"
                         : "Ctrl Enter"

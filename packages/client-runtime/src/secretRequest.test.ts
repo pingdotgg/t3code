@@ -13,6 +13,7 @@ import {
   secretRequestFailureMessage,
   secretRequestLink,
   secretRequestPrivacyNote,
+  secretRequestReasonParts,
   secretRequestSources,
 } from "./secretRequest.ts";
 
@@ -84,9 +85,86 @@ describe("secretRequestLink", () => {
     ["Open [https://a.dev/x?s=1](https://a.dev/x?s=1) and sign in.", "https://a.dev/x?s=1"],
     ["Open **https://a.dev/x?s=1** and sign in.", "https://a.dev/x?s=1"],
     ["Open https://a.dev or https://b.dev.", undefined],
+    ["Open [https://a.dev](https://b.dev).", undefined],
     ["Paste the code the CLI printed.", undefined],
   ])("finds the one link in a reason: %s", (reason, href) => {
     expect(secretRequestLink({ reason })?.href).toBe(href);
+  });
+});
+
+describe("secretRequestReasonParts", () => {
+  it("keeps balanced parentheses in the link and the trailing punctuation in the reason", () => {
+    const url = "https://a.dev/page_(keys)";
+    const after = ")".repeat(32_000) + ".";
+    expect(secretRequestReasonParts({ url, reason: "Open " + url + after })).toEqual({
+      before: "Open ",
+      link: { href: url, host: "a.dev" },
+      after,
+    });
+  });
+
+  it("uses the original span when the host or root path normalizes", () => {
+    expect(secretRequestReasonParts({ reason: "Go to https://A.dev?state=abc." })).toEqual({
+      before: "Go to ",
+      link: { href: "https://a.dev/?state=abc", host: "a.dev" },
+      after: ".",
+    });
+    expect(
+      secretRequestReasonParts({
+        url: "https://a.dev/keys",
+        reason:
+          "Skip https://a.dev/keys_ and https://a.dev/keys/ for [https://a.dev/keys](https://a.dev/keys).",
+      }),
+    ).toMatchObject({
+      before: "Skip https://a.dev/keys_ and https://a.dev/keys/ for ",
+      after: ".",
+    });
+  });
+
+  it("shows a link once: in place when the reason has it, else after the reason", () => {
+    expect(
+      secretRequestReasonParts({ reason: "Sign in at https://a.dev/login. Then paste it." }),
+    ).toEqual({
+      before: "Sign in at ",
+      link: { href: "https://a.dev/login", host: "a.dev" },
+      after: ". Then paste it.",
+    });
+    expect(
+      secretRequestReasonParts({ url: "https://a.dev", reason: "Open https://a.dev to sign in" }),
+    ).toMatchObject({ before: "Open ", after: " to sign in" });
+    expect(
+      secretRequestReasonParts({ url: "https://a.dev/keys", reason: "to create checkouts " }),
+    ).toMatchObject({
+      before: "to create checkouts ",
+      link: { href: "https://a.dev/keys" },
+      after: "",
+    });
+    expect(
+      secretRequestReasonParts({
+        url: "https://a.dev",
+        reason: "Not https://a.dev-old or https://a.dev.io: open https://a.dev, then paste.",
+      }),
+    ).toMatchObject({
+      before: "Not https://a.dev-old or https://a.dev.io: open ",
+      after: ", then paste.",
+    });
+    expect(
+      secretRequestReasonParts({ reason: "Did you open https://a.dev? Paste it." }),
+    ).toMatchObject({ before: "Did you open ", after: "? Paste it." });
+    expect(
+      secretRequestReasonParts({ reason: "Open [keys](https://a.dev/keys) and copy one." }),
+    ).toMatchObject({ before: "Open keys (", after: ") and copy one." });
+    expect(
+      secretRequestReasonParts({
+        url: "https://a.dev",
+        reason: "Use https://b.dev/?next=https://a.dev",
+      }),
+    ).toMatchObject({ before: "Use https://b.dev/?next=https://a.dev ", after: "" });
+    expect(secretRequestReasonParts({ reason: "Paste the code." })).toEqual({
+      before: "Paste the code.",
+      link: null,
+      after: "",
+    });
   });
 });
 

@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
 import { describe, expect, it } from "vite-plus/test";
 import {
   mentionedSkills,
@@ -8,7 +9,9 @@ import {
 } from "./mentionLinks.logic.ts";
 import {
   liveThreadLinkMarkdown,
-  THREAD_CHIP_ICON,
+  messageChipColor,
+  messageTextColor,
+  THREAD_CHIP_ACCENT,
   threadLinkEntries,
   threadLinkKey,
   type ThreadLinkTitle,
@@ -36,9 +39,9 @@ describe("thread link chips", () => {
       resolve as never,
     );
     expect(live).toBe("See [Fix the build](t3-thread://v1/t1) and [Ship it](t3-thread://v1/t2).");
-    expect(threadLinkEntries(live, look)).toEqual([
-      { url: "t3-thread://v1/t1", color: "#009c96", icon: THREAD_CHIP_ICON, iconTint: "#009c96" },
-      { url: "t3-thread://v1/t2", color: "#009c96", icon: THREAD_CHIP_ICON, iconTint: "#009c96" },
+    expect(threadLinkEntries(live, look).map((entry) => entry.url)).toEqual([
+      "t3-thread://v1/t1",
+      "t3-thread://v1/t2",
     ]);
   });
 
@@ -51,6 +54,32 @@ describe("thread link chips", () => {
     );
     expect(live).not.toContain("t3-thread://");
     expect(threadLinkEntries(live, look)).toEqual([]);
+  });
+});
+
+describe("message chip color", () => {
+  // A light theme whose user bubble is dark with light text, like Material You's primary bubble.
+  const theme = {
+    variables: {
+      "--color-screen": "#ffffff",
+      "--color-thread-canvas": "#ffffff",
+      "--color-md-body": "#1a1a1a",
+      "--color-composer-surface": "#f4f4f4",
+      "--color-foreground": "#1a1a1a",
+      "--color-user-bubble": "#1d3b36",
+      "--color-user-bubble-foreground": "#ffffff",
+    },
+  } as never;
+
+  it("is readable on the surface the message is drawn on", () => {
+    const inBubble = messageChipColor(
+      theme,
+      THREAD_CHIP_ACCENT,
+      messageTextColor(theme, "userBubble"),
+    );
+    expect(themeColorContrastRatio(inBubble, "#1d3b36")).toBeGreaterThanOrEqual(5);
+    const onCanvas = messageChipColor(theme, THREAD_CHIP_ACCENT, messageTextColor(theme));
+    expect(themeColorContrastRatio(onCanvas, "#ffffff")).toBeGreaterThanOrEqual(5);
   });
 });
 
