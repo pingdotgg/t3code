@@ -975,3 +975,36 @@ it("detects visual start and end edges for prompt history in a thread pop-out", 
     expect(editorRef.current!.isCaretOnVisualEdge("end")).toBe(true);
   });
 });
+
+it.runIf(isMacPlatform(navigator.platform))(
+  "moves the caret to the line start and end with Home and End in a thread pop-out",
+  async () => {
+    const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+    if (popoutWindow === null) throw new Error("expected pop-out window to open");
+    using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+    const editorRef = createRef<ComposerPromptEditorHandle>();
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWindow}>
+          <Composer value="alpha beta" richTextEnabled={false} skills={[]} editorRef={editorRef} />
+        </OwnerWindowContext>,
+        popoutWindow.document.body,
+      ),
+    );
+    await act(async () => {
+      editorRef.current!.focusAt(5);
+    });
+    const press = (key: string) =>
+      act(async () => {
+        const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+        popoutWindow.document.activeElement?.dispatchEvent(
+          new PopoutKeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+        );
+      });
+
+    await press("Home");
+    expect(editorRef.current!.readSelectionRange()).toEqual({ start: 0, end: 0 });
+    await press("End");
+    expect(editorRef.current!.readSelectionRange()).toEqual({ start: 10, end: 10 });
+  },
+);
