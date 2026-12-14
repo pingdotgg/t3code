@@ -143,12 +143,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const { openScratchProject } = useScratchProject();
   const balancedId = draftThread?.loadBalancedEnvironmentId;
+  const balancedMachineOffline =
+    balancedId != null && environmentById.get(balancedId)?.connection.phase !== "connected";
   const needsLoadBalancing =
     automaticEnvironment &&
     (!balancedId ||
-      (!composerHasAttachments &&
-        !draftThread?.promotedTo &&
-        environmentById.get(balancedId)?.connection.phase !== "connected"));
+      (!composerHasAttachments && !draftThread?.promotedTo && balancedMachineOffline));
   // Machines without the project compete too; a send that picks one clones it there first.
   const loadBalancingCandidates = automaticEnvironment
     ? [
@@ -190,8 +190,19 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         })
         .map((candidate) => candidate.environmentId)
     : [];
+  // Recover the draft onto an existing checkout so it can send and clone from there.
+  const recoveryCandidates =
+    needsLoadBalancing && balancedMachineOffline
+      ? loadBalancingCandidates.filter((id) =>
+          logicalProjectEnvironments.some((candidate) => candidate.environmentId === id),
+        )
+      : [];
   const loadBalancing = useLoadBalancedEnvironment(
-    needsLoadBalancing ? loadBalancingCandidates : [],
+    needsLoadBalancing
+      ? recoveryCandidates.length > 0
+        ? recoveryCandidates
+        : loadBalancingCandidates
+      : [],
     loadBalancingSettings.loadBalancingWeights,
   );
   const mountedRoutingScope = useRef<object | null>(null);
