@@ -1,3 +1,4 @@
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { EnvironmentId, PullRequestRef } from "@t3tools/contracts";
 import { T } from "gt-react";
 import { useState } from "react";
@@ -21,7 +22,7 @@ export function PullRequestChangeBreakdownStat({
   deletions,
   className,
   eager = false,
-  formatCount,
+  formatCount = formatDiffCount,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
@@ -48,7 +49,7 @@ export function PullRequestChangeBreakdownStat({
               additions={additions}
               deletions={deletions}
               className={className}
-              {...(formatCount ? { formatCount } : {})}
+              formatCount={formatCount}
             />
           </span>
         }
@@ -58,7 +59,7 @@ export function PullRequestChangeBreakdownStat({
           <ChangeBreakdownGrid
             breakdown={breakdown}
             total={{ additions, deletions }}
-            {...(formatCount ? { formatCount } : {})}
+            formatCount={formatCount}
           />
         </TooltipPopup>
       ) : query.isPending ? (
