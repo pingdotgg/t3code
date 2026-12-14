@@ -3913,9 +3913,10 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        // A notice that cannot be read must never hide the tasks it is about.
         const memoryStarvation = yield* scheduledTasks.memoryStarvation.pipe(
-          Effect.mapError((error) =>
-            failure("orchestration_error", `Could not read memory refusals: ${error.message}`),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read memory refusals", { cause }).pipe(Effect.as(null)),
           ),
         );
         return {

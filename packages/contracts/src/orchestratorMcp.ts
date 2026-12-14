@@ -9,6 +9,7 @@ import {
   clampedPositiveInt,
   ContextTransferId,
   EnvironmentId,
+  ForwardCompatibleOptional,
   IsoDateTime,
   MessageId,
   NodeId,
@@ -1699,7 +1700,7 @@ export const OrchestratorMcpListScheduledTasksResult = Schema.Struct({
   /** The machine's `SCHEDULED_TASK_CLAIM_PROTOCOL`; absent from versions before it. */
   claimProtocol: Schema.optional(Schema.Int),
   /** Present while memory has refused every scheduled start on the machine for an hour. */
-  memoryStarvation: Schema.optional(MemoryStarvation),
+  memoryStarvation: ForwardCompatibleOptional(MemoryStarvation),
 });
 export type OrchestratorMcpListScheduledTasksResult =
   typeof OrchestratorMcpListScheduledTasksResult.Type;

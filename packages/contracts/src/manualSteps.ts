@@ -4,6 +4,7 @@ import * as Struct from "effect/Struct";
 import {
   CommandId,
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   IsoDateTime,
   ReaderLanguageField,
   RunId,
@@ -150,7 +151,7 @@ export type MachineMemoryStarvation = typeof MachineMemoryStarvation.Type;
 
 export const DetectedManualStepsResult = Schema.Struct({
   repairs: Schema.optional(ForwardCompatibleArray(AutomationRepair)),
-  memoryStarvation: Schema.optional(MachineMemoryStarvation),
+  memoryStarvation: ForwardCompatibleOptional(MachineMemoryStarvation),
   steps: ForwardCompatibleArray(DetectedManualStep),
   checkedAt: IsoDateTime,
 });

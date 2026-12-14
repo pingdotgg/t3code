@@ -489,6 +489,8 @@ const ONCE_MEMORY_RETRY = Duration.minutes(5);
 // Long enough that a brief spike, which the next occurrence outlasts, raises no notice.
 const MEMORY_STARVATION_AFTER_MS = 60 * MINUTE_MS;
 const MEMORY_STARVATION_REREAD_NANOS = BigInt(5 * MINUTE_MS) * 1_000_000n;
+// One refusal of a sparse task is not a streak, however long ago it was.
+const MEMORY_STARVATION_MIN_REFUSALS = 2;
 // An automated scheduled occurrence deferred by the per-repo cap retries once a slot can open.
 const REPO_CAPACITY_RETRY = Duration.minutes(2);
 const decodeCapExemption = Schema.decodeUnknownOption(ScheduledTaskCapExemption);
@@ -4042,6 +4044,13 @@ export const layer = Layer.effect(
           scheduledFor: fire.scheduledFor ?? task.nextRunAt,
           memory: MemoryAdmission.describeMemoryShortage(shortage),
         });
+        // No client may be watching, so the server dates the streak and warns once itself.
+        yield* memoryStarvation.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not read the memory refusal streak", { cause }),
+          ),
+          Effect.forkIn(serviceScope),
+        );
         yield* notifyChanged;
       }
       // A moved occurrence is someone else's now; the next poll judges it afresh.
@@ -7758,6 +7767,7 @@ export const layer = Layer.effect(
       readonly shortage: MemoryShortage | null;
       readonly holder: MemoryHolder | null;
     } | null>(null);
+    const starvationWarnedSince = yield* Ref.make<string | null>(null);
     const starvationReadPermit = yield* Semaphore.make(1);
     // Listing processes takes a second or more on macOS, and clients ask every minute.
     const readStarvedMemory = Effect.fn("ScheduledTaskService.readStarvedMemory")(function* (
@@ -7774,7 +7784,7 @@ export const layer = Layer.effect(
       );
       const reading = { since, readAtNanos: nowNanos, shortage, holder };
       yield* Ref.set(starvationReading, reading);
-      if (held?.since !== since && shortage !== null) {
+      if (shortage !== null && (yield* Ref.getAndSet(starvationWarnedSince, since)) !== since) {
         yield* Effect.logWarning("Memory has refused every scheduled run here for an hour", {
           since,
           memory: MemoryAdmission.describeMemoryShortage(shortage),
@@ -7789,14 +7799,22 @@ export const layer = Layer.effect(
         const [streak] = yield* sql<{
           readonly since: string | null;
           readonly latest_at: string | null;
+          readonly refusals: number;
         }>`
-          SELECT MIN(started_at) AS since, MAX(started_at) AS latest_at FROM scheduled_task_runs
+          SELECT MIN(started_at) AS since, MAX(started_at) AS latest_at, COUNT(*) AS refusals
+          FROM scheduled_task_runs
           WHERE skip_reason = 'memory' AND started_at > (${lastScheduledStart})
         `.pipe(
           NodeSqliteClient.readOnly,
           Effect.mapError((cause) => taskError("Could not read scheduled task runs.", { cause })),
         );
-        if (streak?.since == null || streak.latest_at == null) return null;
+        if (
+          streak?.since == null ||
+          streak.latest_at == null ||
+          streak.refusals < MEMORY_STARVATION_MIN_REFUSALS
+        ) {
+          return null;
+        }
         const now = yield* DateTime.now;
         if (Date.parse(streak.since) > DateTime.toEpochMillis(now) - MEMORY_STARVATION_AFTER_MS) {
           return null;

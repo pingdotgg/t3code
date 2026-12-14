@@ -24,6 +24,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -2414,6 +2415,98 @@ it.effect(
         expect(yield* service.memoryStarvation).toBeNull();
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("one refusal of a task that runs every few hours raises no memory notice", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-12-07T12:00:00.000Z"));
+    const short = { kind: "pressure", totalBytes: 24 * 1024 ** 3, pressure: "warn" } as const;
+    const layer = runHistoryLayer(
+      () => Effect.succeed({ threadId: ThreadId.make("thread-sparse"), resumed: false } as never),
+      Layer.empty,
+      Layer.mock(MemoryAdmission.MemoryAdmission)({
+        shortage: Effect.succeed(short),
+        largestHolder: Effect.succeed(null),
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* historyTask("Weekly digest", {
+          schedule: { type: "interval", everyMs: 3 * 60 * 60_000 },
+        }),
+        ScheduledTaskService.CHANGED_IN_APP,
+      );
+      const refusals = Effect.map(service.listRuns({ id: task.id }), ({ runs }) =>
+        runs.filter((run) => run.skipReason === "memory"),
+      );
+
+      yield* TestClock.adjust("3 hours");
+      const [only] = yield* refusals;
+      expect(only).toMatchObject({ outcome: "skipped", skipReason: "memory" });
+      yield* TestClock.adjust("2 hours");
+      expect(yield* service.memoryStarvation).toBeNull();
+
+      yield* TestClock.adjust("1 hour");
+      expect(yield* refusals).toHaveLength(2);
+      expect(yield* service.memoryStarvation).toMatchObject({ since: only!.startedAt });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("the server warns once per memory streak, even when memory was free at first", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-12-07T12:00:00.000Z"));
+    const short = { kind: "pressure", totalBytes: 24 * 1024 ** 3, pressure: "warn" } as const;
+    const shortage = yield* Ref.make<MemoryShortage | null>(short);
+    const warnings: Array<unknown> = [];
+    const layer = runHistoryLayer(
+      () => Effect.succeed({ threadId: ThreadId.make("thread-warned"), resumed: false } as never),
+      Layer.empty,
+      Layer.mock(MemoryAdmission.MemoryAdmission)({
+        shortage: Ref.get(shortage),
+        largestHolder: Effect.succeed(null),
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(
+        yield* historyTask("Machine health", {
+          schedule: { type: "interval", everyMs: 7 * 60_000 },
+        }),
+        ScheduledTaskService.CHANGED_IN_APP,
+      );
+      const starvationWarnings = () =>
+        warnings.filter(
+          (message) =>
+            Array.isArray(message) &&
+            message[0] === "Memory has refused every scheduled run here for an hour",
+        );
+
+      // Nine refusals, the first 56 minutes ago; then memory frees before any run starts.
+      yield* TestClock.adjust("63 minutes");
+      yield* Ref.set(shortage, null);
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* service.memoryStarvation).toBeNull();
+
+      yield* Ref.set(shortage, short);
+      yield* TestClock.adjust("30 minutes");
+      expect(yield* service.memoryStarvation).not.toBeNull();
+      expect(starvationWarnings()).toHaveLength(1);
+    }).pipe(
+      Effect.provide(
+        layer.pipe(
+          Layer.provideMerge(
+            Logger.layer([
+              Logger.make(({ message }) => {
+                warnings.push(message);
+              }),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("a fixed-time slot missed while the server was off shows on the task", () =>
