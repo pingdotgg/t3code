@@ -158,10 +158,8 @@ enum FileEditConflict {
 extension WorkspaceFiles {
     func read(_ path: String, forDraft: Bool = false, watching: Bool = false) async throws -> WorkspaceDocument {
         var input: JSON = ["cwd": .string(cwd), "relativePath": .string(path)]
-        if watching {
-            input["includeWatchVersion"] = true
-            input["allowMissing"] = true
-        }
+        if watching { input["includeWatchVersion"] = true }
+        if watching || forDraft { input["allowMissing"] = true }
         if forDraft { input["includeInvalidUtf8"] = true }
         if !Self.isAbsolute(path), environment.permissions.contains("filesystem:write") {
             input["includeCheckout"] = true
@@ -684,23 +682,39 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     persist(immediate: true)
                     guard localFailure == nil else { return }
                     if checkCheckout(damage.writes, draft: edit) { showConflict(damaged: true) }
+                    refreshNotice = true
+                } else if (error as? CocoaError)?.code == .fileReadNoSuchFile {
+                    showMissingFile()
                 } else if notice.isHidden || refreshNotice {
                     if let rpc = error as? RPCError, rpc.message == String(localized: "Reconnecting…") {
                         showUnavailableFile(rpc.message)
                         return
                     }
-                    let message: String
-                    if (error as? CocoaError)?.code == .fileReadNoSuchFile {
-                        message = edit == nil ? String(localized: "File not found. Showing the last copy.")
-                            : String(localized: "File not found. Your edits are still here.")
-                    } else { message = String(localized: "Couldn’t check the server file.") }
-                    showNotice(message, action: UIAction(
-                        title: String(localized: "Try Again"), image: UIImage(systemName: "arrow.clockwise")
-                    ) { [weak self] _ in self?.checkForChanges() })
-                } else { return }
-                refreshNotice = true
+                    offerRefresh(String(localized: "Couldn’t check the server file."))
+                }
             }
         }
+    }
+
+    private func showMissingFile(offerExport: Bool = false) {
+        if edit != nil, document != nil {
+            // Undo can return to the original bytes. They still need a local copy after deletion.
+            document = nil
+            updateControls()
+            persist(immediate: true)
+        }
+        guard localFailure == nil else { return }
+        let message = edit == nil ? String(localized: "File not found. Showing the last copy.")
+            : String(localized: "File not found. Your edits are still here.")
+        offerRefresh(message)
+        if offerExport, let edit { offerCopies(edit, from: self, reason: message) }
+    }
+
+    private func offerRefresh(_ message: String) {
+        showNotice(message, action: UIAction(
+            title: String(localized: "Try Again"), image: UIImage(systemName: "arrow.clockwise")
+        ) { [weak self] _ in self?.checkForChanges() })
+        refreshNotice = true
     }
 
     // Switching branches can leave the bytes and the watch version unchanged.
@@ -2158,7 +2172,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             } else if document?.writes.createOnly == true {
                 saveCopy(edit)
             } else {
-                offerCopies(edit, from: self, reason: String(localized: "Keep the original"))
+                offerCopies(edit, from: self, reason: String(localized: "Keep your edits"))
             }
             return
         }
@@ -2229,8 +2243,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }
             return
         }
-        confirm(draft, from: page, question: reason ?? String(localized: "Keep the original"),
-                warning: nil,
+        let title = document == nil ? String(localized: "Keep your edits") : String(localized: "Keep the original")
+        confirm(draft, from: page, question: reason ?? title, warning: nil,
                 action: nil, damage: damage, offerCopy: true)
     }
 
@@ -2483,6 +2497,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func showSaveError(_ error: Error, attemptedWrite: Bool) {
+        if !attemptedWrite, (error as? CocoaError)?.code == .fileReadNoSuchFile {
+            showMissingFile(offerExport: true)
+            return
+        }
         let uncertain = attemptedWrite || edit?.backup != nil
         let message = WorkspaceDocument.saveFailure(error, attemptedWrite: uncertain)
         if !uncertain, let rpc = error as? RPCError, rpc.detail == .null, rpc.message == String(localized: "Reconnecting…") {
