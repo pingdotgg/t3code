@@ -213,6 +213,12 @@
   "883d489d2c10e9c0": ["Aceito para ", ["machine"]],
   "9438f05ee269d191": "Recusado",
   "d507ee6caf81d7fd": "Fechado",
+  "127f416f5b8ac336": "O macOS pode incluir os agentes locais e suas ferramentas no uso de memória do T3 Code.",
+  "0720c6a62e83b5b4": [
+    "Os agentes locais e suas ferramentas usam cerca de ",
+    ["usage"],
+    ". O macOS pode incluir essa memória no total do T3 Code."
+  ],
   "cd1f04ec5213bc69": ["fechou esta issue como ", ["reason"]],
   "37e7b53aa3d58048": "fechou esta issue",
   "1dde5015333c008e": "reabriu esta issue",
@@ -473,6 +479,8 @@
     " precisa de um caminho em body, headers ou query e de um valor."
   ],
   "56bee13ecd65205d": "Armazenado com segurança, nunca mostrado ao agente",
+  "ae5217891f33d8de": "Acesso do agente 24 h",
+  "e2e8254c030c566c": "Oculto para o agente",
   "8e204ff0a93b163a": "Fora do chat, em um arquivo privado que os comandos deste agente podem ler por 24 horas",
   "a378af4be3c2c500": "Fora do chat, em arquivos privados que os comandos deste agente podem ler por 24 horas",
   "a5d0450a81e31cfa": "Cole o segredo",
@@ -17508,10 +17516,12 @@
   "f3bab99c3035d8e4": "Os agentes também relatam por conta própria os problemas que encontram no T3 Code, como uma ferramenta do T3 que falhou.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Adiadas e Concluídas ficam abaixo das pastas.",
+  "36cb362e5532a52c": "Desativar a barra lateral sem graça",
+  "2538540e3b2f58ed": "Ativar a barra lateral sem graça",
   "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
-  "450a2adc716f74ab": "Mantém threads relacionadas desta máquina juntas na barra lateral, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Enquanto estiver desativado, as threads mantêm seus grupos, mas nada os mostra.",
+  "163de303cac06994": "Na barra lateral, escolha “Adicionar ao grupo…” ou “Mover para o grupo…” (em “Organizar”, se aparecer). Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "2f50aa20dc2b1bf0": "Grupos de threads",
-  "cb6e8342b756a092": "beta grupo threads relacionadas barra lateral máquinas",
+  "5e44213d3518a6cd": "beta grupo threads relacionadas barra lateral máquinas adicionar ao grupo mover para o grupo organizar por assunto tema projetos forks subagentes",
   "d15c3375b72fa1de": "Mostra as threads das pastas em duas linhas: o título e, abaixo, os itens que você coloca no cartão de thread da barra lateral em Aparência.",
   "6601877529f4e924": "Linhas de pasta em duas linhas",
   "53d1365efb943e75": "Compartilhe uma thread com um convidado que a acompanha ao vivo no navegador e envia mensagens que você aprova. Entre no T3 Connect para usar links de convidado.",
@@ -23295,6 +23305,7 @@
   "37369a29116b293b": "Voltar para subagentes",
   "8d085c9ed0273724": "Parar todo o fluxo de trabalho",
   "e7f34f4a3a1ad8ad": "Parar subagente",
+  "dff03ea9a1e7f90c": "Fechar painel direito",
   "06dea1c0b1c820eb": "Abrir subagentes no painel",
   "ab3eb29c2afd79f9": "Precisa de resposta",
   "bb587c71ad619254": "Não foi possível carregar os subagentes",
@@ -23455,5 +23466,17 @@
   "66825eec862c9c1c": "Ative apenas o que você quiser testar. Você pode desativar qualquer um deles aqui depois.",
   "454bb336dd9f898e": "Voltar",
   "0cba1f5dd57f69fe": "Entendi",
-  "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente."
+  "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente.",
+  "a1cf50ddc345b7f3": "Pesquisar threads arquivadas",
+  "7396d44bd1e6a2d7": "Limpar pesquisa",
+  "17465962a6b31078": "Nenhuma thread arquivada correspondente",
+  "bf48d23c0e9359d6": "Tente outro título, projeto ou ambiente.",
+  "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
+  "c38ec1ad5100c82e": "Atualização manual necessária",
+  "bfd4ecb7c3b3287e": "Abrir página de downloads",
+  "f463760dbdf1e4fa": [
+    "Atualize o T3 Code manualmente para a versão ",
+    ["version"],
+    " nesta máquina."
+  ]
 }
