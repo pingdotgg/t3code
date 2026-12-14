@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { CircleDotIcon, FlagIcon, SquareKanbanIcon } from "lucide-react";
 import { lazy, Suspense, useContext, useState } from "react";
 
@@ -8,8 +9,10 @@ import { useSidebarMobile } from "~/components/ui/sidebar";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
 import { cn } from "~/lib/utils";
+import { goalAddress, type GoalView } from "../goals/goal";
+import { productScope } from "../products/data";
 import { STATE_DOT, type WorkRowView } from "../products/model";
-import { useProducts, useProject } from "../products/store";
+import { findScope, lastScopeSlug, useProducts, useProject } from "../products/store";
 import { ItemListContext, useWorkListChoice, WORK_LIST_FILTERS, workListOf } from "./itemList";
 import { MilestoneView } from "./MilestoneView";
 import { readOpenMode, setOpenMode, useOpenMode, type OpenMode } from "./openMode";
@@ -147,6 +150,7 @@ export function WorkItemSurface({
   readonly surface: MoorageSurface;
   readonly threadRef: ScopedThreadRef;
 }) {
+  const navigate = useNavigate();
   const pageList = useContext(ItemListContext);
   const threadList = useThreadWorkList(threadRef);
   const row = findItem(useProducts(), surface.key);
@@ -165,6 +169,17 @@ export function WorkItemSurface({
     store().setMaximized(threadRef, next === "full");
   };
   const move = (next: WorkRowView) => openWorkItemBeside(threadRef, next, surface.id);
+  const openGoal = (goal: GoalView) => {
+    // On a list page the item would stay over the Goal.
+    if (pageList !== null && (modal || maximized || isMobile)) close();
+    const here = findScope(lastScopeSlug());
+    const shown = here && (here.product === null || here.product.slug === goal.product.slug);
+    void navigate({
+      to: "/products/$projectSlug",
+      params: { projectSlug: shown ? here.slug : productScope(goal.product) },
+      search: { view: "goals", goal: goalAddress(goal) },
+    });
+  };
   const close = () => {
     store().closeSurface(threadRef, surface.id);
     if (maximized) store().setMaximized(threadRef, false);
@@ -190,6 +205,7 @@ export function WorkItemSurface({
             moorageSurface("milestone", `${row.project.slug}:${milestone.key}`, milestone.title),
           )
         }
+        onOpenGoal={openGoal}
         onClose={close}
       />
     </Suspense>

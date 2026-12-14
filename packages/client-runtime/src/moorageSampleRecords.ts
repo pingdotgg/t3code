@@ -72,7 +72,7 @@ export interface WorkRecord {
   readonly feature?: number;
   /** The finished Feature a Bug was found in. */
   readonly foundIn?: number;
-  /** A Goal of the Product: it has no end, so it is never Done. */
+  /** A Goal of the Product, by its key. */
   readonly goal?: string;
   /** Other items as `project:number`. */
   readonly related?: ReadonlyArray<string>;
@@ -147,6 +147,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
   },
   101: {
     feature: 100,
+    goal: "trips-open-fast",
     proof: { 1: { kind: "pull-request", number: 41 } },
     pullRequests: [
       { number: 41, title: "Keep trips on the device", state: "merged", checks: "passing" },
@@ -303,7 +304,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
     ],
   },
   126: {
-    goal: "Trips open fast",
+    goal: "trips-open-fast",
     events: [accepted("Robin", 12, "Yes, it is the first thing people see."), filed("Robin", 14)],
   },
   127: { events: [accepted("Robin", 30, "Yes."), filed("Robin", 60)] },

@@ -93,6 +93,8 @@ export interface PageSidebarChoice<Value extends string> {
   readonly label: string;
   readonly icon?: ReactNode;
   readonly count?: number | string;
+  /** A second line under the name. */
+  readonly note?: string;
 }
 
 /** One choice of several, such as a state. On a phone, choosing also closes the drawer. */
@@ -129,10 +131,16 @@ export function PageSidebarChoices<Value extends string>({
               <span
                 className={cn(
                   "min-w-0 flex-1",
-                  wrap ? "line-clamp-2 leading-snug whitespace-normal" : "truncate",
+                  wrap
+                    ? cn("leading-snug whitespace-normal", option.note ? "" : "line-clamp-2")
+                    : "truncate",
                 )}
               >
-                {option.label}
+                {/* The button keeps its last span on one line, so a long name sets its own. */}
+                <span className={wrap ? "block whitespace-normal" : undefined}>{option.label}</span>
+                {option.note ? (
+                  <span className="block text-xs text-muted-foreground">{option.note}</span>
+                ) : null}
               </span>
               {option.count === undefined ? null : (
                 <span

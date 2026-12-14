@@ -16,28 +16,14 @@ import { repositoryLabel } from "./repository";
  * Prototype stand-in for Moorage Next keeping Products and Projects itself: edits and new
  * Projects are kept in this browser, starting from the sample list.
  */
-const KEY = "moorage:products:v3";
+const KEY = "moorage:products:v4";
 const LAST_PROJECT = "moorage:last-project";
 const listeners = new Set<() => void>();
-
-/** Work can't be edited yet, so a saved copy of a sample Project takes today's sample Work. */
-function withCurrentSamples(saved: ReadonlyArray<ProductEntry>): ReadonlyArray<ProductEntry> {
-  const samples = PRODUCTS.flatMap((product) => product.projects);
-  return saved.map((product) => ({
-    ...product,
-    projects: product.projects.map((project) => {
-      const sample = samples.find((entry) => entry.slug === project.slug);
-      return sample && project.items.length > 0
-        ? { ...project, items: sample.items, milestones: sample.milestones }
-        : project;
-    }),
-  }));
-}
 
 function load(): ReadonlyArray<ProductEntry> {
   try {
     const saved = globalThis.localStorage?.getItem(KEY);
-    if (saved) return withCurrentSamples(JSON.parse(saved) as ProductEntry[]);
+    if (saved) return JSON.parse(saved) as ProductEntry[];
   } catch {
     // A broken copy starts again from the sample list.
   }
@@ -214,7 +200,7 @@ export function addProduct(name: string): ProductEntry {
   const base = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-");
   let slug = base;
   for (let n = 2; products.some((product) => product.slug === slug); n++) slug = `${base}-${n}`;
-  const product: ProductEntry = { slug, name, areas: [], projects: [] };
+  const product: ProductEntry = { slug, name, areas: [], projects: [], goals: [] };
   commit([...products, product]);
   return product;
 }

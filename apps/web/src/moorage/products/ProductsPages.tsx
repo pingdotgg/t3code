@@ -1,8 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { BoxesIcon, FlagIcon, PlayIcon, PlusIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { BoxesIcon, FlagIcon, GoalIcon, PlayIcon, PlusIcon } from "lucide-react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 
 import { PageEmptyState } from "~/components/PageEmptyState";
 import { Badge } from "~/components/ui/badge";
@@ -34,9 +34,13 @@ import { openCommandPalette } from "~/commandPaletteBus";
 import { ScopeItems } from "./Crumbs";
 import { setFirstStart } from "./firstStart";
 import { PageCrumb, useScopeNavigation } from "./PageCrumb";
-import { lastScopeSlug, useScope } from "./store";
+import { lastScopeSlug, useProducts, useScope } from "./store";
 import { checkoutsOf, chooseScope, defaultCheckout } from "./scope";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { goalAddress, goalRows, goalsOf } from "../goals/goal";
+import { GoalsSidebar } from "../goals/GoalsSidebar";
+import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
+import { pretend } from "../panel/pretend";
 import { ItemListContext } from "../panel/itemList";
 import { MilestoneView, milestoneRows } from "../panel/MilestoneView";
 import { PageSidebar, PageSidebarChoices, PageSidebarSection } from "../sidebar/PageSidebar";
@@ -47,6 +51,13 @@ import {
   type MilestoneView as MilestoneEntry,
   type WorkRowView,
 } from "./model";
+
+// Its sections are those of T3 Code's pull request panel, which the app loads only when needed.
+const GoalView = lazy(() =>
+  trackRequiredChunkLoad(() =>
+    import("../goals/GoalView").then((module) => ({ default: module.GoalView })),
+  ),
+);
 
 function NoProjects() {
   const navigate = useNavigate();
@@ -65,13 +76,29 @@ function NoProjects() {
   );
 }
 
+function NoGoals() {
+  return (
+    <div className="flex flex-1 items-center justify-center p-6">
+      <PageEmptyState
+        icon={<GoalIcon />}
+        title="No Goals yet"
+        description="A Goal says what should always be true of a Product, such as that it opens fast, and shows how it is going."
+      >
+        <Button size="sm" onClick={() => pretend("New Goal")}>
+          New Goal
+        </Button>
+      </PageEmptyState>
+    </div>
+  );
+}
+
 /** No list page of its own: Work opens on the scope used last. */
 export function ProductsPage() {
   const slug = lastScopeSlug();
   return <Navigate to="/products/$projectSlug" params={{ projectSlug: slug }} replace />;
 }
 
-type View = "work" | "milestones";
+type View = "work" | "goals" | "milestones";
 
 const FILTERS = [
   { key: "all", label: "All open" },
@@ -412,27 +439,28 @@ function StartDialog({
 export function ProjectPage({
   projectSlug,
   view,
-  milestoneKey,
+  chosen,
 }: {
   readonly projectSlug: string;
   readonly view: View;
-  readonly milestoneKey: string | null;
+  /** The Goal or Milestone the address names. */
+  readonly chosen: string | null;
 }) {
   const scope = useScope(projectSlug);
   // The address of a Project that was removed, such as one in the browser's history.
   if (!scope)
     return <Navigate to="/products/$projectSlug" params={{ projectSlug: ALL_SCOPE }} replace />;
-  return <ProjectPageFor key={projectSlug} scope={scope} view={view} milestoneKey={milestoneKey} />;
+  return <ProjectPageFor key={projectSlug} scope={scope} view={view} chosen={chosen} />;
 }
 
 function ProjectPageFor({
   scope,
   view,
-  milestoneKey,
+  chosen,
 }: {
   readonly scope: WorkScope;
   readonly view: View;
-  readonly milestoneKey: string | null;
+  readonly chosen: string | null;
 }) {
   const { project, projects, slug } = scope;
   const navigate = useNavigate();
@@ -462,18 +490,27 @@ function ProjectPageFor({
   useEffect(() => {
     chooseScope(slug);
   }, [slug]);
-  const milestone = milestones.find((entry) => entry.key === milestoneKey) ?? milestones[0] ?? null;
+  const milestone = milestones.find((entry) => entry.key === chosen) ?? milestones[0] ?? null;
   const groupKey = group !== null && group.milestone === milestone?.key ? group.key : null;
+  const goals = goalsOf(useProducts(), scope);
+  const goal =
+    goals.find((entry) => goalAddress(entry) === chosen) ??
+    goals.find((entry) => !entry.goal.retired) ??
+    null;
   const listed =
     view === "work"
       ? shown
-      : milestone
-        ? milestoneRows(
-            allRows.filter((row) => row.project.slug === milestone.project.slug),
-            milestone,
-            groupKey,
-          )
-        : [];
+      : view === "goals"
+        ? goal
+          ? goalRows(goal, scope)
+          : []
+        : milestone
+          ? milestoneRows(
+              allRows.filter((row) => row.project.slug === milestone.project.slug),
+              milestone,
+              groupKey,
+            )
+          : [];
 
   // On a phone an opened item covers the page, so choosing something else has to uncover it.
   const { isMobile } = useSidebarMobile();
@@ -519,6 +556,20 @@ function ProjectPageFor({
               }}
             />
           </>
+        ) : view === "goals" ? (
+          <GoalsSidebar
+            goals={goals}
+            chosen={goal}
+            byProduct={scope.product === null}
+            onChoose={(address) => {
+              uncover();
+              void navigate({
+                to: "/products/$projectSlug",
+                params: { projectSlug: slug },
+                search: { view: "goals", goal: address },
+              });
+            }}
+          />
         ) : (
           projects.map((owner) => {
             const own = milestones.filter((entry) => entry.project.slug === owner.slug);
@@ -593,6 +644,20 @@ function ProjectPageFor({
                   onStart={(row) => setPending({ kind: "item", row })}
                 />
               </ScrollArea>
+            ) : view === "goals" ? (
+              goal ? (
+                <Suspense>
+                  <GoalView
+                    key={goalAddress(goal)}
+                    entry={goal}
+                    scope={scope}
+                    selected={openKey}
+                    onOpen={(row) => openWorkItemBeside(panelRef, row)}
+                  />
+                </Suspense>
+              ) : (
+                <NoGoals />
+              )
             ) : milestone ? (
               <MilestoneView
                 key={milestone.key}

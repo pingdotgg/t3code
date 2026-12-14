@@ -3,6 +3,7 @@ export {
   findWorkScope,
   productScope,
   PRODUCTS,
+  type Goal,
   type ProductEntry,
   type ProjectEntry,
   type WorkScope,

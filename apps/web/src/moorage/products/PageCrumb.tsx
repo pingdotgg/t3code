@@ -7,6 +7,7 @@ import {
   ChevronsUpDownIcon,
   CircleDotIcon,
   FlagIcon,
+  GoalIcon,
   MessageSquareIcon,
   SquareKanbanIcon,
   WorkflowIcon,
@@ -37,6 +38,7 @@ import { findScope } from "./store";
 export type MooragePage =
   | "threads"
   | "work"
+  | "goals"
   | "milestones"
   | "pull-requests"
   | "issues"
@@ -49,6 +51,7 @@ const PAGES: ReadonlyArray<{
 }> = [
   { key: "threads", label: "Threads", icon: MessageSquareIcon },
   { key: "work", label: "Work", icon: SquareKanbanIcon },
+  { key: "goals", label: "Goals", icon: GoalIcon },
   { key: "milestones", label: "Milestones", icon: FlagIcon },
   { key: "pull-requests", label: "Pull requests", icon: PullRequestGlyph.pullRequest },
   { key: "issues", label: "Issues", icon: CircleDotIcon },
@@ -127,11 +130,12 @@ export function useScopeNavigation(page: MooragePage, openIn: EnvironmentProject
       case "threads":
         return openThreads(readProjectScope());
       case "work":
+      case "goals":
       case "milestones":
         return void navigate({
           to: "/products/$projectSlug",
           params: { projectSlug: slug },
-          search: target === "milestones" ? { view: "milestones" } : {},
+          search: target === "work" ? {} : { view: target },
         });
       case "pull-requests":
         return void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });

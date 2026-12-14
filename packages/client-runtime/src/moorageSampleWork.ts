@@ -3,8 +3,10 @@
  * Prototype stand-in for the server's Products, Projects and Work: made-up items, the same ones on
  * the web, desktop and phone, until the server keeps them.
  */
+import { WAYFARER_GOALS, type Goal } from "./moorageSampleGoals.ts";
 import { API_RECORDS, APP_RECORDS, type WorkRecord } from "./moorageSampleRecords.ts";
 
+export type { Goal, GoalCheck, GoalEvent, GoalMeasure, GoalReading } from "./moorageSampleGoals.ts";
 export type {
   Proof,
   RequirementLinks,
@@ -70,6 +72,7 @@ export interface ProductEntry {
   readonly name: string;
   readonly areas: ReadonlyArray<string>;
   readonly projects: ReadonlyArray<ProjectEntry>;
+  readonly goals: ReadonlyArray<Goal>;
 }
 
 const STATE_LABEL: Record<WorkRow["state"], string> = {
@@ -532,6 +535,7 @@ export const PRODUCTS: ReadonlyArray<ProductEntry> = [
     slug: "wayfarer",
     name: "Wayfarer",
     areas: ["planning", "sharing", "photos", "operations"],
+    goals: WAYFARER_GOALS,
     projects: [
       {
         slug: "wayfarer-app",
@@ -583,6 +587,7 @@ export const PRODUCTS: ReadonlyArray<ProductEntry> = [
     slug: "lantern",
     name: "Lantern",
     areas: ["reader"],
+    goals: [],
     projects: [
       {
         slug: "lantern",

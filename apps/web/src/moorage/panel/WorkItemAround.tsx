@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { pullRequestChecksStatePresentation } from "~/components/pullRequest/pullRequestPresentation";
 import { useMessages } from "gt-react";
+import { goalOfItem, type GoalView } from "../goals/goal";
 import { workOf, type MilestoneView, type WorkRowView } from "../products/model";
 import { useProducts } from "../products/store";
 import { findItem, projectItem } from "./workItem";
@@ -75,13 +76,16 @@ export function WorkItemAround({
   open,
   pretend,
   openMilestone,
+  openGoal,
 }: ItemActions & {
   readonly row: WorkRowView;
   readonly openMilestone: (milestone: MilestoneView) => void;
+  readonly openGoal: (goal: GoalView) => void;
 }) {
   const resolve = useMessages();
   const products = useProducts();
   const { record, project } = row;
+  const goal = goalOfItem(products, row);
   const milestones = workOf([project]).milestones.filter((entry) =>
     entry.numbers.includes(row.number),
   );
@@ -128,12 +132,12 @@ export function WorkItemAround({
           ))}
         </Group>
       ) : null}
-      {record.goal ? (
+      {goal ? (
         <Group title="Goal">
           <Entry
             icon={<GoalIcon aria-hidden className="text-muted-foreground" />}
-            title={record.goal}
-            onOpen={() => pretend(`Goal: ${record.goal}`)}
+            title={goal.goal.name}
+            onOpen={() => openGoal(goal)}
           />
         </Group>
       ) : null}

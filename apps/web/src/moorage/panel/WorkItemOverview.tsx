@@ -40,15 +40,24 @@ interface ItemProps extends ItemActions {
 export function ItemLink({
   row,
   onOpen,
+  note,
+  current = false,
 }: {
   readonly row: WorkRowView;
   readonly onOpen: (row: WorkRowView) => void;
+  readonly note?: string;
+  /** Open beside the list this is in. */
+  readonly current?: boolean;
 }) {
   return (
     <button
       type="button"
+      aria-current={current ? "true" : undefined}
       onClick={() => onOpen(row)}
-      className="-mx-2 flex items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className={cn(
+        "-mx-2 flex items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        current && "bg-accent/70 hover:bg-accent/70",
+      )}
     >
       <span
         aria-hidden
@@ -59,6 +68,7 @@ export function ItemLink({
         <span className="block text-xs text-muted-foreground">
           {itemName(row)} · {row.stateLabel}
         </span>
+        {note ? <span className="block text-xs text-muted-foreground">{note}</span> : null}
       </span>
     </button>
   );

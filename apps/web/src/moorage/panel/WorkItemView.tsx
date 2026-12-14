@@ -25,14 +25,15 @@ import {
   MenuRadioItem,
   MenuTrigger,
 } from "~/components/ui/menu";
-import { toastManager } from "~/components/ui/toast";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { cn } from "~/lib/utils";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import type { GoalView } from "../goals/goal";
 import { setFirstStart } from "../products/firstStart";
 import { stateVariant, type MilestoneView, type WorkRowView } from "../products/model";
 import { defaultCheckout, useCheckouts } from "../products/scope";
 import type { OpenMode } from "./openMode";
+import { pretend } from "./pretend";
 import { itemKey, itemName, linesToAgree, nextStep, timeAgo, type Action } from "./workItem";
 import { WorkItemActivity } from "./WorkItemActivity";
 import { WorkItemAround } from "./WorkItemAround";
@@ -60,9 +61,6 @@ const ACTIONS: Record<Action, { readonly label: string; readonly icon: LucideIco
   "mark-done": { label: "Mark done", icon: CheckIcon },
 };
 
-const pretend = (title: string) =>
-  toastManager.add({ type: "success", title, description: "Prototype: nothing is saved yet." });
-
 function OpenAs({
   mode,
   onMode,
@@ -85,7 +83,7 @@ function OpenAs({
           {(Object.keys(MODES) as OpenMode[]).map((entry) => {
             const { label: name, icon: EntryIcon } = MODES[entry];
             return (
-              <MenuRadioItem key={entry} value={entry}>
+              <MenuRadioItem key={entry} value={entry} closeOnClick>
                 <span className="flex items-center gap-2">
                   <EntryIcon aria-hidden className="size-3.5" />
                   {name}
@@ -172,6 +170,7 @@ export function WorkItemView({
   onMove,
   onOpen,
   onOpenMilestone,
+  onOpenGoal,
   onClose,
 }: {
   readonly row: WorkRowView;
@@ -183,6 +182,7 @@ export function WorkItemView({
   readonly onMove: (row: WorkRowView) => void;
   readonly onOpen: (row: WorkRowView) => void;
   readonly onOpenMilestone: (milestone: MilestoneView) => void;
+  readonly onOpenGoal: (goal: GoalView) => void;
   readonly onClose: () => void;
 }) {
   const key = itemKey(row);
@@ -275,6 +275,7 @@ export function WorkItemView({
               open={onOpen}
               pretend={pretend}
               openMilestone={onOpenMilestone}
+              openGoal={onOpenGoal}
             />
           </aside>
         </div>
