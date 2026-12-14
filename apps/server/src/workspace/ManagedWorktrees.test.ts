@@ -1759,6 +1759,100 @@ it.live(
 );
 
 it.live(
+  "groups nested paths without merging hyphenated siblings and removes multiple groups from one repo safely",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* fixture(false);
+      const { fs, path, git, workspace, thread, temp, persist } = context;
+      const source = workspace.bindings[0]!.sourcePathAtBind;
+      const worktreesRoot = path.join(temp, "worktrees");
+      const basePath = path.join(worktreesRoot, "prefix");
+      const siblingPath = path.join(worktreesRoot, "prefix-2");
+      const nestedPath = path.join(basePath, "nested");
+      const batchPath = path.join(worktreesRoot, "prefix-3");
+
+      yield* git.execute({
+        operation: "test",
+        cwd: source,
+        args: ["worktree", "add", "-b", "feature/prefix-base", basePath],
+      });
+      yield* git.execute({
+        operation: "test",
+        cwd: source,
+        args: ["worktree", "add", "-b", "feature/prefix-sibling", siblingPath],
+      });
+      yield* git.execute({
+        operation: "test",
+        cwd: source,
+        args: ["worktree", "add", "-b", "feature/prefix-batch", batchPath],
+      });
+      yield* fs.makeDirectory(nestedPath, { recursive: true });
+
+      const { workspace: _omitWorkspace, ...threadWithoutWorkspace } = thread;
+      const makeThread = (id: string, title: string, worktreePath: string, branch: string) => ({
+        ...threadWithoutWorkspace,
+        id: ThreadId.make(id),
+        title,
+        branch,
+        worktreePath,
+      });
+
+      yield* persist(makeThread("thread-prefix-base", "Base", basePath, "feature/prefix-base"));
+      yield* persist(
+        makeThread("thread-prefix-sibling", "Sibling", siblingPath, "feature/prefix-sibling"),
+      );
+      yield* persist(
+        makeThread("thread-prefix-nested", "Nested", nestedPath, "feature/prefix-base"),
+      );
+      yield* persist(makeThread("thread-prefix-batch", "Batch", batchPath, "feature/prefix-batch"));
+
+      yield* Effect.gen(function* () {
+        const service = yield* ManagedWorktrees.ManagedWorktrees;
+        const listed = yield* service.list({});
+        const canonicalBase = yield* fs.realPath(basePath);
+        const canonicalNested = yield* fs.realPath(nestedPath);
+        const canonicalSibling = yield* fs.realPath(siblingPath);
+        const canonicalBatch = yield* fs.realPath(batchPath);
+
+        const baseGroup = listed.find((group) =>
+          group.resources.some((resource) => resource.path === canonicalBase),
+        );
+        const siblingGroup = listed.find((group) =>
+          group.resources.some((resource) => resource.path === canonicalSibling),
+        );
+        const batchGroup = listed.find((group) =>
+          group.resources.some((resource) => resource.path === canonicalBatch),
+        );
+        assert.isDefined(baseGroup);
+        assert.isDefined(siblingGroup);
+        assert.isDefined(batchGroup);
+        assert.notEqual(baseGroup!.id, siblingGroup!.id);
+        assert.isTrue(baseGroup!.resources.some((resource) => resource.path === canonicalNested));
+        assert.isFalse(
+          siblingGroup!.resources.some((resource) => resource.path === canonicalNested),
+        );
+
+        const removed = yield* service.remove({
+          targets: [
+            { id: siblingGroup!.id, fingerprint: siblingGroup!.fingerprint },
+            { id: batchGroup!.id, fingerprint: batchGroup!.fingerprint },
+          ],
+          deleteIgnoredFiles: true,
+        });
+        assert.deepEqual(
+          removed.map((entry) => ({ id: entry.id, outcome: entry.outcome })),
+          [
+            { id: siblingGroup!.id, outcome: "removed" },
+            { id: batchGroup!.id, outcome: "removed" },
+          ],
+        );
+        assert.isFalse(yield* fs.exists(siblingPath));
+        assert.isFalse(yield* fs.exists(batchPath));
+      }).pipe(Effect.provide(context.layer));
+    }).pipe(Effect.provide(infrastructure), Effect.scoped),
+);
+
+it.live(
   "merges transitive ancestor and multi-path workspace overlaps into sorted groups without merging prefix siblings",
   () =>
     Effect.gen(function* () {

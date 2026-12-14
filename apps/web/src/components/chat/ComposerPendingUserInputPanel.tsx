@@ -244,6 +244,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       >
         <ComposerBanner.Content>
           <span
+            data-privacy="message"
             className={cn(
               "min-w-0 text-muted-foreground",
               isCollapsed ? "max-w-1/2 truncate" : "wrap-anywhere",
@@ -256,6 +257,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
             <>
               <ComposerBanner.Separator />
               <span
+                data-privacy="message"
                 className={cn("min-w-0 flex-1 truncate text-secondary-label", questionTextAlign)}
                 dir={markdownProseDirection(activeQuestion.question)}
               >
@@ -295,7 +297,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       </CollapsibleTrigger>
       <CollapsiblePanel>
         <ComposerBanner.Scroll>
-          <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
+          <ComposerBanner.Body
+            data-privacy="message"
+            className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5"
+          >
             <ChatMarkdown
               text={activeQuestion.question}
               cwd={cwd}

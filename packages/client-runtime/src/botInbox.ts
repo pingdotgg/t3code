@@ -4,6 +4,7 @@ import {
   type BotRouterInboxItemKind,
   type BotSupervisionLaneSummary,
   type OrchestrationV2ShellThreadStatus,
+  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { mFallback, msg, part, plural, type M, type Msg } from "gt-i18n";
@@ -184,6 +185,7 @@ export function parseBotInstructionBullets(instructions: string): readonly strin
 /** The one decision a Router card offers; `null` when the reader can only open or dismiss it. */
 export type BotInboxPrimaryActionKind =
   | "start_lane"
+  | "continue_thread"
   | "clarify"
   | "add_todo"
   | "ignore"
@@ -211,6 +213,7 @@ export interface BotInboxPrimaryPermissions {
 export function resolveBotInboxPrimaryKind(
   item: BotRouterInboxItem,
   permissions: BotInboxPrimaryPermissions,
+  options?: { readonly selectedProjectId?: ProjectId | undefined },
 ): BotInboxPrimaryActionKind | null {
   if (item.kind === "watchdog_circuit_open" && permissions.canAct && item.targetThreadId !== null) {
     return "reset_circuit";
@@ -229,7 +232,15 @@ export function resolveBotInboxPrimaryKind(
     return "confirm_create";
   }
   if (item.kind === "triage_proposal" && item.triage !== undefined && permissions.canActOnTriage) {
-    return "start_lane";
+    const matchedThread = item.triage.matchedThread;
+    if (matchedThread === undefined) return "start_lane";
+    if (
+      options?.selectedProjectId !== undefined &&
+      options.selectedProjectId !== matchedThread.projectId
+    ) {
+      return "start_lane";
+    }
+    return "continue_thread";
   }
   return null;
 }

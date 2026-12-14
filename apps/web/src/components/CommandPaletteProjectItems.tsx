@@ -73,7 +73,9 @@ export function buildProjectSearchItems(input: ProjectItemsInput, resolve: Messa
         resolve,
       );
       return members.length > 1 ? (
-        <span className="truncate">{metadata.environmentLabels.join(" · ")}</span>
+        <span data-privacy="project" className="truncate">
+          {metadata.environmentLabels.join(" · ")}
+        </span>
       ) : (
         <ProjectLocationDescription
           location={input.locationByEnvironmentId.get(project.environmentId)}
@@ -161,10 +163,14 @@ function ProjectLocationDescription(props: {
             className={COMMAND_PALETTE_META_ICON_CLASS}
           />
         ) : null}
-        <span className="truncate">{location.label}</span>
+        <span data-privacy={props.location ? "project" : undefined} className="truncate">
+          {location.label}
+        </span>
       </span>
       <CommandPaletteMetaDot />
-      <span className="min-w-0 flex-1 truncate">{props.workspaceRoot}</span>
+      <span data-privacy="project" className="min-w-0 flex-1 truncate">
+        {props.workspaceRoot}
+      </span>
     </span>
   );
 }

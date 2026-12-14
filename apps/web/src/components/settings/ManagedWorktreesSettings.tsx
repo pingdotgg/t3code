@@ -6,15 +6,11 @@ import {
   canRestoreManagedWorktree,
   managedWorktreeSection,
 } from "@t3tools/contracts";
-import type {
-  EnvironmentId,
-  ManagedWorktreeGroup,
-  ManagedWorktreeResult,
-  ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ManagedWorktreeGroup, ProjectId } from "@t3tools/contracts";
 import { ChevronRightIcon, RefreshCwIcon, RotateCcwIcon, Trash2Icon, CopyIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { isSensitiveBranchName } from "../../privacy/privacyMode";
 import { ResidualWorktreesSettings } from "./ResidualWorktreesSettings";
 import { CleanupResults } from "./StorageSettings";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
@@ -35,6 +31,14 @@ import {
 import { SettingsSection } from "./settingsLayout";
 import { Badge } from "../ui/badge";
 import { useSettingsScope } from "./SettingsScopeContext";
+import {
+  filterWorktreeCleanupResults,
+  notifyWorktreeCleanupBackgrounded,
+  notifyWorktreeCleanupFinished,
+  setWorktreeCleanupActive,
+  setWorktreeCleanupResults,
+  useWorktreeCleanupState,
+} from "./worktreeCleanupState";
 
 const statusLabels = {
   ready: "Ready to clean",
@@ -88,10 +92,14 @@ function WorktreeRow({
           {cleanable ? (
             <label className="flex min-h-7 min-w-0 items-center gap-2 pointer-coarse:min-h-11">
               <Checkbox checked={selected} disabled={!allowed || busy} onCheckedChange={onSelect} />
-              <span className="wrap-anywhere text-sm font-medium">{group.title}</span>
+              <span data-privacy="title" className="wrap-anywhere text-sm font-medium">
+                {group.title}
+              </span>
             </label>
           ) : (
-            <span className="wrap-anywhere text-sm font-medium">{group.title}</span>
+            <span data-privacy="title" className="wrap-anywhere text-sm font-medium">
+              {group.title}
+            </span>
           )}
           <Badge
             variant={group.status === "failed" ? "error" : needsAttention ? "warning" : "secondary"}
@@ -147,10 +155,12 @@ function WorktreeRow({
       {resource ? (
         <div className="flex flex-wrap gap-x-3 gap-y-1 wrap-anywhere text-xs text-muted-foreground">
           <span className="font-mono">
-            {branchLabel(resource)}
+            <span data-privacy={isSensitiveBranchName(resource.branch) ? "title" : undefined}>
+              {branchLabel(resource)}
+            </span>
             {resource.branchSource === "history" ? ` · ${t("Historical branch")}` : null}
           </span>
-          <span className="min-w-0 truncate font-mono">
+          <span data-privacy="project" className="min-w-0 truncate font-mono">
             …/{resource.path.split(/[\\/]/).filter(Boolean).slice(-2).join("/")}
           </span>
         </div>
@@ -179,13 +189,20 @@ function WorktreeRow({
                 <li key={entry.path} className="space-y-1 wrap-anywhere">
                   {group.resources.length > 1 ? (
                     <p>
-                      {entry.name} · {branchLabel(entry)}
+                      <span data-privacy="project">{entry.name}</span> ·{" "}
+                      <span
+                        data-privacy={isSensitiveBranchName(entry.branch) ? "title" : undefined}
+                      >
+                        {branchLabel(entry)}
+                      </span>
                       {entry.branchSource === "history" ? ` · ${t("Historical branch")}` : null}
                       {!entry.present ? ` · ${t("Working directory missing")}` : null}
                     </p>
                   ) : null}
                   <p className="text-muted-foreground">{t("Full path")}</p>
-                  <p className="select-text font-mono">{entry.path}</p>
+                  <p data-privacy="project" className="select-text font-mono">
+                    {entry.path}
+                  </p>
                 </li>
               ))}
             </ul>
@@ -207,7 +224,7 @@ function WorktreeRow({
                     params={{ environmentId, threadId: thread.id }}
                     className="inline-flex min-h-7 items-center wrap-anywhere text-primary hover:underline pointer-coarse:min-h-11"
                   >
-                    {thread.title}
+                    <span data-privacy="title">{thread.title}</span>
                   </Link>
                 </li>
               ))}
@@ -288,8 +305,18 @@ function EnvironmentWorktrees({
     null,
   );
   const [deleteIgnored, setDeleteIgnored] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [results, setResults] = useState<ReadonlyArray<ManagedWorktreeResult>>([]);
+  const [rebuilding, setRebuilding] = useState(false);
+  const { active: cleaning, results } = useWorktreeCleanupState("managed", environmentId);
+  const busy = cleaning || rebuilding;
+  const backgroundedCleanupRef = useRef(false);
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifetime so in-flight background cleanup notifies if the settings view closes
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const rows = query.data ?? [];
   const currentCount = rows.reduce(
     (total, group) =>
@@ -340,34 +367,50 @@ function EnvironmentWorktrees({
     setDeleteIgnored(false);
     setConfirmation(targets);
   };
+  const dismissConfirmation = () => {
+    if (cleaning && !backgroundedCleanupRef.current) {
+      backgroundedCleanupRef.current = true;
+      notifyWorktreeCleanupBackgrounded(t);
+    }
+    setConfirmation(null);
+  };
   const clean = async () => {
-    if (!confirmation) return;
-    setBusy(true);
+    if (!confirmation || busy) return;
+    const targets = confirmation.map(({ id, fingerprint }) => ({ id, fingerprint }));
+    backgroundedCleanupRef.current = false;
+    setWorktreeCleanupActive("managed", environmentId, true);
     const result = await remove({
       environmentId,
       input: {
-        targets: confirmation.map(({ id, fingerprint }) => ({ id, fingerprint })),
+        targets,
         deleteIgnoredFiles: deleteIgnored,
       },
     }).finally(() => {
-      setBusy(false);
+      setWorktreeCleanupActive("managed", environmentId, false);
     });
+    const ranInBackground = backgroundedCleanupRef.current || !mountedRef.current;
+    backgroundedCleanupRef.current = false;
     if (result._tag === "Success") {
-      setResults(result.value);
-      setConfirmation(null);
-      setSelected(new Set());
+      setWorktreeCleanupResults("managed", environmentId, result.value);
+      if (mountedRef.current) {
+        setConfirmation(null);
+        setSelected(new Set());
+      }
       query.refresh();
+      if (ranInBackground) {
+        notifyWorktreeCleanupFinished(result.value, t);
+      }
     }
   };
   const rebuild = async (group: ManagedWorktreeGroup) => {
     const thread = group.threads[0];
     if (!thread) return;
-    setBusy(true);
+    setRebuilding(true);
     const result = await restore({ environmentId, input: { threadId: thread.id } }).finally(() => {
-      setBusy(false);
+      setRebuilding(false);
     });
     if (result._tag === "Success") {
-      setResults((current) => current.filter((entry) => entry.id !== group.id));
+      filterWorktreeCleanupResults("managed", environmentId, (entry) => entry.id !== group.id);
       query.refresh();
     }
   };
@@ -399,6 +442,11 @@ function EnvironmentWorktrees({
           {t("Refresh")}
         </Button>
       </div>
+      {cleaning && confirmation === null ? (
+        <p role="status" className="py-2 text-xs text-muted-foreground">
+          {t("Cleaning worktrees in the background...")}
+        </p>
+      ) : null}
       {query.isPending ? (
         <p role="status" className="py-2 text-xs text-muted-foreground">
           {t("Checking worktrees...")}
@@ -582,10 +630,10 @@ function EnvironmentWorktrees({
       <AlertDialog
         open={confirmation !== null}
         onOpenChange={(open) => {
-          if (!open && !busy) setConfirmation(null);
+          if (!open) dismissConfirmation();
         }}
       >
-        <AlertDialogPopup>
+        <AlertDialogPopup showCloseButton>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("Clean worktrees")}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -613,7 +661,11 @@ function EnvironmentWorktrees({
             ))}
             {ignored ? (
               <label className="flex items-start gap-2 text-sm">
-                <Checkbox checked={deleteIgnored} onCheckedChange={setDeleteIgnored} />
+                <Checkbox
+                  checked={deleteIgnored}
+                  disabled={busy}
+                  onCheckedChange={setDeleteIgnored}
+                />
                 <span>
                   {t(
                     "Also delete ignored files, including .env and installed dependencies. These files cannot be restored.",
@@ -623,15 +675,15 @@ function EnvironmentWorktrees({
             ) : null}
           </div>
           <AlertDialogFooter>
-            <Button variant="outline" disabled={busy} onClick={() => setConfirmation(null)}>
-              {t("Cancel")}
+            <Button variant="outline" onClick={dismissConfirmation}>
+              {cleaning ? t("Continue in background") : t("Cancel")}
             </Button>
             <Button
               variant="destructive"
               disabled={!allowed || busy || (ignored && !deleteIgnored)}
               onClick={() => void clean()}
             >
-              {busy
+              {cleaning
                 ? t("Cleaning...")
                 : t("Clean {groups} groups ({count} worktrees)", {
                     groups: confirmation?.length ?? 0,

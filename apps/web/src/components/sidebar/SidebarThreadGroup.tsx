@@ -300,7 +300,9 @@ export function SidebarThreadGroup(props: {
         <ChevronDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
-        <span className="min-w-0 flex-1 truncate">{group.name}</span>
+        <span data-privacy="title" className="min-w-0 flex-1 truncate">
+          {group.name}
+        </span>
         {dot ? (
           <span
             className={cn(

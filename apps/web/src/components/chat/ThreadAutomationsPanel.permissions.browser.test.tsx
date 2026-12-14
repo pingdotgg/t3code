@@ -69,6 +69,11 @@ it.each([true, false])("runs scheduled work only with task permission (%s)", asy
   const { renderPanel, byLabel } = fixture;
   state.allowed = allowed;
   await renderPanel();
+  expect(
+    byLabel("Run Daily review now")
+      .closest("div")
+      ?.parentElement?.querySelector('[data-privacy="title"]')?.textContent,
+  ).toBe("Daily review");
   await act(async () => byLabel("Run Daily review now").click());
   expect(state.run).toHaveBeenCalledTimes(allowed ? 1 : 0);
 });

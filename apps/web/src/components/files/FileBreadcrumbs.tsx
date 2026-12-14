@@ -53,6 +53,7 @@ function pathLabel(path: string, projectName: string): string {
 
 function BreadcrumbLabel(props: {
   readonly current?: boolean;
+  readonly dataPrivacy?: "project" | undefined;
   readonly label: string;
   readonly pathLabel: string;
 }) {
@@ -60,13 +61,22 @@ function BreadcrumbLabel(props: {
     <SharedTooltipTrigger
       render={
         <span
+          data-privacy={props.dataPrivacy}
           className={cn(
             "block max-w-40 truncate rounded-sm px-0.5",
             props.current ? "font-medium text-foreground" : "text-muted-foreground",
           )}
         />
       }
-      label={<TooltipPath>{props.pathLabel}</TooltipPath>}
+      label={
+        props.dataPrivacy ? (
+          <span data-privacy={props.dataPrivacy}>
+            <TooltipPath>{props.pathLabel}</TooltipPath>
+          </span>
+        ) : (
+          <TooltipPath>{props.pathLabel}</TooltipPath>
+        )
+      }
     >
       {props.label}
     </SharedTooltipTrigger>
@@ -288,9 +298,17 @@ function FolderBreadcrumb(props: {
           )}
         />
       }
-      label={props.crumb.path ? <TooltipPath>{props.crumb.path}</TooltipPath> : props.projectName}
+      label={
+        props.crumb.path ? (
+          <TooltipPath>{props.crumb.path}</TooltipPath>
+        ) : (
+          <span data-privacy="project">{props.projectName}</span>
+        )
+      }
     >
-      <span className="block truncate">{props.crumb.label}</span>
+      <span data-privacy={props.crumb.path ? undefined : "project"} className="block truncate">
+        {props.crumb.label}
+      </span>
     </SharedTooltipTrigger>
   );
 }
@@ -319,6 +337,7 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
                 <span aria-current="page">
                   <BreadcrumbLabel
                     current
+                    dataPrivacy={crumb.path ? undefined : "project"}
                     label={crumb.label}
                     pathLabel={crumb.path || props.projectName}
                   />

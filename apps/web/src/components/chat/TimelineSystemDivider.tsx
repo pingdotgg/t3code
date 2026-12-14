@@ -7,6 +7,7 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 export function TimelineSystemDivider(props: {
   readonly label: string;
   readonly detail?: ReactNode | null;
+  readonly detailDataPrivacy?: "project" | "title" | "message" | undefined;
   readonly tone?: "neutral" | "danger";
   readonly icon?: LucideIcon;
   readonly showDetailSeparator?: boolean;
@@ -36,7 +37,13 @@ export function TimelineSystemDivider(props: {
           )}
         >
           {props.showDetailSeparator === false ? null : "·\u00a0"}
-          {props.detail}
+          {props.detailDataPrivacy ? (
+            <span data-privacy={props.detailDataPrivacy} className="min-w-0 truncate">
+              {props.detail}
+            </span>
+          ) : (
+            props.detail
+          )}
         </span>
       ) : null}
     </>

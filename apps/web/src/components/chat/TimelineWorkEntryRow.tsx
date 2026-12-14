@@ -208,12 +208,15 @@ export function ThreadReadLabel({
   const linkProps = {
     className:
       "min-w-0 truncate rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+    "data-privacy": "title",
     onClick: stopRowToggle,
     onKeyDown: stopRowToggle,
     children: label.title,
   };
   const title = !linked ? (
-    <span className="min-w-0 truncate">{label.title}</span>
+    <span data-privacy="title" className="min-w-0 truncate">
+      {label.title}
+    </span>
   ) : label.useLinkedRoute || links.has(label.environmentId) ? (
     <Link
       {...linkProps}
@@ -306,19 +309,21 @@ function ReasoningTraceEntry({
   return (
     <>
       {text ? (
-        <ChatMarkdown
-          className="text-foreground"
-          text={text}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-          isStreaming={isStreaming}
-          streamingId={entry.id}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onImageExpand={ctx.onImageExpand}
-          lineBreaks
-        />
+        <div data-privacy="message">
+          <ChatMarkdown
+            className="text-foreground"
+            text={text}
+            cwd={ctx.markdownCwd}
+            threadRef={ctx.threadRef ?? undefined}
+            skills={ctx.skills}
+            isStreaming={isStreaming}
+            streamingId={entry.id}
+            headingLevelOffset={MESSAGE_HEADING_LEVEL}
+            onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+            onImageExpand={ctx.onImageExpand}
+            lineBreaks
+          />
+        </div>
       ) : null}
       {pending || error || unavailable ? (
         <TurnItemDetailStatus pending={pending} error={error} unavailable={unavailable} />
@@ -789,17 +794,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               )}
             >
               {isReasoning && !expanded ? (
-                <ChatMarkdown
-                  inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
-                      ? thoughtPreviewMarkdown(gt`Thinking`)
-                      : thoughtPreviewMarkdown(gt`Thought`)
-                  }
-                />
+                <span data-privacy={workEntry.detail?.trim() ? "message" : undefined}>
+                  <ChatMarkdown
+                    inline
+                    text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
+                    cwd={ctx.markdownCwd}
+                    parseRawHtml={false}
+                    extensions={
+                      workEntry.toolLifecycleStatus === "inProgress"
+                        ? thoughtPreviewMarkdown(gt`Thinking`)
+                        : thoughtPreviewMarkdown(gt`Thought`)
+                    }
+                  />
+                </span>
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
               ) : (
@@ -808,6 +815,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </span>
             {answerPreview ? (
               <span
+                data-privacy="message"
                 className={cn(
                   "min-w-0 truncate",
                   !expanded &&
@@ -953,7 +961,7 @@ function QuestionAnswerHistory({
   }));
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
-    <div className="ms-7 mt-2 space-y-2" onClick={stopRowToggle}>
+    <div data-privacy="message" className="ms-7 mt-2 space-y-2" onClick={stopRowToggle}>
       {[
         ...new Set([
           ...Object.keys(answer.questionTextById ?? {}),

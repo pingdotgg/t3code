@@ -113,6 +113,9 @@ export function deriveDeliveryAttention(item: WorkItem): BotDeliveryAttention | 
     );
 
   if (decision.progress === "needs_confirmation") {
+    // With no PR or changed service recorded there is nothing to confirm yet; an unconfirmable
+    // card would only add inbox noise around work that has not produced deliverable changes.
+    if (requiredPullRequests === 0 && changedServices === 0) return null;
     const confirmable = requiredPullRequests > 0 && (provider !== "meituan" || changedServices > 0);
     const summary =
       provider === "meituan"

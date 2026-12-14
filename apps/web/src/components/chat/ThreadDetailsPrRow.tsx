@@ -25,6 +25,7 @@ import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { useServerConfigs } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
@@ -347,8 +348,12 @@ export function ThreadDetailsPrRow({
           label: (
             <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
               <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
-                <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
-                <span className="shrink-0 text-muted-foreground">#{detail.number}</span>
+                <span data-privacy="title" className="min-w-0 truncate font-medium text-foreground">
+                  {detail.title}
+                </span>
+                <span data-privacy="title" className="shrink-0 text-muted-foreground">
+                  #{detail.number}
+                </span>
               </div>
               <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">
                 <div className="flex min-w-0 items-center gap-2">
@@ -363,7 +368,17 @@ export function ThreadDetailsPrRow({
                 <div className="flex min-w-0 items-center gap-2">
                   <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
                   <div className="min-w-0 truncate text-foreground/75">
-                    {detail.baseBranch} ← {detail.headBranch}
+                    <span
+                      data-privacy={isSensitiveBranchName(detail.baseBranch) ? "title" : undefined}
+                    >
+                      {detail.baseBranch}
+                    </span>{" "}
+                    ←{" "}
+                    <span
+                      data-privacy={isSensitiveBranchName(detail.headBranch) ? "title" : undefined}
+                    >
+                      {detail.headBranch}
+                    </span>
                   </div>
                 </div>
                 {detail.state === "open" && checksState !== "none" ? (
@@ -539,6 +554,7 @@ export function ThreadDetailsPrRow({
     >
       {icon}
       <span
+        data-privacy="title"
         className={cn(
           "min-w-0 flex-1 text-left",
           wrap
@@ -559,7 +575,7 @@ export function ThreadDetailsPrRow({
         <div className="pb-1.5">
           {openRow(detail.title, "row", true)}
           <div className="flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground">
-            <span aria-hidden className="me-1 shrink-0 tabular-nums">
+            <span aria-hidden data-privacy="title" className="me-1 shrink-0 tabular-nums">
               #{number}
             </span>
             {showChecks && checksRollup !== null ? (

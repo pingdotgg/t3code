@@ -220,7 +220,7 @@ import {
   renderHastWithIslands,
   withProperties,
 } from "./chat/markdownIslands";
-import type { Element as HastElement } from "hast";
+import type { Element as HastElement, Root as HastRoot } from "hast";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
@@ -617,6 +617,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    extensions,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -1186,6 +1187,7 @@ function useChatMarkdownState(
     skills,
     threadRef,
     updateThreadPullRequestLink,
+    userMessage: extensions?.userMessage === true,
   };
   return {
     componentState,
@@ -1202,6 +1204,7 @@ const ChatMarkdownRendererContext = React.createContext<
 
 // Isolate streamed source text from the renderer context; only offset-based renderers need it.
 const ChatMarkdownTextContext = React.createContext("");
+const ChatMarkdownOpeningParagraphContext = React.createContext<HastElement | null>(null);
 
 // A quote card is a block. These say nothing else shares its paragraph or list item on that side.
 const LIST_MARKER = String.raw`(?:[-*+]|\d+[.)])[ \t]+`;
@@ -1274,11 +1277,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     return <div {...props}>{children}</div>;
   },
-  p: function MarkdownParagraph({ node: _node, children, ...props }) {
+  p: function MarkdownParagraph({ node, children, ...props }) {
     const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const openingParagraph = use(ChatMarkdownOpeningParagraphContext);
     return (
       <p {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {renderSkillInlineMarkdownChildren(
+          children,
+          skills,
+          threadRef,
+          environmentId,
+          node !== undefined && node === openingParagraph,
+        )}
       </p>
     );
   },
@@ -2165,18 +2175,65 @@ function hastClassName(node: HastElement): string | undefined {
   return Array.isArray(className) ? className.join(" ") : (className as string | undefined);
 }
 
+// User messages wrap typed leading whitespace in a span (`data-leading-whitespace`); it must not
+// end the opening paragraph's leading-slash window.
+function isLeadingWhitespaceSpan(node: HastElement): boolean {
+  return (
+    node.tagName === "span" &&
+    (node.properties as Record<string, unknown> | undefined)?.dataLeadingWhitespace !== undefined &&
+    hastPlainTextDeep(node).trim().length === 0
+  );
+}
+
 // Paragraphs and list items turn skill and model mentions in their text into chips, except in
 // code and links, as SkillInlineText does.
-function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ServerProviderSkill>): boolean {
-  return node.children.some((child) =>
-    child.type === "text"
-      ? (skills.length > 0 && !matchInlineSkills(child.value, skills).next().done) ||
+function hastTextHasChip(
+  node: HastElement,
+  skills: ReadonlyArray<ServerProviderSkill>,
+  leadingSlash = false,
+): boolean {
+  let isLeading = leadingSlash;
+  return node.children.some((child) => {
+    const allowLeadingSlash = isLeading;
+    if (child.type === "text") {
+      if (child.value.trim().length > 0) isLeading = false;
+      return (
+        (skills.length > 0 &&
+          !matchInlineSkills(
+            child.value,
+            skills,
+            allowLeadingSlash ? { leadingSlash: true } : undefined,
+          ).next().done) ||
         collectComposerModelMentions(child.value).length > 0
-      : child.type === "element" &&
-        child.tagName !== "code" &&
-        child.tagName !== "a" &&
-        hastTextHasChip(child, skills),
-  );
+      );
+    }
+    if (child.type === "element" && isLeadingWhitespaceSpan(child)) {
+      return false;
+    }
+    isLeading = false;
+    return (
+      child.type === "element" &&
+      child.tagName !== "code" &&
+      child.tagName !== "a" &&
+      hastTextHasChip(child, skills)
+    );
+  });
+}
+
+const openingParagraphByTree = new WeakMap<HastRoot, HastElement | null>();
+
+function openingParagraphOf(tree: HastRoot): HastElement | null {
+  if (openingParagraphByTree.has(tree)) {
+    return openingParagraphByTree.get(tree) ?? null;
+  }
+  let opening: HastElement | null = null;
+  for (const child of tree.children) {
+    if (child.type === "text" && child.value.trim().length === 0) continue;
+    if (child.type === "element" && child.tagName === "p") opening = child;
+    break;
+  }
+  openingParagraphByTree.set(tree, opening);
+  return opening;
 }
 
 const HEADING_LEVELS: Record<string, number> = { h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6 };
@@ -2197,11 +2254,12 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     inlineCodeFileLinkMetaByText,
     onTaskListChange,
     skills,
+    userMessage,
   } = state;
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
     variant: String(headingLevelOffset),
-    isIsland: (node) => {
+    isIsland: (node, tree) => {
       switch (node.tagName) {
         case "a":
         case "img":
@@ -2224,6 +2282,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           );
         }
         case "p":
+          return hastTextHasChip(node, skills, userMessage && node === openingParagraphOf(tree));
         case "li":
           return hastTextHasChip(node, skills);
         default:
@@ -2283,11 +2342,14 @@ const MarkdownSource = memo(function MarkdownSource({
     if (cache) render.remember(text, entry);
   }, [render, text, entry, cache]);
   const islandState = use(ChatMarkdownRendererContext);
+  const openingParagraph = islandState?.userMessage ? openingParagraphOf(entry.tree) : null;
   return (
     <ChatMarkdownTextContext value={text}>
-      {islandState
-        ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
-        : render.element(entry)}
+      <ChatMarkdownOpeningParagraphContext value={openingParagraph}>
+        {islandState
+          ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
+          : render.element(entry)}
+      </ChatMarkdownOpeningParagraphContext>
     </ChatMarkdownTextContext>
   );
 });
@@ -2318,7 +2380,7 @@ function ChatMarkdown({
       ? (splitMarkdownBlocks(text) ?? [text])
       : null;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
+    useChatMarkdownState({ text, inline, extensions, ...props }, streamingBlocks);
   const Root = inline ? "span" : "div";
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;

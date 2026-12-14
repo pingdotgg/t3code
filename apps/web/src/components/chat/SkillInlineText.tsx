@@ -18,9 +18,14 @@ function SkillInlineText(props: {
   skills: ReadonlyArray<ServerProviderSkill>;
   threadRef: ScopedThreadRef | undefined;
   environmentId: EnvironmentId | null;
+  leadingSlash?: boolean;
 }) {
   const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
-  for (const { start, end, skill, rawText } of matchInlineSkills(props.text, props.skills)) {
+  for (const { start, end, skill, rawText } of matchInlineSkills(
+    props.text,
+    props.skills,
+    props.leadingSlash ? { leadingSlash: true } : undefined,
+  )) {
     chips.push({
       start,
       end,
@@ -70,23 +75,52 @@ function SkillInlineText(props: {
   return <>{nodes}</>;
 }
 
+function reactNodeText(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(reactNodeText).join("");
+  if (isValidElement<{ children?: ReactNode }>(node)) return reactNodeText(node.props.children);
+  return "";
+}
+
+// User messages wrap typed leading whitespace in a span (`data-leading-whitespace`); it must not
+// end the opening paragraph's leading-slash window.
+function isLeadingWhitespaceElement(child: ReactNode): boolean {
+  if (!isValidElement<{ "data-leading-whitespace"?: unknown; children?: ReactNode }>(child)) {
+    return false;
+  }
+  return (
+    child.type === "span" &&
+    "data-leading-whitespace" in child.props &&
+    reactNodeText(child.props.children).trim().length === 0
+  );
+}
+
 export function renderSkillInlineMarkdownChildren(
   children: ReactNode,
   skills: ReadonlyArray<ServerProviderSkill>,
   threadRef: ScopedThreadRef | undefined,
   environmentId: EnvironmentId | null,
+  leadingSlash = false,
 ): ReactNode {
+  let isLeading = leadingSlash;
   return Children.map(children, (child) => {
+    const allowLeadingSlash = isLeading;
     if (typeof child === "string") {
+      if (child.trim().length > 0) isLeading = false;
       return (
         <SkillInlineText
           text={child}
           skills={skills}
           threadRef={threadRef}
           environmentId={environmentId}
+          leadingSlash={allowLeadingSlash}
         />
       );
     }
+    if (isLeadingWhitespaceElement(child)) {
+      return child;
+    }
+    isLeading = false;
     if (!isValidElement<{ children?: ReactNode; node?: { tagName?: string } }>(child)) {
       return child;
     }

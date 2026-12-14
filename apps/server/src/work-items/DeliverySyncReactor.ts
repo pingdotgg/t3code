@@ -8,6 +8,7 @@ import {
   WorkItemDelivery,
   WorkItemId,
   RequirementIssueError,
+  type OrchestrationV2ThreadShell,
   type WorkItemMutationResult,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -15,12 +16,21 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as Issues from "../sourceControl/IssueService.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import {
+  canonicalPullRequestKeyFromUrl,
+  pullRequestUrlMatchesLink,
+  pullRequestUrlsMatch,
+} from "../sourceControl/threadPullRequests.ts";
 import * as WorkItems from "./WorkItemService.ts";
 import * as Mcm from "./McmReleaseService.ts";
 import { decideDelivery } from "./deliveryDecision.ts";
@@ -46,7 +56,9 @@ const isMcmError = Schema.is(Mcm.McmReleaseError);
 const evidencePrKey = (delivery: WorkItemDelivery): string =>
   delivery.scope.requiredPullRequests
     .map((url) =>
-      delivery.evidence.pullRequests.some((pr) => pr.url === url && pr.merged) ? "1" : "0",
+      delivery.evidence.pullRequests.some((pr) => pullRequestUrlsMatch(pr.url, url) && pr.merged)
+        ? "1"
+        : "0",
     )
     .join("");
 
@@ -82,15 +94,88 @@ export const layer = Layer.effect(
     const mcm = yield* Mcm.McmReleaseService;
     const sql = yield* SqlClient.SqlClient;
     const settings = yield* Settings.ServerSettingsService;
+    const pullRequestsService = yield* Effect.serviceOption(PullRequestService.PullRequestService);
+    const meituanCache = yield* Effect.serviceOption(
+      MeituanExternalStatusCache.MeituanExternalStatusCache,
+    );
     const serial = yield* Semaphore.make(1);
     const drainSerial = yield* Semaphore.make(1);
+
+    const cachedMeituanPrMerged = Effect.fnUntraced(function* (link: {
+      readonly host: string;
+      readonly repository: string;
+      readonly number: number;
+    }) {
+      if (Option.isNone(meituanCache)) return null;
+      const cached = yield* meituanCache.value.get({
+        service: "sourceControl",
+        kind: "pr",
+        canonicalKey: MeituanExternalStatusCache.meituanPrCacheKey(link),
+        ttlMs: (entry) =>
+          entry.state === "closed"
+            ? MeituanExternalStatusCache.MEITUAN_PR_CLOSED_TTL_MS
+            : MeituanExternalStatusCache.MEITUAN_PR_OPEN_TTL_MS,
+      });
+      return Option.isSome(cached) ? cached.value.state === "merged" : null;
+    });
+
+    const resolveRequiredPullRequestMerged = Effect.fnUntraced(function* (
+      item: WorkItem,
+      sourceThreads: ReadonlyArray<OrchestrationV2ThreadShell | null>,
+      url: string,
+      forceRefresh: boolean,
+    ) {
+      const matching = sourceThreads.flatMap((thread) =>
+        thread === null
+          ? []
+          : (thread.pullRequests ?? [])
+              .filter((link) => pullRequestUrlMatchesLink(url, link))
+              .map((link) => ({ thread, link })),
+      );
+      const mergedInThread = matching.some(({ link }) => link.snapshot?.state === "merged");
+      if (!forceRefresh && mergedInThread) return true;
+      const parsed = sourceControlDefinitions.parseChangeRequestUrl(url);
+      if (!forceRefresh && parsed !== null && parsed.definition.kind === "meituan") {
+        const cached = yield* cachedMeituanPrMerged(parsed.link);
+        if (cached !== null) return cached;
+      }
+      const needsProvider =
+        forceRefresh ||
+        matching.every(
+          ({ thread, link }) =>
+            link.snapshot === null ||
+            thread.settledOverride === "settled" ||
+            thread.settledAt !== null,
+        );
+      const pullRequestKey = canonicalPullRequestKeyFromUrl(url);
+      if (Option.isSome(pullRequestsService) && pullRequestKey !== null && needsProvider) {
+        const summary = yield* pullRequestsService.value
+          .summary(
+            { projectId: item.projectId, ...pullRequestKey },
+            { bypassCache: forceRefresh, recoverTransientFailure: false },
+          )
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to resolve pull request state for delivery", {
+                projectId: item.projectId,
+                number: pullRequestKey.number,
+                cause,
+              }).pipe(Effect.as(null)),
+            ),
+          );
+        if (summary !== null) return summary.state === "merged";
+      }
+      return mergedInThread;
+    });
 
     const refresh = Effect.fn("DeliverySyncReactor.refresh")(function* (
       initial: WorkItem,
       // Reports each version this attempt wrote, so a failure handler can tell its own update from
       // a concurrent external edit without stamping a stale error on the newer version.
       onWritten?: (item: WorkItem) => void,
+      options?: { readonly forceRefresh?: boolean },
     ) {
+      const forceRefresh = options?.forceRefresh === true;
       let item = initial;
       if (item.delivery === undefined || item.archived) return false;
       if (
@@ -107,14 +192,22 @@ export const layer = Layer.effect(
         scope: delivery.issue.repository,
         id: delivery.issue.id,
       };
-      let detail = yield* issues.read({ ...target, includeTransitions: false });
+      let detail = yield* issues.read({
+        ...target,
+        includeTransitions: false,
+        ...(forceRefresh || delivery.reopenRequest !== undefined ? { forceRefresh: true } : {}),
+      });
       if (delivery.reopenRequest) {
         if (delivery.reopenRequest.scopeRevision !== scope.revision) return false;
         const current = yield* items.get(item.id);
         if (current.version !== item.version) return false;
         if (detail.stateCategory === "done")
           yield* issues.setState({ ...target, state: delivery.reopenRequest.state });
-        const verified = yield* issues.read({ ...target, includeTransitions: false });
+        const verified = yield* issues.read({
+          ...target,
+          includeTransitions: false,
+          forceRefresh: true,
+        });
         if (verified.stateCategory === "done")
           return yield* new WorkItemError({
             code: "execution",
@@ -133,22 +226,25 @@ export const layer = Layer.effect(
         onWritten?.(item);
         return true;
       }
-      const pullRequests = yield* Effect.forEach(item.sources, (source) =>
+      const sourceThreads = yield* Effect.forEach(item.sources, (source) =>
         threads.getThreadShell(source.threadId),
       );
-      const links = pullRequests.flatMap((thread) => thread?.pullRequests ?? []);
       const releases = yield* Effect.forEach(
         delivery.evidence.planIds,
-        (planId) => mcm.read(planId, scope.changedServices),
+        (planId) => mcm.read(planId, scope.changedServices, { forceRefresh }),
         { concurrency: 2 },
       );
       const hadCompleteRelease = delivery.evidence.releases.length > 0;
       const evidence = {
         ...delivery.evidence,
-        pullRequests: scope.requiredPullRequests.map((url) => ({
-          url,
-          merged: links.some((link) => link.url === url && link.snapshot?.state === "merged"),
-        })),
+        pullRequests: yield* Effect.forEach(
+          scope.requiredPullRequests,
+          (url) =>
+            resolveRequiredPullRequestMerged(item, sourceThreads, url, forceRefresh).pipe(
+              Effect.map((merged) => ({ url, merged })),
+            ),
+          { concurrency: 2 },
+        ),
         releases: releases.flat(),
       };
       if (
@@ -169,7 +265,7 @@ export const layer = Layer.effect(
         decision.nextAction === "complete_external" &&
         detail.stateCategory !== "done"
       )
-        detail = yield* issues.read({ ...target, includeTransitions: true });
+        detail = yield* issues.read({ ...target, includeTransitions: true, forceRefresh });
       const completedTransitions = detail.transitions.filter(
         (transition) => transition.category === "DONE",
       );
@@ -200,7 +296,7 @@ export const layer = Layer.effect(
         onWritten?.(item);
       }
       if (decision.nextAction === "create_mcm") {
-        const source = pullRequests.find((thread) => thread !== null);
+        const source = sourceThreads.find((thread) => thread !== null);
         if (source === undefined)
           return yield* new WorkItemError({
             code: "invalid_state",
@@ -273,7 +369,11 @@ export const layer = Layer.effect(
         )
           return false;
         yield* issues.setState({ ...target, state });
-        const verified = yield* issues.read({ ...target, includeTransitions: false });
+        const verified = yield* issues.read({
+          ...target,
+          includeTransitions: false,
+          forceRefresh: true,
+        });
         if (verified.stateCategory !== "done")
           return yield* new WorkItemError({
             code: "execution",
@@ -324,11 +424,28 @@ export const layer = Layer.effect(
         threads.getThreadShell(source.threadId),
       );
       const links = pullRequests.flatMap((thread) => thread?.pullRequests ?? []);
-      return delivery.scope.requiredPullRequests
-        .map((url) =>
-          links.some((link) => link.url === url && link.snapshot?.state === "merged") ? "1" : "0",
-        )
-        .join("");
+      const keys: string[] = [];
+      for (const url of delivery.scope.requiredPullRequests) {
+        const mergedInThread = links.some(
+          (link) => pullRequestUrlMatchesLink(url, link) && link.snapshot?.state === "merged",
+        );
+        if (mergedInThread) {
+          keys.push("1");
+          continue;
+        }
+        const parsed = sourceControlDefinitions.parseChangeRequestUrl(url);
+        if (
+          parsed !== null &&
+          parsed.definition.kind === "meituan" &&
+          Option.isSome(meituanCache)
+        ) {
+          const cached = yield* cachedMeituanPrMerged(parsed.link);
+          keys.push(cached === true ? "1" : "0");
+        } else {
+          keys.push("0");
+        }
+      }
+      return keys.join("");
     });
 
     const recordSteadyPoll = Effect.fnUntraced(function* (latest: WorkItem) {
@@ -359,7 +476,7 @@ export const layer = Layer.effect(
         return;
       }
       const allPullRequestsMerged = scope.requiredPullRequests.every((url) =>
-        delivery.evidence.pullRequests.some((pr) => pr.url === url && pr.merged),
+        delivery.evidence.pullRequests.some((pr) => pullRequestUrlsMatch(pr.url, url) && pr.merged),
       );
       if (!allPullRequestsMerged) {
         steadyPollByItemId.set(latest.id, {
@@ -435,9 +552,13 @@ export const layer = Layer.effect(
                         // Track the latest version this attempt itself wrote. A version beyond it
                         // can only come from a concurrent external edit.
                         const attempt = { item };
-                        const synced = yield* refresh(item, (written) => {
-                          attempt.item = written;
-                        }).pipe(
+                        const synced = yield* refresh(
+                          item,
+                          (written) => {
+                            attempt.item = written;
+                          },
+                          { forceRefresh: false },
+                        ).pipe(
                           Effect.catch((cause) =>
                             Effect.gen(function* () {
                               yield* Effect.logWarning("delivery.sync-failed", {
@@ -517,9 +638,13 @@ export const layer = Layer.effect(
             failureBackoffByItemId.delete(id);
             steadyPollByItemId.delete(id);
             const attempt = { item: yield* items.get(id) };
-            const synced = yield* refresh(attempt.item, (written) => {
-              attempt.item = written;
-            });
+            const synced = yield* refresh(
+              attempt.item,
+              (written) => {
+                attempt.item = written;
+              },
+              { forceRefresh: true },
+            );
             if (synced) {
               yield* recordSteadyPoll(attempt.item);
             }

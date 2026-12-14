@@ -976,8 +976,12 @@ function ScheduledTaskRow({
   };
   return (
     <SettingsRow
-      title={task.title}
-      description={<span className="line-clamp-2">{task.prompt}</span>}
+      title={<span data-privacy="title">{task.title}</span>}
+      description={
+        <span data-privacy="message" className="line-clamp-2">
+          {task.prompt}
+        </span>
+      }
       status={
         <div className="flex flex-wrap items-center gap-2">
           <span>

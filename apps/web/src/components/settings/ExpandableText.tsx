@@ -11,12 +11,14 @@ export function ExpandableText({
   className,
   collapsedClassName = "line-clamp-3",
   expandLabel,
+  textDataPrivacy,
 }: {
   text: string;
   collapsedText?: string;
   className?: string;
   collapsedClassName?: string;
   expandLabel?: string;
+  textDataPrivacy?: "project" | "title" | "message" | undefined;
 }) {
   const gt = useGT();
   const textId = useId();
@@ -27,6 +29,7 @@ export function ExpandableText({
     <div className={cn("min-w-0", className)}>
       <div
         id={textId}
+        data-privacy={textDataPrivacy}
         className={cn(
           "whitespace-pre-wrap break-words",
           !expanded && canExpand ? collapsedClassName : null,

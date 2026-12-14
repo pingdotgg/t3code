@@ -63,12 +63,14 @@ function IssueBody({ target, issue }: { target: Target; issue: BranchIssue }) {
   return (
     <div className="max-h-80 overflow-auto text-xs wrap-anywhere">
       {detail.data.body ? (
-        <ChatMarkdown
-          className="text-xs leading-5 [&_p]:my-2 [&_ul]:my-2 [&_ol]:my-2"
-          text={detail.data.body}
-          cwd={undefined}
-          environmentId={target.environmentId}
-        />
+        <div data-privacy="message">
+          <ChatMarkdown
+            className="text-xs leading-5 [&_p]:my-2 [&_ul]:my-2 [&_ol]:my-2"
+            text={detail.data.body}
+            cwd={undefined}
+            environmentId={target.environmentId}
+          />
+        </div>
       ) : (
         <p className="text-muted-foreground">{t("No description.")}</p>
       )}
@@ -107,11 +109,14 @@ function IssueRow({
             <ChevronRightIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
           )}
           <span className="min-w-0 flex-1">
-            <span className="mb-1 block text-xs font-medium leading-5 wrap-anywhere">
+            <span
+              data-privacy="title"
+              className="mb-1 block text-xs font-medium leading-5 wrap-anywhere"
+            >
               {issue.title}
             </span>
             <span className="mb-1 flex flex-wrap gap-x-2 text-2xs text-muted-foreground">
-              <span>
+              <span data-privacy="title">
                 {issue.provider === "meituan" ? t("MEP ONES") : issue.repository} #{issue.id}
               </span>
               <span>{issue.state}</span>
@@ -208,7 +213,7 @@ function ThreadIssueRow({
             : { environmentId, workItemId: item.id }
         }
       >
-        {item.title}
+        <span data-privacy="title">{item.title}</span>
       </RequirementsLink>
       {issue ? (
         <Tooltip>

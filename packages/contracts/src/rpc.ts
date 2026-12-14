@@ -537,6 +537,9 @@ import {
   ServerPrepareTriageInput,
   ServerPrepareTriageResult,
   OtlpEndpointCheckResult,
+  ServerSetSpotlightExclusionInput,
+  SpotlightExclusionError,
+  SpotlightExclusionStatus,
   ServerConfig,
   ServerProviderUpdateError,
   ServerProviderUpdateInput,
@@ -864,6 +867,8 @@ export const WS_METHODS = {
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
+  serverGetSpotlightExclusion: "server.getSpotlightExclusion",
+  serverSetSpotlightExclusion: "server.setSpotlightExclusion",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   botEnsure: "bot.ensure",
@@ -1595,6 +1600,18 @@ const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint
   payload: OtlpEndpointCheckInput,
   success: OtlpEndpointCheckResult,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetSpotlightExclusionRpc = Rpc.make(WS_METHODS.serverGetSpotlightExclusion, {
+  payload: Schema.Struct({}),
+  success: SpotlightExclusionStatus,
+  error: Schema.Union([SpotlightExclusionError, EnvironmentAuthorizationError]),
+});
+
+const WsServerSetSpotlightExclusionRpc = Rpc.make(WS_METHODS.serverSetSpotlightExclusion, {
+  payload: ServerSetSpotlightExclusionInput,
+  success: SpotlightExclusionStatus,
+  error: Schema.Union([SpotlightExclusionError, EnvironmentAuthorizationError]),
 });
 
 const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGeneratorModels, {
@@ -3454,6 +3471,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
+  WsServerGetSpotlightExclusionRpc,
+  WsServerSetSpotlightExclusionRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsBotEnsureRpc,

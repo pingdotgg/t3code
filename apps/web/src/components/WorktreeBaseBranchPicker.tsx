@@ -5,6 +5,7 @@ import { isMainOrMasterBranch } from "@t3tools/shared/git";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { useUiTranslation } from "../hooks/useUiTranslation";
+import { isSensitiveBranchName } from "../privacy/privacyMode";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
@@ -179,7 +180,11 @@ export function WorktreeBaseBranchPicker({
         className="w-full justify-between "
       >
         <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        <MiddleTruncate value={label} className="flex-1 text-left" />
+        <MiddleTruncate
+          data-privacy={isSensitiveBranchName(value) ? "title" : undefined}
+          value={label}
+          className="flex-1 text-left"
+        />
         <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
       </ComboboxTrigger>
     </BranchPicker>

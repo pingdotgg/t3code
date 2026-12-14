@@ -55,6 +55,7 @@ interface TimelineRewindInput {
   readonly promptRef: { current: string };
   readonly composerRef: ComposerHandleRef;
   readonly composerDraftTarget: ComposerThreadTarget;
+  readonly isLeadingSlashSkill?: (name: string) => boolean;
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
 }
 
@@ -81,6 +82,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     promptRef,
     composerRef,
     composerDraftTarget,
+    isLeadingSlashSkill,
     setThreadError,
   } = input;
   const t = useUiTranslation();
@@ -175,6 +177,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       checkpoint: findRevertCheckpoint(serverProjection, turnCount),
       draftTarget: composerDraftTarget,
       composerHasPendingAttachments: composerRef.current?.hasPendingAttachments() === true,
+      ...(isLeadingSlashSkill ? { isLeadingSlashSkill } : {}),
       onPromptRestored: (prompt) => {
         if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
         promptRef.current = prompt;

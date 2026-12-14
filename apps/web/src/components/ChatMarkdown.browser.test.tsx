@@ -766,3 +766,89 @@ describe("ChatMarkdown copy of line breaks", () => {
     },
   );
 });
+
+describe("ChatMarkdown leading slash skills", () => {
+  const skills = [
+    {
+      name: "ponytail-review",
+      path: "/skills/ponytail-review/SKILL.md",
+      enabled: true,
+      description: "Quality review of a change",
+    },
+  ];
+
+  it("renders a leading /skill as a skill chip in user messages and copies its slash source", async () => {
+    setup();
+    await using screen = await renderText("/ponytail-review", {
+      skills,
+      className: "user-message-markdown",
+      lineBreaks: true,
+      parseRawHtml: false,
+      extensions: { userMessage: true, leadingWhitespace: true },
+    });
+    const chips = buttonsLabelled(screen.container, "Skill ponytail-review. Show details");
+    expect(chips).toHaveLength(1);
+    expect(chips[0]?.textContent).toBe("ponytail-review");
+    expect(chips[0]?.getAttribute("data-markdown-copy")).toBe("/ponytail-review");
+  });
+
+  it("renders a leading /skill after typed leading whitespace in user messages", async () => {
+    setup();
+    await using screen = await renderText("  /ponytail-review check PR", {
+      skills,
+      className: "user-message-markdown",
+      lineBreaks: true,
+      parseRawHtml: false,
+      extensions: { userMessage: true, leadingWhitespace: true },
+    });
+    const chips = buttonsLabelled(screen.container, "Skill ponytail-review. Show details");
+    expect(chips).toHaveLength(1);
+    expect(chips[0]?.getAttribute("data-markdown-copy")).toBe("/ponytail-review");
+  });
+
+  it("keeps /skill literal inside prose", async () => {
+    setup();
+    await using screen = await renderText("hello /ponytail-review", {
+      skills,
+      className: "user-message-markdown",
+      lineBreaks: true,
+      parseRawHtml: false,
+      extensions: { userMessage: true, leadingWhitespace: true },
+    });
+    expect(buttonsLabelled(screen.container, "Skill ponytail-review. Show details")).toHaveLength(
+      0,
+    );
+    expect(screen.container.textContent).toContain("hello /ponytail-review");
+  });
+
+  it("keeps /skill literal in assistant messages, later paragraphs, and inline code", async () => {
+    setup();
+    await using assistantScreen = await renderText("/ponytail-review", { skills });
+    expect(
+      buttonsLabelled(assistantScreen.container, "Skill ponytail-review. Show details"),
+    ).toHaveLength(0);
+    expect(assistantScreen.container.textContent).toContain("/ponytail-review");
+
+    await using secondParaScreen = await renderText("first\n\n/ponytail-review", {
+      skills,
+      className: "user-message-markdown",
+      lineBreaks: true,
+      parseRawHtml: false,
+      extensions: { userMessage: true, leadingWhitespace: true },
+    });
+    expect(
+      buttonsLabelled(secondParaScreen.container, "Skill ponytail-review. Show details"),
+    ).toHaveLength(0);
+
+    await using codeScreen = await renderText("`/ponytail-review`", {
+      skills,
+      className: "user-message-markdown",
+      lineBreaks: true,
+      parseRawHtml: false,
+      extensions: { userMessage: true, leadingWhitespace: true },
+    });
+    expect(
+      buttonsLabelled(codeScreen.container, "Skill ponytail-review. Show details"),
+    ).toHaveLength(0);
+  });
+});

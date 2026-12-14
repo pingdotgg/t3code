@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   isPrivacyModeEnabled,
+  isSensitiveBranchName,
   persistPrivacyMode,
   PRIVACY_MODE_STORAGE_KEY,
   readPersistedPrivacyMode,
@@ -121,5 +122,22 @@ describe("privacy mode store", () => {
     setPrivacyModeEnabled(false);
     expect(isPrivacyModeEnabled()).toBe(false);
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats only non-default branch names as privacy-sensitive", () => {
+    expect(isSensitiveBranchName(null)).toBe(false);
+    expect(isSensitiveBranchName(undefined)).toBe(false);
+    expect(isSensitiveBranchName("   ")).toBe(false);
+    expect(isSensitiveBranchName("main")).toBe(false);
+    expect(isSensitiveBranchName("master")).toBe(false);
+    expect(isSensitiveBranchName("origin/main")).toBe(false);
+    expect(isSensitiveBranchName("upstream/master")).toBe(false);
+    expect(isSensitiveBranchName("refs/heads/main")).toBe(false);
+    expect(isSensitiveBranchName("refs/remotes/origin/main")).toBe(false);
+
+    expect(isSensitiveBranchName("lg/log-autofix-20261214-19")).toBe(true);
+    expect(isSensitiveBranchName("lg/main")).toBe(true);
+    expect(isSensitiveBranchName("feat/privacy-mask")).toBe(true);
+    expect(isSensitiveBranchName("release/2026.12")).toBe(true);
   });
 });

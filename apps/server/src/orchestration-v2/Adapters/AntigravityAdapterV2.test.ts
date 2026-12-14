@@ -665,12 +665,16 @@ describe("AntigravityAdapterV2 client file system", () => {
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       let writeTextFile: Parameters<RuntimeService["handleWriteTextFile"]>[0] | undefined;
       const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-log-" });
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-profile-",
+      });
       const requestLog = path.join(logs, "requests.ndjson");
       const crypto = yield* SecureRandom.SecureRandom;
       const instanceId = ProviderInstanceId.make("antigravity-containment-test");
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
+        profileDirectory,
         makeRuntime: (input) =>
           makeAntigravityAcpRuntime({
             ...input,
@@ -813,6 +817,35 @@ describe("AntigravityAdapterV2 client file system", () => {
         context("fs/read_text_file"),
       );
       assert.equal(dotDotRead.content, "dotdot");
+
+      const skillFile = path.join(profileDirectory, "config", "skills", "review", "SKILL.md");
+      yield* fileSystem.makeDirectory(path.dirname(skillFile), { recursive: true });
+      yield* fileSystem.writeFileString(skillFile, "review skill");
+      const skillRead = yield* readTextFile(
+        { sessionId: "mock-session-1", path: skillFile },
+        context("fs/read_text_file"),
+      );
+      assert.equal(skillRead.content, "review skill");
+
+      const profileToken = path.join(profileDirectory, "antigravity-acp", "acp_token.json");
+      yield* fileSystem.makeDirectory(path.dirname(profileToken), { recursive: true });
+      yield* fileSystem.writeFileString(profileToken, '{"token":"secret"}');
+      const tokenRead = yield* readTextFile(
+        { sessionId: "mock-session-1", path: profileToken },
+        context("fs/read_text_file"),
+      ).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(tokenRead), "profile credentials stay outside allowed roots");
+
+      const escapedSkillLink = path.join(profileDirectory, "config", "skills", "escaped.md");
+      yield* fileSystem.symlink(outsideFile, escapedSkillLink);
+      const escapedSkillRead = yield* readTextFile(
+        { sessionId: "mock-session-1", path: escapedSkillLink },
+        context("fs/read_text_file"),
+      ).pipe(Effect.exit);
+      assert.isTrue(
+        Exit.isFailure(escapedSkillRead),
+        "a skill symlink escaping the profile skill root is denied",
+      );
       const relativeEscape = yield* readTextFile(
         { sessionId: "mock-session-1", path: path.relative(workspace, outsideFile) },
         context("fs/read_text_file"),

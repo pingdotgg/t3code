@@ -516,7 +516,10 @@ function SubagentTimelineLink(props: {
       />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
-          <span className="min-w-0 truncate text-xs font-medium text-foreground">
+          <span
+            data-privacy="title"
+            className="min-w-0 truncate text-xs font-medium text-foreground"
+          >
             {props.title}
           </span>
           {agent?.delegationProfileName !== undefined ||
@@ -526,7 +529,7 @@ function SubagentTimelineLink(props: {
             </span>
           ) : null}
           {remote !== undefined ? (
-            <span className="shrink-0 text-xs text-muted-foreground">
+            <span data-privacy="project" className="shrink-0 text-xs text-muted-foreground">
               {t("on {environment}", { environment: remote.label })}
             </span>
           ) : null}
@@ -540,9 +543,14 @@ function SubagentTimelineLink(props: {
           {detail === null ? (
             statusLabel
           ) : detail.includes("/") && !detail.includes(" ") ? (
-            <MiddleTruncate value={detail} showTitle={false} className="flex" />
+            <MiddleTruncate
+              data-privacy="message"
+              value={detail}
+              showTitle={false}
+              className="flex"
+            />
           ) : (
-            <span className="block truncate">
+            <span data-privacy="message" className="block truncate">
               <ChatMarkdown
                 inline
                 text={sliceThoughtPreviewSource(rawDetail ?? detail)}

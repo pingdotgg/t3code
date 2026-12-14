@@ -105,6 +105,7 @@ interface TextTree {
     readonly className?: unknown;
     readonly href?: unknown;
     readonly dataInlineCode?: unknown;
+    readonly dataLeadingWhitespace?: unknown;
   };
   readonly children?: ReadonlyArray<TextTree>;
 }
@@ -167,12 +168,20 @@ function markdownThreadFindText(
     Boolean(n && !THREAD_FIND_BLOCK_TAGS.has(n.tagName ?? ""));
   const labelText = (node: TextTree): string =>
     node.value ?? (node.children ?? []).map(labelText).join("");
+  const openingNode = userMessage
+    ? (tree.children?.find(
+        (child) => !(child.type === "text" && (child.value ?? "").trim().length === 0),
+      ) ?? null)
+    : null;
+  const openingSlashParagraph =
+    openingNode?.type === "element" && openingNode.tagName === "p" ? openingNode : null;
   const visit = (
     node: TextTree,
     inPre = false,
     inlineSkills = false,
     inAnchor = false,
     rawBreak: "p" | "li" | false = false,
+    leadingSlash = false,
   ) => {
     const href = node.properties?.href ?? node.properties?.src;
     if (userMessage && typeof href === "string" && parseComposerContextHref(href)) {
@@ -242,7 +251,11 @@ function markdownThreadFindText(
       if (inlineSkills) {
         let cursor = 0;
         let rendered = "";
-        for (const { start, end, skill } of matchInlineSkills(value, skills)) {
+        for (const { start, end, skill } of matchInlineSkills(
+          value,
+          skills,
+          leadingSlash ? { leadingSlash: true } : undefined,
+        )) {
           rendered += value.slice(cursor, start) + formatProviderSkillDisplayName(skill);
           cursor = end;
         }
@@ -274,7 +287,19 @@ function markdownThreadFindText(
       (rawBreak && !block)
         ? "p"
         : false;
+    let childLeadingSlash = node === openingSlashParagraph;
     node.children?.forEach((child, i, children) => {
+      const allowLeadingSlash = childLeadingSlash;
+      if (child.type === "text" || (userMessage && child.type === "raw")) {
+        if ((child.value ?? "").trim().length > 0) childLeadingSlash = false;
+      } else if (!(
+        child.type === "element" &&
+        child.tagName === "span" &&
+        child.properties?.dataLeadingWhitespace !== undefined &&
+        labelText(child).trim().length === 0
+      )) {
+        childLeadingSlash = false;
+      }
       const [prev, next] = [children[i - 1], children[i + 1]];
       if (isLi && child.type === "text" && child.value === "\n" && isInline(prev) && isInline(next))
         if (listItemHtml.has(prev) || listItemHtml.has(next)) return breakLine();
@@ -284,6 +309,7 @@ function markdownThreadFindText(
         renderSkills,
         inAnchor || node.tagName === "a",
         isLi ? (listItemHtml.has(child) ? "li" : "p") : childBreak,
+        allowLeadingSlash,
       );
       if (child.type === "element") trimFloor = text.length;
     });

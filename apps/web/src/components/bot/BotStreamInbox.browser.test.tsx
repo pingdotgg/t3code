@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   navigate: vi.fn(),
   canUpdateBotSettings: true,
   serverConfigs: new Map() as ReadonlyMap<string, { readonly settings: unknown }>,
+  toastAdd: vi.fn(),
 }));
 
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => state.canUpdateBotSettings }));
@@ -70,8 +71,8 @@ vi.mock("../../state/use-atom-command", () => ({
     state.commands[resource.kind ?? ""] ?? vi.fn(async () => ({ _tag: "Success" })),
 }));
 vi.mock("../ui/toast", () => ({
-  toastManager: { add: vi.fn() },
-  stackedThreadToast: vi.fn(() => ({})),
+  toastManager: { add: state.toastAdd },
+  stackedThreadToast: (input: unknown) => input,
 }));
 vi.mock(import("../../lib/botHandoff"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -105,6 +106,56 @@ const triageItem = (id: string, title: string) => ({
     clarificationPrompt: "",
   },
 });
+
+const matchedTriageItem = (id: string, title: string, threadId: ThreadId) => {
+  const base = triageItem(id, title);
+  return {
+    ...base,
+    triage: {
+      ...base.triage,
+      matchedThread: {
+        threadId,
+        projectId: ProjectId.make("proj:1"),
+        projectTitle: "Business",
+        title: "Asset inventory work",
+        branch: "lg/asset-inventory-mvp",
+        reason: "Touches the same inventory schema.",
+      },
+    },
+  };
+};
+
+const multiProjectTriageItem = (id: string, title: string) => {
+  const base = triageItem(id, title);
+  return {
+    ...base,
+    triage: {
+      ...base.triage,
+      candidateProjects: [
+        { projectId: ProjectId.make("proj:1"), projectTitle: "Business" },
+        { projectId: ProjectId.make("proj:2"), projectTitle: "Platform" },
+      ],
+    },
+  };
+};
+
+const matchedMultiProjectTriageItem = (id: string, title: string, threadId: ThreadId) => {
+  const base = multiProjectTriageItem(id, title);
+  return {
+    ...base,
+    triage: {
+      ...base.triage,
+      matchedThread: {
+        threadId,
+        projectId: ProjectId.make("proj:1"),
+        projectTitle: "Business",
+        title: "Asset inventory work",
+        branch: "lg/asset-inventory-mvp",
+        reason: "Touches the same inventory schema.",
+      },
+    },
+  };
+};
 
 const watchdogItem = (title: string) => ({
   id: "watchdog:1",
@@ -258,6 +309,7 @@ function reset() {
   state.onOpenPanel.mockClear();
   state.onFocusItem.mockClear();
   state.navigate.mockClear();
+  state.toastAdd.mockClear();
   state.canUpdateBotSettings = true;
   state.serverConfigs = new Map();
 }
@@ -818,4 +870,237 @@ it("keeps the pill and dock aligned on an attention lane over a running one", as
     "1 task needs input",
   );
   expect(dockDotClass(screen.container)).toContain("text-warning");
+});
+
+it("continues a matched active thread and keeps Start new lane in the overflow menu", async () => {
+  reset();
+  const threadId = ThreadId.make("thread:existing");
+  const item = matchedTriageItem("triage:1", "Fix the narrow card", threadId);
+  state.overview = overview([item]);
+  state.commands.actOnTriage = vi.fn(async () => ({
+    _tag: "Success" as const,
+    value: {
+      ok: true,
+      action: "continue_thread",
+      threadId,
+      laneThreadId: null,
+      workItemId: null,
+      clarificationPrompt: null,
+      message: null,
+    },
+  }));
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const card = cardFor(screen.container, "triage:1");
+  expect(card.textContent).toContain("Active thread");
+  expect(card.textContent).toContain("Asset inventory work");
+  expect(card.textContent).toContain("lg/asset-inventory-mvp");
+
+  await userEvent.click(page.getByRole("button", { name: "Continue thread" }));
+  expect(state.commands.actOnTriage).toHaveBeenCalledWith({
+    environmentId: ENV,
+    input: { itemId: "triage:1", action: "continue_thread", threadId },
+  });
+  await vi.waitFor(() =>
+    expect(state.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: "env:test", threadId: "thread:existing" },
+      }),
+    ),
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Details" }));
+  expect(card.textContent).toContain("Touches the same inventory schema.");
+
+  await vi.waitFor(() => {
+    expect(
+      card.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')?.disabled,
+    ).toBe(false);
+  });
+  await userEvent.click(page.getByRole("button", { name: "More actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Start new lane" }));
+  expect(state.commands.actOnTriage).toHaveBeenLastCalledWith({
+    environmentId: ENV,
+    input: { itemId: "triage:1", action: "start_lane" },
+  });
+});
+
+it("switches the target project for a triage with multiple candidate projects", async () => {
+  reset();
+  state.overview = overview([multiProjectTriageItem("triage:1", "Fix the narrow card")]);
+  state.commands.actOnTriage = vi.fn(async () => triageSuccess("start_lane"));
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const card = cardFor(screen.container, "triage:1");
+  await userEvent.click(page.getByRole("button", { name: "Business" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Platform" }));
+  expect(card.textContent).toContain("Platform");
+
+  await userEvent.click(page.getByRole("button", { name: "Start lane" }));
+  expect(state.commands.actOnTriage).toHaveBeenCalledWith({
+    environmentId: ENV,
+    input: { itemId: "triage:1", action: "start_lane", projectId: "proj:2" },
+  });
+
+  await vi.waitFor(() => {
+    expect(
+      card.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')?.disabled,
+    ).toBe(false);
+  });
+  await userEvent.click(page.getByRole("button", { name: "More actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Add to Todo" }));
+  expect(state.commands.actOnTriage).toHaveBeenLastCalledWith({
+    environmentId: ENV,
+    input: { itemId: "triage:1", action: "add_todo", projectId: "proj:2" },
+  });
+});
+
+it("keeps legacy triage cards free of projectId and threadId", async () => {
+  reset();
+  state.overview = overview([triageItem("triage:1", "Fix the narrow card")]);
+  state.commands.actOnTriage = vi.fn(async () => triageSuccess("start_lane"));
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const card = cardFor(screen.container, "triage:1");
+  expect(card.textContent).toContain("Business");
+
+  await userEvent.click(page.getByRole("button", { name: "Start lane" }));
+  expect(state.commands.actOnTriage).toHaveBeenCalledWith({
+    environmentId: ENV,
+    input: { itemId: "triage:1", action: "start_lane" },
+  });
+
+  await vi.waitFor(() => {
+    expect(
+      card.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')?.disabled,
+    ).toBe(false);
+  });
+  await userEvent.click(page.getByRole("button", { name: "More actions" }));
+  expect(page.getByRole("menuitem", { name: "Start new lane" }).query()).toBeNull();
+  await userEvent.click(page.getByRole("menuitem", { name: "Add to Todo" }));
+  expect(state.commands.actOnTriage).toHaveBeenLastCalledWith({
+    environmentId: ENV,
+    input: { itemId: "triage:1", action: "add_todo" },
+  });
+});
+
+it("switches a matched triage to start_lane when another candidate project is selected", async () => {
+  reset();
+  const threadId = ThreadId.make("thread:existing");
+  state.overview = overview([
+    matchedMultiProjectTriageItem("triage:1", "Fix the narrow card", threadId),
+  ]);
+  state.commands.actOnTriage = vi.fn(async () => triageSuccess("start_lane"));
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const card = cardFor(screen.container, "triage:1");
+  expect(card.textContent).toContain("Active thread");
+  expect(
+    [...card.querySelectorAll('[data-privacy="project"]')].some(
+      (element) => element.textContent === "Business",
+    ),
+  ).toBe(true);
+  await expect.element(page.getByRole("button", { name: "Continue thread" })).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Business" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Platform" }));
+  await expect.element(page.getByRole("button", { name: "Start lane" })).toBeVisible();
+  expect(page.getByRole("button", { name: "Continue thread" }).query()).toBeNull();
+
+  // Switching back to the matched thread's project restores Continue thread.
+  await userEvent.click(page.getByRole("button", { name: "Platform" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Business" }));
+  await expect.element(page.getByRole("button", { name: "Continue thread" })).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Business" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Platform" }));
+  await userEvent.click(page.getByRole("button", { name: "Start lane" }));
+  expect(state.commands.actOnTriage).toHaveBeenCalledWith({
+    environmentId: ENV,
+    input: { itemId: "triage:1", action: "start_lane", projectId: "proj:2" },
+  });
+
+  await vi.waitFor(() => {
+    expect(
+      card.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')?.disabled,
+    ).toBe(false);
+  });
+  await userEvent.click(page.getByRole("button", { name: "More actions" }));
+  expect(page.getByRole("menuitem", { name: "Start new lane" }).query()).toBeNull();
+});
+
+it("hides the compact Active thread strip while triage details are expanded", async () => {
+  reset();
+  const threadId = ThreadId.make("thread:existing");
+  state.overview = overview([matchedTriageItem("triage:1", "Fix the narrow card", threadId)]);
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const card = cardFor(screen.container, "triage:1");
+  expect(card.textContent).toContain("Active thread");
+  await userEvent.click(page.getByRole("button", { name: "Details" }));
+  expect(card.textContent).not.toContain("Active thread");
+  expect(card.textContent).toContain("Asset inventory work");
+  expect(card.textContent).toContain("Thread");
+});
+
+it("shows the candidate project read-only without triage permission", async () => {
+  reset();
+  state.canUpdateBotSettings = false;
+  const threadId = ThreadId.make("thread:existing");
+  state.overview = overview([
+    matchedMultiProjectTriageItem("triage:1", "Fix the narrow card", threadId),
+  ]);
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const card = cardFor(screen.container, "triage:1");
+  expect(card.textContent).toContain("Business");
+  expect(card.textContent).toContain("Active thread");
+  expect(page.getByRole("button", { name: "Business" }).query()).toBeNull();
+  expect(page.getByRole("button", { name: "Platform" }).query()).toBeNull();
+});
+
+it("localizes the continue_thread toast instead of showing the server message", async () => {
+  reset();
+  const threadId = ThreadId.make("thread:existing");
+  state.overview = overview([matchedTriageItem("triage:1", "Fix the narrow card", threadId)]);
+  state.commands.actOnTriage = vi.fn(async () => ({
+    _tag: "Success" as const,
+    value: {
+      ok: true,
+      action: "continue_thread",
+      threadId,
+      laneThreadId: null,
+      workItemId: null,
+      clarificationPrompt: null,
+      message: "SERVER SENT",
+    },
+  }));
+  await using _screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Continue thread" }));
+  await vi.waitFor(() => expect(state.toastAdd).toHaveBeenCalled());
+  const toast = state.toastAdd.mock.calls.at(-1)?.[0] as { readonly description?: string };
+  expect(toast.description).toBe("The issue was sent to the existing thread.");
 });

@@ -10,7 +10,9 @@ import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import {
+  IssueDetail,
   IssueOperationError,
   IssueTrackerKind,
   IssueUnavailableError,
@@ -26,7 +28,6 @@ import {
   type IssueCommentsPageInput,
   type IssueCreateInput,
   type IssueCreateResult,
-  type IssueDetail,
   type IssueDetailInput,
   type IssueError,
   type IssueListEntry,
@@ -60,9 +61,11 @@ import {
   asIssueTrackerAccount,
   IssueTrackerAccount,
 } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -74,6 +77,8 @@ const SCOPE_CONCURRENCY = 4;
 // Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
 const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
+const decodeIssueDetail = Schema.decodeEffect(Schema.fromJsonString(IssueDetail));
+const encodeIssueDetail = Schema.encodeEffect(Schema.fromJsonString(IssueDetail));
 
 /** Equal by `key` alone, so the cache can run the read it carries on a miss. */
 class DetailRead implements Equal.Equal {
@@ -192,6 +197,56 @@ function viewerKey(project: ProjectTrackerBinding): string {
   return project.accountId === null ? project.host : `${project.host} ${project.accountId}`;
 }
 
+/** Project paths used to decide whether one project's workspace covers a peer's checkout. */
+function projectComparisonPaths(project: OrchestrationProjectShell): ReadonlyArray<string> {
+  return [
+    project.workspaceRoot,
+    ...(project.trackedFolders?.map((folder) => folder.path) ?? []),
+    ...(project.workspaceConfig?.roots.map((root) => root.sourcePath) ?? []),
+  ].map(normalizeProjectPathForComparison);
+}
+
+/**
+ * Orders projects that share a tracker scope deterministically: multi-repo projects that cover
+ * another project's checkout first, then multi-repo, pinned, more folders, and input order.
+ */
+export function rankScopeProjects<T extends { readonly project: OrchestrationProjectShell }>(
+  projects: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  const ranked = projects.map((entry, index) => {
+    const project = entry.project;
+    const paths = projectComparisonPaths(project);
+    const coveredPeerIds = new Set<string>();
+    for (const peer of projects) {
+      if (peer.project.id === project.id) continue;
+      const peerKey = String(peer.project.id);
+      if (coveredPeerIds.has(peerKey)) continue;
+      const peerRoot = normalizeProjectPathForComparison(peer.project.workspaceRoot);
+      if (paths.some((path) => isSameOrInsideProjectPath(path, peerRoot))) {
+        coveredPeerIds.add(peerKey);
+      }
+    }
+    const coveredPeerCount = coveredPeerIds.size;
+    const isMultiRepo =
+      (project.workspaceConfig?.roots.length ?? 0) > 1 || (project.trackedFolders?.length ?? 0) > 0;
+    const isPinned = project.pinnedAt != null;
+    const folderCount = project.workspaceConfig
+      ? project.workspaceConfig.roots.length
+      : 1 + (project.trackedFolders?.length ?? 0);
+    return { entry, index, coveredPeerCount, isMultiRepo, isPinned, folderCount };
+  });
+  return ranked
+    .toSorted(
+      (left, right) =>
+        right.coveredPeerCount - left.coveredPeerCount ||
+        Number(right.isMultiRepo) - Number(left.isMultiRepo) ||
+        Number(right.isPinned) - Number(left.isPinned) ||
+        right.folderCount - left.folderCount ||
+        left.index - right.index,
+    )
+    .map((item) => item.entry);
+}
+
 function isTrackerUnusable(error: IssueTrackerError): boolean {
   return error.reason === "missing-tool" || error.reason === "unauthenticated";
 }
@@ -277,6 +332,13 @@ export class IssueService extends Context.Service<
       },
       IssueError
     >;
+    /** Every active project bound to one tracker scope, best target first. */
+    readonly projectsForScope: (input: {
+      readonly tracker: IssueTrackerKind;
+      readonly host: string;
+      readonly scope: string;
+      readonly excludeProjectIds?: ReadonlyArray<ProjectId>;
+    }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, IssueError>;
   }
 >()("t3/issue/IssueService") {}
 
@@ -286,6 +348,9 @@ const make = Effect.gen(function* () {
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
   const requirementIssues = yield* RequirementIssues.IssueService;
+  const meituanCache = yield* Effect.serviceOption(
+    MeituanExternalStatusCache.MeituanExternalStatusCache,
+  );
   const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
@@ -568,7 +633,8 @@ const make = Effect.gen(function* () {
       const onAuthority = onHost.filter((project) => project.host === authority);
       const onTracker = onAuthority.length > 0 ? onAuthority : onHost;
       const preferFirst = (projects: ReadonlyArray<SupportedProject>) =>
-        projects.find((project) => project.project.id === ref.projectId) ?? projects[0];
+        projects.find((project) => project.project.id === ref.projectId) ??
+        rankScopeProjects(projects)[0];
       const scope = ref.scope.trim();
       const scopeLower = scope.toLowerCase();
       const serve = (candidates: ReadonlyArray<SupportedProject>) => {
@@ -692,13 +758,20 @@ const make = Effect.gen(function* () {
     const host = input.host?.trim().toLowerCase();
     const githubHost = host === undefined ? undefined : (normalizeGithubIssueHost(host) ?? host);
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
-    const scopes = new Map<string, SupportedProject>();
+    const grouped = new Map<string, SupportedProject[]>();
     for (const project of supported) {
       if (input.tracker !== undefined && project.tracker !== input.tracker) continue;
       if (host !== undefined && project.host !== (project.tracker === "github" ? githubHost : host))
         continue;
       const key = listCursorKey(project);
-      if (!scopes.has(key)) scopes.set(key, project);
+      const group = grouped.get(key);
+      if (group === undefined) grouped.set(key, [project]);
+      else group.push(project);
+    }
+    const scopes = new Map<string, SupportedProject>();
+    for (const [key, group] of grouped) {
+      const [best] = rankScopeProjects(group);
+      if (best !== undefined) scopes.set(key, best);
     }
     const continuing = input.cursors;
     const viewers = new Map<string, string>();
@@ -895,6 +968,31 @@ const make = Effect.gen(function* () {
     project: SupportedProject & { readonly writable: boolean },
     input: IssueDetailInput,
   ) {
+    const isMeituan = project.tracker === "meituan";
+    const meituanCacheKey = MeituanExternalStatusCache.meituanMepTrackerIssueCacheKey({
+      scope: project.scope,
+      id: input.key,
+    });
+    if (isMeituan && input.refresh !== true && Option.isSome(meituanCache)) {
+      const cached = yield* meituanCache.value.get({
+        service: "requirements",
+        kind: "mep_tracker_issue",
+        canonicalKey: meituanCacheKey,
+        ttlMs: MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_NON_TERMINAL_TTL_MS,
+      });
+      if (Option.isSome(cached)) {
+        const decoded = yield* decodeIssueDetail(cached.value.payloadJson).pipe(Effect.option);
+        if (Option.isSome(decoded)) {
+          return {
+            ...decoded.value,
+            projectId: project.project.id,
+            projectTitle: project.project.title,
+            writable: project.writable,
+            capabilities: project.api.capabilities,
+          };
+        }
+      }
+    }
     const target = {
       cwd: project.project.workspaceRoot,
       host: project.host,
@@ -906,23 +1004,59 @@ const make = Effect.gen(function* () {
       project.tracker === "github" && project.api.snapshotIssueRead !== undefined
         ? yield* project.api.snapshotIssueRead(target)
         : null;
-    if (snapshot === null) {
-      return toDetail(
-        project,
-        yield* project.api.getIssue(target).pipe(Effect.mapError(toIssueError("detail"))),
-      );
+    const detail =
+      snapshot === null
+        ? toDetail(
+            project,
+            yield* project.api.getIssue(target).pipe(Effect.mapError(toIssueError("detail"))),
+          )
+        : toDetail(
+            project,
+            yield* Cache.get(
+              details,
+              new DetailRead(
+                detailCacheKey(project, input.key),
+                snapshot.credentialFingerprint,
+                snapshot.read.pipe(Effect.mapError(toIssueError("detail"))),
+              ),
+            ),
+          );
+    if (isMeituan && Option.isSome(meituanCache)) {
+      const isTerminal =
+        detail.state.boardCategory === "done" || detail.state.category === "closed";
+      const encoded = yield* encodeIssueDetail(detail).pipe(Effect.option);
+      if (Option.isSome(encoded)) {
+        yield* meituanCache.value.put({
+          service: "requirements",
+          kind: "mep_tracker_issue",
+          canonicalKey: meituanCacheKey,
+          state: detail.state.category,
+          isTerminal,
+          payloadJson: encoded.value,
+        });
+      }
+      if (input.refresh === true || !isTerminal) {
+        yield* meituanCache.value.invalidate([
+          {
+            kind: "mep_issue",
+            canonicalKey: MeituanExternalStatusCache.meituanMepIssueCacheKey({
+              scope: project.scope,
+              id: input.key,
+              includeTransitions: false,
+            }),
+          },
+          {
+            kind: "mep_issue",
+            canonicalKey: MeituanExternalStatusCache.meituanMepIssueCacheKey({
+              scope: project.scope,
+              id: input.key,
+              includeTransitions: true,
+            }),
+          },
+        ]);
+      }
     }
-    return toDetail(
-      project,
-      yield* Cache.get(
-        details,
-        new DetailRead(
-          detailCacheKey(project, input.key),
-          snapshot.credentialFingerprint,
-          snapshot.read.pipe(Effect.mapError(toIssueError("detail"))),
-        ),
-      ),
-    );
+    return detail;
   });
 
   const detail: IssueService["Service"]["detail"] = Effect.fn("IssueService.detail")(
@@ -1105,6 +1239,16 @@ const make = Effect.gen(function* () {
           .pipe(
             Effect.mapError(toIssueError("setState")),
             Effect.ensuring(invalidateDetail(project, input.key)),
+            Effect.ensuring(
+              project.tracker === "meituan" && Option.isSome(meituanCache)
+                ? meituanCache.value.invalidate(
+                    MeituanExternalStatusCache.meituanMepIssueInvalidationEntries(
+                      project.scope,
+                      input.key,
+                    ),
+                  )
+                : Effect.void,
+            ),
           );
       }),
     );
@@ -1213,7 +1357,8 @@ const make = Effect.gen(function* () {
       const onAuthority = onHost.filter((project) => project.host === authority);
       const onTracker = tracker === "github" || onAuthority.length > 0 ? onAuthority : onHost;
       const preferFirst = (projects: ReadonlyArray<SupportedProject>) =>
-        projects.find((project) => project.project.id === preferredProjectId) ?? projects[0];
+        projects.find((project) => project.project.id === preferredProjectId) ??
+        rankScopeProjects(projects)[0];
       const scope = link.scope.toLowerCase();
       const serve = (candidates: ReadonlyArray<SupportedProject>) => {
         const own =
@@ -1318,6 +1463,39 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const projectsForScope: IssueService["Service"]["projectsForScope"] = Effect.fn(
+    "IssueService.projectsForScope",
+  )(function* (input) {
+    const host = input.host.trim().toLowerCase();
+    const expectedHost =
+      input.tracker === "github" ? (normalizeGithubIssueHost(host) ?? host) : host;
+    const { supported } = yield* listProjects({
+      activeOnly: true,
+      excludeProjectIds: input.excludeProjectIds,
+      host: expectedHost,
+    });
+    const scope = input.scope.trim().toLowerCase();
+    const sameHost = (candidateHost: string) => {
+      const normalized = candidateHost.trim().toLowerCase();
+      if (input.tracker !== "github") return normalized === expectedHost;
+      return (normalizeGithubIssueHost(normalized) ?? normalized) === expectedHost;
+    };
+    const matching = supported.filter(
+      (project) =>
+        project.tracker === input.tracker &&
+        project.scope.toLowerCase() === scope &&
+        sameHost(project.host),
+    );
+    const seen = new Set<ProjectId>();
+    const ordered: OrchestrationProjectShell[] = [];
+    for (const entry of rankScopeProjects(matching)) {
+      if (seen.has(entry.project.id)) continue;
+      seen.add(entry.project.id);
+      ordered.push(entry.project);
+    }
+    return ordered;
+  });
+
   return IssueService.of({
     list,
     summaries,
@@ -1333,6 +1511,7 @@ const make = Effect.gen(function* () {
     react: interactive(traced("react", react)),
     projectScope,
     resolveUrl,
+    projectsForScope,
   });
 });
 

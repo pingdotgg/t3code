@@ -1171,6 +1171,16 @@ function RightPanelTab(
           ? "needs input"
           : "running";
   const tabActivityState = sideChatState ?? subagentsTabState;
+  const privacySensitiveTabTitle =
+    surface.kind === "thread" ||
+    surface.kind === "linked-thread" ||
+    surface.kind === "workflow-run" ||
+    surface.kind === "pull-request" ||
+    surface.kind === "issue" ||
+    surface.kind === "requirement-issue" ||
+    surface.kind === "file" ||
+    (surface.kind === "work-item" && Boolean(surface.title?.trim())) ||
+    (surface.kind === "preview" && title !== t("Browser"));
   const content = (
     <>
       <PanelTabCloseButton label={t("Close {title}", { title })} onClick={() => onClose(surface)}>
@@ -1264,11 +1274,7 @@ function RightPanelTab(
             >
               <span
                 className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
-                data-privacy={
-                  surface.kind === "thread" || surface.kind === "linked-thread"
-                    ? "title"
-                    : undefined
-                }
+                data-privacy={privacySensitiveTabTitle ? "title" : undefined}
               >
                 {title}
               </span>
@@ -1281,6 +1287,8 @@ function RightPanelTab(
                 environmentId={props.environmentId}
                 title={title}
               />
+            ) : privacySensitiveTabTitle ? (
+              <span data-privacy="title">{title}</span>
             ) : (
               title
             )

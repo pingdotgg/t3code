@@ -751,6 +751,45 @@ it("keeps unknown dollar names editable when restoring and pasting a draft", asy
   expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
 });
 
+it("chips a leading /skill when restoring or pasting at prompt start, and keeps slash commands plain", async () => {
+  await using screen = await mountEditor("/babysit check PR", true, [babysit]);
+  const { editor } = screen;
+  expect(editor.state.doc.nodeAt(1)?.type.name).toBe("composer-skill");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("/babysit check PR");
+  expect(
+    editor.view.dom.querySelector('button[aria-label="Skill babysit. Show details"]'),
+  ).not.toBeNull();
+
+  await using emptyScreen = await mountEditor("", true, [babysit]);
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "/babysit");
+    emptyScreen.editor.view.dom.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+    );
+  });
+  expect(emptyScreen.editor.state.doc.nodeAt(1)?.type.name).toBe("composer-skill");
+  expect(serializeEditorDoc(emptyScreen.editor.state.doc).value).toBe("/babysit ");
+
+  await using midScreen = await mountEditor("hello ", true, [babysit]);
+  await focusAt(midScreen.editor, "end");
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "/babysit");
+    midScreen.editor.view.dom.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+    );
+  });
+  expect(serializeEditorDoc(midScreen.editor.state.doc).value).toBe("hello /babysit");
+  expect(
+    midScreen.editor.view.dom.querySelector('button[aria-label="Skill babysit. Show details"]'),
+  ).toBeNull();
+
+  await using commandScreen = await mountEditor("/compact now", true, [babysit]);
+  expect(commandScreen.editor.state.doc.nodeAt(1)?.type.name).not.toBe("composer-skill");
+  expect(serializeEditorDoc(commandScreen.editor.state.doc).value).toBe("/compact now");
+});
+
 // regression: #25180 Tiptap's paste rules styled the pasted text a second time
 it.each([
   "Read https://example.com/_handle_/status/1 and open src/__test__.tsx",

@@ -228,6 +228,8 @@ export interface CommandPaletteItem {
   readonly value: string;
   readonly searchTerms: ReadonlyArray<string>;
   readonly title: ReactNode;
+  /** Plain-text prefix shown ahead of a rich `title` (e.g. "New thread in ") so nested items keep rich components like `ProjectLabel`. */
+  readonly titlePrefix?: string;
   /** The title as plain text, for searching, when `title` is styled. */
   readonly searchTitle?: string;
   readonly description?: ReactNode;
@@ -789,7 +791,18 @@ export function buildNestedSearchItems(
         if (topLevelNames.has(title)) return [];
         const { searchTitle: _searchTitle, ...rest } = child;
         // Only the combined title: child keywords like "theme" would list every theme.
-        return [{ ...rest, title, searchTerms: [title] }];
+        return [
+          {
+            ...rest,
+            ...(typeof child.title === "string"
+              ? { title }
+              : {
+                  titlePrefix: `${prefix}${child.titlePrefix ?? ""}`,
+                  searchTitle: title,
+                }),
+            searchTerms: [title],
+          },
+        ];
       }),
     );
   });

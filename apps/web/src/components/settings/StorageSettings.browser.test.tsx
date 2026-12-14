@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
+  type ManagedWorktreeGroup,
   type ResidualWorktreesListResult,
   type StorageCleanupReport,
 } from "@t3tools/contracts";
@@ -21,23 +22,39 @@ const state = vi.hoisted(() => ({
   run: vi.fn(),
   update: vi.fn(),
   report: null as StorageCleanupReport | null,
+  managed: [] as ReadonlyArray<ManagedWorktreeGroup>,
   residuals: { directories: [], results: [] } as ResidualWorktreesListResult,
+  toastAdd: vi.fn(),
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const report = Atom.make(() => ({ _tag: "Success", value: state.report, waiting: false }));
+  const managed = Atom.make(() => ({ _tag: "Success", value: state.managed, waiting: false }));
   const residuals = Atom.make(() => ({ _tag: "Success", value: state.residuals, waiting: false }));
   const allowed = Atom.make(true);
+  const config = Atom.make(() => ({
+    environment: { capabilities: { residualWorktreeCleanup: false } },
+  }));
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      configValueAtom: (() => config) as never,
+      managedWorktrees: (() => managed) as never,
       storageCleanupReport: (() => report) as never,
       residualWorktrees: (() => residuals) as never,
       runStorageCleanup: {
         ...actual.serverEnvironment.runStorageCleanup,
+        permissionAtom: () => allowed,
+      },
+      removeManagedWorktrees: {
+        ...actual.serverEnvironment.removeManagedWorktrees,
+        permissionAtom: () => allowed,
+      },
+      restoreManagedWorktrees: {
+        ...actual.serverEnvironment.restoreManagedWorktrees,
         permissionAtom: () => allowed,
       },
       removeResidualWorktrees: {
@@ -70,10 +87,15 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       },
     }));
     return {
-      scope: { kind: "all", environmentIds: environments.map((entry) => entry.environmentId) },
+      scope: {
+        kind: "all",
+        environmentIds: environments.map((entry) => entry.environmentId),
+        members: [],
+      },
       environment: environments.length === 1 ? environments[0]! : null,
       environments,
       connectedEnvironments: environments,
+      groups: [],
       targets: state.targets,
       target: null,
     };
@@ -109,12 +131,13 @@ vi.mock(import("./settingsLayout"), async (original) => ({
 }));
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
-  return { ...actual, toastManager: { ...actual.toastManager, add: vi.fn() } };
+  return { ...actual, toastManager: { ...actual.toastManager, add: state.toastAdd } };
 });
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
 import { AppRouteModal } from "../AppRouteModal";
+import { ManagedWorktreesSettings } from "./ManagedWorktreesSettings";
 import { ResidualWorktreesSettings } from "./ResidualWorktreesSettings";
 import { StorageCleanupSections } from "./StorageSettings";
 
@@ -140,8 +163,10 @@ function setup() {
     settings: state.settings,
   }));
   state.report = null;
+  state.managed = [];
   state.run.mockReset();
   state.update.mockReset();
+  state.toastAdd.mockReset();
 }
 
 function setRetentionValues(
@@ -507,4 +532,166 @@ it("pads the residual worktrees confirmation dialog and supports selecting all c
       ],
     },
   });
+});
+
+it("lets the user close the worktree cleanup dialog via the top-right close button and continue in the background", async () => {
+  setup();
+  let resolveCleanup:
+    | ((value: {
+        _tag: "Success";
+        value: ReadonlyArray<{ id: string; outcome: "removed"; detail: string }>;
+      }) => void)
+    | null = null;
+  state.run.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveCleanup = resolve;
+      }),
+  );
+  state.residuals = {
+    directories: [
+      {
+        id: "/Users/dev/.t3/worktrees/workspace-bg/t3code",
+        path: "/Users/dev/.t3/worktrees/workspace-bg/t3code",
+        fingerprint: "fp-bg",
+        kind: "worktree",
+        bytes: 4096,
+        threads: [],
+        reason: null,
+      },
+    ],
+    results: [],
+  };
+
+  await using screen = await render(
+    <RegistryProvider>
+      <ResidualWorktreesSettings environmentId={EnvironmentId.make("env-a")} />
+    </RegistryProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Clean historical leftovers" }));
+  await expect.element(page.getByText("Select cleanable (1)")).toBeVisible();
+  await userEvent.click(page.getByText("Select cleanable (1)"));
+  await userEvent.click(screen.getByRole("button", { name: "Permanently delete selected (1)" }));
+
+  const closeButton = page.getByRole("button", { name: "Close" });
+  await expect.element(closeButton).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Permanently delete" }));
+  await expect.element(page.getByRole("button", { name: "Cleaning..." })).toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "Continue in background" })).toBeEnabled();
+
+  await userEvent.click(closeButton);
+  await expect.element(page.getByRole("button", { name: "Cleaning..." })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Cleaning worktrees in the background...")).toBeVisible();
+
+  resolveCleanup!({
+    _tag: "Success",
+    value: [
+      {
+        id: "/Users/dev/.t3/worktrees/workspace-bg/t3code",
+        outcome: "removed",
+        detail: "Removed.",
+      },
+    ],
+  });
+  await expect
+    .element(screen.getByText("Cleaning worktrees in the background..."))
+    .not.toBeInTheDocument();
+  expect(state.toastAdd).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "info", title: "Cleaning worktrees in the background" }),
+  );
+  expect(state.toastAdd).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "success", title: "Worktree cleanup finished" }),
+  );
+});
+
+it("keeps managed worktree cleanup running and notifies even if settings closes before completion", async () => {
+  setup();
+  state.targets = [{ environmentId: "env-a", settings: state.settings }];
+  let resolveCleanup:
+    | ((value: {
+        _tag: "Success";
+        value: ReadonlyArray<{ id: string; outcome: "removed"; detail: string }>;
+      }) => void)
+    | null = null;
+  state.run.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveCleanup = resolve;
+      }),
+  );
+  state.managed = [
+    {
+      id: "group-1",
+      fingerprint: "fp-1",
+      actions: { remove: true, restore: false },
+      projectId: ProjectId.make("project-1"),
+      projectTitle: "beidou",
+      title: "Cleanup target group",
+      threads: [{ id: ThreadId.make("t-1"), title: "Cleanup target group" }],
+      resources: [
+        {
+          path: "/Users/dev/.t3/worktrees/workspace-1/beidou",
+          name: "beidou",
+          branch: "feature/test",
+          present: true,
+          inspection: "linked",
+          branchSource: "git",
+          ignoredFiles: true,
+        },
+      ],
+      status: "ready",
+      recoveryPending: false,
+      reason: null,
+    },
+  ];
+
+  const screen = await render(
+    <RegistryProvider>
+      <ManagedWorktreesSettings />
+    </RegistryProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Clean worktrees" }));
+  await expect.element(page.getByRole("button", { name: "Close" })).toBeVisible();
+
+  const ignoredCheckbox = page.getByRole("checkbox", { name: /Also delete ignored files/ });
+  await userEvent.click(ignoredCheckbox);
+  await userEvent.click(page.getByRole("button", { name: "Clean 1 groups (1 worktrees)" }));
+  await expect.element(ignoredCheckbox).toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "Continue in background" })).toBeEnabled();
+
+  // Simulate closing the whole Settings view directly without clicking the modal's Close button.
+  await screen.unmount();
+
+  resolveCleanup!({
+    _tag: "Success",
+    value: [
+      {
+        id: "group-1",
+        outcome: "removed",
+        detail: "Worktrees removed. Branches and thread history retained.",
+      },
+    ],
+  });
+  await vi.waitFor(() => {
+    expect(state.toastAdd).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "success",
+        title: "Worktree cleanup finished",
+        description: "1 items removed",
+      }),
+    );
+  });
+
+  // Re-opening Settings still shows the completed cleanup results.
+  await using remounted = await render(
+    <RegistryProvider>
+      <ManagedWorktreesSettings />
+    </RegistryProvider>,
+  );
+  await expect
+    .element(remounted.getByText(/Worktrees removed\. Branches and thread history retained\./))
+    .toBeVisible();
 });

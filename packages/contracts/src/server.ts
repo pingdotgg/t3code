@@ -1132,6 +1132,22 @@ export const BotRouterInboxIssueCreatePayload = Schema.Struct({
 });
 export type BotRouterInboxIssueCreatePayload = typeof BotRouterInboxIssueCreatePayload.Type;
 
+export const BotRouterTriageProjectCandidate = Schema.Struct({
+  projectId: ProjectId,
+  projectTitle: TrimmedNonEmptyString,
+});
+export type BotRouterTriageProjectCandidate = typeof BotRouterTriageProjectCandidate.Type;
+
+export const BotRouterTriageMatchedThread = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  projectTitle: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  branch: Schema.NullOr(TrimmedNonEmptyString),
+  reason: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+});
+export type BotRouterTriageMatchedThread = typeof BotRouterTriageMatchedThread.Type;
+
 /**
  * A read-only pre-triage of one newly opened or newly assigned issue. It never writes the tracker,
  * never edits code, and never opens a pull request; the three summary lines are all the reader
@@ -1154,11 +1170,16 @@ export const BotRouterInboxTriagePayload = Schema.Struct({
   /** Line 3: what is missing or needs clarifying. */
   missingInfo: Schema.String.check(Schema.isMaxLength(320)),
   clarificationPrompt: Schema.String.check(Schema.isMaxLength(1_200)),
+  candidateProjects: Schema.optional(
+    Schema.Array(BotRouterTriageProjectCandidate).check(Schema.isMaxLength(16)),
+  ),
+  matchedThread: Schema.optional(BotRouterTriageMatchedThread),
 });
 export type BotRouterInboxTriagePayload = typeof BotRouterInboxTriagePayload.Type;
 
 export const BotRouterTriageAction = Schema.Literals([
   "start_lane",
+  "continue_thread",
   "clarify",
   "add_todo",
   "ignore",
@@ -1168,6 +1189,8 @@ export type BotRouterTriageAction = typeof BotRouterTriageAction.Type;
 export const BotRouterActOnTriageInput = Schema.Struct({
   itemId: TrimmedNonEmptyString,
   action: BotRouterTriageAction,
+  projectId: Schema.optional(ProjectId),
+  threadId: Schema.optional(ThreadId),
 });
 export type BotRouterActOnTriageInput = typeof BotRouterActOnTriageInput.Type;
 
@@ -2139,5 +2162,54 @@ export class ServerSelfUpdateError extends Schema.TaggedError<
 }) {
   override get message(): string {
     return `Server update failed: ${this.reason}`;
+  }
+}
+
+export const SpotlightExclusionStatus = Schema.Struct({
+  available: Schema.Boolean,
+  directory: TrimmedNonEmptyString,
+  excluded: Schema.Boolean,
+  excludedByParent: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type SpotlightExclusionStatus = typeof SpotlightExclusionStatus.Type;
+
+export const ServerSetSpotlightExclusionInput = Schema.Struct({
+  excluded: Schema.Boolean,
+});
+export type ServerSetSpotlightExclusionInput = typeof ServerSetSpotlightExclusionInput.Type;
+
+export const SpotlightExclusionErrorReason = Schema.Literals([
+  "unsupported",
+  "unavailable",
+  "invalid_directory",
+  "read_failed",
+  "write_failed",
+  "verification_failed",
+]);
+export type SpotlightExclusionErrorReason = typeof SpotlightExclusionErrorReason.Type;
+
+export class SpotlightExclusionError extends Schema.TaggedError<
+  SpotlightExclusionError,
+  { readonly brand: unique symbol }
+>()("SpotlightExclusionError", {
+  reason: SpotlightExclusionErrorReason,
+  status: Schema.optional(Schema.Int),
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    switch (this.reason) {
+      case "unsupported":
+        return "Spotlight Search Privacy exclusion is only supported on macOS.";
+      case "unavailable":
+        return "macOS Spotlight Search Privacy controls are unavailable on this system.";
+      case "invalid_directory":
+        return "The T3 data directory does not exist or is not a directory.";
+      case "read_failed":
+        return "Could not read the macOS Spotlight Search Privacy list.";
+      case "write_failed":
+        return "Could not update the macOS Spotlight Search Privacy list.";
+      case "verification_failed":
+        return "Could not confirm the macOS Spotlight Search Privacy update.";
+    }
   }
 }

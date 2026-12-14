@@ -35,6 +35,7 @@ export function PullRequestCommentBody({
         onFocusCapture={() => setExpanded(true)}
       >
         <div
+          data-privacy="message"
           ref={(element) => {
             if (element === null) return;
             return observeResize(element, ([entry]) => {

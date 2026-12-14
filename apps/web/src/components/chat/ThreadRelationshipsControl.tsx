@@ -265,11 +265,19 @@ function relationshipThreadTitle(input: {
 }
 
 /** The full title, since the row truncates it, with what a click does. */
-function LineageTooltipContent(props: { readonly title: string; readonly hint: string }) {
+function LineageTooltipContent(props: {
+  readonly title: string;
+  readonly hint: string;
+  readonly hintDataPrivacy?: "project" | "title" | undefined;
+}) {
   return (
     <>
-      <span className="block font-medium">{props.title}</span>
-      <span className="block text-muted-foreground">{props.hint}</span>
+      <span data-privacy="title" className="block font-medium">
+        {props.title}
+      </span>
+      <span data-privacy={props.hintDataPrivacy} className="block text-muted-foreground">
+        {props.hint}
+      </span>
     </>
   );
 }
@@ -380,7 +388,9 @@ function RemoteSubagentRow(props: {
           <span
             className={`flex max-w-1/2 shrink-0 gap-1 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"}`}
           >
-            <span className="truncate">{t("on {name}", { name: remoteChild.label })}</span>
+            <span data-privacy="project" className="truncate">
+              {t("on {name}", { name: remoteChild.label })}
+            </span>
             <span className="shrink-0 tabular-nums">
               ·{" "}
               {showElapsed ? (
@@ -399,6 +409,7 @@ function RemoteSubagentRow(props: {
                 ? gt`Read the thread on ${{ label: remoteChild.label }}`
                 : t("Open on {name}", { name: remoteChild.label })
             }
+            hintDataPrivacy="project"
           />
         </TooltipPopup>
       </Tooltip>
@@ -486,7 +497,10 @@ function DelegatedFromRow(props: {
             </span>
           </span>
           {label ? (
-            <span className="max-w-1/2 shrink-0 truncate text-2xs text-muted-foreground">
+            <span
+              data-privacy="project"
+              className="max-w-1/2 shrink-0 truncate text-2xs text-muted-foreground"
+            >
               {t("on {name}", { name: label })}
             </span>
           ) : null}
@@ -501,6 +515,7 @@ function DelegatedFromRow(props: {
                   })
                 : t("Open parent agent on {name}", { name: environment.label })
             }
+            hintDataPrivacy={environment !== null || label ? "project" : undefined}
           />
         </TooltipPopup>
       </Tooltip>
@@ -1028,7 +1043,7 @@ export function ThreadRelationshipsPanel(props: {
         <span className="min-w-0 flex-1">
           <span
             className="block truncate text-left text-sm font-medium leading-4 text-foreground/85"
-            data-privacy={workflowGroup === undefined ? "title" : undefined}
+            data-privacy="title"
           >
             {threadTitle}
           </span>

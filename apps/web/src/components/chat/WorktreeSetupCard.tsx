@@ -23,6 +23,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { useNowSecond } from "~/hooks/useNowSecond";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { WorkLogRow } from "./WorkLog";
@@ -275,7 +276,11 @@ function SetupDetails({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {
         <>
           <dt className="text-foreground/80">{t("Branch")}</dt>
           <dd className="min-w-0 font-mono">
-            <MiddleTruncate value={snapshot.branch} className="flex" />
+            <MiddleTruncate
+              data-privacy={isSensitiveBranchName(snapshot.branch) ? "title" : undefined}
+              value={snapshot.branch}
+              className="flex"
+            />
           </dd>
         </>
       ) : null}
@@ -283,7 +288,11 @@ function SetupDetails({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {
         <>
           <dt className="text-foreground/80">{t("Base")}</dt>
           <dd className="min-w-0 font-mono">
-            <MiddleTruncate value={snapshot.baseRef} className="flex" />
+            <MiddleTruncate
+              data-privacy={isSensitiveBranchName(snapshot.baseRef) ? "title" : undefined}
+              value={snapshot.baseRef}
+              className="flex"
+            />
           </dd>
         </>
       ) : null}
@@ -291,7 +300,7 @@ function SetupDetails({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {
         <>
           <dt className="text-foreground/80">{t("Path")}</dt>
           <dd className="min-w-0 font-mono">
-            <MiddleTruncate value={snapshot.worktreePath} className="flex" />
+            <MiddleTruncate data-privacy="project" value={snapshot.worktreePath} className="flex" />
           </dd>
         </>
       ) : null}

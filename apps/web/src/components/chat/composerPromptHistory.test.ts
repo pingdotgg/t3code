@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildComposerPromptHistoryEntries,
   recallableComposerPrompt,
+  recallComposerMessage,
   stepComposerPromptHistory,
   type ComposerPromptHistoryPosition,
 } from "./composerPromptHistory";
@@ -29,6 +30,22 @@ describe("recallableComposerPrompt", () => {
       "Look at [Terminal](t3-context://v1/terminal/term-1) please\n    indented  code\n![image](t3-context://v1/image/img-1)";
     expect(recallableComposerPrompt(sent)).toBe("Look at please\n    indented  code");
     expect(recallableComposerPrompt("![image](t3-context://v1/image/img-1)")).toBe("");
+  });
+});
+
+describe("recallComposerMessage", () => {
+  it("restores the trailing space for a recalled bare leading /skill", () => {
+    const isLeadingSlashSkill = (name: string) => name.toLowerCase() === "ponytail-review";
+    expect(
+      recallComposerMessage(
+        { text: "/Ponytail-Review", context: undefined },
+        new Map(),
+        isLeadingSlashSkill,
+      ).prompt,
+    ).toBe("/Ponytail-Review ");
+    expect(recallComposerMessage({ text: "/Ponytail-Review", context: undefined }).prompt).toBe(
+      "/Ponytail-Review",
+    );
   });
 });
 

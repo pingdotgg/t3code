@@ -274,6 +274,10 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     releaseToastHold();
   };
 
+  const projectLabel = (
+    <span data-privacy="project">{project?.repositoryIdentity?.displayName ?? project?.title}</span>
+  );
+
   return (
     <Dialog
       open
@@ -295,8 +299,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             </DialogTitle>
             <DialogDescription>
               <T>
-                Clone <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var> and
-                bring the local files git does not track.
+                Clone <Var>{projectLabel}</Var> and bring the local files git does not track.
               </T>
             </DialogDescription>
           </DialogHeader>
@@ -308,10 +311,15 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     kind={resolveEnvironmentMachineKind(source?.serverConfig ?? null)}
                     className="size-3.5 shrink-0"
                   />
-                  <span className="truncate">{source?.label ?? gt`This machine`}</span>
+                  <span data-privacy={source?.label ? "project" : undefined} className="truncate">
+                    {source?.label ?? gt`This machine`}
+                  </span>
                 </span>
                 <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
-                  <MiddleTruncate value={project?.workspaceRoot ?? ""} />
+                  <MiddleTruncate
+                    data-privacy={project?.workspaceRoot ? "project" : undefined}
+                    value={project?.workspaceRoot ?? ""}
+                  />
                 </span>
               </div>
               <div className="flex w-28 flex-col items-center gap-0.5 text-muted-foreground text-xs">
@@ -348,14 +356,14 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                       {target ? (
                         <EnvironmentMachineIcon kind={target.machine} className="size-3.5" />
                       ) : null}
-                      <SelectValue />
+                      <SelectValue data-privacy={target?.label ? "project" : undefined} />
                     </SelectTrigger>
                     <SelectPopup>
                       {targets.map((t) => (
                         <SelectItem key={t.environmentId} value={t.environmentId}>
                           <span className="inline-flex items-center gap-1.5">
                             <EnvironmentMachineIcon kind={t.machine} className="size-3" />
-                            {t.label}
+                            <span data-privacy="project">{t.label}</span>
                           </span>
                         </SelectItem>
                       ))}
@@ -366,11 +374,16 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     {target ? (
                       <EnvironmentMachineIcon kind={target.machine} className="size-3.5 shrink-0" />
                     ) : null}
-                    <span className="truncate">{target?.label ?? gt`No machine available`}</span>
+                    <span data-privacy={target?.label ? "project" : undefined} className="truncate">
+                      {target?.label ?? gt`No machine available`}
+                    </span>
                   </span>
                 )}
                 <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
-                  <MiddleTruncate value={destinationPath} />
+                  <MiddleTruncate
+                    data-privacy={destinationPath ? "project" : undefined}
+                    value={destinationPath}
+                  />
                 </span>
               </div>
             </div>

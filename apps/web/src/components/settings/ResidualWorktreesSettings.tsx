@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { formatBytes } from "../../lib/formatBytes";
 import { useEnvironmentQuery } from "../../state/query";
@@ -20,6 +20,12 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
 } from "../ui/alert-dialog";
+import {
+  notifyWorktreeCleanupBackgrounded,
+  notifyWorktreeCleanupFinished,
+  setWorktreeCleanupActive,
+  useWorktreeCleanupState,
+} from "./worktreeCleanupState";
 
 export function ResidualWorktreesSettings({ environmentId }: { environmentId: EnvironmentId }) {
   const t = useUiTranslation();
@@ -34,25 +40,50 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirmation, setConfirmation] = useState<ReadonlyArray<ResidualWorktree> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { active: busy } = useWorktreeCleanupState("residual", environmentId);
+  const backgroundedCleanupRef = useRef(false);
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifetime so in-flight background cleanup notifies if the settings view closes
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const rows = query.data?.directories ?? [];
   const results = query.data?.results ?? [];
   const eligible = rows.filter((row) => row.reason === null);
   const allSelected = eligible.length > 0 && eligible.every((row) => selected.has(row.id));
   const selection = eligible.filter((row) => selected.has(row.id));
+  const dismissConfirmation = () => {
+    if (busy && !backgroundedCleanupRef.current) {
+      backgroundedCleanupRef.current = true;
+      notifyWorktreeCleanupBackgrounded(t);
+    }
+    setConfirmation(null);
+  };
   const clean = async () => {
     if (!confirmation || busy) return;
-    setBusy(true);
+    const targets = confirmation.map(({ id, fingerprint }) => ({ id, fingerprint }));
+    backgroundedCleanupRef.current = false;
+    setWorktreeCleanupActive("residual", environmentId, true);
     setError(null);
     const result = await remove({
       environmentId,
-      input: { targets: confirmation.map(({ id, fingerprint }) => ({ id, fingerprint })) },
-    }).finally(() => setBusy(false));
+      input: { targets },
+    }).finally(() => setWorktreeCleanupActive("residual", environmentId, false));
+    const ranInBackground = backgroundedCleanupRef.current || !mountedRef.current;
+    backgroundedCleanupRef.current = false;
     if (result._tag === "Success") {
-      setConfirmation(null);
-      setSelected(new Set());
+      if (mountedRef.current) {
+        setConfirmation(null);
+        setSelected(new Set());
+      }
       query.refresh();
-    } else if (!isAtomCommandInterrupted(result))
+      if (ranInBackground) {
+        notifyWorktreeCleanupFinished(result.value, t);
+      }
+    } else if (!isAtomCommandInterrupted(result) && mountedRef.current)
       setError(String(squashAtomCommandFailure(result)));
   };
   return (
@@ -100,6 +131,11 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
               </label>
             ) : null}
           </div>
+          {busy && confirmation === null ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              {t("Cleaning worktrees in the background...")}
+            </p>
+          ) : null}
           {query.isPending ? (
             <p role="status" className="text-xs">
               {t("Checking worktrees...")}
@@ -130,7 +166,10 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
                     }
                   />
                 </span>
-                <code className="min-w-0 select-text break-all font-mono text-xs leading-5">
+                <code
+                  data-privacy="project"
+                  className="min-w-0 select-text break-all font-mono text-xs leading-5"
+                >
                   {row.path}
                 </code>
               </label>
@@ -147,12 +186,13 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
               <p className="wrap-anywhere text-xs text-muted-foreground">
                 {row.threads.length === 0
                   ? t("No linked threads")
-                  : row.threads
-                      .map(
-                        (thread) =>
-                          `${thread.title} (${t(thread.deleted ? "Deleted thread" : "Thread still exists")})`,
-                      )
-                      .join(" · ")}
+                  : row.threads.map((thread, index) => (
+                      <span key={thread.id}>
+                        {index > 0 ? " · " : null}
+                        <span data-privacy="title">{thread.title}</span> (
+                        {t(thread.deleted ? "Deleted thread" : "Thread still exists")})
+                      </span>
+                    ))}
               </p>
               {row.reason ? (
                 <p className="wrap-anywhere text-xs text-muted-foreground">{t(row.reason)}</p>
@@ -192,10 +232,10 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
       <AlertDialog
         open={confirmation !== null}
         onOpenChange={(value) => {
-          if (!value && !busy) setConfirmation(null);
+          if (!value) dismissConfirmation();
         }}
       >
-        <AlertDialogPopup>
+        <AlertDialogPopup showCloseButton>
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t("Permanently delete {count} folders?", { count: confirmation?.length ?? 0 })}
@@ -241,8 +281,8 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
             </p>
           ) : null}
           <AlertDialogFooter>
-            <Button variant="outline" disabled={busy} onClick={() => setConfirmation(null)}>
-              {t("Cancel")}
+            <Button variant="outline" onClick={dismissConfirmation}>
+              {busy ? t("Continue in background") : t("Cancel")}
             </Button>
             <Button variant="destructive" disabled={!allowed || busy} onClick={() => void clean()}>
               {t(busy ? "Cleaning..." : "Permanently delete")}

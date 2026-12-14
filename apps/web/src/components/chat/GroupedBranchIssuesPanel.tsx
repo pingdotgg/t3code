@@ -26,6 +26,7 @@ import {
 import { useContext, useState, type ReactNode } from "react";
 import * as Schema from "effect/Schema";
 import { cn, randomUUID } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
@@ -130,11 +131,17 @@ function BranchRow({
               />
             }
           >
-            <MiddleTruncate value={target.branch} showTitle={false} />
+            <MiddleTruncate
+              data-privacy={isSensitiveBranchName(target.branch) ? "title" : undefined}
+              value={target.branch}
+              showTitle={false}
+            />
           </TooltipTrigger>
           <TooltipPopup>
-            <div>{target.branch}</div>
-            <div>{target.cwd}</div>
+            <div data-privacy={isSensitiveBranchName(target.branch) ? "title" : undefined}>
+              {target.branch}
+            </div>
+            <div data-privacy="project">{target.cwd}</div>
           </TooltipPopup>
         </Tooltip>
         {!issue && !target.published ? (
@@ -228,7 +235,7 @@ function IssueCard({
     <article className="overflow-hidden rounded-lg border border-border/60 bg-background/35">
       <div className="px-2.5 py-2">
         <div className="mb-0.5 flex flex-wrap items-center gap-x-2 text-2xs text-muted-foreground">
-          <span className="truncate">
+          <span data-privacy="title" className="truncate">
             {issue.provider === "meituan" ? "MEP" : issue.repository} · #{issue.id}
           </span>
           {issue.state ? <span>{issue.state}</span> : null}
@@ -243,7 +250,7 @@ function IssueCard({
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
           >
-            {issue.title}
+            <span data-privacy="title">{issue.title}</span>
           </button>
           <div className="flex shrink-0 items-center gap-0.5">
             <Tooltip>
@@ -519,7 +526,7 @@ export function GroupedBranchIssuesPanel({
             className="rounded-lg border border-border/60 bg-background/35 px-2.5 py-2"
           >
             <div className="mb-0.5 flex items-center gap-x-1.5 text-2xs text-muted-foreground">
-              <span className="truncate">
+              <span data-privacy="title" className="truncate">
                 {item.issue!.provider === "meituan" ? "MEP" : item.issue!.repository} · #
                 {item.issue!.id}
               </span>
@@ -535,7 +542,7 @@ export function GroupedBranchIssuesPanel({
                   issueScope: item.issue!.repository,
                 }}
               >
-                {item.title}
+                <span data-privacy="title">{item.title}</span>
               </RequirementsLink>
               <Tooltip>
                 <TooltipTrigger

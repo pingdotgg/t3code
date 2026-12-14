@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -113,6 +114,7 @@ export function PullRequestBaseBranch({
   readonly iconClassName?: string;
 }) {
   const t = useUiTranslation();
+  const sensitiveBase = isSensitiveBranchName(baseBranch);
   const label = (
     <>
       {stacked ? (
@@ -122,7 +124,11 @@ export function PullRequestBaseBranch({
         />
       ) : null}
       <code className="flex min-w-0">
-        <MiddleTruncate value={baseBranch} showTitle={false} />
+        <MiddleTruncate
+          data-privacy={sensitiveBase ? "title" : undefined}
+          value={baseBranch}
+          showTitle={false}
+        />
       </code>
     </>
   );
@@ -146,7 +152,17 @@ export function PullRequestBaseBranch({
       render={
         <span className="inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1">{label}</span>
       }
-      label={stacked ? t("Stacked on {branch}", { branch: baseBranch }) : baseBranch}
+      label={
+        sensitiveBase ? (
+          <span data-privacy="title">
+            {stacked ? t("Stacked on {branch}", { branch: baseBranch }) : baseBranch}
+          </span>
+        ) : stacked ? (
+          t("Stacked on {branch}", { branch: baseBranch })
+        ) : (
+          baseBranch
+        )
+      }
       side="top"
     />
   );

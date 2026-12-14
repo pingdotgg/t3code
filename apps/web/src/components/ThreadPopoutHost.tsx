@@ -3,12 +3,13 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { botLaneTargetThreadId, effectiveBotName, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Option } from "effect";
-import { T } from "gt-react";
+import { msg, T, useMessages } from "gt-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { usePrivacyModeEnabled } from "../privacy/privacyMode";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
@@ -39,6 +40,8 @@ import { SharedTooltipProvider } from "./ui/shared-tooltip";
 const ChatView = lazy(() => import("./ChatView"));
 
 function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
+  const m = useMessages();
+  const privacyModeEnabled = usePrivacyModeEnabled();
   const navigate = useNavigate();
   const { threadRef } = popout;
   const shell = useQuietThreadShell(threadRef);
@@ -59,8 +62,11 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
     shell === null ? threadRef.threadId : null,
   );
   const resolvedTitle = shell?.title ?? Option.getOrNull(unlistedDetail.data)?.thread.title;
-  const windowTitle =
-    laneTargetThreadId !== null
+  const windowTitle = privacyModeEnabled
+    ? isBot && laneTargetThreadId === null
+      ? botName
+      : m(msg("Thread"))
+    : laneTargetThreadId !== null
       ? resolvedTitle?.trim() || botName
       : isBot
         ? botName

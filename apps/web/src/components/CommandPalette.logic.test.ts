@@ -1,8 +1,10 @@
+import { createElement } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
+  buildNestedSearchItems,
   buildProjectActionItems,
   buildThreadActionItems,
   filterCommandPaletteGroups,
@@ -370,5 +372,43 @@ describe("command palette search return", () => {
     state = reduceCommandPaletteSearchState(state, { type: "back" });
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
+  });
+
+  it("preserves rich child titles with a plain prefix in nested search suggestions", () => {
+    const richTitle = createElement("span", { "data-privacy": "project" }, "Acme Secret Demo");
+    const [nested] = buildNestedSearchItems(
+      [
+        {
+          kind: "submenu",
+          value: "action:new-thread-in",
+          title: "New thread in...",
+          searchTerms: ["new thread"],
+          icon: null,
+          addonIcon: null,
+          groups: [
+            {
+              value: "projects",
+              label: "Projects",
+              items: [
+                {
+                  kind: "action",
+                  value: "new-thread-in:p1",
+                  title: richTitle,
+                  searchTitle: "Acme Secret Demo",
+                  searchTerms: ["Acme Secret Demo"],
+                  icon: null,
+                  run: async () => undefined,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      "Acme",
+    );
+
+    expect(nested?.title).toBe(richTitle);
+    expect(nested?.titlePrefix).toBe("New thread in ");
+    expect(nested?.searchTitle).toBe("New thread in Acme Secret Demo");
   });
 });

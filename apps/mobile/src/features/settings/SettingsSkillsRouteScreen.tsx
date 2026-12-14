@@ -33,6 +33,7 @@ import {
   skillFailure,
   skillConfigurationJob,
   skillConfigurationFeedback,
+  skillCanCheckUpdates,
   skillNextCheck,
   skillSourceName,
   skillSourceFailure,
@@ -874,7 +875,7 @@ function Skill({
           <View className="flex-row flex-wrap gap-2">
             <ControlPill
               label={t("Check updates")}
-              disabled={disabled || !sourceEnabled}
+              disabled={disabled || !skillCanCheckUpdates(skill, data.sources)}
               onPress={() => void mutate({ type: "check", id: skill.id })}
             />
             <ControlPill
@@ -1301,8 +1302,12 @@ function EnvironmentSkills({ environmentId }: { environmentId: EnvironmentId }) 
   const detail = detailKey
     ? skillRows(data, "", "all", true).rows.find((row) => row.key === detailKey)
     : undefined;
-  const selectedSourceDisabled = chosen.some(
-    (skill) => !data.sources.some((source) => source.id === skill.sourceId && source.enabled),
+  const chosenCheckable = chosen.filter((skill) => skillCanCheckUpdates(skill, data.sources));
+  const chosenUpdatable = chosen.filter(
+    (skill) =>
+      skill.availableDigest &&
+      skill.policy !== "pinned" &&
+      data.sources.some((source) => source.id === skill.sourceId && source.enabled),
   );
   const selectionActions = selecting && tab === "skills" && (
     <View
@@ -1355,12 +1360,12 @@ function EnvironmentSkills({ environmentId }: { environmentId: EnvironmentId }) 
                   {
                     id: "check",
                     title: t("Check updates"),
-                    attributes: { disabled: disabled || selectedSourceDisabled },
+                    attributes: { disabled: disabled || chosenCheckable.length === 0 },
                   },
                   {
                     id: "update",
                     title: t("Apply available updates"),
-                    attributes: { disabled: disabled || selectedSourceDisabled },
+                    attributes: { disabled: disabled || chosenUpdatable.length === 0 },
                   },
                   ...Object.entries(skillPolicies)
                     .filter(([id]) => id !== "manual")
@@ -1383,28 +1388,27 @@ function EnvironmentSkills({ environmentId }: { environmentId: EnvironmentId }) 
               return;
             }
             if (disabled) return;
-            if ((action === "check" || action === "update") && selectedSourceDisabled) return;
             if (action === "adopt") {
               if (!previewing) void preview(discovered);
               return;
             }
-            if (action === "check")
+            if (action === "check") {
+              if (!chosenCheckable.length) return;
               void mutate({
                 type: "batch",
-                operations: chosen.map((skill) => ({ type: "check", id: skill.id })),
+                operations: chosenCheckable.map((skill) => ({ type: "check", id: skill.id })),
               });
-            else if (action === "update")
+            } else if (action === "update") {
+              if (!chosenUpdatable.length) return;
               void mutate({
                 type: "batch",
-                operations: chosen
-                  .filter((skill) => skill.availableDigest && skill.policy !== "pinned")
-                  .map((skill) => ({
-                    type: "update",
-                    id: skill.id,
-                    digest: skill.availableDigest!,
-                  })),
+                operations: chosenUpdatable.map((skill) => ({
+                  type: "update",
+                  id: skill.id,
+                  digest: skill.availableDigest!,
+                })),
               });
-            else {
+            } else {
               const policy = Object.keys(skillPolicies).find((id) => action === `policy:${id}`) as
                 | SkillUpdatePolicy
                 | undefined;

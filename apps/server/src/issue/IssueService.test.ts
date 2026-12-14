@@ -26,6 +26,10 @@ import {
 
 import { PersistenceSqlError } from "../persistence/Errors.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as Settings from "../serverSettings.ts";
+import { TestClock } from "effect/testing";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -33,6 +37,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as WorkflowForge from "../workflows/WorkflowForge.ts";
 import * as IssueService from "./IssueService.ts";
+import { rankScopeProjects } from "./IssueService.ts";
 import * as RequirementIssues from "../sourceControl/IssueService.ts";
 import { RequirementIssueError } from "@t3tools/contracts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
@@ -87,12 +92,20 @@ function project(input: {
   readonly repository?: string;
   readonly provider?: string;
   readonly host?: string;
+  readonly title?: string;
+  readonly workspaceRoot?: string;
+  readonly trackedFolders?: OrchestrationProjectShell["trackedFolders"];
+  readonly workspaceConfig?: OrchestrationProjectShell["workspaceConfig"];
+  readonly pinnedAt?: OrchestrationProjectShell["pinnedAt"];
 }): OrchestrationProjectShell {
   const host = input.host ?? "github.com";
   return {
     id: input.id as ProjectId,
-    title: input.id,
-    workspaceRoot: `/w/${input.id}`,
+    title: input.title ?? input.id,
+    workspaceRoot: input.workspaceRoot ?? `/w/${input.id}`,
+    ...(input.trackedFolders === undefined ? {} : { trackedFolders: input.trackedFolders }),
+    ...(input.workspaceConfig === undefined ? {} : { workspaceConfig: input.workspaceConfig }),
+    ...(input.pinnedAt === undefined ? {} : { pinnedAt: input.pinnedAt }),
     ...(input.repository
       ? {
           repositoryIdentity: {
@@ -165,7 +178,7 @@ function fakeTracker(overrides: Partial<IssueTrackerApi> = {}): IssueTrackerApi 
   };
 }
 
-function makeService(input: {
+interface MakeServiceInput {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly refreshedProject?: () => OrchestrationProjectShell;
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
@@ -176,62 +189,77 @@ function makeService(input: {
   readonly readBindings?: ReturnType<
     IssueTrackerBindings.IssueTrackerBindingsRepository["Service"]["list"]
   >;
-}) {
-  return IssueService.IssueService.pipe(
-    Effect.provide(
-      IssueService.layer.pipe(
+  readonly cached?: boolean;
+}
+
+function makeServiceLayer(input: MakeServiceInput) {
+  const cacheLayer = (input.cached
+    ? MeituanExternalStatusCache.layer.pipe(
+        Layer.provide(SqlitePersistence.layerMemory),
         Layer.provide(
-          Layer.mergeAll(
-            Layer.mock(RequirementIssues.IssueService)({
-              trackerSources: Effect.succeed({
-                scratchRoot: Option.none<string>(),
-                forProject: () =>
-                  Effect.succeed({
-                    ...(input.discoveryFailure ? { failure: input.discoveryFailure } : {}),
-                    sources: (input.spaces ?? []).map((scope) => ({
-                      provider: "meituan",
-                      host: "mep.sankuai.com",
-                      scope,
-                    })),
-                  }),
-              }),
-            }),
-            Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
-              list: () =>
-                input.readBindings ??
-                (input.bindingsFailure !== undefined
-                  ? Effect.fail(input.bindingsFailure)
-                  : Effect.succeed(
-                      new Map(
-                        Object.entries(input.bindings ?? {}).map(([id, binding]) => [
-                          id as ProjectId,
-                          binding,
-                        ]),
-                      ),
-                    )),
-            }),
-            Layer.succeed(
-              IssueTrackerRegistry.IssueTrackerRegistry,
-              IssueTrackerRegistry.fromTrackers(input.trackers),
-            ),
-            Layer.mock(ProjectService.ProjectService)({
-              listShells: () => Effect.succeed(input.projects),
-              getShell: (projectId, _root, refresh) =>
-                Effect.succeed(
-                  Option.fromNullishOr(
-                    (refresh && input.refreshedProject?.()) ||
-                      input.projects.find((p) => p.id === projectId),
-                  ),
-                ),
-            }),
-            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-              resolve: () => Effect.succeed(null),
-            }),
-          ),
+          Settings.ServerSettingsService.layerTest({
+            meituanIntegrationEnabled: true,
+            meituanRequirementsEnabled: true,
+          }),
         ),
+      )
+    : Layer.empty) as unknown as Layer.Layer<MeituanExternalStatusCache.MeituanExternalStatusCache>;
+  return IssueService.layer.pipe(
+    Layer.provideMerge(cacheLayer),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(RequirementIssues.IssueService)({
+          trackerSources: Effect.succeed({
+            scratchRoot: Option.none<string>(),
+            forProject: () =>
+              Effect.succeed({
+                ...(input.discoveryFailure ? { failure: input.discoveryFailure } : {}),
+                sources: (input.spaces ?? []).map((scope) => ({
+                  provider: "meituan",
+                  host: "mep.sankuai.com",
+                  scope,
+                })),
+              }),
+          }),
+        }),
+        Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+          list: () =>
+            input.readBindings ??
+            (input.bindingsFailure !== undefined
+              ? Effect.fail(input.bindingsFailure)
+              : Effect.succeed(
+                  new Map(
+                    Object.entries(input.bindings ?? {}).map(([id, binding]) => [
+                      id as ProjectId,
+                      binding,
+                    ]),
+                  ),
+                )),
+        }),
+        Layer.succeed(
+          IssueTrackerRegistry.IssueTrackerRegistry,
+          IssueTrackerRegistry.fromTrackers(input.trackers),
+        ),
+        Layer.mock(ProjectService.ProjectService)({
+          listShells: () => Effect.succeed(input.projects),
+          getShell: (projectId, _root, refresh) =>
+            Effect.succeed(
+              Option.fromNullishOr(
+                (refresh && input.refreshedProject?.()) ||
+                  input.projects.find((p) => p.id === projectId),
+              ),
+            ),
+        }),
+        Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+          resolve: () => Effect.succeed(null),
+        }),
       ),
     ),
   );
+}
+
+function makeService(input: MakeServiceInput) {
+  return IssueService.IssueService.pipe(Effect.provide(makeServiceLayer(input)));
 }
 
 describe("IssueService", () => {
@@ -852,6 +880,172 @@ describe("IssueService", () => {
   );
 });
 
+describe("IssueService scope project ranking", () => {
+  it.effect(
+    "prefers a covering multi-repo project for one ONES scope and lists all candidates",
+    () =>
+      Effect.gen(function* () {
+        const ones = IssueTrackerKind.make("meituan");
+        const listedRoots: string[] = [];
+        const single = project({
+          id: "single",
+          title: "单仓",
+          repository: "acme/single",
+          provider: "meituan",
+          host: "git.sankuai.com",
+          workspaceRoot: "/w/single",
+        });
+        const multi = project({
+          id: "multi",
+          title: "DCIM前后端",
+          repository: "acme/multi",
+          provider: "meituan",
+          host: "git.sankuai.com",
+          workspaceRoot: "/w/multi",
+          trackedFolders: [{ path: "/w/single", name: "single" }],
+        });
+        const service = yield* makeService({
+          projects: [single, multi],
+          spaces: ["1"],
+          trackers: [
+            fakeTracker({
+              kind: ones,
+              listIssues: (input) =>
+                Effect.sync(() => {
+                  listedRoots.push(input.cwd);
+                  return { items: [issue("1")], nextCursor: null };
+                }),
+            }),
+          ],
+        });
+
+        const listed = yield* service.list({ state: "open", tracker: ones });
+        expect(listedRoots).toEqual(["/w/multi"]);
+        expect(listed.scopes).toEqual([
+          { projectId: "multi", tracker: ones, host: "mep.sankuai.com", scope: "1" },
+        ]);
+        expect(listed.entries.map((entry) => entry.projectId)).toEqual(["multi"]);
+
+        const candidates = yield* service.projectsForScope({
+          tracker: ones,
+          host: "mep.sankuai.com",
+          scope: "1",
+        });
+        expect(candidates.map((candidate) => candidate.id)).toEqual(["multi", "single"]);
+        const excluded = yield* service.projectsForScope({
+          tracker: ones,
+          host: "mep.sankuai.com",
+          scope: "1",
+          excludeProjectIds: [multi.id],
+        });
+        expect(excluded.map((candidate) => candidate.id)).toEqual(["single"]);
+      }),
+  );
+
+  it.effect("keeps import order for equivalent single-repository projects", () =>
+    Effect.gen(function* () {
+      const listedRoots: string[] = [];
+      const first = project({
+        id: "first",
+        repository: "acme/web",
+        workspaceRoot: "/w/first",
+      });
+      const second = project({
+        id: "second",
+        repository: "acme/web",
+        workspaceRoot: "/w/second",
+      });
+      const service = yield* makeService({
+        projects: [first, second],
+        trackers: [
+          fakeTracker({
+            listIssues: (input) =>
+              Effect.sync(() => {
+                listedRoots.push(input.cwd);
+                return { items: [issue("1")], nextCursor: null };
+              }),
+          }),
+        ],
+      });
+
+      const listed = yield* service.list({ state: "open" });
+      expect(listedRoots).toEqual(["/w/first"]);
+      expect(listed.scopes?.map((scope) => scope.projectId)).toEqual(["first"]);
+
+      const candidates = yield* service.projectsForScope({
+        tracker: GITHUB,
+        host: "github.com",
+        scope: "acme/web",
+      });
+      expect(candidates.map((candidate) => candidate.id)).toEqual(["first", "second"]);
+    }),
+  );
+
+  it("ranks covering multi-root projects, pinned projects, and folder counts deterministically", () => {
+    const plain = project({ id: "plain", workspaceRoot: "/w/plain" });
+    const pinned = project({
+      id: "pinned",
+      workspaceRoot: "/w/pinned",
+      pinnedAt: "2026-07-02T00:00:00Z",
+    });
+    const multi = project({
+      id: "multi",
+      workspaceRoot: "/w/root",
+      workspaceConfig: {
+        version: 1,
+        primaryRootId: "backend",
+        roots: [
+          {
+            id: "backend",
+            alias: "backend",
+            sourcePath: "/w/root",
+            description: "",
+            defaultSelected: true,
+            accessIntent: "write",
+          },
+          {
+            id: "frontend",
+            alias: "frontend",
+            sourcePath: "/w/root/frontend",
+            description: "",
+            defaultSelected: false,
+            accessIntent: "write",
+          },
+        ],
+      } as never,
+    });
+
+    const ranked = rankScopeProjects([{ project: plain }, { project: multi }, { project: pinned }]);
+    expect(ranked.map((entry) => entry.project.id)).toEqual(["multi", "pinned", "plain"]);
+  });
+
+  it("does not double-count duplicate project entries when ranking coverage", () => {
+    const parent = project({ id: "parent", workspaceRoot: "/w/root" });
+    const child = project({ id: "child", workspaceRoot: "/w/root/child" });
+    const rival = project({
+      id: "rival",
+      workspaceRoot: "/w/rival",
+      pinnedAt: "2026-07-02T00:00:00Z",
+    });
+    const rivalChild = project({ id: "rival-child", workspaceRoot: "/w/rival/sub" });
+
+    const ranked = rankScopeProjects([
+      { project: parent },
+      { project: child },
+      { project: child },
+      { project: rival },
+      { project: rivalChild },
+    ]);
+    expect(ranked.map((entry) => entry.project.id)).toEqual([
+      "rival",
+      "parent",
+      "child",
+      "child",
+      "rival-child",
+    ]);
+  });
+});
+
 describe("IssueService with a standalone tracker", () => {
   it.effect("does not route references for an unavailable Jira tracker to another provider", () =>
     Effect.gen(function* () {
@@ -1463,5 +1657,162 @@ describe("IssueService with a standalone tracker", () => {
         operation: "listProjects",
       });
     }),
+  );
+});
+
+describe("IssueService Meituan tracker cache", () => {
+  const MEITUAN = IssueTrackerKind.make("meituan");
+  const reference = {
+    projectId: "p" as ProjectId,
+    tracker: MEITUAN,
+    scope: "123",
+    key: "1",
+  };
+  const meituanProject = project({
+    id: "p",
+    provider: "meituan",
+    host: "git.sankuai.com",
+    repository: "acme/web",
+  });
+
+  const makeCachedService = (input: { readonly detail: () => TrackerIssueDetail }) => {
+    const calls = { reads: 0, setStates: 0 };
+    const tracker = fakeTracker({
+      kind: MEITUAN,
+      getIssue: () =>
+        Effect.sync(() => {
+          calls.reads++;
+          return input.detail();
+        }),
+      setState: () =>
+        Effect.sync(() => {
+          calls.setStates++;
+        }),
+    });
+    const layer = makeServiceLayer({
+      projects: [meituanProject],
+      trackers: [tracker],
+      spaces: ["123"],
+      cached: true,
+    });
+    return { layer, calls };
+  };
+
+  it.effect("short-circuits terminal Meituan tracker issues from SQLite across days", () => {
+    const detail: TrackerIssueDetail = {
+      ...issue("1"),
+      state: { category: "closed", name: "closed" },
+    };
+    const test = makeCachedService({ detail: () => detail });
+    return Effect.gen(function* () {
+      const service = yield* IssueService.IssueService;
+      expect((yield* service.detail(reference)).key).toBe("1");
+      expect(test.calls.reads).toBe(1);
+      yield* TestClock.adjust("10 days");
+      expect((yield* service.detail(reference)).key).toBe("1");
+      expect(test.calls.reads).toBe(1);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  });
+
+  it.effect("expires non-terminal Meituan tracker issues after 45 seconds", () => {
+    const detail = issue("1");
+    const test = makeCachedService({ detail: () => detail });
+    return Effect.gen(function* () {
+      const service = yield* IssueService.IssueService;
+      yield* service.detail(reference);
+      expect(test.calls.reads).toBe(1);
+      yield* TestClock.adjust("44 seconds");
+      yield* service.detail(reference);
+      expect(test.calls.reads).toBe(1);
+      yield* TestClock.adjust("1 second");
+      yield* service.detail(reference);
+      expect(test.calls.reads).toBe(2);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  });
+
+  it.effect("refresh bypasses the cache and setState invalidates it", () => {
+    let detail = issue("1");
+    const test = makeCachedService({ detail: () => detail });
+    return Effect.gen(function* () {
+      const service = yield* IssueService.IssueService;
+      yield* service.detail(reference);
+      expect(test.calls.reads).toBe(1);
+      detail = { ...detail, title: "Refreshed" };
+      const refreshed = yield* service.detail({ ...reference, refresh: true });
+      expect(refreshed.title).toBe("Refreshed");
+      expect(test.calls.reads).toBe(2);
+      yield* service.detail(reference);
+      expect(test.calls.reads).toBe(2);
+
+      detail = { ...detail, title: "After write" };
+      yield* service.setState({ ...reference, state: "closed" });
+      expect(test.calls.setStates).toBe(1);
+      expect((yield* service.detail(reference)).title).toBe("After write");
+      expect(test.calls.reads).toBe(3);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  });
+
+  it.effect(
+    "detail refresh clears both mep_issue cache variants regardless of terminal state",
+    () => {
+      let detail: TrackerIssueDetail = {
+        ...issue("1"),
+        state: { category: "closed", name: "closed" },
+      };
+      const test = makeCachedService({ detail: () => detail });
+      return Effect.gen(function* () {
+        const service = yield* IssueService.IssueService;
+        const cache = yield* MeituanExternalStatusCache.MeituanExternalStatusCache;
+        const basicKey = MeituanExternalStatusCache.meituanMepIssueCacheKey({
+          scope: "123",
+          id: "1",
+          includeTransitions: false,
+        });
+        const transitionsKey = MeituanExternalStatusCache.meituanMepIssueCacheKey({
+          scope: "123",
+          id: "1",
+          includeTransitions: true,
+        });
+        const seedVariants = () =>
+          Effect.forEach([basicKey, transitionsKey], (canonicalKey) =>
+            cache.put({
+              service: "requirements",
+              kind: "mep_issue",
+              canonicalKey,
+              state: "doing",
+              isTerminal: false,
+              payloadJson: "{}",
+            }),
+          );
+        const readVariant = (canonicalKey: string) =>
+          cache.get({
+            service: "requirements",
+            kind: "mep_issue",
+            canonicalKey,
+            ttlMs: MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_NON_TERMINAL_TTL_MS,
+          });
+        const expectCleared = () =>
+          Effect.gen(function* () {
+            expect(Option.isNone(yield* readVariant(basicKey))).toBe(true);
+            expect(Option.isNone(yield* readVariant(transitionsKey))).toBe(true);
+          });
+
+        yield* seedVariants();
+        expect(Option.isSome(yield* readVariant(basicKey))).toBe(true);
+        expect(Option.isSome(yield* readVariant(transitionsKey))).toBe(true);
+        yield* service.detail({ ...reference, refresh: true });
+        yield* expectCleared();
+
+        detail = issue("1");
+        yield* seedVariants();
+        yield* service.detail({ ...reference, refresh: true });
+        yield* expectCleared();
+
+        yield* TestClock.adjust("45 seconds");
+        yield* seedVariants();
+        yield* service.detail(reference);
+        yield* expectCleared();
+      }).pipe(Effect.provide(test.layer), Effect.scoped);
+    },
   );
 });

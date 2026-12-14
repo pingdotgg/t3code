@@ -96,7 +96,7 @@ function NumberLink({
             number: detail.number,
           })}
         >
-          #{detail.number}
+          <span data-privacy="title">#{detail.number}</span>
           <ExternalLinkIcon aria-hidden className="size-2.5" />
         </button>
       }
@@ -160,18 +160,23 @@ export function PullRequestDetailCrumbs({
                     }}
                     className="min-w-0 cursor-pointer truncate text-left font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                   >
-                    {detail.repository}
+                    <span data-privacy="project">{detail.repository}</span>
                   </button>
                 ) : (
-                  <span className="min-w-0 truncate font-medium text-muted-foreground">
+                  <span
+                    data-privacy="project"
+                    className="min-w-0 truncate font-medium text-muted-foreground"
+                  >
                     {detail.repository}
                   </span>
                 )
               }
               label={
-                repositoryUrl
-                  ? t("Open {repository} repository", { repository: detail.repository })
-                  : detail.repository
+                <span data-privacy="project">
+                  {repositoryUrl
+                    ? t("Open {repository} repository", { repository: detail.repository })
+                    : detail.repository}
+                </span>
               }
               side="top"
             />
@@ -208,9 +213,11 @@ export function PullRequestDetailCrumbs({
             />
             <SharedTooltipTrigger
               render={
-                <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
+                <span data-privacy="title" className="min-w-0 truncate font-medium text-foreground">
+                  {detail.title}
+                </span>
               }
-              label={detail.title}
+              label={<span data-privacy="title">{detail.title}</span>}
             />
           </>
         ) : null}

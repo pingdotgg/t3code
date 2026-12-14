@@ -1,4 +1,4 @@
-import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import { findUserInvocableProviderSkill } from "@t3tools/client-runtime/providerSkills";
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
@@ -64,8 +64,12 @@ export function CollapsedComposerPromptPreview(props: {
   contextRecords: ComposerDraftContextRecords;
   theme: Theme;
 }) {
+  const findUserInvocableSkill = (name: string, caseInsensitive = false) =>
+    findUserInvocableProviderSkill(props.skills, name, { caseInsensitive });
   let offset = 0;
-  return splitPromptIntoComposerSegments(props.prompt).map((segment) => {
+  return splitPromptIntoComposerSegments(props.prompt, {
+    isLeadingSlashSkill: (name) => findUserInvocableSkill(name, true) !== undefined,
+  }).map((segment) => {
     const key = offset;
     offset += segment.type === "text" ? segment.text.length : segment.source.length;
     switch (segment.type) {
@@ -111,9 +115,7 @@ export function CollapsedComposerPromptPreview(props: {
         );
       }
       case "skill": {
-        const skill = props.skills.find(
-          (candidate) => candidate.name === segment.name && isProviderSkillUserInvocable(candidate),
-        );
+        const skill = findUserInvocableSkill(segment.name, segment.source.startsWith("/"));
         return skill ? (
           <ContextChip key={key} kind="skill">
             <SkillChipIcon />

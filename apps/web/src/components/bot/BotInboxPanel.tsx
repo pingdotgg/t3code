@@ -6,6 +6,7 @@ import { partitionBotLedgerItems } from "@t3tools/client-runtime/bot-ledger";
 import type {
   BotRouterInboxItem,
   EnvironmentId,
+  ProjectId,
   ThreadId,
   WorkItemSummary,
 } from "@t3tools/contracts";
@@ -27,7 +28,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import type { BotInboxActions } from "./useBotInboxActions";
@@ -109,11 +110,28 @@ function CompactDecisionCard({
   const gt = useGT();
   const m = useMessages();
   const [triageExpanded, setTriageExpanded] = useState(false);
+  const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | undefined>(undefined);
   const triage = item.kind === "triage_proposal" ? item.triage : undefined;
   const delivery = item.delivery;
+  const candidateProjects = triage?.candidateProjects;
+  const hasProjectChoices = candidateProjects !== undefined && candidateProjects.length > 1;
+  const selectedCandidate = candidateProjects?.find(
+    (candidate) => candidate.projectId === selectedProjectId,
+  );
+  const activeProjectId = selectedCandidate?.projectId ?? triage?.projectId;
+  const activeProjectTitle = selectedCandidate?.projectTitle ?? triage?.projectTitle;
+  const projectOverride =
+    hasProjectChoices && activeProjectId !== undefined ? { projectId: activeProjectId } : undefined;
+  const matchedThread = triage?.matchedThread;
   const activeAction = inbox.busyByItemId[item.id];
   const anyBusy = activeAction !== undefined;
-  const primary = inbox.resolvePrimaryAction(item);
+  const primaryOptions =
+    activeProjectId === undefined
+      ? projectOverride
+      : projectOverride !== undefined
+        ? { ...projectOverride, selectedProjectId: activeProjectId }
+        : { selectedProjectId: activeProjectId };
+  const primary = inbox.resolvePrimaryAction(item, primaryOptions);
   const laneThreadId = item.laneThreadId;
   const targetThreadId = item.targetThreadId;
   const laneExists = laneThreadId !== null && inbox.existingLaneIds.has(String(laneThreadId));
@@ -168,18 +186,23 @@ function CompactDecisionCard({
               rel="noopener noreferrer"
               className="inline-flex shrink-0 items-center gap-0.5 font-mono text-2xs font-medium text-foreground hover:underline"
             >
-              {triage.displayKey}
+              <span data-privacy="title">{triage.displayKey}</span>
               <ExternalLinkIcon aria-hidden strokeWidth={1.5} className="size-2.5" />
             </a>
           ) : (
-            <span className="shrink-0 font-mono text-2xs font-medium text-foreground">
+            <span
+              data-privacy="title"
+              className="shrink-0 font-mono text-2xs font-medium text-foreground"
+            >
               {triage.displayKey}
             </span>
           )
         ) : null}
         {delivery !== undefined ? (
           <>
-            <span className="shrink-0 font-mono text-2xs text-foreground">#{delivery.issueId}</span>
+            <span data-privacy="title" className="shrink-0 font-mono text-2xs text-foreground">
+              #{delivery.issueId}
+            </span>
             <span className="shrink-0 tabular-nums">
               {gt`PR`} {delivery.mergedPullRequests}/{delivery.requiredPullRequests}
               {delivery.provider === "meituan"
@@ -187,6 +210,44 @@ function CompactDecisionCard({
                 : ""}
             </span>
           </>
+        ) : null}
+        {triage !== undefined ? (
+          hasProjectChoices && inbox.permissions.canActOnTriage ? (
+            <Menu>
+              <MenuTrigger render={<Button size="xs" variant="ghost-muted" disabled={anyBusy} />}>
+                <span data-privacy="project" className="max-w-36 truncate">
+                  {activeProjectTitle}
+                </span>
+                <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+              </MenuTrigger>
+              <MenuPopup align="start">
+                {candidateProjects.map((candidate) => {
+                  const selected = candidate.projectId === activeProjectId;
+                  return (
+                    <MenuItem
+                      key={String(candidate.projectId)}
+                      disabled={anyBusy}
+                      onClick={() => setSelectedProjectId(candidate.projectId)}
+                    >
+                      {selected ? (
+                        <CheckIcon aria-hidden />
+                      ) : (
+                        <span aria-hidden className="size-3.5 shrink-0" />
+                      )}
+                      <MenuItemLabel data-privacy="project">{candidate.projectTitle}</MenuItemLabel>
+                    </MenuItem>
+                  );
+                })}
+              </MenuPopup>
+            </Menu>
+          ) : (
+            <span
+              data-privacy="project"
+              className="min-w-0 max-w-40 shrink-0 truncate text-2xs text-muted-foreground"
+            >
+              {activeProjectTitle ?? triage.projectTitle}
+            </span>
+          )
         ) : null}
       </div>
 
@@ -201,11 +262,16 @@ function CompactDecisionCard({
         triageExpanded ? (
           <div className="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-2 gap-y-1 rounded-md bg-muted/50 px-2 py-1.5 text-2xs leading-relaxed">
             <span className="font-medium text-muted-foreground">{gt`Problem`}</span>
-            <span className="min-w-0 break-words text-foreground/90">{triage.problemSummary}</span>
+            <span data-privacy="message" className="min-w-0 break-words text-foreground/90">
+              {triage.problemSummary}
+            </span>
             <span className="font-medium text-muted-foreground">
               {gt({ context: "triage summary label for suspected code files" })`Files`}
             </span>
-            <span className="min-w-0 break-words font-mono text-foreground/90">
+            <span
+              data-privacy={triage.suspectedFiles.length > 0 ? "message" : undefined}
+              className="min-w-0 break-words font-mono text-foreground/90"
+            >
               {triage.suspectedFiles.length === 0
                 ? gt`No files inferred yet`
                 : triage.suspectedFiles.join(", ")}
@@ -215,12 +281,51 @@ function CompactDecisionCard({
                 <span className="font-medium text-muted-foreground">
                   {gt({ context: "triage summary label for missing information" })`Missing`}
                 </span>
-                <span className="min-w-0 break-words text-foreground/90">{triage.missingInfo}</span>
+                <span data-privacy="message" className="min-w-0 break-words text-foreground/90">
+                  {triage.missingInfo}
+                </span>
               </>
             )}
+            {matchedThread !== undefined ? (
+              <>
+                <span className="font-medium text-muted-foreground">
+                  {gt({
+                    context: "triage summary label for the active thread that matches the issue",
+                  })`Thread`}
+                </span>
+                <span data-privacy="title" className="min-w-0 break-words text-foreground/90">
+                  {matchedThread.title}
+                </span>
+                {matchedThread.branch !== null && matchedThread.branch.trim() !== "" ? (
+                  <>
+                    <span className="font-medium text-muted-foreground">
+                      {gt({ context: "triage summary label for a git branch" })`Branch`}
+                    </span>
+                    <span className="min-w-0 break-words font-mono text-foreground/90">
+                      {matchedThread.branch}
+                    </span>
+                  </>
+                ) : null}
+                {matchedThread.reason !== undefined && matchedThread.reason.trim() !== "" ? (
+                  <>
+                    <span className="font-medium text-muted-foreground">
+                      {gt({
+                        context: "triage summary label for why an active thread matched",
+                      })`Reason`}
+                    </span>
+                    <span className="min-w-0 break-words text-foreground/90">
+                      {matchedThread.reason}
+                    </span>
+                  </>
+                ) : null}
+              </>
+            ) : null}
           </div>
         ) : (
-          <p className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground">
+          <p
+            data-privacy="message"
+            className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground"
+          >
             {triage.problemSummary}
           </p>
         )
@@ -232,6 +337,30 @@ function CompactDecisionCard({
           {item.summary}
         </p>
       )}
+
+      {matchedThread !== undefined && !triageExpanded ? (
+        <div className="flex min-w-0 flex-col gap-0.5 overflow-hidden rounded-md bg-muted/50 px-2 py-1.5 text-2xs">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 font-medium text-muted-foreground">{gt`Active thread`}</span>
+            <span data-privacy="title" className="min-w-0 flex-1 truncate text-foreground">
+              {matchedThread.title}
+            </span>
+          </div>
+          {hasProjectChoices ||
+          (matchedThread.branch !== null && matchedThread.branch.trim() !== "") ? (
+            <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+              {hasProjectChoices ? (
+                <span data-privacy="project" className="max-w-[45%] shrink-0 truncate">
+                  {matchedThread.projectTitle}
+                </span>
+              ) : null}
+              {matchedThread.branch !== null && matchedThread.branch.trim() !== "" ? (
+                <span className="min-w-0 flex-1 truncate font-mono">{matchedThread.branch}</span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
         {primary !== null ? (
@@ -293,6 +422,16 @@ function CompactDecisionCard({
             <MenuPopup align="end">
               {hasTriageOverflow ? (
                 <>
+                  {matchedThread !== undefined && primary?.kind !== "start_lane" ? (
+                    <MenuItem
+                      disabled={anyBusy}
+                      onClick={() =>
+                        void inbox.runTriageAction(item, "start_lane", projectOverride)
+                      }
+                    >
+                      {gt`Start new lane`}
+                    </MenuItem>
+                  ) : null}
                   <MenuItem
                     disabled={anyBusy}
                     onClick={() => void inbox.runTriageAction(item, "clarify")}
@@ -301,7 +440,7 @@ function CompactDecisionCard({
                   </MenuItem>
                   <MenuItem
                     disabled={anyBusy}
-                    onClick={() => void inbox.runTriageAction(item, "add_todo")}
+                    onClick={() => void inbox.runTriageAction(item, "add_todo", projectOverride)}
                   >
                     {gt`Add to Todo`}
                   </MenuItem>

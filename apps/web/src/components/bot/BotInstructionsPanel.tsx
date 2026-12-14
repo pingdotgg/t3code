@@ -168,7 +168,9 @@ function BotInstructionsPanelContent({ environmentId }: { readonly environmentId
                     aria-hidden
                     className="mt-2 size-1 shrink-0 rounded-full bg-muted-foreground/60"
                   />
-                  <span className="min-w-0 flex-1 break-words">{item.line}</span>
+                  <span data-privacy="message" className="min-w-0 flex-1 break-words">
+                    {item.line}
+                  </span>
                 </li>
               ))}
             </ul>

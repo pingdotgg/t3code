@@ -93,6 +93,7 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -123,6 +124,13 @@ export interface PullRequestMergeEvent extends PullRequestRef {
   readonly baseBranch: string;
   readonly url: string;
 }
+
+const isMeituanPullRequestRef = (ref: Pick<PullRequestRef, "target" | "host">) => {
+  const host = ref.host?.trim().toLowerCase();
+  return (
+    ref.target?.provider === "meituan" || host === "git.sankuai.com" || host === "dev.sankuai.com"
+  );
+};
 
 type PullRequestReading = Pick<
   PullRequestSummary,
@@ -985,6 +993,9 @@ export const make = Effect.gen(function* () {
   const rateLimits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const filesViewedStore = yield* PullRequestFilesViewed.PullRequestFilesViewedRepository;
   const readCache = yield* PullRequestReadCache.PullRequestReadCache;
+  const meituanCache = yield* Effect.serviceOption(
+    MeituanExternalStatusCache.MeituanExternalStatusCache,
+  );
   const clock = yield* Clock.Clock;
 
   /**
@@ -4057,26 +4068,81 @@ export const make = Effect.gen(function* () {
     return Option.isSome(decoded) ? decoded.value : yield* lookup;
   });
   const summaryCodec = Schema.fromJsonString(PullRequestSummary);
+  const encodeSummaryJson = Schema.encodeEffect(summaryCodec);
+  const decodeSummaryJson = Schema.decodeEffect(summaryCodec);
   const stackCodec = Schema.fromJsonString(Schema.NullOr(PullRequestStack));
+  const meituanSummaryCacheKey = (input: Pick<PullRequestRef, "repository" | "number">) =>
+    MeituanExternalStatusCache.meituanPrCacheKey({
+      host: "git.sankuai.com",
+      repository: input.repository,
+      number: input.number,
+    });
+  const putMeituanSummary = (value: PullRequestSummary) =>
+    Option.isSome(meituanCache) && value.provider === "meituan"
+      ? encodeSummaryJson(value).pipe(
+          Effect.option,
+          Effect.flatMap((encoded) =>
+            Option.isSome(encoded)
+              ? meituanCache.value.put({
+                  service: "sourceControl",
+                  kind: "pr",
+                  canonicalKey: meituanSummaryCacheKey({
+                    repository: value.repository,
+                    number: value.number,
+                  }),
+                  state: value.state,
+                  isTerminal: value.state === "merged",
+                  payloadJson: encoded.value,
+                })
+              : Effect.void,
+          ),
+        )
+      : Effect.void;
 
-  const summary: PullRequestService["Service"]["summary"] = (input, options) => {
-    const key = refCacheKey(input);
-    const read =
-      options?.bypassCache === true
+  const summary: PullRequestService["Service"]["summary"] = Effect.fn("PullRequestService.summary")(
+    function* (input, options) {
+      const key = refCacheKey(input);
+      const held = lastGoodSummary.peek(key);
+      if (
+        options?.bypassCache !== true &&
+        held !== undefined &&
+        input.allowStale !== false &&
+        (options?.recoverTransientFailure !== false || held.state === "merged")
+      )
+        return held;
+      if (
+        options?.bypassCache !== true &&
+        input.allowStale !== false &&
+        Option.isSome(meituanCache) &&
+        isMeituanPullRequestRef(input)
+      ) {
+        const cached = yield* meituanCache.value.get({
+          service: "sourceControl",
+          kind: "pr",
+          canonicalKey: meituanSummaryCacheKey(input),
+          ttlMs: (entry) =>
+            entry.state === "closed"
+              ? MeituanExternalStatusCache.MEITUAN_PR_CLOSED_TTL_MS
+              : MeituanExternalStatusCache.MEITUAN_PR_OPEN_TTL_MS,
+        });
+        if (Option.isSome(cached)) {
+          const decoded = yield* decodeSummaryJson(cached.value.payloadJson).pipe(Effect.option);
+          if (Option.isSome(decoded)) {
+            const value = { ...decoded.value, projectId: input.projectId };
+            if (shouldReplaceHeldSummary(key, value)) yield* lastGoodSummary.record(key, value);
+            return value;
+          }
+        }
+      }
+      const value = yield* options?.bypassCache === true
         ? summaryUncached(input)
         : persistedRead(input, "summary", summaryCodec, summaryUncached(input));
-    const held = lastGoodSummary.peek(key);
-    return options?.bypassCache !== true &&
-      held !== undefined &&
-      input.allowStale !== false &&
-      (options?.recoverTransientFailure !== false || held.state === "merged")
-      ? Effect.succeed(held)
-      : read.pipe(
-          Effect.tap((value) =>
-            shouldReplaceHeldSummary(key, value) ? lastGoodSummary.record(key, value) : Effect.void,
-          ),
-        );
-  };
+      const replacesHeld = shouldReplaceHeldSummary(key, value);
+      if (options?.bypassCache === true || replacesHeld) yield* putMeituanSummary(value);
+      if (replacesHeld) yield* lastGoodSummary.record(key, value);
+      return value;
+    },
+  );
 
   const batchesReads: PullRequestService["Service"]["batchesReads"] = Effect.fn(
     "PullRequestService.batchesReads",
@@ -4271,6 +4337,35 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const summaryFromDetail = (
+    detail: PullRequestDetail,
+    previous: PullRequestSummary | undefined,
+  ): PullRequestSummary => ({
+    // Detail does not carry review/check summaries. Keep the last summary observation.
+    ...previous,
+    provider: detail.provider,
+    projectId: detail.projectId,
+    repository: detail.repository,
+    number: detail.number,
+    title: detail.title,
+    url: detail.url,
+    state: detail.state,
+    isDraft: detail.isDraft,
+    author: detail.author,
+    additions: detail.additions,
+    deletions: detail.deletions,
+    changedFiles: detail.changedFiles,
+    mergeability: detail.mergeability,
+    ...(detail.rebaseRequired === undefined ? {} : { rebaseRequired: detail.rebaseRequired }),
+    headBranch: detail.headBranch,
+    baseBranch: detail.baseBranch,
+    closedAt: detail.closedAt,
+    mergedAt: detail.mergedAt,
+    updatedAt: detail.updatedAt,
+    observedAt: detail.observedAt,
+  });
+  const shouldReplaceHeldSummary = (key: string, next: PullRequestSummary) =>
+    supersedesReading(lastGoodSummary.peek(key), next);
   const detailCache = yield* Cache.makeWith(
     (key: string) => {
       const statsKey = statsCacheKey(key);
@@ -4306,6 +4401,14 @@ export const make = Effect.gen(function* () {
             );
           }),
         ),
+        Effect.tap((value: PullRequestDetail) =>
+          Effect.suspend(() => {
+            const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
+            return shouldReplaceHeldSummary(key, summary)
+              ? putMeituanSummary(summary)
+              : Effect.void;
+          }),
+        ),
       );
     },
     {
@@ -4314,35 +4417,6 @@ export const make = Effect.gen(function* () {
         Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
     },
   );
-  const summaryFromDetail = (
-    detail: PullRequestDetail,
-    previous: PullRequestSummary | undefined,
-  ): PullRequestSummary => ({
-    // Detail does not carry review/check summaries. Keep the last summary observation.
-    ...previous,
-    provider: detail.provider,
-    projectId: detail.projectId,
-    repository: detail.repository,
-    number: detail.number,
-    title: detail.title,
-    url: detail.url,
-    state: detail.state,
-    isDraft: detail.isDraft,
-    author: detail.author,
-    additions: detail.additions,
-    deletions: detail.deletions,
-    changedFiles: detail.changedFiles,
-    mergeability: detail.mergeability,
-    ...(detail.rebaseRequired === undefined ? {} : { rebaseRequired: detail.rebaseRequired }),
-    headBranch: detail.headBranch,
-    baseBranch: detail.baseBranch,
-    closedAt: detail.closedAt,
-    mergedAt: detail.mergedAt,
-    updatedAt: detail.updatedAt,
-    observedAt: detail.observedAt,
-  });
-  const shouldReplaceHeldSummary = (key: string, next: PullRequestSummary) =>
-    supersedesReading(lastGoodSummary.peek(key), next);
   // Keep newest detail states across epochs/credentials; summary reads would mask subsequent detail changes.
   const detailStates = new Map<string, PullRequestReading>();
   const noteDetailReading = (ref: PullRequestRef, next: PullRequestSummary) =>
@@ -4833,6 +4907,14 @@ export const make = Effect.gen(function* () {
       addRepository(ref.host, ref.repository);
     }
     yield* invalidateRefCache(ref);
+    if (
+      Option.isSome(meituanCache) &&
+      (project?.kind === "meituan" || isMeituanPullRequestRef(ref))
+    ) {
+      yield* meituanCache.value.invalidate([
+        { kind: "pr", canonicalKey: meituanSummaryCacheKey(ref) },
+      ]);
+    }
     const epoch = bumpRefEpoch(ref);
     const invalidatedRepoRefScopes = new Set<string>();
     const primaryRepoRefScope = repoRefScope(ref);
@@ -4935,6 +5017,9 @@ export const make = Effect.gen(function* () {
     }
     yield* forgetProviderReads();
     yield* readCache.invalidate(EVERY_READ_SCOPE);
+    if (Option.isSome(meituanCache)) {
+      yield* meituanCache.value.invalidateNonTerminal(["pr", "pr_branch"]);
+    }
     listingsEpoch = ++epochCounter;
     everyRefEpoch = listingsEpoch;
     everyFileRevisionEpoch = ++epochCounter;

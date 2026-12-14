@@ -6074,6 +6074,82 @@ describe("BotSupervisionLaneService triage forwarding", () => {
       }).pipe(Effect.provide(fixture.layer));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("forwards project and thread choices and binds a lane after continue_thread", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "bot-lane-continue-" });
+      yield* TestClock.setTime(WATCHDOG_NOW_MS);
+      const botThreadId = ThreadId.make("bot:router");
+      const target = ThreadId.make("thread:triage-continue-target");
+      const projectId = ProjectId.make("project:app");
+      const passed: Array<{
+        readonly itemId: string;
+        readonly action: string;
+        readonly options: unknown;
+      }> = [];
+      const fixture = makeSupervisionLaneTestLayer({
+        baseDir,
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+        },
+        shells: [
+          makeThreadShell({
+            id: botThreadId,
+            projectId,
+            title: "Router",
+            worktreePath: `${baseDir}/scratch/bot`,
+          }),
+          makeThreadShell({ id: target, projectId, title: "Existing task" }),
+        ],
+        triage: {
+          syncSettings: () => Effect.void,
+          sweepNewIssues: () => Effect.void,
+          listPendingInboxItems: () => Effect.succeed([]),
+          ignoreProposal: () => Effect.succeed({ ok: false }),
+          actOnProposal: (itemId, action, options) => {
+            passed.push({ itemId, action, options });
+            return Effect.succeed({
+              ok: true,
+              action: "continue_thread",
+              threadId: target,
+              laneThreadId: null,
+              workItemId: null,
+              clarificationPrompt: null,
+              message: "Sent issue to the existing thread.",
+            });
+          },
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
+        const result = yield* lane.actOnTriageProposal({
+          itemId: TrimmedNonEmptyString.make("triage:continue"),
+          action: "continue_thread",
+          projectId,
+          threadId: target,
+        });
+        assert.isTrue(result.ok);
+        assert.equal(result.action, "continue_thread");
+        assert.equal(result.laneThreadId, botLaneThreadIdFor(target));
+        assert.deepEqual(passed, [
+          {
+            itemId: "triage:continue",
+            action: "continue_thread",
+            options: { projectId, threadId: target },
+          },
+        ]);
+        assert.deepEqual(
+          fixture.launchCalls.map((call) => String(call.threadId)),
+          [String(botLaneThreadIdFor(target))],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 function makeLaneMock(input: {

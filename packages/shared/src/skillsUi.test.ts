@@ -15,6 +15,7 @@ import {
   skillSourceFailure,
   skillUnlinkedManagedSkills,
   skillFollowsAllLocations,
+  skillCanCheckUpdates,
   skillNextCheck,
   parseSkillInstallInput,
 } from "./skillsUi.ts";
@@ -751,5 +752,26 @@ describe("skillNextCheck", () => {
     expect(skillNextCheck({ ...installed, policy: "manual" })).toBeNull();
     expect(skillNextCheck({ ...installed, policy: "pinned" })).toBeNull();
     expect(skillNextCheck({ ...installed, snapshotOnly: true })).toBeNull();
+    const sources: SkillSource[] = [
+      {
+        id: "local",
+        label: "Local import",
+        kind: "local",
+        enabled: true,
+        executable: "",
+        registry: "",
+      },
+      {
+        id: "off",
+        label: "Disabled",
+        kind: "skills",
+        enabled: false,
+        executable: "",
+        registry: "",
+      },
+    ];
+    expect(skillCanCheckUpdates(installed, sources)).toBe(true);
+    expect(skillCanCheckUpdates({ ...installed, snapshotOnly: true }, sources)).toBe(false);
+    expect(skillCanCheckUpdates({ ...installed, sourceId: "off" }, sources)).toBe(false);
   });
 });

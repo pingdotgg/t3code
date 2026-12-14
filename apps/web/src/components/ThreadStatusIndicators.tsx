@@ -627,6 +627,7 @@ function PullRequestBadge({
       Icon={presentation.Icon}
       toneClassName={presentation.toneClassName}
       text={presentation.text}
+      privacySensitiveText={!opensList}
       side={side}
     >
       {pullRequests.some((link) => link.source !== "stack-dismissed") ? (
@@ -659,6 +660,7 @@ function ThreadLinkBadge({
   Icon,
   toneClassName,
   text,
+  privacySensitiveText = false,
   capText = true,
   side = "top",
   children,
@@ -667,6 +669,8 @@ function ThreadLinkBadge({
   Icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
   toneClassName: string;
   text: string | number;
+  /** Blurs specific PR numbers and issue keys under privacy mode; counts stay visible. */
+  privacySensitiveText?: boolean | undefined;
   /** Issue keys show in full; they are what tells neighbouring issues apart. */
   capText?: boolean | undefined;
   side?: ThreadLinkBadgeSide | undefined;
@@ -690,7 +694,12 @@ function ThreadLinkBadge({
     >
       <span className={cn("contents font-normal text-xs tabular-nums", toneClassName)}>
         <Icon aria-hidden className="size-3 shrink-0" />
-        <span className={cn("truncate", capText && "max-w-16")}>{text}</span>
+        <span
+          data-privacy={privacySensitiveText ? "title" : undefined}
+          className={cn("truncate", capText && "max-w-16")}
+        >
+          {text}
+        </span>
       </span>
     </SharedTooltipTrigger>
   );
@@ -797,6 +806,7 @@ export function ThreadLinkedIssueBadgeControl({
       Icon={issueStatus?.Icon ?? IssueGlyph.issue}
       toneClassName={issueStatus?.toneClassName ?? "text-muted-foreground"}
       text={issueCount === 1 ? firstIssue.displayKey.replace(/^#/, "") : `+${issueCount}`}
+      privacySensitiveText={issueCount === 1}
       capText={false}
       side={side}
     >
@@ -914,8 +924,12 @@ function ThreadPullRequestMiniListItem({
         aria-hidden
         className={cn("size-3 shrink-0", presentation?.toneClassName ?? "stroke-muted-foreground")}
       />
-      <span className="shrink-0 font-mono tabular-nums">#{number}</span>
-      <span className="min-w-0 truncate text-foreground/75">{title}</span>
+      <span data-privacy="title" className="shrink-0 font-mono tabular-nums">
+        #{number}
+      </span>
+      <span data-privacy="title" className="min-w-0 truncate text-foreground/75">
+        {title}
+      </span>
       {children}
     </>
   );
@@ -983,7 +997,9 @@ function PrStatusTooltipContent({ status }: { status: PrStatusIndicator }) {
     <span className="flex max-w-[min(34rem,calc(100vw-2rem))] items-stretch overflow-hidden whitespace-nowrap">
       <span className="shrink-0 pr-2 font-medium">{status.tooltipLead}</span>
       <span className="min-h-4 shrink-0 border-border/70 border-l" aria-hidden="true" />
-      <span className="min-w-0 truncate pl-2">{status.tooltipTitle}</span>
+      <span data-privacy="title" className="min-w-0 truncate pl-2">
+        {status.tooltipTitle}
+      </span>
     </span>
   );
 }
@@ -1134,7 +1150,7 @@ export function ThreadWorktreeIndicator({
         />
       }
       side="top"
-      label={tooltip}
+      label={<span data-privacy="project">{tooltip}</span>}
     >
       <FolderGit2Icon className="size-3.5 shrink-0 text-icon-muted" />
     </SharedTooltipTrigger>
@@ -1347,7 +1363,13 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
               className="inline-flex items-center justify-center"
             />
           }
-          label={threadEnvironmentLabel}
+          label={
+            remoteEnvLabel ? (
+              <span data-privacy="project">{remoteEnvLabel}</span>
+            ) : (
+              threadEnvironmentLabel
+            )
+          }
         >
           <EnvironmentMachineIcon
             kind={remoteMachine}
@@ -1442,7 +1464,7 @@ export function ThreadSearchPullRequestNumber({
     >
       {/* text-current opts out of the command palette's muted icon color. */}
       <presentation.Icon aria-hidden className="size-3 shrink-0 text-current" />
-      <span>{presentation.text}</span>
+      <span data-privacy={!aggregate ? "title" : undefined}>{presentation.text}</span>
     </span>
   );
 }
