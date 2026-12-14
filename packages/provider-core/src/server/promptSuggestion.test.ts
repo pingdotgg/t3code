@@ -19,6 +19,9 @@ describe("repeatsAttachmentPrompt", () => {
     assert.isTrue(
       repeatsAttachmentPrompt(turn, `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`),
     );
+    assert.isTrue(
+      repeatsAttachmentPrompt(turn, "[User attached one or more files without additional text.]"),
+    );
     assert.isFalse(repeatsAttachmentPrompt(turn, "Run the tests."));
   });
 });
