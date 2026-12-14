@@ -33,13 +33,16 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
     if (isVisibleLine) {
       visibleLineCount += 1;
     }
-    const match = /^( {0,3})(?:(`{3,})[^`]*|(~{3,}).*)$/s.exec(line);
+    // A fence can open on a list item's marker line ("- ```sh"); its body sits at the item's indent.
+    const match = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?)(?:(`{3,})[^`]*|(~{3,}).*)$/s.exec(
+      line,
+    );
     const fence = match?.[2] ?? match?.[3];
     if (match === null || fence === undefined) {
       continue;
     }
     if (openFence === null) {
-      openFence = { marker: fence, indent: match[1] ?? "" };
+      openFence = { marker: fence, indent: " ".repeat(match[1]?.length ?? 0) };
     } else if (
       fence[0] === openFence.marker[0] &&
       fence.length >= openFence.marker.length &&
