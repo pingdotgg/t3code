@@ -10345,6 +10345,10 @@ const catalog: MessageCatalog = {
   Mem: "Пам’ять",
   memory: "пам’ять",
   Memory: "Пам’ять",
+  "Memory has refused every scheduled run since {time}.":
+    "Через брак пам’яті не запустився жоден запланований запуск, починаючи з {time}.",
+  "Memory has refused every scheduled run since {time}. Largest process: {name}, {size}.":
+    "Через брак пам’яті не запустився жоден запланований запуск, починаючи з {time}. Найбільший процес: {name}, {size}.",
   "memory limits": "ліміти пам’яті",
   "Memory limits for automated starts": "Ліміти пам’яті для автоматичних запусків",
   "memory reserve": "резерв пам’яті",
@@ -11864,6 +11868,7 @@ const catalog: MessageCatalog = {
   "Open run": "Відкрити запуск",
   "Open scheduled task {title}": "Відкрити заплановане завдання {title}",
   "Open scheduled tasks": "Відкрити заплановані завдання",
+  "Open scheduled tasks on {machine}": "Відкрити заплановані завдання на {machine}",
   "Open separate preview window": "Відкрити окреме вікно перегляду",
   "Open settings": "Відкрити налаштування",
   "Open Settings": "Відкрити налаштування",
@@ -12036,6 +12041,7 @@ const catalog: MessageCatalog = {
   "Opens queued messages to send now, edit, or remove":
     "Відкриває повідомлення в черзі, щоб надіслати зараз, змінити чи видалити",
   "Opens scheduled task settings.": "Відкриває налаштування запланованих завдань.",
+  "Opens scheduled tasks.": "Відкриває заплановані завдання.",
   "Opens the archived thread to read it": "Відкриває архівний чат для читання",
   "Opens the browser tab full screen": "Відкриває вкладку браузера на весь екран",
   "Opens the current phase": "Відкриває поточну фазу",
@@ -14570,6 +14576,7 @@ const catalog: MessageCatalog = {
   },
   "Scheduled a task": "Заплановано завдання",
   "Scheduled run": "Запланований запуск",
+  "Scheduled runs skipped for memory": "Заплановані запуски пропущено через брак пам’яті",
   "Scheduled section": "Розділ «Заплановано»",
   "scheduled task": "заплановане завдання",
   "Scheduled task": "Заплановане завдання",

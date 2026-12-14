@@ -1,6 +1,7 @@
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
 import { formatTimeAgo } from "@t3tools/client-runtime/scheduled-task-pins";
+import { memoryStarvationText } from "@t3tools/client-runtime/scheduled-task-run-condition";
 import { useNavigation } from "@react-navigation/native";
 import {
   detectedManualStepText,
@@ -13,6 +14,7 @@ import {
   type DetectedManualStepEntry,
   type ManualStepClass,
   type ManualStepsState,
+  type MemoryStarvationEntry,
 } from "@t3tools/client-runtime/state/manualSteps";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { signInWalkEntries } from "@t3tools/client-runtime/state/manualStepsSignIn.logic";
@@ -32,6 +34,7 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useThreadShell } from "../../state/entities";
 import { useManualStepReview, useManualSteps } from "../../state/manualSteps";
 import { openSettings } from "../settings/settings-navigation";
+import { useOpenScheduledTasks } from "../layout/workspace/useOpenScheduledTasks";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import {
   THREAD_LIST_V2_ROW_DIVIDERS,
@@ -258,6 +261,81 @@ const DetectedStepRow = memo(function DetectedStepRow(props: {
   );
 });
 
+const formatSkipTime = (iso: string) =>
+  new Intl.DateTimeFormat(getFormattingLocale(), { dateStyle: "short", timeStyle: "short" }).format(
+    new Date(iso),
+  );
+
+/** A machine whose memory has refused every scheduled run for an hour; it opens scheduled tasks. */
+const MemoryStarvationRow = memo(function MemoryStarvationRow(props: {
+  readonly starvation: MemoryStarvationEntry;
+  readonly pane: "screen" | "sidebar";
+}) {
+  const { starvation } = props;
+  const rowContentClassName = useThreadListRowContentClassName();
+  const openScheduledTasks = useOpenScheduledTasks();
+  const theme = useUniwindTheme();
+  const sidebarPane = props.pane === "sidebar";
+  const appearance = getThreadListV2RowAppearance(theme, sidebarPane, false);
+  const title = t("Scheduled runs skipped for memory");
+  const detail = memoryStarvationText(starvation, formatSkipTime);
+  const content = (
+    <>
+      <View className="flex-row items-center gap-1.5">
+        <SymbolView
+          name="memorychip"
+          size={14}
+          tintColorClassName="accent-warning-foreground"
+          type="monochrome"
+        />
+        <Text
+          className={cn("flex-1 text-base font-t3-medium", appearance.foregroundClassName)}
+          numberOfLines={1}
+        >
+          {title}
+        </Text>
+      </View>
+      <View className="mt-1 flex-row items-start gap-2">
+        <Text
+          className={cn("flex-1 text-xs", appearance.mutedForegroundClassName)}
+          numberOfLines={3}
+        >
+          {detail}
+        </Text>
+        <Text
+          className={cn("max-w-[40%] shrink-0 text-xs", appearance.mutedForegroundClassName)}
+          numberOfLines={1}
+        >
+          {starvation.machine}
+        </Text>
+      </View>
+    </>
+  );
+  return (
+    <View style={appearance.swipeContainerStyle}>
+      <RowPressable
+        accessibilityRole="button"
+        accessibilityLabel={[title, detail, starvation.machine].join(", ")}
+        accessibilityHint={t("Opens scheduled tasks.")}
+        className={appearance.className}
+        interactionClassName={appearance.interactionClassName}
+        interactionOpacity={appearance.interactionOpacity}
+        onPress={openScheduledTasks}
+        style={appearance.cardStyle}
+      >
+        {sidebarPane ? (
+          content
+        ) : (
+          <View>
+            <View className={rowContentClassName}>{content}</View>
+            {THREAD_LIST_V2_ROW_DIVIDERS ? <View className="ml-5 h-px bg-border-subtle" /> : null}
+          </View>
+        )}
+      </RowPressable>
+    </View>
+  );
+});
+
 /** A machine with several sign-ins to do gets one place to walk through all of them. */
 const SignInAllRow = memo(function SignInAllRow(props: {
   readonly machine: string;
@@ -439,12 +517,13 @@ function useManualStepsExpanded() {
 
 function shown(state: ManualStepsState | null): state is ManualStepsState {
   if (state === null) return false;
+  if ((state.memoryStarvations?.length ?? 0) > 0) return true;
   return state.view.status === "listed" && state.view.count > 0;
 }
 
 /**
- * Above the thread list: the sign-ins each machine notices itself, then the steps only the user can
- * do from every machine's ThreadPage list. Hidden with nothing to do; it never alerts.
+ * Above the thread list: the sign-ins each machine notices itself, machines whose memory refuses
+ * every scheduled run, then the steps only the user can do from every machine's ThreadPage list. Hidden with nothing to do; it never alerts.
  */
 export function ThreadListManualSteps(props: {
   readonly pane: "screen" | "sidebar";
@@ -454,7 +533,8 @@ export function ThreadListManualSteps(props: {
   const { expanded, toggle } = useManualStepsExpanded();
   const nowMs = useNowMinuteMs();
   if (!shown(state)) return null;
-  const count = state.view.status === "listed" ? state.view.count : 0;
+  const starvations = state.memoryStarvations ?? [];
+  const count = (state.view.status === "listed" ? state.view.count : 0) + starvations.length;
   const reviewEnvironmentId =
     state.view.status === "listed" ? state.view.reviewEnvironmentId : null;
   const label = t("Manual steps");
@@ -493,6 +573,15 @@ export function ThreadListManualSteps(props: {
           ))}
         </View>
       ) : null}
+      {expanded
+        ? starvations.map((starvation) => (
+            <MemoryStarvationRow
+              key={`memory-starved:${starvation.environmentId}`}
+              starvation={starvation}
+              pane={props.pane}
+            />
+          ))
+        : null}
       {expanded && state.view.status === "listed" && state.view.classes.length > 0 ? (
         <SameCauseHeading pane={props.pane} />
       ) : null}

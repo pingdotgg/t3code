@@ -405,6 +405,10 @@ count and last run do not change. A **Once** task moves to that time instead.
   limit that ends early frees the next run.
 - A shared task set to **One machine** leaves a time it skips this way to the
   next machine in its order.
+- When memory has refused every scheduled run on a machine for an hour,
+  **Needs you** says so under **System items**, with the process that holds the
+  most memory, until a scheduled run starts there. Agents see it in
+  `list_scheduled_tasks`.
 - **Run now** and webhook runs always start.
 - Agents set it with `schedule_task` (`delegateProviders`).
 

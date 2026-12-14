@@ -4,6 +4,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 
 import {
   failoverText,
+  memoryStarvationText,
   runConditionInput,
   shownNoWorkSkip,
   unresolvedFallbackText,
@@ -154,5 +155,27 @@ describe("unresolvedFallbackText", () => {
     },
   ])("formats $name", ({ fallback, expected }) => {
     expect(unresolvedFallbackText(fallback, accountName)).toBe(expected);
+  });
+});
+
+describe("memoryStarvationText", () => {
+  const since = "2026-12-07T13:00:00.000Z";
+  const formatTime = (iso: string) => iso.slice(11, 16);
+
+  it("names the largest process and its size", () => {
+    expect(
+      memoryStarvationText(
+        { since, holder: { name: "fseventsd", pid: 282, bytes: 9907 * 1024 ** 2 } },
+        formatTime,
+      ),
+    ).toBe(
+      "Memory has refused every scheduled run since 13:00. Largest process: fseventsd, 9.7 GiB.",
+    );
+  });
+
+  it("still says since when when the process list could not be read", () => {
+    expect(memoryStarvationText({ since, holder: null }, formatTime)).toBe(
+      "Memory has refused every scheduled run since 13:00.",
+    );
   });
 });

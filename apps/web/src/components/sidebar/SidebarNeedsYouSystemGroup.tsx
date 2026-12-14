@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/client-runtime/state/operator-blockers";
 import { signInWalkEntries } from "@t3tools/client-runtime/state/manualStepsSignIn.logic";
 import type { DetectedManualStepEntry } from "@t3tools/client-runtime/state/manualSteps";
+import { memoryStarvationText } from "@t3tools/client-runtime/scheduled-task-run-condition";
 import { describeUsageHold } from "@t3tools/client-runtime/usage-holds";
 import { Link } from "@tanstack/react-router";
 import {
@@ -17,6 +18,7 @@ import {
   CircleDollarSignIcon,
   HandIcon,
   KeyRoundIcon,
+  MemoryStickIcon,
   PauseCircleIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -25,7 +27,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { formatDayAwareTimestamp, formatUpcomingTimestamp } from "../../timestampFormat";
 import { RetryAccountButton } from "../chat/RetryAccountButton";
 import { detectedStepText } from "../manualSteps/detectedManualStep";
 import { Button, InlineButton } from "../ui/button";
@@ -129,6 +131,24 @@ function BlockerRow(props: {
       );
       break;
     }
+    case "memory-starved": {
+      const { starvation } = blocker;
+      icon = <MemoryStickIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />;
+      title = t("Scheduled runs skipped for memory");
+      machineName = starvation.machine;
+      detail = memoryStarvationText(starvation, (isoDate) =>
+        formatDayAwareTimestamp(isoDate, timestampFormat),
+      );
+      action = (
+        <InlineButton
+          render={<Link to="/scheduled-tasks" />}
+          aria-label={t("Open scheduled tasks on {machine}", { machine: starvation.machine })}
+        >
+          {t("Open")}
+        </InlineButton>
+      );
+      break;
+    }
     case "manual-step": {
       const first = blocker.steps[0];
       if (blocker.moneyDecision) {
@@ -189,7 +209,7 @@ function BlockerRow(props: {
 }
 
 const BATCH_LABELS: Record<
-  Exclude<OperatorBlockerKind, "manual-step">,
+  Exclude<OperatorBlockerKind, "manual-step" | "memory-starved">,
   (count: number) => { readonly text: string; readonly name: string }
 > = {
   "provider-sign-in": (count) => ({
@@ -215,8 +235,8 @@ const BATCH_LABELS: Record<
 };
 
 /**
- * Things that stop agents until the user acts: expired sign-ins, MCP sign-ins, held accounts and
- * manual steps. It sits under the threads that wait on an answer and collapses to three rows;
+ * Things that stop agents until the user acts: expired sign-ins, MCP sign-ins, machines whose
+ * memory refuses every scheduled run, held accounts and manual steps. It sits under the threads that wait on an answer and collapses to three rows;
  * "and N more" lists the rest in place, each with its own action.
  */
 export function SidebarNeedsYouSystemGroup(props: {

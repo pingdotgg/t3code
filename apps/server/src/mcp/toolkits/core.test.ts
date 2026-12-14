@@ -2667,6 +2667,7 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
         scheduledTasks: Layer.mock(ScheduledTaskService.ScheduledTaskService)({
           liveRuns: () => Effect.succeed(0),
           recentRunCounts: () => Effect.succeed(new Map()),
+          memoryStarvation: Effect.succeed(null),
           list: () =>
             Effect.succeed({
               tasks: [

@@ -7357,6 +7357,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             Layer.mock(ScheduledTaskService.ScheduledTaskService)({
               liveRuns: () => Effect.succeed(null),
               recentRunCounts: () => Effect.succeed(new Map()),
+              memoryStarvation: Effect.succeed(null),
               list: () =>
                 created === undefined
                   ? Effect.succeed({ tasks })
@@ -7438,6 +7439,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                   Layer.mock(ScheduledTaskService.ScheduledTaskService)({
                     liveRuns: () => Effect.succeed(null),
                     recentRunCounts: () => Effect.succeed(new Map()),
+                    memoryStarvation: Effect.succeed(null),
                     list: () => Effect.succeed({ tasks: [task({})] }),
                   }),
                 ),
@@ -7616,6 +7618,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                   Layer.mock(ScheduledTaskService.ScheduledTaskService)({
                     liveRuns: () => Effect.succeed(null),
                     recentRunCounts: () => Effect.succeed(new Map()),
+                    memoryStarvation: Effect.succeed(null),
                     list: () => Effect.map(Ref.get(saved), (tasks) => ({ tasks })),
                     upsert: (input) =>
                       Effect.gen(function* () {
@@ -7723,6 +7726,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                   Layer.mock(ScheduledTaskService.ScheduledTaskService)({
                     liveRuns: () => Effect.succeed(null),
                     recentRunCounts: () => Effect.succeed(new Map()),
+                    memoryStarvation: Effect.succeed(null),
                     list: () => Effect.succeed({ tasks: [bound] }),
                     upsert: () =>
                       Ref.update(upserted, (count) => count + 1).pipe(Effect.as({ task: bound })),
@@ -7845,6 +7849,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             Layer.mock(ScheduledTaskService.ScheduledTaskService)({
               liveRuns: () => Effect.succeed(null),
               recentRunCounts: () => Effect.succeed(new Map()),
+              memoryStarvation: Effect.succeed(null),
               list: () => Effect.succeed({ tasks: listed }),
               upsert: (input) =>
                 Ref.update(saved, (strategies) => [...strategies, input.workspaceStrategy]).pipe(
@@ -8580,6 +8585,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 {
                   liveRuns: (task) => Effect.succeed(task.id === unlimited.id ? null : 1),
                   recentRunCounts: () => Effect.succeed(new Map([[existing.id, counts]])),
+                  memoryStarvation: Effect.succeed(null),
                 },
               ),
             ),
@@ -15321,6 +15327,7 @@ describe("OrchestratorMcpService capacity and automatic placement", () => {
             },
             list: () => Effect.succeed({ tasks: [savedTask, ordinaryTask] }),
             recentRunCounts: () => Effect.succeed(new Map()),
+            memoryStarvation: Effect.succeed(null),
             liveRuns: () => Effect.succeed(0),
           }),
         );

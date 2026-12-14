@@ -11,6 +11,7 @@ import {
   manualStepClassName,
   type DetectedManualStepEntry,
   type ManualStepsView,
+  type MemoryStarvationEntry,
 } from "./manualSteps.ts";
 
 /**
@@ -21,6 +22,7 @@ import {
 export const OPERATOR_BLOCKER_KINDS = [
   "provider-sign-in",
   "mcp-sign-in",
+  "memory-starved",
   "usage-hold",
   "manual-step",
 ] as const;
@@ -43,6 +45,12 @@ export type OperatorBlocker =
       readonly kind: "provider-sign-in" | "mcp-sign-in";
       readonly key: string;
       readonly entry: DetectedManualStepEntry;
+    }
+  | {
+      /** Memory has refused every scheduled run on the machine for an hour. */
+      readonly kind: "memory-starved";
+      readonly key: string;
+      readonly starvation: MemoryStarvationEntry;
     }
   | {
       readonly kind: "usage-hold";
@@ -140,13 +148,15 @@ function manualStepBlockers(
 }
 
 /**
- * What stops agents until the user acts: an expired provider sign-in, an MCP sign-in, an account
- * held after a usage refusal, and the manual steps. They read the Manual steps page's list and
- * the Usage page's holds, so the two stay in agreement.
+ * What stops agents until the user acts: an expired provider sign-in, an MCP sign-in, a machine
+ * whose memory refuses every scheduled run, an account held after a usage refusal, and the manual
+ * steps. They read the Manual steps page's list and the Usage page's holds, so the two stay in
+ * agreement.
  */
 export function selectOperatorBlockers<Thread>(input: {
   readonly threads: ReadonlyArray<Thread>;
   readonly manualSteps: ManualStepsView | null;
+  readonly memoryStarvations: ReadonlyArray<MemoryStarvationEntry>;
   readonly usageHolds: ReadonlyArray<OperatorUsageHold>;
   /** The check behind a hold's own retry button, whose permission is per machine. */
   readonly canRetryHold: (hold: OperatorUsageHold) => boolean;
@@ -165,9 +175,17 @@ export function selectOperatorBlockers<Thread>(input: {
       key: `usage-hold:${hold.environmentId}:${hold.instanceId}`,
       hold,
     }));
+  const starved = [...input.memoryStarvations]
+    .sort((left, right) => left.machine.localeCompare(right.machine))
+    .map((starvation): OperatorBlocker => ({
+      kind: "memory-starved",
+      key: `memory-starved:${starvation.environmentId}`,
+      starvation,
+    }));
   const blockers = [
     ...detected.filter((blocker) => blocker.kind === "provider-sign-in"),
     ...detected.filter((blocker) => blocker.kind === "mcp-sign-in"),
+    ...starved,
     ...holds,
     ...(listed === null ? [] : manualStepBlockers(listed)),
   ];

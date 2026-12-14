@@ -2343,6 +2343,79 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect(
+  "an hour of memory-refused runs raises a notice naming the largest holder, until a run starts",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-07T12:00:00.000Z"));
+      // EPUAVINW04C6 on 2026-12-07: pressure warn, the compressor past its limit, fseventsd at 9.9 GB.
+      const starved = {
+        kind: "compressor",
+        totalBytes: 24 * 1024 ** 3,
+        compressorBytes: Math.round(0.4 * 24 * 1024 ** 3),
+        compressorShareLimit: 0.35,
+        pressure: "warn",
+      } as const;
+      const fseventsd = { name: "fseventsd", pid: 282, bytes: 9907 * 1024 ** 2 };
+      const shortage = yield* Ref.make<MemoryShortage | null>(starved);
+      const layer = runHistoryLayer(
+        () => Effect.succeed({ threadId: ThreadId.make("thread-freed"), resumed: false } as never),
+        Layer.empty,
+        Layer.mock(MemoryAdmission.MemoryAdmission)({
+          shortage: Ref.get(shortage),
+          largestHolder: Effect.succeed(fseventsd),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert(
+          yield* historyTask("Machine health", { schedule: { type: "interval", everyMs: 60_000 } }),
+          ScheduledTaskService.CHANGED_IN_APP,
+        );
+        const current = Effect.map(service.list(), ({ tasks }) =>
+          tasks.find((entry) => entry.id === task.id),
+        );
+        const nextFire = Effect.gen(function* () {
+          const before = (yield* current)?.nextRunAt;
+          const moved = yield* service.subscribeList().pipe(
+            Stream.filter(({ tasks }) =>
+              tasks.some((entry) => entry.id === task.id && entry.nextRunAt !== before),
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust("1 minute");
+          yield* Fiber.join(moved);
+        });
+
+        yield* nextFire;
+        const [firstRefusal] = (yield* service.listRuns({ id: task.id })).runs;
+        expect(firstRefusal).toMatchObject({ outcome: "skipped", skipReason: "memory" });
+        for (let minute = 1; minute < 59; minute++) yield* nextFire;
+        expect(yield* service.memoryStarvation).toBeNull();
+
+        for (let minute = 59; minute < 61; minute++) yield* nextFire;
+        const runs = (yield* service.listRuns({ id: task.id })).runs;
+        // History keeps the newest refusals and the first of the streak, which dates the notice.
+        expect(runs.length).toBeLessThan(15);
+        expect(yield* service.memoryStarvation).toEqual({
+          since: firstRefusal!.startedAt,
+          latestAt: runs[0]!.startedAt,
+          shortage: starved,
+          holder: fseventsd,
+        });
+
+        yield* Ref.set(shortage, null);
+        yield* nextFire;
+        expect((yield* service.listRuns({ id: task.id })).runs[0]).toMatchObject({
+          outcome: "succeeded",
+          trigger: "scheduled",
+        });
+        expect(yield* service.memoryStarvation).toBeNull();
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a fixed-time slot missed while the server was off shows on the task", () =>
   Effect.gen(function* () {
     const at = (hour: number, minute = 0, day = 1) =>

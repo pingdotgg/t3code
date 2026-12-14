@@ -76,6 +76,7 @@ export function useOperatorBlockers<Thread>(threads: ReadonlyArray<Thread>) {
     ...selectOperatorBlockers({
       threads,
       manualSteps,
+      memoryStarvations: state?.memoryStarvations ?? [],
       usageHolds,
       canRetryHold: (hold) =>
         (JSON.parse(retryable) as ReadonlyArray<string>).includes(hold.environmentId),

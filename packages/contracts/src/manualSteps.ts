@@ -11,6 +11,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ScopedThreadRef } from "./environment.ts";
+import { MemoryStarvation } from "./hostMemory.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ProviderMcpServerName } from "./providerMcp.ts";
 import { ModelSelection } from "./modelSelection.ts";
@@ -141,8 +142,15 @@ export const AutomationRepair = Schema.Struct({
 });
 export type AutomationRepair = typeof AutomationRepair.Type;
 
+/** The machine's notice, under the name its server carries. */
+export const MachineMemoryStarvation = MemoryStarvation.mapFields(
+  Struct.assign({ machine: Schema.String }),
+);
+export type MachineMemoryStarvation = typeof MachineMemoryStarvation.Type;
+
 export const DetectedManualStepsResult = Schema.Struct({
   repairs: Schema.optional(ForwardCompatibleArray(AutomationRepair)),
+  memoryStarvation: Schema.optional(MachineMemoryStarvation),
   steps: ForwardCompatibleArray(DetectedManualStep),
   checkedAt: IsoDateTime,
 });

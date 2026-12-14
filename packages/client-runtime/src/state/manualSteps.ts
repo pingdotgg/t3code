@@ -9,6 +9,7 @@ import {
   type DetectedManualStep,
   type DetectedManualStepsResult,
   type EnvironmentId,
+  type MachineMemoryStarvation,
   type ManualStep,
   type ManualStepDecision,
   type ManualStepKind,
@@ -280,8 +281,14 @@ export function manualStepClassDetails(entry: ManualStepClass): ReadonlyArray<st
   ];
 }
 
+/** A machine whose scheduled runs memory has refused for an hour. */
+export type MemoryStarvationEntry = MachineMemoryStarvation & {
+  readonly environmentId: EnvironmentId;
+};
+
 export interface ManualStepsState {
   readonly repairs?: ReadonlyArray<AutomationRepair & { readonly environmentId: EnvironmentId }>;
+  readonly memoryStarvations?: ReadonlyArray<MemoryStarvationEntry>;
   readonly view: ManualStepsView;
   /** A machine is reading ThreadPage now, on open, on a timer or on Refresh. */
   readonly refreshing: boolean;
@@ -839,6 +846,11 @@ export function createManualStepsEnvironmentAtoms<R, E>(
                   ...row,
                   environmentId: key.detected[index]!,
                 }))
+              : [],
+          ),
+          memoryStarvations: detectedResults.flatMap((result, index) =>
+            result._tag === "Success" && result.value.memoryStarvation !== undefined
+              ? [{ ...result.value.memoryStarvation, environmentId: key.detected[index]! }]
               : [],
           ),
           view: combineManualSteps(

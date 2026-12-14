@@ -46,6 +46,7 @@ function SidebarWithBox(props: { readonly accounts?: ReadonlyArray<string> }) {
   const selection = selectOperatorBlockers({
     threads: [],
     manualSteps: null,
+    memoryStarvations: [],
     usageHolds: held
       ? accounts.map((account) => ({
           environmentId,

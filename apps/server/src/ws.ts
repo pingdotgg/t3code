@@ -3033,7 +3033,21 @@ export const layerWsRpc = (
         [WS_METHODS.manualStepsDetected]: Effect.fn("manualSteps.detected")(function* () {
           const result = yield* detectedManualSteps.list;
           const repairs = yield* repairStatus;
-          return repairs.length ? { ...result, repairs } : result;
+          // A notice that cannot be read must never hide the sign-ins beside it.
+          const starvation = yield* scheduledTasks.memoryStarvation.pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not read memory refusals", { cause }).pipe(Effect.as(null)),
+            ),
+          );
+          const memoryStarvation =
+            starvation === null
+              ? null
+              : { ...starvation, machine: (yield* serverEnvironment.getDescriptor).label };
+          return {
+            ...result,
+            ...(repairs.length ? { repairs } : {}),
+            ...(memoryStarvation === null ? {} : { memoryStarvation }),
+          };
         }),
         [WS_METHODS.manualStepsReview]: (input) => manualStepReviews.review(input),
         [WS_METHODS.manualStepsReviewAgain]: (input) => manualStepReviews.reviewAgain(input),

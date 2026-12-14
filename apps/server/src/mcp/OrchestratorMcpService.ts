@@ -3913,6 +3913,11 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        const memoryStarvation = yield* scheduledTasks.memoryStarvation.pipe(
+          Effect.mapError((error) =>
+            failure("orchestration_error", `Could not read memory refusals: ${error.message}`),
+          ),
+        );
         return {
           tasks: yield* Effect.forEach(
             tasks
@@ -3936,6 +3941,7 @@ const make = Effect.gen(function* () {
               ),
           ),
           claimProtocol: SCHEDULED_TASK_CLAIM_PROTOCOL,
+          ...(memoryStarvation === null ? {} : { memoryStarvation }),
         };
       },
     ),

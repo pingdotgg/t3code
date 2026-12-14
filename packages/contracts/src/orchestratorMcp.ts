@@ -24,6 +24,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { MemoryStarvation } from "./hostMemory.ts";
 import { ServerProviderApiCredit } from "./provider.ts";
 import { RepoCapExemption, ThreadIntent } from "./repoCap.ts";
 import {
@@ -1697,6 +1698,8 @@ export const OrchestratorMcpListScheduledTasksResult = Schema.Struct({
   tasks: Schema.Array(OrchestratorMcpScheduledTask),
   /** The machine's `SCHEDULED_TASK_CLAIM_PROTOCOL`; absent from versions before it. */
   claimProtocol: Schema.optional(Schema.Int),
+  /** Present while memory has refused every scheduled start on the machine for an hour. */
+  memoryStarvation: Schema.optional(MemoryStarvation),
 });
 export type OrchestratorMcpListScheduledTasksResult =
   typeof OrchestratorMcpListScheduledTasksResult.Type;

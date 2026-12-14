@@ -1,11 +1,14 @@
 import * as NodeOS from "node:os";
 import type {
   AutomatedStartMemoryGuard,
+  MemoryHolder,
   MemoryPressureLevel,
   MemoryShortage,
 } from "@t3tools/contracts/hostMemory";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -140,6 +143,51 @@ export const holdShortage = (
   });
 };
 
+const UNIT_BYTES: Readonly<Record<string, number>> = {
+  "": 1,
+  B: 1,
+  K: 1024,
+  M: 1024 ** 2,
+  G: 1024 ** 3,
+  T: 1024 ** 4,
+};
+
+const largest = (holders: ReadonlyArray<MemoryHolder | null>): MemoryHolder | null =>
+  holders.reduce<MemoryHolder | null>(
+    (best, holder) =>
+      holder !== null && (best === null || holder.bytes > best.bytes) ? holder : best,
+    null,
+  );
+
+/** `top -l 1 -stats pid,mem,command` on macOS, whose MEM is the footprint, such as `9907M+`. */
+export function parseTopLargestHolder(output: string): MemoryHolder | null {
+  const lines = output.split("\n");
+  const header = lines.findIndex((line) => /^\s*PID\s+MEM\s+COMMAND\b/.test(line));
+  if (header === -1) return null;
+  return largest(
+    lines.slice(header + 1).map((line) => {
+      const match = /^\s*(\d+)\s+(\d+(?:\.\d+)?)([BKMGT]?)[+-]?\s+(\S.*?)\s*$/.exec(line);
+      if (match === null) return null;
+      const bytes = Math.round(Number(match[2]) * UNIT_BYTES[match[3]!]!);
+      return { pid: Number(match[1]), bytes, name: match[4]! };
+    }),
+  );
+}
+
+/** `<pid> <size> <name>` lines: Linux `ps` gives the size in KiB, the Windows probe in bytes. */
+export function parseProcessListLargestHolder(
+  output: string,
+  unitBytes: number,
+): MemoryHolder | null {
+  return largest(
+    output.split("\n").map((line) => {
+      const match = /^\s*(\d+)\s+(\d+)\s+(\S.*?)\s*$/.exec(line);
+      if (match === null) return null;
+      return { pid: Number(match[1]), bytes: Number(match[2]) * unitBytes, name: match[3]! };
+    }),
+  );
+}
+
 export class MemoryAdmission extends Context.Service<
   MemoryAdmission,
   {
@@ -151,10 +199,18 @@ export class MemoryAdmission extends Context.Service<
         args: ReadonlyArray<string>,
       ) => Effect.Effect<{ readonly code: number; readonly stdout: string }>,
     ) => Effect.Effect<MemoryShortage | null>;
+    /**
+     * The process holding the most of this machine's memory, or null when the process list cannot
+     * be read. Reading it starts a process that takes a second or more on macOS.
+     */
+    readonly largestHolder: Effect.Effect<MemoryHolder | null>;
   }
 >()("t3/resourceTelemetry/MemoryAdmission") {}
 
-const make = Effect.fn("makeMemoryAdmission")(function* (sampleHere: Effect.Effect<MemorySample>) {
+const make = Effect.fn("makeMemoryAdmission")(function* (
+  sampleHere: Effect.Effect<MemorySample>,
+  largestHolderHere: Effect.Effect<MemoryHolder | null>,
+) {
   const settings = yield* ServerSettings.ServerSettingsService;
   // A setting that cannot be read never holds a start back either.
   const guard = settings.getSettings.pipe(
@@ -186,29 +242,74 @@ const make = Effect.fn("makeMemoryAdmission")(function* (sampleHere: Effect.Effe
         ),
       );
     }),
+    largestHolder: largestHolderHere.pipe(Effect.withSpan("MemoryAdmission.largestHolder")),
   });
 });
 
-const sampleThisMachine = Effect.fn("MemoryAdmission.sampleThisMachine")(function* () {
+const probeThisMachine = Effect.fn("MemoryAdmission.probeThisMachine")(function* () {
   const platform = yield* HostProcess.Platform;
+  const hostEnv = yield* HostProcess.Environment;
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const probe = (command: string, args: ReadonlyArray<string>) =>
-    spawner.string(ChildProcess.make(command, args, { stdin: "ignore", stderr: "ignore" })).pipe(
-      // A machine that is already swapping starts processes slowly, and a timeout admits the start.
-      Effect.timeout("5 seconds"),
-      Effect.tapError((cause) =>
-        Effect.logWarning("Could not read this machine's memory", { command, cause }),
-      ),
-      Effect.orElseSucceed(() => undefined),
-    );
-  return Effect.gen(function* () {
+  const probe = (command: string, args: ReadonlyArray<string>, timeout: Duration.Input) =>
+    spawner
+      .string(
+        ChildProcess.make(command, args, {
+          stdin: "ignore",
+          stderr: "ignore",
+          env: { LC_ALL: "C" },
+          extendEnv: true,
+        }),
+      )
+      .pipe(
+        Effect.timeout(timeout),
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not read this machine's memory", { command, cause }),
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
+  const holderProbe =
+    platform === "darwin"
+      ? {
+          command: "/usr/bin/top",
+          args: ["-l", "1", "-o", "mem", "-n", "5", "-stats", "pid,mem,command"],
+          parse: parseTopLargestHolder,
+        }
+      : platform === "linux"
+        ? {
+            command: "ps",
+            args: ["-A", "-o", "pid=,rss=,comm="],
+            parse: (output: string) => parseProcessListLargestHolder(output, 1024),
+          }
+        : platform === "win32"
+          ? {
+              command: windowsPowerShellPath(hostEnv),
+              args: [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 1 | ForEach-Object { "$($_.Id) $($_.WorkingSet64) $($_.ProcessName)" }',
+              ],
+              parse: (output: string) => parseProcessListLargestHolder(output, 1),
+            }
+          : null;
+  const largestHolder =
+    holderProbe === null
+      ? Effect.succeed(null)
+      : // PowerShell alone can take several seconds to start on a busy Windows machine.
+        probe(holderProbe.command, holderProbe.args, "30 seconds").pipe(
+          Effect.map((output) => (output === undefined ? null : holderProbe.parse(output))),
+        );
+  // A machine that is already swapping starts processes slowly, and a timeout admits the start.
+  const sampleProbe = (command: string, args: ReadonlyArray<string>) =>
+    probe(command, args, "5 seconds");
+  const sample = Effect.gen(function* () {
     const base = { platform, totalBytes: NodeOS.totalmem(), freeBytes: NodeOS.freemem() };
     if (platform === "darwin") {
       const [vmStat, pressureLevel] = yield* Effect.all(
         [
-          probe("/usr/bin/vm_stat", []),
-          probe("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]),
+          sampleProbe("/usr/bin/vm_stat", []),
+          sampleProbe("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]),
         ],
         { concurrency: 2 },
       );
@@ -226,21 +327,26 @@ const sampleThisMachine = Effect.fn("MemoryAdmission.sampleThisMachine")(functio
     }
     return base;
   });
+  return { sample, largestHolder };
 });
 
 export const layer = Layer.effect(
   MemoryAdmission,
   Effect.gen(function* () {
-    return yield* make(yield* sampleThisMachine());
+    const here = yield* probeThisMachine();
+    return yield* make(here.sample, here.largestHolder);
   }),
 );
 
 /** Tests: this machine always reads `sample`, judged by the setting in place. */
-export const layerFromSample = (sample: MemorySample) =>
-  Layer.effect(MemoryAdmission, make(Effect.succeed(sample)));
+export const layerFromSample = (sample: MemorySample, holder: MemoryHolder | null = null) =>
+  Layer.effect(MemoryAdmission, make(Effect.succeed(sample), Effect.succeed(holder)));
 
 /** Tests: every machine reports `shortage`; the default admits every start. */
-export const layerTest = (shortage: MemoryShortage | null = null) =>
+export const layerTest = (
+  shortage: MemoryShortage | null = null,
+  holder: MemoryHolder | null = null,
+) =>
   Layer.succeed(
     MemoryAdmission,
     MemoryAdmission.of({
@@ -248,5 +354,6 @@ export const layerTest = (shortage: MemoryShortage | null = null) =>
       shortageOn: Effect.fn("MemoryAdmission.shortageOn")(function* () {
         return shortage;
       }),
+      largestHolder: Effect.succeed(holder),
     }),
   );

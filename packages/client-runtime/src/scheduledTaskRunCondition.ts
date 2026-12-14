@@ -5,6 +5,7 @@ import {
   MAX_RUN_CONDITION_TIMEOUT_SECONDS,
   MAX_SCHEDULED_TASK_MAX_LIVE_RUNS,
   type MemoryShortage,
+  type MemoryStarvation,
   RUN_CONDITION_FAILING_STREAK,
   type ScheduledTask,
   type ScheduledTaskFailingCheck,
@@ -217,6 +218,21 @@ export function memorySkipText(memory: MemoryShortage | null | undefined): strin
         values,
       );
   }
+}
+
+/** Needs you's line for a machine whose memory has refused every scheduled run for an hour. */
+export function memoryStarvationText(
+  starvation: Pick<MemoryStarvation, "since" | "holder">,
+  formatTime: (iso: string) => string,
+): string {
+  const time = formatTime(starvation.since);
+  if (starvation.holder === null) {
+    return t("Memory has refused every scheduled run since {time}.", { time });
+  }
+  return t(
+    "Memory has refused every scheduled run since {time}. Largest process: {name}, {size}.",
+    { time, name: starvation.holder.name, size: gib(starvation.holder.bytes) },
+  );
 }
 
 /** Run history's line for a run that started on another account than its task named, and why. */

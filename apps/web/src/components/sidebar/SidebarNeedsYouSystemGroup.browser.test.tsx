@@ -1,6 +1,7 @@
 import type {
   DetectedManualStepEntry,
   ManualStepsView,
+  MemoryStarvationEntry,
 } from "@t3tools/client-runtime/state/manualSteps";
 import {
   selectOperatorBlockers,
@@ -132,6 +133,7 @@ const view = (
 function Harness(props: {
   readonly detected?: ReadonlyArray<DetectedManualStepEntry>;
   readonly holds?: ReadonlyArray<OperatorUsageHold>;
+  readonly starvations?: ReadonlyArray<MemoryStarvationEntry>;
   /** Shows the group inside a Needs you box as short as a small window makes it. */
   readonly box?: { readonly waiting: readonly string[]; readonly finished?: readonly string[] };
 }) {
@@ -140,6 +142,7 @@ function Harness(props: {
   const selection = selectOperatorBlockers({
     threads: [],
     manualSteps: view(signIns, []),
+    memoryStarvations: props.starvations ?? [],
     usageHolds: holds,
     canRetryHold: () => true,
   });
@@ -280,6 +283,36 @@ it("an API-credit hold says a check can bill before the click and never joins Re
   await expect.element(credit).toHaveAccessibleDescription(/billed/);
   await screen.getByRole("button", { name: "Retry all 2 held accounts" }).click();
   await expect.poll(() => state.retried.toSorted()).toEqual(["c", "d"]);
+});
+
+it("a machine whose memory refuses every scheduled run names its largest process and links to the tasks", async () => {
+  await using screen = await render(
+    <Harness
+      holds={[hold("codex")]}
+      starvations={[
+        {
+          environmentId,
+          machine: "Mac",
+          since: "2026-12-07T13:00:00.000Z",
+          latestAt: "2026-12-07T14:05:00.000Z",
+          shortage: { kind: "pressure", totalBytes: 24 * 1024 ** 3, pressure: "warn" },
+          holder: { name: "fseventsd", pid: 282, bytes: 9907 * 1024 ** 2 },
+        },
+      ]}
+    />,
+    { router: "/" },
+  );
+  const rows = systemRows();
+  expect(rows.map((row) => row.getAttribute("data-ui-usage"))).toEqual([
+    "system-blocker:memory-starved",
+    "system-blocker:usage-hold",
+  ]);
+  const row = screen.getByRole("listitem").filter({ hasText: "Scheduled runs skipped for memory" });
+  await expect.element(row.getByText(/\. Largest process: fseventsd, 9\.7 GiB\.$/)).toBeVisible();
+  await expect
+    .element(row.getByRole("link", { name: "Open scheduled tasks on Mac" }))
+    .toHaveAttribute("href", "/scheduled-tasks");
+  expect(await axeViolations(screen.container)).toEqual([]);
 });
 
 it("collapses to three rows, and and-more lists the rest in place with their actions", async () => {
@@ -471,6 +504,7 @@ async function renderShortBox(props: {
   const selection = selectOperatorBlockers({
     threads: [],
     manualSteps: null,
+    memoryStarvations: [],
     usageHolds: Array.from({ length: props.holds }, (_, index) =>
       index === 0 && props.apiCreditAccount !== undefined
         ? hold(props.apiCreditAccount, true)

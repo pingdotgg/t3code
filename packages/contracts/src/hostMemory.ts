@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt } from "./baseSchemas.ts";
 
 /** macOS `kern.memorystatus_vm_pressure_level`: 1, 2 and 4. */
 export const MemoryPressureLevel = Schema.Literals(["normal", "warn", "critical"]);
@@ -32,6 +32,30 @@ export const MemoryShortage = Schema.Union([
   }),
 ]);
 export type MemoryShortage = typeof MemoryShortage.Type;
+
+/** The process holding the most memory, system processes included. */
+export const MemoryHolder = Schema.Struct({
+  name: Schema.String,
+  pid: NonNegativeInt,
+  /** On macOS its footprint, compressed memory included; elsewhere its resident memory. */
+  bytes: NonNegativeInt,
+});
+export type MemoryHolder = typeof MemoryHolder.Type;
+
+/**
+ * The memory guard has refused every scheduled start since `since`, for an hour or more, and memory
+ * still reads short. It ends when a scheduled run starts.
+ */
+export const MemoryStarvation = Schema.Struct({
+  /** The first refusal since the last scheduled run started. */
+  since: IsoDateTime,
+  latestAt: IsoDateTime,
+  /** Memory as it reads now. */
+  shortage: MemoryShortage,
+  /** Null when the process list could not be read. */
+  holder: Schema.NullOr(MemoryHolder),
+});
+export type MemoryStarvation = typeof MemoryStarvation.Type;
 
 /**
  * Across 775 readings of a 24 GB Mac the kernel reported pressure warn only from this share up; a

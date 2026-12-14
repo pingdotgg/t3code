@@ -171,11 +171,12 @@ On web and desktop the rail's **Threads** count also includes money decisions wa
 **Manual steps**.
 
 Things that stop agents until you act appear in a **System items** group in **Needs you**,
-below the approvals and above **Finished, not seen**: an expired provider sign-in, an MCP server that needs sign-in, an account on a
-usage hold, and Manual steps. It shows three rows; **and N more** lists the rest in place.
+below the approvals and above **Finished, not seen**: an expired provider sign-in, an MCP server that needs sign-in, a machine whose memory has refused
+every scheduled run for an hour, an account on a usage hold, and Manual steps. It shows three rows; **and N more** lists the rest in place.
 Each row resolves in place with **Sign in** or **Try again**, and two or more of one kind offer a
 single action for all of them, except API-credit accounts, whose **Check** can bill: those always
-need their own click, and say so beside the button.
+need their own click, and say so beside the button. A machine short of memory clears once a
+scheduled run starts there; its **Open** shows the scheduled tasks.
 
 ### Automation repairs
 

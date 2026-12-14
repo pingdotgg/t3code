@@ -9,7 +9,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import { repositoryGroupingKeyOf, repositoryMatchRank } from "@t3tools/contracts/environment";
-import { MemoryShortage } from "@t3tools/contracts/hostMemory";
+import {
+  type MemoryHolder,
+  MemoryShortage,
+  type MemoryStarvation,
+} from "@t3tools/contracts/hostMemory";
 import {
   managedPolicyDeniedMessage,
   managedRuntimeModeDenial,
@@ -482,6 +486,9 @@ const decodeRunUnresolvedFallbacksJson = Schema.decodeUnknownOption(RunUnresolve
 const encodeRunUnresolvedFallbacksJson = Schema.encodeSync(RunUnresolvedFallbacksJson);
 // A one-time task keeps its only occurrence and tries again this much later.
 const ONCE_MEMORY_RETRY = Duration.minutes(5);
+// Long enough that a brief spike, which the next occurrence outlasts, raises no notice.
+const MEMORY_STARVATION_AFTER_MS = 60 * MINUTE_MS;
+const MEMORY_STARVATION_REREAD_NANOS = BigInt(5 * MINUTE_MS) * 1_000_000n;
 // An automated scheduled occurrence deferred by the per-repo cap retries once a slot can open.
 const REPO_CAPACITY_RETRY = Duration.minutes(2);
 const decodeCapExemption = Schema.decodeUnknownOption(ScheduledTaskCapExemption);
@@ -860,6 +867,11 @@ export class ScheduledTaskService extends Context.Service<
     readonly listRuns: (
       input: ScheduledTaskListRunsInput,
     ) => Effect.Effect<ScheduledTaskListRunsResult, ScheduledTaskError>;
+    /**
+     * Set once memory has refused every scheduled start here for an hour and still reads short,
+     * so a person learns of it even while the runs that would report it are refused too.
+     */
+    readonly memoryStarvation: Effect.Effect<MemoryStarvation | null, ScheduledTaskError>;
     /** Each task's occurrences here by outcome and skip reason; a task with none in 30 days is left out. */
     readonly recentRunCounts: () => Effect.Effect<
       ReadonlyMap<ScheduledTaskId, ScheduledTaskRecentRunCounts>,
@@ -1739,6 +1751,18 @@ export const layer = Layer.effect(
       WHERE task_id = ${taskId} AND check_json IS NOT NULL AND ran_on IS NULL
       ORDER BY started_at DESC, run_id DESC
       LIMIT ${RUN_CONDITION_FAILING_STREAK}
+    `;
+    // Memory refuses only scheduled occurrences, so any of those that did not skip got past it.
+    const lastScheduledStart = sql`
+      SELECT COALESCE(MAX(runs.started_at), '') FROM scheduled_task_runs runs
+      WHERE runs.outcome <> 'skipped' AND runs.trigger IN ('scheduled', 'catch_up')
+    `;
+    // History keeps only a task's newest refusals, and the memory notice dates a streak from its first.
+    const firstMemoryRefusalSinceStart = (taskId: ScheduledTaskId) => sql`
+      SELECT run_id FROM scheduled_task_runs
+      WHERE task_id = ${taskId} AND skip_reason = 'memory' AND started_at > (${lastScheduledStart})
+      ORDER BY started_at, run_id
+      LIMIT 1
     `;
     const failingCheckColumn = sql`(
       SELECT CASE WHEN COUNT(*) = ${RUN_CONDITION_FAILING_STREAK}
@@ -2668,6 +2692,7 @@ export const layer = Layer.effect(
           )
           -- The failing-check mark reads these; pruning one would bring back older answers.
           AND run_id NOT IN (SELECT run_id FROM (${latestLocalChecks(record.taskId)}))
+          AND run_id NOT IN (${firstMemoryRefusalSinceStart(record.taskId)})
         `),
         // Every task's, so a task that stopped running does not keep its counts.
         Effect.andThen(sql`
@@ -7727,6 +7752,67 @@ export const layer = Layer.effect(
       error: row.error,
     });
 
+    const starvationReading = yield* Ref.make<{
+      readonly since: string;
+      readonly readAtNanos: bigint;
+      readonly shortage: MemoryShortage | null;
+      readonly holder: MemoryHolder | null;
+    } | null>(null);
+    const starvationReadPermit = yield* Semaphore.make(1);
+    // Listing processes takes a second or more on macOS, and clients ask every minute.
+    const readStarvedMemory = Effect.fn("ScheduledTaskService.readStarvedMemory")(function* (
+      since: string,
+    ) {
+      const nowNanos = yield* Clock.monotonicTimeNanos;
+      const held = yield* Ref.get(starvationReading);
+      if (held?.since === since && nowNanos - held.readAtNanos < MEMORY_STARVATION_REREAD_NANOS) {
+        return held;
+      }
+      const [shortage, holder] = yield* Effect.all(
+        [memoryAdmission.shortage, memoryAdmission.largestHolder],
+        { concurrency: 2 },
+      );
+      const reading = { since, readAtNanos: nowNanos, shortage, holder };
+      yield* Ref.set(starvationReading, reading);
+      if (held?.since !== since && shortage !== null) {
+        yield* Effect.logWarning("Memory has refused every scheduled run here for an hour", {
+          since,
+          memory: MemoryAdmission.describeMemoryShortage(shortage),
+          largestHolder: holder,
+        });
+      }
+      return reading;
+    }, starvationReadPermit.withPermits(1));
+
+    const memoryStarvation: ScheduledTaskService["Service"]["memoryStarvation"] = Effect.gen(
+      function* () {
+        const [streak] = yield* sql<{
+          readonly since: string | null;
+          readonly latest_at: string | null;
+        }>`
+          SELECT MIN(started_at) AS since, MAX(started_at) AS latest_at FROM scheduled_task_runs
+          WHERE skip_reason = 'memory' AND started_at > (${lastScheduledStart})
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.mapError((cause) => taskError("Could not read scheduled task runs.", { cause })),
+        );
+        if (streak?.since == null || streak.latest_at == null) return null;
+        const now = yield* DateTime.now;
+        if (Date.parse(streak.since) > DateTime.toEpochMillis(now) - MEMORY_STARVATION_AFTER_MS) {
+          return null;
+        }
+        const reading = yield* readStarvedMemory(streak.since);
+        // Memory that frees lets the next occurrence start, which ends the streak.
+        if (reading.shortage === null) return null;
+        return {
+          since: streak.since,
+          latestAt: streak.latest_at,
+          shortage: reading.shortage,
+          holder: reading.holder,
+        };
+      },
+    ).pipe(Effect.withSpan("ScheduledTaskService.memoryStarvation"));
+
     const recentRunCounts: ScheduledTaskService["Service"]["recentRunCounts"] = Effect.fn(
       "ScheduledTaskService.recentRunCounts",
     )(function* () {
@@ -8886,6 +8972,7 @@ export const layer = Layer.effect(
       liveRuns,
       listRuns,
       recentRunCounts,
+      memoryStarvation,
       rotateWebhookToken,
       listWebhookDeliveries,
       getWebhookDelivery,

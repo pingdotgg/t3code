@@ -17,6 +17,8 @@ import {
   MemorySample as MemorySampleSchema,
   layerFromSample,
   memoryShortage,
+  parseProcessListLargestHolder,
+  parseTopLargestHolder,
   SAMPLE_SCRIPT,
 } from "./MemoryAdmission.ts";
 
@@ -179,6 +181,51 @@ describe("describeMemoryShortage", () => {
         "memory pressure is warn, and the memory compressor occupies 7.4 GiB, 0.31 of 24 GiB (the limit is 0.35)",
         "1 GiB of 8 GiB is available, under the 2 GiB reserve",
         "memory pressure is warn",
+      ],
+    );
+  });
+});
+
+describe("largest memory holder", () => {
+  // `top -l 1 -o mem -n 3 -stats pid,mem,command` on the starved 24 GB Mac of AB#11238.
+  const starvedMacTop = `Processes: 612 total, 3 running, 609 sleeping, 3245 threads
+2026/12/07 13:05:11
+Load Avg: 3.12, 2.89, 2.75
+PhysMem: 23G used (3251M wired, 9563M compressor), 476M unused.
+VM: 274T vsize, 4881M framework vsize, 9331213(0) swapins, 10921411(0) swapouts.
+
+PID    MEM    COMMAND
+1534   2104M  Google Chrome He
+282    9907M+ fseventsd
+611    1288K- WindowServer
+`;
+
+  it("names macOS's largest footprint, read past the summary lines", () => {
+    assert.deepStrictEqual(parseTopLargestHolder(starvedMacTop), {
+      pid: 282,
+      bytes: 9907 * 1024 ** 2,
+      name: "fseventsd",
+    });
+  });
+
+  it("reads nothing from top output without its process table", () => {
+    assert.strictEqual(parseTopLargestHolder(starvedMacTop.split("\nPID")[0]!), null);
+  });
+
+  it("names the largest resident process from Linux ps, in KiB, and the Windows probe, in bytes", () => {
+    assert.deepStrictEqual(
+      [
+        parseProcessListLargestHolder(
+          "    1 13280 systemd\n  912 4194304 node\n  913     0 kworker/0:1\n",
+          1024,
+        ),
+        parseProcessListLargestHolder("4242 2147483648 MsMpEng\r\n", 1),
+        parseProcessListLargestHolder("", 1024),
+      ],
+      [
+        { pid: 912, bytes: 4 * GIB, name: "node" },
+        { pid: 4242, bytes: 2 * GIB, name: "MsMpEng" },
+        null,
       ],
     );
   });

@@ -84,6 +84,7 @@ const queueReading = (memory: Ref.Ref<MemoryShortage | null>) =>
       MemoryAdmission.MemoryAdmission.of({
         shortage: Ref.get(memory),
         shortageOn: () => Ref.get(memory),
+        largestHolder: Effect.succeed(null),
       }),
     ),
   );

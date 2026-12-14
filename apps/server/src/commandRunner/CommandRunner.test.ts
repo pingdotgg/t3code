@@ -7621,6 +7621,7 @@ const shortMemory = Effect.gen(function* () {
         Effect.provideService(MemoryAdmission.MemoryAdmission, {
           shortage: read,
           shortageOn: () => read,
+          largestHolder: Effect.succeed(null),
         }),
       ),
   };
