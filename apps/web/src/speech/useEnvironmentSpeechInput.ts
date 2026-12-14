@@ -279,8 +279,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const latestRef = useRef(latest);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
   useLayoutEffect(() => {
-    // Discard pending transcription setup on a mode switch, but let an active download finish.
-    if (rawAudio && !latestRef.current.rawAudio && !setup.downloading) startRequestRef.current += 1;
+    // Let a download or an already open setup dialog finish loading in the background.
+    if (rawAudio && !latestRef.current.rawAudio && !setup.downloading && !setup.open)
+      startRequestRef.current += 1;
     latestRef.current = latest;
     latestSetupRef.current = setup;
   });
@@ -662,12 +663,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- continues the mic press that granted this machine as the destination once that grant's session and connection exist
   useEffect(() => {
     const press = grantedPressRef.current;
+    if (!press) return;
+    const canResume = press.owner === input.ownerKey && !input.disabled && !rawAudio;
     // The status probe decides between recording and the model download, so the press waits for it.
-    if (!press || !grantId || !destinationSession || !prepared || status?.prepared !== prepared)
+    if (
+      canResume &&
+      (!grantId || !destinationSession || !prepared || status?.prepared !== prepared)
+    )
       return;
     grantedPressRef.current = null;
-    if (press.owner === input.ownerKey && !input.disabled && !rawAudio)
-      void start().finally(press.settle);
+    if (canResume) void start().finally(press.settle);
     else press.settle();
   }, [
     grantId,
@@ -701,6 +706,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     transcriptionEnvironmentLabel: destination.label,
     setup: {
       ...setupState,
+      open: setup.open && !rawAudio,
       setOpen: (open: boolean) => setSetup((current) => ({ ...current, open })),
       retryCatalog:
         setup.open && setup.catalogFailed && prepared && currentStatus?.supported
@@ -768,8 +774,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     }),
     cancel: useStableCallback(() => {
       dropGrantedPress();
-      startRequestRef.current += 1;
-      setSetup(INITIAL_SETUP);
+      if (!rawAudio) {
+        startRequestRef.current += 1;
+        setSetup(INITIAL_SETUP);
+      }
       if (owns) session?.cancel();
     }),
     skipPostProcessing: useStableCallback(() => {
