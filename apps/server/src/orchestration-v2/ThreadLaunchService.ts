@@ -299,6 +299,15 @@ export class ThreadLaunchService extends Context.Service<
     /** True only when the project's folder is known not to be a Git repository. */
     readonly isNonGitProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     /**
+     * True when the project is a plain folder whose worktree, with `repositories` or else the
+     * default choice, would hold none of its repositories and no layout command fills it.
+     * False when that is unknown.
+     */
+    readonly worktreeWouldBeEmpty: (input: {
+      readonly projectId: ProjectId;
+      readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
+    }) => Effect.Effect<boolean>;
+    /**
      * The repositories a worktree child gets in a project with several: those of the task folder
      * at `parentWorktreePath`, else the default choice. Fails when that leaves none of them.
      */
@@ -611,6 +620,17 @@ const make = Effect.gen(function* () {
     return yield* checkpointStore.isGitRepository(project.value.workspaceRoot).pipe(
       Effect.map((isRepository) => !isRepository),
       Effect.orElseSucceed(() => false),
+    );
+  });
+
+  const worktreeWouldBeEmpty: ThreadLaunchService["Service"]["worktreeWouldBeEmpty"] = Effect.fn(
+    "ThreadLaunchService.worktreeWouldBeEmpty",
+  )(function* (input) {
+    if (!(yield* isNonGitProject(input.projectId))) return false;
+    const taskPlan = yield* taskFolders.plan(input).pipe(Effect.orElseSucceed(() => undefined));
+    return (
+      taskPlan === null ||
+      (taskPlan !== undefined && !taskPlan.laysOutFolder && taskPlan.repositories.length === 0)
     );
   });
 
@@ -2031,6 +2051,7 @@ const make = Effect.gen(function* () {
     launch,
     checkWorktreeBase,
     isNonGitProject,
+    worktreeWouldBeEmpty,
     childWorktreeRepositories,
     resolveClientWorkspaceStrategy,
     retryPreparation,

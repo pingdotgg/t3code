@@ -533,7 +533,7 @@ it.effect("a dispatch that never returns does not stop other due tasks", () =>
                 : Effect.succeed({ threadId: `thread-${input.title}`, resumed: false } as never),
             ),
           ),
-        isNonGitProject: () => Effect.succeed(false),
+        worktreeWouldBeEmpty: () => Effect.succeed(false),
       }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         namedProjectsRoot: "/projects",

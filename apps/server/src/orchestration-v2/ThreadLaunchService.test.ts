@@ -387,7 +387,7 @@ it.live("bounds concurrent first launches to one thread per command and replays 
 );
 
 it.live(
-  "a client without a base can launch in a plain folder but must choose a branch in a Git repository",
+  "a plain folder without repositories to check out launches in the folder; a Git repository needs a base",
   () =>
     withGitRepo("launch-check-project-", ({ tmp, repo }) =>
       Effect.gen(function* () {
@@ -422,6 +422,18 @@ it.live(
           baseRef: "release",
           repositories: [{ path: repo }],
         });
+        const worktreeWouldBeEmpty = (workspaceRoot: string) =>
+          Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+            launches.worktreeWouldBeEmpty({ projectId }),
+          ).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot }).layer));
+        assert.deepEqual(
+          [
+            yield* worktreeWouldBeEmpty(plain),
+            yield* worktreeWouldBeEmpty(tmp),
+            yield* worktreeWouldBeEmpty(repo),
+          ],
+          [true, false, false],
+        );
       }),
     ),
 );
