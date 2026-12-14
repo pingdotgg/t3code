@@ -47,7 +47,7 @@ import {
   gitManagerTestLayer,
   pullRequestServiceTestLayer,
   repositoryIdentityResolverTestLayer,
-} from "./testkit/pullRequestFixtures.ts";
+} from "./testkit/PullRequestFixtures.ts";
 
 describe("ThreadPullRequestServiceV2 reads", () => {
   const NOW = DateTime.makeUnsafe("2026-09-20T00:00:00.000Z");

@@ -15138,6 +15138,11 @@
       }
     ]
   ],
+  "bbf04c5214fca9bb": "Dostarczanie",
+  "cb6e80b32c4159b4": "Kolejkuj",
+  "a49146194dd37d55": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
+  "db00c929f2ff47c0": "Steruj lub rozpocznij",
+  "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
   "ed38905fcb789a13": ["Twoja sesja na ", ["targetName"], " nie może tworzyć kodów parowania."],
   "1ea17acfdb86b419": "Użyj zamiast tego kodu parowania",
   "0f383e3376d7de0b": ["Sprawdzanie dostępu na ", ["target"], "…"],

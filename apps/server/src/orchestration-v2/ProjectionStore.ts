@@ -7366,7 +7366,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             subagents: sql<PayloadRow>`
               SELECT subagent.payload_json FROM orchestration_v2_projection_subagents AS subagent
               WHERE subagent.thread_id = ${threadId}
-                AND subagent.status IN ('pending', 'starting', 'running', 'waiting')
+                AND (subagent.status IN ('pending', 'starting', 'running', 'waiting')
+                  OR (subagent.status = 'idle' AND json_extract(subagent.payload_json, '$.parked') = 1))
                 AND (
                   subagent.origin = 'provider_native'
                   OR subagent.run_id IN (

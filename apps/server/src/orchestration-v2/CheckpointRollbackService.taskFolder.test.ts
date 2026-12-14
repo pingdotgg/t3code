@@ -49,7 +49,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { makeProviderThread, makeRun, makeThread } from "./testkit/PersistenceFixtures.ts";
-import { makeRollbackAdapter, makeRootTurnNode } from "./testkit/checkpointFixtures.ts";
+import { makeRollbackAdapter, makeRootTurnNode } from "./testkit/CheckpointFixtures.ts";
 
 const threadId = ThreadId.make("thread:task-folder-rewind");
 const providerThreadId = ProviderThreadId.make("provider-thread:task-folder-rewind");
