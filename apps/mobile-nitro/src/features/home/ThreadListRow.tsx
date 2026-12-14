@@ -506,12 +506,12 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
   },
   failed: {
     label: msg({ context: "thread status" })`Failed`,
-    icon: "exclamationmark.circle",
+    icon: "exclamationmark.circle.fill",
     color: (theme) => theme.danger,
   },
   limited: {
     label: msg({ context: "thread status, usage limit reached" })`Limited`,
-    icon: "exclamationmark.circle",
+    icon: "exclamationmark.circle.fill",
     color: (theme) => theme.warningForeground,
   },
 };
@@ -522,7 +522,7 @@ const GOAL_STATUS: StatusEntry = {
 };
 const DONE_STATUS: StatusEntry = {
   label: msg({ context: "thread status, turn finished" })`Done`,
-  icon: "checkmark.circle",
+  icon: "checkmark.circle.fill",
   color: (theme) => theme.done,
 };
 

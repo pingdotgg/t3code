@@ -32,6 +32,7 @@ import sym_car from "./android/car.svg";
 import sym_chart_bar from "./android/chart-bar.svg";
 import sym_check from "./android/check.svg";
 import sym_circle_check from "./android/circle-check.svg";
+import sym_circle_check_filled from "./android/circle-check-filled.svg";
 import sym_shield_check from "./android/shield-check.svg";
 import sym_chevron_down from "./android/chevron-down.svg";
 import sym_chevron_left from "./android/chevron-left.svg";
@@ -57,6 +58,7 @@ import sym_dots_circle_horizontal from "./android/dots-circle-horizontal.svg";
 import sym_mail from "./android/mail.svg";
 import sym_exclamation_mark from "./android/exclamation-mark.svg";
 import sym_alert_circle from "./android/alert-circle.svg";
+import sym_alert_circle_filled from "./android/alert-circle-filled.svg";
 import sym_shield_question from "./android/shield-question.svg";
 import sym_alert_triangle from "./android/alert-triangle.svg";
 import sym_alert_triangle_filled from "./android/alert-triangle-filled.svg";
@@ -188,7 +190,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "chart.bar.xaxis": sym_chart_bar,
   checkmark: sym_check,
   "checkmark.circle": sym_circle_check,
-  "checkmark.circle.fill": sym_circle_check,
+  "checkmark.circle.fill": sym_circle_check_filled,
   "checkmark.shield": sym_shield_check,
   "chevron.down": sym_chevron_down,
   "chevron.left": sym_chevron_left,
@@ -216,6 +218,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "envelope.badge": sym_mail,
   exclamationmark: sym_exclamation_mark,
   "exclamationmark.circle": sym_alert_circle,
+  "exclamationmark.circle.fill": sym_alert_circle_filled,
   "exclamationmark.shield": sym_shield_question,
   "exclamationmark.triangle": sym_alert_triangle,
   "exclamationmark.triangle.fill": sym_alert_triangle_filled,

@@ -584,3 +584,31 @@ export const GoogleIcon: Icon = (props) => (
     />
   </svg>
 );
+
+function FilledCircleGlyphIcon({ glyph, ...props }: SVGProps<SVGSVGElement> & { glyph: string }) {
+  const maskId = useId();
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
+      <mask id={maskId}>
+        <rect width="24" height="24" fill="white" />
+        <path
+          d={glyph}
+          fill="none"
+          stroke="black"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </mask>
+      <circle cx="12" cy="12" r="11" mask={`url(#${maskId})`} />
+    </svg>
+  );
+}
+
+export const CircleCheckFilledIcon: Icon = (props) => (
+  <FilledCircleGlyphIcon glyph="m7.5 12 3 3 6-6" {...props} />
+);
+
+export const CircleAlertFilledIcon: Icon = (props) => (
+  <FilledCircleGlyphIcon glyph="M12 7v5.5M12 16.5h.01" {...props} />
+);

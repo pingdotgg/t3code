@@ -4,6 +4,7 @@ import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustment
 import IconAlarm from "@tabler/icons-react-native/IconAlarm";
 import IconAlignLeft from "@tabler/icons-react-native/IconAlignLeft";
 import IconAlertCircle from "@tabler/icons-react-native/IconAlertCircle";
+import IconAlertCircleFilled from "@tabler/icons-react-native/IconAlertCircleFilled";
 import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
 import IconApps from "@tabler/icons-react-native/IconApps";
 import IconArchive from "@tabler/icons-react-native/IconArchive";
@@ -39,6 +40,7 @@ import IconChevronUp from "@tabler/icons-react-native/IconChevronUp";
 import IconCircle from "@tabler/icons-react-native/IconCircle";
 import IconCircleFilled from "@tabler/icons-react-native/IconCircleFilled";
 import IconCircleCheck from "@tabler/icons-react-native/IconCircleCheck";
+import IconCircleCheckFilled from "@tabler/icons-react-native/IconCircleCheckFilled";
 import IconCircleDashed from "@tabler/icons-react-native/IconCircleDashed";
 import IconCircleDot from "@tabler/icons-react-native/IconCircleDot";
 import IconCircleX from "@tabler/icons-react-native/IconCircleX";
@@ -195,7 +197,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "chart.bar.xaxis": IconChartBar,
   checkmark: IconCheck,
   "checkmark.circle": IconCircleCheck,
-  "checkmark.circle.fill": IconCircleCheck,
+  "checkmark.circle.fill": IconCircleCheckFilled,
   circle: IconCircle,
   "circle.fill": IconCircleFilled,
   "circle.dashed": IconCircleDashed,
@@ -227,6 +229,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "envelope.badge": IconMail,
   "exclamationmark.triangle": IconAlertTriangle,
   "exclamationmark.circle": IconAlertCircle,
+  "exclamationmark.circle.fill": IconAlertCircleFilled,
   eye: IconEye,
   "eye.slash": IconEyeOff,
   flask: IconFlask,

@@ -99,6 +99,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { CircleAlertFilledIcon, CircleCheckFilledIcon } from "../Icons";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -672,8 +673,8 @@ const TOP_STATUS_ICONS = {
   action: UserExclamationIcon,
   request: UserRoundIcon,
   approval: ShieldQuestionIcon,
-  failed: CircleAlertIcon,
-  done: CircleCheckIcon,
+  failed: CircleAlertFilledIcon,
+  done: CircleCheckFilledIcon,
   woke: AlarmClockIcon,
 } as const;
 
