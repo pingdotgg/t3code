@@ -64,7 +64,7 @@ import { isPreviewFocused } from "../lib/previewFocus";
 import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPickerVisibility";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { eventDocument } from "../lib/ownerWindow";
-import { isInsideKeybindingCapture, readChatShortcutContext } from "../shortcuts/dispatcher";
+import { isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./chat/composerFocusRedirect";
 import { shortcutModifierStore } from "../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -932,30 +932,20 @@ export function canUnsettleLast(event: KeyboardEvent) {
 }
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
-function threadPanelContext(routeThreadRef: ScopedThreadRef | null) {
+export function threadShortcutContext(routeThreadRef: ScopedThreadRef | null) {
   return {
+    terminalFocus: isTerminalFocused(),
     terminalOpen:
       routeThreadRef !== null &&
       selectThreadTerminalUiState(
         useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
         routeThreadRef,
       ).terminalOpen,
+    previewFocus: isPreviewFocused(),
     previewOpen:
       selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, routeThreadRef) ===
       "preview",
     rightPanelOpen: isRightPanelOpen(routeThreadRef),
-  };
-}
-
-export function unsettleShortcutContext(threadRef: ScopedThreadRef | null, doc: Document) {
-  return readChatShortcutContext(doc) ?? threadPanelContext(threadRef);
-}
-
-export function threadShortcutContext(routeThreadRef: ScopedThreadRef | null) {
-  return {
-    ...threadPanelContext(routeThreadRef),
-    terminalFocus: isTerminalFocused(),
-    previewFocus: isPreviewFocused(),
     modelPickerOpen: isModelPickerOpen(),
     isWeb: !isElectron,
     isDesktop: isElectron,

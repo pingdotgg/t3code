@@ -68,10 +68,19 @@ export function registerChatShortcutContext(
 
 export function readChatShortcutContext(doc: Document) {
   const target = doc.activeElement;
-  const host = chatContexts.get(doc)?.(target);
+  // A page such as Issues can show a panel without hosting a chat. Ignore closing
+  // panels and background threads, including when the active thread is popped out.
+  const host = chatContexts.get(doc)?.(target) ?? {
+    terminalOpen: false,
+    previewOpen: false,
+    rightPanelOpen:
+      doc.querySelector(
+        '[data-workspace-area="panel"]:not([inert] *, [inert], [data-workspace-unavailable])',
+      ) !== null,
+  };
   const pane = target?.closest("[data-side-chat-pane]");
   const chat = pane && chatContexts.get(pane)?.(target);
-  if (!chat || !host) return chat ?? host;
+  if (!chat) return host;
   // The side chat owns its composer and turn, but its host draws the panels.
   return {
     ...chat,

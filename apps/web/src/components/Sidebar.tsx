@@ -226,7 +226,6 @@ import {
   sidebarThreadKeyAtY,
   useSnoozeWakeClock,
   canUnsettleLast,
-  unsettleShortcutContext,
   threadShortcutContext,
   useThreadJumpHintsVisible,
   type SidebarListItem,
@@ -261,6 +260,7 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   blockConfirmationShortcut,
   isInsideKeybindingCapture,
+  readChatShortcutContext,
   registerCommands,
 } from "../shortcuts/dispatcher";
 import { eventDocument } from "../lib/ownerWindow";
@@ -1903,22 +1903,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     event.stopPropagation();
     attemptUnsettle(scopeThreadRef(thread.environmentId, thread.id));
   });
-  const readShortcutContext = useStableCallback(() =>
-    unsettleShortcutContext(routeThreadRef, document),
-  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the shell shortcut with the sidebar's live settled order
   useEffect(
     () =>
       registerCommands(
         { "thread.unsettleLast": unsettleLast },
         {
-          context: readShortcutContext,
+          context: () => readChatShortcutContext(document),
           when: (event) =>
             eventDocument(event) !== document ||
             (!isAppModalPage(router.state.location.pathname) && canUnsettleLast(event)),
         },
       ),
-    [readShortcutContext, router, unsettleLast],
+    [router, unsettleLast],
   );
   const attemptUnsnooze = (threadRef: ScopedThreadRef) => {
     void (async () => {

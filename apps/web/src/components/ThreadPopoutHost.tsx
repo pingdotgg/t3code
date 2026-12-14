@@ -13,6 +13,7 @@ import { usePanelAnimationSettings } from "../panelAnimations";
 import type { AppRouter } from "../router";
 import {
   type CommandHandlers,
+  readChatShortcutContext,
   registerCommands,
   runMainWindowCommand,
 } from "../shortcuts/dispatcher";
@@ -32,7 +33,7 @@ import {
   type ThreadPopout,
 } from "../threadPopoutStore";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
-import { canUnsettleLast, unsettleShortcutContext } from "./Sidebar.logic";
+import { canUnsettleLast } from "./Sidebar.logic";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -77,7 +78,7 @@ const MAIN_WINDOW_COMMANDS = [
  * A pop-out window's own keys and focus: moving between its areas, and the app-wide commands,
  * which run in the main window. The chat registers its thread's commands itself.
  */
-function startPopoutWindow(view: Window, threadRef: ScopedThreadRef): () => void {
+function startPopoutWindow(view: Window): () => void {
   const commands: CommandHandlers = {};
   for (const command of MAIN_WINDOW_COMMANDS) {
     commands[command] = (event) => {
@@ -106,7 +107,7 @@ function startPopoutWindow(view: Window, threadRef: ScopedThreadRef): () => void
       {
         view,
         when: canUnsettleLast,
-        context: () => unsettleShortcutContext(threadRef, view.document),
+        context: () => readChatShortcutContext(view.document),
       },
     ),
     // Capture phase, so the key also leaves widgets that swallow keys, such as the terminal.
@@ -149,7 +150,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
     if (gone) closeThreadPopout(threadRef);
   }, [gone, threadRef]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the pop-out window's key scopes and area focus, and stops them when it closes
-  useEffect(() => startPopoutWindow(popout.window, threadRef), [popout.window, threadRef]);
+  useEffect(() => startPopoutWindow(popout.window), [popout.window]);
   const panelAnimations = usePanelAnimationSettings();
   const composerRef = useRef<ChatComposerHandle | null>(null);
 
