@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -11,16 +12,21 @@ import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
 import {
+  EventId,
+  type ModelSelection,
   ProjectId,
+  ProviderInstanceId,
   GitCommandError,
   type PullRequestActivity,
   type PullRequestDetail,
   type PullRequestStack,
   type PullRequestRef,
   type RepositoryOrigin,
+  ThreadId,
 } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -163,6 +169,7 @@ const makeLayer = (input: {
   readonly identity?: typeof ACME_APP & { readonly origin?: RepositoryOrigin };
   readonly locator?: typeof ACME_APP.locator;
   readonly worktreesDirectory?: string;
+  readonly linkedThreadModel?: ModelSelection;
 }) =>
   PullRequestReviewGuideService.layer.pipe(
     Layer.provide(
@@ -214,6 +221,67 @@ const makeLayer = (input: {
       Layer.succeed(TextGeneration.TextGeneration, {
         generateReviewGuide: input.generate,
       } as unknown as TextGeneration.TextGeneration["Service"]),
+    ),
+    Layer.provide(
+      input.linkedThreadModel === undefined
+        ? ProjectionStore.layer
+        : Layer.effect(
+            ProjectionStore.ProjectionStoreV2,
+            Effect.gen(function* () {
+              const store = yield* ProjectionStore.ProjectionStoreV2;
+              const threadId = ThreadId.make("thread:linked-pr");
+              const at = DateTime.makeUnsafe("2026-09-27T00:00:00.000Z");
+              const repoName = reference.repository ?? (input.identity ?? ACME_APP).displayName;
+              const linkedModel = input.linkedThreadModel!;
+              yield* store.apply({
+                id: EventId.make("event:linked-pr:create"),
+                type: "thread.created",
+                threadId,
+                providerInstanceId: linkedModel.instanceId,
+                occurredAt: at,
+                payload: {
+                  createdBy: "user",
+                  creationSource: "web",
+                  id: threadId,
+                  projectId,
+                  title: "Linked PR thread",
+                  providerInstanceId: linkedModel.instanceId,
+                  modelSelection: linkedModel,
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  branch: "feature",
+                  worktreePath: input.workspace,
+                  activeProviderThreadId: null,
+                  lineage: {
+                    parentThreadId: null,
+                    relationshipToParent: null,
+                    rootThreadId: threadId,
+                  },
+                  forkedFrom: null,
+                  createdAt: at,
+                  updatedAt: at,
+                  archivedAt: null,
+                  deletedAt: null,
+                  settledOverride: null,
+                  settledAt: null,
+                  lastVisitedAt: null,
+                  pullRequests: [
+                    {
+                      host: "github.com",
+                      repository: repoName,
+                      number: reference.number,
+                      url: `https://github.com/${repoName}/pull/${reference.number}`,
+                      source: "created",
+                      linkedAt: "2026-09-27T00:00:00.000Z",
+                      snapshot: null,
+                      stack: null,
+                    },
+                  ],
+                },
+              });
+              return store;
+            }),
+          ).pipe(Layer.provide(ProjectionStore.layer), Layer.orDie),
     ),
     Layer.provide(
       ServerSettings.layerTest({
@@ -546,10 +614,18 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       yield* git(repositories.root, ["clone", "--quiet", "--bare", repositories.remote, parent]);
       yield* git(repositories.workspace, ["remote", "add", "upstream", parent]);
       const stored = yield* Deferred.make<void>();
+      const linkedThreadModel = {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-sonnet-4-6",
+      };
+      let capturedFallbacks:
+        | TextGeneration.ReviewGuideGenerationInput["fallbackModelSelections"]
+        | undefined;
       const context = yield* Layer.build(
         makeLayer({
           ...repositories,
           stored,
+          linkedThreadModel,
           identity: {
             ...ACME_APP,
             canonicalKey: "github.com/parent/app",
@@ -558,7 +634,10 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
             origin: { canonicalKey: "github.com/acme/app", remoteUrl: repositories.remote },
           },
           locator: { source: "git-remote", remoteName: "upstream", remoteUrl: parent },
-          generate: () => Effect.succeed({ stops: [] }),
+          generate: (input) => {
+            capturedFallbacks = input.fallbackModelSelections;
+            return Effect.succeed({ stops: [] });
+          },
         }),
       );
       const service = Context.get(
@@ -570,6 +649,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       const result = yield* runs.settled(service, reference);
       assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
       assert.strictEqual(result.guide?.headSha, repositories.headSha);
+      assert.deepStrictEqual(capturedFallbacks, [linkedThreadModel]);
     }),
   );
 });

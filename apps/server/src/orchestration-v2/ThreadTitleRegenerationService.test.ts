@@ -47,6 +47,19 @@ const adapter = {
   openSession: () => Effect.die("provider execution is disabled in title regeneration tests"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 
+const claudeSelection = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model: "claude-sonnet-4-6",
+} as const;
+
+const claudeAdapter = {
+  instanceId: claudeSelection.instanceId,
+  driver: ProviderDriverKind.make("claudeAgent"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("provider execution is disabled in title regeneration tests"),
+} as ProviderAdapter.ProviderAdapterV2["Service"];
+
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
@@ -58,7 +71,7 @@ function makeHarness(
   );
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-title-regeneration" },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    ProviderAdapterRegistry.layerFromAdapters([adapter, claudeAdapter]),
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
@@ -599,5 +612,115 @@ describe("ThreadTitleRegenerationService", () => {
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
       }).pipe(Effect.provide(harness.layer));
     }),
+  );
+
+  it.effect(
+    "retries a failed initial title with the switched chat model on a follow-up message",
+    () =>
+      Effect.gen(function* () {
+        let allowSuccess = false;
+        const harness = makeHarness({
+          generateTitle: () =>
+            allowSuccess
+              ? Effect.succeed({ title: "Fix OAuth redirect bug" })
+              : Effect.fail(
+                  new TextGenerationError({
+                    operation: "generateThreadTitle",
+                    detail: "401 unauthorized: subscription expired",
+                  }),
+                ),
+        });
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const threadId = ThreadId.make("thread:title:retry-switch");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("command:title:retry-switch:create"),
+            threadId,
+            projectId,
+            title: "New thread",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const firstCommand = CommandId.make("command:title:retry-switch:msg1");
+          const firstMessageId = MessageId.make("message:title:retry-switch:1");
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: firstCommand,
+            threadId,
+            messageId: firstMessageId,
+            text: "Fix oauth redirect bug",
+            attachments: [],
+            titleSeed: "Fix oauth redirect bug",
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* service.execute({
+            threadId,
+            requestId: firstCommand,
+            kind: { type: "initial", messageId: firstMessageId },
+          });
+          const afterFirstFailure = yield* threads.getThreadProjection(threadId);
+          assert.equal(afterFirstFailure.thread.title, "Fix oauth redirect bug");
+          assert.isUndefined(afterFirstFailure.thread.titleRenamed);
+          assert.equal(afterFirstFailure.thread.lastTitleRegeneration?.status, "failed");
+
+          // User switches to Claude and sends a follow-up message.
+          allowSuccess = true;
+          const secondCommand = CommandId.make("command:title:retry-switch:msg2");
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: secondCommand,
+            threadId,
+            messageId: MessageId.make("message:title:retry-switch:2"),
+            text: "try again",
+            attachments: [],
+            modelSelection: claudeSelection,
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const pendingTitleEffects = (yield* outbox.listByCommandId(secondCommand)).filter(
+            (effect) => effect.request.type === "thread-title.generate",
+          );
+          const retryEffect = pendingTitleEffects[0];
+          assert.isDefined(retryEffect);
+          assert.deepEqual(retryEffect?.request, {
+            type: "thread-title.generate",
+            kind: {
+              type: "initial",
+              messageId: firstMessageId,
+              preferredModelSelection: claudeSelection,
+            },
+          });
+
+          yield* service.execute({
+            threadId,
+            requestId: secondCommand,
+            kind: {
+              type: "initial",
+              messageId: firstMessageId,
+              preferredModelSelection: claudeSelection,
+            },
+          });
+          const afterRetry = yield* threads.getThreadProjection(threadId);
+          assert.equal(afterRetry.thread.title, "Fix OAuth redirect bug");
+          assert.isNull(afterRetry.thread.lastTitleRegeneration);
+          assert.equal(harness.generateThreadTitle.mock.calls.length, 2);
+          const retryInput = harness.generateThreadTitle.mock.calls[1]?.[0];
+          assert.deepEqual(retryInput?.modelSelection, claudeSelection);
+          assert.equal(retryInput?.message, "Fix oauth redirect bug");
+        }).pipe(Effect.provide(harness.layer));
+      }),
   );
 });

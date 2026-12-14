@@ -2,6 +2,7 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
   ProviderDriverKind,
+  TextGenerationError,
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -842,5 +843,176 @@ it.effect.each(["openrouter", "opencode"] as const)(
       expect(failure.detail).toMatch(
         /^Review guides need a coding agent that can read the checkout/,
       );
+    }),
+);
+
+it.effect(
+  "generateBranchName falls back on runtime subscription failure to the thread model, configured fallback, and next ready provider",
+  () =>
+    Effect.gen(function* () {
+      const codex = ProviderInstanceId.make("codex");
+      const claude = ProviderInstanceId.make("claudeAgent");
+      const antigravity = ProviderInstanceId.make("antigravity");
+      const openrouter = ProviderInstanceId.make("openrouter");
+      const codexSelection = { instanceId: codex, model: "gpt-5.4-mini" };
+      const claudeThreadSelection = { instanceId: claude, model: "claude-sonnet-4-6" };
+      const antigravityFallbackSelection = {
+        instanceId: antigravity,
+        model: "gemini-3-flash",
+      };
+
+      const makeInstance = (
+        instanceId: ProviderInstanceId,
+        driver: ProviderDriverKind,
+        onBranchName: (
+          selection: ModelSelection,
+        ) => Effect.Effect<{ branch: string }, TextGenerationError>,
+      ): ProviderInstance => ({
+        instanceId,
+        driverKind: driver,
+        continuationIdentity: { driverKind: driver, continuationKey: instanceId },
+        displayName: undefined,
+        enabled: true,
+        snapshot: {
+          getSnapshot: Effect.succeed<ServerProvider>({
+            instanceId,
+            driver,
+            enabled: true,
+            installed: true,
+            status: "ready",
+            auth: { status: "authenticated" },
+            version: null,
+            checkedAt: "1970-01-01T00:00:00Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          }),
+        } as ProviderInstance["snapshot"],
+        orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+        textGeneration: TextGeneration.TextGeneration.of({
+          generateCommitMessage: () => Effect.die("unused"),
+          generatePrContent: () => Effect.die("unused"),
+          generateReviewGuide: () => Effect.die("unused"),
+          generateTranscriptionPostProcessing: () => Effect.die("unused"),
+          generateThreadTitle: () => Effect.die("unused"),
+          generateBranchName: (input) => onBranchName(input.modelSelection),
+        }),
+      });
+
+      const runCase = (options: {
+        readonly failingInstances: ReadonlySet<ProviderInstanceId>;
+        readonly primary: ModelSelection;
+        readonly fallbackModelSelections?: ReadonlyArray<ModelSelection>;
+        readonly configuredFallback?: ModelSelection | null;
+        readonly textGeneratorFails?: boolean;
+      }) =>
+        Effect.gen(function* () {
+          const calls: ModelSelection[] = [];
+          const instances = (
+            [
+              [codex, ProviderDriverKind.make("codex")],
+              [claude, ProviderDriverKind.make("claudeAgent")],
+              [antigravity, ProviderDriverKind.make("antigravity")],
+            ] as const
+          ).map(([instanceId, driver]) =>
+            makeInstance(instanceId, driver, (selection) => {
+              calls.push(selection);
+              if (options.failingInstances.has(instanceId)) {
+                return Effect.fail(
+                  new TextGenerationError({
+                    operation: "generateBranchName",
+                    detail: `${instanceId} subscription failed`,
+                  }),
+                );
+              }
+              return Effect.succeed({ branch: `t3/from-${instanceId}` });
+            }),
+          );
+          const service = yield* TextGeneration.make.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+                  listInstances: Effect.succeed(instances),
+                  getInstance: (id) =>
+                    Effect.succeed(instances.find((instance) => instance.instanceId === id)),
+                }),
+                ServerSettings.layerTest({
+                  providerInstances: {
+                    [antigravity]: {
+                      driver: ProviderDriverKind.make("antigravity"),
+                      enabled: true,
+                    },
+                  },
+                  ...(options.configuredFallback === undefined
+                    ? {}
+                    : { fallbackModelSelection: options.configuredFallback }),
+                }),
+                Layer.mock(TextGenerators.TextGenerators)({
+                  runner: (id) =>
+                    Effect.succeed(
+                      id === openrouter && options.textGeneratorFails
+                        ? (request) => {
+                            calls.push(request.modelSelection);
+                            return Effect.fail(
+                              new TextGenerationError({
+                                operation: "generateBranchName",
+                                detail: "OpenRouter credits exhausted",
+                              }),
+                            );
+                          }
+                        : undefined,
+                    ),
+                }),
+                Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+                  resolveLink: () => Effect.die("unused"),
+                }),
+                ProviderInstallationGate.layer,
+              ),
+            ),
+          );
+          const result = yield* service.generateBranchName({
+            cwd: "/tmp",
+            message: "Fix auth redirect bug",
+            modelSelection: options.primary,
+            fallbackModelSelections: options.fallbackModelSelections,
+          });
+          return { result, calls };
+        });
+
+      // Primary fails at runtime -> uses the thread's switched model first.
+      const preferred = yield* runCase({
+        failingInstances: new Set([codex]),
+        primary: codexSelection,
+        fallbackModelSelections: [claudeThreadSelection],
+      });
+      expect(preferred.result).toEqual({ branch: "t3/from-claudeAgent" });
+      expect(preferred.calls).toEqual([codexSelection, claudeThreadSelection]);
+
+      // Primary and thread model both fail -> continues to configured fallback model.
+      const chained = yield* runCase({
+        failingInstances: new Set([codex, claude]),
+        primary: codexSelection,
+        fallbackModelSelections: [claudeThreadSelection],
+        configuredFallback: antigravityFallbackSelection,
+      });
+      expect(chained.result).toEqual({ branch: "t3/from-antigravity" });
+      expect(chained.calls).toEqual([
+        codexSelection,
+        claudeThreadSelection,
+        antigravityFallbackSelection,
+      ]);
+
+      // A failing API-key text generator falls back to the thread's provider model.
+      const fromTextGenerator = yield* runCase({
+        failingInstances: new Set([codex]),
+        primary: { instanceId: openrouter, model: "openai/gpt-5-mini" },
+        fallbackModelSelections: [claudeThreadSelection],
+        textGeneratorFails: true,
+      });
+      expect(fromTextGenerator.result).toEqual({ branch: "t3/from-claudeAgent" });
+      expect(fromTextGenerator.calls).toEqual([
+        { instanceId: openrouter, model: "openai/gpt-5-mini" },
+        claudeThreadSelection,
+      ]);
     }),
 );

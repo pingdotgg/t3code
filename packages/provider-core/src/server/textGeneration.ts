@@ -20,6 +20,7 @@ export interface CommitMessageGenerationInput {
   includeBranch?: boolean;
   policy?: TextGenerationPolicy | undefined;
   modelSelection: ModelSelection;
+  fallbackModelSelections?: ReadonlyArray<ModelSelection> | undefined;
   projectId?: ProjectId | null | undefined;
 }
 
@@ -41,6 +42,7 @@ export interface PrContentGenerationInput {
   producedBy?: ReadonlyArray<ChangeProducer> | undefined;
   policy?: TextGenerationPolicy | undefined;
   modelSelection: ModelSelection;
+  fallbackModelSelections?: ReadonlyArray<ModelSelection> | undefined;
   projectId?: ProjectId | null | undefined;
 }
 
@@ -55,6 +57,7 @@ export interface BranchNameGenerationInput {
   message: string;
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   modelSelection: ModelSelection;
+  fallbackModelSelections?: ReadonlyArray<ModelSelection> | undefined;
   projectId?: ProjectId | null | undefined;
   /** How long to wait for the model's answer once the provider is ready, not for it to start. */
   responseTimeout?: `${number} ${Duration.Unit}` | undefined;
@@ -74,6 +77,7 @@ export interface ThreadTitleGenerationInput {
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   instructions?: string | undefined;
   modelSelection: ModelSelection;
+  fallbackModelSelections?: ReadonlyArray<ModelSelection> | undefined;
   projectId?: ProjectId | null | undefined;
 }
 
@@ -103,6 +107,7 @@ export interface ReviewGuideGenerationInput {
   instructions?: string | undefined;
   stack?: ReadonlyArray<ReviewGuideStackLayer> | undefined;
   modelSelection: ModelSelection;
+  fallbackModelSelections?: ReadonlyArray<ModelSelection> | undefined;
   projectId?: ProjectId | null | undefined;
 }
 

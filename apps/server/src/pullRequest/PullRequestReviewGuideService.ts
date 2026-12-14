@@ -28,8 +28,10 @@ import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { threadPullRequestKeysEqual } from "../sourceControl/threadPullRequests.ts";
 
 import * as ServerConfig from "../config.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -69,6 +71,7 @@ const nowIso = Clock.currentTimeMillis.pipe(
 const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const guides = yield* PullRequestReviewGuides.PullRequestReviewGuideRepository;
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -405,12 +408,42 @@ const make = Effect.gen(function* () {
     runId: string,
     owns: Effect.Effect<boolean>,
   ) {
-    const [activity, settings, providers, stack] = yield* Effect.all(
+    const [activity, settings, providers, stack, linkedThreadModel] = yield* Effect.all(
       [
         pullRequests.activity(input),
         serverSettings.getSettings,
         providerRegistry.getProviders,
         pullRequests.stack(input).pipe(Effect.orElseSucceed(() => null)),
+        projectionStore.getThreadsWithPullRequests().pipe(
+          Effect.flatMap((rows) => {
+            const matchingIds = rows
+              .filter(
+                (row) =>
+                  row.projectId === input.projectId &&
+                  row.pullRequests?.some(
+                    (link) =>
+                      link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, key),
+                  ) === true,
+              )
+              .map((row) => row.id);
+            if (matchingIds.length === 0) return Effect.succeed(null);
+            return Effect.forEach(matchingIds, (threadId) =>
+              projectionStore.getThreadShell(threadId),
+            ).pipe(
+              Effect.map((shells) => {
+                const latest = shells
+                  .filter((shell) => shell !== null)
+                  .toSorted(
+                    (left, right) =>
+                      DateTime.toEpochMillis(right.updatedAt) -
+                      DateTime.toEpochMillis(left.updatedAt),
+                  )[0];
+                return latest?.modelSelection ?? null;
+              }),
+            );
+          }),
+          Effect.orElseSucceed(() => null),
+        ),
       ],
       { concurrency: "unbounded" },
     );
@@ -437,6 +470,9 @@ const make = Effect.gen(function* () {
               cwd: checkout.path,
               projectCwd: workspaceRoot,
               modelSelection,
+              ...(linkedThreadModel === null
+                ? {}
+                : { fallbackModelSelections: [linkedThreadModel] }),
               projectId: input.projectId,
               instructions: projectSettings.reviewGuideInstructions,
               stack: checkout.stack,

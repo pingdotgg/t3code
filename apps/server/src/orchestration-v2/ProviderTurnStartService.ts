@@ -1,6 +1,7 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
@@ -54,7 +55,15 @@ import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
-import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
+import {
+  isLikelyTemporaryWorktreeBranch,
+  matchesBranchRenameFailureNotice,
+  syncRenamedWorktreeBranch,
+  WORKTREE_BRANCH_NAME_TIMEOUT,
+} from "./worktreeBranchRename.ts";
 import * as EventSink from "./EventSink.ts";
 import {
   backgroundCompactionApplyReason,
@@ -456,6 +465,8 @@ export const layer: Layer.Layer<
   | RuntimePolicy.RuntimePolicyV2
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | TaskFolders.TaskFolders
+  | TextGeneration.TextGeneration
+  | ThreadManagement.ThreadManagementService
   | ThreadWorktreeRestore
 > = Layer.effect(
   ProviderTurnStartServiceV2,
@@ -466,6 +477,7 @@ export const layer: Layer.Layer<
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const git = yield* GitWorkflowService.GitWorkflowService;
     const projects = yield* ProjectService.ProjectService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
@@ -473,6 +485,9 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const taskFolders = yield* TaskFolders.TaskFolders;
+    const textGeneration = yield* TextGeneration.TextGeneration;
+    const threads = yield* ThreadManagement.ThreadManagementService;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree(
       worktreeRestore.markSetupPending,
@@ -480,6 +495,121 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+
+    const retryFailedWorktreeBranchRename = Effect.fn(
+      "ProviderTurnStartService.retryFailedWorktreeBranchRename",
+    )(function* (input: {
+      readonly thread: OrchestrationV2ThreadProjection["thread"];
+      readonly run: OrchestrationV2Run;
+      readonly runs: ReadonlyArray<OrchestrationV2Run>;
+      readonly currentMessage: OrchestrationV2ThreadProjection["messages"][number] | undefined;
+    }) {
+      const { thread, run, runs, currentMessage } = input;
+      const worktreePath = thread.worktreePath;
+      const oldBranch = thread.branch;
+      if (worktreePath === null || oldBranch === null) return;
+      if (!isLikelyTemporaryWorktreeBranch(oldBranch)) return;
+      const priorRuns = runs.filter((candidate) => candidate.ordinal < run.ordinal);
+      if (priorRuns.length === 0) return;
+      const switchedModel = !priorRuns.some((candidate) =>
+        modelSelectionsEqual(candidate.modelSelection, run.modelSelection),
+      );
+      const recoveringFromFailure = priorRuns.at(-1)?.status === "failed";
+      if (!switchedModel && !recoveringFromFailure) return;
+
+      const launchRun = runs[0];
+      if (launchRun === undefined || launchRun.id === run.id) return;
+      const launchSignalId = idAllocator.derive.runSignalTurnItem({
+        runId: launchRun.id,
+        signal: "branch-rename",
+      });
+      const launchRecords = yield* projectionStore.getThreadRecords(
+        thread.id,
+        ["turnItems", "messages"],
+        { turnItemRunId: launchRun.id, messageIds: [launchRun.userMessageId] },
+      );
+      const failureNotice = launchRecords.turnItems.find(
+        (item) => item.id === launchSignalId && item.type === "system_notice",
+      );
+      if (
+        failureNotice === undefined ||
+        failureNotice.type !== "system_notice" ||
+        !matchesBranchRenameFailureNotice(failureNotice.message, oldBranch)
+      ) {
+        return;
+      }
+
+      const launchMessage = launchRecords.messages.find(
+        (candidate) => candidate.id === launchRun.userMessageId,
+      );
+      const sourceMessage =
+        launchMessage !== undefined &&
+        (launchMessage.text.trim().length > 0 || launchMessage.attachments.length > 0)
+          ? launchMessage
+          : currentMessage;
+      if (
+        sourceMessage === undefined ||
+        (sourceMessage.text.trim().length === 0 && sourceMessage.attachments.length === 0)
+      ) {
+        return;
+      }
+
+      const taskFolder = yield* taskFolders.find(worktreePath);
+      if (taskFolder === null) {
+        const liveBranch = yield* git.currentBranch(worktreePath);
+        if (liveBranch !== oldBranch) return;
+      }
+
+      const settings = resolveProjectSettings(
+        yield* serverSettings.getSettings,
+        thread.projectId,
+      ).settings;
+      const configuredWriter =
+        settings.sourceControlWriterModelSelection === null
+          ? settings.textGenerationModelSelection
+          : ServerSettings.resolveSourceControlWriterModelSelection(
+              settings,
+              undefined,
+              thread.projectId,
+            );
+      const generated = yield* textGeneration.generateBranchName({
+        naming: {
+          mode: settings.branchNamingMode,
+          prefix: settings.branchNamePrefix,
+          instructions: settings.branchNameInstructions,
+        },
+        cwd: worktreePath,
+        message: sourceMessage.text,
+        attachments: sourceMessage.attachments,
+        modelSelection: run.modelSelection,
+        fallbackModelSelections: [configuredWriter],
+        projectId: thread.projectId,
+        responseTimeout: WORKTREE_BRANCH_NAME_TIMEOUT,
+      });
+      const exactName = settings.branchNamingMode === "custom";
+      const renamed =
+        taskFolder === null
+          ? yield* git.renameBranch({
+              cwd: worktreePath,
+              oldBranch,
+              newBranch: generated.branch,
+              ...(exactName ? { exactName: true } : {}),
+            })
+          : yield* taskFolders.renameBranch({
+              root: taskFolder.root,
+              oldBranch,
+              newBranch: generated.branch,
+              ...(exactName ? { exactName: true } : {}),
+            });
+      yield* syncRenamedWorktreeBranch({
+        threads,
+        commandIdPrefix: `turn-start:${run.id}:branch-rename`,
+        threadId: thread.id,
+        worktreePath,
+        oldBranch,
+        newBranch: renamed.branch,
+      });
+    });
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1368,6 +1498,23 @@ export const layer: Layer.Layer<
           }),
         };
       }
+      yield* retryFailedWorktreeBranchRename({
+        thread: projection.thread,
+        run,
+        runs: projection.runs,
+        currentMessage: message,
+      }).pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            Effect.logWarning("Retry of worktree branch rename failed", {
+              threadId,
+              runId,
+              branch: projection.thread.branch,
+              cause,
+            }),
+        ),
+      );
       const inheritedBackgroundResult = yield* Effect.result(
         projectionStore.getInheritedBackgroundTurnItems({
           threadId: projection.thread.id,

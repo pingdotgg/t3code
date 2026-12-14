@@ -24,6 +24,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
+import type * as GitWorkflow from "../src/git/GitWorkflowService.ts";
 import * as McpSessionRegistryTestkit from "../src/mcp/McpSessionRegistry.testkit.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
@@ -213,6 +214,8 @@ export interface ProviderReplayLayerOptions {
   >;
   /** Answers title generation; a test that queues one and leaves this out fails loudly. */
   readonly textGeneration?: Partial<TextGeneration.TextGeneration["Service"]>;
+  /** Real GitWorkflow layer for tests that exercise Git operations during turn startup. */
+  readonly gitWorkflowLayer?: Layer.Layer<GitWorkflow.GitWorkflowService>;
   /**
    * Provides `ProviderContinuationRequests` in place of the live queue, such as to record what the
    * orchestrator offers. It is a reference, so the layer's type cannot name it.
@@ -393,7 +396,11 @@ export function layerWithRegistry<Error>(
         runForThread: options.worktreeSetup?.run ?? (() => Effect.succeed({ status: "no-script" })),
       }),
     ),
-    Layer.provide(ProviderTurnStartServiceTestkit.layer),
+    Layer.provide(
+      options.gitWorkflowLayer === undefined
+        ? ProviderTurnStartServiceTestkit.layer
+        : Layer.merge(ProviderTurnStartServiceTestkit.layer, options.gitWorkflowLayer),
+    ),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)(

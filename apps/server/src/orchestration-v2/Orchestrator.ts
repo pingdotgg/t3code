@@ -850,7 +850,11 @@ function pendingThreadTitleGenerationEffect(
   commandId: CommandId,
   threadId: ThreadId,
   kind:
-    | { readonly type: "initial"; readonly messageId: MessageId }
+    | {
+        readonly type: "initial";
+        readonly messageId: MessageId;
+        readonly preferredModelSelection?: ModelSelection;
+      }
     | { readonly type: "regenerate" },
 ): PendingOrchestrationEffectV2 {
   return {
@@ -6221,7 +6225,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ? {}
                   : { title: command.title, titleRenamed: false }),
                 ...(command.outcome === undefined
-                  ? {}
+                  ? command.title === undefined
+                    ? {}
+                    : { lastTitleRegeneration: null }
                   : {
                       lastTitleRegeneration: {
                         ...command.outcome,
@@ -8460,14 +8466,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* projectionStore.getMessageCount(command.threadId).pipe(mapDispatchError(command))) ===
         0 &&
       !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed);
+    let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    const switchedModelForTitle =
+      !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
+      (projection.runs.length > 0 &&
+        !projection.runs.some((candidate) =>
+          modelSelectionsEqual(candidate.modelSelection, modelSelection),
+        ));
+    const latestPriorRunFailed = projection.runs.at(-1)?.status === "failed";
+    const retryingFailedInitialTitle =
+      command.createdBy === "user" &&
+      projection.thread.titleRenamed === undefined &&
+      projection.thread.titleRegeneration == null &&
+      projection.thread.lastTitleRegeneration?.status === "failed" &&
+      (switchedModelForTitle || latestPriorRunFailed);
     if (
       !isNativeMaintenanceCommand(command) &&
       (seedsUntitledThread ||
+        retryingFailedInitialTitle ||
         (command.createdBy === "user" &&
           // A draft opened by `/compact` is titled after it, so only a chosen title stays here.
           projection.thread.titleRenamed !== true &&
           (yield* onlyMaintenanceHistory)))
     ) {
+      const retryTitleMessageId =
+        retryingFailedInitialTitle && !seedsUntitledThread
+          ? yield* projectionStore
+              .getThreadRecords(command.threadId, ["messages"], { messageRoles: ["user"] })
+              .pipe(
+                Effect.map(
+                  ({ messages }) =>
+                    messages.find((candidate) => !isNativeMaintenanceCommand(candidate))?.id ??
+                    command.messageId,
+                ),
+                Effect.orElseSucceed(() => command.messageId),
+              )
+          : command.messageId;
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -8489,12 +8523,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...existing,
         pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
           type: "initial",
-          messageId: command.messageId,
+          messageId: retryTitleMessageId,
+          ...(retryingFailedInitialTitle && !seedsUntitledThread
+            ? { preferredModelSelection: modelSelection }
+            : {}),
         }),
       ]);
       projection = applyToProjection(projection, event);
     }
-    let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =

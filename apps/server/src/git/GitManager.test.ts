@@ -3191,6 +3191,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       });
       let generatedThreadContext: string | undefined;
       let generatedPrompt = "";
+      let generatedFallbackModels:
+        | TextGeneration.PrContentGenerationInput["fallbackModelSelections"]
+        | undefined;
       const writer = fromRunner("test", (request) => {
         generatedPrompt = request.prompt;
         return decodeJsonReply(request, "test", '{"title":"Thread context","body":"Body"}');
@@ -3200,6 +3203,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         textGeneration: {
           generatePrContent: (input) => {
             generatedThreadContext = input.threadContext;
+            generatedFallbackModels = input.fallbackModelSelections;
             return writer.generatePrContent(input);
           },
         },
@@ -3329,6 +3333,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(generatedPrompt).not.toContain("vp run abandoned");
       expect(generatedPrompt).not.toContain("abandoned output");
       expect(Buffer.byteLength(generatedThreadContext ?? "")).toBeLessThanOrEqual(16_000);
+      expect(generatedFallbackModels).toEqual([{ instanceId: providerInstanceId, model: "gpt-5" }]);
     }),
   );
 

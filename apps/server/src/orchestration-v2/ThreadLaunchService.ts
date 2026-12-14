@@ -74,9 +74,11 @@ import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
-
-// The agent waits for its branch name; a rate-limited provider would hold it for minutes.
-const BRANCH_NAME_TIMEOUT = "20 seconds";
+import {
+  branchRenameFailureNoticeMessage,
+  syncRenamedWorktreeBranch,
+  WORKTREE_BRANCH_NAME_TIMEOUT,
+} from "./worktreeBranchRename.ts";
 
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
@@ -144,6 +146,7 @@ type PreparationInput = Pick<
   ThreadLaunchInput,
   | "commandId"
   | "projectId"
+  | "modelSelection"
   | "workspaceStrategy"
   | "initialMessage"
   | "linkOrigin"
@@ -444,7 +447,7 @@ const make = Effect.gen(function* () {
               completedAt: now,
               updatedAt: now,
               type: "system_notice",
-              message: `Could not rename the worktree branch, so it stays ${branch}. ${error instanceof Error ? error.message : String(error)}`,
+              message: branchRenameFailureNoticeMessage(branch, error),
             },
           },
         ],
@@ -753,8 +756,9 @@ const make = Effect.gen(function* () {
               attachments: message.attachments,
               ...(message.context ? { context: message.context } : {}),
               modelSelection,
+              fallbackModelSelections: [input.modelSelection],
               projectId: input.projectId,
-              responseTimeout: BRANCH_NAME_TIMEOUT,
+              responseTimeout: WORKTREE_BRANCH_NAME_TIMEOUT,
             })
             .pipe(
               Effect.map((result) => ({
@@ -1100,54 +1104,13 @@ const make = Effect.gen(function* () {
             ),
           ),
           Effect.flatMap((renamed) =>
-            Effect.gen(function* () {
-              yield* threads
-                .dispatch({
-                  type: "thread.metadata.update",
-                  commandId: CommandId.make(`${input.commandId}:branch-rename`),
-                  threadId,
-                  branch: renamed.branch,
-                  worktreePath: worktreeCwd,
-                  expectedBranch: oldBranch,
-                  expectedWorktreePath: worktreeCwd,
-                })
-                .pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning("Parent thread worktree branch update failed", {
-                      threadId,
-                      cause,
-                    }),
-                  ),
-                );
-              // Update parents first so children inherit names; reread each pass for newly updated descendants.
-              const visited = new Set([threadId]);
-              while (true) {
-                const snapshot = yield* threads.getShellSnapshot({ worktreePath: worktreeCwd });
-                const sharing = [...snapshot.threads, ...snapshot.archivedThreads].filter(
-                  (thread) => !visited.has(thread.id) && thread.branch === oldBranch,
-                );
-                if (sharing.length === 0) break;
-                for (const thread of sharing) {
-                  visited.add(thread.id);
-                  yield* threads
-                    .dispatch({
-                      type: "thread.metadata.update",
-                      commandId: CommandId.make(`${input.commandId}:branch-rename:${thread.id}`),
-                      threadId: thread.id,
-                      branch: renamed.branch,
-                      expectedBranch: oldBranch,
-                      expectedWorktreePath: worktreeCwd,
-                    })
-                    .pipe(
-                      Effect.catchCause((cause) =>
-                        Effect.logWarning("Shared thread worktree branch update failed", {
-                          threadId: thread.id,
-                          cause,
-                        }),
-                      ),
-                    );
-                }
-              }
+            syncRenamedWorktreeBranch({
+              threads,
+              commandIdPrefix: `${input.commandId}:branch-rename`,
+              threadId,
+              worktreePath: worktreeCwd,
+              oldBranch,
+              newBranch: renamed.branch,
             }),
           ),
           Effect.catchCause((cause) =>
@@ -1841,6 +1804,7 @@ const make = Effect.gen(function* () {
             {
               ...preparation,
               commandId,
+              modelSelection: acceptedRun?.modelSelection ?? input.modelSelection,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
               ...(committedThread.linkOrigin === undefined
@@ -1956,6 +1920,7 @@ const make = Effect.gen(function* () {
       {
         commandId: input.commandId,
         projectId: thread.projectId,
+        modelSelection: run.modelSelection,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),

@@ -139,6 +139,7 @@ export type GitBranchPullRequest = NonNullable<VcsStatusResult["pr"]> & {
 
 interface SourceControlTextGenerationSettings {
   readonly modelSelection: ModelSelection;
+  readonly fallbackModelSelections?: ReadonlyArray<ModelSelection> | undefined;
   readonly projectId: ProjectId | null;
   readonly style: SourceControlWritingStyleSettings;
 }
@@ -2914,6 +2915,9 @@ export const make = Effect.gen(function* () {
           ...(input.includeBranch ? { includeBranch: true } : {}),
           ...(policy ? { policy } : {}),
           modelSelection: input.settings.modelSelection,
+          ...(input.settings.fallbackModelSelections === undefined
+            ? {}
+            : { fallbackModelSelections: input.settings.fallbackModelSelections }),
           projectId: input.settings.projectId,
         })
         .pipe(
@@ -3343,6 +3347,9 @@ export const make = Effect.gen(function* () {
             producedBy,
             ...(policy ? { policy } : {}),
             modelSelection: settings.modelSelection,
+            ...(settings.fallbackModelSelections === undefined
+              ? {}
+              : { fallbackModelSelections: settings.fallbackModelSelections }),
             projectId: settings.projectId,
           });
         }),
@@ -4901,11 +4908,21 @@ export const make = Effect.gen(function* () {
         let commitMessageForStep = input.commitMessage;
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
 
+        const threadModelSelection =
+          input.threadId === undefined
+            ? null
+            : yield* threads.getThreadShell(input.threadId).pipe(
+                Effect.map((thread) => thread?.modelSelection ?? null),
+                Effect.orElseSucceed(() => null),
+              );
+        const fallbackModelSelections =
+          threadModelSelection === null ? undefined : [threadModelSelection];
         const textGenerationSettings = yield* projectSettingsFor(input).pipe(
           Effect.flatMap(({ settings, projectId }) =>
             settings.sourceControlWriterModelSelection === null
               ? Effect.succeed({
                   modelSelection: settings.textGenerationModelSelection,
+                  ...(fallbackModelSelections === undefined ? {} : { fallbackModelSelections }),
                   projectId,
                   style: settings.sourceControlWritingStyle,
                 })
@@ -4916,6 +4933,7 @@ export const make = Effect.gen(function* () {
                       providers,
                       projectId,
                     ),
+                    ...(fallbackModelSelections === undefined ? {} : { fallbackModelSelections }),
                     projectId,
                     style: settings.sourceControlWritingStyle,
                   })),

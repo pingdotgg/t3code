@@ -2,13 +2,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -48,6 +49,7 @@ import {
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -74,6 +76,8 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
+  readonly useRealGitInTurnStart?: boolean;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -131,11 +135,17 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-launch" },
-    ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+    ProviderAdapterRegistry.layerFromAdapters(options.adapters ?? [codexAdapter]),
     {
       databaseLayer: layerDb,
       runEffectWorker: false,
       ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
+      ...(options.generateBranchName === undefined
+        ? {}
+        : { textGeneration: { generateBranchName: options.generateBranchName } }),
+      ...(options.useRealGitInTurnStart
+        ? { gitWorkflowLayer: layerGitWorkflow.pipe(Layer.orDie) }
+        : {}),
     },
   );
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
@@ -818,6 +828,161 @@ it.live("leaves delegated tasks out of the top-level project list", () =>
         listed.map((row) => row.id),
         [parent.threadId],
       );
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.live("passes the thread's model selection as a fallback for worktree branch naming", () =>
+  withGitRepo("launch-branch-fallback-", ({ repo }) => {
+    const branchInputs: Array<TextGeneration.BranchNameGenerationInput> = [];
+    const configuredWriter = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-haiku-4-5",
+    };
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      serverSettings: { textGenerationModelSelection: configuredWriter },
+      generateBranchName: (input) =>
+        Effect.sync(() => {
+          branchInputs.push(input);
+          return { branch: "t3/fix-auth-redirect" };
+        }),
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:worktree-fallback",
+          thread: "thread:worktree-fallback",
+          message: "Fix auth redirect",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.equal(projection.thread.branch, "t3/fix-auth-redirect");
+      assert.lengthOf(branchInputs, 1);
+      assert.equal(branchInputs[0]?.modelSelection.instanceId, configuredWriter.instanceId);
+      assert.equal(branchInputs[0]?.modelSelection.model, configuredWriter.model);
+      assert.deepEqual(branchInputs[0]?.fallbackModelSelections, [modelSelection]);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.live("retries a failed worktree branch rename with the model the user switches to in chat", () =>
+  withGitRepo("launch-branch-retry-switch-", ({ repo, git }) => {
+    const claudeSelection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-sonnet-4-6",
+    } as const;
+    const branchInputs: Array<TextGeneration.BranchNameGenerationInput> = [];
+    let allowRename = false;
+    const claudeSessionStarted = Deferred.makeUnsafe<void>();
+    const failingCodexAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      ...codexAdapter,
+      openSession: (input) =>
+        Effect.fail(
+          new ProviderAdapter.ProviderAdapterOpenSessionError({
+            driver: ProviderDriverKind.make("codex"),
+            providerSessionId: input.providerSessionId,
+            requiresSignIn: true,
+            cause: new Error("Your subscription has expired."),
+          }),
+        ),
+    };
+    const workingClaudeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      instanceId: claudeSelection.instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+      openSession: (input) =>
+        Deferred.succeed(claudeSessionStarted, undefined).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new ProviderAdapter.ProviderAdapterOpenSessionError({
+                driver: ProviderDriverKind.make("claudeAgent"),
+                providerSessionId: input.providerSessionId,
+                requiresSignIn: true,
+                cause: new Error("stop after turn start"),
+              }),
+            ),
+          ),
+        ),
+    };
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      adapters: [failingCodexAdapter, workingClaudeAdapter],
+      useRealGitInTurnStart: true,
+      generateBranchName: (input) => {
+        branchInputs.push(input);
+        if (!allowRename) {
+          return Effect.fail(
+            new TextGenerationError({
+              operation: "generateBranchName",
+              detail: "Your subscription has expired.",
+            }),
+          );
+        }
+        return Effect.succeed({ branch: "t3/fix-oauth-redirect-bug" });
+      },
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:worktree-retry-switch",
+          thread: "thread:worktree-retry-switch",
+          message: "Fix oauth redirect bug",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      const afterLaunch = yield* preparationSettled(launched.threadId);
+      const tempBranch = afterLaunch.thread.branch!;
+      const worktreePath = afterLaunch.thread.worktreePath!;
+      assert.match(tempBranch, /^t3\/[0-9a-f]{8}$/);
+      assert.isTrue(
+        afterLaunch.turnItems.some(
+          (item) => item.type === "system_notice" && item.title === "Branch not renamed",
+        ),
+      );
+
+      // Run 1 fails with the broken subscription; user sees the error in chat.
+      yield* worker.drain();
+      const afterFailure = yield* threads.getThreadProjection(launched.threadId);
+      assert.equal(afterFailure.runs[0]?.status, "failed");
+      assert.equal(afterFailure.thread.branch, tempBranch);
+
+      // User switches to Claude and sends a follow-up; branch rename retries with Claude + Run 1's prompt.
+      allowRename = true;
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:worktree-retry-switch:follow-up"),
+        threadId: launched.threadId,
+        messageId: MessageId.make("message:worktree-retry-switch:follow-up"),
+        text: "try again",
+        attachments: [],
+        modelSelection: claudeSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Deferred.await(claudeSessionStarted);
+
+      const afterRetry = yield* threads.getThreadProjection(launched.threadId);
+      assert.equal(afterRetry.thread.branch, "t3/fix-oauth-redirect-bug");
+      const liveBranch = yield* git
+        .execute({
+          operation: "launch-test",
+          cwd: worktreePath,
+          args: ["branch", "--show-current"],
+        })
+        .pipe(Effect.map((result) => result.stdout.trim()));
+      assert.equal(liveBranch, "t3/fix-oauth-redirect-bug");
+      assert.lengthOf(branchInputs, 2);
+      assert.deepEqual(branchInputs[1]?.modelSelection, claudeSelection);
+      assert.equal(branchInputs[1]?.message, "Fix oauth redirect bug");
     }).pipe(Effect.provide(fixture.layer));
   }),
 );

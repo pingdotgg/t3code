@@ -4,6 +4,7 @@ import {
   CommandId,
   type ChatAttachment,
   type MessageId,
+  type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type RunId,
@@ -37,7 +38,11 @@ export class ThreadTitleRegenerationService extends Context.Service<
       readonly threadId: ThreadId;
       readonly requestId: CommandId;
       readonly kind:
-        | { readonly type: "initial"; readonly messageId: MessageId }
+        | {
+            readonly type: "initial";
+            readonly messageId: MessageId;
+            readonly preferredModelSelection?: ModelSelection | undefined;
+          }
         | { readonly type: "regenerate" };
     }) => Effect.Effect<
       void,
@@ -100,7 +105,7 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         requestId: input.requestId,
         ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
-        ...(input.kind.type === "regenerate"
+        ...(input.kind.type === "regenerate" || input.outcome.status === "failed"
           ? {
               outcome: {
                 status: input.outcome.status,
@@ -224,6 +229,8 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+      const preferredModelSelection =
+        input.kind.type === "initial" ? input.kind.preferredModelSelection : undefined;
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
@@ -232,7 +239,12 @@ const make = Effect.gen(function* () {
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
-        modelSelection: settings.textGenerationModelSelection,
+        modelSelection: preferredModelSelection ?? settings.textGenerationModelSelection,
+        fallbackModelSelections: [
+          preferredModelSelection === undefined
+            ? projection.thread.modelSelection
+            : settings.textGenerationModelSelection,
+        ],
         projectId: projection.thread.projectId,
       });
       const generatedTitle = result.title.trim();
