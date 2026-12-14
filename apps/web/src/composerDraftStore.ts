@@ -48,6 +48,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import * as Schema from "effect/Schema";
 import * as Equal from "effect/Equal";
+import * as Struct from "effect/Struct";
 import * as Effect from "effect/Effect";
 import { DeepMutable } from "effect/Types";
 import {
@@ -171,18 +172,55 @@ function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
-  mergeChanged?: (value: V, previous: V, stored: V | undefined) => V,
+  mergeChanged?: (
+    value: V | undefined,
+    previous: V | undefined,
+    stored: V | undefined,
+  ) => V | undefined,
 ): Record<string, V> {
   const merged = { ...stored };
   for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
     if (Equal.equals(local[key], baseline[key])) continue;
-    const value = local[key];
+    const value =
+      mergeChanged && !Equal.equals(baseline[key], stored?.[key])
+        ? mergeChanged(local[key], baseline[key], stored?.[key])
+        : local[key];
     if (value === undefined) delete merged[key];
-    else if (mergeChanged && baseline[key] !== undefined)
-      merged[key] = mergeChanged(value, baseline[key], stored?.[key]);
     else merged[key] = value;
   }
   return merged;
+}
+
+function mergeChangedThreadDraft(
+  draft: PersistedComposerThreadDraftState | undefined,
+  previous: PersistedComposerThreadDraftState | undefined,
+  saved: PersistedComposerThreadDraftState | undefined,
+): PersistedComposerThreadDraftState | undefined {
+  const empty: PersistedComposerThreadDraftState = { prompt: "", attachments: [] };
+  const local = draft ?? empty;
+  const baseline = previous ?? empty;
+  // Changing settings alone must not overwrite newer content or revive a cleared draft.
+  if (Equal.equals(composerDraftContent(local), composerDraftContent(baseline))) {
+    const pick = <K extends keyof PersistedComposerThreadDraftState>(keys: readonly K[]) => {
+      const selection = Struct.pick(local, keys);
+      return Equal.equals(selection, Struct.pick(baseline, keys))
+        ? Struct.pick(saved ?? empty, keys)
+        : selection;
+    };
+    const merged = {
+      ...composerDraftContent(saved ?? empty),
+      ...pick(draftModelKeys),
+      ...pick(["runtimeMode"]),
+      ...pick(["interactionMode"]),
+    };
+    return Equal.equals(merged, empty) ? undefined : merged;
+  }
+  // A prompt edit must not restore an image another tab replaced or removed.
+  return draft &&
+    draft.attachments.length > 0 &&
+    Equal.equals(draft.attachments, previous?.attachments)
+    ? { ...draft, attachments: saved?.attachments ?? [] }
+    : draft;
 }
 
 /** Writes only what this tab changed since its last write over what other tabs saved since. */
@@ -200,11 +238,7 @@ function mergeComposerDraftStates(
       stored.draftsByThreadKey,
       local.draftsByThreadKey,
       baseline.draftsByThreadKey,
-      // A prompt edit must not restore an image another tab replaced or removed.
-      (draft, previous, saved) =>
-        draft.attachments.length > 0 && Equal.equals(draft.attachments, previous.attachments)
-          ? { ...draft, attachments: saved?.attachments ?? [] }
-          : draft,
+      mergeChangedThreadDraft,
     ),
     draftThreadsByThreadKey: mergeDraftRecord(
       stored.draftThreadsByThreadKey,
@@ -986,16 +1020,16 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
   };
 }
 
-/** Keep these content fields aligned with composerDraftHasUserContent. */
-function composerDraftContent({
-  modelSelectionByProvider: _modelSelectionByProvider,
-  activeProvider: _activeProvider,
-  modelSelectionExplicit: _modelSelectionExplicit,
-  runtimeMode: _runtimeMode,
-  interactionMode: _interactionMode,
-  ...content
-}: ComposerThreadDraftState) {
-  return content;
+const draftModelKeys = [
+  "modelSelectionByProvider",
+  "activeProvider",
+  "modelSelectionExplicit",
+] as const;
+
+function composerDraftContent<
+  T extends ComposerThreadDraftState | PersistedComposerThreadDraftState,
+>(draft: T) {
+  return Struct.omit(draft, [...draftModelKeys, "runtimeMode", "interactionMode"]);
 }
 
 export function composerFileDedupKey(

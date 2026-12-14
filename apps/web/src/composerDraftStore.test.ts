@@ -574,7 +574,7 @@ describe("composerDraftStore context persistence", () => {
   });
 
   // regression: #35010 typing a draft in one tab erased drafts another tab saved after it loaded
-  it("keeps a draft another tab saved after this tab loaded", async () => {
+  it("preserves other tabs' drafts when editing a different thread or only changing permissions", async () => {
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
     vi.stubGlobal("window", new EventTarget());
@@ -598,6 +598,36 @@ describe("composerDraftStore context persistence", () => {
       const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
       expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
       expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
+
+      const readBeta = () =>
+        JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state
+          .draftsByThreadKey[scopedThreadKey(betaRef)];
+      const store = thisTab.useComposerDraftStore.getState();
+      store.setRuntimeMode(betaRef, "auto-accept-edits");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(readBeta()).toMatchObject({ prompt: "beta draft", runtimeMode: "auto-accept-edits" });
+
+      store.setRuntimeMode(betaRef, null);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(readBeta()).toEqual({ prompt: "beta draft", attachments: [] });
+
+      store.setPrompt(betaRef, "local edit");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(readBeta().prompt).toBe("local edit");
+      store.clearComposerContent(betaRef);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(readBeta()).toBeUndefined();
+
+      // A stale settings change must not revive the cleared prompt or reset permissions.
+      store.setRuntimeMode(betaRef, "approval-required");
+      await vi.advanceTimersByTimeAsync(300);
+      otherTab.useComposerDraftStore.getState().setInteractionMode(betaRef, "plan");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(readBeta()).toMatchObject({
+        prompt: "",
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      });
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
