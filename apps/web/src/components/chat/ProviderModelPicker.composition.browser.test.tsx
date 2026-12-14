@@ -4,8 +4,10 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { useState } from "react";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
 
 import { act, render } from "../../../test/render";
 import { isMacPlatform } from "../../lib/utils";
@@ -249,4 +251,121 @@ it("keeps composition keys out of model selection and dismissal", async () => {
   await expect.element(search).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
+});
+
+it("keeps docked model rows horizontally stable without spurious overflow on 6 rows or jitter while scrolling", async () => {
+  const secondInstanceId = ProviderInstanceId.make("claudeAgent");
+  const sixModels = Array.from({ length: 6 }, (_, index) => ({
+    slug: `codex-model-${index + 1}`,
+    name: `Codex Model ${index + 1}`,
+  }));
+  const tenModels = Array.from({ length: 10 }, (_, index) => ({
+    slug: `claude-model-${index + 1}`,
+    name: `Claude Model ${index + 1}`,
+  }));
+
+  function DockedPicker() {
+    return (
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model="codex-model-1"
+        lockedProvider={null}
+        effortColumn={<div>Effort</div>}
+        instanceEntries={deriveProviderInstanceEntries([
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          },
+          {
+            instanceId: secondInstanceId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          },
+        ])}
+        modelOptionsByInstance={
+          new Map([
+            [instanceId, sixModels],
+            [secondInstanceId, tenModels],
+          ])
+        }
+        triggerAriaLabel="Choose model"
+        onInstanceModelChange={() => {}}
+      />
+    );
+  }
+
+  await using _screen = await render(<DockedPicker />);
+  await page.getByRole("button", { name: "Choose model" }).click();
+  const firstCodexOption = page.getByRole("option", { name: /Codex Model 1\b/ });
+  await expect.element(firstCodexOption).toBeVisible();
+  const listbox = page.getByRole("listbox").element();
+  const scroller = listbox.firstElementChild as HTMLElement;
+
+  // 6 docked rows fit without a micro-overflow scrollbar or horizontal jump on scroll.
+  await vi.waitFor(() => {
+    expect(scroller.clientHeight).toBeGreaterThan(0);
+    expect(scroller.scrollHeight).toBeLessThanOrEqual(scroller.clientHeight + 1);
+  });
+  const insetBefore =
+    scroller.getBoundingClientRect().right -
+    firstCodexOption.element().getBoundingClientRect().right;
+  await act(() => {
+    scroller.scrollTop = 4;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  const insetAfterScroll =
+    scroller.getBoundingClientRect().right -
+    firstCodexOption.element().getBoundingClientRect().right;
+  expect(Math.abs(insetAfterScroll - insetBefore)).toBeLessThanOrEqual(0.5);
+  expect(scroller.classList.contains("scrollbar-gutter-stable")).toBe(false);
+
+  // Switching to a 10-row provider tab at the same max height updates overflow before scrolling
+  // and keeps the right edge steady from scrollTop=0 through scroll and back.
+  await page.getByRole("button", { name: /Claude/i }).click();
+  const thirdClaudeOption = page.getByRole("option", { name: /Claude Model 3\b/ });
+  await expect.element(thirdClaudeOption).toBeVisible();
+  await vi.waitFor(() => {
+    expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight + 1);
+    expect(scroller.classList.contains("scrollbar-gutter-stable")).toBe(true);
+  });
+  const insetAtTop =
+    scroller.getBoundingClientRect().right -
+    thirdClaudeOption.element().getBoundingClientRect().right;
+  await act(() => {
+    scroller.scrollTop = 40;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await vi.waitFor(() => {
+    expect(scroller.className).toContain("virtualized-scroll-fade");
+  });
+  const insetScrolled =
+    scroller.getBoundingClientRect().right -
+    thirdClaudeOption.element().getBoundingClientRect().right;
+  expect(Math.abs(insetScrolled - insetAtTop)).toBeLessThanOrEqual(0.5);
+  await act(() => {
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  const insetReturned =
+    scroller.getBoundingClientRect().right -
+    thirdClaudeOption.element().getBoundingClientRect().right;
+  expect(Math.abs(insetReturned - insetAtTop)).toBeLessThanOrEqual(0.5);
 });
