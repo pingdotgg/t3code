@@ -347,11 +347,17 @@ layer("BitbucketPullRequestApi.layer", (it) => {
 
   const permissionFailure = (status: number) =>
     Effect.fail(
-      new BitbucketApi.BitbucketResponseError({
-        operation: "request",
-        status,
-        responseBodyLength: 0,
-      }),
+      status === 401 || status === 403
+        ? new BitbucketApi.BitbucketAuthenticationError({
+            operation: "request",
+            status,
+            credentialed: true,
+          })
+        : new BitbucketApi.BitbucketResponseError({
+            operation: "request",
+            status,
+            responseBodyLength: 0,
+          }),
     );
 
   it.effect.each([403])(
@@ -365,6 +371,18 @@ layer("BitbucketPullRequestApi.layer", (it) => {
       }),
   );
 
+  it.effect.each([401, 500])("still fails the permission read on HTTP %s", (status) =>
+    Effect.gen(function* () {
+      mockedRequest.mockReturnValue(permissionFailure(status));
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      const error = yield* Effect.flip(api.getRepositoryPermission({ repository: "acme/web" }));
+      expect(error).toMatchObject({
+        _tag: status === 401 ? "BitbucketAuthenticationError" : "BitbucketResponseError",
+        status,
+      });
+    }),
+  );
   it.effect("reads the workspace's people and marks whoever is already a reviewer", () =>
     Effect.gen(function* () {
       mockedRequest

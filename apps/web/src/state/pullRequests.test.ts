@@ -5,6 +5,7 @@ import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pu
 import {
   EnvironmentId,
   ProjectId,
+  PullRequestUnavailableError,
   type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestListInput,
@@ -418,30 +419,38 @@ describe("pull request list answers across a reload", () => {
     expect(restored?.nextCursors).toEqual({});
   });
 
-  it("names the environment whose list failed while the others' rows still show", () => {
-    listAnswers.set(local, Atom.make(AsyncResult.success(answer([listEntry(1)]))));
-    listAnswers.set(
-      remote,
-      Atom.make(
-        AsyncResult.failure(
-          Cause.fail(
-            new Error("Relay could not reach the environment endpoint (endpoint_request_failed)."),
-          ),
-        ),
-      ),
-    );
-
-    const view = usePullRequestList([
-      { environmentId: local, input },
-      { environmentId: remote, input },
-    ]);
-
-    expect(view.data?.entries.map((row) => [row.environmentId, row.number])).toEqual([[local, 1]]);
-    expect(view.error).toEqual({
+  it.each([
+    {
       environmentId: remote,
-      message: "Relay could not reach the environment endpoint (endpoint_request_failed).",
-    });
-  });
+      failure: new Error(
+        "Relay could not reach the environment endpoint (endpoint_request_failed).",
+      ),
+    },
+    {
+      environmentId: EnvironmentId.make("env-bitbucket"),
+      failure: new PullRequestUnavailableError({
+        reason: "cli-unauthenticated",
+        provider: SourceControlProviderKind.make("bitbucket"),
+      }),
+    },
+  ])(
+    "carries the original error from $environmentId while other rows still show",
+    ({ environmentId, failure }) => {
+      listAnswers.set(local, Atom.make(AsyncResult.success(answer([listEntry(1)]))));
+      listAnswers.set(environmentId, Atom.make(AsyncResult.failure(Cause.fail(failure))));
+
+      const view = usePullRequestList([
+        { environmentId: local, input },
+        { environmentId, input },
+      ]);
+
+      expect(view.data?.entries.map((row) => [row.environmentId, row.number])).toEqual([
+        [local, 1],
+      ]);
+      expect(view.error).toEqual({ environmentId, message: failure.message, failure });
+      expect(view.error?.failure).toBe(failure);
+    },
+  );
 
   it("reuses saved PR summary state when thread shells change without PR link changes", () => {
     const projectId = ProjectId.make("pull-request-cache-test");
