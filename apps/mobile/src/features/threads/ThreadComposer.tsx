@@ -275,6 +275,18 @@ function SendActionButton(props: {
   );
 }
 
+function addPendingCount(
+  counts: Readonly<Record<string, number>>,
+  key: string,
+  delta: number,
+): Readonly<Record<string, number>> {
+  const next = { ...counts };
+  const count = (next[key] ?? 0) + delta;
+  if (count === 0) delete next[key];
+  else next[key] = count;
+  return next;
+}
+
 export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -290,7 +302,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [isFocused, setIsFocused] = useState(false);
   const pendingPastedTextAttachmentCountRef = useRef(0);
   const pendingNativeImagePasteCountRef = useRef(0);
-  const [pendingNativeImageCount, setPendingNativeImageCount] = useState(0);
+  const [pendingPastedImageCount, setPendingPastedImageCount] = useState(0);
+  // Picked media counts belong to the draft that started the pick, so a draft switch mid-pick
+  // (cancelling a queued-message edit) cannot show another draft's placeholders.
+  const [pendingPickedMediaCounts, setPendingPickedMediaCounts] = useState<
+    Readonly<Record<string, number>>
+  >({});
   const [pendingPastedTextAttachmentCount, setPendingPastedTextAttachmentCount] = useState(0);
   const settingsRoutePresentedRef = useRef(false);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
@@ -324,6 +341,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     attachments: draftAttachments,
     context: draftContext,
   } = useComposerDraft(composerDraftKey);
+  const pendingNativeImageCount =
+    pendingPastedImageCount + (pendingPickedMediaCounts[composerDraftKey] ?? 0);
   const queuedEdit = props.queuedEdit ?? null;
   const queuedEditAttachments =
     queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
@@ -995,11 +1014,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isSubmissionLocked}
                 supportsFiles={props.serverConfig !== null}
-                onPickMedia={(source) =>
-                  props.onPickDraftMedia(source, (delta) =>
-                    setPendingNativeImageCount((count) => count + delta),
-                  )
-                }
+                onPickMedia={(source) => {
+                  const key = composerDraftKey;
+                  return props.onPickDraftMedia(source, (delta) =>
+                    setPendingPickedMediaCounts((counts) => addPendingCount(counts, key, delta)),
+                  );
+                }}
                 onPickFiles={props.onPickDraftFiles}
               />
               <Animated.View
@@ -1087,14 +1107,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     onPasteImages={(uris) => {
                       if (isSubmissionLocked) return;
                       pendingNativeImagePasteCountRef.current += 1;
-                      setPendingNativeImageCount((count) => count + uris.length);
+                      setPendingPastedImageCount((count) => count + uris.length);
                       void nativeImageSubmit.pasteImages(uris).finally(() => {
                         pendingNativeImagePasteCountRef.current -= 1;
-                        setPendingNativeImageCount((count) => count - uris.length);
+                        setPendingPastedImageCount((count) => count - uris.length);
                       });
                     }}
                     onPasteImagesPending={(delta) =>
-                      setPendingNativeImageCount((count) => count + delta)
+                      setPendingPastedImageCount((count) => count + delta)
                     }
                     onPasteText={(paste) => {
                       if (isSubmissionLocked) return;
@@ -1225,7 +1245,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {Array.from({ length: compactPendingCount }, (_, index) => (
                     <View
                       key={`pending-${index}`}
-                      accessibilityLabel={gt`Preparing pasted image`}
+                      accessibilityLabel={gt`Preparing image`}
                       className="size-[30px] items-center justify-center rounded-lg bg-subtle"
                     >
                       <AppActivityIndicator size="small" />

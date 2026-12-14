@@ -10292,7 +10292,7 @@
   "c487d01b5d9e8bf4": ["Uploading ", ["name"], ", ", ["percent"], "%"],
   "b7fc3c8b11777d62": ["Open ", ["name"]],
   "ca2186d929e928bc": ["Remove ", ["name"]],
-  "1fd8b2ad12d0b7a6": "Preparing pasted image",
+  "50c4403088e36867": "Preparing image",
   "6a8a218eb3d45efb": "The local file is unavailable. Attach it again.",
   "6201064c845571c1": "Reconnect to the environment and try again.",
   "7612080b5f5f187c": "Could not open attachment",
