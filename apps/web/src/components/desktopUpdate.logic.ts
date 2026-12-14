@@ -227,8 +227,16 @@ Any running tasks will be interrupted. Make sure you're ready before continuing.
       );
 }
 
-export function getDesktopUpdateActionError(result: DesktopUpdateActionResult): string | null {
-  if (!result.accepted || result.completed) return null;
+export function getDesktopUpdateActionError(
+  result: DesktopUpdateActionResult,
+  expectedVersion?: string,
+): string | null {
+  if (!result.accepted) {
+    return expectedVersion !== undefined && result.state.downloadedVersion !== expectedVersion
+      ? getDesktopUpdateButtonTooltip(result.state)
+      : null;
+  }
+  if (result.completed) return null;
   if (typeof result.state.message !== "string") return null;
   const message = result.state.message.trim();
   return message.length > 0 ? message : null;

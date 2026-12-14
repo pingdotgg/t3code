@@ -275,9 +275,10 @@ function AboutVersionSection() {
         setIsUpdateActionPending(false);
         return;
       }
-      void installDesktopUpdate(bridge, updateState?.downloadedVersion ?? undefined)
+      const expectedVersion = updateState?.downloadedVersion ?? undefined;
+      void installDesktopUpdate(bridge, expectedVersion)
         .then((result) => {
-          const actionError = getDesktopUpdateActionError(result);
+          const actionError = getDesktopUpdateActionError(result, expectedVersion);
           if (!actionError) return;
           toastManager.add(
             stackedThreadToast({

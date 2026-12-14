@@ -276,10 +276,25 @@ export const listen: Effect.Effect<
           request.channel !== undefined &&
           request.targetVersion !== undefined &&
           desktopUpdateChannelOf(state.currentVersion) !== request.channel;
+        const behindTarget = (state: DesktopUpdateState) =>
+          request.targetVersion !== undefined &&
+          state.downloadedVersion !== null &&
+          desktopUpdateChannelOf(request.targetVersion) === state.channel &&
+          compareSemverVersions(state.downloadedVersion, request.targetVersion) < 0;
         const step = Effect.fn("DesktopRemoteUpdates.step")(function* (
           state: DesktopUpdateState,
         ): Effect.fn.Return<boolean, never, Scope.Scope> {
-          const next = nextRemoteDesktopUpdateStep(state, attempts, disabledReason);
+          let next = nextRemoteDesktopUpdateStep(state, attempts, disabledReason);
+          if (next.action === "install" && behindTarget(state)) {
+            next =
+              attempts.checks === 0
+                ? { action: "check" }
+                : {
+                    action: "done",
+                    outcome: "failed",
+                    reason: `The desktop app found no build of ${request.targetVersion}.`,
+                  };
+          }
           switch (next.action) {
             case "wait":
               return false;
@@ -289,7 +304,7 @@ export const listen: Effect.Effect<
                 Effect.flatMap((result) => {
                   // A feed still offering the failed version emits no state change to step on.
                   if (result.checked) {
-                    return offersNotAppliedVersion(result.state)
+                    return offersNotAppliedVersion(result.state) || behindTarget(result.state)
                       ? Queue.offer(retries, result.state).pipe(Effect.asVoid)
                       : Effect.void;
                   }
