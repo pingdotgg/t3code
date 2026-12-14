@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 
 export interface UnstartedSettleScript {
   readonly threadId: ThreadId;
@@ -29,6 +30,8 @@ export class PendingSettleScripts extends Context.Service<
     readonly enqueue: (threadId: ThreadId, settledAt: DateTime.Utc) => Effect.Effect<void>;
     /** Clears the queued script once it started or has nothing left to run. */
     readonly settle: (threadId: ThreadId, settledAt: DateTime.Utc) => Effect.Effect<void>;
+    /** Whether the table still queues it: a workspace move deletes the row in its own write. */
+    readonly isPersisted: (threadId: ThreadId) => Effect.Effect<boolean, SqlError.SqlError>;
   }
 >()("t3/orchestration-v2/PendingSettleScripts") {}
 
@@ -87,6 +90,10 @@ const make = Effect.gen(function* () {
         DELETE FROM pending_settle_scripts
         WHERE thread_id = ${threadId} AND settled_at = ${iso}
       `.pipe(Effect.ignore({ log: true }));
+    }),
+    isPersisted: Effect.fn("PendingSettleScripts.isPersisted")(function* (threadId) {
+      const rows = yield* sql`SELECT 1 FROM pending_settle_scripts WHERE thread_id = ${threadId}`;
+      return rows.length > 0;
     }),
   });
 });

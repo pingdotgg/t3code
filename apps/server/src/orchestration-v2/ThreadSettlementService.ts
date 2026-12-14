@@ -866,6 +866,8 @@ export const make = Effect.gen(function* () {
       if (worktreePath === null) return yield* dequeue;
       // A held script tears down the worktree that held it, never the one its thread moved to.
       if (heldIn !== undefined && heldIn !== worktreePath) return yield* dequeue;
+      // A move drops the queued row in its own write; a waiting run still finds it in memory.
+      if (!(yield* pendingSettleScripts.isPersisted(threadId))) return yield* dequeue;
       if (!(yield* fileSystem.exists(worktreePath))) {
         yield* dequeue;
         // A settle script that tears something down would otherwise be skipped with no trace.

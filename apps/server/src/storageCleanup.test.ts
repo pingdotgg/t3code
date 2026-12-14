@@ -533,6 +533,7 @@ const cleanupFixture = (
         unstarted: [],
         enqueue: () => Effect.void,
         settle: () => Effect.void,
+        isPersisted: () => Effect.succeed(false),
       }),
       Effect.provideService(ServerActivation, Deferred.await(activated)),
       Effect.provideService(TaskFolders.TaskFolders, {
