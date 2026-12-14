@@ -314,9 +314,16 @@ window.addEventListener("message", event => {
   function read() {
     runs = [];
     let run, remaining = 65536;
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     const range = document.createRange();
     for (let node; remaining && (node = walker.nextNode());) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.localName === "br" && run && node.getClientRects().length) {
+          run.text += " ";
+          remaining--;
+        }
+        continue;
+      }
       const el = node.parentElement;
       if (el.closest("script,style,noscript,template,textarea,select,canvas,svg title,svg desc,defs,[hidden]")) continue;
       range.selectNodeContents(node);

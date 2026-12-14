@@ -92,7 +92,7 @@ describe("HtmlRenderDocument", () => {
   it("searches rendered SVG text without sharing the thread query with page scripts", async () => {
     const html =
       injectHtmlRenderBootstrap(`<!doctype html><html><body><div style="display:none">secret</div>
-      <svg><text y="30"></text></svg><script>
+      <div>Check<br><b>the build</b></div><svg><text y="30"></text></svg><script>
       document.querySelector("text").textContent="Oriole";
       addEventListener("message", e => {
         if (e.ports[0]) e.ports[0].addEventListener("message", ({data}) => {
@@ -124,7 +124,9 @@ describe("HtmlRenderDocument", () => {
       </RenderFindContext>
     );
     await using screen = await render(view("private query"));
-    await vi.waitFor(() => expect(record).toHaveBeenCalledWith("page", ["Oriole"]));
+    await vi.waitFor(() =>
+      expect(record).toHaveBeenCalledWith("page", ["Check the build", "Oriole"]),
+    );
     await vi.waitFor(() => expect(paints).toContainEqual(expect.objectContaining({ matches: [] })));
     await screen.rerender(view("oriole"));
     await vi.waitFor(() =>
