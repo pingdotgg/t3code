@@ -33,10 +33,12 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
 
+import { useComposerDraftModelState } from "~/composerDraftStore";
 import { isElectron } from "~/env";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
+import { draftModelSelectionApplies, threadHasStarted } from "~/lib/chatThreadActions";
 import { observeResize } from "~/lib/observeResize";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
@@ -394,11 +396,19 @@ export function ProjectCoordinatorHubPage(props: {
     preferredInstanceId: preferredProviderInstanceId,
   });
 
-  const activeCoordinatorProviderEntry =
+  const coordinatorDraftModel = useComposerDraftModelState(coordinatorRef);
+  const effectiveCoordinatorInstanceId =
     coordinatorThread !== null
+      ? draftModelSelectionApplies(coordinatorDraftModel, threadHasStarted(coordinatorThread)) &&
+        coordinatorDraftModel.activeProvider !== null
+        ? coordinatorDraftModel.activeProvider
+        : coordinatorThread.modelSelection.instanceId
+      : null;
+  const activeCoordinatorProviderEntry =
+    coordinatorThread !== null && effectiveCoordinatorInstanceId !== null
       ? providerEntriesByEnvironment
           .get(coordinatorThread.environmentId)
-          ?.get(coordinatorThread.modelSelection.instanceId)
+          ?.get(effectiveCoordinatorInstanceId)
       : undefined;
   const activeCoordinatorIsHardReadOnly = isHardReadOnlyCoordinatorProvider(
     activeCoordinatorProviderEntry,

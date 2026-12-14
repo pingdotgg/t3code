@@ -4941,11 +4941,11 @@ export function useThreadHasUnsentDraft(threadRef: ScopedThreadRef | null): bool
 }
 
 export function useComposerDraftModelState(
-  threadRef: ComposerThreadTarget,
+  threadRef: ComposerThreadTarget | null,
 ): ComposerDraftModelState {
   return useComposerDraftStore(
     useShallow((state) => {
-      const draft = getComposerDraftState(state, threadRef);
+      const draft = threadRef === null ? undefined : getComposerDraftState(state, threadRef);
       return draft
         ? {
             activeProvider: draft.activeProvider,

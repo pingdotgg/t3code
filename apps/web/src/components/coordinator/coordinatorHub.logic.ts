@@ -203,11 +203,16 @@ export function resolveCoordinatorProviderCandidate(input: {
   const healthyFallback =
     selectable.find(isProviderInstancePickerReady) ?? selectable[0] ?? undefined;
 
+  const coordinatorProjectEntry =
+    projectEntry !== undefined && isCoordinatorProviderEntry(projectEntry)
+      ? projectEntry
+      : undefined;
   const selectedEntry =
     explicit ??
-    projectEntry ??
+    coordinatorProjectEntry ??
     preferred ??
     readyCoordinator ??
+    projectEntry ??
     antigravityFallback ??
     claudeFallback ??
     healthyFallback ??

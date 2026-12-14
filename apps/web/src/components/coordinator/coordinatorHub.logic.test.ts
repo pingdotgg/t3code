@@ -247,6 +247,49 @@ describe("resolveCoordinatorProviderCandidate", () => {
     expect(resolveCoordinatorProviderCandidate(input).defaultModelSelection).toEqual(saved);
   });
 
+  it("prefers a ready hard read-only Coordinator over a regular non-Coordinator project default", () => {
+    const regularAntigravity = ProviderInstanceId.make("antigravity");
+    const result = resolveCoordinatorProviderCandidate({
+      projectId: PROJ,
+      preferredInstanceId: null,
+      settings: {
+        providerInstances: {
+          [regularAntigravity]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+          [instanceId]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            displayName: "Antigravity Coordinator",
+            enabled: true,
+          },
+        },
+        projectSettingsOverrides: {
+          [PROJ]: { defaultModelSelection: { instanceId: regularAntigravity, model: "base" } },
+        },
+      },
+      providers: [regularAntigravity, instanceId].map((id) => ({
+        instanceId: id,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready" as const,
+        auth: { status: "authenticated" as const },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [
+          {
+            slug: "base",
+            name: "base",
+            isCustom: false,
+            capabilities: {},
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      })),
+    });
+    expect(result.selectedEntry?.instanceId).toBe(instanceId);
+    expect(result.isHardReadOnly).toBe(true);
+  });
+
   it("honors a manual choice and falls back when the project instance is absent", () => {
     for (const override of [
       { explicitInstanceId: "codex" },
