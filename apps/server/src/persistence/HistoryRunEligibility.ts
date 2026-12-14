@@ -23,6 +23,13 @@ export const historyRunEligible = (sql: SqlClient.SqlClient, cutoff: string) => 
       AND status IN ('pending', 'running', 'waiting')
   )
   AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider
+    WHERE provider.provider_thread_id = run.provider_thread_id
+      AND CASE WHEN json_valid(provider.payload_json)
+        THEN json_array_length(provider.payload_json, '$.pendingBackgroundTasks') > 0
+        ELSE 1 END
+  )
+  AND NOT EXISTS (
     SELECT 1 FROM orchestration_v2_projection_run_attempts AS attempt
     WHERE attempt.run_id = run.run_id AND (
       attempt.thread_id <> run.thread_id
@@ -38,7 +45,7 @@ export const historyRunEligible = (sql: SqlClient.SqlClient, cutoff: string) => 
     SELECT 1 FROM orchestration_v2_projection_subagents
     WHERE thread_id = run.thread_id AND run_id = run.run_id
       AND (status IN ('idle','pending','starting','running','waiting')
-        OR completion_delivery_state = 'pending')
+        OR completion_delivery_state IN ('pending','claimed'))
   )
   AND NOT EXISTS (
     SELECT 1 FROM orchestration_v2_projection_nodes INDEXED BY orchestration_v2_projection_nodes_live_idx

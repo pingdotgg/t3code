@@ -5475,11 +5475,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               FROM ${
                 filter?.nodeIds === undefined
                   ? sql`history_blocks b CROSS JOIN history_nodes n USING(block_id)`
-                  : sql`history_nodes n CROSS JOIN history_blocks b USING(block_id)`
+                  : sql`history_nodes n LEFT JOIN history_blocks b USING(block_id)`
               }
               LEFT JOIN history_node_groups g USING(block_id)
-              WHERE b.thread_id = ${threadId} AND b.family = 'nodes'
-                ${filter?.nodeIds === undefined ? sql`` : sql`AND n.node_id IN (SELECT value FROM json_each(${encodeIdList(filter.nodeIds)}))`}
+              WHERE ${
+                filter?.nodeIds === undefined
+                  ? sql`b.thread_id = ${threadId} AND b.family = 'nodes'`
+                  : sql`n.node_id IN (SELECT value FROM json_each(${encodeIdList(filter.nodeIds)}))
+                    AND (b.thread_id = ${threadId} OR b.block_id IS NULL)`
+              }
                 ${filter?.nodeRunId === undefined ? sql`` : sql`AND b.run_id = ${filter.nodeRunId}`}
                 ${
                   filter?.omitSettledLeafNodes

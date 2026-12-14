@@ -84,11 +84,13 @@ export const restoreHistoryNodes: HistoryBlockHandler = Effect.fn("HistoryNodes.
   function* (sql, block) {
     yield* verifyHistoryNodes(sql, block);
     yield* sql`DELETE FROM history_node_groups WHERE block_id = ${block.blockId}`;
-    const inserted = yield* sql`
-    INSERT INTO orchestration_v2_projection_nodes (${sql.csv(columns)})
-    SELECT ${sql.csv(columns.map((_, i) => sql`json_extract(value, ${`$[${i}]`})`))}
-    FROM json_each(${encodeRows(block.rows)}) RETURNING node_id
-  `;
+    // Bind the original cells directly. Even a maximum-size block fits SQLite's variable limit.
+    const placeholders = `(${columns.map(() => "?").join(",")})`;
+    const inserted = yield* sql.unsafe(
+      `INSERT INTO orchestration_v2_projection_nodes (${columns.join(",")})
+       VALUES ${block.rows.map(() => placeholders).join(",")} RETURNING node_id`,
+      block.rows.flat(),
+    );
     if (inserted.length !== block.rows.length)
       return yield* new HistoryBlockError({ reason: "integrity" });
   },
@@ -204,10 +206,28 @@ const candidates = (sql: SqlClient.SqlClient, run: Run, cutoff: string) => {
         AND kind IN ('tool_call','reasoning','assistant_message')
         AND status IN ('completed','interrupted','failed','cancelled','rolled_back')
         AND julianday(completed_at) <= julianday(${cutoff})
-        AND json_valid(payload_json) AND node_id <> root_node_id
+        AND node_id <> root_node_id
+        AND CASE WHEN json_valid(payload_json) THEN
+          json_extract(payload_json, '$.id') = node_id
+          AND json_extract(payload_json, '$.threadId') = thread_id
+          AND json_extract(payload_json, '$.runId') = run_id
+          AND json_extract(payload_json, '$.rootNodeId') = root_node_id
+          AND json_extract(payload_json, '$.parentNodeId') IS parent_node_id
+          AND json_extract(payload_json, '$.status') = status
+          AND json_extract(payload_json, '$.kind') = kind
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
+            WHERE turn.provider_turn_id = json_extract(node.payload_json, '$.providerTurnId')
+              AND turn.status IN ('pending','starting','running','waiting')
+          )
+        END
         AND node_id NOT IN (
           SELECT parent_node_id FROM orchestration_v2_projection_nodes
           WHERE thread_id = ${run.thread_id} AND run_id = ${run.run_id} AND parent_node_id IS NOT NULL
+          UNION ALL
+          SELECT parent_node_id FROM orchestration_v2_projection_nodes INDEXED BY orchestration_v2_projection_nodes_live_idx
+          WHERE thread_id = ${run.thread_id} AND status IN ('pending','starting','running','waiting')
+            AND parent_node_id IS NOT NULL
           UNION ALL
           SELECT parent_node_id FROM history_blocks JOIN history_node_groups USING(block_id)
           WHERE thread_id = ${run.thread_id} AND family = 'nodes' AND run_id = ${run.run_id}
