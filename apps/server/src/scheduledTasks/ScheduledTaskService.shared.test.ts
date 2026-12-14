@@ -2217,6 +2217,27 @@ it.effect("a late takeover of the occurrence before does not count as this occur
   }),
 );
 
+const OUT_OF_USAGE = Layer.mock(AccountRouting.AccountRouting)({
+  scheduledRunBlock: () =>
+    Effect.succeed({
+      driver: ProviderDriverKind.make("codex"),
+      until: iso(DUE + 5 * HOUR_MS),
+      accounts: [ProviderInstanceId.make("codex_main")],
+    }),
+});
+const SHARED_TASK_ID = "scheduled-task:shared" as ScheduledTaskId;
+/** Waits until this machine is done with the first occurrence: it moved on and checks nothing. */
+const movedOn = (scenario: {
+  readonly service: ScheduledTaskService.ScheduledTaskService["Service"];
+}) =>
+  scenario.service.subscribeList().pipe(
+    Stream.filter(({ tasks }) =>
+      tasks.some((task) => task.nextRunAt === iso(DUE + HOUR_MS) && task.runCheckStartedAt == null),
+    ),
+    Stream.runHead,
+    Effect.forkChild,
+  );
+
 // A claim held by a machine that skips its run would keep every other machine from taking it.
 it.effect(
   "a machine whose accounts are all out of usage claims nothing, so the next machine may run it",
@@ -2228,25 +2249,106 @@ it.effect(
         expect(yield* Queue.size(scenario.launches)).toBe(0);
         expect(yield* Ref.get(scenario.peerClaims)).toEqual([]);
         expect(yield* claimsOf(scenario.sql)).toEqual([]);
-        const { runs } = yield* scenario.service.listRuns({
-          id: "scheduled-task:shared" as ScheduledTaskId,
-        });
+        const { runs } = yield* scenario.service.listRuns({ id: SHARED_TASK_ID });
         expect(runs).toEqual([
           expect.objectContaining({ outcome: "skipped", skipReason: "usage_limited" }),
         ]);
       }),
-    ).pipe(
-      Effect.provide(
-        Layer.mock(AccountRouting.AccountRouting)({
-          scheduledRunBlock: () =>
-            Effect.succeed({
-              driver: ProviderDriverKind.make("codex"),
-              until: iso(DUE + 5 * HOUR_MS),
-              accounts: [ProviderInstanceId.make("codex_main")],
-            }),
-        }),
-      ),
-    ),
+    ).pipe(Effect.provide(OUT_OF_USAGE)),
+);
+
+// A check-only task, such as a heartbeat that records each occurrence, would miss every
+// occurrence while some provider is out of usage.
+it.effect(
+  "a machine whose accounts are all out of usage still runs a task's check, which needs no model",
+  () =>
+    Effect.gen(function* () {
+      const checks = yield* Ref.make(0);
+      yield* runScenario(
+        [HERE_ENVIRONMENT_ID, OTHER],
+        NO_RUN_THERE,
+        (scenario) =>
+          Effect.gen(function* () {
+            const done = yield* movedOn(scenario);
+            yield* scenario.tick(DUE + 1_000);
+            yield* Fiber.join(done);
+            const { runs } = yield* scenario.service.listRuns({ id: SHARED_TASK_ID });
+            expect(runs).toEqual([
+              expect.objectContaining({
+                outcome: "skipped",
+                skipReason: "no_work",
+                check: expect.objectContaining({ outcome: "skip", detail: "Recorded" }),
+              }),
+            ]);
+            expect(yield* Ref.get(checks)).toBe(1);
+          }),
+        { type: "interval", everyMs: HOUR_MS },
+        checks,
+        { outcome: "skip", failure: null, exitCode: 10, detail: "Recorded" },
+      );
+    }).pipe(Effect.provide(OUT_OF_USAGE)),
+);
+
+it.effect(
+  "a machine out of usage whose check found work gives the claimed occurrence up to the next machine",
+  () =>
+    Effect.gen(function* () {
+      const checks = yield* Ref.make(0);
+      yield* runScenario(
+        [HERE_ENVIRONMENT_ID, OTHER],
+        NO_RUN_THERE,
+        (scenario) =>
+          Effect.gen(function* () {
+            const done = yield* movedOn(scenario);
+            yield* scenario.tick(DUE + 1_000);
+            yield* Fiber.join(done);
+            const { runs } = yield* scenario.service.listRuns({ id: SHARED_TASK_ID });
+            expect(runs).toEqual([
+              expect.objectContaining({
+                outcome: "skipped",
+                skipReason: "usage_limited",
+                check: expect.objectContaining({ outcome: "run" }),
+              }),
+            ]);
+            expect(yield* claimsOf(scenario.sql)).toEqual([
+              { occurrence_at: iso(DUE), holder_environment_id: HERE_ENVIRONMENT_ID },
+            ]);
+            expect(
+              yield* scenario.service.claimOccurrence({
+                taskId: SHARED_TASK_ID,
+                occurrence: iso(DUE),
+                holder: OTHER as never,
+                replaces: HERE_ENVIRONMENT_ID,
+                by: OTHER as never,
+              }),
+            ).toBe(OTHER);
+            expect(yield* Queue.size(scenario.launches)).toBe(0);
+          }),
+        { type: "interval", everyMs: HOUR_MS },
+        checks,
+      );
+    }).pipe(Effect.provide(OUT_OF_USAGE)),
+);
+
+// Only a skip after the claim gives it up: a run claimed after an earlier skip may be starting.
+it.effect("a skip recorded before this machine claimed the occurrence keeps its claim", () =>
+  runScenario([HERE_ENVIRONMENT_ID, OTHER], NO_RUN_THERE, (scenario) =>
+    Effect.gen(function* () {
+      yield* scenario.tick(DUE + 1_000);
+      yield* scenario.settled;
+      yield* TestClock.adjust("1 minute");
+      const claim = (holder: string, replaces: string | null) =>
+        scenario.service.claimOccurrence({
+          taskId: SHARED_TASK_ID,
+          occurrence: iso(DUE),
+          holder: holder as never,
+          replaces: replaces as never,
+          by: holder as never,
+        });
+      yield* claim(HERE_ENVIRONMENT_ID, null);
+      expect(yield* claim(OTHER, HERE_ENVIRONMENT_ID)).toBe(HERE_ENVIRONMENT_ID);
+    }),
+  ).pipe(Effect.provide(OUT_OF_USAGE)),
 );
 
 it.effect("a machine waiting its turn stops its own last-run chat once it stalled", () =>

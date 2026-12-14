@@ -265,6 +265,12 @@ interface RunConditionRow {
   readonly command: string;
   readonly timeout_seconds: number;
 }
+/** The task's check that ran first; its answer goes into the record of a gate that then skips. */
+interface CheckedOccurrence {
+  readonly condition: RunConditionRow;
+  readonly check: ScheduledTaskRunCheck;
+  readonly startedAt: DateTime.DateTime;
+}
 
 const RUN_HISTORY_RETENTION = 50;
 // Each kept apart, so a frequent check that finds no work, or a long usage limit, cannot push
@@ -4014,12 +4020,7 @@ export const layer = Layer.effect(
     const skippedForMemory = Effect.fn("ScheduledTaskService.skippedForMemory")(function* (
       task: ScheduledTask,
       fire: ScheduledFire,
-      /** The task's check that ran first; its answer goes into the record. */
-      checked?: {
-        readonly condition: RunConditionRow;
-        readonly check: ScheduledTaskRunCheck;
-        readonly startedAt: DateTime.DateTime;
-      },
+      checked?: CheckedOccurrence,
       liveShortage?: MemoryShortage,
     ) {
       const shortage = liveShortage ?? (yield* memoryAdmission.shortage);
@@ -4137,11 +4138,7 @@ export const layer = Layer.effect(
         task: ScheduledTask,
         fire: ScheduledFire,
         decision: RepoConcurrencyAdmission.RepoConcurrencyDecision,
-        checked?: {
-          readonly condition: RunConditionRow;
-          readonly check: ScheduledTaskRunCheck;
-          readonly startedAt: DateTime.DateTime;
-        },
+        checked?: CheckedOccurrence,
       ) {
         if (decision.memoryShortage !== undefined) {
           return yield* skippedForMemory(task, fire, checked, decision.memoryShortage);
@@ -4194,16 +4191,7 @@ export const layer = Layer.effect(
      * stay and the occurrence retries shortly once a slot frees.
      */
     const skippedForRepoCapacity = Effect.fn("ScheduledTaskService.skippedForRepoCapacity")(
-      function* (
-        task: ScheduledTask,
-        fire: ScheduledFire,
-        /** The task's check that ran first; its answer goes into the record. */
-        checked?: {
-          readonly condition: RunConditionRow;
-          readonly check: ScheduledTaskRunCheck;
-          readonly startedAt: DateTime.DateTime;
-        },
-      ) {
+      function* (task: ScheduledTask, fire: ScheduledFire, checked?: CheckedOccurrence) {
         if (Option.isNone(repoConcurrencyAdmission)) return false;
         const input = yield* repoAdmissionInput(task);
         if (input === null) return false;
@@ -4240,11 +4228,7 @@ export const layer = Layer.effect(
         task: ScheduledTask,
         fire: ScheduledFire,
         run: () => Effect.Effect<A, E, R>,
-        checked?: {
-          readonly condition: RunConditionRow;
-          readonly check: ScheduledTaskRunCheck;
-          readonly startedAt: DateTime.DateTime;
-        },
+        checked?: CheckedOccurrence,
       ) {
         const input = Option.isNone(repoConcurrencyAdmission)
           ? null
@@ -4423,31 +4407,39 @@ export const layer = Layer.effect(
     });
 
     /**
-     * Skips an occurrence while every account it could start on, or every account of a delegate
-     * provider it needs, is out of usage. Like a no-work skip, nothing ran, so the run columns
-     * stay. A one-time task waits for the room instead, since its only occurrence would be lost.
-     * A failed check never holds a run back.
+     * Skips an occurrence while every account it could start on, or of a delegate provider it
+     * needs, is out of usage; nothing ran, so the run columns stay. A one-time task waits for room,
+     * since its only occurrence would be lost. A check needs no model and never holds a run back,
+     * so a task with one is judged only once its check found work (`checked`).
      */
     const skippedForUsage = Effect.fn("ScheduledTaskService.skippedForUsage")(
-      function* (task: ScheduledTask, fire: ScheduledFire) {
+      function* (task: ScheduledTask, fire: ScheduledFire, checked?: CheckedOccurrence) {
         // Due rows come without the default model or delegate providers, so read the task afresh.
         const current = yield* findTask(task.id);
         if (current === null) return false;
+        if (checked === undefined && current.runCondition != null) return false;
         const block = yield* usageBlockFor(current, { cachedOnly: false });
         if (block === null) return false;
         const now = yield* localNow;
         const following = nextRunAt(current, now);
+        const asChecked =
+          checked === undefined
+            ? occurrenceUnmoved(task)
+            : occurrenceAsChecked(task, checked.condition);
         const unmoved = fire.localFixedTime
-          ? sql`${occurrenceUnmoved(task)}
+          ? sql`${asChecked}
           AND COALESCE(incarnation_id, created_at) = ${fire.localFixedTime.incarnation}
           AND updated_at = ${current.updatedAt}`
-          : occurrenceUnmoved(task);
+          : asChecked;
+        const checkDetails =
+          checked === undefined ? {} : { startedAt: checked.startedAt, check: checked.check };
         if ("autoRouteUnavailable" in block) {
           const skipped = yield* recordQuietSkip(task, fire, unmoved, {
             reason: "auto_route_unavailable",
             error: block.autoRouteUnavailable,
             next: following,
             now,
+            ...checkDetails,
           });
           if (skipped) yield* notifyChanged;
           return true;
@@ -4481,6 +4473,7 @@ export const layer = Layer.effect(
             : {}),
           next: waitsForRoom ? block.until : following,
           now,
+          ...checkDetails,
           usageLimit: {
             driver: block.driver,
             until: block.until,
@@ -4751,17 +4744,16 @@ export const layer = Layer.effect(
           ),
         );
         if (unchanged.length > 0) {
-          // A check can take minutes, so memory and repo capacity are judged again right before the chat starts.
-          if (
-            yield* skippedForMemory(task, fire, { condition, check, startedAt: checkStartedAt })
-          ) {
-            return "skipped" as const;
-          }
+          const checked = { condition, check, startedAt: checkStartedAt };
+          // A check can take minutes, so memory and repo capacity are judged again right before
+          // the chat starts; usage is judged only now, since the check itself needs no model.
+          if (yield* skippedForMemory(task, fire, checked)) return "skipped" as const;
+          if (yield* skippedForUsage(task, fire, checked)) return "skipped" as const;
           return yield* runWithRepoCapacitySlot(
             task,
             fire,
             () => runTask(task, "scheduled", undefined, { ...fire, check }),
-            { condition, check, startedAt: checkStartedAt },
+            checked,
           );
         }
       }
@@ -5093,10 +5085,10 @@ export const layer = Layer.effect(
           other_version = excluded.other_version
       `;
 
-    // A takeover changes the holder's own copy first, so every other copy may trust it; the
-    // holder's copy agrees only once this machine gave the occurrence up, or its run of it failed
-    // after reaching a chat. Age never counts: a run still being claimed or started looks idle to
-    // the machines watching it, and a run cut off while starting may have started its chat.
+    // A takeover changes the holder's own copy first, so every other copy may trust it; that copy
+    // agrees only once this machine gave the occurrence up, skipped it after claiming, or its run
+    // failed after reaching a chat. Age never counts: a run being claimed or started looks idle to
+    // watchers, and one cut off while starting may have started its chat.
     const claimOccurrence: ScheduledTaskService["Service"]["claimOccurrence"] = Effect.fn(
       "ScheduledTaskService.claimOccurrence",
     )(function* (input) {
@@ -5119,10 +5111,21 @@ export const layer = Layer.effect(
         : sql<{ readonly gave_up: number; readonly failed_in_chat: number }>`
             SELECT
               EXISTS (
-                SELECT 1 FROM scheduled_task_runs
-                WHERE task_id = ${input.taskId} AND scheduled_for = ${occurrence}
-                  AND outcome = 'skipped'
-                  AND skip_reason IN ('unconfirmed', 'ran_elsewhere', 'other_version')
+                SELECT 1 FROM scheduled_task_runs r
+                WHERE r.task_id = ${input.taskId} AND r.scheduled_for = ${occurrence}
+                  AND r.outcome = 'skipped'
+                  AND (
+                    r.skip_reason IN ('unconfirmed', 'ran_elsewhere', 'other_version')
+                    -- A check that found work runs before these gates, so they can skip a held occurrence.
+                    OR (
+                      r.skip_reason IN ('memory', 'usage_limited', 'auto_route_unavailable')
+                      AND r.started_at >= (
+                        SELECT c.claimed_at FROM scheduled_task_occurrence_claims c
+                        WHERE c.task_id = r.task_id AND c.occurrence_at = ${occurrence}
+                          AND c.holder_environment_id = ${hereEnvironmentId}
+                      )
+                    )
+                  )
               ) AS gave_up,
               COALESCE((
                 SELECT scheduled_for = ${occurrence} AND thread_id IS NOT NULL
@@ -5454,7 +5457,8 @@ export const layer = Layer.effect(
           // The limit counts the task's runs that still work on every machine.
           // With its sharing, so the skip lands on the slot every copy runs.
           if (yield* skippedAtLiveRunLimit(shared, fire, liveRunsElsewhere)) return;
-          // A machine that could not start it claims nothing, so the next machine may run it.
+          // A machine that could not start it claims nothing, so the next machine may run it. A
+          // task's check needs no model, so usage holds back only a task without one here.
           if (yield* skippedForMemory(task, fire)) return;
           if (yield* skippedForUsage(task, fire)) return;
           // With its sharing, so a deferral lands on the aligned slot every copy runs.

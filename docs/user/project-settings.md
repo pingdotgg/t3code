@@ -397,6 +397,9 @@ when the limit resets** on, every account of that provider. **Run history** list
 the time as skipped and says until when the accounts are limited; the task's run
 count and last run do not change. A **Once** task moves to that time instead.
 
+- A task with [Check before running](#check-before-running) still runs its
+  check, which needs no model, and is skipped only when the check finds work.
+
 - A task that hands work to other providers, such as a Claude task that
   delegates to Codex, names them under **Hands work to** in its editor. Its runs
   are also skipped while every account of one of those providers is out of

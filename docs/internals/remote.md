@@ -281,8 +281,9 @@ fills the witness in from one that has it, and clients prefer that copy.
 A claim is a compare-and-set. A machine takes a free copy for itself, or one
 held by the machine it names in `replaces`: a third machine's copy once the
 holder's own copy agreed, and the holder's own copy once the holder gave that
-occurrence up (recorded it skipped, `unconfirmed`, `ran_elsewhere` or `other_version`) or its
-run of it failed after reaching a chat and nobody stopped it. It hands on only
+occurrence up (recorded it skipped, `unconfirmed`, `ran_elsewhere` or `other_version`,
+or for memory or usage after it claimed) or its run of it failed after reaching a
+chat and nobody stopped it. It hands on only
 a copy it holds. Age never frees a claim: a holder still claiming or starting
 its run looks idle to the machines watching it, and only its own copy knows. A
 run cut off before its chat was recorded may have started one, so its failure
@@ -355,6 +356,15 @@ with that check, so its history says the machine found no work. A machine on an
 older version reads only `lastRun`, so it runs an occurrence a newer machine
 ahead of it skipped: an extra run, never a missed one. The skip and its run
 record are one write, since the record is the evidence other machines read.
+
+A machine judges memory, usage and repo capacity before it claims, so one that
+can't start the run leaves the occurrence to the next. A run condition needs no
+model, so a task with one claims and runs its check even while its accounts are
+out of usage, and judges usage only once the check found work, with memory and
+repo capacity again. Judging usage first would let a limited machine skip every
+check it holds, and a check-only task, whose check never finds work, would leave
+no record of the occurrence anywhere. A holder that skips after the check gives
+the occurrence up, so the next machine takes it over.
 
 Clients otherwise read a machine only through their own connection to it. The
 exception is a linked machine's task list, which its owner wants to see while that
