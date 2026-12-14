@@ -129,6 +129,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const foregroundCheckLock = yield* Semaphore.make(1);
   const registrationCheckRequested = yield* Ref.make(false);
   const lastRegistrationCheckAtMs = yield* Ref.make<Option.Option<number>>(Option.none());
+  const focusRecheckPending = yield* Ref.make(false);
   const hasRefreshed = yield* Ref.make(false);
   const accountGeneration = yield* Ref.make(0);
   const activeAccountId = yield* Ref.make<Option.Option<string>>(Option.none());
@@ -237,6 +238,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         yield* Ref.set(lastRegistrationCheckAtMs, Option.none());
         return;
       }
+      yield* Ref.set(focusRecheckPending, false);
       yield* Ref.set(lastRegistrationCheckAtMs, Option.some(yield* Clock.currentTimeMillis));
     },
   );
@@ -395,22 +397,29 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       ),
     ),
   );
+  const drainRegistrationChecks = Effect.gen(function* () {
+    while (yield* Ref.getAndSet(registrationCheckRequested, false)) {
+      yield* checkRegistrations();
+    }
+  });
+
   // A wakeup during a running check is answered by one more check once that one finishes.
   const requestRegistrationCheck = Ref.set(registrationCheckRequested, true).pipe(
-    Effect.andThen(
-      foregroundCheckLock.withPermitsIfAvailable(1)(
-        Effect.gen(function* () {
-          while (yield* Ref.getAndSet(registrationCheckRequested, false)) {
-            yield* checkRegistrations();
-          }
-        }),
-      ),
-    ),
+    Effect.andThen(foregroundCheckLock.withPermitsIfAvailable(1)(drainRegistrationChecks)),
+  );
+
+  const runPendingFocusCheck = foregroundCheckLock.withPermitsIfAvailable(1)(
+    Effect.gen(function* () {
+      if (yield* Ref.getAndSet(focusRecheckPending, false)) {
+        yield* checkRegistrations();
+      }
+      yield* drainRegistrationChecks;
+    }),
   );
 
   // Window focus fires on every alt-tab and immediately after visibilitychange; skip it while
-  // another check is in flight or within the cooldown so focus bursts do not storm the relay.
-  // Drain any application-active request queued while this focus sweep held the lock.
+  // another check is in flight, and coalesce focuses within the cooldown into one trailing check
+  // that a clean sweep in the meantime cancels, so a host linked meanwhile is still found.
   const requestFocusedRegistrationCheck = foregroundCheckLock.withPermitsIfAvailable(1)(
     Effect.gen(function* () {
       const current = yield* SubscriptionRef.get(state);
@@ -420,11 +429,15 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       const cooldownElapsed =
         Option.isNone(last) || now < last.value || now - last.value >= FOCUS_RECHECK_COOLDOWN_MS;
       if (needsRetry || cooldownElapsed) {
+        yield* Ref.set(focusRecheckPending, false);
         yield* checkRegistrations();
+      } else if (!(yield* Ref.getAndSet(focusRecheckPending, true))) {
+        yield* Effect.sleep(FOCUS_RECHECK_COOLDOWN_MS - (now - last.value)).pipe(
+          Effect.andThen(runPendingFocusCheck),
+          Effect.forkScoped,
+        );
       }
-      while (yield* Ref.getAndSet(registrationCheckRequested, false)) {
-        yield* checkRegistrations();
-      }
+      yield* drainRegistrationChecks;
     }),
   );
 

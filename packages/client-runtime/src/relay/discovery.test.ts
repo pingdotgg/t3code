@@ -623,7 +623,7 @@ describe("RelayEnvironmentDiscovery", () => {
   );
 
   it.effect(
-    "throttles rapid application-focused bursts within the cooldown and rechecks after 30s",
+    "coalesces application-focused bursts within the cooldown into one trailing check",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness();
@@ -650,9 +650,8 @@ describe("RelayEnvironmentDiscovery", () => {
           expect(yield* Ref.get(harness.listCalls)).toBe(1);
           expect(yield* Ref.get(harness.statusCalls)).toBe(environments.length);
 
-          // Once the 30s cooldown elapses, a focus wakeup rechecks cleanly.
+          // The suppressed focuses coalesce into one check when the cooldown ends, with no new wakeup.
           yield* TestClock.adjust("15 seconds");
-          yield* harness.wake("application-focused");
           yield* Deferred.await(harness.secondListCall);
           yield* Effect.yieldNow;
           expect(yield* Ref.get(harness.listCalls)).toBe(2);
