@@ -37,6 +37,7 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
       .execute(
         INSTANCE_ID,
         Effect.sync(() => log.push("later work ran")),
+        undefined,
         (waiting) => Effect.sync(() => log.push(waiting ? "waiting" : "released")),
       )
       .pipe(Effect.forkScoped({ startImmediately: true }));
