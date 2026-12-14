@@ -64,6 +64,7 @@ import { useEnvironmentQuerySelector } from "../../state/query";
 import { useTurnItemDetail } from "../../state/queries";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
@@ -745,6 +746,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
               ref={labelRef}
+              dir={questionHeading ? markdownProseDirection(questionHeading) : undefined}
               className={cn(
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
@@ -772,6 +774,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </span>
             {answerPreview ? (
               <span
+                dir={markdownProseDirection(answerPreview)}
                 className={cn(
                   "min-w-0 truncate",
                   expanded ? "text-muted-foreground" : "text-foreground",
@@ -923,15 +926,24 @@ function QuestionAnswerHistory({
   return (
     <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
       {entries.map((entry) => {
+        const questionText = answer.questionTextById?.[entry.id];
         return (
           <div key={entry.id} className="space-y-1">
-            {answer.questionTextById?.[entry.id] ? (
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {answer.questionTextById[entry.id]}
+            {questionText ? (
+              <p
+                dir={markdownProseDirection(questionText)}
+                className="text-start whitespace-pre-wrap text-sm text-muted-foreground"
+              >
+                {questionText}
               </p>
             ) : null}
             {entry.text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
+              <p
+                dir={markdownProseDirection(entry.text)}
+                className="ms-3 text-start whitespace-pre-wrap text-sm text-muted-foreground"
+              >
+                {entry.text}
+              </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {
