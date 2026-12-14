@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
+  DownloadIcon,
   ImageIcon,
   MessageSquarePlusIcon,
   PencilIcon,
@@ -46,6 +47,8 @@ interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
   onClose: () => void;
   onAttachFile?: AttachPreviewFile | undefined;
+  /** Shows a Download button for viewers whose images are not reachable from the media menu. */
+  onDownload?: ((item: ExpandedImageItem) => void) | undefined;
 }
 
 function AttachPreviewFileButton(props: {
@@ -131,6 +134,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
   onClose,
   onAttachFile,
+  onDownload,
 }: ExpandedImageDialogProps) {
   const gt = useGT();
   const [imageOffset, setImageOffset] = useState(0);
@@ -434,6 +438,22 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   }
                   onAttach={onAttachFile}
                 />
+              ) : null}
+              {onDownload && !isVideo && item.src !== null ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      aria-label={gt`Download ${{ name: item.name }}`}
+                      disabled={editing}
+                      onClick={() => onDownload(item)}
+                      size="icon-micro"
+                      variant="overlay"
+                    />
+                  }
+                  label={gt`Download`}
+                >
+                  <DownloadIcon className="size-3" aria-hidden="true" />
+                </SharedTooltipTrigger>
               ) : null}
               {item.onCopySnapshot && (
                 <div className="-my-1.5">
