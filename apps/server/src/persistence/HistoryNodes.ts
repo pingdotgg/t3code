@@ -64,16 +64,18 @@ function matches(block: HistoryBlock, lookup: NodeLookup, row: HistoryRow | unde
 
 export const verifyHistoryNodes: HistoryBlockHandler = Effect.fn("HistoryNodes.verify")(
   function* (sql, block) {
-    const keys = yield* sql<NodeLookup>`
-    SELECT n.node_id, n.row_index, n.started_at, g.parent_node_id, g.root_node_id
-    FROM history_nodes n JOIN history_node_groups g USING(block_id)
-    WHERE n.block_id = ${block.blockId}
-      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes WHERE node_id = n.node_id)
-    ORDER BY n.row_index
-  `.pipe(Effect.provideService(SqlClient.SafeIntegers, false));
+    const keys = yield* sql<NodeLookup & { ordinary: number }>`
+      SELECT n.node_id, n.row_index, n.started_at, g.parent_node_id, g.root_node_id,
+        EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes WHERE node_id = n.node_id) AS ordinary
+      FROM history_nodes n JOIN history_node_groups g USING(block_id)
+      WHERE n.block_id = ${block.blockId}
+      ORDER BY n.row_index LIMIT ${block.rows.length + 1}
+    `.pipe(Effect.provideService(SqlClient.SafeIntegers, false));
     if (
       keys.length !== block.rows.length ||
-      !keys.every((key, i) => key.row_index === i && matches(block, key, block.rows[i]))
+      !keys.every(
+        (key, i) => !key.ordinary && key.row_index === i && matches(block, key, block.rows[i]),
+      )
     ) {
       return yield* new HistoryBlockError({ reason: "identity" });
     }
@@ -109,9 +111,9 @@ export const restoreNodeForWrite = Effect.fn("HistoryNodes.restoreForWrite")(fun
 });
 
 export type NodeRead =
-  | { readonly payload_json: string; readonly block_id: null }
+  | { readonly node_id: string; readonly payload_json: string; readonly block_id: null }
   | (NodeLookup & {
-      readonly payload_json: null;
+      readonly payload_json: string | null;
       readonly block_id: number;
       readonly run_id: string;
       readonly thread_id: string;
@@ -122,9 +124,14 @@ export const resolveNodeReads = Effect.fn("HistoryNodes.resolve")(function* (
   sql: SqlClient.SqlClient,
   rows: readonly NodeRead[],
 ) {
+  const seen = new Set<string>();
   const groups = new Map<number, number[]>();
   const result: { payload_json: string }[] = [];
   for (const [i, row] of rows.entries()) {
+    if (seen.has(row.node_id) || (row.block_id !== null && row.payload_json !== null)) {
+      return yield* new HistoryBlockError({ reason: "identity" });
+    }
+    seen.add(row.node_id);
     if (row.block_id === null) result[i] = row;
     else {
       const offsets = groups.get(row.block_id);
@@ -171,7 +178,6 @@ export const readNodeForComparison = Effect.fn("HistoryNodes.compare")(function*
     LEFT JOIN history_blocks b USING(block_id)
     WHERE n.node_id = ${nodeId}
   `;
-  if (rows.length > 1) return yield* new HistoryBlockError({ reason: "identity" });
   return (yield* resolveNodeReads(sql, rows))[0]?.payload_json;
 });
 
@@ -189,6 +195,7 @@ const eligible = (sql: SqlClient.SqlClient, cutoff: string) => sql`
     WHERE thread_id = run.thread_id AND julianday(updated_at) <= julianday(${cutoff})
   )
   AND octet_length(run.thread_id) <= 4096 AND octet_length(run.run_id) <= 4096
+  AND instr(run.thread_id, char(0)) = 0
 `;
 
 const eligibleLeaf = (sql: SqlClient.SqlClient, run: Run, cutoff: string) => sql`
@@ -292,7 +299,16 @@ export const packNodesStep = Effect.fn("HistoryNodes.packStep")(function* (
   const block = yield* prepareHistoryBlock(
     { family: "nodes", threadId: run.thread_id, runId: run.run_id },
     rows,
+  ).pipe(
+    Effect.catchTags({
+      HistoryBlockError: (error) =>
+        error.reason === "limit" ? Effect.undefined : Effect.fail(error),
+    }),
   );
+  if (!block) {
+    yield* sql.withTransaction(saveProgress(run.run_id));
+    return { done: false, inputBytes: 0, packedRows: 0 };
+  }
   const encoded = encodeRows(rows);
   const packedRows = yield* sql.withTransaction(
     Effect.gen(function* () {
@@ -320,5 +336,6 @@ export const packNodesStep = Effect.fn("HistoryNodes.packStep")(function* (
       return rows.length;
     }),
   );
+  // The maintenance budget counts the input we encoded even if a concurrent write won.
   return { done: false, inputBytes: block.rawBytes, packedRows };
 });

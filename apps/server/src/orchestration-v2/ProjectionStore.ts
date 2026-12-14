@@ -120,7 +120,7 @@ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
-import { readHistoryBlock } from "../persistence/HistoryBlocks.ts";
+import { HistoryBlockError, readHistoryBlock } from "../persistence/HistoryBlocks.ts";
 import * as HistoryNodes from "../persistence/HistoryNodes.ts";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
@@ -4959,6 +4959,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? sql``
             : sql`INDEXED BY ${sql.literal(`orchestration_v2_projection_${index}`)}`;
 
+        const packedNodes = () => {
+          const inThread = sql`b.thread_id = ${threadId}
+            ${filter?.nodeRunId === undefined ? sql`` : sql`AND b.run_id = ${filter.nodeRunId}`}
+            ${
+              filter?.omitSettledLeafNodes
+                ? sql`AND b.run_id IN (
+                  SELECT run_id FROM orchestration_v2_projection_runs
+                  WHERE thread_id = ${threadId}
+                    AND status IN ('preparing','queued','starting','running','waiting')
+                )`
+                : inRecentRuns("b.run_id")
+            }`;
+          // An exact lookup must also return a dangling key so resolution can flag corruption.
+          return filter?.nodeIds === undefined
+            ? sql`UNION ALL
+              SELECT ${HistoryNodes.nodeReadColumns(sql)}
+              FROM history_blocks b CROSS JOIN history_nodes n USING(block_id)
+              LEFT JOIN history_node_groups g USING(block_id)
+              WHERE b.family = 'nodes' AND ${inThread}`
+            : sql`UNION ALL
+              SELECT ${HistoryNodes.nodeReadColumns(sql)}
+              FROM history_nodes n LEFT JOIN history_blocks b USING(block_id)
+              LEFT JOIN history_node_groups g USING(block_id)
+              WHERE n.node_id IN (SELECT value FROM json_each(${encodeIdList(filter.nodeIds)}))
+                AND (b.family IS NOT 'nodes' OR (${inThread}))`;
+        };
+
         type WindowPayloadRow = PayloadRow & {
           readonly work_last_id?: string | null;
           readonly work_last_ordinal?: number | null;
@@ -5466,43 +5493,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.nodeIds === undefined ? sql`` : sql`AND node.node_id IN (SELECT value FROM json_each(${encodeIdList(filter.nodeIds)}))`}
               ${filter?.archiveWorkOnly ? sql`AND node.status IN ('pending', 'starting', 'running', 'waiting')` : sql``}
               ${filter?.nodeRunId === undefined || filter.omitSettledLeafNodes === true ? sql`` : sql`AND node.run_id = ${filter.nodeRunId}`}
-            ${
-              filter?.archiveWorkOnly
-                ? sql``
-                : sql`
-              UNION ALL
-              SELECT ${HistoryNodes.nodeReadColumns(sql)}
-              FROM ${
-                filter?.nodeIds === undefined
-                  ? sql`history_blocks b CROSS JOIN history_nodes n USING(block_id)`
-                  : sql`history_nodes n LEFT JOIN history_blocks b USING(block_id)`
-              }
-              LEFT JOIN history_node_groups g USING(block_id)
-              WHERE ${
-                filter?.nodeIds === undefined
-                  ? sql`b.thread_id = ${threadId} AND b.family = 'nodes'`
-                  : sql`n.node_id IN (SELECT value FROM json_each(${encodeIdList(filter.nodeIds)}))
-                    AND (b.thread_id = ${threadId} OR b.block_id IS NULL)`
-              }
-                ${filter?.nodeRunId === undefined ? sql`` : sql`AND b.run_id = ${filter.nodeRunId}`}
-                ${
-                  filter?.omitSettledLeafNodes
-                    ? sql`AND b.run_id IN (
-                  SELECT run_id FROM orchestration_v2_projection_runs
-                  WHERE thread_id = ${threadId}
-                    AND status IN ('preparing','queued','starting','running','waiting')
-                )`
-                    : inRecentRuns("b.run_id")
-                }
-            `
-            }
+            ${filter?.archiveWorkOnly ? sql`` : packedNodes()}
             ) ORDER BY COALESCE(started_at, ''), node_id ASC
               `.pipe(Effect.flatMap((rows) => HistoryNodes.resolveNodeReads(sql, rows)))
               : sql<HistoryNodes.NodeRead & { readonly position: number }>`
             -- Keep retained IDs outermost so SQLite looks up each node by its
             -- primary key instead of scanning every historical node in the thread.
             SELECT node.payload_json, retained.key AS position, n.block_id, n.row_index,
-              n.node_id, n.started_at, g.parent_node_id, g.root_node_id, b.thread_id, b.run_id
+              retained.value AS node_id, n.started_at, g.parent_node_id, g.root_node_id, b.thread_id, b.run_id
             FROM json_each(${cohortNodeIds}) AS retained
             LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = retained.value
             LEFT JOIN history_nodes n ON n.node_id = retained.value
@@ -6998,6 +6996,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             yield* Effect.yieldNow;
           }
         }
+        const invalid = yield* sql`
+          SELECT 1 FROM history_blocks WHERE family = 'nodes' AND block_id < 1
+          UNION ALL
+          SELECT 1 FROM history_node_groups g LEFT JOIN history_blocks b USING(block_id)
+          WHERE b.family IS NOT 'nodes'
+          UNION ALL
+          SELECT 1 FROM pragma_foreign_key_check('history_nodes') LIMIT 1
+        `;
+        if (invalid.length) return yield* new HistoryBlockError({ reason: "identity" });
         let after = 0;
         for (;;) {
           const blocks = yield* sql<{ block_id: number }>`
@@ -7017,6 +7024,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
             }
             after = block_id;
+            yield* Effect.yieldNow;
           }
           if (blocks.length < pageSize) break;
         }
@@ -7033,6 +7041,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         return [...unreadable].filter((threadId) => actualThreadIds.has(threadId)).sort();
       },
+      sql.withTransaction,
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
