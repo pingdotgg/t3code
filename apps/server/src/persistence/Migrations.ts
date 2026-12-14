@@ -7,9 +7,9 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import {
-  DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
+  formatDatabaseMigrationProgress,
 } from "@t3tools/shared/databaseMigrationLog";
 import {
   reconciledV2PreviewHistory,
@@ -153,6 +153,14 @@ import Migration0134 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
 import Migration0135 from "./Migrations/135_ScheduledTaskGateScript.ts";
 import Migration0136 from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts";
 import Migration0137 from "./Migrations/137_EffectClaimIndex.ts";
+import Migration0138 from "./Migrations/138_ActiveShellIndexDelegatedFrom.ts";
+import Migration0139 from "./Migrations/139_TurnItemFoldPlanningIndexes.ts";
+import Migration0140 from "./Migrations/140_LimitRecoveryWakeIndex.ts";
+import Migration0141 from "./Migrations/141_PendingHandoffIndex.ts";
+import Migration0142 from "./Migrations/142_ThreadWorktreeLookupIndex.ts";
+import Migration0143 from "./Migrations/143_IssueThreadIndex.ts";
+import Migration0144 from "./Migrations/144_ScheduledTaskSendMode.ts";
+import Migration0145 from "./Migrations/145_SubagentResultTransferIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -293,9 +301,23 @@ const migrationEntries = [
   [135, "ScheduledTaskGateScript", Migration0135],
   [136, "DropUnusedNodeAndTurnItemIndexes", Migration0136],
   [137, "EffectClaimIndex", Migration0137],
+  [138, "ActiveShellIndexDelegatedFrom", Migration0138],
+  [139, "TurnItemFoldPlanningIndexes", Migration0139],
+  [140, "LimitRecoveryWakeIndex", Migration0140],
+  [141, "PendingHandoffIndex", Migration0141],
+  [142, "ThreadWorktreeLookupIndex", Migration0142],
+  [143, "IssueThreadIndex", Migration0143],
+  [144, "ScheduledTaskSendMode", Migration0144],
+  [145, "SubagentResultTransferIndex", Migration0145],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+
+// Each of these scans or rewrites every turn item, event, or message: 139 took 38s on a 10 GB
+// database while the rest took milliseconds. Startup screens warn before these, so tag new ones.
+const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
+  60, 62, 64, 66, 68, 69, 72, 73, 81, 82, 85, 86, 88, 92, 94, 95, 99, 130, 133, 134, 139,
+]);
 
 const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(
@@ -412,13 +434,16 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
   yield* Effect.gen(function* () {
     for (const [index, [id, name]] of pending.entries()) {
+      const step = {
+        current: index + 1,
+        total: pending.length,
+        ...(LONG_MIGRATION_IDS.has(id) ? { long: true } : {}),
+      };
       if (Option.isSome(progress)) {
-        yield* Ref.set(progress.value.current, { current: index + 1, total: pending.length });
+        yield* Ref.set(progress.value.current, step);
       }
       if (latestRecordedId > 0) {
-        yield* Effect.log(
-          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${pending.length})`,
-        ).pipe(
+        yield* Effect.log(formatDatabaseMigrationProgress(step)).pipe(
           Effect.annotateLogs({
             migration: `${id}_${name}`,
             progress: `${index + 1} of ${pending.length}`,

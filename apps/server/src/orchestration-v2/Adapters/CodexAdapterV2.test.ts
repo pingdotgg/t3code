@@ -50,13 +50,14 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
-import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import {
   codexRpcError,
@@ -1724,7 +1725,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
       assert.lengthOf(sampleRequests, 1);
       assert.equal(
         (sampleRequests[0]?.params as { readonly prompt?: string })?.prompt,
-        CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+        PROMPT_SUGGESTION_INSTRUCTION,
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

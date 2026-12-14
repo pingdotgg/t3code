@@ -94,11 +94,11 @@ const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
   request: 2,
   limited: 2,
   failed: 3,
-  preparing: 5,
-  working: 5,
-  waiting: 6,
+  preparing: 4,
+  working: 4,
+  waiting: 5,
 };
-const UNREAD_DONE_RANK = 4;
+const UNREAD_DONE_RANK = 6;
 
 /** The status of the member whose row status is most urgent, or null when none has one. */
 function resolveHeadingStatus(
@@ -381,7 +381,13 @@ export function SidebarThreadGroup(props: {
         >
           {status ? (
             <>
-              <TopStatusIcon icon={status.icon} className={cn("size-3", status.className)} />
+              <TopStatusIcon
+                icon={status.icon}
+                className={cn(
+                  "size-3",
+                  status.icon === "waiting" ? "text-info-foreground" : status.className,
+                )}
+              />
               <span className="sr-only">{status.label}</span>
             </>
           ) : (
