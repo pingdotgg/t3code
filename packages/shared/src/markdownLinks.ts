@@ -370,45 +370,12 @@ export function markdownDestinationHostPath(source: string): string | null {
 }
 
 /**
- * The key a message's media sizes use for an image destination. The server reads raw markdown and
- * clients read a parsed, percent-encoded `src`, so both key by the decoded host path.
+ * The key a message's media sizes use for an image `src`. Clients read the percent-encoded `src`
+ * the chat pipeline renders, and mobile parsers may not encode it, so both key by the decoded host path.
  */
 export function markdownImageSizeKey(destination: string): string {
   const normalized = normalizeMarkdownLinkDestination(destination);
   return markdownDestinationHostPath(normalized) ?? normalized;
-}
-
-const HTML_IMAGE_SOURCE_PATTERN = /<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
-const HTML_CHARACTER_REFERENCES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-};
-
-// Clients read `src` after HTML parsing; paths rarely need more than these references.
-function decodeHtmlAttribute(value: string): string {
-  return value.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/gi, (reference, dec, hex, name) => {
-    if (name) return HTML_CHARACTER_REFERENCES[name.toLowerCase()] ?? reference;
-    const codePoint = Number.parseInt(dec ?? hex, dec ? 10 : 16);
-    return codePoint > 0 && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : reference;
-  });
-}
-
-/** Image destinations markdown embeds, as authored. A match inside a code span only costs a lookup. */
-export function markdownImageDestinations(markdown: string): ReadonlyArray<string> {
-  const destinations = new Set<string>();
-  if (markdown.includes("](")) {
-    visitLinkTails(normalizeLoneCarriageReturns(markdown), (href, _from, _to, _start, image) => {
-      if (image && href) destinations.add(normalizeMarkdownLinkDestination(href));
-    });
-  }
-  for (const match of markdown.matchAll(HTML_IMAGE_SOURCE_PATTERN)) {
-    const source = match[1] ?? match[2];
-    if (source) destinations.add(normalizeMarkdownLinkDestination(decodeHtmlAttribute(source)));
-  }
-  return [...destinations];
 }
 
 const DIRECT_IMAGE_SOURCE_PATTERN = /^(?:https?:|data:|blob:|\/\/)/i;

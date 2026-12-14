@@ -1,9 +1,6 @@
 import type { OrchestrationV2MessageMediaSizes } from "@t3tools/contracts";
-import {
-  classifyMarkdownImageSource,
-  markdownImageDestinations,
-  markdownImageSizeKey,
-} from "@t3tools/shared/markdownLinks";
+import { classifyMarkdownImageSource, markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
+import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -24,7 +21,10 @@ export const readMessageMediaSizes = Effect.fn("MessageMediaSizes.read")(functio
 ) {
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
-  const files = markdownImageDestinations(markdown)
+  // Most replies embed no image; only those pay for the chat pipeline's parse.
+  if (!/!\[|<img\b/i.test(markdown)) return undefined;
+  // The renderer's own parse, so escapes, character references and theme variants key as clients see them.
+  const files = [...new Set(chatMarkdownImageSources(markdown))]
     .flatMap((destination) => {
       const source = classifyMarkdownImageSource(destination, workspaceRoot);
       return source._tag === "WorkspaceFile" &&

@@ -173,7 +173,8 @@ export function startTimelinePositionRestore({
     if (anchorsUserMessage && target && element) {
       viewport.navigate({ releasesFollow: true });
       if (Math.abs(element.scrollTop - measuredEndOffset(element)) > 1) onLeftEnd();
-      onAnchored(target);
+      // Find moves to its result next; holding the message would pull the view back.
+      if (!releaseForFind) onAnchored(target);
     }
     onPositioned(listIdentityKey);
   };
