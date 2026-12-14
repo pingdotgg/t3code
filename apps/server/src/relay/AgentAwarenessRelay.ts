@@ -100,10 +100,16 @@ function shouldPublishAgentAwarenessEvent(
     case "subagent.updated":
     case "provider-thread.updated":
       return true;
+    /** Pinning also unsettles, so publish only when it ended a snooze. */
+    case "thread.pinned":
+      return (
+        event.payload.lastSnoozeWakeAt != null &&
+        DateTime.toEpochMillis(event.payload.lastSnoozeWakeAt) ===
+          DateTime.toEpochMillis(event.occurredAt)
+      );
     // Unsettling must not re-alert a dismissed result.
     case "thread.unsettled":
     case "thread.auto-settle-set":
-    case "thread.pinned":
     case "thread.unpinned":
     case "thread.pin-reordered":
     case "thread.active-reordered":
