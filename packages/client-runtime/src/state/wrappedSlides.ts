@@ -10,13 +10,13 @@ function escapeText(value: string) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 }
-const ink = "#1c1030",
-  pink = "#ff82cd",
-  lime = "#d6ff42",
-  violet = "#5834fa",
-  cream = "#fff6de",
-  red = "#ff542c",
-  blue = "#98dbff";
+const ink = "#111827",
+  skyBlue = "#a6caff",
+  mint = "#93f2da",
+  primary = "#1b4ed8",
+  paper = "#f1f3f7",
+  purple = "#6141ba",
+  lavender = "#d5ceff";
 const draw = (n: number, fn: (i: number) => string) =>
   Array.from({ length: n }, (_, i) => fn(i)).join("");
 // Reserve a full em for wide glyphs when fitting localized captions in the Pen frames.
@@ -62,8 +62,8 @@ const trail = (x: number, y: number, k: number, colors: readonly string[]) =>
 export function wrappedBannerArt() {
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 190 70">' +
-    trail(25, -6, 0.37, [violet, pink, ink, lime, ink]) +
-    star(153, 36, 23, lime, 12) +
+    trail(25, -6, 0.37, [primary, skyBlue, ink, mint, ink]) +
+    star(153, 36, 23, mint, 12) +
     "</svg>"
   );
 }
@@ -71,23 +71,25 @@ const logo = `<path d="M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.
 function sky(i: number, bg: string, fg: string) {
   if (i === 4)
     return (
-      circ(920, 218, 143, lime) +
+      circ(920, 218, 143, mint) +
       circ(865, 171, 133, ink) +
-      star(984, 119, 31, pink, 5) +
-      star(819, 219, 42, blue, 5) +
-      star(745, 119, 14, cream, 5)
+      star(984, 119, 31, skyBlue, 5) +
+      star(819, 219, 42, lavender, 5) +
+      star(745, 119, 14, paper, 5)
     );
   if (i === 5)
-    return draw(7, (j) => star(812 + 33 * j, 210 + 75 * Math.sin(j), 45, j % 2 ? pink : lime, 5));
+    return draw(7, (j) =>
+      star(812 + 33 * j, 210 + 75 * Math.sin(j), 45, j % 2 ? skyBlue : mint, 5),
+    );
   if (i === 2)
-    return star(907, 214, 145, lime, 17) + circ(907, 214, 77, ink) + circ(907, 214, 57, pink);
+    return star(907, 214, 145, mint, 17) + circ(907, 214, 77, ink) + circ(907, 214, 57, skyBlue);
   if (i === 1)
     return (
       draw(12, (j) => group("rotate(" + 30 * j + " 920 222)", rect(908, 88, 24, 46, ink, 12))) +
-      circ(920, 222, 78, lime)
+      circ(920, 222, 78, mint)
     );
   return (
-    circ(916, 232, 127, i ? red : pink) +
+    circ(916, 232, 127, i ? purple : skyBlue) +
     draw(7, (j) => rect(765, 210 + 21 * j, 304, 5 + j * 2, bg)) +
     rect(752, 343, 326, 8, fg)
   );
@@ -144,16 +146,16 @@ export function wrappedSlides(
       ? [...models.slice(0, 3), ["", models.slice(3).reduce((n, item) => n + item[1], 0)]]
       : models;
   const times = [
-    [m(msg("Early Bird")), lime, ink, violet, 4, 9],
-    [m(msg("Morning Person")), blue, ink, violet, 9, 12],
-    [m(msg("Afternoon Ace")), red, ink, cream, 12, 17],
-    [m(msg("Sunset Coder")), pink, ink, violet, 17, 20],
-    [m(msg("Night Owl")), ink, cream, pink, 20, 4],
-    [m(msg("Free Spirit")), violet, cream, lime, 0, 24],
+    [m(msg("Early Bird")), mint, ink, primary, 4, 9],
+    [m(msg("Morning Person")), lavender, ink, primary, 9, 12],
+    [m(msg("Afternoon Ace")), purple, paper, paper, 12, 17],
+    [m(msg("Sunset Coder")), skyBlue, ink, primary, 17, 20],
+    [m(msg("Night Owl")), ink, paper, skyBlue, 20, 4],
+    [m(msg("Free Spirit")), primary, paper, mint, 0, 24],
   ] as const;
   const time = pair?.time ?? 5;
   const [name, bg, fg, accent, from, to] = times[time] ?? times[5];
-  const mark = time === 4 ? lime : fg;
+  const mark = time === 2 || time === 4 ? mint : fg;
   const windowTotal = hours
     .filter((_, j) => (from < to ? j >= from && j < to : j >= from || j < to))
     .reduce((a, b) => a + b, 0);
@@ -224,29 +226,29 @@ export function wrappedSlides(
   page(
     "Cover",
     ink,
-    pink,
-    trail(715, 89, 1.32, [violet, pink, ink, lime, ink]) +
+    skyBlue,
+    trail(715, 89, 1.32, [primary, skyBlue, ink, mint, ink]) +
       t(47, 257, 174, "T3 Code") +
       t(45, 402, 163, "Wrapped") +
-      t(49, 577, 171, "2026", lime) +
-      label(60, 616, range + "   /   " + machines.toUpperCase(), cream),
+      t(49, 577, 171, "2026", mint) +
+      label(60, 616, range + "   /   " + machines.toUpperCase(), paper),
   );
   if (era)
     page(
       "Your T3 era",
-      cream,
+      paper,
       ink,
-      draw(8, (i) => circ(882, 305, 210 - i * 16, i % 2 ? violet : ink)) +
-        circ(882, 305, 104, lime) +
+      draw(8, (i) => circ(882, 305, 210 - i * 16, i % 2 ? primary : ink)) +
+        circ(882, 305, 104, mint) +
         t(882, 345, 145, era === "Beta" ? "β" : "α", ink, 900, 0, "middle") +
         t(51, 272, fit(146, classOf, 595), classOf) +
-        t(48, 424, era === "Pre-alpha" ? 116 : 177, era + ".", violet) +
+        t(48, 424, era === "Pre-alpha" ? 116 : 177, era + ".", primary) +
         line(60, 510, datesText) +
         line(60, 552, betaText),
     );
   page(
     "Prompts",
-    lime,
+    mint,
     ink,
     draw(17, (i) =>
       group(
@@ -259,7 +261,7 @@ export function wrappedSlides(
           ") scale(" +
           (1.61 - i * 0.072) +
           ")",
-        star(0, 0, 177, [ink, pink, violet, lime][i % 4] ?? ink, 9),
+        star(0, 0, 177, [ink, skyBlue, primary, mint][i % 4] ?? ink, 9),
       ),
     ) +
       t(37, 384, Math.min(269, 1350 / num(total).length), num(total)) +
@@ -269,7 +271,7 @@ export function wrappedSlides(
   const w = 1000 / days.length;
   page(
     "Calendar",
-    pink,
+    skyBlue,
     ink,
     t(48, 306, Math.min(141, 1610 / (activeLabel.length + 4)), num(active) + " " + activeLabel) +
       t(58, 409, fit(48, streakText, 990), streakText) +
@@ -281,7 +283,7 @@ export function wrappedSlides(
             582 - height,
             w * 0.77,
             height,
-            i >= start && i <= finish ? violet : ink,
+            i >= start && i <= finish ? primary : ink,
             4,
           );
         })
@@ -302,9 +304,9 @@ export function wrappedSlides(
     );
   page(
     "Busiest day",
-    violet,
-    cream,
-    star(806, 349, 287, lime, 24) +
+    primary,
+    paper,
+    star(806, 349, 287, mint, 24) +
       (multi
         ? stamp(0, 298) +
           t(806, 362, 62, "+", ink, 900, 0, "middle") +
@@ -313,7 +315,7 @@ export function wrappedSlides(
             : stamp(1, 435))
         : stamp(0, 374)) +
       t(60, 184, fit(45, busiest, 450), busiest) +
-      t(40, 421, fit(270, num(peak), 440), num(peak), pink) +
+      t(40, 421, fit(270, num(peak), 440), num(peak), skyBlue) +
       t(53, 528, fit(68, each, 455), each),
   );
   if (pair)
@@ -333,7 +335,7 @@ export function wrappedSlides(
               564 - height,
               32,
               height,
-              v === high ? mark : time === 4 ? violet : accent,
+              v === high ? mark : time === 4 ? primary : accent,
               8,
             );
           })
@@ -345,13 +347,13 @@ export function wrappedSlides(
   if (mobile && !unknownSurface)
     page(
       "Mobile",
-      blue,
+      lavender,
       ink,
       draw(11, (i) =>
         group(
           `translate(${602 + i * 15} ${160 + i * 5}) rotate(${-23 + i * 3.2} 135 197)`,
           rect(0, 0, 267, 400, ink, 42) +
-            rect(7, 7, 253, 386, [pink, lime, violet][i % 3] ?? ink, 36) +
+            rect(7, 7, 253, 386, [skyBlue, mint, primary][i % 3] ?? ink, 36) +
             rect(94, 21, 80, 15, ink, 12) +
             group("translate(59 108) scale(.79)", cursor(ink)),
         ),
@@ -363,9 +365,9 @@ export function wrappedSlides(
   if (pair?.mix != null)
     page(
       "Models",
-      cream,
+      paper,
       ink,
-      t(52, 226, fit(117, modelTitle, 1000), modelTitle, violet) +
+      t(52, 226, fit(117, modelTitle, 1000), modelTitle, primary) +
         list
           .map(
             ([, v], i) =>
@@ -380,7 +382,7 @@ export function wrappedSlides(
                 318 + i * 83,
                 (v * 543) / maxCount,
                 40,
-                [violet, red, ink, ink][i] ?? ink,
+                [primary, purple, ink, ink][i] ?? ink,
                 5,
               ) +
               t(1056, 352 + i * 83, fit(42, num(v), 126), num(v), ink, 800, -0.05, "end"),
@@ -390,9 +392,9 @@ export function wrappedSlides(
   const title = pair ? name : "2026";
   page(
     "Recap",
-    pink,
+    skyBlue,
     ink,
-    trail(744, 122, 1.12, [violet, ink, lime, ink, pink]) +
+    trail(744, 122, 1.12, [primary, ink, mint, ink, skyBlue]) +
       t(50, 187, fit(91, title, 688), title) +
       t(45, 356, Math.min(187, 795 / num(total).length), num(total)) +
       t(62 + Math.min(445, 98 * num(total).length), 351, fit(54, prompts, 210), prompts) +
@@ -425,18 +427,18 @@ export function wrappedSlides(
     switch (p.id) {
       case "Cover":
         p.portrait =
-          trail(94, 353, 0.74, [violet, pink, ink, lime, ink]) +
+          trail(94, 353, 0.74, [primary, skyBlue, ink, mint, ink]) +
           t(20, 160, 85, "T3 Code") +
           t(18, 238, 81, "Wrapped") +
-          t(20, 312, 80, "2026", lime) +
-          tiny(24, 698, range + "   /   " + machines.toUpperCase(), cream);
+          t(20, 312, 80, "2026", mint) +
+          tiny(24, 698, range + "   /   " + machines.toUpperCase(), paper);
         break;
       case "Your T3 era":
         p.portrait =
           t(20, 160, fit(88, classOf, 352), classOf) +
-          t(18, 251, era === "Pre-alpha" ? 70 : 105, era + ".", violet) +
-          draw(8, (i) => circ(195, 444, 152 - i * 11, i % 2 ? violet : ink)) +
-          circ(195, 444, 76, lime) +
+          t(18, 251, era === "Pre-alpha" ? 70 : 105, era + ".", primary) +
+          draw(8, (i) => circ(195, 444, 152 - i * 11, i % 2 ? primary : ink)) +
+          circ(195, 444, 76, mint) +
           mid(476, 110, era === "Beta" ? "β" : "α", ink) +
           mid(649, 21, datesText, ink) +
           mid(682, 21, betaText, ink);
@@ -449,7 +451,7 @@ export function wrappedSlides(
           draw(17, (i) =>
             group(
               "translate(" + (191 + 6 * i) + " " + (606 - i * 2) + ") rotate(" + 6 * i + ")",
-              star(0, 0, 229 - 10 * i, [ink, pink, violet, lime][i % 4] ?? ink, 9),
+              star(0, 0, 229 - 10 * i, [ink, skyBlue, primary, mint][i % 4] ?? ink, 9),
             ),
           );
         break;
@@ -466,7 +468,7 @@ export function wrappedSlides(
                 658 - height,
                 263 / days.length,
                 height,
-                i >= start && i <= finish ? violet : ink,
+                i >= start && i <= finish ? primary : ink,
                 1,
               );
             })
@@ -476,10 +478,10 @@ export function wrappedSlides(
         break;
       case "Busiest day":
         p.portrait =
-          mid(118, 32, busiest, cream) +
-          mid(258, 172, num(peak), pink) +
-          mid(323, 43, each, cream) +
-          star(195, 538, 173, lime, 24) +
+          mid(118, 32, busiest, paper) +
+          mid(258, 172, num(peak), skyBlue) +
+          mid(323, 43, each, paper) +
+          star(195, 538, 173, mint, 24) +
           mid(multi ? 496 : 552, 47, dateLabel(best).toUpperCase(), ink) +
           (multi
             ? mid(548, 44, "+", ink) +
@@ -507,7 +509,7 @@ export function wrappedSlides(
                 663 - height,
                 11,
                 height,
-                v === high ? mark : time === 4 ? violet : accent,
+                v === high ? mark : time === 4 ? primary : accent,
                 3,
               );
             })
@@ -527,7 +529,7 @@ export function wrappedSlides(
               group(
                 `translate(${602 + i * 15} ${160 + i * 5}) rotate(${-23 + i * 3.2} 135 197)`,
                 rect(0, 0, 267, 400, ink, 42) +
-                  rect(7, 7, 253, 386, [pink, lime, violet][i % 3] ?? ink, 36) +
+                  rect(7, 7, 253, 386, [skyBlue, mint, primary][i % 3] ?? ink, 36) +
                   rect(94, 21, 80, 15, ink, 12) +
                   group("translate(59 108) scale(.79)", cursor(ink)),
               ),
@@ -536,7 +538,7 @@ export function wrappedSlides(
         break;
       case "Models":
         p.portrait =
-          split(modelTitle, 162, 96, violet) +
+          split(modelTitle, 162, 96, primary) +
           list
             .map(
               (m, i) =>
@@ -554,7 +556,7 @@ export function wrappedSlides(
                   350 + i * 99,
                   (342 * m[1]) / maxCount,
                   26,
-                  [violet, red, ink, ink][i] ?? ink,
+                  [primary, purple, ink, ink][i] ?? ink,
                   4,
                 ),
             )
@@ -562,7 +564,7 @@ export function wrappedSlides(
         break;
       case "Recap":
         p.portrait =
-          art(245, 110, 0.36, trail(0, 0, 1.12, [violet, ink, lime, ink, pink])) +
+          art(245, 110, 0.36, trail(0, 0, 1.12, [primary, ink, mint, ink, skyBlue])) +
           title
             .split(" ")
             .map((s, i) => t(19, 163 + i * 65, fit(69, s, 218), s))
@@ -597,10 +599,25 @@ export function wrappedSlides(
     mobile: slide(p, i, result.length, true),
   }));
 }
-function slide({ bg, fg, body, portrait }: Page, i: number, count: number, phone: boolean) {
+const motion = `<style>
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes rise {from {opacity:0;translate:0 22px}}
+  @keyframes burst {from {rotate:-32deg;scale:.3;opacity:0}}
+  @keyframes grow {from {scale:1 0}}
+  @keyframes extend {from {scale:0 1}}
+  text, g {animation:rise .52s cubic-bezier(.2,.8,.2,1) backwards}
+  g:nth-of-type(3n+2),text:nth-of-type(2) {animation-delay:80ms}
+  g:nth-of-type(3n),text:nth-of-type(3) {animation-delay:160ms}
+  circle, polygon {transform-box:fill-box;transform-origin:center;animation:burst .68s ease-out backwards}
+  svg>rect:not(:first-child) {transform-box:fill-box;transform-origin:bottom;animation:grow .65s ease-out backwards}
+  svg[data-models]>rect:not(:first-child) {animation-name:extend;transform-origin:left}
+}
+</style>`;
+
+function slide({ id, bg, fg, body, portrait }: Page, i: number, count: number, phone: boolean) {
   if (phone)
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 740" style="color:${fg};background:${bg}" data-slide="${i}">${rect(0, 0, 390, 740, bg)}${portrait}${group("translate(18 16) scale(.35)", logo)}${t(61, 43, 12, "WRAPPED 2026", fg, 700, 0.045)}${t(366, 43, 12, "0" + (i + 1) + " / 0" + count, fg, 700, 0.045, "end")}</svg>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 660" style="color:${fg};background:${bg}" data-slide="${i}">${rect(0, 0, 1120, 660, bg)}${body}${group("translate(54 18) scale(.55)", logo)}${label(124, 59, "WRAPPED 2026")}${i === 0 || i === count - 1 ? "" : label(989, 59, "0" + (i + 1) + " / 0" + count)}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 740" style="color:${fg};background:${bg}" data-slide="${i}"${id === "Models" ? ' data-models="true"' : ""}>${rect(0, 0, 390, 740, bg)}${portrait}${group("translate(18 16) scale(.35)", logo)}${t(61, 43, 12, "WRAPPED 2026", fg, 700, 0.045)}${t(366, 43, 12, "0" + (i + 1) + " / 0" + count, fg, 700, 0.045, "end")}${motion}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 660" style="color:${fg};background:${bg}" data-slide="${i}"${id === "Models" ? ' data-models="true"' : ""}>${rect(0, 0, 1120, 660, bg)}${body}${group("translate(54 18) scale(.55)", logo)}${label(124, 59, "WRAPPED 2026")}${i === 0 || i === count - 1 ? "" : label(989, 59, "0" + (i + 1) + " / 0" + count)}${motion}</svg>`;
 }
 
 // Optional slides can appear or disappear while an environment reconnects.

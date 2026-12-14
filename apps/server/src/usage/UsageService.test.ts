@@ -3525,6 +3525,7 @@ it.effect("Wrapped uses local year boundaries and excludes agent and replayed pr
       ["b", "2026-12-31T23:15:00Z", "user", "web"],
       ["c", "2026-07-01T12:00:00Z", "agent", "mcp"],
       ["d", "2026-07-01T12:00:00Z", "user", "server"],
+      ["async-answer:request", "2026-07-01T12:00:00Z", "user", "mobile"],
     ] as const) {
       yield* sql`
         INSERT INTO orchestration_v2_projection_messages

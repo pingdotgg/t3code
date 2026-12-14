@@ -52,6 +52,7 @@ export const readWrapped = Effect.fn("UsageService.readWrapped")(
     JOIN orchestration_v2_projection_threads t ON t.thread_id=m.thread_id
     LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=m.run_id
     WHERE m.role='user' AND t.deleted_at IS NULL
+      AND m.message_id NOT GLOB 'async-answer:*'
       AND m.created_at >= '2025-12-31' AND m.created_at < '2027-01-02'
       AND json_extract(m.payload_json,'$.createdBy')='user'
       AND json_extract(m.payload_json,'$.creationSource') IN ('web','mobile')
