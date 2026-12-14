@@ -487,8 +487,14 @@ it.layer(
             lockKey: `npm-global:${normalizeCommandPath(tempDir)}`,
             env: providerEnv,
           },
-          commandPath: normalizeCommandPath(link),
+          commandPath: `npm-global:${normalizeCommandPath(tempDir)}`,
         });
+        // A server that runs the package's own script names the same installation.
+        const direct = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: NodeFS.realpathSync(link),
+          env: providerEnv,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(direct.commandPath).toBe(capabilities.commandPath);
       }),
   );
 
@@ -522,6 +528,7 @@ it.layer(
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
 
         expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
+        expect(capabilities.commandPath).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
       }),
   );
 
@@ -1164,6 +1171,12 @@ it.layer(
           args: ["upgrade", upgradeTool],
         });
         expect(spawned).toContainEqual([mise.misePath, "which", "package-tool"]);
+        // The shim and the `latest` link name one installation, whichever version is current.
+        expect(capabilities.commandPath).toBe(
+          normalizeCommandPath(
+            NodeFS.realpathSync(NodePath.resolve(mise.latestBinaryPath, "../../..")),
+          ),
+        );
         // Resolution proves ownership but never asks mise for releases.
         expect(spawned.some((args) => args[1] === "latest")).toBe(false);
       }),

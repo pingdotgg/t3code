@@ -792,12 +792,12 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
       (candidate) => candidate.active === true && candidate.requested_version === "latest",
     );
     if (!install || mise.upgrade === false) return manual(binaryPath);
+    // Keep the path's case: `realPath` needs it on case-sensitive filesystems.
+    const toolDir = install.install_path
+      .replaceAll("\\", "/")
+      .replace(/\/+$/, "")
+      .replace(/\/[^/]+$/, "");
     if (!isShim) {
-      // Keep the path's case: `realPath` needs it on case-sensitive filesystems.
-      const toolDir = install.install_path
-        .replaceAll("\\", "/")
-        .replace(/\/+$/, "")
-        .replace(/\/[^/]+$/, "");
       const latestDirs = [toolDir, yield* realPath(toolDir)].map((dir) => `${dir}/latest`);
       const resolved = normalizeCommandPath(context.resolvedCommandPath);
       if (!latestDirs.some((dir) => isUnder(resolved, dir))) return manual(binaryPath);
@@ -837,6 +837,8 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
       latestVersionCacheKey: ["mise", misePath, miseTool, environmentCacheKey(context.env)].join(
         "\0",
       ),
+      // Shared by the shim and the `latest` link, and kept across the versions an upgrade swaps.
+      commandPath: normalizeCommandPath(yield* realPath(toolDir)),
     };
   },
 );
@@ -1461,6 +1463,29 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
   };
 });
 
+/**
+ * Names an installation alike across T3 servers and the versions it updates through. Past PATH
+ * wrappers, an npm global is its prefix, and otherwise the command in its folder's real path: an
+ * update can relink the command itself to a new version folder (native Claude, Homebrew).
+ */
+const installationName = Effect.fn("installationName")(function* (
+  packageName: string | null,
+  configuredContext: ProviderMaintenanceResolutionContext,
+) {
+  const context = yield* followVitePlusSystemFirstShim(
+    yield* followOmarchyAccountDispatcher(configuredContext),
+  );
+  const npmPrefix = packageName
+    ? npmGlobalPrefixFromCommandPath(context.realCommandPath, packageName)
+    : null;
+  if (npmPrefix) return `npm-global:${normalizeCommandPath(npmPrefix)}`;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const folder = path.dirname(context.resolvedCommandPath);
+  const realFolder = yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+  return normalizeCommandPath(path.join(realFolder, path.basename(context.resolvedCommandPath)));
+});
+
 export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
   "resolveProviderMaintenanceCapabilitiesEffect",
 )(
@@ -1491,14 +1516,19 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
     if (!realCommandPath) {
       return yield* resolver.resolve(null);
     }
-    const capabilities = yield* resolver.resolve({
+    const context = {
       binaryPath,
       resolvedCommandPath,
       realCommandPath,
       env,
       platform: yield* HostProcess.Platform,
-    });
-    return { ...capabilities, commandPath: normalizeCommandPath(resolvedCommandPath) };
+    };
+    const capabilities = yield* resolver.resolve(context);
+    return {
+      ...capabilities,
+      commandPath:
+        capabilities.commandPath ?? (yield* installationName(capabilities.packageName, context)),
+    };
   },
   (effect, _resolver, options) =>
     Effect.flatMap(effect, (capabilities) =>
