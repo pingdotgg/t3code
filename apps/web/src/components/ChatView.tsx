@@ -2148,10 +2148,16 @@ export default function ChatView(props: ChatViewProps) {
   const childThreadInputs = useChildThreadInputs(
     isServerThread && !embedded ? activeThreadRef : null,
   );
-  const subagentRequests = new Map<ThreadId, "approval" | "user_input">();
-  for (const shell of childThreadInputs) {
-    const request = subagentRequest(shell.source);
-    if (request) subagentRequests.set(shell.id, request);
+  // Built only from hook outputs that keep their identity, so the compiler reuses the map and
+  // timeline rows skip a render each time this view does.
+  let subagentRequests: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
+  if (childThreadInputs.length > 0) {
+    const next = new Map<ThreadId, "approval" | "user_input">();
+    for (const shell of childThreadInputs) {
+      const request = subagentRequest(shell.source);
+      if (request) next.set(shell.id, request);
+    }
+    if (next.size > 0) subagentRequests = next;
   }
   // The thread's own change request, placed against the project it belongs to. Without a
   // project there is nothing to resolve it against, so the caller falls back to the browser.
