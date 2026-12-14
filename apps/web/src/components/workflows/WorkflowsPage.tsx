@@ -239,9 +239,9 @@ export function WorkflowsPage() {
       )}
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <WorkspacePageHeader electron={isElectron} className="border-b">
+          <WorkspacePageHeader electron={isElectron} className="@container/top-bar">
             <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
-              <ScopeCrumbs page="workflows" showPage={!editing} />
+              <ScopeCrumbs page="workflows" showPage={!editing} yieldsScope={editing} />
               {editing ? (
                 <WorkspaceBreadcrumbItem>
                   <button

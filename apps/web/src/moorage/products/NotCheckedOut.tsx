@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
-import { FolderGit2Icon, PlusIcon } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { FolderGit2Icon, MonitorDownIcon } from "lucide-react";
+import { useEffect, type ComponentProps, type ReactNode } from "react";
 
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
 import { Button } from "~/components/ui/button";
@@ -12,18 +12,25 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
+import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { setFirstStart } from "./firstStart";
 import { repositoryLabel } from "./repository";
 import { rememberHiddenRepositories } from "./repositoryChoice";
 import { useProjectScope, useRepositories, type ProjectScope } from "./scope";
 
-export const notCheckedOutTitle = ({ name, projects }: ProjectScope) =>
+const notCheckedOutTitle = ({ name, projects }: ProjectScope) =>
   projects.length === 1
     ? `${projects[0]!.name} is not on a connected computer`
     : `None of ${name}'s projects is on a connected computer`;
 
-const WHAT = { threads: "threads", issues: "issues", "pull-requests": "pull requests" } as const;
+const WHAT = {
+  threads: "threads",
+  issues: "issues",
+  "pull-requests": "pull requests",
+  workflows: "workflow runs",
+} as const;
 
+/** What every page shows for a Project whose code is on no connected computer. */
 export function NotCheckedOut({
   scope,
   page,
@@ -39,20 +46,31 @@ export function NotCheckedOut({
       <EmptyHeader>
         <EmptyTitle>{notCheckedOutTitle(scope)}</EmptyTitle>
         <EmptyDescription>
-          {`Its ${WHAT[page]} show here once ${
+          {`Its ${WHAT[page]} show here once the code of ${
             scope.projects.length === 1
               ? repositoryLabel(scope.projects[0]!.repository)
-              : "one of its repositories"
-          } is checked out on one.`}
+              : "one of them"
+          } is on one.`}
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
         <Button size="sm" onClick={() => setFirstStart(scope.projects)}>
-          <PlusIcon />
-          Start work
+          <MonitorDownIcon />
+          Get the code
         </Button>
       </EmptyContent>
     </Empty>
+  );
+}
+
+/** The same on a page that is no list, at the height the lists show it. */
+export function NotCheckedOutPage(props: ComponentProps<typeof NotCheckedOut>) {
+  return (
+    <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
+      <WorkspacePageContainer width="expanded" className="min-h-full">
+        <NotCheckedOut {...props} />
+      </WorkspacePageContainer>
+    </div>
   );
 }
 

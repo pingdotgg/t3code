@@ -783,7 +783,7 @@ export function IssuesPage() {
           <WorkspacePageHeader
             electron={isElectron}
             reserveNativeControls={!rightPanelState.isOpen}
-            className="relative bg-background"
+            className="@container/top-bar relative bg-background"
           >
             <WorkspaceBreadcrumb ariaLabel={gt`Issues breadcrumb`}>
               <ScopeCrumbs page="issues" />
@@ -917,8 +917,8 @@ export function IssuesPage() {
                   </div>
                 </PageSidebarSection>
               </PageSidebar>
-              {listBody}
               {noRepositoryShown ? null : <HiddenRepositories list={moorageList} />}
+              {listBody}
             </WorkspacePageContainer>
           </div>
         </div>

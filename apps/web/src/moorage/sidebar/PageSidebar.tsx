@@ -1,4 +1,3 @@
-import { useLocation } from "@tanstack/react-router";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -15,9 +14,8 @@ import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { FirstStartDialog } from "../products/FirstStartDialog";
 import { setFirstStart, useFirstStart } from "../products/firstStart";
-
-/** The pages that put their own choices on the left; every other page keeps the thread list. */
-const PAGES = /^\/(products\/.+|pull-requests|issues|workflows)\/?$/;
+import { useCutTooltip } from "./cutTooltip";
+import { usePageSidebarName } from "./pages";
 
 let slot: HTMLElement | null = null;
 const listeners = new Set<() => void>();
@@ -34,7 +32,7 @@ function setSlot(next: HTMLElement | null) {
  */
 export function PageSidebarSwitch({ children }: { readonly children: ReactNode }) {
   const starting = useFirstStart();
-  const own = useLocation({ select: (location) => PAGES.test(location.pathname) });
+  const own = usePageSidebarName() !== null;
   return (
     <>
       <div className={own ? "hidden" : "contents"}>{children}</div>
@@ -93,7 +91,7 @@ export interface PageSidebarChoice<Value extends string> {
   readonly label: string;
   readonly icon?: ReactNode;
   readonly count?: number | string;
-  /** A second line under the name. */
+  /** A few words under the name. */
   readonly note?: string;
 }
 
@@ -103,59 +101,74 @@ export function PageSidebarChoices<Value extends string>({
   value,
   options,
   onChange,
-  wrap = false,
 }: {
   readonly title?: string;
   readonly value: Value | null;
   readonly options: ReadonlyArray<PageSidebarChoice<Value>>;
   readonly onChange: (value: Value) => void;
-  /** Long names take a second line, where the start alone would not tell them apart. */
+  /** Does nothing: names take one line. Goes once no page passes it. */
   readonly wrap?: boolean;
 }) {
-  const { isMobile, setOpenMobile } = useSidebarMobile();
   return (
     <PageSidebarSection {...(title ? { title } : {})}>
       <SidebarMenu>
         {options.map((option) => (
-          <SidebarMenuItem key={option.value}>
-            <SidebarMenuButton
-              isActive={option.value === value}
-              className={wrap ? "h-auto min-h-8 items-start" : undefined}
-              aria-current={option.value === value ? "true" : undefined}
-              onClick={() => {
-                onChange(option.value);
-                if (isMobile) setOpenMobile(false);
-              }}
-            >
-              {option.icon}
-              <span
-                className={cn(
-                  "min-w-0 flex-1",
-                  wrap
-                    ? cn("leading-snug whitespace-normal", option.note ? "" : "line-clamp-2")
-                    : "truncate",
-                )}
-              >
-                {/* The button keeps its last span on one line, so a long name sets its own. */}
-                <span className={wrap ? "block whitespace-normal" : undefined}>{option.label}</span>
-                {option.note ? (
-                  <span className="block text-xs text-muted-foreground">{option.note}</span>
-                ) : null}
-              </span>
-              {option.count === undefined ? null : (
-                <span
-                  className={cn(
-                    "shrink-0 text-xs tabular-nums",
-                    option.value === value ? "text-sidebar-foreground/70" : "text-muted-foreground",
-                  )}
-                >
-                  {option.count}
-                </span>
-              )}
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          <Choice
+            key={option.value}
+            option={option}
+            chosen={option.value === value}
+            onChoose={() => onChange(option.value)}
+          />
         ))}
       </SidebarMenu>
     </PageSidebarSection>
+  );
+}
+
+function Choice({
+  option,
+  chosen,
+  onChoose,
+}: {
+  readonly option: PageSidebarChoice<string>;
+  readonly chosen: boolean;
+  readonly onChoose: () => void;
+}) {
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const tooltip = useCutTooltip(option.label, "right");
+  // The button's own grey is too faint to read, and it recolours an icon that stands directly in it.
+  const quiet = chosen
+    ? "text-sidebar-foreground"
+    : "text-sidebar-muted-foreground group-hover/menu-item:text-sidebar-foreground";
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        isActive={chosen}
+        className={option.note ? "h-auto items-start" : undefined}
+        aria-current={chosen ? "true" : undefined}
+        onClick={() => {
+          onChoose();
+          if (isMobile) setOpenMobile(false);
+        }}
+        {...tooltip}
+      >
+        {option.icon ? (
+          <span className={cn("flex h-5 shrink-0 items-center", quiet)}>{option.icon}</span>
+        ) : null}
+        <span className={cn("block min-w-0 flex-1", quiet)}>
+          <span data-cut-name className="block truncate">
+            {option.label}
+          </span>
+          {option.note ? (
+            <span className="block truncate text-xs font-normal">{option.note}</span>
+          ) : null}
+        </span>
+        {option.count === undefined ? null : (
+          <span className={cn("shrink-0 text-xs leading-5 tabular-nums", quiet)}>
+            {option.count}
+          </span>
+        )}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   );
 }

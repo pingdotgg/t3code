@@ -1374,6 +1374,7 @@ export function PullRequestsPage() {
   const noRepositoryShown = shownCount === 0 && everyRepositoryHidden(moorageList);
   const listBody = (
     <>
+      {noRepositoryShown ? null : <HiddenRepositories list={moorageList} />}
       {!capabilityKnown ? (
         <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
       ) : !pullRequestsSupported ? (
@@ -1464,7 +1465,6 @@ export function PullRequestsPage() {
           )}
         </div>
       ) : null}
-      {noRepositoryShown ? null : <HiddenRepositories list={moorageList} />}
     </>
   );
   const hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
