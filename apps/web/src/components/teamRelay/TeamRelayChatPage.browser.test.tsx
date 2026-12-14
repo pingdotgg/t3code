@@ -20,6 +20,7 @@ import { SidebarPinnedManage } from "../sidebar/SidebarPinnedManage";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { TeamRelayChat } from "./TeamRelayChatPage";
 import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
+import { resetTeamRelayImagePreviews } from "./teamRelayImagePreview.logic";
 
 const environmentId = EnvironmentId.make("laptop");
 const ME = "a".repeat(64);
@@ -130,6 +131,7 @@ const setup = (extra: Partial<typeof state> = {}) => {
   });
   state.run.mockReset();
   state.run.mockImplementation(async () => ({ _tag: "Success", value: {} }));
+  resetTeamRelayImagePreviews();
 };
 
 function MessagingSidebar() {
@@ -797,8 +799,9 @@ describe("Messaging collaboration", () => {
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
     const box = page.getByRole("textbox", { name: "Search messages" });
     await expect.element(box).toBeVisible();
+    // Typing searches on its own after a debounce. Wait for that hit: an Enter pressed once
+    // the results are current opens the hit instead of searching.
     await userEvent.fill(box, "hello");
-    await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("option")).toBeVisible();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText("Only in general")).toBeVisible();
@@ -819,6 +822,86 @@ describe("Messaging collaboration", () => {
         },
       },
       { signal: expect.any(AbortSignal) },
+    );
+  });
+});
+
+describe("Messaging image attachments", () => {
+  // A 2×1 PNG; a message that calls it a JPEG must not show it.
+  const PNG =
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII=";
+  const attachment = (name: string, mime: string, sha: string) => ({
+    sha256: sha.repeat(64),
+    name,
+    mime,
+    size: 2048,
+  });
+  const withAttachments = (attachments: ReadonlyArray<ReturnType<typeof attachment>>) =>
+    setup({
+      history: {
+        messages: [
+          {
+            id: "m1",
+            author: BOB,
+            createdAt: 1_765_000_000,
+            content: "look",
+            edited: false,
+            attachments,
+          },
+        ],
+        activity: [],
+        hasMore: false,
+      },
+    });
+  const serve = (files: Record<string, string | null>) =>
+    state.run.mockImplementation(async (value) => {
+      const input = (value as { input: { _tag: string; sha256?: string } }).input;
+      if (input._tag !== "download") return { _tag: "Success", value: {} };
+      const data = files[input.sha256!.slice(0, 1)];
+      return data === null || data === undefined
+        ? {
+            _tag: "Failure",
+            cause: Cause.fail(new TeamRelayError({ reason: "refused", detail: "gone" })),
+          }
+        : { _tag: "Success", value: { file: { mime: "image/png", dataBase64: data } } };
+    });
+
+  it("shows an image inline and opens it in the lightbox", async () => {
+    withAttachments([attachment("image.png", "image/png", "1")]);
+    serve({ "1": PNG });
+    await using _ = await renderAt("g:general");
+    const open = page.getByRole("button", { name: "Open image image.png" });
+    await expect.element(open).toBeVisible();
+    await expect.element(open.getByRole("img", { name: "image.png" })).toBeVisible();
+    expect(page.getByRole("button", { name: "Download image.png" }).elements()).toHaveLength(0);
+    await userEvent.click(open);
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByRole("button", { name: "Download image.png" })).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Close image preview" }));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    // The preview came from one download; reopening the lightbox fetched nothing more.
+    expect(
+      state.run.mock.calls.filter(
+        ([value]) => (value as { input: { _tag: string } }).input._tag === "download",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("keeps a card for SVG, for bytes that aren't the declared type, and for a failed fetch", async () => {
+    withAttachments([
+      attachment("logo.svg", "image/svg+xml", "2"),
+      attachment("photo.jpg", "image/jpeg", "3"),
+      attachment("gone.png", "image/png", "4"),
+    ]);
+    serve({ "2": PNG, "3": PNG, "4": null });
+    await using _ = await renderAt("g:general");
+    for (const name of ["logo.svg", "photo.jpg", "gone.png"])
+      await expect.element(page.getByRole("button", { name: `Download ${name}` })).toBeVisible();
+    expect(page.getByRole("button", { name: /^Open image/ }).elements()).toHaveLength(0);
+    expect(page.getByRole("img", { name: /^Loading image/ }).elements()).toHaveLength(0);
+    // SVG is never fetched for a preview.
+    expect(state.run).not.toHaveBeenCalledWith(
+      expect.objectContaining({ input: { _tag: "download", sha256: "2".repeat(64) } }),
     );
   });
 });

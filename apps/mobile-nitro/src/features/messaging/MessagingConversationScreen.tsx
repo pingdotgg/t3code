@@ -355,9 +355,21 @@ function MessageBlock(props: {
       <Pressable onPress={props.onSelect}>
         <View layout={{ gap: 2 }}>
           <Text fontSize={14} fontWeight="semibold" color={theme.foreground}>
-            {message.edited
-              ? `${displayName(message.author, overview.people)} · ${m(msg({ context: "label on a message that was changed" })`edited`)}`
-              : displayName(message.author, overview.people)}
+            {[
+              displayName(message.author, overview.people),
+              ...(message.edited
+                ? [m(msg({ context: "label on a message that was changed" })`edited`)]
+                : []),
+              ...(message.sentByAgent
+                ? [
+                    m(
+                      msg({
+                        context: "label on a chat message an AI agent sent for a person",
+                      })`sent by agent`,
+                    ),
+                  ]
+                : []),
+            ].join(" · ")}
           </Text>
           {message.content.length > 0 ? (
             <Text fontSize={16} color={theme.foreground} numberOfLines={0}>

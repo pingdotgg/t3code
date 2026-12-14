@@ -248,6 +248,17 @@ export const botThreadsOnly = (): boolean => {
   return scope?.thread !== undefined && scope.capabilities.has("bot");
 };
 
+/**
+ * `McpSchema.EnabledWhen` for tools that act as the person who owns this environment, such as
+ * Messaging: offered to their own threads, never to a bot's thread or an outside client.
+ * Discovery only: the handler refuses bot threads too.
+ */
+export const ownerThreadsOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && !scope.capabilities.has("bot"));
+};
+
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */
 export const hiddenFromThreads = (): boolean => {
   const fiber = Fiber.getCurrent();
