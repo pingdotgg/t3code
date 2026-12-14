@@ -43,13 +43,13 @@ import type * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 export const INVINCIBLE_AGENT_ID = "invincible-agent";
 const PACKAGE_NAME = "invincible-agent";
 /** The npm version every server of a release installs; only a reviewed change moves it. */
-export const INVINCIBLE_AGENT_VERSION = "0.2.0";
+export const INVINCIBLE_AGENT_VERSION = "0.4.0";
 /**
  * That version's tarball as the npm registry gives it (`dist.integrity`): npm checks the tarball
  * against the registry's, and the install against this.
  */
 export const INVINCIBLE_AGENT_INTEGRITY =
-  "sha512-aETE4OhDnsgdYdV/iko01d23pUKJnVLNSrawhsZMFJCr0NJyXw5cNh5hyEt5W7W8Z+5hTwI33F6rUG7EJX1VwQ==";
+  "sha512-UWkKTUzsXL6c7mIk5mLSqJ4MQ+acuGeAClNEHiYU9FLHBZw2Y/YPqMrLiNk6juHQXnJ5MsVYUB1MJw2xviIg4Q==";
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 // The public registry's, whatever registry the server's npm uses: a mirror that hasn't the newest
 // version yet fails its Update with npm's error, which is accepted (the owner's, 8 Dec).
