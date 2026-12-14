@@ -1778,6 +1778,7 @@ export const layer: Layer.Layer<
         !message.context?.records.some((record) => record.kind === "response") &&
         !slashCommand
       ) {
+        // Let read failures stop the turn. Sending a bare confirmation could approve an older offer.
         const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
           turnItemRunIds: [previous.id],
           turnItemTypes: ["user_message", "assistant_message"],
