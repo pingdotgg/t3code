@@ -109,6 +109,10 @@ function inferHomeFromCwd(cwd: string): string | undefined {
     return `/home/${posixHome[1]}`;
   }
 
+  if (cwd === "/root" || cwd.startsWith("/root/")) {
+    return "/root";
+  }
+
   const windowsUser = cwd.match(/^([A-Za-z]:[\\/]Users[\\/][^\\/]+)/i);
   if (windowsUser?.[1]) {
     return windowsUser[1];
@@ -253,4 +257,22 @@ export function fileLinkLabel(
       // macOS stores many names in NFD; compose them for display only.
       .normalize("NFC")
   );
+}
+
+/**
+ * Where a label made by `fileLinkLabel` holds the file's name and line numbers, in order. The
+ * rest is the chip's own: the folder, the `L` before a line, and the column.
+ */
+export function fileLinkLabelParts(label: string): Array<{ start: number; end: number }> {
+  const lines = / · L(\d+)(?:–(\d+)|:C\d+)?$/.exec(label);
+  const head = lines ? label.slice(0, lines.index) : label;
+  const folder = head.indexOf(" · ");
+  const parts = [{ start: 0, end: folder === -1 ? head.length : folder }];
+  let at = (lines?.index ?? 0) + " · L".length;
+  for (const line of lines?.slice(1) ?? []) {
+    if (!line) continue;
+    parts.push({ start: at, end: at + line.length });
+    at += line.length + "–".length;
+  }
+  return parts;
 }

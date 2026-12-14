@@ -36,9 +36,7 @@ function formatCompactElapsedSeconds(totalSeconds: number, resolve: MessageResol
       msg({ context: "elapsed time, hours" })`${{ hours: Math.floor(minutes / 60) }}h`,
     );
   }
-  return resolve(
-    msg({ context: "elapsed time, hours" })`${{ hours: Math.floor(minutes / 6) / 10 }}h`,
-  );
+  return formatElapsedSeconds(seconds, resolve);
 }
 
 export function AgentElapsed({

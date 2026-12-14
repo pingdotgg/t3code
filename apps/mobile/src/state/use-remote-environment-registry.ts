@@ -1,7 +1,6 @@
 import * as Dialog from "../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation } from "@react-navigation/native";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -20,10 +19,14 @@ import { appAtomRegistry } from "./atom-registry";
 import type { ConnectedEnvironmentSummary, EnvironmentRuntimeState } from "./remote-runtime-types";
 import { environmentSession } from "./session";
 import { environmentCatalog } from "../connection/catalog";
-import { createRemoteEnvironmentProjectionAtoms } from "./remote-environment-projections";
+import {
+  createRemoteEnvironmentProjectionAtoms,
+  createSavedEnvironmentLabelsAtom,
+} from "./remote-environment-projections";
 import { serverEnvironment } from "./server";
 import { relayEnvironmentDiscovery } from "./relay";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
+import { openAccount as openAccountSheet } from "../features/layout/account-presentation";
 
 const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string | Msg> = {
   registered: msg`It stays on your ${{ connect: "T3 Connect" }} account and keeps its host space. Deregister it under ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }} to free it.`,
@@ -102,6 +105,14 @@ const EMPTY_RUNTIME_STATE_ATOM = Atom.make<EnvironmentRuntimeState | null>(null)
   Atom.withLabel("mobile:environment-runtime-state:empty"),
 );
 
+export const savedEnvironmentLabelsAtom = createSavedEnvironmentLabelsAtom(
+  environmentCatalog.catalogValueAtom,
+);
+
+export function useSavedEnvironmentLabels(): ReadonlyMap<EnvironmentId, string> {
+  return useAtomValue(savedEnvironmentLabelsAtom);
+}
+
 export const savedConnectionsByIdAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
   return Object.fromEntries(
@@ -157,7 +168,6 @@ export function useRemoteConnectionStatus() {
 
 export function useRemoteConnections() {
   const controller = useConnectionController();
-  const navigation = useNavigation();
   const connectionPairingUrl = useAtomValue(connectionPairingUrlAtom);
   const { connectedEnvironments, connectionError, connectionState } = useRemoteConnectionStatus();
 
@@ -171,9 +181,11 @@ export function useRemoteConnections() {
   const onReconnectEnvironment = useRetryEnvironment();
   const onSetEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
     controller.setEnvironmentEnabled(environmentId, enabled);
+  const onSetEnvironmentPinned = (environmentId: EnvironmentId, pinned: boolean) =>
+    controller.setEnvironmentPinned(environmentId, pinned);
   const onUpdateEnvironment = (
     environmentId: EnvironmentId,
-    updates: { readonly label: string; readonly displayUrl: string },
+    updates: { readonly displayUrl: string },
   ) => controller.updateEnvironment(environmentId, updates);
 
   const onRemoveEnvironmentPress = (environmentId: EnvironmentId) => {
@@ -197,7 +209,7 @@ export function useRemoteConnections() {
       );
       const openAccount = {
         text: m(msg`Open ${{ account: "T3 Account" }}`),
-        onPress: () => navigation.navigate("SettingsAuth"),
+        onPress: openAccountSheet,
       };
       const cancel = { text: m(msg("Cancel")), style: "cancel" } as const;
       Dialog.alert(
@@ -230,6 +242,7 @@ export function useRemoteConnections() {
     onConnectPress,
     onReconnectEnvironment,
     onSetEnvironmentEnabled,
+    onSetEnvironmentPinned,
     onUpdateEnvironment,
     onRemoveEnvironmentPress,
   };

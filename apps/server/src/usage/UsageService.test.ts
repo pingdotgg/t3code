@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the suite seeds and grows real
+// oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -97,7 +97,7 @@ function claudeLine(
 }
 
 /** One content-block line of message `msg_1`; Claude Code writes several per message. */
-function claudeCopy(usage: Readonly<Record<string, number>>): string {
+function claudeCopy(usage: Readonly<Record<string, unknown>>): string {
   return `${JSON.stringify({
     type: "assistant",
     timestamp: "2026-08-01T10:00:00Z",
@@ -114,7 +114,11 @@ const PARTIAL_USAGE = {
   cache_read_input_tokens: 67934,
   output_tokens: 3,
 };
-const COMPLETE_USAGE = { ...PARTIAL_USAGE, output_tokens: 264 };
+const COMPLETE_USAGE = {
+  ...PARTIAL_USAGE,
+  output_tokens: 264,
+  output_tokens_details: { thinking_tokens: 120 },
+};
 const COPY_RATES = {
   "claude-fable-5": {
     input_cost_per_token: 1e-5,
@@ -129,7 +133,7 @@ const COMPLETE_TOTALS = {
   cachedInputTokens: 67934,
   cacheCreationTokens: 1097,
   outputTokens: 264,
-  reasoningTokens: 0,
+  reasoningTokens: 120,
 };
 
 const WINDOW: UsageSummaryInput = {
@@ -2164,6 +2168,7 @@ describe("UsageService", () => {
           );
           const replaced = yield* restarted.readSummary(WINDOW);
           assert.strictEqual(totalOutputTokens(replaced), 3 + 7 + 5);
+          assert.strictEqual(replaced.buckets[0]?.totals.reasoningTokens, 0);
           assert.strictEqual(replaced.buckets[0]?.records, 3);
 
           yield* Effect.promise(() => NodeFSP.appendFile(transcript, complete.trimEnd()));
@@ -2296,7 +2301,7 @@ describe("UsageService", () => {
             60 + 20 * (version === 4 ? 1 : 2),
           );
           yield* upgraded.awaitPersisted;
-          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v18.json");
+          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v19.json");
           assert.deepStrictEqual(
             (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
               .filter((name) => name.startsWith("usage-scan-cache"))
@@ -2456,7 +2461,10 @@ describe("UsageService", () => {
           const first = yield* service.readSummary(window);
           assert.strictEqual(totalOutputTokens(first), 15);
           yield* service.awaitPersisted;
-          yield* Effect.promise(() => Promise.all(files.map((file) => NodeFSP.rm(file.path))));
+          yield* Effect.forEach(files, (file) => Effect.promise(() => NodeFSP.rm(file.path)), {
+            concurrency: "unbounded",
+            discard: true,
+          });
           const restarted = yield* UsageService.make;
           const saved = yield* restarted.readSummary(window);
           assert.strictEqual(totalOutputTokens(saved), expected);
@@ -3024,6 +3032,306 @@ describe("UsageService", () => {
         assert.isTrue(
           strict.buckets.some((bucket) => bucket.provider === "pi"),
           "Pi usage must remain present when sharing a directory with Claude",
+        );
+      }),
+  );
+
+  it.effect(
+    "counts archived Codex rollouts once across active, archived, copied, and moved sessions",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+        const { home, settings } = yield* setup;
+        const codexHome = NodePath.join(home, "codex");
+        const sessions = NodePath.join(codexHome, "sessions");
+        const archived = NodePath.join(codexHome, "archived_sessions");
+        const copied = NodePath.join(sessions, "copied.jsonl");
+        const subagent = NodePath.join(sessions, "subagent.jsonl");
+        const usageLine = (outputTokens: number, timestamp = "2026-08-01T10:00:00Z") =>
+          encodeUnknownJsonString({
+            type: "event_msg",
+            timestamp,
+            payload: {
+              type: "token_count",
+              info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
+            },
+          }) + "\n";
+        const rollout = (sessionId: string, outputTokens: number) =>
+          [
+            { type: "session_meta", payload: { id: sessionId } },
+            { type: "turn_context", payload: { model: "gpt-6-astra" } },
+          ]
+            .map((line) => encodeUnknownJsonString(line))
+            .join("\n") +
+          "\n" +
+          usageLine(outputTokens);
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(sessions, { recursive: true });
+          await NodeFSP.mkdir(archived, { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(sessions, "live.jsonl"), rollout("live", 10));
+          await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
+          await NodeFSP.writeFile(copied, rollout("copy", 40));
+          await NodeFSP.copyFile(copied, NodePath.join(archived, "copied.jsonl"));
+          await NodeFSP.writeFile(subagent, rollout("subagent", 15));
+        });
+        const realSessions = yield* Effect.promise(() => NodeFSP.realpath(sessions));
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const first = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(first), 85);
+          const codexSources = first.sources.filter(
+            (source) => source.fingerprint.provider === "codex",
+          );
+          assert.strictEqual(codexSources.length, 1);
+          assert.strictEqual(codexSources[0]?.status, "ok");
+          assert.strictEqual(codexSources[0]?.distinctSessions, 4);
+          assert.strictEqual(codexSources[0]?.fingerprint.resolvedHomePath, realSessions);
+          yield* service.awaitPersisted;
+
+          // Delegated subagents often write a final turn and move to archived_sessions before the next scan.
+          yield* Effect.promise(async () => {
+            await NodeFSP.appendFile(subagent, usageLine(25, "2026-08-01T10:05:00Z"));
+            await NodeFSP.rename(subagent, NodePath.join(archived, "subagent.jsonl"));
+            await NodeFSP.unlink(copied);
+          });
+
+          const moved = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(moved), 110);
+          assert.strictEqual(
+            moved.sources.find((source) => source.fingerprint.provider === "codex")
+              ?.distinctSessions,
+            4,
+          );
+          yield* service.awaitPersisted;
+
+          const restarted = yield* UsageService.make;
+          const afterRestart = yield* restarted.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(afterRestart), 110);
+          assert.strictEqual(
+            afterRestart.sources.find((source) => source.fingerprint.provider === "codex")
+              ?.distinctSessions,
+            4,
+          );
+          yield* restarted.awaitPersisted;
+
+          // Removing archived_sessions still retains cached archived rollouts within the retention window.
+          yield* Effect.promise(() => NodeFSP.rm(archived, { recursive: true }));
+          const retained = yield* restarted.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(retained), 110);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-codex-archived", home, settings })),
+        );
+      }),
+  );
+
+  it.effect("reads each archive when two Codex homes share one sessions directory", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+      const { home } = yield* setup;
+      const first = NodePath.join(home, "codex-first");
+      const second = NodePath.join(home, "codex-second");
+      const rollout = (sessionId: string, outputTokens: number) =>
+        [
+          { type: "session_meta", payload: { id: sessionId } },
+          { type: "turn_context", payload: { model: "gpt-6-astra" } },
+          {
+            type: "event_msg",
+            timestamp: "2026-08-01T10:00:00Z",
+            payload: {
+              type: "token_count",
+              info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
+            },
+          },
+        ]
+          .map((line) => encodeUnknownJsonString(line))
+          .join("\n") + "\n";
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.join(first, "sessions"), { recursive: true });
+        await NodeFSP.mkdir(NodePath.join(first, "archived_sessions"), { recursive: true });
+        await NodeFSP.mkdir(NodePath.join(second, "archived_sessions"), { recursive: true });
+        await NodeFSP.symlink(
+          NodePath.join(first, "sessions"),
+          NodePath.join(second, "sessions"),
+          "junction",
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(first, "sessions", "live.jsonl"),
+          rollout("live", 10),
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(first, "archived_sessions", "a.jsonl"),
+          rollout("first-archived", 20),
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(second, "archived_sessions", "b.jsonl"),
+          rollout("second-archived", 40),
+        );
+      });
+      const settings = {
+        providerInstances: {
+          [ProviderInstanceId.make("codex-first")]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { homePath: first },
+          },
+          [ProviderInstanceId.make("codex-second")]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { homePath: second },
+          },
+        },
+      };
+
+      const summary = yield* Effect.gen(function* () {
+        return yield* (yield* UsageService.make).readSummary(WINDOW);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-codex-shared-sessions", home, settings })),
+      );
+      assert.strictEqual(totalOutputTokens(summary), 70);
+      const codexSources = summary.sources.filter(
+        (source) => source.fingerprint.provider === "codex",
+      );
+      assert.strictEqual(codexSources.length, 1);
+      assert.strictEqual(codexSources[0]?.distinctSessions, 3);
+    }),
+  );
+
+  it.effect("marks Codex partial when archived_sessions is unreadable or sessions is missing", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+      const { home, settings } = yield* setup;
+      const codexHome = NodePath.join(home, "codex");
+      const sessions = NodePath.join(codexHome, "sessions");
+      const archived = NodePath.join(codexHome, "archived_sessions");
+      const rollout = (sessionId: string, outputTokens: number) =>
+        [
+          { type: "session_meta", payload: { id: sessionId } },
+          { type: "turn_context", payload: { model: "gpt-6-astra" } },
+          {
+            type: "event_msg",
+            timestamp: "2026-08-01T10:00:00Z",
+            payload: {
+              type: "token_count",
+              info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
+            },
+          },
+        ]
+          .map((line) => encodeUnknownJsonString(line))
+          .join("\n") + "\n";
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(sessions, { recursive: true });
+        await NodeFSP.mkdir(archived, { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(sessions, "live.jsonl"), rollout("live", 10));
+        await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const complete = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(complete), 30);
+        assert.strictEqual(
+          complete.sources.find((source) => source.fingerprint.provider === "codex")?.status,
+          "ok",
+        );
+        yield* service.awaitPersisted;
+
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(archived, { recursive: true });
+          await NodeFSP.writeFile(archived, "not a directory");
+        });
+        const unreadable = yield* service.readSummary(WINDOW);
+        assert.strictEqual(
+          unreadable.sources.find((source) => source.fingerprint.provider === "codex")?.status,
+          "partial",
+        );
+        assert.strictEqual(totalOutputTokens(unreadable), 30);
+
+        // An archive-only scan without the active sessions directory reports partial, not ok.
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(archived, { force: true });
+          await NodeFSP.mkdir(archived, { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
+          await NodeFSP.rm(sessions, { recursive: true });
+        });
+        const archiveOnly = yield* Effect.gen(function* () {
+          return yield* (yield* UsageService.make).readSummary(WINDOW);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-codex-archive-only", home, settings })),
+        );
+        assert.strictEqual(totalOutputTokens(archiveOnly), 20);
+        assert.strictEqual(
+          archiveOnly.sources.find((source) => source.fingerprint.provider === "codex")?.status,
+          "partial",
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-codex-partial", home, settings })),
+      );
+    }),
+  );
+
+  it.effect(
+    "returns a deterministic revision, omits buckets on matching ifRevision, coalesces conditional and plain scans, and works with maxStaleMs",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, home, settings } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const first = yield* service.readSummary(WINDOW);
+          assert.isString(first.revision);
+          assert.isUndefined(first.notModified);
+          assert.isAbove(first.buckets.length, 0);
+
+          const unchanged = yield* service.readSummary({
+            ...WINDOW,
+            ifRevision: first.revision,
+          });
+          assert.strictEqual(unchanged.revision, first.revision);
+          assert.strictEqual(unchanged.notModified, true);
+          assert.deepStrictEqual(unchanged.buckets, []);
+          assert.isAbove(unchanged.sources.length, 0);
+
+          const [conditionalConcurrent, plainConcurrent] = yield* Effect.all(
+            [
+              service.readSummary({ ...WINDOW, ifRevision: first.revision }),
+              service.readSummary(WINDOW),
+            ],
+            { concurrency: "unbounded" },
+          );
+          assert.strictEqual(conditionalConcurrent.notModified, true);
+          assert.deepStrictEqual(conditionalConcurrent.buckets, []);
+          assert.isUndefined(plainConcurrent.notModified);
+          assert.deepStrictEqual(plainConcurrent.buckets, first.buckets);
+
+          // Cached summary reuse under maxStaleMs preserves revision and honors ifRevision.
+          yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 15)));
+          yield* TestClock.adjust("10 seconds");
+          const staleNotModified = yield* service.readSummary({
+            ...WINDOW,
+            maxStaleMs: 60_000,
+            ifRevision: first.revision,
+          });
+          assert.strictEqual(staleNotModified.revision, first.revision);
+          assert.strictEqual(staleNotModified.notModified, true);
+          assert.deepStrictEqual(staleNotModified.buckets, []);
+
+          // Explicit fresh read (no maxStaleMs) sees the new disk record and returns full buckets.
+          const changed = yield* service.readSummary({
+            ...WINDOW,
+            ifRevision: first.revision,
+          });
+          assert.isString(changed.revision);
+          assert.notStrictEqual(changed.revision, first.revision);
+          assert.isUndefined(changed.notModified);
+          assert.isAbove(changed.buckets.length, 0);
+          assert.strictEqual(totalOutputTokens(changed), 20);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-service-revision-test", home, settings })),
         );
       }),
   );
