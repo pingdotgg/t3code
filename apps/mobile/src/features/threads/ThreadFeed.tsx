@@ -2186,7 +2186,10 @@ function renderFeedEntry(
     readonly m: ReturnType<typeof useMessages>;
   },
 ) {
-  const entry = info.item;
+  const entry =
+    info.item.type === "message" && info.item.answeredQuestion
+      ? info.item.answeredQuestion
+      : info.item;
   const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
 
   if (entry.type === "guest-pending") {

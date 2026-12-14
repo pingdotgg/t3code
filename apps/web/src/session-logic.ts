@@ -33,6 +33,7 @@ import {
   workEntryIndicatesToolFailure,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { indexQuestionAnswers } from "@t3tools/client-runtime/work-log/user-input";
 import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
 import type {
   ThreadPendingApproval,
@@ -421,7 +422,7 @@ function providerErrorPresentation(
   };
 }
 
-function projectedWorkEntry(
+export function projectedWorkEntry(
   row: OrchestrationV2ProjectedTurnItem,
   resolve: MessageResolver,
 ): WorkLogEntry {
@@ -640,14 +641,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     return undefined;
   };
 
-  // An answer that started a later run stays a normal message at that run's position.
-  const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationV2TurnItem["runId"]>(
-    input.visibleTurnItems.flatMap(({ item }) =>
-      item.type === "user_input_request" && item.questionAnswer
-        ? [[`async-answer:${item.questionAnswer.requestId}`, item.runId] as const]
-        : [],
-    ),
-  );
+  const answers = indexQuestionAnswers(input.visibleTurnItems);
   for (const row of input.visibleTurnItems) {
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
@@ -659,11 +653,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       item.status === "pending"
     )
       continue;
-    if (
-      item.type === "user_message" &&
-      foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
-    )
-      continue;
+    if (answers.hidden.has(row)) continue;
     const createdAt = projectedItemCreatedAt(row);
     const attempt = resolveAttempt(item);
     const attemptMetadata = attempt === undefined ? {} : { attempt };
@@ -687,7 +677,9 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
     if (item.type === "user_message" || item.type === "assistant_message") {
+      const answeredQuestion = answers.late.get(row);
       const message: ChatMessage = {
+        ...(answeredQuestion ? { answeredQuestion } : {}),
         id: item.messageId,
         role: item.type === "user_message" ? "user" : "assistant",
         text: item.text,
@@ -821,10 +813,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
   }
 
-  const retainedMessageIds = new Set([
-    ...committedMessageIds,
-    ...foldedAnswerRunIdByMessageId.keys(),
-  ]);
+  const retainedMessageIds = new Set([...committedMessageIds, ...answers.messageIds]);
   for (const message of input.anchoredMessages ?? []) {
     if (retainedMessageIds.has(message.id)) continue;
     retainedMessageIds.add(message.id);
@@ -1156,6 +1145,7 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
       if (entry.kind !== "message" || entry.projectedItem === undefined) return entry;
       const before = previousMessages.get(entry.id);
       if (before?.projectedItem !== entry.projectedItem) return entry;
+      if (before.message.answeredQuestion !== entry.message.answeredQuestion) return entry;
       return before.attempt === entry.attempt ? before : { ...entry, message: before.message };
     }),
   };

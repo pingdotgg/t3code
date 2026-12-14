@@ -5114,6 +5114,7 @@ export class OrchestrationGetWorkflowScriptError extends Schema.TaggedError<Orch
 export const OrchestrationV2SearchThreadInput = Schema.Struct({
   threadId: ThreadId,
   theme: Schema.optionalKey(Schema.Literals(["dark", "light"])),
+  noneSelectedLabel: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
   /** Provider whose catalog supplies skill labels when `skills` is omitted; defaults to the thread's provider. */
   providerInstanceId: Schema.optionalKey(ProviderInstanceId),
   skills: Schema.optionalKey(
@@ -5147,9 +5148,14 @@ export const OrchestrationV2SearchThreadInput = Schema.Struct({
 });
 export type OrchestrationV2SearchThreadInput = typeof OrchestrationV2SearchThreadInput.Type;
 
-export const OrchestrationV2ThreadFindMatch = Schema.Struct({
+const threadFindEntry = {
   entryId: TrimmedNonEmptyString,
   runId: Schema.NullOr(RunId),
+  /** A late reply needs the original question to display its option labels. */
+  question: Schema.optionalKey(Schema.Struct({ itemId: TurnItemId, runId: Schema.NullOr(RunId) })),
+};
+export const OrchestrationV2ThreadFindMatch = Schema.Struct({
+  ...threadFindEntry,
   occurrence: NonNegativeInt,
 });
 export const OrchestrationV2SearchThreadResult = Schema.Struct({
@@ -5161,8 +5167,7 @@ export const OrchestrationV2SearchThreadResult = Schema.Struct({
   navigation: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        entryId: TrimmedNonEmptyString,
-        runId: Schema.NullOr(RunId),
+        ...threadFindEntry,
         startIndex: NonNegativeInt,
         count: NonNegativeInt,
       }),

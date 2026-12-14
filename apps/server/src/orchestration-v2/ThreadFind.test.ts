@@ -4,6 +4,7 @@ import {
   MessageId,
   PlanId,
   RunId,
+  RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
@@ -214,6 +215,60 @@ const tracePayloadLoads = () => {
 };
 
 describe("V2 thread find", () => {
+  it.effect(
+    "finds late answers in the displayed language and identifies the question to load",
+    () =>
+      Effect.gen(function* () {
+        const projection = yield* setup;
+        const requestId = RuntimeRequestId.make("choice");
+        const later = RunId.make("later");
+        yield* commit([run(threadId, later, 2)]);
+        const reply = item(`async-answer:${requestId}`, 2, "None selected", "user_message");
+        if (reply.type !== "user_message") return assert.fail();
+        yield* putItems([
+          {
+            ...item("question", 1, ""),
+            type: "user_input_request",
+            requestId,
+            questions: [
+              {
+                id: "q",
+                header: "Areas",
+                question: "Which areas?",
+                options: [],
+                multiSelect: true,
+              },
+            ],
+            questionAnswer: { requestId, answers: { q: [] }, attachmentsByQuestionId: {} },
+          },
+          { ...reply, creationSource: "server", runId: later },
+        ]);
+        const english = { threadId, query: "None selected" };
+        const german = { threadId, noneSelectedLabel: "Nichts ausgewählt" };
+        assert.equal((yield* projection.searchThread(english)).totalMatches, 1);
+        assert.equal((yield* projection.searchThread({ ...english, ...german })).totalMatches, 0);
+        const result = yield* projection.searchThread({
+          ...german,
+          query: german.noneSelectedLabel,
+        });
+        assert.equal(result.totalMatches, 1);
+        const question = { itemId: TurnItemId.make("question"), runId };
+        assert.deepEqual(result.match, {
+          entryId: reply.messageId,
+          runId: later,
+          occurrence: 0,
+          question,
+        });
+        assert.deepEqual(result.navigation?.[0]?.question, question);
+        assert.equal(
+          (yield* projection.searchThread({ threadId, query: german.noneSelectedLabel }))
+            .totalMatches,
+          0,
+        );
+        assert.equal((yield* projection.searchThread(english)).totalMatches, 1);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("returns bounded navigation counts around the selection, including wraparound", () =>
     Effect.gen(function* () {
       const projection = yield* setup;

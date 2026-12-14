@@ -28,6 +28,7 @@ import { AppState, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -39,6 +40,7 @@ import {
   formatItemFullDetail,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
+  workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThread";
 import { peerLinkEnvironment } from "../../state/peerLinks";
@@ -72,6 +74,31 @@ function ActivityRow(props: {
       : null,
   );
   const fetchedItem = fetched.data?.item ?? null;
+  if (activity.workEntry.questionAnswer) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        // Without a long-press handler, releasing the selection gesture also fires onPress.
+        onLongPress={() => setOpen(true)}
+        className="flex-row items-center gap-1.5 py-1.5 active:opacity-70"
+      >
+        <Text
+          selectable={open}
+          numberOfLines={open ? undefined : 1}
+          className="flex-1 text-sm text-foreground"
+        >
+          {open ? activity.getFullDetail() : workEntryRowLabel(activity.workEntry)}
+        </Text>
+        <SymbolView
+          name={open ? "chevron.up" : "chevron.down"}
+          size={12}
+          tintColorClassName="accent-icon-subtle"
+        />
+      </Pressable>
+    );
+  }
   const shownItem = fetchedItem ?? row.item;
   // A command or tool call reads as what was called, as on the thread screen; only an item with
   // no call to show falls back to its full detail.
@@ -156,7 +183,10 @@ function LinkedThreadEntry(props: {
   readonly entry: ThreadFeedEntry;
   readonly target: LinkedThreadTarget;
 }) {
-  const { entry } = props;
+  const entry =
+    props.entry.type === "message" && props.entry.answeredQuestion
+      ? props.entry.answeredQuestion
+      : props.entry;
   const styles = useMarkdownPreviewStyles();
   if (entry.type === "activity-group") {
     return (

@@ -716,16 +716,34 @@ describe("buildThreadFeed", () => {
       ];
       const rows = [
         ...settledPrefix,
-        inRun(message(answerMessageId, "user"), "run-10", 3),
+        inRun(
+          {
+            ...userMessage(),
+            messageId: MessageId.make(answerMessageId),
+            creationSource: "server",
+          },
+          "run-10",
+          3,
+        ),
         inRun(message("reply-10", "assistant"), "run-10", 4),
       ];
       const cache = cached ? createThreadFeedCache() : undefined;
       if (cache) buildThreadFeed(settledPrefix, { cache });
-      expect(
-        buildThreadFeed(rows, cache ? { cache } : {}).flatMap((entry) =>
-          entry.type === "message" ? [entry.id] : [],
-        ),
-      ).toEqual(["queued", "reply-9", answerMessageId, "reply-10"]);
+      const feed = buildThreadFeed(rows, cache ? { cache } : {});
+      expect(feed.map((entry) => entry.id)).toEqual([
+        "queued",
+        "reply-9",
+        answerMessageId,
+        "reply-10",
+      ]);
+      expect(feed[2]).toMatchObject({
+        type: "message",
+        answeredQuestion: {
+          runId: "run-10",
+          activities: [{ workEntry: { questionAnswer: { answers: { color: "Blue" } } } }],
+        },
+      });
+      expect(buildThreadFeed(rows.slice(1))[2]).not.toHaveProperty("answeredQuestion");
     },
   );
 

@@ -1190,6 +1190,7 @@ function WorkRowDetail(props: {
   const m = useMessages();
   const { threadRef } = useActions();
   const theme = useTheme();
+  const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 26);
   const answer = row.workEntry.questionAnswer;
   if (answer) {
     const questions = userInputRequestQuestions(row.projectedItem.item);
@@ -1208,11 +1209,7 @@ function WorkRowDetail(props: {
                 {text}
               </Text>
             ) : null}
-            {attachments.map((attachment) => (
-              <Text key={attachment.id} fontSize={14} color={theme.foreground}>
-                {attachment.name}
-              </Text>
-            ))}
+            <MessageAttachments attachments={attachments} maxWidth={mediaWidth} />
           </View>
         ))}
       </View>
@@ -1939,6 +1936,34 @@ function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
   );
 }
 
+function MessageAttachments(props: {
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly maxWidth: number;
+  readonly alignEnd?: boolean;
+}) {
+  const { threadRef } = useActions();
+  const { attachments, maxWidth } = props;
+  if (attachments.length === 0) return null;
+  const media = attachments.filter(isMediaAttachment);
+  return (
+    <View layout={{ gap: 6, alignItems: props.alignEnd ? "flex-end" : "flex-start" }}>
+      {media.length > 0 ? (
+        <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={maxWidth} />
+      ) : null}
+      {attachments
+        .filter((attachment) => !isMediaAttachment(attachment))
+        .map((attachment) => (
+          <AttachmentFileCard
+            key={attachment.id}
+            threadRef={threadRef}
+            attachment={attachment}
+            maxWidth={maxWidth}
+          />
+        ))}
+    </View>
+  );
+}
+
 /** Pending guest message row rendered at the bottom of the feed with attachments. */
 export function PendingGuestMessageRow(props: {
   readonly guestName: string;
@@ -1952,27 +1977,9 @@ export function PendingGuestMessageRow(props: {
       threadRef={threadRef}
       guestName={props.guestName}
       message={props.message}
-      renderAttachments={(attachments) => {
-        if (attachments.length === 0) return null;
-        const media = attachments.filter(isMediaAttachment);
-        return (
-          <View layout={{ gap: 6, alignItems: "flex-end" }}>
-            {media.length > 0 ? (
-              <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
-            ) : null}
-            {attachments
-              .filter((attachment) => !isMediaAttachment(attachment))
-              .map((attachment) => (
-                <AttachmentFileCard
-                  key={attachment.id}
-                  threadRef={threadRef}
-                  attachment={attachment}
-                  maxWidth={mediaWidth}
-                />
-              ))}
-          </View>
-        );
-      }}
+      renderAttachments={(attachments) => (
+        <MessageAttachments attachments={attachments} maxWidth={mediaWidth} alignEnd />
+      )}
     />
   );
 }
