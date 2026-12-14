@@ -8852,12 +8852,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const hasUpdate = (provider: CodexProviderSnapshot | undefined) =>
           compareRuntime(provider?.version) < 0;
 
-        const checkFailed = () =>
+        const checkFailed = (updating = false) =>
           new ProviderSetupError({
             instanceId: adapterOptions.instanceId,
             operation: "models",
-            detail:
-              "Could not check the Codex model list. Refresh Codex in provider settings and retry.",
+            detail: updating
+              ? "Could not check this model on the running Codex CLI. Retry after active work finishes to use the update."
+              : "Could not check the Codex model list. Refresh Codex in provider settings and retry.",
           });
 
         // A successful listing is valid for this process and this provider catalog only.
@@ -9023,7 +9024,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 runtimeVersion !== provider.version ||
                 (verified?.listed && verified.source.models === models)
               )
-                return yield* checkFailed();
+                return yield* checkFailed(updating);
               verified = {
                 source,
                 listed: false,
@@ -9164,7 +9165,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       codexAccountChanged(source.auth, current.auth))) ||
                   (source.models &&
                     source.models !== current.models &&
-                    (current.lastCatalog || !codexModelsIncomplete(current)) &&
+                    (resolvedRuntime || current.lastCatalog || !codexModelsIncomplete(current)) &&
                     !(current.lastCatalog?.models ?? current.models).some(
                       (model) => model.slug === turnInput.modelSelection.model && !model.isCustom,
                     ))
