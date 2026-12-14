@@ -11,7 +11,6 @@ import {
   ALL_PROJECTS_ROW_KEY,
   buildSidebarProjectsRows,
   manualAllProjectsIndex,
-  sidebarProjectsDragOrder,
   type SidebarProjectsRow,
 } from "./sidebarProjects.logic";
 
@@ -20,11 +19,11 @@ const SIDEBAR_SURFACES = "[data-sidebar='sidebar']";
 
 export type SidebarProjectsListRow = SidebarProjectsRow<SidebarProjectSnapshot>;
 
-/** A row's keys in the manual project order: All projects' own, or its project's members'. */
-function rowOrderKeys(row: SidebarProjectsListRow): ReadonlyArray<string> {
+/** A row as a group in the manual project order: All projects' own key, or its project's members. */
+function rowOrderGroup(row: SidebarProjectsListRow) {
   return row.kind === "all"
-    ? [ALL_PROJECTS_ROW_KEY]
-    : row.project.memberProjects.map((member) => member.physicalProjectKey);
+    ? { memberProjects: [{ physicalProjectKey: ALL_PROJECTS_ROW_KEY, workspaceRoot: "" }] }
+    : row.project;
 }
 
 function sameKeys(left: ReadonlyArray<string> | null, right: ReadonlyArray<string>) {
@@ -105,18 +104,13 @@ export function useSidebarProjectsList(allProjectGroups: ReadonlyArray<SidebarPr
 
   /** Drops the row `activeKey` on `overKey`'s place in the manual order. */
   const moveRow = (activeKey: string, overKey: string) => {
-    const active = shownRows.find((row) => row.key === activeKey);
-    const over = shownRows.find((row) => row.key === overKey);
-    if (!active || !over || active === over) return;
-    reorderProjects(
-      sidebarProjectsDragOrder({ rowOrderKeys: shownRows.map(rowOrderKeys), projectOrder }),
-      rowOrderKeys(active),
-      rowOrderKeys(over),
-    );
+    const from = shownKeys.indexOf(activeKey);
+    const to = shownKeys.indexOf(overKey);
+    if (from < 0 || to < 0 || from === to) return;
+    reorderProjects(shownRows.map(rowOrderGroup), from, to);
     // The dropped row stays where the pointer left it.
     const keys = shownKeys.filter((key) => key !== activeKey);
-    const overIndex = shownRows.indexOf(over);
-    keys.splice(overIndex, 0, activeKey);
+    keys.splice(to, 0, activeKey);
     setHeldOrder(keys);
   };
 

@@ -153,13 +153,19 @@ export const makeFakeMuse = Effect.fn("FakeMuse.make")(function* (options: FakeM
   const host: MuseSdkHost = {
     connection: {
       mintCommandId: () => `${idPrefix}-${++sequence}`,
-      command: (method, params, commandOptions) =>
+      // Cue's SDK overloads these by method, which leaves the parameters without a contextual type.
+      command: ((
+        method: string,
+        params: Record<string, unknown>,
+        commandOptions?: { readonly commandId?: string },
+      ) =>
         respond({
           method,
           params,
           ...(commandOptions?.commandId ? { commandId: commandOptions.commandId } : {}),
-        }),
-      request: (method, params = {}) => respond({ method, params }),
+        })) as MuseSdkHost["connection"]["command"],
+      request: ((method: string, params: Record<string, unknown> = {}) =>
+        respond({ method, params })) as MuseSdkHost["connection"]["request"],
       onNotification: (handler) => {
         listeners.add(handler);
         return () => void listeners.delete(handler);

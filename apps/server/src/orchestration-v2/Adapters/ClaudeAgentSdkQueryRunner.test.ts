@@ -351,17 +351,14 @@ it.effect("times out a CLI that never boots", () =>
 
 it.effect("reports whether Claude took the t3-code MCP server", () =>
   Effect.gen(function* () {
-    const setMcpServers = vi.fn(async (_servers: Record<string, unknown>) => ({
-      added: [],
-      removed: [],
-      errors: {} as Record<string, string>,
-    }));
-    const query = vi.spyOn(ClaudeSdk, "query").mockReturnValue({
-      // Upstream's boot deadline waits for initialization first.
-      initializationResult: async () => undefined,
-      setMcpServers,
-    } as unknown as ClaudeSdk.Query);
-    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+    type McpServersResult = Awaited<ReturnType<ClaudeSdk.Query["setMcpServers"]>>;
+    const answers: Array<() => Promise<McpServersResult>> = [
+      async () => ({ added: [], removed: [], errors: {} }),
+      async () => ({ added: [], removed: [], errors: { "t3-code": "connect ECONNREFUSED" } }),
+      async () => {
+        throw new Error("control request failed");
+      },
+    ];
     const open = Effect.gen(function* () {
       const runner = yield* ClaudeAgentSdkQueryRunner;
       const session = yield* runner.open({
@@ -376,16 +373,21 @@ it.effect("reports whether Claude took the t3-code MCP server", () =>
         },
       });
       return session.t3McpRegistration;
-    }).pipe(Effect.provide(realQueryRunner));
+    }).pipe(
+      Effect.provide(
+        makeTestQueryRunner({
+          query: () =>
+            ({
+              // Upstream's boot deadline waits for initialization first.
+              initializationResult: async () => undefined,
+              setMcpServers: () => answers.shift()!(),
+            }) as unknown as ClaudeSdk.Query,
+        }),
+      ),
+    );
 
     assert.deepEqual(yield* open, { outcome: "attached" });
-    setMcpServers.mockResolvedValueOnce({
-      added: [],
-      removed: [],
-      errors: { "t3-code": "connect ECONNREFUSED" },
-    });
     assert.deepEqual(yield* open, { outcome: "failed", reason: "rejected" });
-    setMcpServers.mockRejectedValueOnce(new Error("control request failed"));
     assert.deepEqual(yield* open, { outcome: "failed", reason: "request_failed" });
   }),
 );

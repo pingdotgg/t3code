@@ -112,19 +112,6 @@ export function manualAllProjectsIndex(input: {
   ).length;
 }
 
-/**
- * The manual order to reorder from after a drag: the rows as shown, each as
- * its order keys, then the rest of the stored order (projects on other computers).
- */
-export function sidebarProjectsDragOrder(input: {
-  readonly rowOrderKeys: ReadonlyArray<ReadonlyArray<string>>;
-  readonly projectOrder: ReadonlyArray<string>;
-}): string[] {
-  const shown = input.rowOrderKeys.flat();
-  const shownSet = new Set(shown);
-  return [...shown, ...input.projectOrder.filter((key) => !shownSet.has(key))];
-}
-
 export type SidebarProjectPick<TThread> =
   | { readonly kind: "stay" }
   | { readonly kind: "thread"; readonly thread: TThread }

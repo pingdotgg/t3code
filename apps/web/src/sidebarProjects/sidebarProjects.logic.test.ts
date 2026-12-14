@@ -4,7 +4,6 @@ import {
   ALL_PROJECTS_ROW_KEY as ALL,
   buildSidebarProjectsRows,
   manualAllProjectsIndex,
-  sidebarProjectsDragOrder,
 } from "./sidebarProjects.logic";
 
 interface TestProject {
@@ -126,14 +125,5 @@ describe("All projects' place", () => {
     expect(
       manualAllProjectsIndex({ projectOrder: ["a", "b-local", "c", ALL], projectOrderKeys }),
     ).toBe(3);
-  });
-
-  it("reorders from the rows as shown, keeping other computers' projects", () => {
-    expect(
-      sidebarProjectsDragOrder({
-        rowOrderKeys: [["b"], [ALL], ["a-local", "a-remote"]],
-        projectOrder: ["elsewhere", "a-local", "b"],
-      }),
-    ).toEqual(["b", ALL, "a-local", "a-remote", "elsewhere"]);
   });
 });
