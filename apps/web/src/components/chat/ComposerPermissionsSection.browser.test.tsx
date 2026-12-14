@@ -170,7 +170,7 @@ it("hands focus back to the composer after picking a permission in a thread pop-
       </OwnerWindowContext>,
       popoutWindow.document.body,
     ),
-    { router: false }, // no routes involved
+    { router: false },
   );
 
   const trigger = popoutWindow.document.querySelector<HTMLButtonElement>("button");
