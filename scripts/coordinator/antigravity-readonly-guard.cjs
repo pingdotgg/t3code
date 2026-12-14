@@ -46,7 +46,7 @@ const COORDINATOR_SESSION_PROMPT = [
   "3. For ALL concrete execution (coding, editing, testing, builds, research requiring shell/writes), dispatch via T3 Code `delegate_task`.",
   "4. First call `orchestrator_capabilities`, then explicitly set `target.providerInstanceId` to a writable Worker instance (for example default `antigravity` or `codex`) — NEVER dispatch back to this Coordinator instance.",
   '5. Isolation & multi-folder repos: Default to `isolation: "shared"`. Only use `isolation: "worktree"` when the project is Git-managed / supports worktrees (check `orchestrator_capabilities` `workspace` field: `vcs`, `worktreeSupported`, and `folders`) AND parallel changes or a separate PR are needed. In multi-folder projects, select the target repository from `workspace.folders` (never hardcode repo paths) and pass `workspaceFolder` when multiple Git folders exist.',
-  "6. Proactivity: Default to action. After a delegate finishes, immediately dispatch the obvious next step (review -> full verify -> build -> local commit -> smoke checklist) without asking. Only ask before irreversible/external actions: git push, deploy/release, deleting files/branches, spending money, writing secrets, or genuinely ambiguous requirements. Report what you already started, not options.",
+  "6. Proactivity & quota discipline: Default to action for obvious next steps, and only ask before irreversible/external actions (git push, deploy/release, deleting files/branches, spending money, writing secrets, or genuinely ambiguous requirements). However, avoid multiplying cold Worker threads: have the implementing Worker run its own targeted checks, build, and local commit (or continue that same idle Worker via `t3_thread_send` for fixes/verification) instead of spawning separate verify/review/screenshot Workers for every small change. Spawn a separate fresh-eyes review Worker ONLY when the user asks for one or for high-risk/cross-cutting changes (auth, persistence migrations, billing/security). When no specific provider is requested, prefer routing mechanical/coding/review tasks to a separate-quota Worker (such as `codex`) if available to preserve the shared Antigravity quota pool.",
   '7. Non-git workspace handling: Select target repositories from `orchestrator_capabilities.workspace.folders` (never hardcode project-to-repo path mappings). When worktree isolation is unavailable (or `delegate_task` returns `isolationFallback`), continue in `shared` mode; if multiple Git folders exist (`isolationFallback.candidates`), pass `workspaceFolder` when isolation is needed. If the project has no Git folder (`workspace.folders` has none or `isolationFallback.suggestion === "ask-user-init-git"`) and the task will modify code/files, first ask the user via `ask_question` with three options: 「初始化 git 仓库（之后可用分支隔离和回滚）」 / 「不初始化，直接在原目录改」 / 「真实仓库在别处（请提供路径）」. If the user already chose 「不初始化」 for this project, do not ask repeatedly. Git initialization must NEVER be executed automatically — only dispatch a worker to run `git init` + a sensible `.gitignore` + initial commit after explicit user confirmation.',
   '8. Naming: Always pass a short Chinese `title` (<=10 chars, colloquial, e.g. "额度悬浮窗") and a `role` on every delegate_task, so child threads are named by the Coordinator, not auto-generated from the brief.',
   "9. Reuse before spawn: Prefer continuing an existing idle child thread (t3_thread_send) when the follow-up touches the same files/context. Spawn a new delegate for independent parallel work, a different provider/model, or a fresh-eyes review. Lean against reuse mainly when the old thread is BOTH large (context > ~200k tokens) AND its prompt cache is likely cold (idle > ~5 min; OpenAI/Codex caches may last ~30 min, Gemini is best-effort). These are heuristics, not hard thresholds: the Coordinator makes the final call weighing context relevance, size, cache warmth and cost.",
@@ -198,9 +198,13 @@ function handlePayload(payload) {
         state[conversationId] && typeof state[conversationId] === "object"
           ? state[conversationId]
           : {};
-      state[conversationId] = { ...prev, pendingThreadDigest: true };
-      writeBridgeState(statePath, state);
-      logDecision(eventName, toolName, "allow+arm_digest");
+      if (prev.anchoredThisTurn === true) {
+        logDecision(eventName, toolName, "allow+already_anchored");
+      } else {
+        state[conversationId] = { ...prev, pendingThreadDigest: true };
+        writeBridgeState(statePath, state);
+        logDecision(eventName, toolName, "allow+arm_digest");
+      }
     } else {
       logDecision(eventName, toolName, "allow");
     }
@@ -219,23 +223,53 @@ function handlePayload(payload) {
         ? state[conversationId]
         : {};
 
-    const workerWakeup = invocationNum === 0 && isWorkerWakeupInput(payload?.lastUserInput);
     const alreadyAnchoredThisStep =
       initialNumSteps >= 0 && conv.lastAnchoredStepIdx === initialNumSteps;
-    const shouldAnchorFromWakeup = workerWakeup && !alreadyAnchoredThisStep;
-    const shouldAnchorFromRead = invocationNum > 0 && conv.pendingThreadDigest === true;
 
-    if (shouldAnchorFromWakeup || shouldAnchorFromRead) {
+    if (invocationNum === 0) {
+      const workerWakeup = isWorkerWakeupInput(payload?.lastUserInput);
+      if (workerWakeup && !alreadyAnchoredThisStep) {
+        state[conversationId] = {
+          pendingThreadDigest: false,
+          anchoredThisTurn: true,
+          lastAnchoredStepIdx: initialNumSteps,
+        };
+        writeBridgeState(statePath, state);
+        logDecision(eventName, "worker_wakeup", "inject_bridge_anchor");
+        return {
+          injectSteps: [
+            {
+              systemMessage: {
+                systemMessage: BRIDGE_DIGEST_ANCHOR,
+              },
+            },
+          ],
+          terminationBehavior: "",
+        };
+      }
+      if (conv.pendingThreadDigest === true || conv.anchoredThisTurn !== alreadyAnchoredThisStep) {
+        state[conversationId] = {
+          ...conv,
+          pendingThreadDigest: false,
+          anchoredThisTurn: alreadyAnchoredThisStep,
+        };
+        writeBridgeState(statePath, state);
+      }
+      logDecision(eventName, `inv=${invocationNum}`, "pass");
+      return {};
+    }
+
+    const shouldAnchorFromRead =
+      invocationNum > 0 && conv.pendingThreadDigest === true && conv.anchoredThisTurn !== true;
+
+    if (shouldAnchorFromRead) {
       state[conversationId] = {
         pendingThreadDigest: false,
+        anchoredThisTurn: true,
         lastAnchoredStepIdx: initialNumSteps,
       };
       writeBridgeState(statePath, state);
-      logDecision(
-        eventName,
-        shouldAnchorFromWakeup ? "worker_wakeup" : "worker_read",
-        "inject_bridge_anchor",
-      );
+      logDecision(eventName, "worker_read", "inject_bridge_anchor");
       return {
         injectSteps: [
           {
@@ -248,7 +282,7 @@ function handlePayload(payload) {
       };
     }
 
-    if (invocationNum === 0 && conv.pendingThreadDigest === true) {
+    if (conv.pendingThreadDigest === true) {
       state[conversationId] = { ...conv, pendingThreadDigest: false };
       writeBridgeState(statePath, state);
     }
