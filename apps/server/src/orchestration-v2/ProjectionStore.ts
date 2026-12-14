@@ -8961,15 +8961,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
-    // Every committed projection write appends a thread event, so the newest event across the
-    // index's threads identifies its snapshot; apply also drops entries for replayed writes. Call
-    // inside the read transaction. Without the index hint SQLite walks every newer V2 event.
-    const latestThreadEventSequence = (threadId: ThreadId, threadIds: ReadonlyArray<ThreadId>) =>
+    // Idle subagent cleanup deletes local items without appending an event. Check the trigger-
+    // maintained count too. A fork source is never eligible. Call inside the read transaction.
+    const latestThreadEventSequence = (threadId: ThreadId, index: TimelineIndex) =>
       sql<{ sequence: number }>`SELECT COALESCE(MAX(sequence), 0) AS sequence
         FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
         WHERE application_event_version = 2
-        AND aggregate_kind = 'thread' AND stream_id IN ${sql.in(threadIds)}`.pipe(
-        Effect.map((rows) => rows[0]?.sequence ?? 0),
+        AND aggregate_kind = 'thread' AND stream_id IN ${sql.in(index.threadIds)}
+        ${
+          index.records.thread.lineage.relationshipToParent === "subagent"
+            ? sql`HAVING COALESCE((SELECT item_count FROM orchestration_v2_projection_thread_item_counts
+            WHERE thread_id = ${threadId}), 0) = ${index.local.length}`
+            : sql``
+        }`.pipe(
+        Effect.map((rows) => rows[0]?.sequence),
         Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
       );
     const readSnapshotTimelineIndex = Effect.fn("ProjectionStore.readSnapshotTimelineIndex")(
@@ -8978,13 +8983,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const cached = timelineIndexes.get(key);
         const index =
           cached !== undefined &&
-          (yield* latestThreadEventSequence(threadId, cached.index.threadIds)) === cached.sequence
+          (yield* latestThreadEventSequence(threadId, cached.index)) === cached.sequence
             ? cached.index
             : yield* readTimelineIndex(threadId, new Set(), includeAttempts);
         const sequence =
           index === cached?.index
             ? cached.sequence
-            : yield* latestThreadEventSequence(threadId, index.threadIds);
+            : yield* latestThreadEventSequence(threadId, index);
+        if (sequence === undefined) return index;
         timelineIndexes.delete(key);
         timelineIndexes.set(key, { sequence, index });
         const oldest = timelineIndexes.keys().next();
@@ -9174,7 +9180,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const cached = timelineIndexes.get(timelineIndexCacheKey(threadId, includePersistentOutput));
       if (
         cached !== undefined &&
-        (yield* latestThreadEventSequence(threadId, cached.index.threadIds)) === cached.sequence
+        (yield* latestThreadEventSequence(threadId, cached.index)) === cached.sequence
       )
         return null;
       // Checked in SQL, so a fork loads no runs and no thread here before the full index does.

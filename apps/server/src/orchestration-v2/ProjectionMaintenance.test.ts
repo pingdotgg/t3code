@@ -24,6 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { Provider, Story, Thread } from "./story/Story.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
@@ -155,7 +156,7 @@ function subagentEvents(
   now: DateTime.Utc,
   revision: number,
   eventSuffix = String(revision),
-): ReadonlyArray<OrchestrationV2DomainEvent> {
+) {
   const id = NodeId.make("subagent:turn-item-compaction");
   const prompt = revision === 0 ? "Review prompt A. ".repeat(40) : "Review prompt B. ".repeat(40);
   const progress = `Review progress ${revision}`;
@@ -223,7 +224,7 @@ function subagentEvents(
         result: null,
       },
     },
-  ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>;
+  ] as const satisfies ReadonlyArray<OrchestrationV2DomainEvent>;
 }
 
 const insertRunningRunUpdate = (threadId: ThreadId) =>
@@ -562,5 +563,115 @@ it.effect("an interrupted purge leaves a stream that still decodes", () =>
 
     const stream = yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect);
     assert.equal(Array.from(stream).at(-1)?.event.type, "thread.deleted");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "prunes a delivered delegate atomically and keeps its task and cached timeline usable",
+  () =>
+    Effect.gen(function* () {
+      const parent = Thread.ref("parent");
+      const worker = Thread.ref("worker");
+      yield* Story.make()(
+        Story.runningTurn(parent, "Start"),
+        Story.when(Thread.delegate(parent, "Check sources", { as: worker })),
+        Story.turnStarts(worker),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(
+          Provider.commandItem(worker, { id: "command", command: "git diff", status: "completed" }),
+        ),
+        Story.emit(Provider.assistantMessage(worker, "Review complete")),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.turnStarts(parent, /Review complete/),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const before = yield* store.getThreadProjection(parent);
+      const child = before.subagents[0]!.childThreadId!;
+      const original = yield* store.getThreadProjection(child);
+      const answer = original.turnItems.find((item) => item.type === "assistant_message")!;
+      // An attachment lookup populates the full timeline cache.
+      const timeline = store.getTimelinePage(child, { limit: 10, attachmentId: "missing" });
+      const initial = (yield* timeline).totalItems;
+      yield* maintenance.pruneEventStore();
+      yield* TestClock.adjust("13 days");
+      assert.equal((yield* maintenance.pruneEventStore()).purgedRowCount, 0);
+      yield* TestClock.adjust("1 day");
+      yield* sql`CREATE TRIGGER fail_cleanup BEFORE DELETE ON orchestration_v2_turn_item_positions
+      BEGIN SELECT RAISE(ABORT, 'interrupted'); END`;
+      yield* maintenance.pruneEventStore().pipe(Effect.flip);
+      assert.deepEqual(yield* store.getThreadProjection(child), original);
+      yield* sql`DROP TRIGGER fail_cleanup`;
+
+      assert.isAbove((yield* maintenance.pruneEventStore()).purgedRowCount, 0);
+      assert.deepEqual(yield* store.getThreadProjection(parent), before);
+      assert.equal((yield* timeline).totalItems, initial - 1);
+      const kept = original.turnItems.filter((item) => item.type !== "command_execution");
+      assert.deepEqual((yield* store.getThreadProjection(child)).turnItems, kept);
+      assert.deepEqual(yield* store.getTurnItem({ threadId: child, itemId: answer.id }), answer);
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM orchestration_v2_turn_item_positions WHERE thread_id = ${child}`,
+        kept.length,
+      );
+      assert.equal((yield* maintenance.pruneEventStore()).purgedRowCount, 0);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps native work while the parent is pinned or its task is missing a result", () =>
+  Effect.gen(function* () {
+    const parent = Thread.ref("native-parent");
+    yield* Story.make()(
+      Story.runningTurn(parent, "Review"),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+    const now = yield* DateTime.now;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const { thread, runs } = yield* store.getThreadRecords(parent, ["runs"]);
+    const [task, card] = subagentEvents(parent, now, 0);
+    const child = Thread.ref("native");
+    const completed = {
+      runId: runs[0]!.id,
+      childThreadId: child,
+      status: "completed" as const,
+      result: "Review complete",
+      completedAt: now,
+    };
+    const sink = yield* EventSink.EventSinkV2;
+    yield* sink.write({
+      events: [
+        { ...task, payload: { ...task.payload, ...completed, result: null } },
+        { ...card, payload: { ...card.payload, ...completed, nodeId: task.payload.id } },
+        threadCreated(
+          {
+            ...thread,
+            id: child,
+            createdBy: "agent",
+            creationSource: "provider",
+            lineage: {
+              ...thread.lineage,
+              parentThreadId: parent,
+              relationshipToParent: "subagent",
+            },
+            forkedFrom: { type: "node", nodeId: task.payload.id },
+          },
+          now,
+        ),
+        itemEvent(child, now, itemSpecs[1], 69),
+      ],
+    });
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const sql = yield* SqlClient.SqlClient;
+    yield* maintenance.pruneEventStore();
+    yield* TestClock.adjust("14 days");
+    assert.equal((yield* maintenance.pruneEventStore()).purgedRowCount, 0);
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result',${completed.result})`;
+    const pin =
+      sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,'$.pinnedAt',updated_at)
+      WHERE thread_id=${parent}`.pipe(Effect.asVoid, Effect.orDie);
+    assert.equal((yield* maintenance.pruneEventStore(pin)).purgedRowCount, 0);
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_remove(payload_json,'$.pinnedAt') WHERE thread_id=${parent}`;
+    assert.isAbove((yield* maintenance.pruneEventStore()).purgedRowCount, 0);
   }).pipe(Effect.provide(layerTest)),
 );

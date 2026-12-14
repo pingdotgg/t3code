@@ -19,3 +19,7 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 - **Permissions**: A delegated subagent can never exceed its parent thread's [permission mode](./permission-modes.md).
 - **PR watching**: Subagents cannot watch pull requests—the parent thread watches PRs instead.
 - **Linked machines**: Delegating to a linked machine runs a regular thread on that host and wakes the parent when done; you can watch it live (read-only) without pairing directly ([Read a linked machine's threads](./remote-access.md#read-a-linked-machines-threads)).
+
+## Older subagent timelines
+
+After both the parent and child have been idle for 14 days, T3 Code can permanently remove tool calls, reasoning, and progress messages from a completed subagent. The prompt, final answer, and task details stay available. Pin the parent or child to prevent this cleanup. T3 Code skips children you have messaged directly and children whose history a fork uses.
