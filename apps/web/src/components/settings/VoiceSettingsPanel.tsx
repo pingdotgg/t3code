@@ -1889,6 +1889,7 @@ export function VoiceSettingsPanel() {
             />
             <SettingsRow
               {...setting("voice-recording-sounds")}
+              devicePreference
               title={gt`Recording sounds`}
               description={gt`Play a sound when dictation starts and stops.`}
               control={
