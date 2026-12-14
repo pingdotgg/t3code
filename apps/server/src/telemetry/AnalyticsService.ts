@@ -28,11 +28,9 @@ export class AnalyticsService extends Context.Service<
 /** @public */
 export const make = Effect.succeed(
   AnalyticsService.of({
-    record: Effect.fn("AnalyticsService.record")(function* () {
-      return false;
-    }),
+    record: Effect.fn("AnalyticsService.record")(() => Effect.succeed(false)),
     flush: Effect.void,
-    recordOwners: Effect.fn("AnalyticsService.recordOwners")(function* () {}),
+    recordOwners: Effect.fn("AnalyticsService.recordOwners")(() => Effect.void),
   }),
 );
 
