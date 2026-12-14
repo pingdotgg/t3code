@@ -1172,6 +1172,12 @@ export const OrchestrationV2Subagent = Schema.Struct({
     "cancelled",
     "interrupted",
   ]),
+  /**
+   * An `idle` provider-native child that is still alive and waits to be woken, such as an
+   * Antigravity swarm worker on `swarm_wait`. It stays `idle` so it holds neither its run nor its
+   * thread open; clients show it as waiting.
+   */
+  parked: Schema.optional(Schema.Literal(true)),
   progress: Schema.optional(Schema.String),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
@@ -1183,6 +1189,13 @@ export const OrchestrationV2Subagent = Schema.Struct({
   resultOmitted: DedupedBodyMarker,
 });
 export type OrchestrationV2Subagent = typeof OrchestrationV2Subagent.Type;
+
+/** The status to show for a subagent: a parked child reads as waiting, not as finished. */
+export function orchestrationV2SubagentDisplayStatus(
+  subagent: Pick<OrchestrationV2Subagent, "status" | "parked">,
+): OrchestrationV2Subagent["status"] {
+  return subagent.status === "idle" && subagent.parked === true ? "waiting" : subagent.status;
+}
 
 export function isOrchestrationV2WorkActive(
   status: OrchestrationV2ExecutionNode["status"],
@@ -3897,6 +3910,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     queuedRunId: RunId,
     targetRunId: RunId,
+    /** A scheduled task's own promotion: refused unless it steers the turn as is. */
+    unattended: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("queue.resume"),

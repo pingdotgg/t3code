@@ -1,7 +1,9 @@
 import { githubHeadingSlug } from "./markdownFragments";
 
-// Footnotes, raw HTML, container directives and display math can tie blocks together.
-const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$|\\\[)|\[\^/m;
+// Footnotes, container directives and display math can tie blocks together.
+const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?::::|\$\$|\\\[)|\[\^/m;
+// So can a raw HTML block, which is only code when a fence holds it.
+const HTML_BLOCK_PATTERN = /^ {0,3}<[A-Za-z!?/]/m;
 // Link definitions apply document-wide, even inside quotes or list items and with multiline labels.
 const REFERENCE_DEFINITION_PATTERN =
   /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
@@ -82,13 +84,6 @@ interface ScanResult {
 function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): ScanResult | null {
   const startOffset = base?.prefix.length ?? 0;
   const source = startOffset === 0 ? text : text.slice(startOffset);
-  const tailMayHaveHtml = source.includes("<");
-  const mayHaveHtml = (base?.mayHaveHtml ?? false) || tailMayHaveHtml;
-
-  // The finished headings were split assuming no raw HTML could reuse their ids.
-  if (base !== null && !base.mayHaveHtml && tailMayHaveHtml && base.hadFormattedHeading)
-    return null;
-
   // remark-parse strips a leading BOM before recognizing the first heading.
   if (
     (startOffset === 0 && source.startsWith("\ufeff")) ||
@@ -110,17 +105,16 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   let hadFormattedHeading = base?.hadFormattedHeading ?? false;
   let checkpointStart = 0;
   let checkpointHadFormattedHeading = hadFormattedHeading;
+  // Whether a "<" sits outside code fences, where it may be raw HTML.
+  let mayHaveHtml = base?.mayHaveHtml ?? false;
+  let checkpointMayHaveHtml = mayHaveHtml;
   const keysSinceCheckpoint: Array<string> = [];
 
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
     // Simple code and bold identifiers keep the same slug because it drops backticks and stars.
-    // Raw HTML can supply its own ids, so keep those documents on the whole-message path.
     const remainingSyntax = headingText.replace(/`[\w.-]+`|\*\*[a-zA-Z0-9.-]+\*\*/g, "x");
-    if (remainingSyntax !== headingText) {
-      hadFormattedHeading = true;
-      if (mayHaveHtml) return true;
-    }
+    if (remainingSyntax !== headingText) hadFormattedHeading = true;
     if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(remainingSyntax)) return true;
     const key = githubHeadingSlug(headingText);
     if (!key) return false;
@@ -139,13 +133,17 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   let paragraphHasHtml = false;
   for (const line of source.split("\n")) {
     const opener = FENCE_PATTERN.exec(line)?.[1];
+    // An insight's fences are left to the renderer, which quotes them.
+    const isFencedCode = fence !== null && insightIndent === null;
     const mayUnderline = afterContentLine;
     afterContentLine = false;
     if (fence !== null) {
       // A line left of an indented fence may end the list item holding it, which isn't tracked.
       if (/\S/.test(line.slice(0, fenceIndent))) {
-        const rest = source.slice(lineStart).split("\n");
-        for (const restLine of rest) {
+        const rest = source.slice(lineStart);
+        if (HTML_BLOCK_PATTERN.test(rest)) return null;
+        mayHaveHtml ||= rest.includes("<");
+        for (const restLine of rest.split("\n")) {
           if (headingNeedsWholeDocument(restLine)) return null;
         }
         break;
@@ -177,6 +175,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         checkpointStart = lineStart;
         keysSinceCheckpoint.length = 0;
         checkpointHadFormattedHeading = hadFormattedHeading;
+        checkpointMayHaveHtml = mayHaveHtml;
       }
       if (headingNeedsWholeDocument(line, mayUnderline)) return null;
       if (UNCLOSED_HTML_PATTERN.test(line)) {
@@ -192,6 +191,10 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       fence = opener ?? null;
       if (opener) fenceIndent = line.indexOf(opener);
     }
+    if (!isFencedCode && line.includes("<")) {
+      if (HTML_BLOCK_PATTERN.test(line)) return null;
+      mayHaveHtml = true;
+    }
     if (!afterContentLine) {
       if (
         paragraphHasHtml &&
@@ -203,6 +206,8 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     }
     lineStart += line.length + 1;
   }
+  // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
+  if (hadFormattedHeading && mayHaveHtml) return null;
   blocks.push(source.slice(blockStart));
 
   let checkpoint: StreamBlockCheckpoint | null = base;
@@ -211,13 +216,12 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       headingKeys.delete(key);
     }
     const newBlockStart = startOffset + checkpointStart;
-    const newlyFinished = source.slice(0, checkpointStart);
     checkpoint = {
       prefix: text.slice(0, newBlockStart),
       finishedBlocks: blocks.slice(0, -1),
       headingKeys,
       hadFormattedHeading: checkpointHadFormattedHeading,
-      mayHaveHtml: (base?.mayHaveHtml ?? false) || newlyFinished.includes("<"),
+      mayHaveHtml: checkpointMayHaveHtml,
     };
   }
   return { blocks, checkpoint };
