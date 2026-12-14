@@ -3566,6 +3566,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Aus dem Cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -3649,6 +3650,9 @@
   "d6e16bc660376879": ["Läuft · ", ["label"]],
   "82aeb2358dc16045": ["Wartet auf ", ["groups"]],
   "1bd9dfcadea4c554": ["Führt ", ["groups"], " aus"],
+  "4b4347a583a51a97": "Braucht dich",
+  "2b33fbdee40824e8": "Braucht dich",
+  "94d9357656f20c22": ["Wartet auf dich · ", ["tasks"]],
   "d0a56145cb89b208": "Wartet auf einen Subagenten",
   "b20c254fc4f4c948": "Führt einen Subagenten aus",
   "70e182db5b885c48": "Wartet auf einen Befehl",
@@ -9739,9 +9743,6 @@
   "a8175464e9a87042": "Weitere Genehmigungsoptionen",
   "6c11f1262e9345cf": "Frage und Optionen anzeigen",
   "8d81f55316b149aa": "Frage und Optionen ausblenden",
-  "4664bc74668eba7f": "Frage",
-  "495fcf43280549d1": [["provider"], " braucht eine Antwort"],
-  "f2491d1cd8ba6272": "Der Agent braucht eine Antwort",
   "2b5e43938bc6c7cf": "Frage ohne Antwort schließen",
   "22fd06b218d9da8a": "Wird gesendet...",
   "90fb00d7799dd2a1": "Senden",
@@ -10203,8 +10204,6 @@
   "06eaa31e4413f4f0": "Übergeordneten Thread öffnen",
   "54667f9a590bed16": "Frühere Runden laden",
   "95e434270986b514": "Frühere Runden werden geladen…",
-  "d4f75b155683fe16": "Übersprungene Runden werden geladen…",
-  "d97ed11658559960": "Übersprungene Runden laden",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " Tokens"],
   "be8f34b3eb795bd9": "Arbeit konnte nicht geladen werden. Klicke zum Wiederholen.",
   "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
@@ -10539,6 +10538,7 @@
   "aae1e87a3919b642": "Möglicherweise ist der Speicher knapp. „Stopp erzwingen“ beendet seine Prozesse.",
   "e9d48e7c2bae2f68": "Stopp wird erzwungen...",
   "b9a547b1936fb658": "Stopp erzwingen",
+  "b1ce6149856a7fd3": "Wartet auf dich",
   "3ec95125ff90f5aa": [
     "Wartet · ",
     {
@@ -13396,6 +13396,7 @@
   ],
   "e91952ce5869d80c": "jetzt",
   "216ab7514aea1d61": "Ohne Agenten starten",
+  "3ea437f214bc0c1d": "Zurück",
   "b089e0792d542bed": [
     "T3 Code erfasst pseudonyme Produktnutzungsdaten, um die App zu verbessern. Wie du widersprichst, steht in der",
     " ",
@@ -17590,7 +17591,7 @@
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
   "b02798098387a77e": "Behaltene übersprungene Läufe",
   "bb45f1f3e73b1a88": "Gemischt",
-  "1fdf38562bbcf86e": "Nach einer Claude- oder Codex-Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen. Tab übernimmt sie. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Erfordert Codex 0.165+. Claude-Threads werden nach einem Neustart aktualisiert.",
+  "8c876bf61f962449": "Nach einer Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen, sofern der Anbieter das unterstützt. Im Web und auf dem Desktop übernimmt Tab sie, auf Mobilgeräten die Leertaste. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Offene Threads übernehmen eine Änderung eventuell erst nach einem Neustart.",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "4674823505f89562": "Agenten erreichen HTTP-MCP-Server über T3 Code, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
@@ -18379,6 +18380,7 @@
   "e466d65f3252de93": [["provider"], " konnte nicht aktualisiert werden"],
   "f3d22b20bb1626fd": "Der Update-Befehl des Anbieters konnte nicht gestartet werden.",
   "bf8dc75bfb03ff52": "Anbieterinstanz konnte nicht aktualisiert werden",
+  "16cd2351d95d9dbc": "Diese Einstellung gibt es in der T3 Code-Version dieser Umgebung nicht mehr.",
   "1e152e52e1854268": "Diese Umgebung unterstützt diese Einstellung nicht. Aktualisiere T3 Code dort.",
   "169deb753849aaea": ["Die Anbieterinstanz ", ["provider"], " entfernen?"],
   "c7cbf68c5346e288": "Anbieterinstanz konnte nicht gelöscht werden",
@@ -21606,7 +21608,6 @@
       }
     ]
   ],
-  "4eee0e126aaba815": "Aufgeweckt-Hinweis schließen",
   "2e39e8c8279662d7": "Thread jetzt aufwecken",
   "a8f30f631e2b010e": "Wartet auf die Synchronisierung mit seiner Umgebung",
   "374dac09151d4578": "Ausstehend",
@@ -21628,7 +21629,6 @@
   "b0b811c800c8af57": "Thread loslösen",
   "4851fe12e61ec84b": "Aufgeweckt-Hinweis schließen",
   "4fca00950ff1db87": "Titel wird neu generiert",
-  "6bf3499c98fc67f2": "Aufgeweckt",
   "467c8192b9726ba6": "Erledigt aufheben",
   "9e8470dfcf1004d6": "Thread erledigen",
   "a50ebf873ed7e8af": [
@@ -23460,6 +23460,12 @@
   "a045b52b2f442f74": "Commit-SHA kopiert",
   "04e228d8ab05eeb2": "Commit-SHA konnte nicht kopiert werden",
   "10f133661b6c6ca9": "Link kopieren: Rechtes Panel oder Thread",
+  "cb6e80b32c4159b4": "Einreihen",
+  "a49146194dd37d55": "Wartet, bis die aktuelle Runde endet, und startet dann eine neue Runde.",
+  "db00c929f2ff47c0": "Umlenken oder starten",
+  "8f978068b714399f": "Lenkt die aktuelle Runde um, wenn sie neue Eingaben annehmen kann. Andernfalls verhält es sich wie „Einreihen“, das eine neue Runde startet, wenn der Thread inaktiv ist.",
+  "7434809c62781474": "In Warteschlange",
+  "bbf04c5214fca9bb": "Zustellung",
   "0f383e3376d7de0b": ["Zugriff auf ", ["target"], " wird geprüft…"],
   "375a5129f8602c27": [["target"], " ist in dieser App ausgeschaltet."],
   "99cddd640ca89e9f": "Einschalten, um ohne Kopplungscode zu verknüpfen.",
@@ -23540,5 +23546,13 @@
   "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
   "c38ec1ad5100c82e": "Manuelles Update erforderlich",
   "bfd4ecb7c3b3287e": "Downloads öffnen",
-  "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."]
+  "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."],
+  "280f5129804c69ed": [["label"], " (optional)"],
+  "025dcc42eb22e58a": "Threads bei deiner letzten Nachricht öffnen",
+  "3b2d9ef9d4799c03": "Threads öffnen",
+  "a4b4399b75cd2179": "Zeigt deine letzte Nachricht oben und die Antwort darunter, statt ans Ende zu springen.",
+  "1b8cfc667adcf52e": "Threads bei deiner letzten Nachricht öffnen auf Standard zurücksetzen",
+  "e49e4b1059a2797c": "scrollen position anker springen unten ende letzte nachricht antwort anfang lesen",
+  "f2e105ed82b1ed6f": "Übersprungene Einträge werden geladen…",
+  "6b499328e2821246": "Übersprungene Einträge laden"
 }
