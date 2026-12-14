@@ -117,6 +117,7 @@ function LimitValue({
           />
         }
         label={sharedNote}
+        disabled={!sharedNote}
       >
         <div
           className={cn(
