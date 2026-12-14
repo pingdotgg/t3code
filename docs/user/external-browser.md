@@ -6,7 +6,7 @@ Agent tabs are tabs the agent opened, and tabs you [hand over](#hand-one-of-your
 
 ## Install the extension
 
-Open **Settings → Browser → Connect your browser**, choose **Install extension**, and pick your browser. Your environment ships the extension, so it always matches the server you run.
+Open **Settings → Browser**. **Your browsers** offers **Install extension** next to each browser on this computer; for any other browser, open **Other ways to pair**, pick the environment, choose **Install extension**, and pick your browser. Your environment ships the extension, so it always matches the server you run.
 
 - **Browser on the same machine as the environment**: T3 Code unpacks the extension and shows the folder and the steps below.
 - **Browser on another machine**: T3 Code shows a command to run there. It downloads the extension into `~/.t3/browser-extension/<browser>` and prints the same steps. There is also a link to the `.zip`.
@@ -19,15 +19,15 @@ Then load it:
 
 ## Pair it with an environment
 
-In the desktop app, **Settings → Browser** lists the browsers on this computer, and **Set up** pairs each one. It asks first which environments to pair with: besides this computer, it can pair the browser with your other environments in one go, wherever you may share access. For an environment where you may not, ask its owner for a pairing link and paste it in the popup. **Connect to more environments** on a browser that is already set up does the same for the rest.
+**Settings → Browser → Your browsers** lists each of your browsers once, with the environments it is connected to. In the desktop app that includes every browser on this computer, and **Set up** pairs one. It asks first which environments to pair with: besides this computer, it can pair the browser with your other environments in one go, wherever you may share access. For an environment where you may not, ask its owner for a pairing link and paste it in the popup. **Manage** on a browser that is already connected does the same for the rest; for a browser on another machine it offers a pairing link per environment instead.
 
-Otherwise, pair it in any of these ways:
+Otherwise, open **Other ways to pair**, pick the environment, and pair it in any of these ways:
 
-- Open T3 Code in that browser on the computer T3 Code runs on, and the extension pairs on its own. Where that list is not shown, **Pair a browser** in **Settings → Browser** opens a link that pairs your default browser the same way. For a T3 Code on another machine, the popup asks first.
+- Open T3 Code in that browser on the computer T3 Code runs on, and the extension pairs on its own. In the web app, **Pair a browser** opens a link that pairs your default browser the same way. For a T3 Code on another machine, the popup asks first.
 - Click the T3 Code icon in the browser's toolbar, open T3 Code in that browser, and choose **Pair with the T3 Code tab that is open**.
-- Choose **Copy pairing link** in **Settings → Browser**, click the T3 Code icon in the browser's toolbar, and paste the link into the popup. A link works once.
+- Choose **Copy pairing link**, click the T3 Code icon in the browser's toolbar, and paste the link into the popup. A link works once.
 
-A paired browser appears under **Connect your browser** with its name, browser, and system. Pairing lets the browser serve agent tabs and nothing else: it cannot read your threads or change settings.
+A paired browser appears under **Your browsers**; a browser on another machine shows with the name you gave it. Pairing lets the browser serve agent tabs and nothing else: it cannot read your threads or change settings.
 
 Agents tell your browsers apart by name, so you can ask for one ("use Helium"). T3 Code names a browser on the same computer after its app. If the name is wrong, or the browser runs on another machine, set it under **Name this browser** in the popup.
 
@@ -88,4 +88,4 @@ Safari has neither protection, so it serves an environment only while the switch
 ## Disconnect
 
 - **A thread**: choose **Use built-in preview** in the thread's Browser panel to return the thread to the built-in browser. The mobile app offers it on any thread that uses one of your browsers.
-- **A browser**: choose **Revoke** next to it in **Settings → Browser**. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. **Remove** in the extension's popup only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.
+- **A browser**: choose **Manage** next to it in **Settings → Browser**, then **Disconnect** next to an environment. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. **Remove** in the extension's popup only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.

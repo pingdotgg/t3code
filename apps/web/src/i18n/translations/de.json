@@ -23648,8 +23648,6 @@
     ]
   ],
   "6b534eb162c35405": "Verbunden",
-  "17075ae99423a991": [["browser"], " konnte nicht widerrufen werden"],
-  "e111648f700dd25e": "Widerrufen",
   "8c100161d174cd74": "Agenten öffnen Seiten in einem von dir gekoppelten Browser statt in der integrierten Vorschau, sobald einer verbunden ist.",
   "4188ac08f31cc60b": "„Eigenen Browser bevorzugen“ auf Standard zurücksetzen",
   "1ad25441a030d246": "Eigenen Browser bevorzugen",
@@ -23659,7 +23657,6 @@
   "41b03ef216bdd3f2": "Oder die .zip-Datei herunterladen",
   "7b2d432b8f06eafa": "Kopplungslink kopieren",
   "c33d49269f25919d": "Installiere die Erweiterung und kopple sie dann über ihr Popup in der Symbolleiste. Ein gekoppelter Browser stellt nur Agenten-Tabs bereit. Chromium umfasst Chrome, Edge, Brave und Arc; Firefox umfasst Zen.",
-  "03c1a4faba7a4dc0": "Kein Browser ist verbunden.",
   "95160674726394cc": "Dein Browser",
   "abc868b17260ae00": "extern chrome firefox safari erweiterung agenten tabs standard vorschau",
   "42e6f09b5f67cc91": "Deinen Browser verbinden",
@@ -23678,19 +23675,43 @@
   "101701866d439788": "Passiert nichts? Installiere die T3 Code-Erweiterung in diesem Browser, und diese Seite koppelt ihn, ohne dass du den Link erneut öffnen musst.",
   "7f767faec6ae9d3c": "In deinem Standardbrowser geöffnet",
   "eb701f69b01e07d5": ["T3 Code konnte ", ["browser"], " nicht direkt öffnen."],
-  "6dc979e14f151b83": "Nicht eingerichtet",
   "4a17f506df9dc0ea": "Einrichten",
-  "5241471bf2ccd7a9": "Browser auf diesem Computer",
-  "3dc46ce453ef4e98": "Mit weiteren Umgebungen verbinden",
   "4dcc0a103b38196c": "Über T3 Connect noch nicht verfügbar.",
   "578d3ea623a5d51b": "Hier brauchst du die Berechtigung, Zugriff zu teilen und Vorschauen zu steuern. Bitte den Besitzer um einen Kopplungslink und füge ihn im Popup der Erweiterung ein.",
   "2fa3930852ead31e": ["Kopplung mit ", ["environment"], " fehlgeschlagen"],
-  "47690fd5e34a98ab": [["browser"], " mit deinen Umgebungen koppeln"],
   "c647e72869dd48e8": [
     "Agents in den ausgewählten Umgebungen können Tabs in ",
     ["browser"],
     " öffnen. In beaufsichtigten Threads bestätigst du jede neue Website."
   ],
   "69ef4c7d05b13dc9": "Koppeln",
-  "76a78a9812fb337b": "Dieser Computer. Die Kopplungsseite öffnet sich von hier."
+  "76a78a9812fb337b": "Dieser Computer. Die Kopplungsseite öffnet sich von hier.",
+  "0fbc2f67a9e4ccb3": [["browser"], " konnte nicht getrennt werden"],
+  "ad042c2ce4bd26cb": "Deine Browser",
+  "26895edc1cae8590": "Jeder Browser, den du gekoppelt hast, und die Umgebungen, deren Agenten darin Tabs öffnen können.",
+  "e5984bc42423aaf1": "Noch nicht gekoppelt. Einrichten koppelt ihn mit deinen Umgebungen.",
+  "b20ab57bdb5f3afc": ["Verbunden mit ", ["environment"]],
+  "b61b6a6d288ac23f": [
+    "Verbunden mit ",
+    ["environment"],
+    " und ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weiteren"],
+        "other": [["count"], " weiteren"]
+      }
+    ]
+  ],
+  "4f1110f45e3d21f1": "Verwalten",
+  "5fac1e73c54e0d84": "Umgebung zum Koppeln",
+  "9fe2e617cb4e167c": "Noch kein Browser. Installiere unten die Erweiterung und kopple sie dann.",
+  "cb7262890e760c6f": "Andere Wege zum Koppeln",
+  "2ba7da541e542cb3": [["browser"], " einrichten"],
+  "79d24dce70433063": [["browser"], " verwalten"],
+  "1a314090313cde5b": "Dieser Browser läuft auf einem anderen Rechner. Kopiere einen Kopplungslink und füge ihn dort im Popup der Erweiterung ein.",
+  "210fb15851e41271": "Trennen",
+  "1e951d5a6faa6e31": "Fertig",
+  "1aeab1d5a9d82800": "Keine Umgebung passt."
 }

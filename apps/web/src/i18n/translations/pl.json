@@ -25260,8 +25260,6 @@
     ]
   ],
   "6b534eb162c35405": "Połączono",
-  "17075ae99423a991": ["Nie udało się unieważnić ", ["browser"]],
-  "e111648f700dd25e": "Unieważnij",
   "8c100161d174cd74": "Agenci otwierają strony w sparowanej przez Ciebie przeglądarce zamiast we wbudowanym podglądzie, gdy tylko jakaś jest połączona.",
   "4188ac08f31cc60b": "Przywróć domyślną wartość „Preferuj własną przeglądarkę”",
   "1ad25441a030d246": "Preferuj własną przeglądarkę",
@@ -25271,7 +25269,6 @@
   "41b03ef216bdd3f2": "Lub pobierz plik .zip",
   "7b2d432b8f06eafa": "Kopiuj link parowania",
   "c33d49269f25919d": "Zainstaluj rozszerzenie, a potem sparuj je z okienka na pasku narzędzi. Sparowana przeglądarka obsługuje tylko karty agentów. Chromium obejmuje Chrome, Edge, Brave i Arc; Firefox obejmuje Zen.",
-  "03c1a4faba7a4dc0": "Żadna przeglądarka nie jest połączona.",
   "95160674726394cc": "Twoja przeglądarka",
   "abc868b17260ae00": "zewnętrzna chrome firefox safari rozszerzenie karty agenta domyślne podgląd",
   "42e6f09b5f67cc91": "Połącz swoją przeglądarkę",
@@ -25290,19 +25287,45 @@
   "101701866d439788": "Nic się nie dzieje? Zainstaluj rozszerzenie T3 Code w tej przeglądarce, a ta strona ją sparuje bez ponownego otwierania linku.",
   "7f767faec6ae9d3c": "Otwarto w domyślnej przeglądarce",
   "eb701f69b01e07d5": ["T3 Code nie mógł bezpośrednio otworzyć przeglądarki ", ["browser"], "."],
-  "6dc979e14f151b83": "Nieskonfigurowana",
   "4a17f506df9dc0ea": "Skonfiguruj",
-  "5241471bf2ccd7a9": "Przeglądarki na tym komputerze",
-  "3dc46ce453ef4e98": "Połącz z kolejnymi środowiskami",
   "4dcc0a103b38196c": "Jeszcze niedostępne przez T3 Connect.",
   "578d3ea623a5d51b": "Potrzebujesz tu uprawnień do udostępniania dostępu i obsługi podglądów. Poproś właściciela o link parowania i wklej go w okienku rozszerzenia.",
   "2fa3930852ead31e": ["Nie udało się sparować z ", ["environment"]],
-  "47690fd5e34a98ab": ["Sparuj ", ["browser"], " ze swoimi środowiskami"],
   "c647e72869dd48e8": [
     "Agenci w zaznaczonych środowiskach mogą otwierać karty w ",
     ["browser"],
     ". W nadzorowanych wątkach zatwierdzasz każdą nową witrynę."
   ],
   "69ef4c7d05b13dc9": "Sparuj",
-  "76a78a9812fb337b": "Ten komputer. Strona parowania otwiera się stąd."
+  "76a78a9812fb337b": "Ten komputer. Strona parowania otwiera się stąd.",
+  "0fbc2f67a9e4ccb3": ["Nie udało się odłączyć ", ["browser"]],
+  "ad042c2ce4bd26cb": "Twoje przeglądarki",
+  "26895edc1cae8590": "Każda sparowana przeglądarka i środowiska, których agenci mogą w niej otwierać karty.",
+  "e5984bc42423aaf1": "Jeszcze nie sparowano. Skonfiguruj, aby sparować ją ze swoimi środowiskami.",
+  "b20ab57bdb5f3afc": ["Połączono z ", ["environment"]],
+  "b61b6a6d288ac23f": [
+    "Połączono z ",
+    ["environment"],
+    " i ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " innym"],
+        "few": [["count"], " innymi"],
+        "many": [["count"], " innymi"],
+        "other": [["count"], " innymi"]
+      }
+    ]
+  ],
+  "4f1110f45e3d21f1": "Zarządzaj",
+  "5fac1e73c54e0d84": "Środowisko do sparowania",
+  "9fe2e617cb4e167c": "Brak przeglądarek. Zainstaluj rozszerzenie poniżej, a następnie je sparuj.",
+  "cb7262890e760c6f": "Inne sposoby parowania",
+  "2ba7da541e542cb3": ["Skonfiguruj ", ["browser"]],
+  "79d24dce70433063": ["Zarządzaj: ", ["browser"]],
+  "1a314090313cde5b": "Ta przeglądarka działa na innym komputerze. Skopiuj link parowania i wklej go tam w okienku rozszerzenia.",
+  "210fb15851e41271": "Odłącz",
+  "1e951d5a6faa6e31": "Gotowe",
+  "1aeab1d5a9d82800": "Żadne środowisko nie pasuje."
 }

@@ -23281,8 +23281,6 @@
     ]
   ],
   "6b534eb162c35405": "Connected",
-  "17075ae99423a991": ["Could not revoke ", ["browser"]],
-  "e111648f700dd25e": "Revoke",
   "8c100161d174cd74": "Agents open pages in a browser you paired instead of the built-in preview, whenever one is connected.",
   "4188ac08f31cc60b": "Reset prefer your own browser to default",
   "1ad25441a030d246": "Prefer your own browser",
@@ -23292,7 +23290,6 @@
   "41b03ef216bdd3f2": "Or download the .zip",
   "7b2d432b8f06eafa": "Copy pairing link",
   "c33d49269f25919d": "Install the extension, then pair it from its toolbar popup. A paired browser only serves agent tabs. Chromium covers Chrome, Edge, Brave and Arc; Firefox covers Zen.",
-  "03c1a4faba7a4dc0": "No browser is connected.",
   "95160674726394cc": "Your browser",
   "abc868b17260ae00": "external chrome firefox safari extension agent tabs default preview",
   "42e6f09b5f67cc91": "Connect your browser",
@@ -23311,19 +23308,43 @@
   "101701866d439788": "Nothing happening? Install the T3 Code extension in this browser and this page pairs it, without reopening the link.",
   "7f767faec6ae9d3c": "Opened in your default browser",
   "eb701f69b01e07d5": ["T3 Code could not open ", ["browser"], " directly."],
-  "6dc979e14f151b83": "Not set up",
   "4a17f506df9dc0ea": "Set up",
-  "5241471bf2ccd7a9": "Browsers on this computer",
-  "3dc46ce453ef4e98": "Connect to more environments",
   "4dcc0a103b38196c": "Not available over T3 Connect yet.",
   "578d3ea623a5d51b": "You need access to share and to operate previews here. Ask its owner for a pairing link, then paste it in the extension's popup.",
   "2fa3930852ead31e": ["Could not pair with ", ["environment"]],
-  "47690fd5e34a98ab": ["Pair ", ["browser"], " with your environments"],
   "c647e72869dd48e8": [
     "Agents on the checked environments can open tabs in ",
     ["browser"],
     ". On supervised threads, you approve each new site."
   ],
   "69ef4c7d05b13dc9": "Pair",
-  "76a78a9812fb337b": "This computer. The pairing page opens from here."
+  "76a78a9812fb337b": "This computer. The pairing page opens from here.",
+  "0fbc2f67a9e4ccb3": ["Could not disconnect ", ["browser"]],
+  "ad042c2ce4bd26cb": "Your browsers",
+  "26895edc1cae8590": "Each browser you paired, and the environments whose agents can open tabs in it.",
+  "e5984bc42423aaf1": "Not paired yet. Set up pairs it with your environments.",
+  "b20ab57bdb5f3afc": ["Connected to ", ["environment"]],
+  "b61b6a6d288ac23f": [
+    "Connected to ",
+    ["environment"],
+    " and ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more"],
+        "other": [["count"], " more"]
+      }
+    ]
+  ],
+  "4f1110f45e3d21f1": "Manage",
+  "5fac1e73c54e0d84": "Environment to pair with",
+  "9fe2e617cb4e167c": "No browser yet. Install the extension below, then pair it.",
+  "cb7262890e760c6f": "Other ways to pair",
+  "2ba7da541e542cb3": ["Set up ", ["browser"]],
+  "79d24dce70433063": ["Manage ", ["browser"]],
+  "1a314090313cde5b": "This browser runs on another machine. Copy a pairing link and paste it in the extension's popup there.",
+  "210fb15851e41271": "Disconnect",
+  "1e951d5a6faa6e31": "Done",
+  "1aeab1d5a9d82800": "No environment matches."
 }

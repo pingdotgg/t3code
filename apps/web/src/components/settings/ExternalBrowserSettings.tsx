@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { environmentEndpointUrl } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -8,42 +9,56 @@ import {
   type BrowserImportSourceId,
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
-  type ExternalBrowserHostSummary,
   type ExternalBrowserTarget,
   externalBrowserExtensionArchivePath,
   externalBrowserInstallScriptPath,
 } from "@t3tools/contracts";
 import { msg, part, plural, T, useGT } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
 
 import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 import { isElectron } from "~/env";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { useIsClientHostEnvironment } from "~/state/clientHostEnvironment";
 import { authEnvironment } from "~/state/auth";
+import { isClientHostEnvironment, useIsClientHostEnvironment } from "~/state/clientHostEnvironment";
+import { environmentIdsKey } from "~/state/environmentAtomList";
 import { useEnvironmentHttpBaseUrl, useEnvironments } from "~/state/environments";
-import { previewEnvironment, useExternalBrowserSnapshot } from "~/state/preview";
-import { useEnvironmentScope } from "~/state/session";
+import { previewEnvironment, useExternalBrowserSnapshots } from "~/state/preview";
+import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import {
+  preparedConnectionsAtom,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { CommandBlock } from "../CommandBlock";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import {
   createExternalBrowserPairingLink,
+  isReachableByExternalBrowser,
   useCanPairExternalBrowser,
 } from "../ExternalBrowserBridge";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
-import { PairBrowserDialog, isBrowserConnected } from "./PairBrowserDialog";
+import {
+  type BrowserEntry,
+  type BrowserEnvironmentHosts,
+  BrowserEnvironmentsDialog,
+  groupBrowsers,
+  type PairingEnvironment,
+  usePairInstalledBrowser,
+} from "./PairBrowserDialog";
 import { resolveBrowserExtensionPairingUrl } from "./pairingUrls";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { useSettingsScope } from "./SettingsScopeContext";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
@@ -72,7 +87,7 @@ const SOURCE_TARGETS: Readonly<Record<BrowserImportSourceId, ExternalBrowserTarg
   safari: "safari",
 };
 
-type InstallOutcome =
+export type InstallOutcome =
   | { readonly status: "remote" | "installing" }
   | { readonly status: "installed"; readonly directory: string }
   | { readonly status: "failed"; readonly message: string | null };
@@ -147,12 +162,13 @@ function ExternalBrowserInstallMenu({ environmentId }: { readonly environmentId:
 
 /** Unpacks the extension on the environment's machine. */
 function useInstallExtension(
-  environmentId: EnvironmentId,
+  environmentId: EnvironmentId | null,
 ): (target: ExternalBrowserTarget) => Promise<InstallOutcome> {
   const install = useAtomCommand(previewEnvironment.externalBrowserInstall, {
     reportFailure: false,
   });
   return async (target) => {
+    if (environmentId === null) return { status: "failed", message: null };
     const result = await install({ environmentId, input: { target } });
     if (result._tag === "Success") {
       return { status: "installed", directory: result.value.directory };
@@ -415,68 +431,245 @@ function useInstalledBrowsers(): ReadonlyArray<BrowserImportSource> | null {
   return sources;
 }
 
-function LocalBrowserRow({
-  environmentId,
-  source,
-  connected,
-  otherEnvironments,
+/** Reads the environment rows of the page once: their hosts, and whether a browser can pair there. */
+function useBrowserEnvironments() {
+  const gt = useGT();
+  const { environments: all } = useEnvironments();
+  const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
+  const desktop = window.desktopBridge !== undefined;
+  const connected = all
+    .filter((environment) => environment.connection.phase === "connected")
+    .map((environment) => ({
+      environment,
+      local: isClientHostEnvironment(
+        environment.environmentId,
+        hostEnvironmentId,
+        environment.entry.target,
+        desktop,
+      ),
+    }))
+    .toSorted((a, b) => Number(b.local) - Number(a.local));
+  const environments = connected.map(({ environment }) => environment);
+  const ids = environments.map((environment) => environment.environmentId);
+  // One stream per environment, shared with every other reader of these ids.
+  const snapshots = useExternalBrowserSnapshots(ids);
+  const prepared = useAtomValue(preparedConnectionsAtom(environmentIdsKey(ids)));
+  const canShare = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
+  const canOperate = useEnvironmentsWithScope(environments, AuthPreviewOperateScope);
+
+  const pairing = connected.map(({ environment, local }, index): PairingEnvironment => {
+    const id = environment.environmentId;
+    return {
+      environmentId: id,
+      label: settingsScopeEnvironmentLabel(environment, environments),
+      local,
+      blocked: !isReachableByExternalBrowser(prepared[index]!)
+        ? gt`Not available over T3 Connect yet.`
+        : !(canShare.has(id) && canOperate.has(id))
+          ? gt`You need access to share and to operate previews here. Ask its owner for a pairing link, then paste it in the extension's popup.`
+          : null,
+      canRevoke: canShare.has(id),
+    };
+  });
+  const hosts = connected.map(({ environment, local }, index): BrowserEnvironmentHosts => ({
+    environmentId: environment.environmentId,
+    local,
+    hosts: snapshots[index]?.hosts ?? [],
+  }));
+  return { pairing, hosts };
+}
+
+/** The user's browsers, each with where it is connected, and the manual ways to pair one. */
+function YourBrowsers() {
+  const gt = useGT();
+  const { pairing, hosts } = useBrowserEnvironments();
+  // Only the desktop app can open a page in a chosen browser, and only from this computer's environment.
+  const localEnvironmentId =
+    (isElectron ? pairing.find((environment) => environment.local)?.environmentId : null) ?? null;
+  const sources = useInstalledBrowsers();
+  const install = useInstallExtension(localEnvironmentId);
+  const canInstall = useEnvironmentScope(localEnvironmentId, AuthPreviewOperateScope);
+  const pair = usePairInstalledBrowser(localEnvironmentId);
+  const revokeClient = useAtomCommand(authEnvironment.revokeClient, { reportFailure: false });
+
+  const browsers = groupBrowsers(localEnvironmentId === null ? [] : (sources ?? []), hosts);
+  return (
+    <YourBrowsersView
+      browsers={browsers}
+      environments={pairing}
+      launchable={localEnvironmentId !== null}
+      loading={localEnvironmentId !== null && sources === null}
+      canInstall={canInstall}
+      onInstall={install}
+      onPair={pair}
+      onDisconnect={async ({ environmentId, host }) => {
+        const result = await revokeClient({
+          environmentId,
+          input: { sessionId: AuthSessionId.make(host.sessionId) },
+        });
+        if (result._tag === "Failure") {
+          toastManager.add({
+            type: "error",
+            title: gt`Could not disconnect ${{ browser: host.label }}`,
+          });
+        }
+      }}
+      renderPairingLink={(environmentId) => <PairingLinkButton environmentId={environmentId} />}
+      renderOtherWays={(defaultOpen) => (
+        <OtherWaysToPair
+          environments={pairing}
+          launchable={localEnvironmentId !== null}
+          defaultOpen={defaultOpen}
+        />
+      )}
+    />
+  );
+}
+
+export function YourBrowsersView({
+  browsers,
+  environments,
+  launchable,
+  loading,
+  canInstall,
+  onInstall,
+  onPair,
+  onDisconnect,
+  renderPairingLink,
+  renderOtherWays,
 }: {
-  readonly environmentId: EnvironmentId;
-  readonly source: BrowserImportSource;
-  readonly connected: boolean;
-  /** Whether this app reaches environments besides this computer's, which the browser can pair with too. */
-  readonly otherEnvironments: boolean;
+  readonly browsers: ReadonlyArray<BrowserEntry>;
+  readonly environments: ReadonlyArray<PairingEnvironment>;
+  readonly launchable: boolean;
+  /** Still asking the desktop app which browsers this computer has. */
+  readonly loading: boolean;
+  readonly canInstall: boolean;
+  readonly onInstall: (target: ExternalBrowserTarget) => Promise<InstallOutcome>;
+  readonly onPair: ComponentProps<typeof BrowserEnvironmentsDialog>["onPair"];
+  readonly onDisconnect: ComponentProps<typeof BrowserEnvironmentsDialog>["onDisconnect"];
+  readonly renderPairingLink: (environmentId: EnvironmentId) => ReactNode;
+  /** Open from the start when there is no browser to set up. */
+  readonly renderOtherWays: (defaultOpen: boolean) => ReactNode;
 }) {
   const gt = useGT();
-  const canPair = useCanPairExternalBrowser(environmentId);
-  const canInstall = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
-  const install = useInstallExtension(environmentId);
-  const [pairing, setPairing] = useState(false);
+  const setting = useSearchableSetting()("external-browser-connect");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const selected = browsers.find((browser) => browser.key === selectedKey) ?? null;
+  const labels = new Map(
+    environments.map((environment) => [environment.environmentId, environment.label]),
+  );
+  const empty = !loading && browsers.length === 0;
+
+  return (
+    <>
+      <SettingsRow
+        id={setting.id}
+        title={gt`Your browsers`}
+        description={gt`Each browser you paired, and the environments whose agents can open tabs in it.`}
+      >
+        {empty ? (
+          <p className="pt-1 pb-2 text-xs text-muted-foreground">
+            <T>No browser yet. Install the extension below, then pair it.</T>
+          </p>
+        ) : (
+          <ul aria-label={gt`Your browsers`} className="divide-y divide-border/60 pt-1 pb-1">
+            {browsers.map((browser) => (
+              <BrowserRow
+                key={browser.key}
+                browser={browser}
+                connectedTo={[
+                  ...new Set(browser.connections.map((connection) => connection.environmentId)),
+                ].flatMap((id) => labels.get(id) ?? [])}
+                canInstall={canInstall}
+                onInstall={onInstall}
+                onOpen={() => setSelectedKey(browser.key)}
+              />
+            ))}
+          </ul>
+        )}
+      </SettingsRow>
+      {renderOtherWays(empty)}
+      <BrowserEnvironmentsDialog
+        browser={selected}
+        environments={environments}
+        launchable={launchable}
+        onOpenChange={(open) => {
+          if (!open) setSelectedKey(null);
+        }}
+        onPair={onPair}
+        onDisconnect={onDisconnect}
+        renderPairingLink={renderPairingLink}
+      />
+    </>
+  );
+}
+
+function BrowserRow({
+  browser,
+  connectedTo,
+  canInstall,
+  onInstall,
+  onOpen,
+}: {
+  readonly browser: BrowserEntry;
+  /** Labels of the environments it is connected to, in page order. */
+  readonly connectedTo: ReadonlyArray<string>;
+  readonly canInstall: boolean;
+  readonly onInstall: (target: ExternalBrowserTarget) => Promise<InstallOutcome>;
+  readonly onOpen: () => void;
+}) {
+  const gt = useGT();
   const [installOutcome, setInstallOutcome] = useState<InstallOutcome | null>(null);
-  const target = SOURCE_TARGETS[source.id];
+  const target = browser.source === null ? null : SOURCE_TARGETS[browser.source.id];
+  const first = connectedTo[0];
+  const more = connectedTo.length - 1;
+  const summary =
+    first === undefined
+      ? gt`Not paired yet. Set up pairs it with your environments.`
+      : more === 0
+        ? gt`Connected to ${{ environment: first }}`
+        : gt`Connected to ${{ environment: first }} and ${plural(
+            { count: more },
+            { one: part`${{ count: more }} more`, other: part`${{ count: more }} more` },
+          )}`;
 
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2">
       <div className="min-w-0 space-y-0.5">
         <div className="flex items-center gap-1.5">
-          <ConnectionStatusDot dotClassName={connected ? "bg-success" : "bg-muted-foreground/40"} />
-          <span className="truncate text-sm font-medium text-foreground">{source.name}</span>
+          <ConnectionStatusDot
+            dotClassName={first === undefined ? "bg-muted-foreground/40" : "bg-success"}
+          />
+          <span className="truncate text-sm font-medium text-foreground">{browser.name}</span>
+          {browser.detail === null ? null : (
+            <span className="truncate text-sm text-muted-foreground">· {browser.detail}</span>
+          )}
         </div>
-        <p className="text-xs text-muted-foreground">
-          {connected
-            ? gt({ context: "state of a connected browser" })`Connected`
-            : gt({ context: "state of a browser the extension is not paired in" })`Not set up`}
-        </p>
+        <p className="text-xs text-muted-foreground">{summary}</p>
       </div>
       <div className="flex items-center gap-2">
-        {connected ? null : (
+        {first !== undefined || target === null ? null : (
           <Button
             size="xs"
             variant="ghost-muted"
             disabled={!canInstall || installOutcome?.status === "installing"}
             onClick={async () => {
               setInstallOutcome({ status: "installing" });
-              setInstallOutcome(await install(target));
+              setInstallOutcome(await onInstall(target));
             }}
           >
             <T>Install extension</T>
           </Button>
         )}
-        {connected && !otherEnvironments ? null : (
-          <Button size="xs" variant="outline" disabled={!canPair} onClick={() => setPairing(true)}>
-            {connected
-              ? gt`Connect to more environments`
-              : gt({ context: "verb, pairs a browser with T3 Code" })`Set up`}
-          </Button>
-        )}
+        <Button size="xs" variant="outline" onClick={onOpen}>
+          {first === undefined
+            ? gt({ context: "verb, pairs a browser with T3 Code" })`Set up`
+            : gt({ context: "verb, opens where a browser is paired" })`Manage`}
+        </Button>
       </div>
-      <PairBrowserDialog
-        localEnvironmentId={environmentId}
-        source={source}
-        open={pairing}
-        onOpenChange={setPairing}
-      />
-      {installOutcome === null || installOutcome.status === "installing" ? null : (
+      {target === null ||
+      installOutcome === null ||
+      installOutcome.status === "installing" ? null : (
         <div className="min-w-0 basis-full space-y-2 text-xs text-muted-foreground">
           {installOutcome.status === "installed" ? (
             <InstallSteps target={target} directory={installOutcome.directory} />
@@ -491,144 +684,77 @@ function LocalBrowserRow({
   );
 }
 
-/** Each browser this computer has, with a one-click way to pair it. */
-function LocalBrowserList({
-  environmentId,
-  hosts,
+/** Every manual way to pair, for one environment at a time, so the page does not repeat them per environment. */
+export function OtherWaysToPair({
+  environments,
+  launchable,
+  defaultOpen = false,
 }: {
-  readonly environmentId: EnvironmentId;
-  readonly hosts: ReadonlyArray<ExternalBrowserHostSummary>;
-}) {
-  const sources = useInstalledBrowsers();
-  const otherEnvironments = useEnvironments().environments.some(
-    (environment) =>
-      environment.environmentId !== environmentId && environment.connection.phase === "connected",
-  );
-  if (sources === null || sources.length === 0) return null;
-  return (
-    <div className="pt-3">
-      <p className="text-xs font-medium text-muted-foreground">
-        <T>Browsers on this computer</T>
-      </p>
-      <ul className="divide-y divide-border/60">
-        {sources.map((source) => (
-          <LocalBrowserRow
-            key={source.id}
-            environmentId={environmentId}
-            source={source}
-            connected={isBrowserConnected(source, hosts, true)}
-            otherEnvironments={otherEnvironments}
-          />
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function ConnectedBrowserRow({
-  environmentId,
-  host,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly host: ExternalBrowserHostSummary;
+  readonly environments: ReadonlyArray<PairingEnvironment>;
+  /** Each installed browser has its own Set up, so the default-browser link is left out. */
+  readonly launchable: boolean;
+  readonly defaultOpen?: boolean;
 }) {
   const gt = useGT();
-  const canRevoke = useEnvironmentScope(environmentId, AuthAccessWriteScope);
-  const revokeClient = useAtomCommand(authEnvironment.revokeClient, { reportFailure: false });
-  const [revoking, setRevoking] = useState(false);
-  const tabs = gt`${plural(
-    { count: host.tabs.length },
-    {
-      "=0": "No agent tabs",
-      one: part`${{ count: host.tabs.length }} agent tab`,
-      other: part`${{ count: host.tabs.length }} agent tabs`,
-    },
-  )}`;
-  return (
-    <li className="flex items-center justify-between gap-3 py-2">
-      <div className="min-w-0 space-y-0.5">
-        <div className="flex items-center gap-1.5">
-          <ConnectionStatusDot dotClassName="bg-success" />
-          <span className="truncate text-sm font-medium text-foreground">{host.label}</span>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {[
-            host.browserName,
-            host.os,
-            gt({ context: "state of a connected browser" })`Connected`,
-            tabs,
-          ].join(" · ")}
-        </p>
-      </div>
-      <Button
-        size="xs"
-        variant="destructive-outline"
-        disabled={!canRevoke || revoking}
-        onClick={async () => {
-          setRevoking(true);
-          const result = await revokeClient({
-            environmentId,
-            input: { sessionId: AuthSessionId.make(host.sessionId) },
-          });
-          setRevoking(false);
-          if (result._tag === "Failure") {
-            toastManager.add({
-              type: "error",
-              title: gt`Could not revoke ${{ browser: host.label }}`,
-            });
-          }
-        }}
-      >
-        {gt({ context: "verb, ends a paired browser's access" })`Revoke`}
-      </Button>
-    </li>
-  );
-}
+  const [open, setOpen] = useState<boolean | null>(null);
+  const [pickedId, setPickedId] = useState<EnvironmentId | null>(null);
+  const picked =
+    environments.find((environment) => environment.environmentId === pickedId) ??
+    environments.find((environment) => environment.local && environment.blocked === null) ??
+    environments.find((environment) => environment.blocked === null) ??
+    environments[0];
 
-function ExternalBrowserEnvironment({
-  environmentId,
-  label,
-  anchored,
-}: {
-  readonly environmentId: EnvironmentId;
-  /** Names the environment when the page shows more than one. */
-  readonly label: string | null;
-  readonly anchored: boolean;
-}) {
-  const setting = useSearchableSetting()("external-browser-connect");
-  const hosts = useExternalBrowserSnapshot(environmentId)?.hosts ?? [];
-  // Pairing opens the link in a browser here, which only the desktop app can pick.
-  const local = useIsClientHostEnvironment(environmentId);
-  const listsLocalBrowsers = isElectron && local;
   return (
-    <SettingsRow
-      {...(anchored ? { id: setting.id } : {})}
-      title={label ?? setting.title}
-      description={
-        <T>
-          Install the extension, then pair it from its toolbar popup. A paired browser only serves
-          agent tabs. Chromium covers Chrome, Edge, Brave and Arc; Firefox covers Zen.
-        </T>
-      }
-    >
-      {listsLocalBrowsers ? <LocalBrowserList environmentId={environmentId} hosts={hosts} /> : null}
-      <div className="flex flex-wrap items-center gap-2 pt-3 pb-2">
-        <ExternalBrowserInstallMenu environmentId={environmentId} />
-        {listsLocalBrowsers ? null : <PairBrowserButton environmentId={environmentId} />}
-        <PairingLinkButton environmentId={environmentId} />
-      </div>
-      {hosts.length === 0 ? (
-        <p className="pb-2 text-xs text-muted-foreground">
-          <T>No browser is connected.</T>
-        </p>
-      ) : (
-        <ul className="divide-y divide-border/60 pb-1">
-          {hosts.map((host) => (
-            <ConnectedBrowserRow key={host.clientId} environmentId={environmentId} host={host} />
-          ))}
-        </ul>
-      )}
-    </SettingsRow>
+    <Collapsible open={open ?? defaultOpen} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-1.5 rounded-b-xl px-3 text-left text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-panel-open:rounded-none sm:px-4">
+        <ChevronRightIcon
+          aria-hidden
+          className="size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
+        />
+        <T>Other ways to pair</T>
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
+        <div className="space-y-3 border-t border-border/50 px-3 py-3 sm:px-4">
+          <p className="max-w-2xl text-pretty text-xs text-muted-foreground">
+            <T>
+              Install the extension, then pair it from its toolbar popup. A paired browser only
+              serves agent tabs. Chromium covers Chrome, Edge, Brave and Arc; Firefox covers Zen.
+            </T>
+          </p>
+          {picked === undefined ? null : (
+            <div className="flex flex-wrap items-center gap-2">
+              {environments.length > 1 ? (
+                <Select value={picked.environmentId} onValueChange={(value) => setPickedId(value)}>
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full min-w-0 sm:w-56"
+                    aria-label={gt`Environment to pair with`}
+                  >
+                    <SelectValue>{picked.label}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="start" alignItemWithTrigger={false}>
+                    {environments.map((environment) => (
+                      <SelectItem key={environment.environmentId} value={environment.environmentId}>
+                        {environment.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              ) : null}
+              <ExternalBrowserInstallMenu
+                key={`install:${picked.environmentId}`}
+                environmentId={picked.environmentId}
+              />
+              {launchable ? null : <PairBrowserButton environmentId={picked.environmentId} />}
+              <PairingLinkButton
+                key={`link:${picked.environmentId}`}
+                environmentId={picked.environmentId}
+              />
+            </div>
+          )}
+        </div>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }
 
@@ -669,22 +795,10 @@ function PreferExternalBrowserSetting() {
 
 /** Rows for the Browser page: the user's own browsers as a place agents open pages. */
 export function ExternalBrowserSettings() {
-  const { environments, connectedEnvironments } = useSettingsScope();
   return (
     <>
       <PreferExternalBrowserSetting />
-      {connectedEnvironments.map((environment, index) => (
-        <ExternalBrowserEnvironment
-          key={environment.environmentId}
-          environmentId={environment.environmentId}
-          label={
-            connectedEnvironments.length > 1
-              ? settingsScopeEnvironmentLabel(environment, environments)
-              : null
-          }
-          anchored={index === 0}
-        />
-      ))}
+      <YourBrowsers />
     </>
   );
 }

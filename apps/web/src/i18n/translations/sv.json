@@ -23422,8 +23422,6 @@
     ]
   ],
   "6b534eb162c35405": "Ansluten",
-  "17075ae99423a991": ["Det gick inte att återkalla ", ["browser"]],
-  "e111648f700dd25e": "Återkalla",
   "8c100161d174cd74": "Agenter öppnar sidor i en webbläsare som du har parkopplat i stället för den inbyggda förhandsvisningen, när en sådan är ansluten.",
   "4188ac08f31cc60b": "Återställ ”Föredra din egen webbläsare” till standard",
   "1ad25441a030d246": "Föredra din egen webbläsare",
@@ -23433,7 +23431,6 @@
   "41b03ef216bdd3f2": "Eller ladda ned .zip-filen",
   "7b2d432b8f06eafa": "Kopiera parkopplingslänk",
   "c33d49269f25919d": "Installera tillägget och parkoppla det sedan från dess popupfönster i verktygsfältet. En parkopplad webbläsare hanterar bara agentflikar. Chromium omfattar Chrome, Edge, Brave och Arc; Firefox omfattar Zen.",
-  "03c1a4faba7a4dc0": "Ingen webbläsare är ansluten.",
   "95160674726394cc": "Din webbläsare",
   "abc868b17260ae00": "extern chrome firefox safari tillägg agentflikar standard förhandsvisning",
   "42e6f09b5f67cc91": "Anslut din webbläsare",
@@ -23452,19 +23449,43 @@
   "101701866d439788": "Händer inget? Installera T3 Code-tillägget i den här webbläsaren så parkopplar den här sidan den, utan att du öppnar länken igen.",
   "7f767faec6ae9d3c": "Öppnades i din standardwebbläsare",
   "eb701f69b01e07d5": ["T3 Code kunde inte öppna ", ["browser"], " direkt."],
-  "6dc979e14f151b83": "Inte konfigurerad",
   "4a17f506df9dc0ea": "Konfigurera",
-  "5241471bf2ccd7a9": "Webbläsare på den här datorn",
-  "3dc46ce453ef4e98": "Anslut till fler miljöer",
   "4dcc0a103b38196c": "Inte tillgängligt via T3 Connect än.",
   "578d3ea623a5d51b": "Du behöver behörighet att dela åtkomst och styra förhandsvisningar här. Be ägaren om en parkopplingslänk och klistra in den i tilläggets popup.",
   "2fa3930852ead31e": ["Kunde inte parkoppla med ", ["environment"]],
-  "47690fd5e34a98ab": ["Parkoppla ", ["browser"], " med dina miljöer"],
   "c647e72869dd48e8": [
     "Agenter i de markerade miljöerna kan öppna flikar i ",
     ["browser"],
     ". I övervakade trådar godkänner du varje ny webbplats."
   ],
   "69ef4c7d05b13dc9": "Parkoppla",
-  "76a78a9812fb337b": "Den här datorn. Parkopplingssidan öppnas härifrån."
+  "76a78a9812fb337b": "Den här datorn. Parkopplingssidan öppnas härifrån.",
+  "0fbc2f67a9e4ccb3": ["Det gick inte att koppla från ", ["browser"]],
+  "ad042c2ce4bd26cb": "Dina webbläsare",
+  "26895edc1cae8590": "Varje webbläsare du har parkopplat, och de miljöer vars agenter kan öppna flikar i den.",
+  "e5984bc42423aaf1": "Inte parkopplad än. Konfigurera parkopplar den med dina miljöer.",
+  "b20ab57bdb5f3afc": ["Ansluten till ", ["environment"]],
+  "b61b6a6d288ac23f": [
+    "Ansluten till ",
+    ["environment"],
+    " och ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " till"],
+        "other": [["count"], " till"]
+      }
+    ]
+  ],
+  "4f1110f45e3d21f1": "Hantera",
+  "5fac1e73c54e0d84": "Miljö att parkoppla med",
+  "9fe2e617cb4e167c": "Ingen webbläsare än. Installera tillägget nedan och parkoppla det sedan.",
+  "cb7262890e760c6f": "Andra sätt att parkoppla",
+  "2ba7da541e542cb3": ["Konfigurera ", ["browser"]],
+  "79d24dce70433063": ["Hantera ", ["browser"]],
+  "1a314090313cde5b": "Den här webbläsaren körs på en annan dator. Kopiera en parkopplingslänk och klistra in den i tilläggets popup där.",
+  "210fb15851e41271": "Koppla från",
+  "1e951d5a6faa6e31": "Klar",
+  "1aeab1d5a9d82800": "Ingen miljö matchar."
 }

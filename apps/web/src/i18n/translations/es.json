@@ -23585,8 +23585,6 @@
     ]
   ],
   "6b534eb162c35405": "Conectado",
-  "17075ae99423a991": ["No se pudo revocar ", ["browser"]],
-  "e111648f700dd25e": "Revocar",
   "8c100161d174cd74": "Los agentes abren páginas en un navegador que hayas emparejado en lugar de la vista previa integrada, siempre que haya uno conectado.",
   "4188ac08f31cc60b": "Restablecer «Preferir tu propio navegador» al valor predeterminado",
   "1ad25441a030d246": "Preferir tu propio navegador",
@@ -23596,7 +23594,6 @@
   "41b03ef216bdd3f2": "O descarga el .zip",
   "7b2d432b8f06eafa": "Copiar enlace de emparejamiento",
   "c33d49269f25919d": "Instala la extensión y emparéjala desde su ventana emergente en la barra de herramientas. Un navegador emparejado solo sirve pestañas de agentes. Chromium incluye Chrome, Edge, Brave y Arc; Firefox incluye Zen.",
-  "03c1a4faba7a4dc0": "No hay ningún navegador conectado.",
   "95160674726394cc": "Tu navegador",
   "abc868b17260ae00": "externo chrome firefox safari extensión pestañas agente predeterminado vista previa",
   "42e6f09b5f67cc91": "Conecta tu navegador",
@@ -23615,19 +23612,43 @@
   "101701866d439788": "¿No pasa nada? Instala la extensión de T3 Code en este navegador y esta página lo emparejará, sin volver a abrir el enlace.",
   "7f767faec6ae9d3c": "Abierto en tu navegador predeterminado",
   "eb701f69b01e07d5": ["T3 Code no pudo abrir ", ["browser"], " directamente."],
-  "6dc979e14f151b83": "Sin configurar",
   "4a17f506df9dc0ea": "Configurar",
-  "5241471bf2ccd7a9": "Navegadores en este ordenador",
-  "3dc46ce453ef4e98": "Conectar a más entornos",
   "4dcc0a103b38196c": "Aún no está disponible a través de T3 Connect.",
   "578d3ea623a5d51b": "Necesitas permiso para compartir el acceso y operar vistas previas aquí. Pide a su propietario un enlace de vinculación y pégalo en la ventana emergente de la extensión.",
   "2fa3930852ead31e": ["No se pudo vincular con ", ["environment"]],
-  "47690fd5e34a98ab": ["Vincular ", ["browser"], " con tus entornos"],
   "c647e72869dd48e8": [
     "Los agentes de los entornos marcados pueden abrir pestañas en ",
     ["browser"],
     ". En los hilos supervisados, apruebas cada sitio nuevo."
   ],
   "69ef4c7d05b13dc9": "Vincular",
-  "76a78a9812fb337b": "Este ordenador. La página de vinculación se abre desde aquí."
+  "76a78a9812fb337b": "Este ordenador. La página de vinculación se abre desde aquí.",
+  "0fbc2f67a9e4ccb3": ["No se pudo desconectar ", ["browser"]],
+  "ad042c2ce4bd26cb": "Tus navegadores",
+  "26895edc1cae8590": "Cada navegador que vinculaste y los entornos cuyos agentes pueden abrir pestañas en él.",
+  "e5984bc42423aaf1": "Aún no vinculado. Configurar lo vincula con tus entornos.",
+  "b20ab57bdb5f3afc": ["Conectado a ", ["environment"]],
+  "b61b6a6d288ac23f": [
+    "Conectado a ",
+    ["environment"],
+    " y ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " más"],
+        "other": [["count"], " más"]
+      }
+    ]
+  ],
+  "4f1110f45e3d21f1": "Administrar",
+  "5fac1e73c54e0d84": "Entorno con el que vincular",
+  "9fe2e617cb4e167c": "Aún no hay navegadores. Instala la extensión abajo y luego vincúlala.",
+  "cb7262890e760c6f": "Otras formas de vincular",
+  "2ba7da541e542cb3": ["Configurar ", ["browser"]],
+  "79d24dce70433063": ["Administrar ", ["browser"]],
+  "1a314090313cde5b": "Este navegador se ejecuta en otra máquina. Copia un enlace de emparejamiento y pégalo allí en la ventana emergente de la extensión.",
+  "210fb15851e41271": "Desconectar",
+  "1e951d5a6faa6e31": "Listo",
+  "1aeab1d5a9d82800": "Ningún entorno coincide."
 }
