@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { msg } from "gt-react";
 import type {
   Bot,
   BotAvatarColor,
@@ -16,22 +15,9 @@ import { useServerConfigs } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 
 import { BotBlob, type BotSpriteState } from "./BotBlob";
-import { resolveBotAvatarColor, resolveBotAvatarId } from "./botAvatar.logic";
+import { resolveBotAvatarColor, resolveBotCharacter, type BotCharacterId } from "./botAvatar.logic";
 
 export type { BotSpriteState };
-export { resolveBotAvatarId };
-
-export const BOT_MASCOTS = [
-  { id: "pip", name: "Pip", tagline: msg("Robot") },
-  { id: "ember", name: "Ember", tagline: msg("Coffee mug") },
-  { id: "moss", name: "Moss", tagline: msg("Plant pot") },
-  { id: "nova", name: "Nova", tagline: msg("Rocket") },
-  { id: "bolt", name: "Bolt", tagline: msg("Light bulb") },
-  { id: "coral", name: "Coral", tagline: msg("Heart") },
-  { id: "frost", name: "Frost", tagline: msg("Ghost") },
-  { id: "terry", name: "Terry", tagline: msg("Toolbox") },
-] as const satisfies ReadonlyArray<{ id: BotAvatarId; name: string; tagline: string }>;
-
 const CHIP_TONES = {
   rose: "bg-rose-500/15 text-rose-700 ring-rose-500/25 dark:text-rose-300",
   peach: "bg-orange-500/15 text-orange-700 ring-orange-500/25 dark:text-orange-300",
@@ -64,7 +50,7 @@ function ProviderBotBlob({
 }: {
   environmentId: EnvironmentId;
   instanceId: Bot["modelSelection"]["instanceId"];
-  id: BotAvatarId;
+  id: BotCharacterId;
   color: BotAvatarColor;
   state: BotSpriteState;
 }) {
@@ -78,6 +64,7 @@ export function BotAvatar({
   bot,
   environmentId,
   avatar,
+  avatarCharacter,
   color,
   provider,
   enabled,
@@ -89,10 +76,13 @@ export function BotAvatar({
 }: {
   readonly seed: string;
   readonly bot?:
-    | Pick<Bot, "modelSelection" | "avatar" | "avatarColor" | "enabled">
+    | (Pick<Bot, "modelSelection" | "avatar" | "avatarColor" | "enabled"> & {
+        avatarCharacter?: string | undefined;
+      })
     | null
     | undefined;
   readonly environmentId?: EnvironmentId | null | undefined;
+  readonly avatarCharacter?: string | null | undefined;
   readonly avatar?: BotAvatarId | null | undefined;
   readonly color?: BotAvatarColor | null | undefined;
   readonly provider?: ProviderDriverKind | undefined;
@@ -104,7 +94,11 @@ export function BotAvatar({
   readonly className?: string | undefined;
 }) {
   const pose = (enabled ?? bot?.enabled ?? true) ? state : "off";
-  const id = resolveBotAvatarId(avatar ?? bot?.avatar, seed);
+  const id = resolveBotCharacter({
+    avatarCharacter: avatarCharacter ?? bot?.avatarCharacter,
+    avatar: avatar ?? bot?.avatar,
+    botId: seed,
+  });
   const body = { id, color: resolveBotAvatarColor(color ?? bot?.avatarColor, seed), state: pose };
   const motion = animated && pose !== "off";
   return (

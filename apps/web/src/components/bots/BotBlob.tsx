@@ -1,221 +1,95 @@
-import type { BotAvatarColor, BotAvatarId } from "@t3tools/contracts";
+import type { BotAvatarColor } from "@t3tools/contracts";
 import { useId } from "react";
+import {
+  BOT_CHARACTERS,
+  BOT_COLORS,
+  botProviderAccent,
+  type BotCharacterId,
+} from "./botAvatar.logic";
+import { ink, type BotSpriteState } from "./BotCharacterArt";
 
-import { BOT_COLORS, botProviderAccent } from "./botAvatar.logic";
-
-export type BotSpriteState = "idle" | "working" | "ready" | "off";
-
-const ink = "#30263e";
-const cream = "#fff6df";
-const leaf = "#85d96a";
-const gold = "#ffbe43";
+export type { BotSpriteState };
 const shade = "#52255e";
-const paper = "white";
-const blush = "#fe5676";
-const tongue = "#f75e78";
-const coffee = "#904e37";
-const steam = "#ac8f83";
-const fins = "#ff8274";
-const steel = "#a2a1ba";
-const handle = "#9891b0";
 
 const stickerColors = {
   dot: "#686577",
-  sun: "#ed641f",
-  flower: "#098568",
-  blue: "#029aff",
-  purple: "#842aff",
+  paper: "white",
+  ink: "black",
+  outline: "rgb(0 0 0 / .35)",
+  claude: "#ed641f",
+  sky: "#55afff",
+  blue: "#1673ff",
+  indigo: "#2449e5",
+  kiro: "#9046ff",
+  muse: "#0081fb",
 };
 
-function Sticker({ provider, id }: { provider: string | undefined; id: BotAvatarId }) {
+const monochromeMarks = {
+  monochromeFlower:
+    "M-4-6Q0-12 4-6Q11-6 8 0Q11 6 4 6Q0 12-4 6Q-11 6-8 0Q-11-6-4-6ZM0-3.5 3-1.7V1.7L0 3.5-3 1.7V-1.7Z",
+  pointer: "M-6-7 9 0 2 2-1 9Z",
+  terminal: "M-7-7H7V7H-7ZM-3-3V3H3V-3Z",
+  slash: "M-8 6 3-8H7L-4 7Z",
+  arch: "M-8-5H8V-1H6V6H2V-1H-2V6H-6V-1H-8Z",
+  bolt: "M0-9H7L2-2H7L-4 9-2 2H-7Z",
+  fork: "M-8 2V-2H-3L3-8 7-5 2 0 7 5 3 8-3 2Z",
+  ears: "M-6-7Q-3-7-2-3H2Q3-7 6-7V2C6 10-6 10-6 2Z",
+};
+
+function Sticker({ provider, id }: { provider: string | undefined; id: BotCharacterId }) {
   const gradient = useId();
   const accent = botProviderAccent(provider);
-  const x = id === "bolt" || id === "coral" ? 46 : 52;
+  const x = id === "bolt" || id === "coral" ? 47 : 52;
   if (accent === "dot") {
     return (
-      <circle cx={x - 2} cy="47" r="5" fill={stickerColors.dot} stroke={paper} strokeWidth="2.5" />
+      <circle
+        cx={x - 2}
+        cy="47"
+        r="5.5"
+        fill={stickerColors.dot}
+        stroke={stickerColors.paper}
+        strokeWidth="2.5"
+      />
     );
   }
+  const monochrome = Object.hasOwn(monochromeMarks, accent);
   return (
-    <g transform={`translate(${x} 49)`} stroke="none">
-      <circle r="10.5" fill={paper} stroke={ink} strokeOpacity=".35" strokeWidth="1.5" />
+    <g transform={`translate(${x} 50)`} stroke="none">
+      <circle
+        r="11"
+        fill={stickerColors.paper}
+        stroke={stickerColors.outline}
+        strokeWidth="1.5"
+        className={monochrome ? "dark:fill-black dark:stroke-white" : undefined}
+      />
       {accent === "sun" ? (
         <path
-          fill={stickerColors.sun}
+          fill={stickerColors.claude}
           d="M0-9 2-5 6-7 5-3 9-2 6 1 8 5 3 5 2 9-1 6-5 8-5 4-9 3-6 0-9-4-4-4-4-8-1-5Z"
         />
-      ) : accent === "flower" ? (
-        <path
-          fill={stickerColors.flower}
-          fillRule="evenodd"
-          d="M-4-6Q0-12 4-6Q11-6 8 0Q11 6 4 6Q0 12-4 6Q-11 6-8 0Q-11-6-4-6ZM0-3.5 3-1.7V1.7L0 3.5-3 1.7V-1.7Z"
-        />
-      ) : (
+      ) : accent === "blueSpark" ? (
         <>
           <linearGradient id={gradient} x2="0" y2="1">
-            <stop stopColor={stickerColors.blue} />
-            <stop offset="1" stopColor={stickerColors.purple} />
+            <stop stopColor={stickerColors.sky} />
+            <stop offset=".55" stopColor={stickerColors.blue} />
+            <stop offset="1" stopColor={stickerColors.indigo} />
           </linearGradient>
-          <path fill={`url(#${gradient})`} d="M0-9Q2-2 9 0Q2 2 0 9Q-2 2-9 0Q-2-2 0-9" />
+          <path fill={`url(#${gradient})`} d="M0-10Q3-3 10 0Q3 3 0 10Q-3 3-10 0Q-3-3 0-10" />
         </>
-      )}
-    </g>
-  );
-}
-
-function Face({ state, x, y }: { state: BotSpriteState; x: number; y: number }) {
-  const working = state === "working";
-  return (
-    <g transform={`translate(${x} ${y})`} stroke={ink} strokeWidth="2.6" fill="none">
-      {[-1, 1].map((side) => (
-        <g key={side} transform={`scale(${side} 1)`}>
-          <ellipse cx="13" cy="5" rx="4" ry="2.4" stroke="none" fill={blush} opacity=".52" />
-          {state === "off" ? (
-            <path d="M5 1q3 3 6 0" />
-          ) : state === "ready" ? (
-            <path d="M4.8 1q3.3-7 6.6 0" strokeWidth="3.4" />
-          ) : (
-            <>
-              {working && (
-                <circle cx="8" cy="1" r="6.7" fill={paper} fillOpacity=".64" strokeWidth="2" />
-              )}
-              <g transform={working ? "translate(-1 2)" : undefined} stroke="none">
-                <ellipse cx="8" rx="2.85" ry="4.25" fill={ink} />
-                <circle cx="8.6" cy="-1.9" r="1" fill={paper} />
-              </g>
-            </>
-          )}
-        </g>
-      ))}
-      {working ? (
-        <path d="M-2 0h4M-1.5 7h3" strokeWidth="2" />
-      ) : state === "ready" ? (
-        <path d="M-4 4h8c0 7-8 7-8 0Z" fill={tongue} strokeWidth="2" />
-      ) : state === "off" ? (
-        <ellipse cy="6" rx="1.8" ry="2" fill={ink} stroke="none" />
+      ) : accent === "violetGhost" ? (
+        <path fill={stickerColors.kiro} d="M-8 6V-1C-8-11 8-11 8-1V6L3 4 0 8-3 4Z" />
+      ) : accent === "blueWave" ? (
+        <path fill={stickerColors.muse} d="M-9 1Q-6-10 1-4Q5 0 9-4Q7 9 0 5Q-5 1-9 6Z" />
       ) : (
-        <path d="M-3 4q3 4.5 6 0" strokeWidth="2.2" />
+        <path
+          fill={stickerColors.ink}
+          className="dark:fill-white"
+          fillRule="evenodd"
+          d={monochromeMarks[accent]}
+        />
       )}
     </g>
   );
-}
-
-function Feet() {
-  return (
-    <g>
-      <ellipse cx="19" cy="55" rx="7" ry="5" />
-      <ellipse cx="39" cy="55" rx="7" ry="5" />
-    </g>
-  );
-}
-
-function Shine({ d }: { d: string }) {
-  return <path d={d} fill="none" stroke={paper} strokeOpacity=".72" strokeWidth="3.4" />;
-}
-
-function Character({ id, state }: { id: BotAvatarId; state: BotSpriteState }) {
-  switch (id) {
-    case "pip":
-      return (
-        <>
-          <Feet />
-          <path d="M30 18V9" />
-          <circle cx="30" cy="8" r="5" fill={gold} />
-          <rect x="2" y="27" width="58" height="17" rx="7" />
-          <rect x="7" y="15" width="48" height="40" rx="16" />
-          <rect x="12" y="23" width="38" height="25" rx="11" fill={cream} strokeWidth="2" />
-          <Face x={31} y={34} state={state} />
-        </>
-      );
-    case "ember":
-      return (
-        <>
-          <Feet />
-          <path d="M43 26C65 16 66 46 45 46V39Q60 36 44 32Z" />
-          <path d="M5 22C5 10 49 10 49 22Q52 56 29 56H24Q3 56 5 22Z" />
-          <ellipse cx="27" cy="21" rx="21" ry="6.5" fill={coffee} stroke={cream} strokeWidth="3" />
-          <path
-            d="M21 13C25 9 16 9 21 4M32 12C36 8 27 8 32 3"
-            stroke={steam}
-            fill="none"
-            strokeWidth="3.5"
-          />
-          <Face x={26} y={38} state={state} />
-        </>
-      );
-    case "moss":
-      return (
-        <>
-          <Feet />
-          <path fill={leaf} d="M30 24Q6 24 8 6Q29 4 30 24ZM30 24Q27 2 51 3Q53 23 30 24Z" />
-          <path d="M7 27H54Q54 56 38 56H23Q7 56 7 27Z" />
-          <rect x="4" y="20" width="53" height="11" rx="5.5" />
-          <Shine d="M10 25h10" />
-          <Face x={29} y={41} state={state} />
-        </>
-      );
-    case "nova":
-      return (
-        <>
-          <path fill={gold} d="M21 45Q18 56 30 62Q42 56 39 45Z" />
-          <path fill={fins} d="M15 33Q1 38 4 55L21 48H40L56 55Q59 38 45 33" />
-          <path d="M30 3C22 3 9 22 11 41C12 53 48 53 49 41C51 22 38 3 30 3Z" />
-          <path fill={fins} d="M18 14Q30-8 42 14Q30 18 18 14Z" />
-          <Shine d="M17 29l2-6" />
-          <Face x={30} y={32} state={state} />
-        </>
-      );
-    case "bolt":
-      return (
-        <>
-          <rect x="20" y="42" width="21" height="18" rx="8" fill={steel} />
-          <path d="M20 54H41M2 13l4 3M59 13l-4 3M30 2v3" fill="none" />
-          <path d="M19 47C18 43 7 41 7 27C7 1 54 1 54 27C54 41 43 43 42 47Q31 51 19 47Z" />
-          <Shine d="M15 22q2-5 8-7" />
-          <Face x={30} y={29} state={state} />
-        </>
-      );
-    case "coral":
-      return (
-        <>
-          <Feet />
-          <path d="M30 15C17-3-5 14 6 34C11 44 24 56 30 56S50 44 55 34C66 14 43-3 30 15Z" />
-          <Shine d="M10 22q1-6 7-7" />
-          <Face x={30} y={31} state={state} />
-        </>
-      );
-    case "frost":
-      return (
-        <>
-          <path d="M6 32C6-1 54-3 55 32L58 49Q60 63 46 55Q38 64 30 55Q21 64 14 55Q1 63 4 49Z" />
-          <Shine d="M14 23q2-6 9-8" />
-          <path d="M12 42q5-9 9 0m17 0q5-9 9 0" strokeWidth="2" />
-          <Face x={30} y={29} state={state} />
-        </>
-      );
-    case "terry":
-      return (
-        <>
-          <Feet />
-          <rect x="17" y="7" width="27" height="20" rx="7" fill="none" strokeWidth="6" />
-          <rect
-            x="17"
-            y="7"
-            width="27"
-            height="20"
-            rx="7"
-            fill="none"
-            stroke={handle}
-            strokeWidth="2.5"
-          />
-          <rect x="4" y="17" width="53" height="38" rx="12" />
-          <path d="M4 30H57" />
-          <rect x="12" y="25" width="7" height="9" rx="2" fill={gold} />
-          <rect x="41" y="25" width="7" height="9" rx="2" fill={gold} />
-          <Face x={29} y={41} state={state} />
-        </>
-      );
-  }
 }
 
 export function BotBlob({
@@ -224,12 +98,13 @@ export function BotBlob({
   provider,
   state,
 }: {
-  id: BotAvatarId;
+  id: BotCharacterId;
   color: BotAvatarColor;
   provider?: string | undefined;
   state: BotSpriteState;
 }) {
   const gradient = useId();
+  const Character = BOT_CHARACTERS[id].component;
   const tint = BOT_COLORS[color];
   return (
     <svg
@@ -242,14 +117,15 @@ export function BotBlob({
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
-      className={state === "off" ? "grayscale" : undefined}
     >
       <linearGradient id={gradient} x2="0" y2="1">
         <stop stopColor={`color-mix(in srgb, ${tint} 57%, white)`} />
         <stop offset=".55" stopColor={tint} />
         <stop offset="1" stopColor={`color-mix(in srgb, ${tint} 76%, ${shade})`} />
       </linearGradient>
-      <Character id={id} state={state} />
+      <g className={state === "off" ? "grayscale" : undefined}>
+        <Character state={state} />
+      </g>
       <Sticker id={id} provider={provider} />
     </svg>
   );

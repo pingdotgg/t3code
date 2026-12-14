@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { isBotsProject } from "@t3tools/client-runtime/state/projects";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { Bot, EnvironmentId } from "@t3tools/contracts";
+import { BOT_AVATAR_IDS, type Bot, type EnvironmentId } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { T, useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -34,7 +34,8 @@ import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../settings/settingsLayout";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.logic";
 import { botProviderAccess } from "./botGuardrails.logic";
-import { BOT_MASCOTS, buildBotRouteParams } from "./botPresentation";
+import { BOT_CHARACTERS, type BotCharacterId } from "./botAvatar.logic";
+import { buildBotRouteParams } from "./botPresentation";
 import { BotAvatarPicker } from "./BotAvatarPicker";
 import { toastManager } from "../ui/toast";
 import { botToolState, botUpsertInput, type BotDraft } from "./botEditor.logic";
@@ -42,8 +43,8 @@ import { BotEditorSections } from "./BotEditorSections";
 
 function newBotDraft(initial: BotDraft): BotDraft {
   if (initial.id !== null || initial.avatar !== null) return initial;
-  const mascot = BOT_MASCOTS[Math.floor(Math.random() * BOT_MASCOTS.length)]!;
-  return { ...initial, avatar: mascot.id, name: initial.name || mascot.name };
+  const avatar = BOT_AVATAR_IDS[Math.floor(Math.random() * BOT_AVATAR_IDS.length)]!;
+  return { ...initial, avatar, name: initial.name || BOT_CHARACTERS[avatar].name };
 }
 
 function InstructionExamples({
@@ -117,6 +118,7 @@ export function BotEditorForm({
   const navigate = useNavigate();
   const creating = initial.id === null;
   const [draft, setDraft] = useState(() => newBotDraft(initial));
+  const [previewCharacter, setPreviewCharacter] = useState<BotCharacterId>();
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -274,12 +276,19 @@ export function BotEditorForm({
         <BotAvatarPicker
           seed={draft.id}
           avatar={draft.avatar}
+          avatarCharacter={previewCharacter}
           avatarColor={draft.avatarColor}
           provider={
             instanceEntries.find((entry) => entry.instanceId === selection?.instanceId)?.driverKind
           }
           disabled={!canOperate}
-          onChange={set}
+          onChange={({ character, legacyAvatar }) => {
+            /* oxlint-disable-next-line t3code/no-low-value-comments -- Temporary handoff for the parallel persistence change. */
+            // TODO(avatarCharacter): Replace the preview with draft.avatarCharacter and save both fields.
+            setPreviewCharacter(character);
+            set({ avatar: legacyAvatar });
+          }}
+          onColorChange={(avatarColor) => set({ avatarColor })}
         />
         <div className="space-y-2">
           <Label htmlFor="bot-instructions">

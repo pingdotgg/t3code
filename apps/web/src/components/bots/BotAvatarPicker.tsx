@@ -5,8 +5,14 @@ import { CheckIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { BOT_COLORS } from "./botAvatar.logic";
-import { BOT_MASCOTS, BotAvatar, resolveBotAvatarId } from "./botPresentation";
+import {
+  BOT_CHARACTERS,
+  BOT_CHARACTER_IDS,
+  BOT_COLORS,
+  resolveBotCharacter,
+  type BotCharacterId,
+} from "./botAvatar.logic";
+import { BotAvatar } from "./botPresentation";
 
 const COLOR_NAMES = {
   rose: msg("Rose"),
@@ -24,40 +30,45 @@ const COLOR_NAMES = {
 export function BotAvatarPicker({
   seed,
   avatar,
+  avatarCharacter,
   avatarColor,
   provider,
   disabled,
   onChange,
+  onColorChange,
 }: {
   seed: string | null;
   avatar: BotAvatarId | null;
+  avatarCharacter?: string | null | undefined;
   avatarColor: BotAvatarColor | null;
   provider: ProviderDriverKind | undefined;
   disabled: boolean;
-  onChange: (patch: { avatar: BotAvatarId } | { avatarColor: BotAvatarColor | null }) => void;
+  onChange: (choice: { character: BotCharacterId; legacyAvatar: BotAvatarId }) => void;
+  onColorChange: (color: BotAvatarColor | null) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const current = seed === null ? avatar : resolveBotAvatarId(avatar, seed);
+  const current = resolveBotCharacter({ avatarCharacter, avatar, botId: seed ?? "" });
   return (
     <div className="min-w-0 space-y-4">
       <fieldset disabled={disabled} className="min-w-0 space-y-2">
         <legend className="text-sm font-medium text-foreground">
           <T>Mascot</T>
         </legend>
-        <div className="grid grid-cols-4 gap-1.5 @min-[32rem]/bot-editor:grid-cols-8">
-          {BOT_MASCOTS.map(({ id, name, tagline }) => {
+        <div className="grid max-h-60 grid-cols-4 gap-1.5 overflow-y-auto @min-[32rem]/bot-editor:max-h-[16.5rem] @min-[32rem]/bot-editor:grid-cols-8">
+          {BOT_CHARACTER_IDS.map((id) => {
+            const { name, label, legacyAvatar } = BOT_CHARACTERS[id];
             const selected = current === id;
             return (
               <SharedTooltipTrigger
                 key={id}
-                label={m(tagline)}
+                label={m(label)}
                 side="top"
                 render={
                   <button
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => onChange({ avatar: id })}
+                    onClick={() => onChange({ character: id, legacyAvatar })}
                     className={cn(
                       "flex cursor-pointer flex-col items-center gap-1 rounded-xl py-2 text-xs font-medium outline-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
                       selected
@@ -69,7 +80,7 @@ export function BotAvatarPicker({
               >
                 <BotAvatar
                   seed={seed ?? id}
-                  avatar={id}
+                  avatarCharacter={id}
                   color={avatarColor}
                   provider={provider}
                   size="lg"
@@ -95,7 +106,7 @@ export function BotAvatarPicker({
             variant={avatarColor === null ? "secondary" : "outline"}
             aria-pressed={avatarColor === null}
             disabled={disabled}
-            onClick={() => onChange({ avatarColor: null })}
+            onClick={() => onColorChange(null)}
           >
             {avatarColor === null && <CheckIcon aria-hidden />}
             {gt`Automatic`}
@@ -114,7 +125,7 @@ export function BotAvatarPicker({
                     type="button"
                     aria-label={label}
                     aria-pressed={avatarColor === color}
-                    onClick={() => onChange({ avatarColor: color })}
+                    onClick={() => onColorChange(color)}
                     className="grid size-8 cursor-pointer place-items-center rounded-full outline-hidden hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:ring-2 aria-pressed:ring-ring aria-pressed:ring-inset"
                   />
                 }
