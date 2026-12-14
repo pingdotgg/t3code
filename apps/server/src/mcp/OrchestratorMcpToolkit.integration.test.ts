@@ -15,7 +15,6 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ProviderOptionDescriptor,
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
@@ -118,36 +117,19 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
   Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-function makeProviderSnapshot(input: {
-  readonly instanceId: ProviderInstanceId;
-  readonly driver: ProviderDriverKind;
-  readonly model: string;
-  readonly optionDescriptors?: ReadonlyArray<ProviderOptionDescriptor>;
-}): ServerProvider {
-  return {
-    instanceId: input.instanceId,
-    driver: input.driver,
-    enabled: true,
-    installed: true,
-    version: "test",
-    status: "ready",
-    auth: { status: "authenticated" },
-    checkedAt: "2026-06-17T00:00:00.000Z",
-    models: [
-      {
-        slug: input.model,
-        name: input.model,
-        isCustom: false,
-        capabilities:
-          input.optionDescriptors === undefined
-            ? null
-            : { optionDescriptors: input.optionDescriptors },
-      },
-    ],
-    slashCommands: [],
-    skills: [],
-  };
-}
+const codexProviderSnapshot: ServerProvider = {
+  instanceId: codexInstanceId,
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  version: "test",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-06-17T00:00:00.000Z",
+  models: [{ slug: codexModel, name: codexModel, isCustom: false, capabilities: null }],
+  slashCommands: [],
+  skills: [],
+};
 
 const client = McpSchema.McpServerClient.of({
   clientId: 1,
@@ -164,9 +146,9 @@ const client = McpSchema.McpServerClient.of({
 
 describe("orchestrator MCP toolkit", () => {
   it.live.each([
-    { label: "distinct", result: queuedFollowupResult, latestSummary: queuedFollowupResult },
-    { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
-  ])("reports $label child results", ({ result, latestSummary }) =>
+    { label: "distinct", result: queuedFollowupResult },
+    { label: "long", result: longFollowupResult },
+  ])("reports $label child results", ({ result }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("delegated-task-status");
       const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
@@ -187,14 +169,9 @@ describe("orchestrator MCP toolkit", () => {
         }),
       );
       const layerSecrets = ServerSecretStore.layer.pipe(
-        Layer.provide(layerConfig),
+        Layer.provideMerge(layerConfig),
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
-      const layerProjectionStore = ProjectionStore.layer.pipe(
-        Layer.provide(layerDatabase),
-        Layer.provide(NodeCrypto.layer),
-      );
-      const layerCommandReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
       const layerOrchestrator = ProviderReplayHarness.layerProviderReplay(
         {
           name: "delegated-task-status/codex",
@@ -217,60 +194,39 @@ describe("orchestrator MCP toolkit", () => {
         readonly threadId: ThreadId;
         readonly fields: ReadonlyArray<string>;
       }> = [];
-      const layerOrchestration = Layer.mergeAll(
-        layerDatabase,
-        layerProjectionStore,
-        layerCommandReceipts,
-        layerOrchestrator,
-        Layer.effect(
-          ThreadManagementService.ThreadManagementService,
-          Effect.gen(function* () {
-            const service = yield* ThreadManagementService.ThreadManagementService;
-            return ThreadManagementService.ThreadManagementService.of({
-              ...service,
-              getThreadRecords: (threadId, fields, filter) =>
-                Effect.sync(() => threadRecordReads.push({ threadId, fields })).pipe(
-                  Effect.andThen(service.getThreadRecords(threadId, fields, filter)),
-                ),
-            });
+      const layerThreads = Layer.effect(
+        ThreadManagementService.ThreadManagementService,
+        Effect.map(ThreadManagementService.ThreadManagementService, (service) =>
+          ThreadManagementService.ThreadManagementService.of({
+            ...service,
+            getThreadRecords: (threadId, fields, filter) =>
+              Effect.sync(() => threadRecordReads.push({ threadId, fields })).pipe(
+                Effect.andThen(service.getThreadRecords(threadId, fields, filter)),
+              ),
           }),
-        ).pipe(
-          Layer.provide(
-            ThreadManagementService.layer.pipe(
-              Layer.provide(layerOrchestrator),
-              Layer.provide(layerSettings),
-              Layer.provide(layerCommandReceipts),
-            ),
-          ),
         ),
+      ).pipe(
+        Layer.provide(ThreadManagementService.layer),
+        Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+        Layer.provideMerge(
+          ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
+        ),
+        Layer.provideMerge(Layer.merge(layerOrchestrator, layerSettings)),
+        Layer.provideMerge(layerDatabase),
       );
       const layerPeers = PeerMcpClient.layer.pipe(
         Layer.provideMerge(PeerLinks.layer),
-        Layer.provide(layerSettings),
-        Layer.provide(layerDatabase),
-        Layer.provide(layerSecrets),
         Layer.provide(FetchHttpClient.layer),
-        Layer.provide(layerEnvironment),
-        Layer.provide(layerConfig),
-        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
       const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-        Layer.provideMerge(layerOrchestration),
         Layer.provideMerge(layerPeers),
-        Layer.provideMerge(layerSecrets),
         Layer.provideMerge(layerEnvironment),
-        Layer.provideMerge(layerSettings),
-        Layer.provideMerge(layerConfig),
-        Layer.provideMerge(FetchHttpClient.layer),
+        Layer.provideMerge(layerSecrets),
+        Layer.provideMerge(layerThreads),
+        Layer.provide(FetchHttpClient.layer),
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
-      const layerProviderRegistry = ProviderRegistryMock.layer([
-        makeProviderSnapshot({
-          instanceId: codexInstanceId,
-          driver: ProviderDriverKind.make("codex"),
-          model: codexModel,
-        }),
-      ]);
+      const layerProviderRegistry = ProviderRegistryMock.layer([codexProviderSnapshot]);
       const layerAdapterRegistry = CodexOrchestratorReplayHarness.makeProviderAdapterRegistryLayer(
         transcript,
       ).pipe(Layer.provide(McpProviderSessions.layer));
@@ -614,7 +570,7 @@ describe("orchestrator MCP toolkit", () => {
           hasPendingChildRuns: false,
           latestTerminalRunId: queuedFollowup.runId,
           latestTerminalStatus: "completed",
-          latestTerminalSummary: latestSummary,
+          latestTerminalSummary: result,
         });
         const followupTransfer = finishedParent.contextTransfers.find(
           (transfer) =>
@@ -709,7 +665,7 @@ describe("orchestrator MCP toolkit", () => {
           {
             threadId: delegated.childThreadId,
             limit: 100,
-            maxCharsPerItem: result === "😀" ? 1 : 50_000,
+            maxCharsPerItem: 50_000,
           },
           { ...invocation, thread: undefined },
         ).pipe(Effect.withTracer(tracer));

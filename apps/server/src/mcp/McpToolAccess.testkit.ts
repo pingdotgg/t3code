@@ -1,5 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -10,18 +8,12 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ServerSettings from "../serverSettings.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 
@@ -68,30 +60,6 @@ export const liveThreadShell = (
   };
 };
 
-const layerRealThreadsBase = (() => {
-  const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "mcp-tool-access-live-threads" },
-    ProviderAdapterRegistry.layerFromAdapters([]),
-    {
-      databaseLayer: layerDatabase,
-      runEffectWorker: false,
-      continuationRequests: Layer.succeed(
-        ProviderContinuationRequests.ProviderContinuationRequests,
-        { offer: () => Effect.void, take: Effect.never },
-      ),
-    },
-  );
-  return ThreadManagement.layer.pipe(
-    Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provide(ProjectionStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provide(layerOrchestrator),
-    Layer.provide(ServerSettings.layerTest()),
-    Layer.provide(layerPlatform),
-  );
-})();
-
 export const liveThreadsLayer = Layer.effect(
   ThreadManagement.ThreadManagementService,
   Effect.map(ThreadManagement.ThreadManagementService, (real) =>
@@ -100,7 +68,9 @@ export const liveThreadsLayer = Layer.effect(
       getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
     }),
   ),
-).pipe(Layer.provide(layerRealThreadsBase));
+).pipe(
+  Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer({ name: "mcp-tool-access-live-threads" })),
+);
 
 export const idleThreadProjection = (
   shell: OrchestrationV2ThreadShell,

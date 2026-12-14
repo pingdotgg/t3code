@@ -1,5 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
@@ -18,14 +16,12 @@ import {
   type ThreadIssueLink,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -33,27 +29,14 @@ import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
-import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
-import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../../../config.ts";
-import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
-import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
-import * as EventStore from "../../../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
-import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
-import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as PeerLinks from "../../../peer/PeerLinks.ts";
-import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
 import * as IssueTrackerBindings from "../../../persistence/IssueTrackerBindings.ts";
-import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
-import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -174,57 +157,17 @@ interface HarnessOptions {
 
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: HarnessOptions = {}) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
-  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-issues-" }).pipe(
-    Layer.provide(NodeServices.layer),
-  );
-  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
-  const layerStores = Layer.mergeAll(
-    layerDatabase,
-    EventStore.layer.pipe(Layer.provide(layerDatabase)),
-    ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
-  );
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "mcp-issues" },
-    ProviderAdapterRegistry.layerFromAdapters([]),
-    {
-      databaseLayer: layerDatabase,
-      runEffectWorker: false,
-      continuationRequests: Layer.succeed(
-        ProviderContinuationRequests.ProviderContinuationRequests,
-        { offer: () => Effect.void, take: Effect.never },
-      ),
+  const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
+    prefix: "t3-mcp-issues-",
+    name: "mcp-issues",
+    environmentDescriptor: {
+      environmentId: ENVIRONMENT_ID,
+      label: "Test",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: false },
     },
-  );
-  const layerCore = ThreadManagement.layer.pipe(
-    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
-    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
-    Layer.provideMerge(layerStores),
-    Layer.provideMerge(
-      ServerSecretStore.layer.pipe(
-        Layer.provideMerge(layerConfig),
-        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerEnv = Layer.succeed(
-    ServerEnvironment.ServerEnvironment,
-    ServerEnvironment.ServerEnvironment.of({
-      getEnvironmentId: Effect.succeed(ENVIRONMENT_ID),
-      getDescriptor: Effect.succeed({
-        environmentId: ENVIRONMENT_ID,
-        label: "Test",
-        platform: { os: "linux", arch: "x64" },
-        serverVersion: "0.0.0",
-        capabilities: { repositoryIdentity: false },
-      }),
-    }),
-  );
-  const layerPeerLinks = PeerMcpClient.layer.pipe(
-    Layer.provideMerge(PeerLinks.layer),
-    Layer.provide(FetchHttpClient.layer),
-  );
+  });
   const layerSeed = Layer.effectDiscard(
     Effect.gen(function* () {
       const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -314,17 +257,10 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
         });
       }
     }),
-  ).pipe(Layer.provide(Layer.merge(ProjectStore.layer, IssueTrackerBindings.layer)));
-
-  const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-    Layer.provideMerge(layerSeed),
-    Layer.provideMerge(IssueTrackerBindings.layer),
-    Layer.provideMerge(layerPeerLinks),
-    Layer.provideMerge(layerEnv),
-    Layer.provideMerge(layerCore),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+
+  const layerBindings = IssueTrackerBindings.layer.pipe(Layer.provideMerge(layerBase));
+  const layerSupport = layerSeed.pipe(Layer.provideMerge(layerBindings));
   const layerProjects = Layer.merge(
     layerSupport,
     Layer.effect(
@@ -373,11 +309,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
           ),
       }),
     ),
-  ).pipe(
-    Layer.provide(ThreadIssueService.layer),
-    Layer.provideMerge(layerIssueService),
-    Layer.provide(NodeCrypto.layer),
-  );
+  ).pipe(Layer.provide(ThreadIssueService.layer), Layer.provideMerge(layerIssueService));
 
   const built = yield* Layer.build(
     McpToolAccess.HandlersLayer.layer(IssuesHandlers.layer).pipe(
@@ -402,30 +334,40 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
   return { links, call };
 });
 
+const LINEAR = IssueTrackerKind.make("linear");
+
+const makeLinearTracker = (
+  overrides: Partial<StandaloneIssueTrackerApi>,
+): StandaloneIssueTrackerApi => ({
+  kind: LINEAR,
+  capabilities: detail.capabilities,
+  standalone: {
+    tracker: LINEAR,
+    displayName: "Linear",
+    host: "linear.app",
+    scopeNoun: "team",
+    credential: { label: "Personal API key", helpUrl: null },
+  },
+  parseIssueUrl: () => null,
+  probeCredential: () => Effect.succeed({ account: "user", scopes: [] }),
+  getViewer: () => Effect.succeed("user"),
+  listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+  getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+  getIssue: () => Effect.die("unused"),
+  ...overrides,
+});
+
 describe("issue toolkit handlers", () => {
   it.effect("returns a Linear issue by URL with one issue read left before the rate limit", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const tracker = IssueTrackerKind.make("linear");
-        const host = "linear.app";
         const url = "https://linear.app/acme/issue/ENG-7/seven";
         const readsLeft = yield* Ref.make(1);
-        const linear: StandaloneIssueTrackerApi = {
-          kind: tracker,
-          capabilities: detail.capabilities,
-          standalone: {
-            tracker,
-            displayName: "Linear",
-            host,
-            scopeNoun: "team",
-            credential: { label: "Personal API key", helpUrl: null },
-          },
+        const linear = makeLinearTracker({
           parseIssueUrl: (link) =>
-            link.href === url ? { host, workspace: "acme", scope: "ENG", key: "ENG-7" } : null,
-          probeCredential: () => Effect.succeed({ account: "user", scopes: [] }),
-          getViewer: () => Effect.succeed("user"),
-          listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
-          getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+            link.href === url
+              ? { host: "linear.app", workspace: "acme", scope: "ENG", key: "ENG-7" }
+              : null,
           getIssue: ({ key }) =>
             Ref.getAndUpdate(readsLeft, (left) => left - 1).pipe(
               Effect.flatMap((left) =>
@@ -440,7 +382,7 @@ describe("issue toolkit handlers", () => {
                     })
                   : Effect.fail(
                       new IssueTrackerError({
-                        tracker,
+                        tracker: LINEAR,
                         operation: "getIssue",
                         reason: "rate-limited",
                         detail: "Linear's rate limit was reached.",
@@ -448,10 +390,10 @@ describe("issue toolkit handlers", () => {
                     ),
               ),
             ),
-        };
+        });
         const harness = yield* makeHarness({
           trackers: [linear],
-          binding: { tracker, scope: "ENG" },
+          binding: { tracker: LINEAR, scope: "ENG" },
           issueOverrides: null,
         });
         const result = yield* harness.call("read_issue", { url }).pipe(Effect.result);
@@ -466,25 +408,8 @@ describe("issue toolkit handlers", () => {
   it.effect("files an issue in the bound Linear team an agent names", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const tracker = IssueTrackerKind.make("linear");
-        const host = "linear.app";
         const filedIn = yield* Ref.make<ReadonlyArray<string>>([]);
-        const linear: StandaloneIssueTrackerApi = {
-          kind: tracker,
-          capabilities: detail.capabilities,
-          standalone: {
-            tracker,
-            displayName: "Linear",
-            host,
-            scopeNoun: "team",
-            credential: { label: "Personal API key", helpUrl: null },
-          },
-          parseIssueUrl: () => null,
-          probeCredential: () => Effect.succeed({ account: "user", scopes: [] }),
-          getViewer: () => Effect.succeed("user"),
-          listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
-          getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
-          getIssue: () => Effect.die("unused"),
+        const linear = makeLinearTracker({
           create: ({ scope }) =>
             Ref.update(filedIn, (teams) => [...teams, scope]).pipe(
               Effect.as({
@@ -493,16 +418,16 @@ describe("issue toolkit handlers", () => {
                 displayKey: `${scope}-1`,
               }),
             ),
-        };
+        });
         const harness = yield* makeHarness({
           trackers: [linear],
-          binding: { tracker, scope: "ENG", additionalScopes: ["OPS"] },
+          binding: { tracker: LINEAR, scope: "ENG", additionalScopes: ["OPS"] },
           issueOverrides: null,
         });
 
         expect(
           yield* harness.call("create_issue", { title: "Backup ran twice", scope: "ops" }),
-        ).toMatchObject({ tracker, scope: "OPS", key: "OPS-1" });
+        ).toMatchObject({ tracker: LINEAR, scope: "OPS", key: "OPS-1" });
         expect(yield* harness.call("create_issue", { title: "Label typo" })).toMatchObject({
           scope: "ENG",
           key: "ENG-1",

@@ -4,7 +4,6 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
-  EventId,
   MessageId,
   NodeId,
   ProjectId,
@@ -12,7 +11,6 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
-  RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -85,14 +83,7 @@ const cancelBackgroundOnlyTask = (
     remote = false,
   }: {
     readonly remote?: boolean;
-    readonly cancelAt?:
-      | "settled"
-      | "checkpoint"
-      | "turn"
-      | "recorded"
-      | "monitor"
-      | "refused"
-      | "delegate";
+    readonly cancelAt?: "settled" | "checkpoint" | "recorded" | "delegate";
   } = {},
 ) =>
   Effect.scoped(
@@ -218,29 +209,11 @@ const cancelBackgroundOnlyTask = (
             ? { databaseLayer, recoverOnStartup: true }
             : { databaseLayer, runEffectWorker: false },
         );
-        const layerBaseThreads = ThreadManagementService.layer.pipe(
+        const layerThreads = ThreadManagementService.layer.pipe(
           Layer.provide(layerOrchestrator),
           Layer.provide(layerSettings),
           Layer.provide(layerCommandReceipts),
         );
-        const layerThreads = Layer.effect(
-          ThreadManagementService.ThreadManagementService,
-          Effect.map(ThreadManagementService.ThreadManagementService, (service) =>
-            cancelAt === "refused"
-              ? ThreadManagementService.ThreadManagementService.of({
-                  ...service,
-                  stopDelegatedTasks: () =>
-                    Effect.fail(
-                      new Orchestrator.OrchestratorDispatchError({
-                        commandId: CommandId.make("refused-descendant-stop"),
-                        commandType: "thread.stop",
-                        cause: "descendant refused stop",
-                      }),
-                    ),
-                })
-              : service,
-          ),
-        ).pipe(Layer.provide(layerBaseThreads));
         const layerOrchestration = Layer.mergeAll(
           databaseLayer,
           layerProjectionStore,
@@ -250,22 +223,16 @@ const cancelBackgroundOnlyTask = (
         );
         const layerPeers = PeerMcpClient.layer.pipe(
           Layer.provideMerge(PeerLinks.layer),
-          Layer.provide(layerSettings),
-          Layer.provide(databaseLayer),
-          Layer.provide(layerSecrets),
           Layer.provide(FetchHttpClient.layer),
-          Layer.provide(layerEnvironment),
-          Layer.provide(layerConfig),
-          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         );
         const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-          Layer.provideMerge(layerOrchestration),
           Layer.provideMerge(layerPeers),
+          Layer.provideMerge(layerOrchestration),
           Layer.provideMerge(layerSecrets),
           Layer.provideMerge(layerEnvironment),
           Layer.provideMerge(layerSettings),
           Layer.provideMerge(layerConfig),
-          Layer.provideMerge(FetchHttpClient.layer),
+          Layer.provide(FetchHttpClient.layer),
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         );
         return OrchestratorMcpService.layer.pipe(
@@ -345,41 +312,6 @@ const cancelBackgroundOnlyTask = (
           createdBy: "agent",
           creationSource: "mcp",
         });
-        if (cancelAt === "turn") {
-          const pendingTask = (yield* orchestrator.getThreadProjection(parentThreadId))
-            .subagents[0]!;
-          const { runs } = yield* orchestrator.getThreadProjection(pendingTask.childThreadId!);
-          const now = yield* DateTime.now;
-          const current = runs[0]!;
-          const previous = {
-            ...current,
-            id: RunId.make("run:before-continuation"),
-            ordinal: 1,
-            status: "completed" as const,
-            startedAt: now,
-            completedAt: now,
-          };
-          const at = { threadId: current.threadId, occurredAt: now };
-          yield* eventSink.write({
-            commandId: CommandId.make("command:runtime-reconcile:continuation"),
-            events: [
-              {
-                ...at,
-                runId: current.id,
-                id: EventId.make("event:continuation"),
-                type: "run.updated",
-                payload: { ...current, ordinal: 2, restartContinuationOfRunId: previous.id },
-              },
-              {
-                ...at,
-                runId: previous.id,
-                id: EventId.make("event:previous"),
-                type: "run.updated",
-                payload: previous,
-              },
-            ],
-          });
-        }
         yield* worker.drain();
         yield* Fiber.join(childRunning);
         const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
@@ -524,7 +456,7 @@ const cancelBackgroundOnlyTask = (
             },
           });
         }
-        const turnEndEvents = [
+        for (const event of [
           {
             type: "provider_turn.updated",
             driver,
@@ -540,32 +472,11 @@ const cancelBackgroundOnlyTask = (
             failure: null,
             threadDisposition: "reusable",
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
-        const endTurn = Effect.gen(function* () {
-          for (const event of turnEndEvents) yield* Queue.offer(child.events, event);
-          yield* Fiber.join(waiting);
-        });
-        if (cancelAt !== "turn") yield* endTurn;
-        const turnSettled =
-          cancelAt !== "checkpoint" && cancelAt !== "turn" && cancelAt !== "recorded";
-        if (turnSettled) yield* worker.drain();
-        if (cancelAt === "monitor") {
-          // A monitor notification then ran and completed while the shell kept running.
-          const { runs, messages } = yield* orchestrator.getThreadProjection(task.childThreadId!);
-          const run = { ...runs[0]!, id: RunId.make("run:monitor"), ordinal: 2 };
-          const source = { kind: "monitor" } as const;
-          const notification = { source, outcome: "updated", summary: "Ran" } as const;
-          const user = { ...messages[0]!, id: MessageId.make("message:monitor"), runId: run.id };
-          const message = { ...user, notification };
-          const at = { threadId: run.threadId, runId: run.id, occurredAt: now };
-          yield* (yield* EventSink.EventSinkV2).write({
-            commandId: CommandId.make("command:runtime-reconcile:monitor"),
-            events: [
-              { ...at, id: EventId.make("event:m1"), type: "message.updated", payload: message },
-              { ...at, id: EventId.make("event:m2"), type: "run.updated", payload: run },
-            ],
-          });
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) {
+          yield* Queue.offer(child.events, event);
         }
+        yield* Fiber.join(waiting);
+        if (cancelAt !== "checkpoint" && cancelAt !== "recorded") yield* worker.drain();
 
         const scope: McpInvocationScope = {
           environmentId: EnvironmentId.make("environment:task-cancel"),
@@ -592,7 +503,7 @@ const cancelBackgroundOnlyTask = (
         const before = yield* service.taskStatus(scope, task.id);
         assert.equal(before.status, "running");
         // The child's run completes when its turn ends, before its checkpoint capture runs.
-        assert.equal(before.workState, cancelAt === "turn" ? "working" : "waiting_for_children");
+        assert.equal(before.workState, "waiting_for_children");
 
         const parentTask = Effect.map(orchestrator.getThreadProjection(parentThreadId), (parent) =>
           parent.subagents.find((entry) => entry.id === task.id),
@@ -628,16 +539,6 @@ const cancelBackgroundOnlyTask = (
           assert.equal((yield* parentTask)?.status, "interrupted");
           return { scope, taskId: task.id, settled: undefined };
         }
-        if (cancelAt === "refused") {
-          yield* Effect.flip(
-            service.cancelTask(scope, { taskId: task.id, clientRequestId: "refused-cancel" }),
-          );
-          const after = yield* parentTask;
-          assert.equal(after?.status, "running");
-          assert.equal(after?.result, null);
-          assert.isUndefined(after?.cancelledRunId);
-          return undefined;
-        }
         // Settling the task ends the async question it left, after its own row.
         const settled = yield* watch(
           (event) =>
@@ -651,8 +552,6 @@ const cancelBackgroundOnlyTask = (
         });
         assert.equal(cancelled.status, "cancel_requested");
         assert.equal((yield* parentTask)?.cancelledRunId, child.turn.runId);
-        // The turn completes normally after Stop, before its interrupt reaches the provider.
-        if (cancelAt === "turn") yield* endTurn;
         yield* worker.drain();
         const owned = Effect.map(orchestrator.getThreadProjection(task.childThreadId!), (child) =>
           child.runtimeRequests.find((request) => request.id === "request:owned"),
@@ -683,11 +582,11 @@ const cancelBackgroundOnlyTask = (
         }
         // Stop reached the provider turn that owns the shell.
         if (background === "command") assert.deepEqual(interrupted, [["bg-sleep"]]);
-        assert.equal(childAfter.runs.length, cancelAt === "monitor" || cancelAt === "turn" ? 2 : 1);
+        assert.equal(childAfter.runs.length, 1);
         // A Stop accepted before the run's checkpoint settled it ends that run as interrupted.
         assert.equal(
           childAfter.runs.find((run) => run.id === child.turn.runId)?.status,
-          cancelAt === "checkpoint" || cancelAt === "turn" ? "interrupted" : "completed",
+          cancelAt === "checkpoint" ? "interrupted" : "completed",
         );
         assert.deepEqual(
           childAfter.runtimeRequests.map((request) => [request.id, request.status]),

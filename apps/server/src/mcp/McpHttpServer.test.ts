@@ -1,5 +1,3 @@
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { expect, it } from "@effect/vitest";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -17,7 +15,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as NetService from "@t3tools/shared/Net";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Context from "effect/Context";
@@ -26,7 +23,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
@@ -38,7 +34,6 @@ import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from 
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
@@ -50,13 +45,9 @@ import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as EventStore from "../orchestration-v2/EventStore.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
-import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -97,58 +88,31 @@ const layerSessionRegistry = McpSessionRegistry.layer.pipe(
   Layer.provide(NodeCrypto.layer),
 );
 
-const makeLayerMcpSupport = (prefix: string) => {
-  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix }).pipe(
-    Layer.provide(NodeServices.layer),
-  );
-  const layerDatabase = Sqlite.layerMemory.pipe(Layer.provide(NodeServices.layer));
-  const layerStores = Layer.mergeAll(
-    layerDatabase,
-    EventStore.layer.pipe(Layer.provide(layerDatabase)),
-    ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
-  );
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: prefix },
-    ProviderAdapterRegistry.layerFromAdapters([]),
-    {
-      databaseLayer: layerDatabase,
-      runEffectWorker: false,
-      continuationRequests: Layer.succeed(
-        ProviderContinuationRequests.ProviderContinuationRequests,
-        { offer: () => Effect.void, take: Effect.never },
-      ),
-    },
-  );
-  const layerSecrets = ServerSecretStore.layer.pipe(
-    Layer.provideMerge(layerConfig),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerThreads = ThreadManagementService.layer.pipe(
-    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
-    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
-    Layer.provideMerge(layerStores),
-    Layer.provideMerge(layerSecrets),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerPeerLinks = PeerMcpClient.layer.pipe(
-    Layer.provideMerge(PeerLinks.layer),
-    Layer.provide(FetchHttpClient.layer),
-  );
-  const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-    Layer.provideMerge(layerPeerLinks),
-    Layer.provideMerge(layerEnvironment),
-    Layer.provideMerge(layerThreads),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  return Layer.mergeAll(
+const makeLayerMcpSupport = (prefix: string) =>
+  Layer.mergeAll(
     OrchestratorMcpService.layer,
     PreviewManager.layer,
     PreviewAutomationBroker.layer,
     DocumentText.layer,
-  ).pipe(Layer.provideMerge(layerSupport));
-};
+  ).pipe(
+    Layer.provideMerge(
+      McpToolkitSupport.makeMcpTestBaseLayer({
+        prefix,
+        name: prefix,
+        environmentDescriptor,
+      }),
+    ),
+  );
+
+const layerLiveThreadShell = Layer.effect(
+  ThreadManagementService.ThreadManagementService,
+  Effect.map(ThreadManagementService.ThreadManagementService, (real) =>
+    ThreadManagementService.ThreadManagementService.of({
+      ...real,
+      getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+    }),
+  ),
+);
 
 const makeLayerPullRequestsSupport = (
   prefix: string,
@@ -325,15 +289,6 @@ const layerRecordingTools = (calls: Array<unknown>) => {
       ),
     ),
   );
-  const layerThreads = Layer.effect(
-    ThreadManagementService.ThreadManagementService,
-    Effect.map(ThreadManagementService.ThreadManagementService, (real) =>
-      ThreadManagementService.ThreadManagementService.of({
-        ...real,
-        getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
-      }),
-    ),
-  );
   return McpHttpServer.toolkitRegistration(
     RecordingToolkit,
     McpToolAccess.toLayer(RecordingToolkit, {
@@ -349,7 +304,7 @@ const layerRecordingTools = (calls: Array<unknown>) => {
     }),
   ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provide(layerThreads),
+    Layer.provide(layerLiveThreadShell),
     Layer.provide(makeLayerMcpSupport("t3-mcp-http-server-test-")),
     Layer.provideMerge(NodeServices.layer),
   );
@@ -1891,15 +1846,6 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           }),
         ),
       ).pipe(Layer.provide(DeviceService.layer.pipe(Layer.provide(NetService.layer))));
-      const layerThreads = Layer.effect(
-        ThreadManagementService.ThreadManagementService,
-        Effect.map(ThreadManagementService.ThreadManagementService, (real) =>
-          ThreadManagementService.ThreadManagementService.of({
-            ...real,
-            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
-          }),
-        ),
-      );
       const serverLayer = McpHttpServer.layerMcpTransport(
         Layer.mergeAll(
           McpHttpServer.toolkitRegistration(
@@ -1918,7 +1864,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ),
       ).pipe(
         Layer.provide(layerDevice),
-        Layer.provide(layerThreads),
+        Layer.provide(layerLiveThreadShell),
         Layer.provide(makeLayerMcpSupport("t3-mcp-proxy-test-")),
         Layer.provide(Layer.succeedContext(registryContext)),
       );

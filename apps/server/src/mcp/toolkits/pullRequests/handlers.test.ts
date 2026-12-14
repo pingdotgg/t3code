@@ -1,4 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
@@ -26,40 +25,24 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
-import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
 import {
   gitManagerTestLayer,
   pullRequestServiceTestLayer,
   type PullRequestTestThread,
   v2PullRequestThread,
 } from "../../../../testkit/PullRequestFixtures.ts";
-import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../../../config.ts";
-import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as GitManager from "../../../git/GitManager.ts";
-import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
-import * as EventSink from "../../../orchestration-v2/EventSink.ts";
-import * as EventStore from "../../../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as PeerLinks from "../../../peer/PeerLinks.ts";
-import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
-import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
@@ -75,8 +58,6 @@ import { PullRequestsToolkit } from "./tools.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
-
-const testCrypto = SecureRandom.make((size) => new Uint8Array(size).fill(7));
 
 const invocation = (
   capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
@@ -172,16 +153,10 @@ function makeLink(
 }
 
 interface HarnessOptions {
-  readonly thread?: PullRequestTestThread | null;
-  readonly project?: OrchestrationProjectShell | null;
+  readonly thread?: PullRequestTestThread;
+  readonly project?: OrchestrationProjectShell;
   readonly reject?: (command: OrchestrationCommand) => string | null;
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
-  readonly generate?: (
-    input: PullRequestRef,
-  ) => Effect.Effect<
-    PullRequestReviewGuideResult & { started: boolean },
-    PullRequestOperationError
-  >;
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
@@ -189,67 +164,17 @@ interface HarnessOptions {
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
 
-const layerBaseSupport = (() => {
-  const environmentId = EnvironmentId.make("environment-1");
-  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-prs-" }).pipe(
-    Layer.provide(NodeServices.layer),
-  );
-  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
-  const layerStores = Layer.mergeAll(
-    layerDatabase,
-    EventStore.layer.pipe(Layer.provide(layerDatabase)),
-    ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
-  );
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "mcp-pull-requests" },
-    ProviderAdapterRegistry.layerFromAdapters([]),
-    {
-      databaseLayer: layerDatabase,
-      runEffectWorker: false,
-      continuationRequests: Layer.succeed(
-        ProviderContinuationRequests.ProviderContinuationRequests,
-        { offer: () => Effect.void, take: Effect.never },
-      ),
-    },
-  );
-  const layerCore = ThreadManagement.layer.pipe(
-    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
-    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
-    Layer.provideMerge(layerStores),
-    Layer.provideMerge(
-      ServerSecretStore.layer.pipe(
-        Layer.provideMerge(layerConfig),
-        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerEnv = Layer.succeed(
-    ServerEnvironment.ServerEnvironment,
-    ServerEnvironment.ServerEnvironment.of({
-      getEnvironmentId: Effect.succeed(environmentId),
-      getDescriptor: Effect.succeed({
-        environmentId,
-        label: "Test",
-        platform: { os: "linux", arch: "x64" },
-        serverVersion: "0.0.0",
-        capabilities: { repositoryIdentity: false },
-      }),
-    }),
-  );
-  const layerPeerLinks = PeerMcpClient.layer.pipe(
-    Layer.provideMerge(PeerLinks.layer),
-    Layer.provide(FetchHttpClient.layer),
-  );
-  return McpToolkitSupport.layerMcpToolkitSupport.pipe(
-    Layer.provideMerge(layerPeerLinks),
-    Layer.provideMerge(layerEnv),
-    Layer.provideMerge(layerCore),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-})();
+const layerBaseSupport = McpToolkitSupport.makeMcpTestBaseLayer({
+  prefix: "t3-mcp-prs-",
+  name: "mcp-pull-requests",
+  environmentDescriptor: {
+    environmentId: EnvironmentId.make("environment-1"),
+    label: "Test",
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "0.0.0",
+    capabilities: { repositoryIdentity: false },
+  },
+});
 
 const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   options: HarnessOptions = {},
@@ -259,8 +184,8 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const realThreads = yield* ThreadManagement.ThreadManagementService;
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
-  const thread = options.thread === undefined ? makeThread([]) : options.thread;
-  const project = options.project === undefined ? makeProject() : options.project;
+  const thread = options.thread ?? makeThread([]);
+  const project = options.project ?? makeProject();
   const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
     Effect.gen(function* () {
       const rejection = options.reject?.(command) ?? null;
@@ -284,8 +209,8 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       ProjectService.ProjectService,
       ProjectService.ProjectService.of({
         ...realProjects,
-        getShell: () => Effect.succeed(Option.fromNullishOr(project)),
-        listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
+        getShell: () => Effect.succeedSome(project),
+        listShells: () => Effect.succeed(options.projects ?? [project]),
       }),
     ),
     Layer.succeed(
@@ -294,18 +219,15 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         get: () => Effect.succeed(NO_GUIDE),
         generate: (input) =>
           Ref.update(guideRequests, (recorded) => [...recorded, input]).pipe(
-            Effect.andThen(
-              options.generate?.(input) ??
-                Effect.succeed({
-                  ...NO_GUIDE,
-                  run: {
-                    _tag: "Running" as const,
-                    headSha: "head-1",
-                    startedAt: "2026-10-11T00:00:00.000Z",
-                  },
-                  started: true,
-                }),
-            ),
+            Effect.as({
+              ...NO_GUIDE,
+              run: {
+                _tag: "Running" as const,
+                headSha: "head-1",
+                startedAt: "2026-10-11T00:00:00.000Z",
+              },
+              started: true,
+            }),
           ),
       }),
     ),
@@ -314,12 +236,12 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Orchestrator.OrchestratorV2.of({
         ...realOrchestrator,
         getThreadShell: (id) =>
-          Effect.succeed(id === thread?.id ? v2PullRequestThread(thread) : null),
+          Effect.succeed(id === thread.id ? v2PullRequestThread(thread) : null),
         dispatch,
       }),
     ),
     pullRequestServiceTestLayer({
-      addressedProject: () => Effect.succeed(project ?? undefined),
+      addressedProject: () => Effect.succeed(project),
       ...options.pullRequests,
     }),
     gitManagerTestLayer({
@@ -333,7 +255,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       WorkspaceFolders.WorkspaceFolders.of({
         forThread: () =>
           Effect.succeed({
-            folders: (project?.trackedFolders ?? []).map((folder) => ({
+            folders: (project.trackedFolders ?? []).map((folder) => ({
               name: folder.name,
               path: folder.path,
               isGitRepository: true,
@@ -345,7 +267,6 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         scan: () => Effect.die("unused"),
       }),
     ),
-    Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     NodeServices.layer,
     ServerSettings.layerTest({}, options.managedPolicy),
     Layer.succeed(
@@ -354,7 +275,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         ...realThreads,
         getThreadShell: (id) =>
           Effect.succeed(
-            id === thread?.id
+            id === thread.id
               ? {
                   ...v2PullRequestThread(thread),
                   activeRunId: RunId.make("run:pr-test"),
@@ -1457,11 +1378,13 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       type PushHooks = Parameters<
         GitManager.GitManager["Service"]["createPullRequest"]
       >[0]["pushHooks"];
-      const unapproved = (
-        digest: string,
-        files = ["/workspace/worktree/.husky/pre-push"],
-        commands: ReadonlyArray<{ readonly name: string; readonly command: string }> = [],
-      ) => new GitManager.GitPushHooksUnapprovedError({ branch: "tools", files, commands, digest });
+      const unapproved = (digest: string) =>
+        new GitManager.GitPushHooksUnapprovedError({
+          branch: "tools",
+          files: ["/workspace/worktree/.husky/pre-push"],
+          commands: [],
+          digest,
+        });
       /** A checkout whose push would run one hook holding `digest()`; records each attempt. */
       const hooked = (digest: () => string) => {
         const attempts: Array<PushHooks> = [];
@@ -1575,11 +1498,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         }),
       );
 
-      it.effect.each(["decline"])("pushes nothing when the person answers %s", (action) =>
+      it.effect("pushes nothing when the person declines", () =>
         Effect.gen(function* () {
           const git = hooked(() => "digest-1");
           const harness = yield* makeHarness({ thread: lowerThread(), git });
-          const client = asClient(true, { action, state: "digest-1 1" });
+          const client = asClient(true, { action: "decline", state: "digest-1 1" });
           const error = yield* harness
             .call("pull_request_create", args)
             .pipe(client.provide, Effect.flip);
@@ -1607,28 +1530,9 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         }),
       );
 
-      const makeElicitingServerClient = (elicit: McpSchema.McpReverseClient["elicit"]) =>
-        McpSchema.McpServerClient.of({
-          clientId: 1,
-          protocolVersion: "2025-06-18",
-          clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
-          clientInfo: { name: "pull-requests-test", version: "1" },
-          initializePayload: {
-            protocolVersion: "2025-06-18",
-            capabilities: { elicitation: {} },
-            clientInfo: { name: "pull-requests-test", version: "1" },
-          },
-          getClient: Effect.succeed({
-            listRoots: () => Effect.die("unused"),
-            createMessage: () => Effect.die("unused"),
-            elicit,
-          }),
-        });
-
-      /** A client with a session that approves every request, and what it was asked. */
-      const approvingSession = () => {
-        const asked: Array<string> = [];
-        const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      /** A client with a session; `onAsk` runs when the server elicits approval. */
+      const sessionClient = (onAsk: (message: string) => Effect.Effect<void>) => ({
+        provide: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
           effect.pipe(
             Effect.provideService(
               McpSchema.McpRequestContext,
@@ -1640,16 +1544,28 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             ),
             Effect.provideService(
               McpSchema.McpServerClient,
-              makeElicitingServerClient((request) =>
-                Effect.sync(() => {
-                  asked.push(request.message);
-                  return { action: "accept" as const, content: {} };
+              McpSchema.McpServerClient.of({
+                clientId: 1,
+                protocolVersion: "2025-06-18",
+                clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+                clientInfo: { name: "pull-requests-test", version: "1" },
+                initializePayload: {
+                  protocolVersion: "2025-06-18",
+                  capabilities: { elicitation: {} },
+                  clientInfo: { name: "pull-requests-test", version: "1" },
+                },
+                getClient: Effect.succeed({
+                  listRoots: () => Effect.die("unused"),
+                  createMessage: () => Effect.die("unused"),
+                  elicit: (request) =>
+                    onAsk(request.message).pipe(
+                      Effect.as({ action: "accept" as const, content: {} }),
+                    ),
                 }),
-              ),
+              }),
             ),
-          );
-        return { asked, provide };
-      };
+          ),
+      });
 
       it.effect("pushes without a prompt when the push would run no hook", () =>
         Effect.gen(function* () {
@@ -1674,30 +1590,29 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         }),
       );
 
-      it.effect.each([
-        [
-          "did not declare elicitation",
-          <A, E>(call: Effect.Effect<A, E>) => asClient(false).provide(call),
-        ],
-      ] as const)("pushes with hooks off for a client that %s, and says so", ([, provide]) =>
-        Effect.gen(function* () {
-          const git = hooked(() => "digest-1");
-          const harness = yield* makeHarness({ thread: lowerThread(), git });
-          const result = yield* provide(harness.call("pull_request_create", args));
-          expect(result).toMatchObject({
-            number: 43,
-            created: true,
-            note: "The repository's push hooks were not run, because this client cannot ask a person to approve them.",
-          });
-          expect(git.attempts).toEqual([{ approvedDigest: null }, "off"]);
-        }),
+      it.effect(
+        "pushes with hooks off for a client that did not declare elicitation, and says so",
+        () =>
+          Effect.gen(function* () {
+            const git = hooked(() => "digest-1");
+            const harness = yield* makeHarness({ thread: lowerThread(), git });
+            const result = yield* asClient(false).provide(
+              harness.call("pull_request_create", args),
+            );
+            expect(result).toMatchObject({
+              number: 43,
+              created: true,
+              note: "The repository's push hooks were not run, because this client cannot ask a person to approve them.",
+            });
+            expect(git.attempts).toEqual([{ approvedDigest: null }, "off"]);
+          }),
       );
 
       describe("in a thread whose adapter shows the request to the person", () => {
         const UNCONFIRMED =
           "T3 Code has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
-        const question = (branch = "tools") =>
-          `Push ${branch} and run this repository's hook file .husky/pre-push (contents digest-1)?`;
+        const QUESTION =
+          "Push tools and run this repository's hook file .husky/pre-push (contents digest-1)?";
         /** The thread's requests, kept for an adapter that passes on what the person answered. */
         const shown = Effect.gen(function* () {
           const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -1748,7 +1663,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             const git = hooked(() => "digest-1");
             const harness = yield* makeHarness({ thread: lowerThread(), git });
             const state = yield* ask(harness, provide);
-            yield* sessions.answerApprovalRequests(THREAD_ID, question(), true);
+            yield* sessions.answerApprovalRequests(THREAD_ID, QUESTION, true);
 
             const result = yield* harness
               .call("pull_request_create", args)
@@ -1767,30 +1682,6 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           }).pipe(Effect.provide(McpProviderSessions.layer)),
         );
 
-        /** A client with a session; `answer` is what happens between the request and its reply. */
-        const sessionClient = (answer: (message: string) => Effect.Effect<void>) => {
-          const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-            effect.pipe(
-              Effect.provideService(
-                McpSchema.McpRequestContext,
-                McpSchema.McpRequestContext.of({
-                  clientId: 1,
-                  protocolVersion: "2025-06-18",
-                  clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
-                }),
-              ),
-              Effect.provideService(
-                McpSchema.McpServerClient,
-                makeElicitingServerClient((request) =>
-                  answer(request.message).pipe(
-                    Effect.as({ action: "accept" as const, content: {} }),
-                  ),
-                ),
-              ),
-            );
-          return { provide };
-        };
-
         it.effect("over a session, a reply that accepts pushes nothing without the person", () =>
           Effect.gen(function* () {
             const { sessions } = yield* shown;
@@ -1806,7 +1697,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             );
             expect(error).toMatchObject({ _tag: "PullRequestForgeError", message: UNCONFIRMED });
             expect(git.attempts).toEqual([{ approvedDigest: null }]);
-            expect(yield* sessions.findApprovalRequest(THREAD_ID, question())).toBeUndefined();
+            expect(yield* sessions.findApprovalRequest(THREAD_ID, QUESTION)).toBeUndefined();
           }).pipe(Effect.provide(McpProviderSessions.layer)),
         );
 
@@ -1834,12 +1725,14 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
       it.effect("asks a client with a session over that session and waits for the answer", () =>
         Effect.gen(function* () {
+          const asked: Array<string> = [];
           const git = hooked(() => "digest-1");
           const harness = yield* makeHarness({ thread: lowerThread(), git });
-          const session = approvingSession();
-          const result = yield* harness.call("pull_request_create", args).pipe(session.provide);
+          const result = yield* harness
+            .call("pull_request_create", args)
+            .pipe(sessionClient((message) => Effect.sync(() => void asked.push(message))).provide);
           expect(result).toMatchObject({ number: 43, created: true });
-          expect(session.asked).toEqual([
+          expect(asked).toEqual([
             "Push tools and run this repository's hook file .husky/pre-push (contents digest-1)?",
           ]);
           expect(git.attempts).toEqual([{ approvedDigest: null }, { approvedDigest: "digest-1" }]);

@@ -1,5 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   ChatImageAttachment,
@@ -24,7 +22,6 @@ import {
   type ScheduledTask,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient } from "effect/http";
@@ -34,31 +31,19 @@ import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
-import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
-import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../../config.ts";
-import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
-import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
-import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import {
   OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
   OrchestratorProjectionError,
   OrchestratorProviderSelectionBusyError,
 } from "../../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
-import * as PeerLinks from "../../peer/PeerLinks.ts";
-import * as PeerMcpClient from "../../peer/PeerMcpClient.ts";
-import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
-import * as ServerSettings from "../../serverSettings.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
@@ -173,64 +158,19 @@ const seedThreadsLayer = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
   );
 
 const layerCoreSupport = (options: CoreSupportOptions = {}) => {
-  const layerConfig = ServerConfig.layerTest(process.cwd(), {
+  const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: options.prefix ?? "t3-mcp-core-",
-  }).pipe(Layer.provide(NodeServices.layer));
-  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
-  const layerStores = Layer.mergeAll(
-    layerDatabase,
-    EventStore.layer.pipe(Layer.provide(layerDatabase)),
-    ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
-  );
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "mcp-core" },
-    ProviderAdapterRegistry.layerFromAdapters([]),
-    {
-      databaseLayer: layerDatabase,
-      runEffectWorker: false,
-      continuationRequests: Layer.succeed(
-        ProviderContinuationRequests.ProviderContinuationRequests,
-        { offer: () => Effect.void, take: Effect.never },
-      ),
+    name: "mcp-core",
+    environmentDescriptor: {
+      environmentId,
+      label: "Test",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: false },
     },
-  );
-  const layerCore = ThreadManagement.layer.pipe(
-    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
-    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
-    Layer.provideMerge(layerStores),
-    Layer.provideMerge(
-      ServerSecretStore.layer.pipe(
-        Layer.provideMerge(layerConfig),
-        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerEnv = Layer.succeed(
-    ServerEnvironment.ServerEnvironment,
-    ServerEnvironment.ServerEnvironment.of({
-      getEnvironmentId: Effect.succeed(environmentId),
-      getDescriptor: Effect.succeed({
-        environmentId,
-        label: "Test",
-        platform: { os: "linux", arch: "x64" },
-        serverVersion: "0.0.0",
-        capabilities: { repositoryIdentity: false },
-      }),
-    }),
-  );
-  const layerPeerLinks = PeerMcpClient.layer.pipe(
-    Layer.provideMerge(PeerLinks.layer),
-    Layer.provide(FetchHttpClient.layer),
-  );
-  const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-    Layer.provideMerge(seedThreadsLayer(options.seedThreads ?? [])),
-    Layer.provideMerge(layerPeerLinks),
-    Layer.provideMerge(layerEnv),
-    Layer.provideMerge(layerCore),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  });
+  const layerSupport = seedThreadsLayer(options.seedThreads ?? []).pipe(
+    Layer.provideMerge(layerBase),
   );
   const layerThreads =
     options.wrapThreads === undefined
@@ -261,12 +201,8 @@ const layerCoreSupport = (options: CoreSupportOptions = {}) => {
     layerSupport,
     layerThreads,
     layerScheduledTasks,
-    DocumentText.layer.pipe(
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
+    DocumentText.layer.pipe(Layer.provide(layerSupport)),
     FetchHttpClient.layer,
-    NodeServices.layer,
-    NodeCrypto.layer,
   );
 };
 

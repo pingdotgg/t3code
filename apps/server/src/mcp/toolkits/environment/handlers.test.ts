@@ -1,8 +1,5 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
-  CALM_HOST_PRESSURE,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
@@ -16,29 +13,15 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
-import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
-import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../../../config.ts";
-import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
-import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
-import * as EventStore from "../../../orchestration-v2/EventStore.ts";
-import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
-import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as PeerLinks from "../../../peer/PeerLinks.ts";
-import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
-import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -115,7 +98,7 @@ const seedState = Layer.effectDiscard(
     ];
     yield* eventSink.write({ events });
   }),
-).pipe(Layer.provide(ProjectStore.layer));
+);
 
 const layerEnvironment = (
   overrides: {
@@ -123,66 +106,19 @@ const layerEnvironment = (
     readonly settings?: Partial<ServerSettings>;
   } = {},
 ) => {
-  const layerConfig = ServerConfig.layerTest(process.cwd(), {
+  const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-mcp-environment-",
-  }).pipe(Layer.provide(NodeServices.layer));
-  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
-  const layerStores = Layer.mergeAll(
-    layerDatabase,
-    EventStore.layer.pipe(Layer.provide(layerDatabase)),
-    ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
-  );
-  const layerSettings = Settings.layerTest(overrides.settings);
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "mcp-environment" },
-    ProviderAdapterRegistry.layerFromAdapters([]),
-    {
-      databaseLayer: layerDatabase,
-      runEffectWorker: false,
-      continuationRequests: Layer.succeed(
-        ProviderContinuationRequests.ProviderContinuationRequests,
-        { offer: () => Effect.void, take: Effect.never },
-      ),
+    name: "mcp-environment",
+    environmentDescriptor: {
+      environmentId,
+      label: "Test",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: false },
     },
-  );
-  const layerCore = ThreadManagement.layer.pipe(
-    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.merge(layerOrchestrator, layerSettings)),
-    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
-    Layer.provideMerge(layerStores),
-    Layer.provideMerge(
-      ServerSecretStore.layer.pipe(
-        Layer.provideMerge(layerConfig),
-        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerServerEnvironment = Layer.succeed(
-    Environment.ServerEnvironment,
-    Environment.ServerEnvironment.of({
-      getEnvironmentId: Effect.succeed(environmentId),
-      getDescriptor: Effect.succeed({
-        environmentId,
-        label: "Test",
-        platform: { os: "linux", arch: "x64" },
-        serverVersion: "0.0.0",
-        capabilities: { repositoryIdentity: false },
-      }),
-    }),
-  );
-  const layerPeerLinks = PeerMcpClient.layer.pipe(
-    Layer.provideMerge(PeerLinks.layer),
-    Layer.provide(FetchHttpClient.layer),
-  );
-  const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-    Layer.provideMerge(seedState),
-    Layer.provideMerge(layerPeerLinks),
-    Layer.provideMerge(layerServerEnvironment),
-    Layer.provideMerge(layerCore),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
+    ...(overrides.settings === undefined ? {} : { settings: overrides.settings }),
+  });
+  const layerSupport = seedState.pipe(Layer.provideMerge(layerBase));
   const layerSecrets =
     overrides.consumeSecret === undefined
       ? layerSupport
@@ -204,35 +140,31 @@ const layerEnvironment = (
     ),
   );
 
-  return Layer.mergeAll(
-    layerSignIn,
-    Layer.succeed(McpInvocationContext.McpInvocationContext, {
-      environmentId,
-      requestNamespace: "provider:preferences",
-      thread: {
-        threadId,
-        providerSessionId: "provider:preferences",
-        providerInstanceId: ProviderInstanceId.make("codex"),
-      },
-      client: undefined,
-      capabilities: new Set(["orchestration" as const]),
-      issuedAt: 0,
-    }),
-    Layer.succeed(
-      HostResources.HostResources,
-      HostResources.HostResources.of({
-        read: Effect.succeed({
-          sampledAt: 0,
-          cpuUtilization: 0.934,
-          cpuCount: 16,
-          availableMemoryBytes: 3.26e9,
-          totalMemoryBytes: 64e9,
-          diskFreeBytes: 812e9,
-          diskTotalBytes: 2e12,
+  return McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerSignIn,
+        Layer.succeed(McpInvocationContext.McpInvocationContext, {
+          environmentId,
+          requestNamespace: "provider:preferences",
+          thread: {
+            threadId,
+            providerSessionId: "provider:preferences",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration" as const]),
+          issuedAt: 0,
         }),
-        pressure: Stream.empty,
-        readPressure: Effect.succeed({ ...CALM_HOST_PRESSURE, memory: "severe", cpu: "elevated" }),
-      }),
+        Layer.succeed(
+          HostResources.HostResources,
+          HostResources.HostResources.of({
+            read: Effect.die("unused"),
+            pressure: Stream.empty,
+            readPressure: Effect.die("unused"),
+          }),
+        ),
+      ),
     ),
   );
 };
@@ -287,18 +219,14 @@ it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it
     });
   }).pipe(
     Effect.provide(
-      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
-        Layer.provideMerge(
-          layerEnvironment({
-            consumeSecret: (input) =>
-              input.ref === ref
-                ? Effect.succeed("lin-secret")
-                : input.ref === clientRef
-                  ? Effect.succeed("client-secret")
-                  : Effect.die("unexpected secretRef"),
-          }),
-        ),
-      ),
+      layerEnvironment({
+        consumeSecret: (input) =>
+          input.ref === ref
+            ? Effect.succeed("lin-secret")
+            : input.ref === clientRef
+              ? Effect.succeed("client-secret")
+              : Effect.die("unexpected secretRef"),
+      }),
     ),
   );
 });
@@ -325,15 +253,11 @@ it.effect("t3_mcp_server_update refuses to keep a secret across a change of tran
     expect((yield* settings.getSettings).mcpServers.linear).toEqual(existing);
   }).pipe(
     Effect.provide(
-      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
-        Layer.provideMerge(
-          layerEnvironment({
-            settings: {
-              mcpServers: { linear: existing },
-            },
-          }),
-        ),
-      ),
+      layerEnvironment({
+        settings: {
+          mcpServers: { linear: existing },
+        },
+      }),
     ),
   );
 });
@@ -371,23 +295,19 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
     });
   }).pipe(
     Effect.provide(
-      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
-        Layer.provideMerge(
-          layerEnvironment({
-            settings: {
-              mcpServers: {
-                docs: {
-                  enabled: true,
-                  transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
-                },
-              },
-              projectSettingsOverrides: {
-                [projectId]: { defaultAutoPull: false, mcpServers: { linear } },
-              },
+      layerEnvironment({
+        settings: {
+          mcpServers: {
+            docs: {
+              enabled: true,
+              transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
             },
-          }),
-        ),
-      ),
+          },
+          projectSettingsOverrides: {
+            [projectId]: { defaultAutoPull: false, mcpServers: { linear } },
+          },
+        },
+      }),
     ),
   );
 });

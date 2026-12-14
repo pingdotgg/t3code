@@ -1,6 +1,5 @@
 // `t3_worktree_handoff` through its real access declaration, the real WorktreeMcpService,
 // the real TaskFolders, real ProjectService, and real ThreadManagement over real Git.
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -17,32 +16,19 @@ import {
   type RuntimeMode,
   type WorktreeMcpHandoffResult,
 } from "@t3tools/contracts";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
-import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
-import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../../../config.ts";
-import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
-import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
-import * as EventStore from "../../../orchestration-v2/EventStore.ts";
-import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
-import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as PeerLinks from "../../../peer/PeerLinks.ts";
-import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
-import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
+import type * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedPolicy from "../../../policy/ManagedPolicy.ts";
 import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -136,66 +122,18 @@ const handoffFrom = <A, E>(
           ...(managedPolicy.limits === undefined ? {} : { limits: managedPolicy.limits }),
         };
 
-  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" }).pipe(
-    Layer.provide(NodeServices.layer),
-  );
-  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
-  const layerStores = Layer.mergeAll(
-    layerDatabase,
-    EventStore.layer.pipe(Layer.provide(layerDatabase)),
-    ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
-  );
-  const layerSettings = ServerSettings.layerTest({}, managedPolicy);
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "worktree-handoff" },
-    ProviderAdapterRegistry.layerFromAdapters([]),
-    {
-      databaseLayer: layerDatabase,
-      runEffectWorker: false,
-      ...(policyDocument === undefined ? {} : { managedPolicy: policyDocument }),
-      continuationRequests: Layer.succeed(
-        ProviderContinuationRequests.ProviderContinuationRequests,
-        { offer: () => Effect.void, take: Effect.never },
-      ),
+  const layerSupport = McpToolkitSupport.makeMcpTestBaseLayer({
+    prefix: "t3-handoff-",
+    name: "worktree-handoff",
+    environmentDescriptor: {
+      environmentId,
+      label: "Test",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: false },
     },
-  );
-  const layerCore = ThreadManagementService.layer.pipe(
-    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.merge(layerOrchestrator, layerSettings)),
-    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
-    Layer.provideMerge(layerStores),
-    Layer.provideMerge(
-      ServerSecretStore.layer.pipe(
-        Layer.provideMerge(layerConfig),
-        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerEnv = Layer.succeed(
-    ServerEnvironment.ServerEnvironment,
-    ServerEnvironment.ServerEnvironment.of({
-      getEnvironmentId: Effect.succeed(environmentId),
-      getDescriptor: Effect.succeed({
-        environmentId,
-        label: "Test",
-        platform: { os: "linux", arch: "x64" },
-        serverVersion: "0.0.0",
-        capabilities: { repositoryIdentity: false },
-      }),
-    }),
-  );
-  const layerPeerLinks = PeerMcpClient.layer.pipe(
-    Layer.provideMerge(PeerLinks.layer),
-    Layer.provide(FetchHttpClient.layer),
-  );
-  const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-    Layer.provideMerge(layerPeerLinks),
-    Layer.provideMerge(layerEnv),
-    Layer.provideMerge(layerCore),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
+    ...(policyDocument === undefined ? {} : { managedPolicy: policyDocument }),
+  });
   const layerApprovals = Layer.effect(
     LayoutCommandApprovals.LayoutCommandApprovals,
     Effect.map(LayoutCommandApprovals.LayoutCommandApprovals, (real) =>
@@ -218,6 +156,7 @@ const handoffFrom = <A, E>(
   );
   const layerWithSetupRecorder = Layer.mergeAll(
     layerTaskFolders,
+    ...(managedPolicy === undefined ? [] : [ServerSettings.layerTest({}, managedPolicy)]),
     Layer.effect(
       GitWorkflowService.GitWorkflowService,
       Effect.map(GitWorkflowService.GitWorkflowService, (real) =>
@@ -253,7 +192,6 @@ const handoffFrom = <A, E>(
     Layer.provideMerge(layerUnusedVcsStatusBroadcaster),
     Layer.provideMerge(layerWithSetupRecorder),
     Layer.provideMerge(Layer.succeed(McpInvocationContext.McpInvocationContext, scope)),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
   return Effect.gen(function* () {

@@ -1,8 +1,5 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
-  CommandId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -23,35 +20,25 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
-import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
+import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+const here = EnvironmentId.make("environment");
 const projectId = ProjectId.make("project:mcp-test");
 const codexInstanceId = ProviderInstanceId.make("codex");
 const claudeInstanceId = ProviderInstanceId.make("claude");
@@ -64,49 +51,37 @@ const oldProviderThreadId = ThreadId.make("thread:old-provider-background");
 const archivedThreadId = ThreadId.make("thread:archived-background");
 const unknownOwnerThreadId = ThreadId.make("thread:unknown-background-owner");
 
-const createThread = (
-  orchestrator: Orchestrator.OrchestratorV2["Service"],
-  threadId: ThreadId,
-  modes: {
-    readonly runtimeMode?: RuntimeMode;
-    readonly interactionMode?: ProviderInteractionMode;
-  } = {},
-) =>
-  orchestrator.dispatch({
-    type: "thread.create",
-    commandId: CommandId.make(`create:${threadId}`),
-    threadId,
-    projectId,
-    title: threadId,
-    modelSelection: { instanceId: codexInstanceId, model: "gpt-5" },
-    runtimeMode: modes.runtimeMode ?? "full-access",
-    interactionMode: modes.interactionMode ?? "default",
-    branch: null,
-    worktreePath: null,
-    createdBy: "user",
-    creationSource: "web",
-  });
-
-const startActiveRun = (orchestrator: Orchestrator.OrchestratorV2["Service"], threadId: ThreadId) =>
-  orchestrator.dispatch({
-    type: "message.dispatch",
-    commandId: CommandId.make(`start:${threadId}`),
-    threadId,
-    messageId: MessageId.make(`msg:${threadId}`),
-    text: "Run",
-    attachments: [],
-    dispatchMode: { type: "start_immediately" },
-    createdBy: "user",
-    creationSource: "web",
-  });
-
-const seedCompletedRun = (
+const seedThread = (
   projections: ProjectionStore.ProjectionStoreV2["Service"],
   threadId: ThreadId,
+  options: {
+    readonly runtimeMode?: RuntimeMode;
+    readonly interactionMode?: ProviderInteractionMode;
+    readonly archivedAt?: DateTime.Utc | null;
+  } = {},
+) =>
+  projections.apply({
+    id: EventId.make(`thread:${threadId}`),
+    type: "thread.created",
+    threadId,
+    occurredAt: EPOCH,
+    payload: {
+      ...McpToolAccessTestkit.idleThreadProjection({
+        ...McpToolAccessTestkit.liveThreadShell(threadId, options),
+        projectId,
+      }).thread,
+      archivedAt: options.archivedAt ?? null,
+    },
+  });
+
+const seedRun = (
+  projections: ProjectionStore.ProjectionStoreV2["Service"],
+  threadId: ThreadId,
+  status: "running" | "completed",
 ) => {
   const runId = RunId.make(`run:${threadId}`);
   return projections.apply({
-    id: EventId.make(`run-completed:${threadId}`),
+    id: EventId.make(`run-${status}:${threadId}`),
     type: "run.updated",
     threadId,
     runId,
@@ -121,10 +96,10 @@ const seedCompletedRun = (
       userMessageId: MessageId.make(`msg:${threadId}`),
       rootNodeId: null,
       activeAttemptId: null,
-      status: "completed",
+      status,
       requestedAt: EPOCH,
       startedAt: EPOCH,
-      completedAt: EPOCH,
+      completedAt: status === "completed" ? EPOCH : null,
       checkpointId: null,
       contextHandoffId: null,
     },
@@ -137,7 +112,7 @@ const seedBackgroundProviderSubagent = (
   providerInstanceId: ProviderInstanceId,
 ) =>
   Effect.gen(function* () {
-    yield* seedCompletedRun(projections, threadId);
+    yield* seedRun(projections, threadId, "completed");
     const driver = ProviderDriverKind.make(
       providerInstanceId === claudeInstanceId ? "claudeAgent" : "codex",
     );
@@ -174,7 +149,7 @@ const seedUnknownOwnerSubagent = (
   threadId: ThreadId,
 ) =>
   Effect.gen(function* () {
-    yield* seedCompletedRun(projections, threadId);
+    yield* seedRun(projections, threadId, "completed");
     yield* projections.apply({
       id: EventId.make(`turn-item:${threadId}`),
       type: "turn-item.updated",
@@ -208,67 +183,44 @@ const seedUnknownOwnerSubagent = (
     });
   });
 
-const codexAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
-  instanceId: codexInstanceId,
-  driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-  openSession: () => Effect.die("No provider process needed"),
-};
-
 const makeSeededThreadsLayer = () => {
-  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
-  const layerOrchestrator = Layer.mergeAll(
-    layerDatabase,
-    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
-    ProviderReplayHarness.layerWithRegistry(
-      { name: "mcp-tool-access" },
-      ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
-      { databaseLayer: layerDatabase, runEffectWorker: false },
-    ),
-  );
-  const layerThreads = ThreadManagement.layer.pipe(
-    Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
-  );
+  const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
+    prefix: "t3-mcp-tool-access-",
+    name: "mcp-tool-access",
+    environmentDescriptor: descriptorOf(here, "Here"),
+  });
   const seed = Layer.effectDiscard(
     Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
 
-      yield* createThread(orchestrator, supervisedThreadId, { runtimeMode: "approval-required" });
-      yield* startActiveRun(orchestrator, supervisedThreadId);
+      yield* seedThread(projections, supervisedThreadId, { runtimeMode: "approval-required" });
+      yield* seedRun(projections, supervisedThreadId, "running");
 
-      yield* createThread(orchestrator, planThreadId, {
+      yield* seedThread(projections, planThreadId, {
         runtimeMode: "approval-required",
         interactionMode: "plan",
       });
-      yield* startActiveRun(orchestrator, planThreadId);
+      yield* seedRun(projections, planThreadId, "running");
 
-      yield* createThread(orchestrator, fullAccessThreadId);
-      yield* startActiveRun(orchestrator, fullAccessThreadId);
+      yield* seedThread(projections, fullAccessThreadId);
+      yield* seedRun(projections, fullAccessThreadId, "running");
 
-      yield* createThread(orchestrator, endedThreadId);
+      yield* seedThread(projections, endedThreadId);
 
-      yield* createThread(orchestrator, backgroundThreadId);
+      yield* seedThread(projections, backgroundThreadId);
       yield* seedBackgroundProviderSubagent(projections, backgroundThreadId, codexInstanceId);
 
-      yield* createThread(orchestrator, oldProviderThreadId);
+      yield* seedThread(projections, oldProviderThreadId);
       yield* seedBackgroundProviderSubagent(projections, oldProviderThreadId, claudeInstanceId);
 
-      yield* createThread(orchestrator, archivedThreadId);
+      yield* seedThread(projections, archivedThreadId, { archivedAt: EPOCH });
       yield* seedBackgroundProviderSubagent(projections, archivedThreadId, codexInstanceId);
-      yield* orchestrator.dispatch({
-        type: "thread.archive",
-        commandId: CommandId.make(`archive:${archivedThreadId}`),
-        threadId: archivedThreadId,
-      });
 
-      yield* createThread(orchestrator, unknownOwnerThreadId);
+      yield* seedThread(projections, unknownOwnerThreadId);
       yield* seedUnknownOwnerSubagent(projections, unknownOwnerThreadId);
     }),
   );
-  return seed.pipe(Layer.provideMerge(layerThreads));
+  return seed.pipe(Layer.provideMerge(layerBase));
 };
 
 const threadCaller = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
@@ -631,7 +583,6 @@ it.layer(probeServer())("local tool access", (it) => {
 });
 
 const box = EnvironmentId.make("environment-box");
-const here = EnvironmentId.make("environment");
 const linkedProbe = {
   ...probe,
   parameters: Schema.Struct({
@@ -655,23 +606,6 @@ const ranHere = <P extends object>(params: P) =>
 
 const makeLinkedProbeServer = () => {
   const layerThreads = makeSeededThreadsLayer();
-  const layerPeerLinks = PeerLinks.layer.pipe(
-    Layer.provide(ServerSettings.layerTest()),
-    Layer.provide(SqlitePersistence.layerMemory),
-    Layer.provide(ServerSecretStore.layer),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(
-      Layer.succeed(
-        ServerEnvironment.ServerEnvironment,
-        ServerEnvironment.ServerEnvironment.of({
-          getEnvironmentId: Effect.succeed(here),
-          getDescriptor: Effect.succeed(descriptorOf(here, "Here")),
-        }),
-      ),
-    ),
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-tool-access-" })),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
   // Stands in for the linked environment's MCP transport, answering with where the call went.
   const layerPeerClient = Layer.succeed(
     PeerMcpClient.PeerMcpClient,
@@ -685,8 +619,6 @@ const makeLinkedProbeServer = () => {
   );
   const layerPeerForwarding = PeerForwarding.layer.pipe(
     Layer.provide(layerPeerClient),
-    Layer.provide(layerPeerLinks),
-    Layer.provide(NodeCrypto.layer),
     Layer.provide(layerThreads),
   );
   return McpHttpServer.toolkitRegistration(
@@ -701,8 +633,8 @@ const makeLinkedProbeServer = () => {
     }),
   ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provideMerge(layerThreads),
     Layer.provide(layerPeerForwarding),
+    Layer.provideMerge(layerThreads),
   );
 };
 

@@ -109,8 +109,6 @@ it.effect("a caller below the broadest mode reads runs but does not start or cha
             withdraw: () => Effect.sync(() => (reached.push("withdraw"), "withdrawn" as const)),
             storeSet: reach("storeSet"),
             storeDelete: reach("storeDelete"),
-            stored: () => Effect.succeed([]),
-            get: () => Effect.succeed(emptyRun),
             list: () => Effect.succeed([]),
             questions: Effect.succeed([]),
           },

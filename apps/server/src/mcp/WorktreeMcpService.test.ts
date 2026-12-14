@@ -64,9 +64,7 @@ const claudeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
   openSession: () => Effect.die("No provider process needed"),
 };
 
-const makeScope = (
-  capabilities: ReadonlySet<McpInvocationContext.McpCapability>,
-): McpInvocationContext.McpInvocationScope => ({
+const scope: McpInvocationContext.McpInvocationScope = {
   environmentId,
   requestNamespace: "provider-session-worktree-test",
   thread: {
@@ -75,9 +73,9 @@ const makeScope = (
     providerInstanceId: claudeInstanceId,
   },
   client: undefined,
-  capabilities,
+  capabilities: new Set(["preview", "worktree"]),
   issuedAt: 1,
-});
+};
 
 interface ThreadFixture {
   readonly linkOrigin?: OrchestrationV2ThreadProjection["thread"]["linkOrigin"];
@@ -88,7 +86,6 @@ interface ThreadFixture {
 interface HarnessOptions {
   readonly git?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
   readonly thread?: ThreadFixture;
-  readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
   readonly currentBranch?: string | null;
   readonly projectNewWorktreesStartFromOrigin?: boolean;
   readonly dispatchDies?: boolean;
@@ -100,7 +97,6 @@ interface HarnessOptions {
 
 const makeHarness = (options: HarnessOptions = {}) => {
   const thread = options.thread ?? {};
-  const scope = makeScope(options.capabilities ?? new Set(["preview", "worktree"]));
   const dispatch = vi.fn(
     (
       command: Parameters<
@@ -110,9 +106,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
   );
   const listLocalBranchNames = vi.fn((_: string) =>
     Effect.succeed(
-      options.existingBranchWorktreePath === undefined
-        ? ["dev"]
-        : ["dev", "feature/taken", "feature/taken-idle"],
+      options.existingBranchWorktreePath === undefined ? ["dev"] : ["dev", "feature/taken"],
     ),
   );
   const removeWorktree = vi.fn((_: unknown) => Effect.void);
@@ -218,22 +212,16 @@ const makeHarness = (options: HarnessOptions = {}) => {
   );
   const layerPeers = PeerMcpClient.layer.pipe(
     Layer.provideMerge(PeerLinks.layer),
-    Layer.provide(layerSettings),
-    Layer.provide(layerDatabase),
-    Layer.provide(layerSecrets),
     Layer.provide(FetchHttpClient.layer),
-    Layer.provide(layerEnvironment),
-    Layer.provide(layerConfig),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-    Layer.provideMerge(layerBaseThreads),
     Layer.provideMerge(layerPeers),
+    Layer.provideMerge(layerBaseThreads),
     Layer.provideMerge(layerSecrets),
     Layer.provideMerge(layerEnvironment),
     Layer.provideMerge(layerSettings),
     Layer.provideMerge(layerConfig),
-    Layer.provideMerge(FetchHttpClient.layer),
+    Layer.provide(FetchHttpClient.layer),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerSeed = Layer.effectDiscard(
@@ -366,14 +354,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
   return {
     layer,
     scope,
-    listRefs,
     dispatch,
     refreshAfterCheckout,
     fetchWorktreeBaseCommit,
     createWorktree,
     removeWorktree,
-    deleteLocalBranch,
-    localStatus,
     runForThread,
   };
 };
@@ -439,16 +424,10 @@ describe("t3_worktree_handoff", () => {
     const harness = makeHarness({ existingBranchWorktreePath: "/elsewhere/checkout" });
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/taken" }));
-      if (!Exit.isFailure(exit)) {
-        return expect.fail("expected a failure exit");
-      }
-      const reason = exit.cause.reasons[0];
-      expect(reason?._tag).toBe("Fail");
-      const error = (reason as { readonly error: { code: string; message: string } }).error;
-      expect(error.code).toBe("invalid_request");
-      expect(error.message).toContain("feature/taken");
-      expect(error.message).toContain("already exists");
-      expect(error.message).toContain("/elsewhere/checkout");
+      expectTypedFailure(exit, {
+        code: "invalid_request",
+        message: expect.stringMatching(/feature\/taken.*already exists.*\/elsewhere\/checkout/s),
+      });
       expect(harness.createWorktree).not.toHaveBeenCalled();
       expect(harness.fetchWorktreeBaseCommit).not.toHaveBeenCalled();
     });

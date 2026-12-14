@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -13,41 +12,25 @@ import {
   ThreadId,
   type ModelSelection,
   type OrchestrationV2ThreadShell,
-  type ProjectScript,
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
-import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
-import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../../../config.ts";
-import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
-import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
-import * as EventSink from "../../../orchestration-v2/EventSink.ts";
-import * as EventStore from "../../../orchestration-v2/EventStore.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
-import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as PeerLinks from "../../../peer/PeerLinks.ts";
-import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
-import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
-import * as ServerSettings from "../../../serverSettings.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -61,13 +44,11 @@ const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
-  readonly newWorktreesStartFromOrigin?: boolean;
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
-  readonly overrideScripts?: readonly ProjectScript[];
   readonly defaultAutoPull?: boolean;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
@@ -89,83 +70,35 @@ const clientLaunchHarness = (input: {
   const projectDefaultModel = input.overrideModel === undefined ? modelSelection : null;
   const workspaceRoot = input.workspaceRoot ?? "/projects/client-target";
 
-  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-client-launch-" }).pipe(
-    Layer.provide(NodeServices.layer),
-  );
-  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
-  const layerStores = Layer.mergeAll(
-    layerDatabase,
-    EventStore.layer.pipe(Layer.provide(layerDatabase)),
-    ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
-  );
-  const layerSettings = ServerSettings.layerTest({
-    fallbackModelSelection: input.fallbackModel ?? null,
-    ...(input.defaultAutoPull === undefined ? {} : { defaultAutoPull: input.defaultAutoPull }),
-    ...(input.defaultRuntimeMode === undefined
-      ? {}
-      : { defaultRuntimeMode: input.defaultRuntimeMode }),
-    ...(input.newWorktreesStartFromOrigin === undefined
-      ? {}
-      : { newWorktreesStartFromOrigin: input.newWorktreesStartFromOrigin }),
-    ...(input.defaultThreadEnvMode === undefined
-      ? {}
-      : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-    ...(input.overrideModel === undefined
-      ? {}
-      : {
-          projectSettingsFolded: true,
-          projectSettingsOverrides: {
-            [projectId]: {
-              defaultModelSelection: input.overrideModel,
-              ...(input.overrideScripts === undefined
-                ? {}
-                : { defaultProjectScripts: input.overrideScripts }),
-            },
-          },
-        }),
-  });
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "mcp-project-handlers" },
-    ProviderAdapterRegistry.layerFromAdapters([]),
-    {
-      databaseLayer: layerDatabase,
-      runEffectWorker: false,
-      continuationRequests: Layer.succeed(
-        ProviderContinuationRequests.ProviderContinuationRequests,
-        { offer: () => Effect.void, take: Effect.never },
-      ),
+  const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
+    prefix: "t3-client-launch-",
+    name: "mcp-project-handlers",
+    environmentDescriptor: {
+      environmentId,
+      label: "Test",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: false },
     },
-  );
-  const layerCore = ThreadManagement.layer.pipe(
-    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.merge(layerOrchestrator, layerSettings)),
-    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
-    Layer.provideMerge(layerStores),
-    Layer.provideMerge(
-      ServerSecretStore.layer.pipe(
-        Layer.provideMerge(layerConfig),
-        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerEnv = Layer.succeed(
-    ServerEnvironment.ServerEnvironment,
-    ServerEnvironment.ServerEnvironment.of({
-      getEnvironmentId: Effect.succeed(environmentId),
-      getDescriptor: Effect.succeed({
-        environmentId,
-        label: "Test",
-        platform: { os: "linux", arch: "x64" },
-        serverVersion: "0.0.0",
-        capabilities: { repositoryIdentity: false },
-      }),
-    }),
-  );
-  const layerPeerLinks = PeerMcpClient.layer.pipe(
-    Layer.provideMerge(PeerLinks.layer),
-    Layer.provide(FetchHttpClient.layer),
-  );
+    settings: {
+      fallbackModelSelection: input.fallbackModel ?? null,
+      ...(input.defaultAutoPull === undefined ? {} : { defaultAutoPull: input.defaultAutoPull }),
+      ...(input.defaultRuntimeMode === undefined
+        ? {}
+        : { defaultRuntimeMode: input.defaultRuntimeMode }),
+      ...(input.defaultThreadEnvMode === undefined
+        ? {}
+        : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+      ...(input.overrideModel === undefined
+        ? {}
+        : {
+            projectSettingsFolded: true,
+            projectSettingsOverrides: {
+              [projectId]: { defaultModelSelection: input.overrideModel },
+            },
+          }),
+    },
+  });
   const layerSeed = Layer.effectDiscard(
     Effect.gen(function* () {
       const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -191,16 +124,8 @@ const clientLaunchHarness = (input: {
         },
       });
     }),
-  ).pipe(Layer.provide(ProjectStore.layer));
-
-  const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-    Layer.provideMerge(layerSeed),
-    Layer.provideMerge(layerPeerLinks),
-    Layer.provideMerge(layerEnv),
-    Layer.provideMerge(layerCore),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+  const layerSupport = layerSeed.pipe(Layer.provideMerge(layerBase));
 
   const layerWrappedThreads = Layer.effect(
     ThreadManagement.ThreadManagementService,
@@ -345,9 +270,9 @@ const clientLaunchHarness = (input: {
       capabilities: new Set(["orchestration" as const]),
     }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
-  ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+  );
 
-  const build = Effect.gen(function* () {
+  return Effect.gen(function* () {
     const built = yield* Layer.build(
       McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
         Layer.provideMerge(layerDependencies),
@@ -361,10 +286,8 @@ const clientLaunchHarness = (input: {
       toolkit
         .handle(name, params)
         .pipe(Stream.unwrap, Stream.runCollect, Effect.provideContext(built));
-    return { projectId, modelSelection, built, toolkit, call };
+    return { projectId, modelSelection, built, call };
   });
-
-  return { projectId, modelSelection, build };
 };
 
 it.effect(
@@ -397,7 +320,7 @@ it.effect(
               ...(overrideModel === undefined ? {} : { overrideModel }),
               ...(hostedAppUrl === undefined ? {} : { hostedAppUrl }),
               ...(refusedByCeiling === undefined ? {} : { refusedByCeiling }),
-            }).build;
+            });
             const result = yield* call(
               "t3_thread_launch",
               targeted === false ? input : { ...input, projectId },
@@ -529,7 +452,7 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
               supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
             },
           ],
-        }).build;
+        });
         const result = yield* call("t3_thread_launch", {
           projectId,
           title: "Fix",
@@ -574,7 +497,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
           },
           toolOverrides,
         },
-      }).build;
+      });
       yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
 
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
@@ -629,7 +552,7 @@ it.effect("a launch with a model its provider does not advertise creates no thre
         runtimeModeCeiling: "auto",
         launched,
         providers,
-      }).build;
+      });
       const launchWith = (instanceId: string, model: string) =>
         call("t3_thread_launch", {
           title: "Fix",
@@ -706,7 +629,7 @@ it.effect("only a full-access client may pick the agent's own mode at launch", (
                 skills: [],
               },
             ],
-          }).build;
+          });
           const result = yield* call("t3_thread_launch", {
             projectId,
             title: "Fix",
@@ -739,7 +662,7 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
       const { projectId, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
         launched,
-      }).build;
+      });
       const launch = (clientRequestId: string | undefined) =>
         call("t3_thread_launch", {
           title: "Fix",
@@ -795,7 +718,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
           runId: null,
         });
       },
-    }).build;
+    });
     const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
     for (const args of [
       ["init", "-b", "main"],
@@ -883,7 +806,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
                     }),
                   )
                 : Effect.void,
-      }).build;
+      });
       const launchFrom = (baseRef: string, branch?: string) =>
         call("t3_thread_launch", {
           title: "Fix",
@@ -927,7 +850,7 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         launched,
         workspaceRoot: repo,
         ...(source === "setting" ? { defaultThreadEnvMode: "worktree" as const } : {}),
-      }).build;
+      });
       const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
       for (const args of [
         ["init", "-b", "main"],
@@ -973,7 +896,7 @@ it.effect("a defaulted worktree launch stays shared only when Git says HEAD has 
         launched,
         workspaceRoot: repo,
         defaultThreadEnvMode: "worktree",
-      }).build;
+      });
       const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
       if (checkout !== "not a repository")
         yield* git.execute({
@@ -1017,7 +940,7 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
       const { projectId, modelSelection, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "full-access",
         launched: [],
-      }).build;
+      });
       const result = yield* call("t3_thread_import", {
         source: {
           environmentId: EnvironmentId.make("elsewhere"),
@@ -1065,7 +988,7 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
         launched,
         fallbackModel,
         providers,
-      }).build;
+      });
       const result = yield* call("t3_thread_launch", {
         projectId,
         title: "Fallback",
@@ -1089,7 +1012,7 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
         onDeleteProject: (id) => {
           deleted.push(id);
         },
-      }).build;
+      });
 
       const refused = yield* call("t3_project_delete", { projectId, force: true });
 
@@ -1109,7 +1032,7 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
         runtimeModeCeiling: "full-access",
         defaultAutoPull: true,
         launched: [],
-      }).build;
+      });
 
       const result = yield* call("t3_project_read", { projectId });
 

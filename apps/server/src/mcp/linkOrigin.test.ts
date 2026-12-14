@@ -1,4 +1,3 @@
-import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -52,6 +51,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -107,22 +107,16 @@ const makeTestLayer = () => {
   );
   const layerPeers = PeerMcpClient.layer.pipe(
     Layer.provideMerge(PeerLinks.layer),
-    Layer.provide(layerSettings),
-    Layer.provide(layerDatabase),
-    Layer.provide(layerSecrets),
     Layer.provide(FetchHttpClient.layer),
-    Layer.provide(layerEnvironment),
-    Layer.provide(layerConfig),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-    Layer.provideMerge(layerOrchestration),
     Layer.provideMerge(layerPeers),
+    Layer.provideMerge(layerOrchestration),
     Layer.provideMerge(layerSecrets),
     Layer.provideMerge(layerEnvironment),
     Layer.provideMerge(layerSettings),
     Layer.provideMerge(layerConfig),
-    Layer.provideMerge(FetchHttpClient.layer),
+    Layer.provide(FetchHttpClient.layer),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   /** Launches dispatch the real thread.create, and nothing more: no workspace, no run. */
