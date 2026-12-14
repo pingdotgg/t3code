@@ -31,7 +31,7 @@ import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import { agentTools } from "../mcp/resolveAgentTools.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -51,12 +51,12 @@ const modelSelection = { instanceId: claude, model: "claude-sonnet-4-6" };
 const input = { threadId, providerThreadId, server: McpServerName.make("logs") };
 
 const makeSessionAdapter = (options: {
-  readonly mcpSignIn?: ProviderAdapter.ProviderAdapterV2McpSignIn;
+  readonly mcpSignIn?: ProviderAdapter.ProviderAdapterMcpSignIn;
   readonly onRelease?: () => void;
-}): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+}): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId: claude,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: (openInput) =>
     Effect.gen(function* () {
@@ -64,7 +64,7 @@ const makeSessionAdapter = (options: {
         yield* Effect.addFinalizer(() => Effect.sync(options.onRelease!));
       }
       const unsupported = () => Effect.die("unused in McpSignIn.test");
-      const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+      const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
         instanceId: claude,
         driver,
         providerSessionId: openInput.providerSessionId,
@@ -75,7 +75,7 @@ const makeSessionAdapter = (options: {
           status: "ready",
           cwd: openInput.runtimePolicy.cwd ?? process.cwd(),
           model: openInput.modelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -247,7 +247,7 @@ const withHarness = <A, E>(
     released: () => releasedCount,
     reconnected: [] as Array<string>,
   };
-  const mcpSignIn: ProviderAdapter.ProviderAdapterV2McpSignIn = {
+  const mcpSignIn: ProviderAdapter.ProviderAdapterMcpSignIn = {
     start: () =>
       Effect.sync(() => {
         calls.native.push("start");

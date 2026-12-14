@@ -549,18 +549,20 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
-    // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
+    // Scratch, and a plain folder holding no repository, cannot hold a worktree; a plain
+    // folder that holds repositories gets a task folder, as a hand-started thread does.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
-    // since stopped being a repository, still carry a worktree strategy. Selected tracked
-    // repositories get worktrees whether or not the project folder is a repository.
+    // since changed, still carry a worktree strategy.
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
       function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
-        return strategy.type === "worktree" &&
-          ((yield* managedFolders.isScratchProject(projectId)) ||
-            ((strategy.repositories ?? []).length === 0 &&
-              (yield* threadLaunch.isNonGitProject(projectId))))
-          ? ({ type: "root" } as const)
-          : strategy;
+        if (strategy.type !== "worktree") return strategy;
+        if (yield* managedFolders.isScratchProject(projectId)) return { type: "root" } as const;
+        if ((strategy.repositories ?? []).length > 0) return strategy;
+        if (!(yield* threadLaunch.isNonGitProject(projectId))) return strategy;
+        const resolved = yield* threadLaunch
+          .resolveClientWorkspaceStrategy({ projectId, workspaceStrategy: strategy })
+          .pipe(Effect.orElseSucceed(() => strategy));
+        return resolved.type === "root" ? resolved : strategy;
       },
     );
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");

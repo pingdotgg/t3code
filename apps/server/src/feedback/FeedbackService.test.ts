@@ -32,7 +32,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerConfig from "../config.ts";
 import * as ToolFailures from "../mcp/ToolFailures.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
@@ -213,10 +213,10 @@ const codexProvider: ServerProvider = {
   skills: [],
 };
 
-const stubAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+const stubAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
   instanceId,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("FeedbackService.test does not open provider sessions"),
 };

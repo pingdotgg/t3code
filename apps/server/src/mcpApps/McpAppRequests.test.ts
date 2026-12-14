@@ -21,7 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -120,15 +120,15 @@ const appItem: OrchestrationV2TurnItem = {
 };
 
 const makeAdapter = (
-  mcpApps?: ProviderAdapter.ProviderAdapterV2McpApps,
-): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+  mcpApps?: ProviderAdapter.ProviderAdapterMcpApps,
+): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: (input) => {
     const unsupported = () => Effect.die("unused in McpAppRequests.test");
-    const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+    const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
@@ -139,7 +139,7 @@ const makeAdapter = (
         status: "ready",
         cwd: input.runtimePolicy.cwd ?? process.cwd(),
         model: input.modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -160,7 +160,7 @@ const makeAdapter = (
   },
 });
 
-const makeLayer = (options?: { readonly mcpApps?: ProviderAdapter.ProviderAdapterV2McpApps }) => {
+const makeLayer = (options?: { readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps }) => {
   const layerDb = SqlitePersistence.layerMemory;
   const layerSettings = ServerSettings.layerTest();
   const layerProjection = ProjectionStore.layer.pipe(
@@ -279,7 +279,7 @@ const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
 describe("McpAppRequests", () => {
   const makeMcpApps = () => {
     const calls: Array<{ server: string; tool: string }> = [];
-    const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
+    const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {
       listTools: () =>
         Effect.succeed([
           { name: "refresh", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },

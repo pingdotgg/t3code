@@ -738,6 +738,7 @@ export const layerWsRpcTestDefaults = Layer.mergeAll(
       retryHost: unusedMethod,
       open: unusedMethod,
       close: unusedMethod,
+      stopLocalHelpers: Effect.void,
       shutdown: unusedMethod,
       detail: unusedMethod,
       action: unusedMethod,
