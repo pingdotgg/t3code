@@ -525,6 +525,9 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   requestId: Schema.optional(CommandId),
   runId: RunId,
   resetAt: IsoDateTime,
+  blockingWindow: Schema.optional(
+    Schema.Struct({ id: TrimmedNonEmptyString, checkedAt: IsoDateTime }),
+  ),
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
 });

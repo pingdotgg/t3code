@@ -1,15 +1,79 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
+type RecoveryThread = Pick<
+  ProjectionStore.ProjectionLimitRecoveryCandidate,
+  "providerInstanceId" | "modelSelection"
+>;
+
+function recoveryProvider(thread: RecoveryThread, providers: readonly ServerProvider[]) {
+  const provider = providers.find((entry) => entry.instanceId === thread.providerInstanceId);
+  const limits = provider?.usageLimits;
+  if (!provider || !limits || limits.unavailable || limits.needsUsageAccess) return undefined;
+  const windows = limits.windows.filter((window) =>
+    windowLimitsModel(window, thread.modelSelection.model),
+  );
+  return { ...provider, usageLimits: { ...limits, windows } };
+}
+
+export function blockingUsageWindow(
+  thread: RecoveryThread,
+  resetMs: number,
+  nowMs: number,
+  providers: readonly ServerProvider[],
+) {
+  const provider = recoveryProvider(thread, providers);
+  if (!provider) return undefined;
+  const limits = provider.usageLimits;
+  // Several windows may be full. Prefer the one that supplied the failure's reset.
+  const matches = (window: (typeof limits.windows)[number]) =>
+    Date.parse(window.resetsAt ?? "") === resetMs;
+  limits.windows.sort((a, b) => Number(matches(b)) - Number(matches(a)));
+  const window = exhaustedUsageWindow(provider, nowMs, thread.modelSelection.model);
+  return window && matches(window) ? { id: window.id, checkedAt: limits.checkedAt } : undefined;
+}
+
+export function limitRecoveryDue(
+  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  nowMs: number,
+  providers: readonly ServerProvider[],
+) {
+  const recovery = thread.limitRecovery;
+  if (!recovery?.autoResume) return false;
+  const resetMs = Date.parse(recovery.resetAt);
+  const snoozeMs = thread.snoozedUntil == null ? 0 : DateTime.toEpochMillis(thread.snoozedUntil);
+  if (snoozeMs > nowMs && !(recovery.snooze && snoozeMs === resetMs)) return false;
+  if (resetMs <= nowMs) return true;
+
+  // Free windows alone say nothing about a depleted workspace or extra-usage balance.
+  const blocked = recovery.blockingWindow;
+  if (!blocked || !thread.latestRunCompletedAt) return false;
+  const provider = recoveryProvider(thread, providers);
+  if (!provider) return false;
+  const limits = provider.usageLimits;
+  return (
+    Date.parse(limits.checkedAt) >
+      Math.max(
+        DateTime.toEpochMillis(thread.latestRunCompletedAt),
+        Date.parse(blocked.checkedAt),
+      ) &&
+    limits.windows.some((window) => window.id === blocked.id && window.usedPercent < 100) &&
+    !exhaustedUsageWindow(provider, nowMs, thread.modelSelection.model)
+  );
+}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
   nowMs: number,
   snooze = false,
+  providers: readonly ServerProvider[] = [],
 ): OrchestrationV2Command | null {
   if (
     thread.status !== "failed" ||
@@ -52,12 +116,7 @@ export function limitRecoveryCommand(
       },
     };
   }
-  if (
-    !recovery.autoResume ||
-    resetMs > nowMs ||
-    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
-  )
-    return null;
+  if (!limitRecoveryDue(thread, nowMs, providers)) return null;
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
   return {
     type: "message.dispatch",
