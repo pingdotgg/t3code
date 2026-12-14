@@ -2418,11 +2418,9 @@ export default function ChatView(props: ChatViewProps) {
     }
     if (next.size > 0) subagentRequests = next;
   }
-  const subagentsTabStatus = childSubagentShells.some(
-    (shell) => subagentRequest(shell) === "approval",
-  )
+  const subagentsTabStatus = [...(subagentRequests?.values() ?? [])].includes("approval")
     ? ("approval" as const)
-    : childSubagentShells.some((shell) => subagentRequest(shell) !== null)
+    : subagentRequests !== undefined
       ? ("user_input" as const)
       : hasActiveSubagents
         ? ("running" as const)
