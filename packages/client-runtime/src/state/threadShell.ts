@@ -797,9 +797,9 @@ export function createEnvironmentThreadShellAtoms(input: {
             (thread.lineage.relationshipToParent === "subagent" || thread.lineage.sideChat === true)
           ) {
             addChild({ environmentId, threadId: parent }, environmentId, thread);
-          } else {
-            const delegatedFrom = delegatingParent(thread);
-            if (delegatedFrom !== undefined) addChild(delegatedFrom, environmentId, thread);
+          } else if (thread.delegatedFrom !== undefined) {
+            // Pinned or not, a delegated task's approvals stay answerable in its parent's chat.
+            addChild(thread.delegatedFrom, environmentId, thread);
           }
         }
       }

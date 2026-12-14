@@ -914,6 +914,10 @@ describe("v2 thread shell lists", () => {
     );
     // Its approval shows on its own row only, not on its parent's too.
     expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
+    // It can still be answered from the parent's chat.
+    expect(registry.get(threads.childThreadInputsAtom(parentRef)).map(keyOf)).toEqual([
+      `${remoteEnvironmentId}/${task.id}`,
+    ]);
 
     // Unpinned, it goes back under its parent, and the parent hears of its approval.
     registry.set(snapshotAtom(remoteEnvironmentId), {
