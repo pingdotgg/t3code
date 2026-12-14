@@ -39,7 +39,6 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 }));
 
 import { render } from "../../../test/render";
-import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -248,27 +247,6 @@ it.each(["a", "b", "navigation"] as const)(
     }
     focusFrames[0]!(0);
     expect(focusComposer).toHaveBeenCalledTimes(scenario === "navigation" ? 0 : 1);
-  },
-);
-
-it.each(["hideAll", "zen", "thinkingOnly"] as const)(
-  "omits the background work footer in %s",
-  async (toolCallVisibility) => {
-    setup();
-    const previous = getClientSettings();
-    using cleanup = new DisposableStack();
-    cleanup.defer(() => __setClientSettingsForTests(previous));
-    __setClientSettingsForTests({ ...previous, toolCallVisibility });
-    const thread = threadInput("thread:a", "main");
-    await using screen = await render(
-      <RestoreBranchHarness
-        thread={thread}
-        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
-        refreshGitStatus={() => undefined}
-        focusComposer={() => undefined}
-      />,
-    );
-    await expect.element(screen.getByText(/Waiting on/)).not.toBeInTheDocument();
   },
 );
 

@@ -1,5 +1,6 @@
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
+import { toServerClock } from "../clock.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
   selectRetainedTurnFoldAssistantIds,
@@ -2193,16 +2194,16 @@ function mobileAgentRows(
 
 export function appendDispatchTimer(
   feed: ReadonlyArray<ThreadFeedEntry>,
-  startedAt: string | null,
+  dispatch: { readonly environmentId: EnvironmentId; readonly createdAt: string } | undefined,
 ): ReadonlyArray<ThreadFeedEntry> {
   if (feed.at(-1)?.type === "working-timer") return feed;
   const timer = feed.find((entry) => entry.type === "working-timer");
   if (timer) return [...feed.filter((entry) => entry !== timer), timer];
-  if (startedAt === null) return feed;
-  return [
-    ...feed,
-    { type: "working-timer", id: "working-timer", createdAt: startedAt, runId: null },
-  ];
+  if (!dispatch) return feed;
+  const createdAt = DateTime.formatIso(
+    DateTime.makeUnsafe(toServerClock(dispatch.environmentId, Date.parse(dispatch.createdAt))),
+  );
+  return [...feed, { type: "working-timer", id: "working-timer", createdAt, runId: null }];
 }
 
 export function deriveThreadFeedPresentation(

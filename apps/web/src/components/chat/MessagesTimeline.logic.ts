@@ -1951,6 +1951,14 @@ export function deriveMessagesTimelineRows(
   const retainedAssistantReplyIds = retainedAssistantReplyEntryIds(timelineEntries);
   const foldEntries = hideActivity
     ? timelineEntries.filter((entry) => {
+        if (entry.kind === "message" && input.toolCallVisibility === "hideAll") {
+          // The final page clears deferredWork, but restored messages keep their anchor.
+          const row: ThreadHistoryRow | undefined = entry.projectedItem;
+          return (
+            timelineEntryIsSteer(entry) ||
+            (entry.message.role === "assistant" && row?.workAnchorId !== undefined)
+          );
+        }
         if (entry.kind !== "work") return false;
         const row: ThreadHistoryRow | undefined = entry.entry.projectedItem;
         return (

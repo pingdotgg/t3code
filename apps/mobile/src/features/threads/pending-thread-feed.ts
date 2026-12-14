@@ -220,7 +220,7 @@ export function createPendingTurnAppender() {
           !entry.pendingMessage.compactBeforeSend &&
           !isCompactionCommandMessage(entry.message),
       );
-      return appendDispatchTimer(feed, sending?.createdAt ?? null);
+      return appendDispatchTimer(feed, sending?.pendingMessage);
     }
     if (
       last?.type !== "message" ||
