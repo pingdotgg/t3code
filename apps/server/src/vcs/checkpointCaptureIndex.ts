@@ -339,9 +339,9 @@ export const make = (
   });
 
   /**
-   * Moves the scope's index to `indexFile` and makes it hold exactly what a rebuilt index would
-   * before `git add`: HEAD outside the staged pathspec, and inside it every previously captured
-   * path that `git add -A` would still stage, except a nested checkout HEAD does not track.
+   * Moves the scope's index (or copies this folder's last saved one) to `indexFile` and makes it
+   * hold what a rebuilt index would before `git add`: HEAD outside the staged pathspec, and inside
+   * it every captured path `git add -A` would still stage, except a gitlink HEAD does not track.
    * Returns the tree it held, or undefined to rebuild.
    */
   const claim = Effect.fn("GitVcsDriver.checkpoints.claimCaptureIndex")(
@@ -367,7 +367,10 @@ export const make = (
           ? recent
           : location;
       const metaFile = path.join(source.directory, "meta.json");
-      const meta = yield* decodeMeta(yield* fileSystem.readFileString(metaFile));
+      const raw = yield* fileSystem.readFileString(metaFile);
+      // Claimed before use: a capture that fails from here on leaves nothing to trust.
+      if (source === location) yield* fileSystem.remove(metaFile);
+      const meta = yield* decodeMeta(raw);
       if (
         meta.scope !== source.scope ||
         meta.cwd !== location.cwd ||
@@ -377,7 +380,7 @@ export const make = (
       }
       const index = path.join(source.directory, `index.${meta.tree}`);
       if (source === location) {
-        yield* fileSystem.remove(metaFile);
+        // A rename keeps the index's timestamp, which Git's racy-entry check depends on.
         yield* fileSystem.rename(index, input.indexFile);
       } else {
         // Leave the other scope's index available for its own diff and next capture. A copy
