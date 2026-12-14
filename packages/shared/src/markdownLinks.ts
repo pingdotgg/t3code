@@ -1061,6 +1061,29 @@ function visitLinkTails(
   }
 }
 
+/** Native renderers assign link styling and accessibility before a tap reaches the app. */
+export function markdownWithInertLinkLabels(text: string, canOpen: (href: string) => boolean) {
+  if (!text.includes("](")) return text;
+  let result = "";
+  let cursor = 0;
+  visitLinkTails(text, (href, from, end, start, image) => {
+    if (image) return;
+    const url = normalizeMarkdownLinkDestination(href);
+    if (
+      url &&
+      (!hasExternalScheme(url) || /^(?:t3-context|t3-citation|data):/i.test(url) || canOpen(url))
+    ) {
+      return;
+    }
+    const label = text.slice(start + 1, from - 1);
+    // Removing a wrapper around an image would turn it into a standalone media block.
+    if (label.includes("![")) return;
+    result += text.slice(cursor, start) + label;
+    cursor = end;
+  });
+  return cursor === 0 ? text : result + text.slice(cursor);
+}
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
   const hrefs: Array<{ href: string; offset: number }> = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {

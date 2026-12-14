@@ -140,6 +140,7 @@ import {
 } from "@t3tools/shared/codexMarkdownDirectives";
 import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { imageMimeType } from "@t3tools/shared/image";
+import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownLinks";
 import { videoMimeType } from "@t3tools/shared/video";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { textDirection } from "@t3tools/shared/textDirection";
@@ -1447,6 +1448,13 @@ function ArtifactTemplateCard(props: {
   );
 }
 
+function messageMarkdown(text: string) {
+  return markdownWithInertLinkLabels(
+    text,
+    (href) => resolveMarkdownLinkPresentation(href).href !== null,
+  );
+}
+
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
@@ -1636,8 +1644,10 @@ function AssistantMarkdownBlocks(props: {
       }
       if (segment.markdown.trim().length === 0) return null;
       const markdownProps = {
-        markdown: renderCodexInlineDirectivesAsMarkdown(
-          withReferenceDefinitions(segment.markdown, definitions),
+        markdown: messageMarkdown(
+          renderCodexInlineDirectivesAsMarkdown(
+            withReferenceDefinitions(segment.markdown, definitions),
+          ),
         ),
         skills: props.skills,
         models: props.models,
@@ -3193,7 +3203,7 @@ function UserMessageContent(props: UserMessageContentProps) {
 }
 
 function UserMessageMarkdownContent(props: UserMessageContentProps) {
-  const text = props.text;
+  const text = useMemo(() => messageMarkdown(props.text), [props.text]);
   const models = useModelMentions(props.environmentId, text);
   const messages = useMessages();
   const segments = parseReviewCommentMessageSegments(text, messages);
