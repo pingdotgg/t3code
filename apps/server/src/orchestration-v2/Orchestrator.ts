@@ -13085,7 +13085,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const answered = isMessageQuestionAnswer(answer);
           // Clients send "" for a skipped optional question or an attachment-only answer.
           if (!answered && !command.attachmentsByQuestionId?.[question.id]?.length) {
-            if (question.required === false) continue;
+            if (question.required === false) {
+              // A live form takes a skip, so a handoff keeps the question and says it was skipped.
+              if (runtimeRequest.responseCapability.type === "live") {
+                replies.push(`${question.question}\nSkipped`);
+              }
+              continue;
+            }
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,

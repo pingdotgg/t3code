@@ -17,6 +17,7 @@ import {
   clearComposerDraft,
   composerDraftsAtom,
   questionAttachmentDraftsAtom,
+  releaseComposerDraftModelSelection,
 } from "./use-composer-drafts";
 import {
   composerAttachmentUploadsAtom,
@@ -436,6 +437,13 @@ export function useSelectedThreadRequests() {
         })),
       );
     }
+    const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
+    const draftPick = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.modelSelection;
+    // A pick on another instance waits in the draft; the answer carries it as the switch.
+    const pick =
+      draftPick && draftPick.instanceId !== selectedThreadShell.modelSelection.instanceId
+        ? draftPick
+        : undefined;
     userInputResponsesInFlight.current.add(responseKey);
     setRespondingUserInputId(activePendingUserInput.requestId);
     const result = await respondToUserInput({
@@ -444,6 +452,7 @@ export function useSelectedThreadRequests() {
         threadId: selectedThreadShell.id,
         requestId: activePendingUserInput.requestId,
         answers: activePendingUserInputAnswers,
+        ...(pick ? { modelSelection: pick } : {}),
         ...(attachmentsByQuestionId.size > 0
           ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
           : {}),
@@ -454,6 +463,7 @@ export function useSelectedThreadRequests() {
       current === activePendingUserInput.requestId ? null : current,
     );
     if (result._tag === "Success") {
+      if (pick) releaseComposerDraftModelSelection(threadKey, pick);
       collectAnsweredRequestDrafts(
         selectedThreadShell.environmentId,
         selectedThreadShell.id,

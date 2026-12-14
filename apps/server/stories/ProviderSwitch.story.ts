@@ -57,6 +57,39 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect("hands off a live form whose optional questions were all skipped", () => {
+    const t1 = Thread.ref("switch-on-skip");
+    return story(
+      Story.when(Thread.create(t1, { modelSelection: claudeModel })),
+      Story.when(Thread.send(t1, "Update the theme")),
+      Story.turnStarts(t1, "Update the theme", { provider: claude }),
+      Story.emit(Provider.userInputRequest(t1, { id: "theme" })),
+      Story.emit(
+        Provider.turnItem(t1, {
+          ...themeQuestion,
+          id: "theme-question",
+          questions: [
+            {
+              id: "notify",
+              header: "Notify",
+              question: "Notify me?",
+              options: [],
+              required: false,
+            },
+          ],
+        }),
+      ),
+      Story.when(Thread.respond(t1, "theme", { answers: {}, modelSelection: codexModel })),
+      Story.turnInterrupts(t1, { provider: claude }),
+      Story.call(claude.unloadThread, { threadId: t1 }),
+      Story.succeed(claude.unloadThread),
+      Story.turnStarts(t1, /Notify me\?\nSkipped/, { provider: codex }),
+      Story.projection(t1, (p) => {
+        assert.equal(p.runtimeRequests[0]?.status, "resolved");
+      }),
+    );
+  });
+
   it.effect("queues an older question's handoff behind unrelated work", () => {
     const t1 = Thread.ref("older-question");
     return story(
