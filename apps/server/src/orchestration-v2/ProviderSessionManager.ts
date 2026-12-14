@@ -3319,6 +3319,7 @@ export const layerWithOptions = (
               return SubscriptionRef.update(promptSuggestionStore, (current) => {
                 const next = new Map(current);
                 next.delete(nativeEvent.threadId);
+                if (nativeEvent.text === "") return next;
                 next.set(nativeEvent.threadId, {
                   runId: nativeEvent.runId,
                   text: nativeEvent.text,

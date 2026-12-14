@@ -88,6 +88,7 @@ import {
 } from "@t3tools/shared/toolActivity";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -3017,6 +3018,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
+        const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        // Agents read client capabilities once at initialize, so the setting reaches new sessions.
+        const advertisePromptSuggestions = yield* promptSuggestionsEnabled;
+        const lastPromptedTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
         const pendingWirePrompts = new Set<object>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
@@ -4038,6 +4043,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               },
               terminal: clientTerminals !== undefined,
               elicitation: { form: {}, ...(flavor.onUrlElicitation ? { url: {} } : {}) },
+              ...(advertisePromptSuggestions ? { session: { promptSuggestions: {} } } : {}),
               ...(flavor.clientCapabilitiesMeta ? { _meta: flavor.clientCapabilitiesMeta } : {}),
             },
             clientInfo: { name: "t3-code", version: "0.0.0" },
@@ -9325,11 +9331,59 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (!promptStarts(notification.update)) return;
           yield* Deferred.succeed(context.promptStarted, undefined);
         });
+        // The client offers a suggestion only while its run is the thread's latest completed run,
+        // so one sent before the prompt response still lands on the right turn.
+        const offerPromptSuggestion = Effect.fnUntraced(function* (
+          sessionId: string,
+          suggestions: ReadonlyArray<{
+            readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
+          }>,
+        ) {
+          const turn = yield* Ref.get(lastPromptedTurn);
+          if (
+            turn === null ||
+            turn.nativeThreadId !== sessionId ||
+            acpIsProviderContinuationMessage(turn.input.message) ||
+            !(yield* promptSuggestionsEnabled)
+          ) {
+            return;
+          }
+          // Accepting inserts plain text, so only text-only suggestions can be offered.
+          const textOnly = suggestions.find((suggestion) =>
+            suggestion.prompt.every((block) => block.type === "text"),
+          );
+          // Each update replaces the list, so one with nothing offerable withdraws the last.
+          const text =
+            textOnly === undefined
+              ? null
+              : offerablePromptSuggestion(
+                  turn.input,
+                  textOnly.prompt
+                    .map((block) => (block.type === "text" ? block.text : ""))
+                    .join(""),
+                );
+          yield* emitProviderEvent({
+            type: "prompt_suggestion.updated",
+            driver,
+            threadId: turn.input.threadId,
+            runId: turn.input.runId,
+            text: text ?? "",
+          });
+        });
         const projectAcpRuntimeSessionUpdateEffect =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(
             function* (rawNotification: EffectAcpSchema.SessionNotification) {
               if (flavor.ignoreSessionUpdate?.(rawNotification) === true) return;
+              if (rawNotification.update.sessionUpdate === "prompt_suggestions_update") {
+                if (!sessionUpdateIsReplay(rawNotification)) {
+                  yield* offerPromptSuggestion(
+                    rawNotification.sessionId,
+                    rawNotification.update.suggestions,
+                  );
+                }
+                return;
+              }
               // Replayed history feeds snapshots only; it must not drive live turn or wake state.
               if (sessionUpdateIsReplay(rawNotification)) {
                 const normalized =
@@ -12547,6 +12601,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               });
             }
             yield* Ref.set(activeTurn, context);
+            yield* Ref.set(lastPromptedTurn, context);
             yield* Ref.set(stoppedRunQuarantine, false);
             const runningTurn = providerTurnPayload(context, "running", null);
             yield* emitProviderEvent({

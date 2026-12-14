@@ -72,6 +72,7 @@ import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
@@ -332,6 +333,7 @@ interface OpenAcpOptions {
   readonly testHooks?: AcpAdapterOptions["testHooks"];
   readonly continuation?: boolean;
   readonly ensureThread?: boolean;
+  readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly runtime?:
     | FakeAcpRuntimeOptions
     | ((index: number, input: FakeAcpRuntimeAttachment) => FakeAcpRuntimeOptions);
@@ -398,6 +400,9 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     runtimeMode: runtimePolicy.runtimeMode,
     interactionMode: runtimePolicy.interactionMode,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options.promptSuggestions === undefined
+      ? {}
+      : { promptSuggestions: options.promptSuggestions }),
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
@@ -2167,6 +2172,42 @@ describe("AcpAdapter", () => {
         "interrupted",
       );
       assert.isFalse(items.some((i) => i.threadId === acp.threadId && i.type === "dynamic_tool"));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("offers and withdraws an agent's text prompt suggestion while the setting is on", () =>
+    Effect.gen(function* () {
+      const enabled = yield* Ref.make(true);
+      const acp = yield* openAcpHarness({ promptSuggestions: Ref.get(enabled) });
+      const suggest = (...prompts: ReadonlyArray<ReadonlyArray<EffectAcpSchema.ContentBlock>>) =>
+        acp.controller().emitSessionUpdate({
+          sessionUpdate: "prompt_suggestions_update",
+          suggestions: prompts.map((prompt) => ({ prompt })),
+        });
+      assert.deepEqual(acp.runtimeInputs[0]?.clientCapabilities?.session, {
+        promptSuggestions: {},
+      });
+      const { turn } = yield* acp.thread.turn("Add a subtract function.");
+      yield* suggest(
+        [{ type: "resource_link", uri: "file:///a.ts", name: "a.ts" }],
+        [{ type: "text", text: "  add tests for subtract\n" }],
+      );
+      assert.deepEqual(yield* acp.harness.awaitEventOf("prompt_suggestion.updated"), {
+        type: "prompt_suggestion.updated",
+        driver: ACP_TEST_DRIVER,
+        threadId: acp.threadId,
+        runId: turn.runId,
+        text: "add tests for subtract",
+      });
+      yield* suggest([]);
+      yield* Ref.set(enabled, false);
+      yield* suggest([{ type: "text", text: "run the tests" }]);
+      // The next turn's terminal drains the suggestions queued before it.
+      yield* acp.thread.turn("Run the tests.");
+      assert.deepEqual(
+        acp.eventsOf("prompt_suggestion.updated").map((event) => event.text),
+        ["add tests for subtract", ""],
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
