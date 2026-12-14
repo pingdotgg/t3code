@@ -1383,6 +1383,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "dynamic_tool":
       return jsonText({
         toolName: item.toolName,
+        outputExpired: item.outputExpired,
         input: withoutWebhookSigningSecret(item.input),
         output: item.output,
       });

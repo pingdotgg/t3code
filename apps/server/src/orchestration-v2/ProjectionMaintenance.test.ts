@@ -595,6 +595,10 @@ it.effect(
         { ...metadata, exitCode: 1, output },
         { ...metadata, output: "exited with exit code 2" },
         { ...read, output: { isError: true, content: "permission denied" } },
+        {
+          ...read,
+          output: [{ type: "text", text: `{"isError": true, "message": "${"x".repeat(17_000)}"}` }],
+        },
         { ...read, output: [{ type: "image", mimeType: "image/png", data: "aGVsbG8=" }] },
         { ...read, toolName: "send_to_user", output: { sentMessage: "Please keep this message" } },
       ];

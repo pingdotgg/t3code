@@ -26,6 +26,11 @@ const encodeReplacements = Schema.encodeSync(
 );
 const decodeTool = Schema.decodeUnknownOption(Schema.fromJsonString(OrchestrationV2TurnItemJson));
 
+// Large MCP results can exceed the summary parser's budget and carry JSON escaped inside text blocks.
+const EMBEDDED_ERROR =
+  /"(?:is_?error|failed)\\*"\s*:(?!\s*false\b)|"error\\*"\s*:(?!\s*null\b)|OrchestratorMcpFailure/i;
+const EMBEDDED_ASSET = /"attachmentId\\*"\s*:|"(?:image|audio|resource|resource_link)\\*"/i;
+
 // A string replaces the body with the portable handoff tail. Null expires it entirely.
 function retainedOutput(payloadJson: string): string | null | undefined {
   const decoded = decodeTool(payloadJson);
@@ -63,13 +68,7 @@ function retainedOutput(payloadJson: string): string | null | undefined {
   )
     return;
   const text = typeof item.output === "string" ? item.output : JSON.stringify(item.output);
-  // Keep nested MCP errors and resources even beyond the compact summary parser's budget.
-  if (
-    /"(?:is_?error|failed)":true|"error":(?!null)|"type":"(?:image|audio|resource|resource_link)"|"attachmentId":/i.test(
-      text,
-    )
-  )
-    return;
+  if (EMBEDDED_ERROR.test(text) || EMBEDDED_ASSET.test(text)) return;
   // The marker itself costs more than an empty or very short result.
   if (text.trim().length > 8 && !toolOutputIndicatesFailure(text)) return null;
 }
@@ -201,7 +200,8 @@ export const expireToolOutputs = Effect.fn("ProjectionMaintenance.expireToolOutp
             )
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_threads
-              WHERE rowid > ${lastThread} AND json_extract(payload_json, '$.forkedFrom.threadId') = ${threadId}
+              WHERE rowid > ${lastThread} AND json_valid(payload_json)
+                AND json_extract(payload_json, '$.forkedFrom.threadId') = ${threadId}
             )
           RETURNING turn_item_id
         `;
