@@ -1377,7 +1377,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
       Effect.forEach(
         projects,
         (project) =>
-          projectEnrichment.getAvailable(project.workspaceRoot).pipe(
+          ProjectEnrichmentService.forProject(projectEnrichment, project).pipe(
             Effect.map((enrichment) => ({
               project: {
                 ...project,
@@ -4183,8 +4183,20 @@ export const layerWsRpc = (
               }
               // Clone projects precede their files; clients retry asset URLs after clone completion.
               const clone = yield* projectCloneTracker.get(project.value.projectId);
+              const archived =
+                project.value.archivedAt === null
+                  ? {}
+                  : {
+                      archived: {
+                        discoveredFaviconPath:
+                          (yield* (yield* ProjectEnrichmentService.ProjectEnrichmentService).peek(
+                            project.value.workspaceRoot,
+                          )).faviconPath,
+                      },
+                    };
               return yield* issueAssetUrl({
                 resource: input.resource,
+                ...archived,
                 ...(project.value.faviconPath
                   ? { projectFaviconPath: project.value.faviconPath }
                   : {}),

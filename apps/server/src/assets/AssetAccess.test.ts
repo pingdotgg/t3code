@@ -1518,6 +1518,69 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("shows an archived project's own or remembered icon without searching it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-asset-archived-favicon-",
+      });
+      // A search would find this icon; an archived project must not run one.
+      yield* fileSystem.writeFileString(path.join(root, "favicon.svg"), "<svg>found</svg>");
+      yield* fileSystem.writeFileString(path.join(root, "brand.svg"), "<svg>brand</svg>");
+      const resource = { _tag: "project-favicon", cwd: root } as const;
+      const archivedIcon = (
+        projectFaviconPath?: string,
+        discoveredFaviconPath: string | null = null,
+      ) =>
+        issueAssetUrl({
+          resource,
+          archived: { discoveredFaviconPath },
+          ...(projectFaviconPath === undefined ? {} : { projectFaviconPath }),
+        });
+      const isFallback = (url: string) => url.endsWith(`/${PROJECT_FAVICON_FALLBACK_MARKER}`);
+
+      expect((yield* archivedIcon("brand.svg")).sourcePath).toBe("brand.svg");
+      yield* fileSystem.remove(path.join(root, "brand.svg"));
+      expect(isFallback((yield* archivedIcon("brand.svg")).relativeUrl)).toBe(true);
+      expect((yield* archivedIcon("brand.svg", path.join(root, "favicon.svg"))).sourcePath).toBe(
+        "favicon.svg",
+      );
+      expect(isFallback((yield* archivedIcon()).relativeUrl)).toBe(true);
+      expect((yield* archivedIcon(undefined, path.join(root, "favicon.svg"))).sourcePath).toBe(
+        "favicon.svg",
+      );
+      expect(
+        (yield* issueAssetUrl({ resource, projectFaviconPath: "brand.svg" })).sourcePath,
+        "an active project still searches past a missing custom icon",
+      ).toBe("favicon.svg");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("gives an archived project whose folder is gone the fallback icon", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const parent = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-asset-archived-missing-",
+      });
+      const root = path.join(parent, "moved-away");
+
+      const result = yield* issueAssetUrl({
+        resource: { _tag: "project-favicon", cwd: root },
+        archived: { discoveredFaviconPath: null },
+        projectFaviconPath: "brand.svg",
+      });
+      expect(result.relativeUrl.endsWith(`/${PROJECT_FAVICON_FALLBACK_MARKER}`)).toBe(true);
+      expect(result.sourcePath).toBeUndefined();
+      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separatorIndex = suffix.indexOf("/");
+      expect(
+        yield* resolveAsset(suffix.slice(0, separatorIndex), suffix.slice(separatorIndex + 1)),
+      ).toBeNull();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("serves a host's credentialed media through that host's driver", () => {
     const fetched: Array<{
       url: string;
