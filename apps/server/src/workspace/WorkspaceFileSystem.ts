@@ -821,6 +821,18 @@ export const make = Effect.gen(function* () {
       const staged = await NodeFSP.open(temporary, "wx", 0o600);
       disposable = temporary;
       try {
+        if (platform !== "win32") {
+          const { uid, gid } = await staged.stat({ bigint: true });
+          if (uid !== current.uid) return { unsafeReplacement: true };
+          if (gid !== current.gid) {
+            // Change only the group, while the private file is still empty.
+            try {
+              await staged.chown(-1, Number(current.gid));
+            } catch {
+              return { unsafeReplacement: true };
+            }
+          }
+        }
         await staged.writeFile(bytes);
         await staged.chmod(current.mode);
         if (current.stageProvenance) await current.stageProvenance(staged.fd);
