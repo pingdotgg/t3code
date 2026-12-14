@@ -483,6 +483,23 @@ type DispatchCommand =
   | ThreadStopCommand
   | RunInterruptCommand;
 
+/**
+ * Background work the provider still runs for runs outside `owners`. Once a stopped provider
+ * turn ends, all background work on its provider thread settles with it.
+ */
+const othersBackgroundWork = (
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "turnItems">,
+  owners: ReadonlySet<RunId>,
+) => {
+  const owns = (runId: RunId | null | undefined) => runId != null && owners.has(runId);
+  return (
+    pendingBackgroundTurnItems(projection).some((item) => !owns(item.runId)) ||
+    projection.providerThreads.some((thread) =>
+      (thread.pendingBackgroundTasks ?? []).some((task) => !owns(task.runId)),
+    )
+  );
+};
+
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
   readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
@@ -16009,6 +16026,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
+    // A linked task's Stop may not reach any provider turn, including one a restart left
+    // running, while another run's background work is there.
+    if (
+      command.ownerRunIds !== undefined &&
+      (providerTurn !== undefined ||
+        otherProviderInterrupts.length > 0 ||
+        providerTurns.some(
+          (turn) =>
+            turn.status === "running" &&
+            projection.attempts.some(
+              (attempt) => attempt.id === turn.runAttemptId && attempt.runId === run.id,
+            ),
+        )) &&
+      othersBackgroundWork(projection, command.ownerRunIds)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${run.id} shares its provider with another run's background work.`,
+      });
+    }
+
     if (
       providerTurn === undefined &&
       (run.status === "preparing" || run.status === "starting" || run.status === "running")
@@ -19566,12 +19605,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               )
             : { subagents: [], providerThreads: [], turnItems: [] };
           const live = pendingBackgroundTurnItems(work);
-          const owns = (runId: RunId | null | undefined) => runId != null && ownerRunIds.has(runId);
-          const othersWork =
-            live.some((item) => !owns(item.runId)) ||
-            work.providerThreads.some((thread) =>
-              (thread.pendingBackgroundTasks ?? []).some((task) => !owns(task.runId)),
-            );
+          const othersWork = othersBackgroundWork(work, ownerRunIds);
           // The task's own provider work keeps it open. A native record without a live item
           // lost its end, so it runs nothing.
           const providerWork = delegatedTaskAwaitsWork(ownedRuns, {
@@ -19626,24 +19660,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               projection.runs.some((other) => other.ordinal > run.ordinal && isActiveRun(other))
             ) {
               return { run };
-            }
-            // Once a stopped provider turn ends, all background work on its provider thread is
-            // settled with it. A task may not stop a started turn while another run's work is there.
-            if (othersWork && run.activeAttemptId !== null) {
-              const { providerTurns } = yield* loadProjectionForCommand(
-                command,
-                ["providerTurns"],
-                {
-                  providerTurnAttemptIds: [run.activeAttemptId],
-                },
-              );
-              if (providerTurns.length > 0) {
-                return yield* new OrchestratorDispatchError({
-                  commandId: command.commandId,
-                  commandType: command.type,
-                  cause: `Run ${run.id} shares its provider with another run's background work.`,
-                });
-              }
             }
             const dispatch = yield* dispatchWithReceiptEffect(target);
             return { run, dispatch, ...descendants };
