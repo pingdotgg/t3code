@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   mint: vi.fn(),
   download: vi.fn(),
   png: vi.fn(),
+  blob: vi.fn(),
   showMenu: vi.fn(),
   openFile: vi.fn(),
   clipboard: vi.fn(),
@@ -45,7 +46,12 @@ vi.mock("../../rpc/atomRegistry", () => ({
     },
   },
 }));
-vi.mock("./mediaContent", () => ({ downloadMedia: state.download, readMediaPng: state.png }));
+vi.mock("./mediaContent", () => ({
+  downloadMedia: state.download,
+  readMediaPng: state.png,
+  readMediaBlob: state.blob,
+  mediaBlobPng: async () => new Blob(["png"], { type: "image/png" }),
+}));
 vi.mock("../ui/tooltip", () => ({
   Tooltip: "Tooltip",
   TooltipTrigger: "TooltipTrigger",
@@ -145,17 +151,31 @@ it("saves the original image and copies the decoded preview", async () => {
 it("copies through the desktop main process, which works while the window is unfocused", async () => {
   const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+  state.blob.mockResolvedValue(new Blob(["jpeg"], { type: "image/jpeg" }));
   const { copyImage } = useMediaActions({
     kind: "image",
-    name: "image.png",
-    src: "https://host.test/image.png",
+    name: "image.jpg",
+    src: "https://host.test/image.jpg",
   });
 
   await copyImage();
 
-  expect(state.png).toHaveBeenCalledWith("https://host.test/image.png");
-  expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
+  expect(state.blob).toHaveBeenCalledWith("https://host.test/image.jpg");
+  expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"), undefined);
   expect(state.clipboard).not.toHaveBeenCalled();
+});
+
+it("hands the desktop main process a GIF's own bytes so it stays animated", async () => {
+  const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+  const gif = new TextEncoder().encode("GIF89a-frames");
+  // Hosts often serve attachments without a useful type, so the bytes decide.
+  state.blob.mockResolvedValue(new Blob([gif], { type: "application/octet-stream" }));
+  const { copyImage } = useMediaActions({ kind: "image", name: "a", src: "https://host.test/a" });
+
+  await copyImage();
+
+  expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"), gif);
 });
 
 it.each(["workspace-file"] as const)(

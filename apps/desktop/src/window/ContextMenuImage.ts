@@ -1,5 +1,6 @@
 import * as Electron from "electron";
 import { sourceDimensions } from "../preview/FaviconCapture.ts";
+import { isGif, writeClipboardImage } from "./ClipboardImage.ts";
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 // The clipboard is shared, so only the most recent Copy Image may write to it.
@@ -8,15 +9,33 @@ let latestCopy = 0;
 export async function copyContextMenuImage(
   contents: Electron.WebContents,
   params: Electron.ContextMenuParams,
+  platform: NodeJS.Platform,
 ): Promise<void> {
   const frame = params.frame;
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
   const copy = ++latestCopy;
-  if (frame === contents.mainFrame) {
-    contents.copyImageAt(params.x, params.y);
+  if (frame !== contents.mainFrame) {
+    await copyImageBytes(contents, frame, params, platform, copy, false);
     return;
   }
+  // Chromium's own copy flattens a GIF to one frame, so a GIF is copied from its bytes instead.
+  // It runs only when that is ruled out, never before: it finishes later and would replace the GIF.
+  const copied = await copyImageBytes(contents, frame, params, platform, copy, true).catch(
+    () => false,
+  );
+  if (copied || contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
+  contents.copyImageAt(params.x, params.y);
+}
 
+/** Resolves false, having written nothing, when `gifOnly` is set and the image is not a GIF. */
+async function copyImageBytes(
+  contents: Electron.WebContents,
+  frame: Electron.WebFrameMain,
+  params: Electron.ContextMenuParams,
+  platform: NodeJS.Platform,
+  copy: number,
+  gifOnly: boolean,
+): Promise<boolean> {
   const url = new URL(params.srcURL);
   if (
     !["https:", "http:", "data:"].includes(url.protocol) ||
@@ -26,10 +45,15 @@ export async function copyContextMenuImage(
   ) {
     throw new Error("Unsupported image URL");
   }
-  const fetchImage = url.protocol === "data:" ? globalThis.fetch : Electron.net.fetch;
+  // The app's own page already loaded the image with its session; an embedded page gets no credentials.
+  const fetchImage =
+    url.protocol === "data:"
+      ? globalThis.fetch
+      : gifOnly
+        ? contents.session.fetch.bind(contents.session)
+        : Electron.net.fetch;
   const response = await fetchImage(url.href, {
-    credentials: "omit",
-    redirect: "error",
+    ...(gifOnly ? { credentials: "include" } : { credentials: "omit", redirect: "error" }),
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok || Number(response.headers.get("content-length")) > MAX_IMAGE_BYTES) {
@@ -45,6 +69,11 @@ export async function copyContextMenuImage(
     while (true) {
       const chunk = await reader.read();
       if (chunk.done) break;
+      // Decided on the first chunk so that any other image is handed back without a full download.
+      if (gifOnly && byteLength === 0 && !isGif(chunk.value)) {
+        await reader.cancel();
+        return false;
+      }
       byteLength += chunk.value.byteLength;
       if (byteLength > MAX_IMAGE_BYTES) {
         await reader.cancel();
@@ -55,6 +84,7 @@ export async function copyContextMenuImage(
   } finally {
     reader.releaseLock();
   }
+  if (gifOnly && byteLength === 0) return false;
 
   const bytes = Buffer.concat(chunks, byteLength);
   const dimensions = sourceDimensions(bytes, MAX_IMAGE_BYTES / 4);
@@ -66,7 +96,7 @@ export async function copyContextMenuImage(
   ) {
     throw new Error("Image dimensions exceed the size limit");
   }
-  if (contents.isDestroyed() || frame.isDestroyed()) return;
+  if (contents.isDestroyed() || frame.isDestroyed()) return true;
   const image = Electron.nativeImage.createFromBuffer(bytes);
   let png: Buffer;
   if (image.isEmpty()) {
@@ -98,10 +128,7 @@ export async function copyContextMenuImage(
     png = image.toPNG();
   }
   if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
-  if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
-  await Electron.clipboard.write([
-    new Electron.ClipboardItem({
-      "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
-    }),
-  ]);
+  if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return true;
+  await writeClipboardImage(platform, png, bytes);
+  return true;
 }

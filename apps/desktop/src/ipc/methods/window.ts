@@ -27,6 +27,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
 import * as DesktopState from "../../app/DesktopState.ts";
+import { writeClipboardImage } from "../../window/ClipboardImage.ts";
 
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
@@ -526,16 +527,11 @@ export const readMedia = DesktopIpc.makeIpcMethod({
 
 export const writeClipboardPng = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL,
-  payload: Schema.Uint8Array,
+  payload: Schema.Struct({ png: Schema.Uint8Array, gif: Schema.optional(Schema.Uint8Array) }),
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (png) {
-    yield* Effect.promise(() =>
-      Electron.clipboard.write([
-        new Electron.ClipboardItem({
-          "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
-        }),
-      ]),
-    );
+  handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* ({ png, gif }) {
+    const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
+    yield* Effect.promise(() => writeClipboardImage(platform, png, gif));
   }),
 });
 

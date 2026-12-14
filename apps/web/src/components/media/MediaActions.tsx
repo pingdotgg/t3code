@@ -34,7 +34,7 @@ import { m } from "../../i18n/messages";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
+import { downloadMedia, mediaBlobPng, readMediaBlob, readMediaPng } from "./mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
 
 export interface MediaActionSource {
@@ -109,8 +109,14 @@ export function useMediaActions(source: MediaActionSource) {
     assertCanReadMedia();
     const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
     if (desktop) {
-      const png = await readMediaPng(source.copyImageSrc ?? (await actionUrl()));
-      await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
+      const blob = await readMediaBlob(source.copyImageSrc ?? (await actionUrl()));
+      const bytes = async (part: Blob) => new Uint8Array(await part.arrayBuffer());
+      const isGif = imageMimeTypeFromBytes(await bytes(blob.slice(0, 6))) === "image/gif";
+      // The PNG is one still frame, so a GIF also travels as it is to stay animated.
+      await desktop.writeClipboardPng(
+        await bytes(await mediaBlobPng(blob)),
+        isGif ? await bytes(blob) : undefined,
+      );
       return;
     }
     if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {

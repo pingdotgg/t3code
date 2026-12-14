@@ -26,6 +26,7 @@ const frame = { isDestroyed: vi.fn(() => false) };
 const contents = {
   isDestroyed: vi.fn(() => false),
   copyImageAt: vi.fn(),
+  session: { fetch: native.fetch },
   executeJavaScriptInIsolatedWorld: vi.fn(),
   mainFrame,
 };
@@ -40,10 +41,20 @@ const sourcePng = Buffer.from(
   "base64",
 );
 
+const sourceGif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+const writtenGif = async () => {
+  const blob: Blob | undefined =
+    native.write.mock.calls[0]?.[0][0].blobs[
+      'electron application/osclipboard;format="com.compuserve.gif"'
+    ];
+  return blob ? Buffer.from(await blob.arrayBuffer()) : null;
+};
+
 const copyImage = (overrides: Partial<typeof params> = {}) =>
   copyContextMenuImage(
     contents as unknown as Electron.WebContents,
     { ...params, ...overrides } as unknown as Electron.ContextMenuParams,
+    "darwin",
   );
 
 beforeEach(() => {
@@ -123,4 +134,38 @@ it("rejects large decoded dimensions before image allocation", async () => {
   expect(native.createFromBuffer).not.toHaveBeenCalled();
   expect(native.image.toPNG).not.toHaveBeenCalled();
   expect(native.write).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["an iframe", frame],
+  ["the app's own page", mainFrame],
+])("keeps a GIF from %s animated by writing its bytes beside the PNG", async (_, target) => {
+  native.fetch.mockResolvedValue(new Response(Uint8Array.from(sourceGif)));
+  await copyImage({ srcURL: "https://example.com/image.gif", frame: target });
+  expect(native.write).toHaveBeenCalledOnce();
+  expect(await writtenGif()).toEqual(sourceGif);
+  expect(native.write.mock.calls[0]?.[0][0].blobs["image/png"]).toBeInstanceOf(Blob);
+  // Chromium's copy lands after it is asked for and would replace the GIF with a still.
+  expect(contents.copyImageAt).not.toHaveBeenCalled();
+});
+
+it("leaves other images in the app's own page to Chromium", async () => {
+  await copyImage({ frame: mainFrame });
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+  expect(native.write).not.toHaveBeenCalled();
+
+  native.fetch.mockRejectedValue(new Error("offline"));
+  await copyImage({ frame: mainFrame, srcURL: "blob:https://example.com/id" });
+  expect(contents.copyImageAt).toHaveBeenCalledTimes(2);
+});
+
+it("does not let Chromium replace a copy made while the image was being read", async () => {
+  let respond = (_: Response) => {};
+  native.fetch.mockReturnValueOnce(new Promise<Response>((resolve) => (respond = resolve)));
+  const first = copyImage({ frame: mainFrame });
+  await copyImage();
+  respond(new Response(Uint8Array.from(sourcePng)));
+  await first;
+  expect(contents.copyImageAt).not.toHaveBeenCalled();
+  expect(native.write).toHaveBeenCalledOnce();
 });
