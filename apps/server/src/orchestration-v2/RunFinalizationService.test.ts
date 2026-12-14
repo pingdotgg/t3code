@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -265,3 +266,93 @@ it.effect.each([
     );
   }),
 );
+
+it.effect("tells open views of a thread's linked pull requests to re-read after a turn", () => {
+  const invalidated: Array<unknown> = [];
+  const link = (number: number, state: "open" | "merged") => ({
+    host: "github.com",
+    repository: "owner/repository",
+    number,
+    url: `https://github.com/owner/repository/pull/${number}`,
+    source: "manual" as const,
+    linkedAt: "2026-08-10T00:00:00.000Z",
+    snapshot: {
+      state,
+      title: "Pull request",
+      headBranch: "feature",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: "2026-08-27T00:00:00.000Z",
+      syncedAt: "2026-08-27T00:00:00.000Z",
+    },
+    stack: null,
+  });
+  const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
+    Layer.provide(Layer.merge(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+  );
+  return Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("evt:linked-thread"),
+          type: "thread.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: threadId,
+            projectId: ProjectId.make("project:no-remote"),
+            title: "Linked",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: "/notes",
+            pullRequests: [link(7, "open"), link(8, "merged")],
+            activeProviderThreadId: null,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        },
+      ],
+    });
+    const notifyLinkedPullRequestReaders =
+      yield* RunFinalization.makeNotifyLinkedPullRequestReaders;
+
+    yield* notifyLinkedPullRequestReaders(threadId);
+
+    assert.deepStrictEqual(invalidated, [
+      {
+        reference: {
+          projectId: ProjectId.make("project:no-remote"),
+          host: "github.com",
+          repository: "owner/repository",
+          number: 7,
+        },
+        notifyReaders: true,
+      },
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        stores,
+        EventSink.layer.pipe(Layer.provide(Layer.merge(stores, SqlitePersistence.layerMemory))),
+        pullRequestServiceTestLayer({
+          invalidate: (input, options) =>
+            Effect.sync(() => invalidated.push({ ...input, ...options })),
+        }),
+      ),
+    ),
+  );
+});
