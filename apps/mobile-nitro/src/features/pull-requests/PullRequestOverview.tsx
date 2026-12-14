@@ -1099,6 +1099,7 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
       ) : (
         <PullRequestBody
           text={body}
+          changeRequestUrl={props.pr.url}
           collapsed={collapsed}
           fadeColor={theme.screen}
           onToggle={() => toggleExpanded("description")}

@@ -204,7 +204,7 @@ export function PullRequestDiscussionScreen() {
               {relativeTime(comment.createdAt, nowMs)}
             </Text>
           </View>
-          <ForgeMarkdown text={comment.body} />
+          <ForgeMarkdown text={comment.body} changeRequestUrl={pr?.url} />
           <CommentFooter
             params={params}
             pr={pr}

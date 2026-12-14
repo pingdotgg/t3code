@@ -7,6 +7,7 @@ import {
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
+import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
@@ -268,6 +269,8 @@ function collectGalleryItems(
  */
 export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   readonly text: string;
+  /** Resolves root-relative media, such as GitLab's project uploads, on the forge. */
+  readonly changeRequestUrl?: string | undefined;
   readonly onTaskListItemPress?: (index: number, checked: boolean, text: string) => void;
 }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -299,17 +302,23 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   );
   const gallery = useMemo(() => collectGalleryItems(segments, location), [segments, location]);
 
+  const { changeRequestUrl } = props;
   const renderImage = useCallback(
-    (image: MarkdownImage) => (
-      <ForgeInlineImage
-        url={image.url}
-        alt={image.alt}
-        location={location}
-        gallery={gallery.items}
-        galleryIndex={forgeGalleryIndex(gallery, image.url)}
-      />
-    ),
-    [location, gallery],
+    (image: MarkdownImage) => {
+      const url = changeRequestUrl
+        ? resolveChangeRequestMediaUrl(image.url, changeRequestUrl)
+        : image.url;
+      return (
+        <ForgeInlineImage
+          url={url}
+          alt={image.alt}
+          location={location}
+          gallery={gallery.items}
+          galleryIndex={forgeGalleryIndex(gallery, url)}
+        />
+      );
+    },
+    [location, gallery, changeRequestUrl],
   );
 
   const renderSegments = (list: ReadonlyArray<PullRequestBodySegment>) =>

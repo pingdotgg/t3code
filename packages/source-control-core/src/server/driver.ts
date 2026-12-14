@@ -70,6 +70,13 @@ export interface SourceControlDriverInstance {
     HttpClientError.HttpClientError,
     Scope.Scope
   >;
+  /**
+   * False when the server will not fetch this media in this context, such as an upload from
+   * another project, so the client loads it directly. Absent accepts all `mediaUrl` claims.
+   */
+  readonly acceptsMedia?: (
+    request: Omit<SourceControlMediaRequest, "headers">,
+  ) => Effect.Effect<boolean>;
   readonly signIn?: SourceControlSignIn;
   /** Whether the server's account on `host` starred `repository` (`owner/name`). */
   readonly isRepositoryStarred?: (host: string, repository: string) => Effect.Effect<boolean>;

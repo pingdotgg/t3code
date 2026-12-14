@@ -20,27 +20,36 @@ import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
 
 const services = GitLabPullRequestCli.layer.pipe(Layer.provideMerge(GitLabCli.layer));
 
-const makeFetchMedia = Effect.gen(function* () {
+const makeMedia = Effect.gen(function* () {
   const { git } = yield* SourceControlHost;
   const cli = yield* GitLabCli.GitLabCli;
-  return Effect.fn("GitLab.fetchMedia")(
-    function* (request: SourceControlMediaRequest) {
+  // Only the change request's own project, on a host the checkout pushes to: an image in markdown
+  // cannot choose where the CLI's login goes. Anything else the client loads directly.
+  const accepted = Effect.fn("GitLab.acceptedUpload")(
+    function* (request: Omit<SourceControlMediaRequest, "headers">) {
       const url = new URL(request.url);
       const upload = gitLabUpload(url);
       if (!request.cwd || !upload || upload.repository !== request.repository) return null;
-      // An image in markdown cannot choose the host for an authenticated CLI request.
       const remotes = yield* Effect.flatten(git.remotes(request.cwd));
-      if (!remotes.remotes.some((remote) => parseGitRemoteHost(remote.url)?.host === url.host)) {
-        return null;
-      }
+      return remotes.remotes.some((remote) => parseGitRemoteHost(remote.url)?.host === url.host)
+        ? { cwd: request.cwd, host: url.host, upload }
+        : null;
+    },
+    Effect.orElseSucceed(() => null),
+  );
+  const fetchMedia = Effect.fn("GitLab.fetchMedia")(
+    function* (request: SourceControlMediaRequest) {
+      const target = yield* accepted(request);
+      if (target === null) return null;
+      const { cwd, host, upload } = target;
       const chunks: Uint8Array[] = [];
       yield* cli.execute({
-        cwd: request.cwd,
-        host: url.host,
+        cwd,
+        host,
         args: [
           "api",
           "--hostname",
-          url.host,
+          host,
           `projects/${encodeURIComponent(upload.repository)}/uploads/${upload.secret}/${upload.fileName}`,
         ],
         maxOutputBytes: 10 * 1024 * 1024,
@@ -56,6 +65,11 @@ const makeFetchMedia = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => null),
   );
+  return {
+    fetchMedia,
+    acceptsMedia: (request: Omit<SourceControlMediaRequest, "headers">) =>
+      accepted(request).pipe(Effect.map((target) => target !== null)),
+  };
 });
 
 const makeInstance = Effect.all({
@@ -63,8 +77,8 @@ const makeInstance = Effect.all({
   discovery: Effect.succeed(GitLabSourceControlProvider.discovery),
   pullRequests: GitLabPullRequestProvider.make,
   issues: GitLabIssueTracker.make,
-  fetchMedia: makeFetchMedia,
-});
+  media: makeMedia,
+}).pipe(Effect.map(({ media, ...instance }) => ({ ...instance, ...media })));
 
 export const driver = defineSourceControlDriver({
   kind: definition.kind,

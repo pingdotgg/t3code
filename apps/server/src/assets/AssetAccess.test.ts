@@ -1615,6 +1615,37 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: another project's public upload was signed, then failed to serve.
+  it.effect(
+    "refuses media its driver declines in this context, so clients load it directly",
+    () => {
+      const url = "https://github.com/owner/repo/blob/main/docs/shot.png";
+      const seen: Array<{ readonly repository?: string }> = [];
+      const instance = fakeSourceControlDriverInstance(gitHubMedia.kind, {
+        pullRequests: null,
+        fetchMedia: () => Effect.succeed(null),
+        acceptsMedia: (request) =>
+          Effect.sync(() => {
+            seen.push(request);
+            return request.repository === "owner/repo";
+          }),
+      });
+      const layerDrivers = Layer.succeed(
+        BuiltInDrivers.SourceControlDrivers,
+        BuiltInDrivers.fromInstances([instance]),
+      );
+      return Effect.gen(function* () {
+        const resource = { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: "/repo", url } as const;
+        const error = yield* issueAssetUrl({
+          resource: { ...resource, repository: "other/project" },
+        }).pipe(Effect.flip);
+        expect(error._tag).toBe("AssetGitHubMediaUrlValidationError");
+        yield* issueAssetUrl({ resource: { ...resource, repository: "owner/repo" } });
+        expect(seen).toHaveLength(2);
+      }).pipe(Effect.provide(Layer.mergeAll(layerTest, layerDrivers)));
+    },
+  );
+
   it.effect(
     "forwards conditional validators and returns upstream 304 through the real GitHub and TanStack Source media drivers",
     () => {
