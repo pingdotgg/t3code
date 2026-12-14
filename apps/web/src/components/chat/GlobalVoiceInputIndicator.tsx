@@ -22,7 +22,7 @@ import { VoiceLevelLine } from "./VoiceLevelLine";
 export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean }) {
   const gt = useGT();
   const m = useMessages();
-  const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { state, target } = useVoiceInputSessionSnapshot(session);
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
   const { levels } = useVoiceInputSessionActivity(

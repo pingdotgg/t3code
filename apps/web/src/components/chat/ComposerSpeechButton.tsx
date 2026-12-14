@@ -253,7 +253,7 @@ export function ComposerDictationLevel(props: {
   /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. `compact` shares the controls row. */
   size?: "row" | "pill" | "compact";
 }) {
-  const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { levels } = useVoiceInputSessionActivity(session, props.ownerKey);
   // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
   return (

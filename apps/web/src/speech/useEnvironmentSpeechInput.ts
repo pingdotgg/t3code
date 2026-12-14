@@ -231,7 +231,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     setSetup(INITIAL_SETUP);
   }
 
-  const session = useRetainedVoiceInputSession({
+  const { session, destinationSession } = useRetainedVoiceInputSession({
     prepared,
     grantId,
     onDevice,
@@ -545,10 +545,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   );
 
   const start = useStableCallback(async () => {
-    if (latestRef.current.input.disabled) return;
+    if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
+      return;
+    if (session !== destinationSession && session?.state.phase === "error") session.cancel();
     if (rawAudio) {
-      if (session && !voiceInputBlocksSubmission(session.state))
-        await session.start(createTarget());
+      if (destinationSession) await destinationSession.start(createTarget());
       return;
     }
     if (setup.downloading) {
@@ -577,7 +578,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
       return;
     }
-    if (!session || voiceInputBlocksSubmission(session.state)) return;
+    if (!destinationSession) return;
     if (rawAudioChoice === null && input.acceptsAudio) {
       setRawAudioChoice(false);
       toastManager.add({
@@ -592,33 +593,29 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     }
     const request = ++startRequestRef.current;
     const owner = latestRef.current.input.ownerKey;
-    if (onDevice) {
-      await session.start(createTarget());
+    if (onDevice || cloudProvider) {
+      await destinationSession.start(createTarget());
       return;
     }
     if (!prepared) return;
-    if (cloudProvider) {
-      await session.start(createTarget());
-      return;
-    }
     setSetup(INITIAL_SETUP);
     const stillCurrent = () =>
       request === startRequestRef.current &&
-      latestRef.current.session === session &&
+      latestRef.current.session === destinationSession &&
       latestRef.current.input.ownerKey === owner &&
       !latestRef.current.input.disabled;
     const handleStatus = async (latestStatus: EnvironmentSpeechStatus) => {
       if (!stillCurrent()) return;
       setStatus({ prepared, value: latestStatus });
       if (!latestStatus.supported) {
-        session.cancel();
+        destinationSession.cancel();
         toastManager.add({
           type: "error",
           title: m(msg("Voice input is not available")),
           description: latestStatus.reason,
         });
       } else if (latestStatus.state === "missing-model") {
-        session.cancel();
+        destinationSession.cancel();
         await loadSetupCatalog(prepared, latestStatus.modelId, latestStatus.benchmarkTier, request);
       }
     };
@@ -641,7 +638,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         return;
     }
 
-    await session.start(createTarget(), (latestStatus) => void handleStatus(latestStatus));
+    await destinationSession.start(
+      createTarget(),
+      (latestStatus) => void handleStatus(latestStatus),
+    );
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- continues the mic press that granted this machine as the destination once that grant's session and connection exist

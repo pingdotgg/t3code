@@ -694,8 +694,18 @@ it("keeps a raw recording when the transcription connection changes", async () =
     mocks.prepared.delete("env-a");
     await screen.rerender(<Probe acceptsAudio />);
     expect(mocks.voice.state.phase).toBe("recording");
-    await act(() => mocks.voice.cancel());
+    using _fetch = stubGlobal("fetch", async () => {
+      throw new Error("Recording unavailable");
+    });
+    await act(() => mocks.voice.stop());
+    expect(mocks.voice.state.errorCode).toBe("finish-failed");
     expect(mocks.transcribeCalls).toEqual([]);
+    setDestination("env-b");
+    await screen.rerender(<Probe />);
+    expect(mocks.voice.state.phase).toBe("error");
+    await act(() => mocks.voice.start());
+    await act(() => mocks.voice.stop());
+    expect(mocks.transcribeCalls).toEqual(["env-b"]);
   } finally {
     localStorage.removeItem(key);
   }
