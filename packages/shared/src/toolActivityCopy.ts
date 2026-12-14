@@ -3,6 +3,67 @@ import type { M } from "gt-i18n";
 
 import { describeDynamicToolTitle, searchToolLabelParts } from "./toolActivity.ts";
 
+interface ClaudeTool {
+  readonly icon: "agent" | "check" | "command" | "eye" | "globe" | "message" | "search" | "zap";
+  readonly title: (input: unknown, resolve: M) => string;
+}
+
+function inputText(input: unknown, key: string): string | undefined {
+  const value = typeof input === "object" && input !== null ? Reflect.get(input, key) : undefined;
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+// Claude Code's own tools. A tool missing here shows its raw name and a wrench.
+const CLAUDE_TOOLS: Readonly<Record<string, ClaudeTool>> = {
+  ToolSearch: {
+    icon: "search",
+    title: (input, resolve) =>
+      resolve(
+        inputText(input, "query")?.startsWith("select:") ? msg("Load tools") : msg("Search tools"),
+      ),
+  },
+  advisor: { icon: "agent", title: (_, resolve) => resolve(msg("Ask advisor")) },
+  TaskCreate: {
+    icon: "check",
+    title: (input, resolve) => {
+      const subject = inputText(input, "subject");
+      return resolve(subject ? msg`Add task: ${{ subject }}` : msg("Add task"));
+    },
+  },
+  TaskUpdate: { icon: "check", title: (_, resolve) => resolve(msg("Update task")) },
+  TaskStop: { icon: "zap", title: (_, resolve) => resolve(msg("Stop background task")) },
+  Artifact: { icon: "globe", title: (_, resolve) => resolve(msg("Use artifacts")) },
+  ArtifactComments: {
+    icon: "message",
+    title: (_, resolve) => resolve(msg("Check artifact comments")),
+  },
+  AskUserQuestion: { icon: "message", title: (_, resolve) => resolve(msg("Ask a question")) },
+  Monitor: {
+    icon: "eye",
+    title: (input, resolve) => {
+      const description = inputText(input, "description");
+      return resolve(description ? msg`Monitor: ${{ description }}` : msg("Monitor a command"));
+    },
+  },
+  SendMessage: { icon: "agent", title: (_, resolve) => resolve(msg("Message an agent")) },
+  ListAgents: { icon: "agent", title: (_, resolve) => resolve(msg("List agents")) },
+  Workflow: { icon: "agent", title: (_, resolve) => resolve(msg("Run a workflow")) },
+  EnterWorktree: { icon: "command", title: (_, resolve) => resolve(msg("Enter a worktree")) },
+  StructuredOutput: { icon: "check", title: (_, resolve) => resolve(msg("Report result")) },
+};
+
+function claudeTool(toolName: string | null | undefined): ClaudeTool | undefined {
+  return toolName != null && Object.hasOwn(CLAUDE_TOOLS, toolName)
+    ? CLAUDE_TOOLS[toolName]
+    : undefined;
+}
+
+export function claudeToolIcon(
+  toolName: string | null | undefined,
+): ClaudeTool["icon"] | undefined {
+  return claudeTool(toolName)?.icon;
+}
+
 /** @public */
 export function dynamicToolTitle(
   toolName: string | null | undefined,
@@ -13,7 +74,7 @@ export function dynamicToolTitle(
   const title = describeDynamicToolTitle(toolName, input, retainedTitle);
   switch (title?.kind) {
     case undefined:
-      return undefined;
+      return claudeTool(toolName)?.title(input, resolve);
     case "title":
       return title.title;
     case "computer-use":
