@@ -657,6 +657,7 @@ class ComposerEditText(context: Context) : EditText(context) {
       val urls = try {
         items.mapNotNull { (uri, mime) -> copyMediaUriToTempFile(appContext, uri, mime) }
       } finally {
+        // Referencing the keyboard's payload keeps its URI read grant alive until the copy ends.
         retainedPayload?.hashCode()
       }
       if (urls.isNotEmpty()) {
