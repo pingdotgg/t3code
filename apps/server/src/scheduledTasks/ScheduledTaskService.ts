@@ -53,6 +53,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -520,6 +521,24 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    // Scratch, and a plain folder holding no repository, cannot hold a worktree; a plain
+    // folder that holds repositories gets a task folder, as a hand-started thread does.
+    // Checked at fire time too: rows saved before this fallback, or whose folder has
+    // since changed, still carry a worktree strategy.
+    const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
+    const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
+      function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
+        if (strategy.type !== "worktree") return strategy;
+        if (yield* managedFolders.isScratchProject(projectId)) return { type: "root" } as const;
+        if ((strategy.repositories ?? []).length > 0) return strategy;
+        if (!(yield* threadLaunch.isNonGitProject(projectId))) return strategy;
+        if (Option.isNone(taskFolders)) return { type: "root" } as const;
+        const taskPlan = yield* taskFolders.value
+          .plan({ projectId })
+          .pipe(Effect.orElseSucceed(() => undefined));
+        return taskPlan === null ? ({ type: "root" } as const) : strategy;
+      },
+    );
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
     const webhookPolicyBlock =
@@ -1286,7 +1305,10 @@ export const layer = Layer.effect(
                     modelSelection: active.modelSelection,
                     runtimeMode: active.runtimeMode,
                     interactionMode: active.interactionMode,
-                    workspaceStrategy: active.workspaceStrategy,
+                    workspaceStrategy: yield* resolveWorkspaceStrategy(
+                      active.projectId,
+                      active.workspaceStrategy,
+                    ),
                     initialMessage: {
                       messageId,
                       scheduledTaskId: active.id,
@@ -1819,13 +1841,10 @@ export const layer = Layer.effect(
               return { token, secret, secretChanged };
             })
           : { token: null, secret: null, secretChanged: true };
-      // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
-      const workspaceStrategy: ScheduledTask["workspaceStrategy"] =
-        input.workspaceStrategy.type === "worktree" &&
-        ((yield* managedFolders.isScratchProject(input.projectId)) ||
-          (yield* threadLaunch.isNonGitProject(input.projectId)))
-          ? { type: "root" }
-          : input.workspaceStrategy;
+      const workspaceStrategy = yield* resolveWorkspaceStrategy(
+        input.projectId,
+        input.workspaceStrategy,
+      );
       const scheduleUnchanged =
         existingTask !== null &&
         existingTask.enabled === input.enabled &&
