@@ -309,19 +309,21 @@ function ReasoningTraceEntry({
   return (
     <>
       {text ? (
-        <ChatMarkdown
-          className="text-foreground"
-          text={text}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-          isStreaming={isStreaming}
-          streamingId={entry.id}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onImageExpand={ctx.onImageExpand}
-          lineBreaks
-        />
+        <div data-privacy="message">
+          <ChatMarkdown
+            className="text-foreground"
+            text={text}
+            cwd={ctx.markdownCwd}
+            threadRef={ctx.threadRef ?? undefined}
+            skills={ctx.skills}
+            isStreaming={isStreaming}
+            streamingId={entry.id}
+            headingLevelOffset={MESSAGE_HEADING_LEVEL}
+            onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+            onImageExpand={ctx.onImageExpand}
+            lineBreaks
+          />
+        </div>
       ) : null}
       {pending || error || unavailable ? (
         <TurnItemDetailStatus pending={pending} error={error} unavailable={unavailable} />
@@ -792,17 +794,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               )}
             >
               {isReasoning && !expanded ? (
-                <ChatMarkdown
-                  inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
-                      ? thoughtPreviewMarkdown(gt`Thinking`)
-                      : thoughtPreviewMarkdown(gt`Thought`)
-                  }
-                />
+                <span data-privacy={workEntry.detail?.trim() ? "message" : undefined}>
+                  <ChatMarkdown
+                    inline
+                    text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
+                    cwd={ctx.markdownCwd}
+                    parseRawHtml={false}
+                    extensions={
+                      workEntry.toolLifecycleStatus === "inProgress"
+                        ? thoughtPreviewMarkdown(gt`Thinking`)
+                        : thoughtPreviewMarkdown(gt`Thought`)
+                    }
+                  />
+                </span>
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
               ) : (

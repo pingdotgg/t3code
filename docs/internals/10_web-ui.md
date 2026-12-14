@@ -120,9 +120,9 @@ counts, timestamps, model names, default branches like `main`/`origin/main`) sha
 - `data-privacy="title"` on session, subagent, automation, thread-group, PR, and issue titles or
   identifiers, custom branch names (`isSensitiveBranchName`), right-panel entity tabs, hover cards,
   and tooltips.
-- `data-privacy="message"` on user/assistant message bodies, folded previews, subagent progress and
-  result previews, proposed plans, tasks, pending questions, PR/issue descriptions and comments,
-  draft/stash snippets, and bot memory/instructions.
+- `data-privacy="message"` on user/assistant message bodies, folded previews, reasoning prose,
+  thread error banners, subagent progress and result previews, proposed plans, tasks, pending
+  questions, PR/issue descriptions and comments, draft/stash snippets, and bot memory/instructions.
 
 `index.css` blurs marked elements with `filter` and `opacity` only, and resets nested
 `[data-privacy] [data-privacy]` elements back to `filter: none; opacity: 1` so embedded chips do not

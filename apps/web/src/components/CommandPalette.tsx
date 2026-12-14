@@ -1810,7 +1810,7 @@ function OpenCommandPaletteDialog(props: {
         activeThreadReferenceCopyTarget.kind === "pull-request"
           ? gt`Copy PR link`
           : gt`Copy thread`,
-      description: activeThreadReferenceCopyTarget.description,
+      description: <span data-privacy="title">{activeThreadReferenceCopyTarget.description}</span>,
       icon: <LinkIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "thread.copyReference",
       run: copyActiveThreadReference,

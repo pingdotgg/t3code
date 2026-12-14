@@ -238,9 +238,10 @@ function CommandPaletteResultContent({
           {item.titleLeadingContent}
           <span
             className="truncate"
-            dir={typeof title === "string" ? textDirection(title) : undefined}
+            dir={typeof title === "string" && !item.titlePrefix ? textDirection(title) : undefined}
             data-privacy={item.threadRef ? "title" : undefined}
           >
+            {item.titlePrefix}
             {title}
           </span>
           {description ? <ThreadRowContext item={item} /> : null}
