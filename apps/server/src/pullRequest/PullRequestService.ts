@@ -2209,6 +2209,15 @@ export const make = Effect.gen(function* () {
 
   const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
+      // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
+      // own copy can be nearly as old again, kept warm by the checks reads that share it.
+      Effect.tap(
+        (project) =>
+          project.api.forgetChangeRequestReads?.({
+            repository: project.repository,
+            number: input.number,
+          }) ?? Effect.void,
+      ),
       Effect.flatMap((project) =>
         Effect.all(
           [

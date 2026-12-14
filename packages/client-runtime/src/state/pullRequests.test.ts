@@ -1180,9 +1180,10 @@ it.effect("shows an open detail a description edited on the host, of a merged PR
     });
     yield* Effect.addFinalizer(() => Effect.sync(stop));
     body = "New description";
-    vi.advanceTimersByTime(59_000);
+    // Not at 60 s, where the re-read would race the server's detail cache expiring.
+    vi.advanceTimersByTime(60_000);
     expect(reads).toBe(1);
-    vi.advanceTimersByTime(1_000);
+    vi.advanceTimersByTime(5_000);
     yield* changed.await;
     expect(reads).toBe(2);
   }),
