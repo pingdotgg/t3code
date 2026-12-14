@@ -44,6 +44,7 @@ import {
   type AntigravityModelConfigOptions,
   type AntigravityObservedConfigOption,
 } from "./acp/AntigravityModelOptions.ts";
+import { ANTIGRAVITY_BUILTIN_SKILL_SCOPE } from "./Drivers/AntigravitySkills.ts";
 
 const MAX_WORKSPACE_SNAPSHOTS = 32;
 const HEALTH_CHECK_TIMEOUT_MS = 90_000;
@@ -187,6 +188,18 @@ interface AntigravityProviderOptions {
     modes: ReadonlyArray<RuntimeMode>,
     accountId?: string,
   ) => Effect.Effect<void>;
+}
+
+/** Offer a bundled skill only when agy lists it, since agy leaves most of them inactive. */
+function offeredSkills(
+  skills: ServerProvider["skills"],
+  slashCommands: ServerProvider["slashCommands"],
+): ServerProvider["skills"] {
+  return skills.filter(
+    (skill) =>
+      skill.scope !== ANTIGRAVITY_BUILTIN_SKILL_SCOPE ||
+      slashCommands.some((command) => command.name === skill.name),
+  );
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -458,21 +471,24 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             supportedRuntimeModes,
             supportsTextGeneration,
             ...(cwd
-              ? {
-                  workspaceSnapshots: [
-                    ...workspaces.filter((entry) => entry.cwd !== cwd),
-                    {
-                      cwd,
-                      checkedAt: updatedAt,
-                      slashCommands:
-                        workspace?.slashCommands ??
-                        workspaceCommands.get(cwd) ??
-                        draft.slashCommands,
-                      skills: skills ?? workspace?.skills ?? [],
-                      ...(skills ? {} : { slashCommandsPending: true }),
-                    },
-                  ].slice(-MAX_WORKSPACE_SNAPSHOTS),
-                }
+              ? (() => {
+                  const commands =
+                    workspace?.slashCommands ?? workspaceCommands.get(cwd) ?? draft.slashCommands;
+                  return {
+                    workspaceSnapshots: [
+                      ...workspaces.filter((entry) => entry.cwd !== cwd),
+                      {
+                        cwd,
+                        checkedAt: updatedAt,
+                        slashCommands: commands,
+                        skills: skills
+                          ? offeredSkills(skills, commands)
+                          : (workspace?.skills ?? []),
+                        ...(skills ? {} : { slashCommandsPending: true }),
+                      },
+                    ].slice(-MAX_WORKSPACE_SNAPSHOTS),
+                  };
+                })()
               : {}),
           },
         } satisfies AntigravityProviderState;
@@ -526,10 +542,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                     cwd,
                     checkedAt: updatedAt,
                     slashCommands,
-                    skills:
-                      skills ??
-                      state.draft.workspaceSnapshots?.find((entry) => entry.cwd === cwd)?.skills ??
-                      [],
+                    skills: skills
+                      ? offeredSkills(skills, slashCommands)
+                      : (state.draft.workspaceSnapshots?.find((entry) => entry.cwd === cwd)
+                          ?.skills ?? []),
                     ...(skills ? {} : { slashCommandsPending: true }),
                   },
                 ].slice(-MAX_WORKSPACE_SNAPSHOTS),
@@ -599,8 +615,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           : Option.none(),
       );
     }
-    const resolvedSkills = skills ?? workspace?.skills ?? discoveredSkills.get(cwd) ?? [];
     const slashCommands = workspace?.slashCommands ?? workspaceCommands.get(cwd);
+    const resolvedSkills = offeredSkills(
+      skills ?? workspace?.skills ?? discoveredSkills.get(cwd) ?? [],
+      slashCommands ?? snapshot.slashCommands,
+    );
     return slashCommands
       ? { ...snapshot, slashCommands, skills: resolvedSkills }
       : { ...snapshot, skills: resolvedSkills };
