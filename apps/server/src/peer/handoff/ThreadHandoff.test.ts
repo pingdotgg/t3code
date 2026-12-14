@@ -51,8 +51,8 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import {
   type CapturedTurn,
   makeCapturingCodexAdapter,
-} from "../../orchestration-v2/testkit/CapturingCodexAdapter.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+} from "../../../testkit/CapturingCodexAdapter.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -1159,10 +1159,8 @@ it.live("a refused retry of a move whose import reply was lost releases the sour
         },
       });
 
-      yield* a.handoff.settle(threadId);
-
-      const here = yield* a.orchestrator.getThreadProjection(threadId);
-      expect(here.thread.handoff).toMatchObject({ state: "failed" });
+      yield* a.handoff.start_();
+      yield* until(a.orchestrator, threadId, ({ thread }) => thread.handoff?.state === "failed");
       expect(
         (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
           shell.title.includes("Flaky"),
