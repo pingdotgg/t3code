@@ -1606,6 +1606,18 @@ function ComposerPromptEditorTiptapInner(
       editorProps: {
         attributes: editorAttributes,
         handleDOMEvents: {
+          // Chromium shares one document undo stack across inputs, so undoing past another field's
+          // edits can fire historyUndo/historyRedo on an unfocused composer.
+          beforeinput: (view, event) => {
+            if (
+              (event.inputType === "historyUndo" || event.inputType === "historyRedo") &&
+              !view.hasFocus()
+            ) {
+              event.preventDefault();
+              return true;
+            }
+            return false;
+          },
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
           keydown: (_view, event) => {
@@ -2605,22 +2617,24 @@ function listToPaste(
   list: ProseMirrorNode,
   item: ProseMirrorNode,
 ): JSONContent | undefined {
-  const pasted =
-    blocks.length === 1 && blocks[0]?.type === list.type.name
-      ? indentListItems(blocks[0], String(item.attrs.indent ?? ""))
-      : blocks.every((block) => block.type === "paragraph")
-        ? {
-            type: list.type.name,
-            content: blocks.map((paragraph, index) => ({
-              type: item.type.name,
-              attrs:
-                index > 0 && item.type.name === "taskItem"
-                  ? { ...item.attrs, checked: false }
-                  : item.attrs,
-              content: [paragraph],
-            })),
-          }
-        : undefined;
+  const lineItem = (paragraph: JSONContent, index: number): JSONContent => ({
+    type: item.type.name,
+    attrs:
+      index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
+    content: [paragraph],
+  });
+  const [first, ...lines] = blocks;
+  let pasted: JSONContent | undefined;
+  // Final newlines parse as empty lines after the list; each becomes an item, as after plain lines.
+  if (
+    first?.type === list.type.name &&
+    lines.every((line) => line.type === "paragraph" && !line.content?.length)
+  ) {
+    const items = indentListItems(first, String(item.attrs.indent ?? "")).content ?? [];
+    pasted = { ...first, content: [...items, ...lines.map((line, i) => lineItem(line, i + 1))] };
+  } else if (blocks.every((block) => block.type === "paragraph")) {
+    pasted = { type: list.type.name, content: blocks.map(lineItem) };
+  }
   if (!pasted?.content || pasted.content.length < 2) return undefined;
   if (list.type.name !== "orderedList") return pasted;
   // Number pasted items here so only the existing items after them need renumbering.
