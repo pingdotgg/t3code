@@ -1466,8 +1466,8 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
 /**
  * Names an installation alike across T3 servers and the versions it updates through. Past PATH
  * wrappers, an npm global is its prefix and a Homebrew keg its formula or cask, since their real
- * paths carry the version. Otherwise it is the command in its folder's real path: an update can
- * relink the command itself to a new version folder (native Claude).
+ * paths carry the version. Otherwise it is the last link to the command, in its folder's real
+ * path: an update re-points that link to a new version folder (native Claude).
  */
 const installationName = Effect.fn("installationName")(function* (
   packageName: string | null,
@@ -1486,9 +1486,21 @@ const installationName = Effect.fn("installationName")(function* (
   }
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const folder = path.dirname(context.resolvedCommandPath);
+  const linkTarget = (link: string) =>
+    fileSystem.readLink(link).pipe(
+      Effect.map((target) => path.resolve(path.dirname(link), target)),
+      Effect.orElseSucceed(() => null),
+    );
+  // Aliases of a link resolve to the last link in the chain, the one an update re-points.
+  let command = context.resolvedCommandPath;
+  for (let hops = 0; hops < 32; hops++) {
+    const target = yield* linkTarget(command);
+    if (target === null || (yield* linkTarget(target)) === null) break;
+    command = target;
+  }
+  const folder = path.dirname(command);
   const realFolder = yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
-  return normalizeCommandPath(path.join(realFolder, path.basename(context.resolvedCommandPath)));
+  return normalizeCommandPath(path.join(realFolder, path.basename(command)));
 });
 
 export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(

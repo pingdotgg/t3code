@@ -1003,7 +1003,14 @@ it.layer(
       const tempDir = yield* makeTempDir("t3-native-capabilities");
       const nativeBinDir = NodePath.join(tempDir, ".local", "bin");
       const nativePath = NodePath.join(nativeBinDir, "native-package-tool");
-      writeExecutable(nativePath);
+      // An updater re-points the command's link to each version it installs.
+      const versionPath = NodePath.join(tempDir, "versions", "1.0.0", "native-package-tool");
+      writeExecutable(versionPath);
+      NodeFS.mkdirSync(nativeBinDir, { recursive: true });
+      NodeFS.symlinkSync(versionPath, nativePath);
+      const aliasPath = NodePath.join(tempDir, "alias", "native-package-tool");
+      NodeFS.mkdirSync(NodePath.dirname(aliasPath));
+      NodeFS.symlinkSync(nativePath, aliasPath);
 
       const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
         nativePackageToolUpdate,
@@ -1031,6 +1038,18 @@ it.layer(
         },
         commandPath: normalizeCommandPath(nativePath),
       });
+      // A server launching through an alias of the link names the same installation.
+      const viaAlias = yield* resolveProviderMaintenanceCapabilitiesEffect(
+        nativePackageToolUpdate,
+        {
+          binaryPath: aliasPath,
+          env: { PATH: nativeBinDir },
+        },
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+      );
+      expect(viaAlias.commandPath).toBe(capabilities.commandPath);
     }),
   );
 
