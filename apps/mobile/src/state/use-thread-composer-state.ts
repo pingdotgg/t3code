@@ -22,7 +22,10 @@ import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
+  offeredPromptSuggestion,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { orchestrationEnvironment } from "./orchestration";
+import { useEnvironmentQuery } from "./query";
 import {
   canResumeThread,
   deriveProviderSubagentStatus,
@@ -179,7 +182,7 @@ export function appendReviewCommentToDraft(input: {
   readonly threadId: ThreadId;
   readonly draft: UpgradedLegacyContext;
   readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
-}): void {
+}): boolean {
   const threadKey = scopedThreadKey(input.environmentId, input.threadId);
   if (
     !insertComposerDraftContext(
@@ -191,7 +194,7 @@ export function appendReviewCommentToDraft(input: {
       m(msg("Too many context items")),
       m(msg("Remove some context from the draft and try again.")),
     );
-    return;
+    return false;
   }
   if (input.attachments && input.attachments.length > 0) {
     const rejectedCount = appendComposerDraftAttachments(threadKey, input.attachments, {
@@ -211,6 +214,7 @@ export function appendReviewCommentToDraft(input: {
       );
     }
   }
+  return true;
 }
 
 /** Resolve per call so callbacks created before editing still target the current draft. */
@@ -515,6 +519,28 @@ export function useThreadComposerState(input: {
           now,
         })
       : null;
+  // Older servers decode the missing setting as false, so true also proves the method exists.
+  const latestRun = selectedThread?.latestRun ?? null;
+  const promptSuggestionQuery = useEnvironmentQuery(
+    selectedThread && latestRun !== null && serverConfig?.settings.promptSuggestionsEnabled === true
+      ? orchestrationEnvironment.v2.promptSuggestion({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id },
+        })
+      : null,
+  );
+  // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
+  const promptSuggestion =
+    activeThreadBusy ||
+    isCompacting ||
+    queuedRunEdit !== null ||
+    selectedDraft.freshContext === true
+      ? null
+      : (offeredPromptSuggestion(
+          promptSuggestionQuery.data,
+          latestRun,
+          selectedThreadProjection?.projection.runs ?? [],
+        )?.text ?? null);
   const nowMinuteMs = useNowMinuteMs();
   const compactTokens =
     selectedDraft.freshContext === true
@@ -1110,6 +1136,7 @@ export function useThreadComposerState(input: {
   } = useComposerAttachmentActions({
     draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
     serverConfig: selectedEnvironmentRuntime?.serverConfig,
+    existingAttachmentNames: queuedRunEdit?.existingAttachments.map(({ name }) => name),
   });
 
   const onRemoveDraftImage = (imageId: string) => {
@@ -1152,6 +1179,7 @@ export function useThreadComposerState(input: {
     isRewinding,
     rewindMessageIds: new Set<MessageId>(rewindTargets.keys()),
     onRewindMessage,
+    promptSuggestion,
     feedbackSubmissions,
     dismissFeedback,
     selectedThreadFeed,
