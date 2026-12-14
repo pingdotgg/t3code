@@ -10065,8 +10065,6 @@
   "06eaa31e4413f4f0": "Öppna överordnad tråd",
   "54667f9a590bed16": "Läs in tidigare omgångar",
   "95e434270986b514": "Läser in tidigare omgångar…",
-  "d4f75b155683fe16": "Läser in överhoppade omgångar…",
-  "d97ed11658559960": "Läs in överhoppade omgångar",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
   "be8f34b3eb795bd9": "Kunde inte läsa in arbetet. Klicka för att försöka igen.",
   "af6bc7ae73374c91": "Läser in arbetshistorik",
@@ -21414,7 +21412,6 @@
       }
     ]
   ],
-  "4eee0e126aaba815": "Stäng aviseringen Väckt",
   "2e39e8c8279662d7": "Väck tråden nu",
   "a8f30f631e2b010e": "Väntar på synkronisering med sin miljö",
   "374dac09151d4578": "Väntar",
@@ -21436,7 +21433,6 @@
   "b0b811c800c8af57": "Lossa tråd",
   "4851fe12e61ec84b": "Stäng aviseringen Väckt",
   "4fca00950ff1db87": "Genererar om titeln",
-  "6bf3499c98fc67f2": "Väckt",
   "467c8192b9726ba6": "Markera tråden som ej klar",
   "9e8470dfcf1004d6": "Markera tråden som klar",
   "a50ebf873ed7e8af": [
@@ -23318,5 +23314,12 @@
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
   "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
-  "280f5129804c69ed": [["label"], " (valfritt)"]
+  "280f5129804c69ed": [["label"], " (valfritt)"],
+  "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
+  "3b2d9ef9d4799c03": "Öppna trådar",
+  "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet.",
+  "1b8cfc667adcf52e": "Återställ öppna trådar vid ditt senaste meddelande",
+  "e49e4b1059a2797c": "rulla position ankare hoppa botten slut senaste meddelande svar början läsa",
+  "f2e105ed82b1ed6f": "Läser in överhoppade objekt…",
+  "6b499328e2821246": "Läs in överhoppade objekt"
 }
