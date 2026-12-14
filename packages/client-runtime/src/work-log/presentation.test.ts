@@ -66,6 +66,15 @@ describe("liveThoughtLine", () => {
   ])("keeps only the label of a markdown link in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
+
+  it("shows the latest heading when several thinking sections stream into one item", () => {
+    const thought = [
+      "**Revising Component Structure**\n\nI should split the row.",
+      "**Analyzing Thinking Display**\n\nThe preview reads the reasoning item.",
+      "**Investigating Thinking Text Display**\n\nLooking at the regex.",
+    ].join("\n\n");
+    expect(liveThoughtLine(thought)).toBe("Investigating Thinking Text Display");
+  });
 });
 
 function commandItem(
