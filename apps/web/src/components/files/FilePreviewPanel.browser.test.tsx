@@ -786,7 +786,6 @@ describe("workspace browser preview refresh", () => {
     },
   ])("$label", async ({ relativePath, workspaceMutationId, withFileRevision }) => {
     using _settings = setup();
-    using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
     localStorage.setItem("t3code.fileExplorerOpen", "true");
     const isPdf = relativePath.endsWith(".pdf");
     const mediaType = isPdf ? "application/pdf" : "text/html";

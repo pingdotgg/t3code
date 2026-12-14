@@ -904,9 +904,8 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
 
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
-  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
-  const original = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
-  const edited = URL.createObjectURL(new Blob(["%PDF-1.4 edited"], { type: "application/pdf" }));
+  const original = URL.createObjectURL(planningPdf());
+  const edited = URL.createObjectURL(planningPdf(["Edited"]));
   const preview = (mutation: string) => (
     <WorkspaceBrowserPreview
       environmentId={EnvironmentId.make("test")}
@@ -926,8 +925,10 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
   });
   try {
     await using screen = await render(preview("first"));
-    const opened = screen.container.querySelector("iframe");
-    expect(opened?.src.startsWith(original)).toBe(true);
+    const shown = () =>
+      screen.container.querySelector('[role="region"][aria-label="Planning PDF"]');
+    const opened = shown();
+    expect(opened).not.toBeNull();
 
     // An agent command renews the signed URL but leaves the file alone.
     assetUrlState.mockReturnValue({
@@ -938,7 +939,7 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
     });
     await screen.rerender(preview("second"));
     expect(assetUrlState).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "second");
-    expect(screen.container.querySelector("iframe")).toBe(opened);
+    expect(shown()).toBe(opened);
 
     assetUrlState.mockReturnValue({
       _tag: "Success",
@@ -947,9 +948,9 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
       fileRevision: "two",
     });
     await screen.rerender(preview("third"));
-    const reloaded = screen.container.querySelector("iframe");
+    const reloaded = shown();
+    expect(reloaded).not.toBeNull();
     expect(reloaded).not.toBe(opened);
-    expect(reloaded?.src.startsWith(edited)).toBe(true);
 
     // Servers without revisions hold the preview back until a fresh grant arrives.
     assetUrlState.mockReturnValue({
@@ -959,10 +960,10 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
       waiting: true,
     });
     await screen.rerender(preview("fourth"));
-    expect(screen.container.querySelector("iframe")).toBeNull();
+    expect(shown()).toBeNull();
     assetUrlState.mockReturnValue({ _tag: "Success", url: original, expiresAt: 0 });
     await screen.rerender(preview("fourth"));
-    expect(screen.container.querySelector("iframe")?.src.startsWith(original)).toBe(true);
+    expect(shown()).not.toBeNull();
   } finally {
     URL.revokeObjectURL(original);
     URL.revokeObjectURL(edited);
@@ -1066,11 +1067,51 @@ function nextPdfLoad() {
   });
 }
 
+it("reopens a workspace PDF on the page the reader left after switching threads", async () => {
+  assetUrlState.mockReset();
+  pdfOpens.length = 0;
+  const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+  // Browsers with their own PDF viewer once got it here, and it reports no reading position.
+  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
+  const url = URL.createObjectURL(planningPdf());
+  assetUrlState.mockReturnValue({
+    _tag: "Success",
+    url: `${url}#preview`,
+    expiresAt: Date.now() + 3_600_000,
+  });
+  const preview = (
+    <div className="flex h-[600px] w-[320px]">
+      <WorkspaceBrowserPreview
+        environmentId={EnvironmentId.make("test")}
+        threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make(url) }}
+        draft={false}
+        absolutePath="/repo/planning.pdf"
+        workspaceRoot="/repo"
+        title="Planning PDF"
+        workspaceMutationId="one"
+      />
+    </div>
+  );
+  try {
+    const loaded = nextPdfLoad();
+    await using screen = await render(preview);
+    await loaded;
+    await screen.getByRole("button", { name: "Next page", exact: true }).click();
+    await expect.element(screen.getByText("2 / 3 pages", { exact: true })).toBeVisible();
+
+    // Switching threads unmounts the preview; switching back mounts it again.
+    await screen.rerender(<div />);
+    await screen.rerender(preview);
+    await expect.element(screen.getByText("2 / 3 pages", { exact: true })).toBeVisible();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
 it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it", async () => {
   assetUrlState.mockReset();
   pdfOpens.length = 0;
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
-  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
   const original = URL.createObjectURL(planningPdf());
   // A taller first page moves page 2, so only a page-relative restore lands on the same spot.
   const updated = URL.createObjectURL(
