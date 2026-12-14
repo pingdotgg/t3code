@@ -42,15 +42,17 @@ export function startI18n(): void {
 }
 
 /**
- * Resolves once the requested locale's catalog is in GT's cache; immediate for English. GT's
- * provider then renders that locale without a fallback first, so the splash screen is replaced
- * by the app and the language, dates and call-time formatting switch together. A catalog that
- * fails to load still activates: GT renders English and warns.
+ * Resolves once the requested locale's catalog is in GT's cache; immediate for English. The
+ * language, dates and call-time formatting then switch together, without GT's fallback first.
+ * A catalog that fails to load does not activate: GT keeps the language on screen.
  */
 export function whenLocaleReady(): Promise<void> {
   const locale = requestedLocale.catalogLocale;
-  const activate = () => activateLocale(locale);
-  return getTranslationsSnapshot(locale).then(activate, activate);
+  return getTranslationsSnapshot(locale).then((translations: Record<string, object>) => {
+    // GT never rejects: a failed load is a missing or empty entry. English has no catalog.
+    const loaded = Object.keys(translations[locale] ?? {}).length > 0;
+    if (loaded || locale === DEFAULT_LOCALE) activateLocale(locale);
+  });
 }
 
 export function subscribeI18n(listener: () => void): () => void {
