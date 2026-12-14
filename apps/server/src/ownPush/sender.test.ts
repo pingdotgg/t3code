@@ -76,6 +76,28 @@ describe("asking the program that sends", () => {
     expect(await askWhatItTakes(socketPath())).toBe("unknown");
   });
 
+  it("knows a program that sends a bot's reports too, and asks one to send a report as one line", async () => {
+    const now = await program(
+      () => '{"ok":true,"takes":{"badge":true,"question":true,"report":true}}\n',
+    );
+    expect(await askWhatItTakes(now.path)).toBe("report");
+    // Reports alone, without questions, is no program this server knows.
+    const odd = await program(() => '{"ok":true,"takes":{"report":true}}\n');
+    expect(await askWhatItTakes(odd.path)).toBe("no question");
+    const report = {
+      kind: "report",
+      token: "ab".repeat(32),
+      host: "production",
+      environment: "env",
+      thread: "room-thread",
+      bot: "brief",
+      collapse: "abc",
+    } as const;
+    const sent = await program(() => '{"ok":true}\n');
+    expect(await askToSend(sent.path, report)).toEqual({ ok: true });
+    expect(sent.lines).toEqual([`${JSON.stringify(report)}\n`]);
+  });
+
   it("is off where the zone names no socket, or one this server can't write to", async () => {
     expect(pushSocketIsHere(null)).toBe(false);
     const path = socketPath();

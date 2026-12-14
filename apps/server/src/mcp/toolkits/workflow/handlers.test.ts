@@ -298,3 +298,35 @@ it.effect(
       expect(writes).toEqual(["set:switch"]);
     }),
 );
+
+it.effect(
+  "refuses store_set and store_delete on push/ keys: a report reaches the phones from its bot alone",
+  () =>
+    Effect.gen(function* () {
+      const writes: Array<string> = [];
+      const workflows = {
+        storeSet: (key: string) => Effect.sync(() => void writes.push(`set:${key}`)),
+        storeDelete: (key: string) => Effect.sync(() => void writes.push(`del:${key}`)),
+        stored: (prefix: string) => Effect.succeed([{ key: `${prefix}sample`, value: {} }]),
+      };
+      for (const key of ["push/reports/brief", "push/", "push/anything"]) {
+        const setRes = yield* call({
+          action: "store_set",
+          key,
+          value: { run: "run-1" },
+        }).pipe(Effect.provide(handlersWith(workflows)));
+        expect(setRes).toMatchObject({ code: "invalid_request" });
+        expect(JSON.stringify(setRes)).toContain("push/");
+        const delRes = yield* call({ action: "store_delete", key }).pipe(
+          Effect.provide(handlersWith(workflows)),
+        );
+        expect(delRes).toMatchObject({ code: "invalid_request" });
+      }
+      expect(writes).toEqual([]);
+      // A key that only starts with the same letters is an ordinary one.
+      yield* call({ action: "store_set", key: "pushes", value: 1 }).pipe(
+        Effect.provide(handlersWith(workflows)),
+      );
+      expect(writes).toEqual(["set:pushes"]);
+    }),
+);

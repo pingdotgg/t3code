@@ -125,6 +125,12 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
               "Keys under `rooms/` and `bots/` are written only by Bots and its workflows, not `t3_workflow`. To close a room, delete its Room thread, then use Open room in the Bots panel for the next one. Edit or delete a bot in the Bots panel.",
             );
           }
+          // Fork: a bot's posted report is left under `push/` for the phones (apps/server/src/ownPush/OwnPush.ts).
+          if (key.startsWith("push/")) {
+            return yield* invalid(
+              "Keys under `push/` are written only by the bots' workflows: a bot's report reaches the phones from the bot that posted it, not from `t3_workflow`.",
+            );
+          }
           const value =
             input.action === "store_set" ? yield* required(input.value, "value") : undefined;
           yield* (

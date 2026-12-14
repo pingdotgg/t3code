@@ -32,3 +32,26 @@ describe("a question's notification", () => {
       expect(tapped(link), link).toBeNull();
   });
 });
+
+// What the push program sends for a bot's report (fork/push/sender.ts): a phone from before reports reads the link alone.
+describe("a bot's report's notification, on a phone from before reports", () => {
+  const report = (data: Record<string, unknown>) =>
+    extractAgentNotificationDeepLink({
+      notification: { request: { identifier: "r", content: { data } } },
+    });
+
+  it("opens the room's thread by its link, its unknown kind read as nothing", () => {
+    expect(
+      report({
+        kind: "report",
+        environmentId: "env",
+        threadId: "room-thread",
+        deepLink: "/threads/env/room-thread",
+      }),
+    ).toBe("/threads/env/room-thread");
+    expect(report({ kind: "report", environmentId: "env", threadId: "room thread" })).toBe(
+      "/threads/env/room%20thread",
+    );
+    expect(report({ kind: "report" })).toBeNull();
+  });
+});

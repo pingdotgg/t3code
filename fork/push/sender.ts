@@ -8,8 +8,9 @@
 //   {"kind":"activity","token","host","count","rows":[{"phase","environment","thread","title"?}]}
 //   {"kind":"badge","token","host","environment","badge"}: the icon's number alone, no words, no sound
 //   {"kind":"question","token","host","environment","run","title"?,"collapse"?,"badge"?}: a workflow's, on its run
+//   {"kind":"report","token","host","environment","thread","bot","line"?,"collapse"?,"badge"?}: a bot answered there
 //   → {"ok":true} | {"ok":false,"gone":boolean,"why":string}
-//   {"kind":"takes"} → {"ok":true,"takes":{"badge":true,"question":true}}: what this program takes beyond the first two;
+//   {"kind":"takes"} → {"ok":true,"takes":{"badge":true,"question":true,"report":true}}: what it takes beyond the first two;
 //   one before it refuses that line, and a server sends it neither.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -33,6 +34,8 @@ const ALERTS = {
   failed: ["Failed", "An agent failed"],
 } as const;
 const ASKS = ["Asks you something", "A workflow asks you something"] as const;
+/** A bot's name as its record has it (fork/workflows/lib/bot.mjs, NAME). */
+const BOT = /^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 export type AlertKind = keyof typeof ALERTS;
 const PHASES = {
   starting: "Connecting",
@@ -81,6 +84,18 @@ export interface Question {
   readonly badge?: number;
 }
 /** The app icon's number alone: no words, no sound, sent quietly. */
+/** A bot's report, posted in its room's thread: said with the bot's name, and its first line only where given. */
+export interface Report {
+  readonly kind: "report";
+  readonly token: string;
+  readonly host: Host;
+  readonly environment: string;
+  readonly thread: string;
+  readonly bot: string;
+  readonly line?: string;
+  readonly collapse?: string;
+  readonly badge?: number;
+}
 export interface Badge {
   readonly kind: "badge";
   readonly token: string;
@@ -99,11 +114,13 @@ export interface Activity {
   readonly count: number;
   readonly rows: ReadonlyArray<Where & { readonly phase: Phase }>;
 }
-export type Request = Alert | Question | Activity | Badge;
+export type Request = Alert | Question | Report | Activity | Badge;
+/** What this program takes beyond alerts and activity: a server sends nothing else. */
+export const TAKES = { badge: true, question: true, report: true } as const;
 export type Outcome =
   | {
       readonly ok: true;
-      readonly takes?: { readonly badge: boolean; readonly question: boolean };
+      readonly takes?: Readonly<Record<keyof typeof TAKES, boolean>>;
     }
   | { readonly ok: false; readonly gone: boolean; readonly why: string };
 
@@ -135,7 +152,7 @@ const NOT_WORDS = new RegExp(
   "[\\p{Cc}\\p{Zl}\\p{Zp}\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]",
   "u",
 );
-function title(value: unknown): { readonly title?: string } {
+function title(value: unknown, what = "title"): { readonly title?: string } {
   if (value === undefined) return {};
   const ok =
     typeof value === "string" &&
@@ -143,7 +160,7 @@ function title(value: unknown): { readonly title?: string } {
     value.length <= LIMITS.title &&
     value.isWellFormed() &&
     !NOT_WORDS.test(value);
-  return ok ? { title: value.trim() } : refuse("title");
+  return ok ? { title: value.trim() } : refuse(what);
 }
 const where = (all: Record<string, unknown>): Where => ({
   environment: matching(all.environment, ID, "environment"),
@@ -173,6 +190,8 @@ export function parse(line: string): Request | Takes | string {
       "environment",
       "thread",
       "run",
+      "bot",
+      "line",
       "title",
       "collapse",
       "count",
@@ -223,6 +242,29 @@ export function parse(line: string): Request | Takes | string {
         ...extras(all),
       };
     }
+    if (all.kind === "report") {
+      fields(all, [
+        "kind",
+        "token",
+        "host",
+        "environment",
+        "thread",
+        "bot",
+        "line",
+        "collapse",
+        "badge",
+      ]);
+      const { title: line } = title(all.line, "line");
+      return {
+        kind: "report",
+        ...to,
+        environment: matching(all.environment, ID, "environment"),
+        thread: matching(all.thread, ID, "thread"),
+        bot: matching(all.bot, BOT, "bot"),
+        ...(line === undefined ? {} : { line }),
+        ...extras(all),
+      };
+    }
     fields(all, ["kind", "token", "host", "environment", "thread", "title", "collapse", "badge"]);
     return {
       kind: oneOf(all.kind, ALERTS, "kind"),
@@ -260,6 +302,27 @@ export function payload(request: Request, now: number): object {
       },
       body: { environmentId: request.environment, runId: request.run, deepLink: runLink(request) },
     };
+  if (request.kind === "report") {
+    const answered = `@${request.bot} answered`;
+    return {
+      aps: {
+        alert:
+          request.line === undefined
+            ? { title: SHOWN_NAME, body: answered }
+            : { title: answered, body: request.line },
+        sound: "default",
+        "thread-id": `${request.environment}/${request.thread}`,
+        ...(request.badge === undefined ? {} : { badge: request.badge }),
+      },
+      // An app from before reports opens the thread by its link and reads nothing else.
+      body: {
+        kind: "report",
+        environmentId: request.environment,
+        threadId: request.thread,
+        deepLink: link(request),
+      },
+    };
+  }
   if (request.kind !== "activity") {
     const [named, unnamed] = ALERTS[request.kind];
     return {
@@ -643,8 +706,7 @@ export function serve(
         asked = true;
         const request = parse(line.slice(0, end));
         if (typeof request === "string") return answer(refused(`refused: ${request}`));
-        if (request.kind === "takes")
-          return answer({ ok: true, takes: { badge: true, question: true } });
+        if (request.kind === "takes") return answer({ ok: true, takes: TAKES });
         sender.send(request).then(answer, () => answer(refused("failed")));
         return;
       }

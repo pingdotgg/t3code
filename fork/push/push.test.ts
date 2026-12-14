@@ -849,7 +849,7 @@ NodeTest.test("says what it takes when a server asks, and sends nothing for that
   const ask = await socket({ send: async (request) => (taken.push(request), { ok: true }) });
   NodeAssert.equal(
     await ask((to) => to.write('{"kind":"takes"}\n')),
-    '{"ok":true,"takes":{"badge":true,"question":true}}\n',
+    '{"ok":true,"takes":{"badge":true,"question":true,"report":true}}\n',
   );
   NodeAssert.deepEqual(taken, []);
 });
@@ -913,6 +913,79 @@ NodeTest.test("a question's words are its own, and it opens its run", () => {
     JSON.stringify(payload({ ...untitled, run: "a/../b?c#d" }, 0)),
     /"deepLink":"\/workflows\/env\/a%2F..%2Fb%3Fc%23d"/,
   );
+});
+
+// A bot's report (BOTS.md, "The morning brief"): it answered in its room's thread, which the push opens.
+const REPORT = {
+  kind: "report",
+  token: TOKEN,
+  host: "production",
+  environment: "env",
+  thread: "room-thread",
+  bot: "brief",
+  line: "2 pull requests wait on your review",
+} as const;
+
+NodeTest.test(
+  "takes a bot's report, with its room's thread, its name, and its first line or none",
+  () => {
+    NodeAssert.deepEqual(parse(JSON.stringify(REPORT)), REPORT);
+    const { line: _line, ...lineless } = REPORT;
+    const more = { ...lineless, collapse: "brief.1", badge: 1 };
+    NodeAssert.deepEqual(parse(JSON.stringify(more)), more);
+    for (const [why, value] of [
+      ["bot", { ...lineless, bot: "Brief" }],
+      ["bot", { ...lineless, bot: "brief bot" }],
+      ["bot", { ...lineless, bot: "b".repeat(33) }],
+      ["bot", { ...lineless, bot: 7 }],
+      ["thread", { ...lineless, thread: "t hread" }],
+      ["line", { ...REPORT, line: "two\nlines" }],
+      ["line", { ...REPORT, line: "x".repeat(LIMITS.title + 1) }],
+      ["line", { ...REPORT, line: " " }],
+      ["a field it doesn't take", { ...REPORT, title: "a title" }],
+      ["a field it doesn't take", { ...REPORT, run: "run" }],
+      ["a field it doesn't take", { ...QUESTION, bot: "brief" }],
+      ["a field it doesn't take", { ...DONE, line: "a line" }],
+    ] as const)
+      NodeAssert.equal(parse(JSON.stringify(value)), why, JSON.stringify(value).slice(0, 120));
+  },
+);
+
+NodeTest.test(
+  "a report says which bot answered, its first line only where given, and opens the room",
+  () => {
+    NodeAssert.deepEqual(payload(REPORT, 0), {
+      aps: {
+        alert: { title: "@brief answered", body: "2 pull requests wait on your review" },
+        sound: "default",
+        "thread-id": "env/room-thread",
+      },
+      body: {
+        kind: "report",
+        environmentId: "env",
+        threadId: "room-thread",
+        deepLink: "/threads/env/room-thread",
+      },
+    });
+    const { line: _line, ...lineless } = REPORT;
+    NodeAssert.deepEqual((payload(lineless, 0) as { aps: { alert: object } }).aps.alert, {
+      title: DISPLAY_NAME,
+      body: "@brief answered",
+    });
+  },
+);
+
+NodeTest.test("a report goes to Apple as an alert, and its line never to the log", async () => {
+  const { asked, hosts } = await apple();
+  const { sender, log } = sending({ hosts });
+  NodeAssert.deepEqual(await sender.send({ ...REPORT, collapse: "brief.1" }), { ok: true });
+  const [{ headers, body }] = asked as [(typeof asked)[number]];
+  NodeAssert.deepEqual(
+    [headers["apns-push-type"], headers["apns-collapse-id"]],
+    ["alert", "brief.1"],
+  );
+  NodeAssert.equal(JSON.parse(body).body.deepLink, "/threads/env/room-thread");
+  NodeAssert.doesNotMatch(log.join("\n"), /review|room-thread|brief/);
 });
 
 NodeTest.test(
