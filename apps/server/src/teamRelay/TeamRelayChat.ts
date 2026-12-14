@@ -38,7 +38,7 @@ import {
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { makeChatMessages } from "./chatMessages.ts";
+import { agentTag, makeChatMessages } from "./chatMessages.ts";
 import {
   editMetadataTags,
   giftWrapDm,
@@ -79,8 +79,21 @@ export class TeamRelayChat extends Context.Service<
     readonly act: (
       action: TeamRelayChatAction,
     ) => Effect.Effect<TeamRelayChatActionResult, TeamRelayError>;
+    /**
+     * Posts a message an agent wrote for this person, as this person, tagged with the agent's
+     * thread so clients label it. Server-side only: agents reach it through MCP tools.
+     */
+    readonly postAsAgent: (
+      post: AgentPost,
+    ) => Effect.Effect<{ readonly eventId: string; readonly createdAt: number }, TeamRelayError>;
   }
 >()("t3/teamRelay/TeamRelayChat") {}
+
+export interface AgentPost {
+  readonly groupId: string;
+  readonly content: string;
+  readonly agent: { readonly environmentId: string; readonly threadId: string };
+}
 
 const PAGE = 50;
 const RECENT_LIMIT = 300;
@@ -888,7 +901,18 @@ const make = Effect.gen(function* () {
     }
   });
 
-  return TeamRelayChat.of({ overview, history, subscribe, act });
+  const postAsAgent = Effect.fn("TeamRelayChat.postAsAgent")(function* (post: AgentPost) {
+    if (post.content.trim() === "") return yield* refused("Write a message.");
+    const s = yield* session;
+    const event = yield* publishAs(s, {
+      kind: KIND.chat,
+      tags: [["h", post.groupId], agentTag(post.agent)],
+      content: post.content,
+    });
+    return { eventId: event.id, createdAt: event.created_at };
+  });
+
+  return TeamRelayChat.of({ overview, history, subscribe, act, postAsAgent });
 });
 
 export const layer = Layer.effect(TeamRelayChat, make);

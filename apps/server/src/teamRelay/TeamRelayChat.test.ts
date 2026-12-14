@@ -1212,6 +1212,42 @@ describe("TeamRelayChat", () => {
     );
   });
 
+  it.effect("posts an agent's message as this person, labeled with the agent's thread", () => {
+    return withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const { groupId } = yield* chat.act({ _tag: "startDm", people: [BOB] });
+        const sent = yield* chat.postAsAgent({
+          groupId: groupId!,
+          content: "We're testing this.",
+          agent: { environmentId: "environment-1", threadId: "thread-1" },
+        });
+        // Ids that don't fit a tag still mark the message as an agent's, without a thread.
+        yield* chat.postAsAgent({
+          groupId: groupId!,
+          content: "Second.",
+          agent: { environmentId: "environment 1", threadId: "<b>thread</b>" },
+        });
+        const bob = yield* bobConnection(fake);
+        const event = (yield* bob.query([{ kinds: [KIND.chat], "#h": [groupId!] }])).find(
+          (candidate) => candidate.id === sent.eventId,
+        );
+        expect(event?.pubkey).toBe(ALICE);
+        expect(event?.tags).toContainEqual(["t3_agent", "environment-1", "thread-1"]);
+        const page = yield* chat.history({ conversation: { _tag: "group", groupId: groupId! } });
+        expect(page.messages.map((m) => [m.content, m.sentByAgent])).toEqual([
+          ["We're testing this.", { environmentId: "environment-1", threadId: "thread-1" }],
+          ["Second.", {}],
+        ]);
+        expect(
+          (yield* chat
+            .postAsAgent({ groupId: groupId!, content: "  ", agent: sent as never })
+            .pipe(Effect.flip)).reason,
+        ).toBe("refused");
+      }),
+    );
+  });
+
   it.effect("sends a confidential DM only with confidential mode, end-to-end encrypted", () => {
     return withRelay({ checkLevels: true }, (fake) =>
       Effect.gen(function* () {

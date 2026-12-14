@@ -1,9 +1,12 @@
-import type {
-  TeamRelayAttachment,
-  TeamRelayChatMessage,
-  TeamRelayChatOverview,
-  TeamRelayReaction,
+import {
+  EnvironmentId,
+  ThreadId,
+  type TeamRelayAttachment,
+  type TeamRelayChatMessage,
+  type TeamRelayChatOverview,
+  type TeamRelayReaction,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
@@ -19,6 +22,7 @@ import {
 } from "lucide-react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
 import { Badge } from "../ui/badge";
@@ -88,6 +92,16 @@ export interface TeamRelayMessageHandlers {
     decision: "accept" | "decline",
   ) => void;
   readonly onOpenThread: (groupId: string) => void;
+}
+
+function AgentBadge() {
+  return (
+    <Badge variant="outline" size="sm">
+      <span className="font-semibold text-messaging-muted uppercase tracking-wide">
+        <T context="label on a chat message an AI agent sent for a person">Sent by agent</T>
+      </span>
+    </Badge>
+  );
 }
 
 export function TeamRelayMessageRow({
@@ -164,8 +178,42 @@ export function TeamRelayMessageRow({
       onReact={react}
     />
   ) : null;
+  const navigate = useNavigate();
+  // Only the author's own environment holds the agent's thread, so only they get a link.
+  const agentThread =
+    own && message.sentByAgent?.environmentId && message.sentByAgent.threadId
+      ? {
+          environmentId: EnvironmentId.make(message.sentByAgent.environmentId),
+          threadId: ThreadId.make(message.sentByAgent.threadId),
+        }
+      : null;
   const meta = (
     <>
+      {message.sentByAgent && !item.removed ? (
+        <SharedTooltipTrigger
+          variant="inverted"
+          label={agentThread ? gt`Open the agent's thread` : gt`An agent sent this for its author`}
+          render={
+            agentThread ? (
+              <button
+                type="button"
+                className="self-center"
+                aria-label={gt`Open the agent's thread`}
+                onClick={() =>
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(agentThread),
+                  })
+                }
+              />
+            ) : (
+              <span className="self-center" />
+            )
+          }
+        >
+          <AgentBadge />
+        </SharedTooltipTrigger>
+      ) : null}
       {message.edited && !item.removed ? (
         <span className="text-messaging-muted text-xs">{gt`(edited)`}</span>
       ) : null}

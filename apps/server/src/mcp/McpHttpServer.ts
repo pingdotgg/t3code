@@ -129,6 +129,8 @@ import * as BotSkillsHandlers from "./toolkits/botSkills/handlers.ts";
 import { BotSkillsToolkit } from "./toolkits/botSkills/tools.ts";
 import * as BotFleetHandlers from "./toolkits/botFleet/handlers.ts";
 import { BotFleetToolkit } from "./toolkits/botFleet/tools.ts";
+import * as MessagingHandlers from "./toolkits/messaging/handlers.ts";
+import { MessagingToolkit } from "./toolkits/messaging/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
@@ -1645,6 +1647,9 @@ const layerBotSkillsToolkit = toolkitRegistration(BotSkillsToolkit, BotSkillsHan
 
 export const layerBotFleetToolkit = toolkitRegistration(BotFleetToolkit, BotFleetHandlers.layer);
 
+/** TruCode Messaging as the environment's person, for their own threads only. */
+const layerMessagingToolkit = toolkitRegistration(MessagingToolkit, MessagingHandlers.layer);
+
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
   DeviceStandardToolkit,
   DeviceHandlers.layerStandard,
@@ -1711,6 +1716,7 @@ export const layerTools = Layer.mergeAll(
   layerBotMemoryToolkit,
   layerBotSkillsToolkit,
   layerBotFleetToolkit,
+  layerMessagingToolkit,
 );
 
 const enabledWhenFallbackClient = {
