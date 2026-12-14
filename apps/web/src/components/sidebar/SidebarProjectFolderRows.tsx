@@ -46,6 +46,9 @@ type FolderRowsInput = {
   readonly environments: readonly SidebarFolderEnvironment[] | null;
   readonly renderThreadRow: (thread: EnvironmentThreadShell, folderRow: string) => ReactNode;
   readonly onToggleEnvironment: (environmentId: EnvironmentId) => void;
+  readonly onDragProject: ((key: string | null) => void) | undefined;
+  readonly draggedProject: SidebarProjectSnapshot | undefined;
+  readonly onDropProject: (group: SidebarProjectSnapshot) => void;
   readonly onToggle: (folder: SidebarProjectFolder) => void;
   readonly onToggleShowAll: (folderKey: string) => void;
   readonly onNewThread: (group: SidebarProjectSnapshot) => void;
@@ -66,6 +69,9 @@ function folderRows(folder: SidebarProjectFolder, input: FolderRowsInput): React
       parentRowId={folder.parentRowId}
       collapsed={folder.collapsed}
       hiddenThreads={folder.hiddenThreads}
+      onDragProject={input.onDragProject}
+      draggedProject={input.draggedProject}
+      onDropProject={input.onDropProject}
       onToggle={() => input.onToggle(folder)}
       onNewThread={() => input.onNewThread(folder.targetGroup)}
       onContextMenu={(position, source) => input.onContextMenu(folder, position, source)}

@@ -43,6 +43,8 @@ With more than one enabled environment, each environment gets a header above its
 
 On mobile, enable **Settings → General → Group by environment and project** (per device) for the phone thread list and the tablet sidebar. Tap an environment or folder header to collapse it; headers have no **New thread** button. The environment and project filters still apply, and a search shows the plain list. While the setting is on, the Working section is off. **Arrange threads** and **Move up / Move down** no longer reorder active threads.
 
+On web and desktop, set **Settings → General → Project order** to **Manual**, then drag a project heading onto another heading to move the folder and its threads. Pinned projects stay above unpinned projects.
+
 ## Settle, snooze, and archive
 
 | Action      | When to use          | Effect                                                                                                                                         |
