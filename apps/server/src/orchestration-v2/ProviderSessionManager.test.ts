@@ -1665,7 +1665,9 @@ it.effect.each(["afterTurn", "missedChange"] as const)(
           text: "keep going",
           attachments: [],
         };
-        const refused = yield* runtime.startTurn({ ...run, runOrdinal: 2, message }).pipe(Effect.flip);
+        const refused = yield* runtime
+          .startTurn({ ...run, runOrdinal: 2, message })
+          .pipe(Effect.flip);
         assert.strictEqual(refused._tag, "ProviderAdapterTurnStartError");
         const other = ThreadId.make("other-thread");
         const reopen = yield* manager

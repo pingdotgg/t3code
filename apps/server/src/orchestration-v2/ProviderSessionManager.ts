@@ -2426,7 +2426,7 @@ export const layerWithOptions = (
 
       const releaseAfterTurn = Effect.fn("ProviderSessionManager.releaseAfterTurn")(function* (
         input: SessionRelease,
-        runtime?: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        runtime?: ProviderAdapter.ProviderAdapterSessionRuntime,
       ) {
         const key = sessionKey(input.providerSessionId);
         yield* Ref.update(sessions, (current) => {
@@ -2441,7 +2441,7 @@ export const layerWithOptions = (
       // A registry refresh can replace the external-change subscription between notifications.
       const releaseIfCredentialsChanged = Effect.fn(
         "ProviderSessionManager.releaseIfCredentialsChanged",
-      )(function* (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) {
+      )(function* (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) {
         if (!runtime.credentialsChanged || !(yield* runtime.credentialsChanged)) return false;
         yield* releaseAfterTurn(
           {
