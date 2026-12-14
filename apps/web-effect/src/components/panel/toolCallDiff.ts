@@ -83,7 +83,7 @@ function withSectionHeaders(patch: string) {
         !line.startsWith("--- ") ||
         next === undefined ||
         !next.startsWith("+++ ") ||
-        (index > 0 && lines[index - 1] !== "")
+        (index > 0 && lines[index - 1] !== "" && lines[index - 1] !== "\r")
       ) {
         return [line];
       }
@@ -125,8 +125,10 @@ function relativeHeaderPaths(patch: string, workspaceRoot: string | undefined) {
         inHeader = true;
         // Split the names as the patch parser does, so a name containing a space stays whole.
         const names =
-          /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)$/.exec(line);
-        return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}` : line;
+          /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)(\r?)$/.exec(
+            line,
+          );
+        return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}${names[3]}` : line;
       }
       if (line.startsWith("Index: ")) {
         inHeader = true;
@@ -134,12 +136,12 @@ function relativeHeaderPaths(patch: string, workspaceRoot: string | undefined) {
       }
       if (line.startsWith("@@")) inHeader = false;
       else if (
-        lines[index - 1] === "" &&
+        (lines[index - 1] === "" || lines[index - 1] === "\r") &&
         line.startsWith("--- ") &&
         lines[index + 1]?.startsWith("+++ ")
       )
         inHeader = true;
-      const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/.exec(line) : null;
+      const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/s.exec(line) : null;
       return name ? `${name[1]}${name[2]}${relative(name[3]!)}` : line;
     })
     .join("\n");

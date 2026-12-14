@@ -52,6 +52,10 @@ describe("toolCallDiff paths", () => {
     // ACP joins files with an empty line, not `diff --git`.
     const acp = `--- ${root}/a.ts\n+++ ${root}/a.ts\n${hunk}\n--- ${root}/b.ts\n+++ ${root}/b.ts\n${hunk}`;
     assert.deepStrictEqual(paths(`${root}/a.ts`, acp), ["a.ts", "b.ts"]);
+    // Windows line endings name the same files.
+    const crlf = (text: string) => text.replaceAll("\n", "\r\n");
+    assert.deepStrictEqual(paths(`${root}/a.ts`, crlf(twoFiles)), ["a.ts", `backup${root}/b.ts`]);
+    assert.deepStrictEqual(paths(`${root}/a.ts`, crlf(acp)), ["a.ts", "b.ts"]);
     // Windows paths, compared without case.
     assert.deepStrictEqual(paths("C:\\repo\\src\\a.ts", hunk, "c:\\repo"), ["src\\a.ts"]);
   });
