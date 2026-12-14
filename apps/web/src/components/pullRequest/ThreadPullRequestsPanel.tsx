@@ -24,14 +24,12 @@ import {
 import { canStartThreadPullRequestWatch } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import * as Schema from "effect/Schema";
 import {
+  ArrowDownUpIcon,
   ArrowUpRightIcon,
-  CircleAlertIcon,
-  ClockIcon,
   EyeIcon,
   EyeOffIcon,
   HashIcon,
   LinkIcon,
-  ListChecksIcon,
   MoreHorizontalIcon,
   PlusIcon,
 } from "lucide-react";
@@ -71,7 +69,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { openLinkPullRequestDialog } from "./LinkPullRequestDialog";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
 import type { PullRequestFilterOption } from "./PullRequestListFilters";
-import { resolveFilterOptions } from "./pullRequestListOptions";
+import { resolveFilterOptions, SORT_OPTIONS } from "./pullRequestListOptions";
 import {
   PULL_REQUEST_ROW_CLASS,
   PULL_REQUEST_ROW_NUMBER_CLASS,
@@ -102,10 +100,11 @@ const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string | Msg> = {
 
 const SORT_STORAGE_KEY = "t3code.linkedPullRequestsSort";
 const SortSchema = Schema.Literals(LINKED_PULL_REQUEST_SORTS);
-const SORT_OPTIONS = [
-  { value: "updated", label: msg("Recently updated"), Icon: ClockIcon },
-  { value: "attention", label: msg("Needs attention"), Icon: CircleAlertIcon },
-  { value: "ready", label: msg("Merge readiness"), Icon: ListChecksIcon },
+const [readySort, blockedSort, updatedSort] = SORT_OPTIONS;
+const LINKED_SORT_OPTIONS = [
+  readySort,
+  blockedSort,
+  updatedSort,
   {
     value: "number",
     label: msg({ context: "sort order, by pull request number" })`Number`,
@@ -583,7 +582,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     linkedLiveStatusesAtom(
       JSON.stringify([
         threadRef.environmentId,
-        sort === "attention" || sort === "ready"
+        sort === "blocked" || sort === "ready"
           ? links.flatMap((link) => references.get(link) ?? [])
           : [],
       ]),
@@ -679,8 +678,12 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     chains.length > 1 ? (
       <PullRequestCompactFilterMenu
         label={gt`Sort pull requests`}
+        triggerIcon={<ArrowDownUpIcon aria-hidden className="size-3.5" />}
+        triggerLabel={gt({ context: "verb, sort a list" })`Sort`}
+        outlined
+        small
         value={sort}
-        options={resolveFilterOptions(SORT_OPTIONS, resolve)}
+        options={resolveFilterOptions(LINKED_SORT_OPTIONS, resolve)}
         onChange={setSort}
         className="shrink-0"
       />
@@ -731,7 +734,12 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                   />
                 </section>
                 {linkCount > 0 ? (
-                  <div className="mt-2 flex min-w-0 items-center gap-2 border-t border-border/60 pt-2 pr-1 pb-1 pl-3">
+                  <div
+                    className={cn(
+                      "mt-2 flex min-w-0 items-center gap-2 border-t border-border/60 pr-1 pb-1 pl-3",
+                      sortMenu === null ? "pt-2" : "pt-1",
+                    )}
+                  >
                     <h2 className="flex min-w-0 flex-1 items-baseline justify-between gap-3 text-xs font-medium text-muted-foreground">
                       <span className="shrink-0">
                         <T>Pull requests</T>
@@ -743,7 +751,12 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                 ) : null}
               </>
             ) : sharedRepositoryLabel !== null || sortMenu !== null ? (
-              <div className="flex min-w-0 items-center justify-end gap-2 pt-0.5 pr-1 pb-1 pl-2">
+              <div
+                className={cn(
+                  "flex min-w-0 items-center justify-end gap-2 pr-1 pl-2",
+                  sortMenu === null ? "pt-0.5 pb-1" : "pb-0.5",
+                )}
+              >
                 {sharedRepositoryLabel !== null ? (
                   <h2 className="flex min-w-0 flex-1 text-xs text-muted-foreground">
                     {sharedRepositoryLabel}

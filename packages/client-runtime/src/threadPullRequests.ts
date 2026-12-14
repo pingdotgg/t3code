@@ -58,7 +58,7 @@ export function pullRequestMergeReadinessTier(entry: PullRequestRankStatus) {
   return 2;
 }
 
-export const LINKED_PULL_REQUEST_SORTS = ["updated", "attention", "ready", "number"] as const;
+export const LINKED_PULL_REQUEST_SORTS = ["ready", "blocked", "updated", "number"] as const;
 export type LinkedPullRequestSort = (typeof LINKED_PULL_REQUEST_SORTS)[number];
 
 const UNSYNCED_PULL_REQUEST = { state: "open" } as const;
@@ -72,7 +72,7 @@ export function sortPullRequestListLines(
   const rankOf = ({ link }: PullRequestListLine) =>
     sort === "number"
       ? link.number
-      : (sort === "attention" ? pullRequestAuthorPriority : pullRequestMergeReadinessTier)(
+      : (sort === "blocked" ? pullRequestAuthorPriority : pullRequestMergeReadinessTier)(
           statusOf(link) ?? UNSYNCED_PULL_REQUEST,
         );
   const stacks: Array<Array<PullRequestListLine>> = [];
