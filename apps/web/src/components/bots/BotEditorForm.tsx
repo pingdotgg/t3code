@@ -199,7 +199,7 @@ export function BotEditorForm({
     setSavedNote(false);
     setSaving(true);
 
-    const input = botUpsertInput(draft, selection, selectedProject?.id, initial.avatarColor);
+    const input = botUpsertInput(draft, selection, selectedProject?.id, initial);
     const result = await upsert({ environmentId, input });
     setSaving(false);
     if (result._tag === "Success") {

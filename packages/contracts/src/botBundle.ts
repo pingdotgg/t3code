@@ -50,6 +50,7 @@ export const BotBundleBot = Schema.Struct({
   kind: BotKind,
   avatar: Bot.fields.avatar,
   avatarColor: Bot.fields.avatarColor,
+  avatarCharacter: Bot.fields.avatarCharacter,
   instructions: Bot.fields.instructions,
   modelSelection: BotBundleModelSelection,
   runtimeMode: RuntimeMode,
