@@ -8950,7 +8950,6 @@
   "8df2dbefb38f01e9": "Paramètre non enregistré",
   "98fbae839ccbf26f": ["Impossible d’enregistrer sur ", ["label"], " : ", ["error"]],
   "b17960a16cc445b4": "L’enregistrement a échoué. Essayez de vous reconnecter puis d’enregistrer à nouveau.",
-  "917a4fde1c0f4874": "Mettez à jour les anciens serveurs pour enregistrer ce paramètre.",
   "80d6f348b2263cd0": "Paramètre enregistré sur certains environnements",
   "e75521c17d51ef09": ["Enregistré sur ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Ouvrir dans le panneau latéral",
@@ -23615,6 +23614,74 @@
   "f98a3eced4876b0c": "Loisirs et vie",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monogramme",
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rapport de retour T3 rédigé"],
+        "other": [["count"], " rapports de retour T3 rédigés"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de rédaction de ", ["count"], " rapport de retour T3"],
+        "other": ["Tentative de rédaction de ", ["count"], " rapports de retour T3"]
+      }
+    ]
+  ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Retour T3 rédigé",
+        "declined": "Refus de rédiger un retour T3",
+        "failed": "Impossible de rédiger un retour T3",
+        "inProgress": "Rédaction d’un retour T3",
+        "other": "Rédaction d’un retour T3",
+        "stopped": "Arrêt de la rédaction d’un retour T3"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Outils T3 recherchés ", ["count"], " fois"],
+        "other": ["Outils T3 recherchés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de recherche d’outils T3 ", ["count"], " fois"],
+        "other": ["Tentative de recherche d’outils T3 ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Outils T3 recherchés",
+        "declined": "Refus de rechercher des outils T3",
+        "failed": "Impossible de rechercher des outils T3",
+        "inProgress": "Recherche d’outils T3",
+        "other": "Recherche d’outils T3",
+        "stopped": "Arrêt de la recherche d’outils T3"
+      }
+    ]
+  ],
   "d046d8f320b87c45": [
     ["origin"],
     " utilise HTTP en clair dans une plage IPv4 partagée employée par Tailscale et d'autres réseaux, si bien que cet environnement ne peut pas vérifier que la connexion est chiffrée. Pour protéger les identifiants du lien, utilisez le nom MagicDNS (*.ts.net) ou l'adresse HTTPS de la machine."

@@ -13985,6 +13985,74 @@
   "025dcc42eb22e58a": "Open threads at your last message",
   "3b2d9ef9d4799c03": "Opening threads",
   "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wrote ", ["count"], " T3 feedback report"],
+        "other": ["Wrote ", ["count"], " T3 feedback reports"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to write ", ["count"], " T3 feedback report"],
+        "other": ["Tried to write ", ["count"], " T3 feedback reports"]
+      }
+    ]
+  ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wrote T3 feedback",
+        "declined": "Declined to write T3 feedback",
+        "failed": "Failed to write T3 feedback",
+        "inProgress": "Writing T3 feedback",
+        "other": "Writing T3 feedback",
+        "stopped": "Stopped writing T3 feedback"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched T3 tools ", ["count"], " time"],
+        "other": ["Searched T3 tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search T3 tools ", ["count"], " time"],
+        "other": ["Tried to search T3 tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Searched T3 tools",
+        "declined": "Declined to search T3 tools",
+        "failed": "Failed to search T3 tools",
+        "inProgress": "Searching T3 tools",
+        "other": "Searching T3 tools",
+        "stopped": "Stopped searching T3 tools"
+      }
+    ]
+  ],
   "d046d8f320b87c45": [
     ["origin"],
     " is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address."

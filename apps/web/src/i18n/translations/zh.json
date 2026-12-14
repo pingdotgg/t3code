@@ -8119,7 +8119,6 @@
   "8df2dbefb38f01e9": "设置未保存",
   "98fbae839ccbf26f": ["无法在 ", ["label"], " 上保存：", ["error"]],
   "b17960a16cc445b4": "保存失败，请重新连接后再保存。",
-  "917a4fde1c0f4874": "请更新旧版服务器后再保存此设置。",
   "80d6f348b2263cd0": "部分环境已保存设置",
   "e75521c17d51ef09": ["已在 ", ["environments"], " 上保存。"],
   "5ddd22b70b76ed3e": "在侧边面板中打开",
@@ -21918,6 +21917,38 @@
   "f98a3eced4876b0c": "娱乐与生活",
   "99787fcc8906b220": "表情",
   "9f218771174cc38d": "字母图标",
+  "d181b3bad4079daa": [["count", "plural", { "other": ["已撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "e7c9da1231bedb7a": [["count", "plural", { "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已撰写 T3 反馈",
+        "declined": "已拒绝撰写 T3 反馈",
+        "failed": "撰写 T3 反馈失败",
+        "inProgress": "正在撰写 T3 反馈",
+        "other": "正在撰写 T3 反馈",
+        "stopped": "已停止撰写 T3 反馈"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [["count", "plural", { "other": ["已搜索 T3 工具 ", ["count"], " 次"] }]],
+  "8da6d26f2524bdc3": [["count", "plural", { "other": ["尝试搜索 T3 工具 ", ["count"], " 次"] }]],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已搜索 T3 工具",
+        "declined": "已拒绝搜索 T3 工具",
+        "failed": "搜索 T3 工具失败",
+        "inProgress": "正在搜索 T3 工具",
+        "other": "正在搜索 T3 工具",
+        "stopped": "已停止搜索 T3 工具"
+      }
+    ]
+  ],
   "d046d8f320b87c45": [
     ["origin"],
     " 使用的是 Tailscale 和其他网络共用的共享 IPv4 网段上的明文 HTTP，因此此环境无法判断连接是否已加密。为保护关联凭据，请使用该机器的 MagicDNS 名称 (*.ts.net) 或其 HTTPS 地址。"

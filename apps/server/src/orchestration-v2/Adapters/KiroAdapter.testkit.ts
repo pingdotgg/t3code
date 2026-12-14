@@ -21,8 +21,8 @@ import {
   decodeAcpReplayTranscript,
   makeAcpReplayCompletenessAssertion,
   makeAcpReplayRuntime,
-} from "./AcpAdapterV2.testkit.ts";
-import { KIRO_PROVIDER, makeKiroAdapterV2 } from "@t3tools/provider-kiro/testing";
+} from "./AcpAdapter.testkit.ts";
+import { KIRO_PROVIDER, makeKiroAdapter } from "@t3tools/provider-kiro/testing";
 
 const KIRO_REPLAY_SETTINGS = Schema.decodeSync(KiroSettings)({ enabled: true });
 
@@ -46,7 +46,7 @@ function layerKiroProviderAdapterRegistryReplay(
       const scriptPath = yield* path
         .fromFileUrl(new URL("../../../scripts/acp-replay-agent.ts", import.meta.url))
         .pipe(Effect.orDie);
-      const adapter = yield* makeKiroAdapterV2({
+      const adapter = yield* makeKiroAdapter({
         instanceId: ProviderInstanceId.make("kiro"),
         settings: KIRO_REPLAY_SETTINGS,
         environment: {},
