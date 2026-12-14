@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -15,8 +16,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { useProject, useProjects, useQuietThreadShell } from "../../state/entities";
+import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
+import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useCanMoveThreadWorkspace, type useMissingWorkspace } from "./useThreadWorkspace";
 
@@ -87,7 +89,9 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const thread = useQuietThreadShell({ environmentId, threadId });
+  const thread = useAtomValue(
+    environmentThreadShells.threadWorkspaceAtom({ environmentId, threadId }),
+  );
   const current = useProject(thread ? scopeProjectRef(environmentId, thread.projectId) : null);
   const projects = useProjects().filter(
     (project) =>

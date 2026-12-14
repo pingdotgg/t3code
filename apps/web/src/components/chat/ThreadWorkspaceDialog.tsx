@@ -10,8 +10,9 @@ import { useRef, useState } from "react";
 import { textDirection } from "~/textDirection";
 
 import { m } from "../../i18n/messages";
-import { useProject, useProjects, useQuietThreadShell } from "../../state/entities";
+import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
+import { environmentThreadShells } from "../../state/threads";
 import {
   closeThreadWorkspaceDialog,
   openThreadWorkspaceDialog,
@@ -106,7 +107,7 @@ export function ThreadWorkspaceDialogHost() {
 function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceDialogRequest }) {
   const { thread, mode } = request;
   const gt = useGT();
-  const shell = useQuietThreadShell(thread);
+  const shell = useAtomValue(environmentThreadShells.threadWorkspaceAtom(thread));
   const current = useProject(shell ? scopeProjectRef(thread.environmentId, shell.projectId) : null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
