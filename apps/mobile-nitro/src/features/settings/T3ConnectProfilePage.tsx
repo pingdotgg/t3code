@@ -109,7 +109,7 @@ function HostRequestRows() {
         ? mNow(msg("Could not add machine"))
         : mNow(msg("Could not reject machine")),
       cause instanceof Error
-        ? (errorDisplayMessage(cause) ?? cause.message)
+        ? (errorDisplayMessage(cause, mNow) ?? cause.message)
         : mNow(msg("Try again in a moment.")),
       [{ title: mNow(msg("OK")), style: "cancel" }],
     );
@@ -269,7 +269,7 @@ function T3ConnectProfilePage() {
     const cause = squashAtomCommandFailure(result);
     const message =
       cause instanceof Error
-        ? (errorDisplayMessage(cause) ?? cause.message)
+        ? (errorDisplayMessage(cause, mNow) ?? cause.message)
         : mNow(msg("Could not deregister the server."));
     const traceId = findErrorTraceId(cause);
     const ok = { title: mNow(msg("OK")), style: "cancel" as const };

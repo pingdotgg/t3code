@@ -421,7 +421,7 @@ function EnvironmentVoiceStatus(props: {
       const failure = squashAtomCommandFailure(result);
       setError(
         failure instanceof Error
-          ? (errorDisplayMessage(failure) ?? failure.message)
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
           : String(failure),
       );
     }
@@ -1490,7 +1490,7 @@ export function VoiceModelsScreen() {
       const failure = squashAtomCommandFailure(result);
       setError(
         failure instanceof Error
-          ? (errorDisplayMessage(failure) ?? failure.message)
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
           : String(failure),
       );
     }
