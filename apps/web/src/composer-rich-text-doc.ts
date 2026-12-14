@@ -1516,7 +1516,8 @@ export function renumberFollowingItems(
         const shift =
           itemContentColumn(child.type.name, attrs) -
           itemContentColumn(child.type.name, child.attrs);
-        if (shift !== 0) shiftNestedItems(tr, child, pos, itemIndent(child.attrs), shift);
+        // A narrower marker leaves them in place: they still nest, and moving left can un-nest them.
+        if (shift > 0) shiftNestedItems(tr, child, pos, itemIndent(child.attrs), shift);
       }
     }
     pos += child.nodeSize;
@@ -1550,7 +1551,7 @@ function shiftNestedItems(
       let childPos = pos + 1;
       list.forEach((child) => {
         const indent = itemIndent(child.attrs);
-        const padding = Math.max(indentWidth(indent) + shift - prefixWidth, 1);
+        const padding = indentWidth(indent) + shift - prefixWidth;
         const attrs = { ...child.attrs, indent: prefix + " ".repeat(padding) };
         if (attrs.indent !== indent) tr.setNodeMarkup(childPos, undefined, attrs);
         const childShift =

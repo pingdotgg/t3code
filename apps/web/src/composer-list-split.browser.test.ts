@@ -91,7 +91,7 @@ describe("Enter in a list item", () => {
       "- Root\n\t8. Plan\n\t9. Build\n\t    - Test",
       "- Root\n\t8. Plan\n\t9. \n\t10. Build\n\t     - Test",
     ],
-    ["1. Plan\n10. Build\n    - Test", "1. Plan\n2. \n3. Build\n   - Test"],
+    ["1. Plan\n10. Build\n   - Test", "1. Plan\n2. \n3. Build\n   - Test"],
   ])("keeps nested items under the sibling it renumbers in %j", (value, expected) => {
     using editor = makeEditor(value);
     placeCaret(editor, "Plan", 4);
