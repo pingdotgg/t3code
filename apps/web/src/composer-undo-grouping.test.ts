@@ -6,7 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   ComposerImageHistoryStep,
-  extractComposerImageHistoryChanges,
+  imageHistoryStep,
   type ComposerImageHistoryChange,
   type RetainedComposerImage,
 } from "./composer-image-history";
@@ -35,8 +35,8 @@ function composer(text = "") {
     previous = groupUndoByChangeKind(tr, previous);
     state = state.apply(tr);
     if (tr.getMeta("history$") != null) {
-      const changes = extractComposerImageHistoryChanges([tr]);
-      if (changes.length > 0) imageChanges.push(changes);
+      const step = imageHistoryStep(tr);
+      if (step) imageChanges.push([step.change]);
     }
   };
   dispatch(state.tr.setSelection(TextSelection.atEnd(state.doc)));

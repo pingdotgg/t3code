@@ -12,10 +12,7 @@ import {
   formatInlineContextReference,
   inlineContextReferenceReplacement,
 } from "../lib/composerContextReferences";
-import {
-  ComposerImageHistoryStep,
-  type ComposerImageHistoryChange,
-} from "../composer-image-history";
+import { ComposerImageHistoryStep, type ComposerImageAddition } from "../composer-image-history";
 import { markAsClipboardEdit } from "../composer-undo-grouping";
 
 const INSERTION_ORDER_META = "composerAttachmentInsertionOrder";
@@ -24,11 +21,12 @@ let nextInsertionOrder = 0;
 export function captureComposerAttachmentInsertion(
   editor: Editor,
   readDraftKey: () => string,
-  range?: { readonly from: number; readonly to: number },
+  at?: "caret",
 ) {
   const order = nextInsertionOrder++;
   const draftKey = readDraftKey();
-  let { from, to } = range ?? editor.state.selection;
+  let { from, to } = editor.state.selection;
+  if (at === "caret") to = from;
   let lost = false;
   let doc = editor.state.doc;
   // Switching threads swaps the draft without a transaction, so positions follow only this
@@ -75,7 +73,7 @@ export function captureComposerAttachmentInsertion(
   return {
     insert: (
       references: ReadonlyArray<ComposerContextReference>,
-      imageHistory?: Extract<ComposerImageHistoryChange, { kind: "add" }>,
+      imageHistory?: ComposerImageAddition,
     ): boolean => {
       dispose();
       if (editor.isDestroyed || !followDraft(editor.state.doc)) return false;
@@ -91,21 +89,22 @@ export function captureComposerAttachmentInsertion(
         },
         references,
       );
+      const { parent } = editor.state.doc.resolve(from);
       const acceptsReference =
-        editor.state.doc.resolve(from).parent.type.contentMatch.matchType(nodeType) !== null;
+        !parent.isTextblock || parent.type.contentMatch.matchType(nodeType) !== null;
       const content = acceptsReference
         ? references.flatMap((reference) => [
             nodeType.create({ ...reference, source: formatInlineContextReference(reference) }),
             editor.schema.text(" "),
           ])
         : [editor.schema.text(edit.text)];
-      if (acceptsReference && edit.text.startsWith(" ")) content.unshift(editor.schema.text(" "));
+      if (parent.isTextblock && acceptsReference && edit.text.startsWith(" "))
+        content.unshift(editor.schema.text(" "));
       const replaceEnd = flatToPm(map, markdownToFlat(map, edit.end));
-      const tr = editor.state.tr.replaceWith(from, replaceEnd, content);
-      if (imageHistory && imageHistory.images.length > 0) {
-        closeHistory(tr);
-        tr.step(new ComposerImageHistoryStep(imageHistory));
-      }
+      const tr = editor.state.tr;
+      if (parent.isTextblock && acceptsReference && edit.text.startsWith("\n")) tr.split(from);
+      tr.replaceWith(tr.mapping.map(from), tr.mapping.map(replaceEnd), content);
+      if (imageHistory) closeHistory(tr).step(new ComposerImageHistoryStep(imageHistory));
       editor.view.dispatch(
         markAsClipboardEdit(tr, "paste").setMeta(INSERTION_ORDER_META, {
           order,

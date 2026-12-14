@@ -1,18 +1,25 @@
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { subscribePreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
+import * as chatThreadActions from "../lib/chatThreadActions";
 import { isMacPlatform } from "../lib/utils";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import * as session from "../state/session";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { installChatRouteCommands } from "./chatRouteCommands";
 
 vi.mock(import("../state/session"), { spy: true });
+vi.mock(import("../lib/chatThreadActions"), { spy: true });
 
 type Match = {
   readonly routeId: string;
   readonly pathname: string;
-  readonly params?: { readonly environmentId: string; readonly threadId: string };
+  readonly params?:
+    | { readonly environmentId: string; readonly threadId: string }
+    | { readonly draftId: string };
 };
 
 function routerAt(matches: Match[]) {
@@ -137,5 +144,40 @@ describe("chat route commands", () => {
 
     expect(pressMod("f").defaultPrevented).toBe(true);
     expect(actions).toEqual(["find"]);
+  });
+
+  it("runs New Local bindings conditioned on draftThreadRoute only on a draft", () => {
+    const { router, navigate } = routerAt([
+      ...CHAT,
+      { routeId: "/_chat/draft/$draftId", pathname: "/draft/d1", params: { draftId: "d1" } },
+    ]);
+    const keybindings = compileResolvedKeybindingsConfig([
+      { key: "mod+j", command: "chat.newLocal", when: "draftThreadRoute" },
+    ]);
+    const get = appAtomRegistry.get.bind(appAtomRegistry);
+    using _keybindings = vi
+      .spyOn(appAtomRegistry, "get")
+      .mockImplementation(((atom: Parameters<typeof get>[0]) =>
+        atom === primaryServerKeybindingsAtom ? keybindings : get(atom)) as typeof get);
+    using startNewThread = vi
+      .spyOn(chatThreadActions, "startNewThreadFromContext")
+      .mockResolvedValue(true);
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    expect(pressMod("j").defaultPrevented).toBe(true);
+    expect(startNewThread).toHaveBeenCalledOnce();
+
+    navigate([
+      ...CHAT,
+      {
+        routeId: "/_chat/$environmentId/$threadId",
+        pathname: "/local/thread-1",
+        params: { environmentId: "local", threadId: "thread-1" },
+      },
+    ]);
+    expect(pressMod("j").defaultPrevented).toBe(false);
+    expect(startNewThread).toHaveBeenCalledOnce();
   });
 });

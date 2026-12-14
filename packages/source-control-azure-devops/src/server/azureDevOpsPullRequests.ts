@@ -141,9 +141,7 @@ export function azureDevOpsPullRequestWebUrl(input: {
   return trimOptionalString(input.restApiUrl) ?? "";
 }
 
-function normalizeAzureDevOpsPullRequestUrl(
-  raw: Schema.Schema.Type<typeof AzureDevOpsPullRequestSchema>,
-): string {
+function normalizeAzureDevOpsPullRequestUrl(raw: typeof AzureDevOpsPullRequestSchema.Type): string {
   return azureDevOpsPullRequestWebUrl({
     pullRequestId: raw.pullRequestId,
     webLink: raw._links?.web?.href,
@@ -155,7 +153,7 @@ function normalizeAzureDevOpsPullRequestUrl(
 }
 
 function normalizeAzureDevOpsPullRequestRecord(
-  raw: Schema.Schema.Type<typeof AzureDevOpsPullRequestSchema>,
+  raw: typeof AzureDevOpsPullRequestSchema.Type,
 ): NormalizedAzureDevOpsPullRequestRecord {
   const state = normalizeAzureDevOpsPullRequestState(raw.status);
   const headSha = trimOptionalString(raw.lastMergeSourceCommit?.commitId);

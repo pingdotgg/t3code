@@ -2,6 +2,7 @@ import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts"
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  isInsideMarkdownCode,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 
@@ -37,8 +38,17 @@ export function stripInlineContextReferences(prompt: string): string {
   return replaceComposerContextReferences(prompt, () => "");
 }
 
-function isBoundaryWhitespace(char: string | undefined): boolean {
-  return char === undefined || char === " " || char === "\n" || char === "\t" || char === "\r";
+const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
+
+export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" {
+  // Text after a closing fence on its line keeps the code block open and swallows the chip.
+  const line = prompt.slice(prompt.lastIndexOf("\n", start - 1) + 1, start);
+  if (FENCE_LINE.test(line)) {
+    // A closing fence's code range also covers its trailing whitespace.
+    const fenceEnd = start + prompt.slice(start).search(/[^ \t\r]|$/);
+    if (!isInsideMarkdownCode(prompt, fenceEnd)) return "\n";
+  }
+  return /\s/.test(prompt[start - 1] ?? " ") ? "" : " ";
 }
 
 export function inlineContextReferenceReplacement(
@@ -48,11 +58,10 @@ export function inlineContextReferenceReplacement(
 ): { start: number; end: number; text: string } {
   const start = Math.max(0, Math.min(prompt.length, Math.floor(selection.start)));
   const end = Math.max(start, Math.min(prompt.length, Math.floor(selection.end)));
-  const needsLeadingSpace = !isBoundaryWhitespace(prompt[start - 1]);
   return {
     start,
     end: prompt[end] === " " ? end + 1 : end,
-    text: `${needsLeadingSpace ? " " : ""}${references.map(formatInlineContextReference).join(" ")} `,
+    text: `${leadingBoundary(prompt, start)}${references.map(formatInlineContextReference).join(" ")} `,
   };
 }
 
@@ -80,6 +89,7 @@ export function appendInlineContextReference(
 export function removeInlineContextReference(
   prompt: string,
   contextId: string,
+  onRemove?: (start: number, end: number) => void,
 ): { prompt: string; cursor: number } {
   const occurrences = collectComposerContextReferences(prompt).filter(
     (candidate) => candidate.contextId === contextId,
@@ -91,6 +101,11 @@ export function removeInlineContextReference(
     let { start, end } = occurrence;
     if (result[end] === " ") end += 1;
     else if (result[start - 1] === " ") start -= 1;
+    // The editor applies the same deletions right to left, preserving paragraph boundaries.
+    if (onRemove && end === result.length) {
+      while (start > 0 && (result[start - 1] === " " || result[start - 1] === "\t")) start--;
+    }
+    onRemove?.(start, end);
     result = `${result.slice(0, start)}${result.slice(end)}`;
     cursor = start;
   }

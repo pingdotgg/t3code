@@ -160,7 +160,12 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
           .pipe(Effect.orElseSucceed(() => "")),
       ),
     );
-    const excluded = [...new Set(inside)].filter((relative) => !submodules.has(relative));
+    const excluded = [...new Set(inside)].filter(
+      (relative) =>
+        !submodules.has(relative) &&
+        // Git does not descend into these, and rejects any pathspec inside a submodule.
+        ![...inside, ...submodules].some((other) => relative.startsWith(`${other}/`)),
+    );
     if (excluded.length > 0) nested.set(outer.id, excluded);
   }
   return nested as NestedScopePaths;
@@ -949,7 +954,18 @@ export const layer: Layer.Layer<
             Effect.forEach(
               snapshots.toReversed(),
               (snapshot) =>
-                withWorkspaceLock(snapshot.cwd, checkpointStore.restoreCheckpoint(snapshot)).pipe(
+                withWorkspaceLock(
+                  snapshot.cwd,
+                  checkpointStore
+                    .restoreCheckpoint(snapshot)
+                    .pipe(
+                      Effect.flatMap((restored) =>
+                        restored
+                          ? Effect.void
+                          : Effect.fail("Pre-rewind checkpoint ref is unavailable."),
+                      ),
+                    ),
+                ).pipe(
                   Effect.catchCause((cause) => {
                     unrecovered.add(snapshot.checkpointRef);
                     return Effect.logWarning("A failed rewind left a folder partly restored", {
@@ -967,12 +983,13 @@ export const layer: Layer.Layer<
               Effect.forEach(
                 snapshots.filter((snapshot) => !unrecovered.has(snapshot.checkpointRef)),
                 (snapshot) =>
-                  checkpointStore
-                    .deleteCheckpointRefs({
+                  withWorkspaceLock(
+                    snapshot.cwd,
+                    checkpointStore.deleteCheckpointRefs({
                       cwd: snapshot.cwd,
                       checkpointRefs: [snapshot.checkpointRef],
-                    })
-                    .pipe(Effect.ignore),
+                    }),
+                  ).pipe(Effect.ignore),
                 { discard: true },
               ),
             ),
@@ -1046,6 +1063,9 @@ export const layer: Layer.Layer<
               ordinalWithinScope: input.ordinalWithinScope,
               excludePaths: input.nested.get(scope.id),
             }).pipe(
+              Effect.catchTags({
+                VcsUnsupportedOperationError: () => Effect.void,
+              }),
               Effect.catch((cause) =>
                 Effect.logWarning("orchestration V2 repository baseline capture failed", {
                   scopeId: scope.id,

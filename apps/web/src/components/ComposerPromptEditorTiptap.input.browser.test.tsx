@@ -6,10 +6,16 @@ import {
   type RetainedContextPayloads,
   useRetainedContextPayloads,
 } from "./chat/composerContextUndo";
+import {
+  clearAllComposerDraftHistory,
+  forgetComposerDraftEditorState,
+  getOrCreateComposerDraftPayloads,
+} from "./chat/composerDraftHistoryCache";
 
 import { type ServerProviderSkill } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
-import { redoDepth, undoDepth } from "@tiptap/pm/history";
+import { closeHistory, redoDepth, undoDepth } from "@tiptap/pm/history";
+import { TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -60,7 +66,16 @@ function Composer({
   editorRef = createRef<ComposerPromptEditorHandle>(),
   placeholder = "",
   placeholderSuffix,
-}: {
+  ...historyProps
+}: Pick<
+  ComposerPromptEditorProps,
+  | "draftKey"
+  | "answeringQuestion"
+  | "imageTargetKey"
+  | "historyResetKey"
+  | "onBeforeImageHistoryChange"
+  | "onImageHistoryChange"
+> & {
   value: string;
   richTextEnabled: boolean;
   skills: ReadonlyArray<ServerProviderSkill>;
@@ -76,6 +91,7 @@ function Composer({
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
   return (
     <ComposerPromptEditor
+      {...historyProps}
       editorRef={editorRef}
       value={prompt.value}
       cursor={prompt.cursor}
@@ -583,13 +599,22 @@ const file = {
 } satisfies ComposerFileAttachment;
 
 describe("composer context undo lifetime", () => {
-  async function mountComposer(destinationValue = "", disabled = false) {
+  async function mountComposer(destinationValue = "", disabled = false, richTextEnabled = false) {
     const initialValue = `Draft A ${formatInlineContextReference(fileContextReference(file))}`;
     const editorRef = createRef<ComposerPromptEditorHandle>();
     let current: { value: string; files: ComposerFileAttachment[] };
     let retained: RetainedContextPayloads;
+    let setExternalDraft:
+      | ((key: string, next: { value: string; files: ComposerFileAttachment[] }) => void)
+      | null = null;
 
-    function Composer({ targetKey }: { targetKey: string }) {
+    function Composer({
+      targetKey,
+      mountKey,
+    }: {
+      targetKey: string;
+      mountKey?: string | undefined;
+    }) {
       const [drafts, setDrafts] = useState<
         Record<string, { value: string; files: ComposerFileAttachment[] }>
       >({
@@ -601,10 +626,16 @@ describe("composer context undo lifetime", () => {
       useEffect(() => {
         current = draft;
         retained = payloads;
+        setExternalDraft = (key, next) =>
+          setDrafts((previous) => ({
+            ...previous,
+            [key]: next,
+          }));
       });
       const editorProps = {
         draftKey: targetKey,
         editorRef,
+        richTextEnabled,
         value: draft.value,
         cursor: 0,
         contextRecords: new Map(
@@ -624,8 +655,8 @@ describe("composer context undo lifetime", () => {
             previewAnnotations: [],
             retained: payloads,
           });
-          setDrafts({
-            ...drafts,
+          setDrafts((previous) => ({
+            ...previous,
             [targetKey]: {
               value,
               files: [
@@ -633,21 +664,32 @@ describe("composer context undo lifetime", () => {
                 ...changes.filesToRestore,
               ],
             },
-          });
+          }));
         },
         onPaste: () => {},
       } satisfies ComposerPromptEditorProps;
-      return createElement(ComposerPromptEditor, editorProps);
+      // A new key remounts the composer, as moving between a new-thread draft and a thread does.
+      return createElement(ComposerPromptEditor, { ...editorProps, key: mountKey });
     }
 
     await using stack = new AsyncDisposableStack();
+    stack.defer(() => clearAllComposerDraftHistory());
     const screen = stack.use(await render(createElement(Composer, { targetKey: "a" })));
     const editor = () => editorIn(screen.container);
     const environment = stack.move();
     return Object.assign(screen, {
       [Symbol.asyncDispose]: () => environment.disposeAsync(),
       initialValue,
-      show: (targetKey: string) => screen.rerender(createElement(Composer, { targetKey })),
+      show: (targetKey: string, mountKey?: string) =>
+        screen.rerender(createElement(Composer, { targetKey, mountKey })),
+      setExternalDraft: async (
+        key: string,
+        next: { value: string; files: ComposerFileAttachment[] },
+      ) => {
+        await act(async () => {
+          setExternalDraft?.(key, next);
+        });
+      },
       editor,
       draft: () => current,
       retained: () => retained,
@@ -659,15 +701,27 @@ describe("composer context undo lifetime", () => {
           );
         });
       },
+      insertText: async (text: string) => {
+        await act(async () => {
+          const currentEditor = editor();
+          const end = currentEditor.state.doc.content.size - 1;
+          currentEditor.view.dispatch(currentEditor.state.tr.insertText(text, end));
+        });
+      },
       undo: async () => {
         await act(async () => {
           editor().commands.undo();
         });
       },
+      redo: async () => {
+        await act(async () => {
+          editor().commands.redo();
+        });
+      },
     });
   }
 
-  it("restores a deleted chip and its file bytes on same-draft undo, then releases them on unmount", async () => {
+  it("restores a deleted chip and its file bytes on same-draft undo, including after the store clears the draft and other drafts fill the cache", async () => {
     await using composer = await mountComposer();
     await composer.deleteDraft();
     expect(composer.draft()).toEqual({ value: "", files: [] });
@@ -680,35 +734,117 @@ describe("composer context undo lifetime", () => {
     expect(composer.draft()).toEqual({ value: composer.initialValue, files: [file] });
     expect(composer.draft().files[0]?.file).toBe(file.file);
 
+    // Sending clears the draft in the store while this editor keeps its undo history.
     await composer.deleteDraft();
-    await composer.unmount();
-    expect(retained.files.size).toBe(0);
+    forgetComposerDraftEditorState("a");
+    // Drafts edited in other windows fill the shared cache past its limit meanwhile.
+    for (let index = 0; index < 21; index += 1) {
+      getOrCreateComposerDraftPayloads(
+        `other-${index}`,
+        () => new Set(),
+        () => {},
+      );
+    }
+    await composer.undo();
+    expect(composer.draft()).toEqual({ value: composer.initialValue, files: [file] });
+    expect(composer.draft().files[0]?.file).toBe(file.file);
   });
 
-  it.each(["Draft B"])(
-    "releases deleted payloads and prevents undo into the previous draft when switching to %j",
-    async (destinationValue) => {
-      await using composer = await mountComposer(destinationValue);
-      await composer.deleteDraft();
-      expect(composer.draft()).toEqual({ value: "", files: [] });
-      const retained = composer.retained();
-      expect(retained.files.get(fileContextReference(file).contextId)?.file).toBe(file.file);
+  it("isolates undo in another chat and restores the original chat's undo, redo, and deleted chip after returning", async () => {
+    await using composer = await mountComposer("Draft B");
+    await composer.deleteDraft();
+    expect(composer.draft()).toEqual({ value: "", files: [] });
+    const retainedA = composer.retained();
+    expect(retainedA.files.get(fileContextReference(file).contextId)?.file).toBe(file.file);
 
-      const editorBeforeSwitch = composer.editor();
-      await composer.show("b");
-      // Thread switches swap the draft into the same editor rather than rebuilding it.
-      expect(composer.editor()).toBe(editorBeforeSwitch);
-      expect(retained.files.size).toBe(0);
-      await composer.undo();
-      expect(serializeEditorDoc(composer.editor().state.doc).value).toBe(destinationValue);
-      expect(composer.draft()).toEqual({ value: destinationValue, files: [] });
+    const editorBeforeSwitch = composer.editor();
+    await composer.show("b");
+    // Thread switches swap the draft into the same editor rather than rebuilding it.
+    expect(composer.editor()).toBe(editorBeforeSwitch);
+    await composer.undo();
+    expect(serializeEditorDoc(composer.editor().state.doc).value).toBe("Draft B");
+    expect(composer.draft()).toEqual({ value: "Draft B", files: [] });
 
-      await composer.show("a");
-      await composer.undo();
-      expect(serializeEditorDoc(composer.editor().state.doc).value).toBe("");
-      expect(composer.draft()).toEqual({ value: "", files: [] });
-    },
-  );
+    await composer.show("a");
+    await composer.undo();
+    expect(serializeEditorDoc(composer.editor().state.doc).value).toBe(composer.initialValue);
+    expect(composer.draft()).toEqual({ value: composer.initialValue, files: [file] });
+    expect(composer.draft().files[0]?.file).toBe(file.file);
+
+    await composer.redo();
+    expect(serializeEditorDoc(composer.editor().state.doc).value).toBe("");
+    expect(composer.draft()).toEqual({ value: "", files: [] });
+  });
+
+  it("keeps redo after remounting with the caret inside styled text", async () => {
+    await using composer = await mountComposer("**bold** x", false, true);
+    const placeCaret = (position: (editor: Editor) => number) =>
+      act(async () => {
+        const editor = composer.editor();
+        const selection = TextSelection.create(editor.state.doc, position(editor));
+        editor.view.dispatch(editor.state.tr.setSelection(selection));
+      });
+    const caretInsideBold = () => placeCaret(() => 3);
+    await composer.show("b");
+    await placeCaret((editor) => editor.state.doc.content.size - 1);
+    await composer.insertText(" y");
+    await act(async () => {
+      composer.editor().view.dispatch(closeHistory(composer.editor().state.tr));
+    });
+    await composer.insertText(" z");
+    await composer.undo();
+    await caretInsideBold();
+
+    // The remounted editor has a new schema, so the history is rebuilt rather than reused.
+    await composer.show("a", "draft-a");
+    await composer.show("b", "draft-b");
+    await caretInsideBold();
+    await composer.redo();
+    expect(composer.draft().value).toBe("**bold** x y z");
+  });
+
+  it("rebuilds an undone select-all delete after remounting", async () => {
+    await using composer = await mountComposer("Draft B");
+    await composer.show("b");
+    const selectAll = () =>
+      act(async () => {
+        const editor = composer.editor();
+        editor.commands.setTextSelection({ from: 1, to: editor.state.doc.content.size - 1 });
+      });
+    await selectAll();
+    await act(async () => {
+      composer.editor().commands.deleteSelection();
+    });
+    await composer.undo();
+    await selectAll();
+
+    // Redoing that delete wakes Tiptap's clearDocument plugin of the saved editor,
+    // which the remount destroys.
+    using _timers = fakeTimers();
+    const savedEditor = composer.editor();
+    await composer.show("a", "draft-a");
+    // Only the remount's scheduled destruction: background work can keep rescheduling timers.
+    vi.runOnlyPendingTimers();
+    expect(savedEditor.isDestroyed).toBe(true);
+    await composer.show("b", "draft-b");
+    await composer.redo();
+    expect(composer.draft().value).toBe("");
+  });
+
+  it("discards stale undo history and releases deleted payloads when the draft changes externally while away", async () => {
+    await using composer = await mountComposer("Draft B");
+    await composer.deleteDraft();
+    const retainedA = composer.retained();
+    expect(retainedA.files.size).toBe(1);
+
+    await composer.show("b");
+    await composer.setExternalDraft("a", { value: "Externally updated", files: [] });
+
+    await composer.show("a");
+    expect(retainedA.files.size).toBe(0);
+    await composer.undo();
+    expect(composer.draft()).toEqual({ value: "Externally updated", files: [] });
+  });
 });
 
 describe("an Arabic line", () => {
@@ -776,27 +912,16 @@ it("keeps a rejected image-restore history event intact until preflight allows i
   let allowRestore = false;
   const applied = vi.fn();
 
-  function Harness() {
-    const [prompt, setPrompt] = useState({ value: initialPrompt, cursor: initialPrompt.length });
-    return (
-      <ComposerPromptEditor
-        editorRef={editorRef}
-        value={prompt.value}
-        cursor={prompt.cursor}
-        richTextEnabled
-        contextRecords={new Map()}
-        skills={[]}
-        disabled={false}
-        placeholder=""
-        onChange={(nextValue, nextCursor) => setPrompt({ value: nextValue, cursor: nextCursor })}
-        onBeforeImageHistoryChange={() => allowRestore}
-        onImageHistoryChange={applied}
-        onPaste={() => {}}
-      />
-    );
-  }
-
-  await using screen = await render(<Harness />);
+  await using screen = await render(
+    <Composer
+      value={initialPrompt}
+      richTextEnabled
+      skills={[]}
+      editorRef={editorRef}
+      onBeforeImageHistoryChange={() => allowRestore}
+      onImageHistoryChange={applied}
+    />,
+  );
   const editor = editorIn(screen.container);
   await act(() => {
     editor.view.focus();
@@ -824,7 +949,7 @@ it("keeps a rejected image-restore history event intact until preflight allows i
     editor.commands.undo();
   });
   expect(serializeEditorDoc(editor.state.doc).value).toBe(initialPrompt);
-  expect(applied).toHaveBeenCalledWith([{ kind: "add", targetKey: "draft-1", images: [retained] }]);
+  expect(applied).toHaveBeenCalledWith({ kind: "add", targetKey: "draft-1", images: [retained] });
 });
 
 it("isolates question image history, restores the draft on return, and resets on historyResetKey", async () => {
@@ -847,36 +972,23 @@ it("isolates question image history, restores the draft on return, and resets on
   const editorRef = createRef<ComposerPromptEditorHandle>();
   const applied = vi.fn();
 
-  function Harness(props: {
-    answeringQuestion: boolean;
-    imageTargetKey: string;
-    historyResetKey: number;
-  }) {
-    const [prompt, setPrompt] = useState({ value: "", cursor: 0 });
-    return (
-      <ComposerPromptEditor
-        draftKey="draft-1"
-        answeringQuestion={props.answeringQuestion}
-        imageTargetKey={props.imageTargetKey}
-        historyResetKey={props.historyResetKey}
-        editorRef={editorRef}
-        value={prompt.value}
-        cursor={prompt.cursor}
-        richTextEnabled
-        contextRecords={new Map()}
-        skills={[]}
-        disabled={false}
-        placeholder=""
-        onChange={(nextValue, nextCursor) => setPrompt({ value: nextValue, cursor: nextCursor })}
-        onImageHistoryChange={applied}
-        onPaste={() => {}}
-      />
-    );
-  }
-
-  await using screen = await render(
-    <Harness answeringQuestion={false} imageTargetKey="draft-1" historyResetKey={0} />,
+  const view = (target = "draft-1", reset = 0, mount = 0) => (
+    <Composer
+      key={mount}
+      value=""
+      richTextEnabled
+      skills={[]}
+      editorRef={editorRef}
+      draftKey="draft-1"
+      answeringQuestion={target !== "draft-1"}
+      imageTargetKey={target}
+      historyResetKey={reset}
+      onImageHistoryChange={applied}
+    />
   );
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => clearAllComposerDraftHistory());
+  const screen = stack.use(await render(view()));
   const editor = () => editorIn(screen.container);
   await act(() => {
     editor().view.focus();
@@ -890,9 +1002,7 @@ it("isolates question image history, restores the draft on return, and resets on
   });
 
   // Question 1 gets its own history; switching to Question 2 and back clears Question 1's redo.
-  await screen.rerender(
-    <Harness answeringQuestion imageTargetKey="question-1" historyResetKey={0} />,
-  );
+  await screen.rerender(view("question-1", 0));
   await act(() => {
     editor().view.focus();
     expect(
@@ -907,33 +1017,38 @@ it("isolates question image history, restores the draft on return, and resets on
   expect(redoDepth(editor().state)).toBe(1);
 
   applied.mockClear();
-  await screen.rerender(
-    <Harness answeringQuestion imageTargetKey="question-2" historyResetKey={0} />,
-  );
-  await screen.rerender(
-    <Harness answeringQuestion imageTargetKey="question-1" historyResetKey={0} />,
-  );
+  await screen.rerender(view("question-2", 0));
+  await screen.rerender(view("question-1", 0));
   expect(undoDepth(editor().state)).toBe(0);
   expect(redoDepth(editor().state)).toBe(0);
 
   // Returning to the main draft restores its set-aside image undo history.
-  await screen.rerender(
-    <Harness answeringQuestion={false} imageTargetKey="draft-1" historyResetKey={0} />,
-  );
+  await screen.rerender(view());
+  await screen.rerender(view("draft-1", 0, 1));
   await act(() => {
     editor().view.focus();
     editor().commands.undo();
   });
-  expect(applied).toHaveBeenLastCalledWith([
-    { kind: "remove", targetKey: "draft-1", images: [draftImage] },
-  ]);
+  expect(applied).toHaveBeenLastCalledWith({
+    kind: "remove",
+    targetKey: "draft-1",
+    images: [draftImage],
+  });
   expect(redoDepth(editor().state)).toBe(1);
+
+  await screen.rerender(view("draft-1", 0, 2));
+  await act(() => {
+    editor().commands.redo();
+  });
+  expect(applied).toHaveBeenLastCalledWith({
+    kind: "add",
+    targetKey: "draft-1",
+    images: [draftImage],
+  });
 
   // Bumping historyResetKey (send/stash clear) wipes image history on an empty prompt.
   applied.mockClear();
-  await screen.rerender(
-    <Harness answeringQuestion={false} imageTargetKey="draft-1" historyResetKey={1} />,
-  );
+  await screen.rerender(view("draft-1", 1, 2));
   await act(() => {
     editor().view.focus();
     editor().commands.undo();
@@ -941,3 +1056,54 @@ it("isolates question image history, restores the draft on return, and resets on
   });
   expect(applied).not.toHaveBeenCalled();
 });
+
+// regression: #55105 pasting lines into an empty item kept only the first pasted line in the list
+it.each([
+  ["- a\n- b\n- c", "- a\n- b\n- c"],
+  [
+    "First example line.\nSecond example line.\nThird example line.\nFourth example line.",
+    "- First example line.\n- Second example line.\n- Third example line.\n- Fourth example line.",
+  ],
+])("pastes %j into an empty list item as separate items", async (pasted, items) => {
+  await using screen = await mountEditor("- test\n- test\n- \n- test");
+  const { editor } = screen;
+  let emptyItemAt = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (emptyItemAt === -1 && node.type.name === "paragraph" && node.content.size === 0) {
+      emptyItemAt = pos + 1;
+    }
+  });
+  expect(emptyItemAt).toBeGreaterThan(0);
+  await act(async () => {
+    editor.commands.setTextSelection(emptyItemAt);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", pasted);
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(`- test\n- test\n${items}\n- test`);
+});
+
+it.each([
+  ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
+  ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
+])(
+  "pastes one line at the start of a list item as text",
+  async (initial, target, pasted, result) => {
+    await using screen = await mountEditor(initial);
+    const { editor } = screen;
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (at === -1 && node.type.name === "paragraph" && node.textContent === target) at = pos + 1;
+    });
+    expect(at).toBeGreaterThan(0);
+    await act(async () => {
+      editor.commands.setTextSelection(at);
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      editor.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+      );
+    });
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(result);
+  },
+);

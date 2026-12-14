@@ -1,11 +1,14 @@
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayDb from "../db.ts";
+import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
 import { relayEnvironmentCredentials } from "../persistence/schema.ts";
 import * as EnvironmentCredentials from "./EnvironmentCredentials.ts";
 
@@ -142,17 +145,17 @@ describe("EnvironmentCredentials", () => {
     },
   );
 
-  it.effect("looks up a rejected credential once but checks a valid one on every request", () => {
+  it.effect("caches rejections for minutes and acceptances for 30 seconds", () => {
     const lookups: Array<string> = [];
-    let validRow = true;
+    let valid = true;
     const fakeDb = {
       select: () => ({
         from: () => ({
           where: () => ({
             limit: () => {
-              lookups.push(validRow ? "valid" : "rejected");
+              lookups.push(valid ? "valid" : "rejected");
               return Effect.succeed(
-                validRow
+                valid
                   ? [{ credentialId: "c1", environmentId: "env-1", environmentPublicKey: "key" }]
                   : [],
               );
@@ -163,17 +166,20 @@ describe("EnvironmentCredentials", () => {
     } as unknown as RelayDb.RelayDb["Service"];
 
     return Effect.gen(function* () {
-      EnvironmentCredentials.__resetRejectedCredentialCacheForTest();
+      EnvironmentCredentials.__resetCredentialCachesForTest();
       const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
 
-      yield* credentials.authenticate("t3env_valid");
-      yield* credentials.authenticate("t3env_valid");
-      validRow = false;
-      expect(Option.isNone(yield* credentials.authenticate("t3env_revoked"))).toBe(true);
-      validRow = true;
-      expect(Option.isNone(yield* credentials.authenticate("t3env_revoked"))).toBe(true);
+      yield* credentials.authenticate("t3env_live");
+      yield* credentials.authenticate("t3env_live");
+      valid = false;
+      expect(Option.isSome(yield* credentials.authenticate("t3env_live"))).toBe(true);
+      yield* TestClock.adjust("31 seconds");
+      expect(Option.isNone(yield* credentials.authenticate("t3env_live"))).toBe(true);
+      valid = true;
+      yield* TestClock.adjust("5 minutes");
+      expect(Option.isNone(yield* credentials.authenticate("t3env_live"))).toBe(true);
 
-      expect(lookups).toEqual(["valid", "valid", "rejected"]);
+      expect(lookups).toEqual(["valid", "rejected"]);
     }).pipe(
       Effect.provide(
         EnvironmentCredentials.layer.pipe(
@@ -183,4 +189,47 @@ describe("EnvironmentCredentials", () => {
       ),
     );
   });
+
+  it.effect("prunes credentials revoked over 30 days ago", () =>
+    Effect.gen(function* () {
+      const now = Date.parse("2026-06-01T00:00:00.000Z");
+      yield* TestClock.setTime(now);
+      const daysAgo = (days: number) =>
+        DateTime.formatIso(DateTime.makeUnsafe(now - days * 86_400_000));
+      const { db, layer } = yield* makePgliteRelayDb;
+      const credential = (credentialId: string, revokedAt: string | null) => ({
+        credentialId,
+        environmentId: "env-1",
+        environmentPublicKey: "key-1",
+        credentialHash: `hash-${credentialId}`,
+        revokedAt,
+        createdAt: daysAgo(90),
+        updatedAt: revokedAt ?? daysAgo(90),
+      });
+      yield* Effect.promise(() =>
+        db
+          .insert(relayEnvironmentCredentials)
+          .values([
+            credential("old-revoked", daysAgo(31)),
+            credential("recently-revoked", daysAgo(29)),
+            credential("active", null),
+          ]),
+      );
+      const credentials = yield* Effect.service(EnvironmentCredentials.EnvironmentCredentials).pipe(
+        Effect.provide(
+          EnvironmentCredentials.layer.pipe(
+            Layer.provide(NodeCryptoLayer.layer),
+            Layer.provide(layer),
+          ),
+        ),
+      );
+
+      expect(yield* credentials.pruneRevoked).toBe(1);
+      const remaining = yield* Effect.promise(() => db.select().from(relayEnvironmentCredentials));
+      expect(remaining.map((row) => row.credentialId).toSorted()).toEqual([
+        "active",
+        "recently-revoked",
+      ]);
+    }),
+  );
 });

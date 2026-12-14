@@ -119,7 +119,7 @@ export function ThreadGuestShareBar(props: {
         fontSize={12}
         color={theme.muted}
         numberOfLines={1}
-        iosRenderer="core-text"
+        iosRenderer="label"
         layout={{ flex: 1, minWidth: 0 }}
       >
         {expiredAt === share.expiresAt

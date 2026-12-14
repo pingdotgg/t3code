@@ -1,4 +1,3 @@
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import { Step, StepResult } from "@tiptap/pm/transform";
@@ -12,17 +11,16 @@ export interface RetainedComposerImage extends Omit<
   readonly index: number;
 }
 
+type ImageBatch<Kind extends "add" | "remove"> = {
+  readonly kind: Kind;
+  readonly targetKey: string;
+  readonly images: ReadonlyArray<RetainedComposerImage>;
+};
+
+export type ComposerImageAddition = ImageBatch<"add">;
 export type ComposerImageHistoryChange =
-  | {
-      readonly kind: "add";
-      readonly targetKey: string;
-      readonly images: ReadonlyArray<RetainedComposerImage>;
-    }
-  | {
-      readonly kind: "remove";
-      readonly targetKey: string;
-      readonly images: ReadonlyArray<RetainedComposerImage>;
-    }
+  | ComposerImageAddition
+  | ImageBatch<"remove">
   | {
       readonly kind: "replace";
       readonly targetKey: string;
@@ -38,31 +36,26 @@ export function toRetainedComposerImage(
   return { ...rest, index };
 }
 
-export function restoreRetainedComposerImage(
-  retained: RetainedComposerImage,
-): ComposerImageAttachment {
-  const { index: _, ...rest } = retained;
-  return { ...rest, type: "image", previewUrl: URL.createObjectURL(retained.file) };
+// Each attachment action starts its own undo group, including multi-image pastes.
+export function imageHistoryStep(tr: Transaction) {
+  return tr.steps.find((step) => step instanceof ComposerImageHistoryStep);
 }
 
 export class ComposerImageHistoryStep extends Step {
-  readonly change: ComposerImageHistoryChange;
-
-  constructor(change: ComposerImageHistoryChange) {
+  constructor(readonly change: ComposerImageHistoryChange) {
     super();
-    this.change = change.kind === "replace" ? change : { ...change, images: [...change.images] };
   }
 
-  override apply(doc: ProseMirrorNode): StepResult {
+  override apply(doc: ProseMirrorNode) {
     return StepResult.ok(doc);
   }
 
-  override invert(): Step {
-    const c = this.change;
+  override invert(): ComposerImageHistoryStep {
+    const change = this.change;
     return new ComposerImageHistoryStep(
-      c.kind === "replace"
-        ? { kind: "replace", targetKey: c.targetKey, previous: c.next, next: c.previous }
-        : { kind: c.kind === "add" ? "remove" : "add", targetKey: c.targetKey, images: c.images },
+      change.kind === "replace"
+        ? { ...change, previous: change.next, next: change.previous }
+        : { ...change, kind: change.kind === "add" ? "remove" : "add" },
     );
   }
 
@@ -77,36 +70,4 @@ export class ComposerImageHistoryStep extends Step {
       targetKey: this.change.targetKey,
     };
   }
-}
-
-export function extractComposerImageHistoryChanges(
-  transactions: ReadonlyArray<Transaction>,
-): ComposerImageHistoryChange[] {
-  return transactions.flatMap((tr) =>
-    tr.steps.flatMap((step) => (step instanceof ComposerImageHistoryStep ? [step.change] : [])),
-  );
-}
-
-export function inlineContextReferenceRemovalRanges(
-  prompt: string,
-  contextId: string,
-): Array<{ readonly start: number; readonly end: number }> {
-  const occurrences = collectComposerContextReferences(prompt).filter(
-    (candidate) => candidate.contextId === contextId,
-  );
-  const ranges: Array<{ readonly start: number; readonly end: number }> = [];
-  let rightBoundary = prompt.length;
-  let reachedPromptEnd = true;
-  for (const occurrence of occurrences.toReversed()) {
-    let { start, end } = occurrence;
-    if (end < rightBoundary && prompt[end] === " ") end += 1;
-    else if (start > 0 && prompt[start - 1] === " ") start -= 1;
-    if (end < rightBoundary) reachedPromptEnd = false;
-    if (reachedPromptEnd) {
-      while (start > 0 && (prompt[start - 1] === " " || prompt[start - 1] === "\t")) start -= 1;
-    }
-    ranges.push({ start, end });
-    rightBoundary = start;
-  }
-  return ranges.reverse();
 }

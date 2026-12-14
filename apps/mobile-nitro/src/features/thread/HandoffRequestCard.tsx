@@ -84,7 +84,7 @@ function ChoiceRow(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
         >
           {props.label}
         </Text>
@@ -94,7 +94,7 @@ function ChoiceRow(props: {
           </Text>
         ) : null}
       </View>
-      {props.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+      {props.selected ? <Icon name="checkmark" size={16} color={theme.primaryText} /> : null}
     </Pressable>
   );
 }
