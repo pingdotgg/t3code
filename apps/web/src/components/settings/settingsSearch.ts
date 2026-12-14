@@ -25,6 +25,7 @@ export type SettingsPath =
   | "/settings/appearance"
   | "/settings/chat"
   | "/settings/diffs"
+  | "/settings/inbox"
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
@@ -108,6 +109,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
   "/settings/diffs": msg("Diffs & pull requests"),
+  "/settings/inbox": msg("Inbox"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
@@ -152,6 +154,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/appearance",
       "/settings/chat",
       "/settings/diffs",
+      "/settings/inbox",
       "/settings/keybindings",
       "/settings/voice",
       "/settings/snap-shot",
@@ -848,6 +851,33 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("thread timeout activity sidebar")],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
+  },
+  {
+    id: "inbox-groups",
+    title: msg("Groups"),
+    to: "/settings/inbox",
+    searchTerms: [msg("GitHub notifications count")],
+  },
+  {
+    id: "inbox-rules",
+    title: msg("Rules"),
+    to: "/settings/inbox",
+    searchTerms: [msg("repository organization author mention review request")],
+  },
+  {
+    id: "inbox-background-sync",
+    title: msg("Background sync"),
+    to: "/settings/inbox",
+  },
+  {
+    id: "inbox-own-pull-requests",
+    title: msg("My own pull requests"),
+    to: "/settings/inbox",
+  },
+  {
+    id: "inbox-own-issues",
+    title: msg("My own issues"),
+    to: "/settings/inbox",
   },
   {
     id: "thread-notifications",
@@ -1750,6 +1780,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/appearance": null,
   "/settings/chat": null,
   "/settings/diffs": null,
+  "/settings/inbox": null,
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,

@@ -1,0 +1,16 @@
+query InboxAuthor($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) {
+      ... on Issue {
+        author {
+          login
+        }
+      }
+      ... on PullRequest {
+        author {
+          login
+        }
+      }
+    }
+  }
+}

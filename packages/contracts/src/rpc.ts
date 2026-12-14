@@ -1,3 +1,4 @@
+import { InboxDoneInput, InboxError, InboxListInput, InboxListResult } from "./inbox.ts";
 import {
   BrokerSandboxStartConversationInput,
   BrokerSandboxStartConversationResult,
@@ -735,6 +736,8 @@ export const WS_METHODS = {
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
 
+  inboxList: "inbox.list",
+  inboxDone: "inbox.done",
   pullRequestsList: "pullRequests.list",
   pullRequestsListStats: "pullRequests.listStats",
   pullRequestsFilterOptions: "pullRequests.filterOptions",
@@ -1449,6 +1452,18 @@ const PullRequestRpcError = Schema.Union([
   PullRequestOperationError,
   EnvironmentAuthorizationError,
 ]);
+
+const WsInboxListRpc = Rpc.make(WS_METHODS.inboxList, {
+  payload: InboxListInput,
+  success: InboxListResult,
+  error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
+});
+
+const WsInboxDoneRpc = Rpc.make(WS_METHODS.inboxDone, {
+  payload: InboxDoneInput,
+  success: Schema.Void,
+  error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
+});
 
 const WsPullRequestsListRpc = Rpc.make(WS_METHODS.pullRequestsList, {
   payload: PullRequestListInput,
@@ -2944,6 +2959,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
+  WsInboxListRpc,
+  WsInboxDoneRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
   WsPullRequestsFilterOptionsRpc,

@@ -1,4 +1,8 @@
 import type {
+  InboxDoneInput,
+  InboxError,
+  InboxListInput,
+  InboxListResult,
   SourceControlAppAccess,
   SourceControlProviderKind,
   SourceControlSignInError,
@@ -68,6 +72,12 @@ export interface SourceControlDriverInstance {
     HttpClientError.HttpClientError,
     Scope.Scope
   >;
+  readonly inbox?: {
+    readonly list: (
+      input: InboxListInput,
+    ) => Effect.Effect<Omit<InboxListResult, "projectId">, InboxError>;
+    readonly done: (input: InboxDoneInput) => Effect.Effect<void, InboxError>;
+  };
   readonly signIn?: SourceControlSignIn;
   /** Whether the server's account on `host` starred `repository` (`owner/name`). */
   readonly isRepositoryStarred?: (host: string, repository: string) => Effect.Effect<boolean>;

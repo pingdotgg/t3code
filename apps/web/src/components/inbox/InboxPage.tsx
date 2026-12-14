@@ -1,0 +1,531 @@
+import { IssueTrackerKind } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { T, useGT } from "gt-react";
+import {
+  AtSignIcon,
+  CheckIcon,
+  ClockIcon,
+  ExternalLinkIcon,
+  EyeIcon,
+  InboxIcon,
+  Maximize2Icon,
+  PanelRightIcon,
+  RefreshCwIcon,
+  SettingsIcon,
+  Undo2Icon,
+  XIcon,
+} from "lucide-react";
+import {
+  type ComponentProps,
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
+
+import { useOpenLink } from "~/browser/useOpenLink";
+import { isCommandPaletteOpen } from "~/commandPaletteBus";
+import { isElectron } from "~/env";
+import { isTerminalFocused } from "~/lib/terminalFocus";
+import { cn } from "~/lib/utils";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { useEnvironments } from "~/state/environments";
+import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
+import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import {
+  TYPE_TO_FOCUS_EDITABLE_SELECTOR,
+  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
+} from "../chat/composerFocusRedirect";
+import { loadIssueDetailPanel, loadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
+import { readIssueListPreferences } from "../issue/issueListPreferences";
+import { IssueGlyph } from "../issue/issuePresentation";
+import {
+  PULL_REQUEST_PAGE_ROW_CLASS,
+  PULL_REQUEST_ROW_CLASS,
+  PULL_REQUEST_ROW_NUMBER_CLASS,
+  PullRequestRowLines,
+} from "../pullRequest/PullRequestListRow";
+import { guideRunKey, useGuideRunStore } from "../pullRequest/guide/guideRunStore";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { Kbd } from "../ui/kbd";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarInset } from "../ui/sidebar";
+import { Spinner } from "../ui/spinner";
+import type { InboxItem } from "./inbox";
+import { useInbox } from "./useInbox";
+
+const IssueDetailPanel = lazy(loadIssueDetailPanel);
+const PullRequestDetailPanel = lazy(loadPullRequestDetailPanel);
+const tracker = IssueTrackerKind.make("github");
+
+function detailTarget(item: InboxItem) {
+  const { projectId, host, repository, number } = item;
+  if (projectId === null) return null;
+  return item.type === "issue"
+    ? ({
+        type: item.type,
+        reference: { projectId, tracker, host, scope: repository, key: String(number) },
+      } as const)
+    : ({
+        type: item.type,
+        reference: { projectId, host, repository, number, expectedAccountId: item.accountId },
+      } as const);
+}
+
+const shortcutContext = () => ({
+  terminalFocus: isTerminalFocused(),
+  terminalOpen: false,
+  previewFocus: false,
+  previewOpen: false,
+  isWeb: !isElectron,
+  isDesktop: isElectron,
+});
+
+function InboxButton({
+  label,
+  children,
+  ...props
+}: ComponentProps<typeof Button> & { label: string }) {
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={<Button variant="ghost-muted" size="icon-sm" aria-label={label} {...props} />}
+    >
+      {children}
+    </SharedTooltipTrigger>
+  );
+}
+
+function InboxActions({
+  item,
+  pending,
+  done,
+  later,
+}: {
+  item: InboxItem;
+  pending: boolean;
+  done: (item: InboxItem) => void;
+  later: (item: InboxItem) => void;
+}) {
+  const gt = useGT();
+  const laterLabel = item.later ? gt`Undo later` : gt`Mark for later`;
+  const doneLabel = item.threadId === null ? gt`Mark as done` : gt`Mark as done on GitHub`;
+  return (
+    <div className="flex items-center gap-1 pointer-coarse:gap-3">
+      <InboxButton
+        label={laterLabel}
+        variant={item.later ? "secondary" : "ghost-muted"}
+        disabled={pending}
+        onClick={() => later(item)}
+      >
+        {item.later ? <Undo2Icon /> : <ClockIcon />}
+      </InboxButton>
+      <InboxButton
+        label={doneLabel}
+        aria-keyshortcuts="Shift+D"
+        disabled={pending}
+        onClick={() => done(item)}
+      >
+        {pending ? <Spinner /> : <CheckIcon />}
+      </InboxButton>
+    </div>
+  );
+}
+
+function InboxRow({
+  item,
+  active,
+  environment,
+  select,
+  actions,
+}: {
+  item: InboxItem;
+  active: boolean;
+  environment: string | undefined;
+  select: (item: InboxItem) => void;
+  actions: React.ReactNode;
+}) {
+  const gt = useGT();
+  const issue = item.type === "issue";
+  const Icon = issue ? IssueGlyph.issue : PullRequestGlyph.pullRequest;
+  return (
+    <li
+      className={cn(
+        "flex items-center gap-1 border-s-2 pe-2 [contain-intrinsic-block-size:58px] [content-visibility:auto]",
+        active
+          ? "border-s-primary bg-accent [overflow-anchor:none]"
+          : "border-s-transparent hover:bg-accent/50",
+      )}
+    >
+      <button
+        type="button"
+        data-inbox-row={item.id}
+        aria-current={active || undefined}
+        className={cn(PULL_REQUEST_ROW_CLASS, PULL_REQUEST_PAGE_ROW_CLASS, "@container/inbox-row")}
+        onClick={() => select(item)}
+      >
+        <Icon
+          aria-label={issue ? gt`Issue` : gt`Pull request`}
+          className="size-4 shrink-0 text-muted-foreground"
+        />
+        <PullRequestRowLines
+          title={item.title}
+          number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>#{item.number}</span>}
+          signals={
+            <>
+              {item.newPings.includes("mention") ? (
+                <SharedTooltipTrigger label={gt`Mention`} render={<span />}>
+                  <AtSignIcon className="size-3.5 text-info-foreground" aria-label={gt`Mention`} />
+                </SharedTooltipTrigger>
+              ) : null}
+              {item.newPings.includes("reviewRequest") ? (
+                <SharedTooltipTrigger label={gt`Review request`} render={<span />}>
+                  <EyeIcon
+                    className="size-3.5 text-info-foreground"
+                    aria-label={gt`Review request`}
+                  />
+                </SharedTooltipTrigger>
+              ) : null}
+              {item.projectId === null ? (
+                <ExternalLinkIcon
+                  className="size-3 text-muted-foreground"
+                  aria-label={gt`Open on GitHub`}
+                />
+              ) : null}
+            </>
+          }
+          meta={
+            <>
+              {item.later ? (
+                <Badge variant="secondary" size="sm">
+                  <T>Later</T>
+                </Badge>
+              ) : null}
+              <span className="truncate">{item.repository}</span>
+              {item.author ? (
+                <span className="hidden truncate @[15rem]/inbox-row:block">@{item.author}</span>
+              ) : null}
+              {environment ? <span className="truncate">{environment}</span> : null}
+            </>
+          }
+          updatedAt={item.updatedAt}
+        />
+      </button>
+      {actions}
+    </li>
+  );
+}
+
+export function InboxPage() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const openLink = useOpenLink(null);
+  const { environments } = useEnvironments();
+  const { groups, count, loading, error, refresh, done, later, pending, loadMore } = useInbox();
+  const [cursor, setCursor] = useState<{ id: string; index: number } | null>(null);
+  const [preview, setPreview] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const items = groups.flatMap(({ items }) => items);
+  const index = items.findIndex((item) => item.id === cursor?.id);
+  const current = index === -1 ? Math.min(cursor?.index ?? 0, items.length - 1) : index;
+  const selected = items[current];
+  const target = preview && selected ? detailTarget(selected) : null;
+  const labels = new Map(environments.map((env) => [env.environmentId, env.label]));
+  const open = (item: InboxItem, code = false) => {
+    const detail = detailTarget(item);
+    if (!detail) {
+      void openLink(code ? item.url + "/files" : item.url).catch(console.error);
+      return;
+    }
+    const selection = {
+      selectedEnvironmentId: item.environmentId,
+      selectedProjectId: detail.reference.projectId,
+      selectedHost: item.host,
+    };
+    if (detail.type === "issue") {
+      void navigate({
+        to: "/issues",
+        search: {
+          ...readIssueListPreferences(),
+          ...selection,
+          tracker,
+          scope: detail.reference.scope,
+          key: detail.reference.key,
+        },
+      });
+    } else {
+      if (code)
+        useGuideRunStore
+          .getState()
+          .showPageDetailTab(guideRunKey(item.environmentId, detail.reference), "code");
+      void navigate({
+        to: "/pull-requests",
+        search: {
+          ...readPullRequestListPreferences(),
+          ...selection,
+          repository: item.repository,
+          number: item.number,
+        },
+      });
+    }
+  };
+  const select = (item: InboxItem) => {
+    setCursor({ id: item.id, index: items.indexOf(item) });
+    setPreview(item.projectId !== null);
+    if (item.projectId === null) open(item);
+  };
+  const showPreview = () => {
+    if (!selected || selected.projectId === null) return;
+    setCursor({ id: selected.id, index: current });
+    setPreview(!preview);
+  };
+
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      !selected ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.metaKey ||
+      event.altKey ||
+      event.ctrlKey ||
+      isCommandPaletteOpen()
+    )
+      return;
+    const element = event.target;
+    if (
+      !(element instanceof HTMLElement) ||
+      (element !== document.body && !element.closest('[data-workspace-area="inbox"]')) ||
+      element.closest(TYPE_TO_FOCUS_EDITABLE_SELECTOR) ||
+      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)
+    )
+      return;
+    const key = event.key.toLowerCase();
+    const focused = element.closest<HTMLElement>("[data-inbox-row]")?.dataset.inboxRow;
+    const row = focused ? items.find((item) => item.id === focused) : selected;
+    if (!row) return;
+    if (event.shiftKey) {
+      if (key !== "d" || event.repeat || pending.has(row.id) || (!focused && !cursor)) return;
+      done(row);
+    } else if (key === "j" || key === "k") {
+      const from = focused ? items.indexOf(row) : cursor ? current : -1;
+      const next = Math.min(items.length - 1, Math.max(0, from + (key === "j" ? 1 : -1)));
+      const item = items[next];
+      if (!item) return;
+      setCursor({ id: item.id, index: next });
+      const button = list.current?.querySelector<HTMLButtonElement>(
+        `[data-inbox-row="${CSS.escape(item.id)}"]`,
+      );
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView({ block: "nearest" });
+    } else if (key === "s" && !event.repeat && row.projectId !== null) {
+      if (row === selected) showPreview();
+      else select(row);
+    } else if (key === "escape" && target) {
+      setPreview(false);
+    } else if (
+      key === "enter" &&
+      !event.repeat &&
+      (focused || !element.closest("button,a[href],summary"))
+    ) {
+      open(row);
+    } else if (key === "c" && row.type === "pullRequest" && !event.repeat) {
+      open(row, true);
+    } else return;
+    event.preventDefault();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Inbox keys also work before the list has focus.
+  useEffect(() => {
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const actions = (item: InboxItem) => (
+    <InboxActions item={item} pending={pending.has(item.id)} done={done} later={later} />
+  );
+  return (
+    <SidebarInset
+      {...workspaceAreaProps("inbox", 1)}
+      className="@container/inbox h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
+      <WorkspacePageHeader electron={isElectron} className="border-b">
+        <WorkspaceBreadcrumb className="flex-1" ariaLabel={gt`Inbox`}>
+          <WorkspaceBreadcrumbItem current className="gap-2">
+            <h1 className="truncate">
+              <T>Inbox</T>
+            </h1>
+            <Badge variant="secondary">
+              {count}
+              {loadMore && groups.some(({ group }) => group.count) ? "+" : null}
+            </Badge>
+          </WorkspaceBreadcrumbItem>
+        </WorkspaceBreadcrumb>
+        <div
+          className="flex items-center gap-1 [-webkit-app-region:no-drag]"
+          data-workspace-titlebar-controls
+        >
+          <InboxButton label={gt`Refresh`} disabled={loading} onClick={refresh}>
+            {loading ? <Spinner /> : <RefreshCwIcon />}
+          </InboxButton>
+          <InboxButton
+            label={gt`Inbox settings`}
+            onClick={() => void navigate({ to: "/settings/inbox" })}
+          >
+            <SettingsIcon />
+          </InboxButton>
+          <InboxButton
+            label={gt`Toggle preview`}
+            aria-pressed={target !== null}
+            aria-keyshortcuts="S"
+            disabled={selected?.projectId == null}
+            onClick={showPreview}
+          >
+            <PanelRightIcon />
+          </InboxButton>
+        </div>
+      </WorkspacePageHeader>
+      <div className="flex min-h-0 flex-1">
+        <div
+          ref={list}
+          className={cn(
+            "min-h-0 min-w-0 flex-1 overflow-y-auto",
+            target && "hidden @[52rem]/inbox:block @[52rem]/inbox:flex-[2]",
+          )}
+        >
+          <WorkspacePageContainer className="min-h-full gap-4">
+            {error ? (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+              >
+                <span className="break-words">{error}</span>
+                <Button variant="outline" size="sm" disabled={loading} onClick={refresh}>
+                  <T>Retry</T>
+                </Button>
+              </div>
+            ) : null}
+            {items.length === 0 && !error && !loadMore ? (
+              <Empty size="compact">
+                {loading ? (
+                  <Spinner />
+                ) : (
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <InboxIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>
+                      <T>You're all caught up</T>
+                    </EmptyTitle>
+                  </EmptyHeader>
+                )}
+              </Empty>
+            ) : null}
+            {groups.map(({ group, items: entries }) =>
+              entries.length === 0 ? null : (
+                <section key={group.id} className="overflow-hidden rounded-xl border bg-card">
+                  <h2 className="flex items-center gap-2 border-b bg-muted/30 px-3 py-2 text-sm font-medium">
+                    <span className="truncate">{group.name}</span>
+                    <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                      {entries.length}
+                    </span>
+                  </h2>
+                  <ul className="divide-y">
+                    {entries.map((item) => (
+                      <InboxRow
+                        key={item.id}
+                        item={item}
+                        active={item === selected && cursor !== null}
+                        environment={labels.size > 1 ? labels.get(item.environmentId) : undefined}
+                        select={select}
+                        actions={actions(item)}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ),
+            )}
+            {loadMore ? (
+              <div className="self-center">
+                <Button variant="outline" size="sm" onClick={loadMore} disabled={loading}>
+                  <T>Load more</T>
+                </Button>
+              </div>
+            ) : null}
+          </WorkspacePageContainer>
+        </div>
+        {target && selected ? (
+          <aside className="flex min-h-0 min-w-0 flex-[3] flex-col overflow-hidden @[52rem]/inbox:border-s">
+            <div className="flex items-center gap-2 border-b px-2 py-1.5">
+              <InboxButton label={gt`Close preview`} onClick={() => setPreview(false)}>
+                <XIcon />
+              </InboxButton>
+              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                {selected.repository} #{selected.number}
+              </span>
+              {actions(selected)}
+              <InboxButton label={gt`Open`} onClick={() => open(selected)}>
+                <Maximize2Icon />
+              </InboxButton>
+            </div>
+            <div className="min-h-0 flex-1">
+              <Suspense fallback={<Spinner />}>
+                {target.type === "issue" ? (
+                  <IssueDetailPanel
+                    key={selected.id}
+                    environmentId={selected.environmentId}
+                    reference={target.reference}
+                  />
+                ) : (
+                  <PullRequestDetailPanel
+                    key={selected.id}
+                    environmentId={selected.environmentId}
+                    reference={target.reference}
+                    shortcutsEnabled={false}
+                    getShortcutContext={shortcutContext}
+                    initialTab="timeline"
+                  />
+                )}
+              </Suspense>
+            </div>
+          </aside>
+        ) : null}
+      </div>
+      {items.length > 0 ? (
+        <footer className="hidden items-center justify-center gap-4 border-t px-3 py-2 text-xs text-muted-foreground @[40rem]/inbox:flex pointer-coarse:hidden">
+          <span className="flex items-center gap-1">
+            <Kbd>J</Kbd>
+            <Kbd>K</Kbd>
+            <T>Move</T>
+          </span>
+          <span className="flex items-center gap-1">
+            <Kbd>Enter</Kbd>
+            <T>Open</T>
+          </span>
+          {selected?.projectId != null ? (
+            <span className="flex items-center gap-1">
+              <Kbd>S</Kbd>
+              <T>Preview</T>
+            </span>
+          ) : null}
+          {selected?.type === "pullRequest" ? (
+            <span className="flex items-center gap-1">
+              <Kbd>C</Kbd>
+              <T>Code</T>
+            </span>
+          ) : null}
+          <span className="flex items-center gap-1">
+            <Kbd>Shift</Kbd>
+            <Kbd>D</Kbd>
+            <T>Done</T>
+          </span>
+        </footer>
+      ) : null}
+    </SidebarInset>
+  );
+}

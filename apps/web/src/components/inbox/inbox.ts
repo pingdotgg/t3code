@@ -1,0 +1,171 @@
+import type { EnvironmentId, InboxEntry, InboxListResult, ProjectId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+const InboxGroupSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  notify: Schema.Boolean,
+  count: Schema.Boolean,
+});
+export type InboxGroup = typeof InboxGroupSchema.Type;
+const Condition = Schema.Struct({
+  kind: Schema.Literals(["org", "repo", "type", "author", "ping", "newPing"]),
+  values: Schema.Array(Schema.String),
+});
+export type InboxCondition = typeof Condition.Type;
+export type InboxConditionKind = InboxCondition["kind"];
+const Rule = Schema.Struct({
+  id: Schema.String,
+  groupId: Schema.String,
+  conditions: Schema.Array(Condition),
+});
+export type InboxRule = typeof Rule.Type;
+export const InboxSettingsSchema = Schema.Struct({
+  groups: Schema.Array(InboxGroupSchema).check(Schema.isMinLength(1)),
+  rules: Schema.Array(Rule),
+  fallbackGroupId: Schema.String,
+  ownPullRequests: Schema.Boolean,
+  ownIssues: Schema.Boolean,
+  backgroundSync: Schema.Boolean,
+});
+export type InboxSettings = typeof InboxSettingsSchema.Type;
+
+const Ping = Schema.Literals(["mention", "reviewRequest"]);
+type Ping = typeof Ping.Type;
+const ItemState = Schema.Struct({
+  doneAt: Schema.optional(Schema.String),
+  laterAt: Schema.optional(Schema.String),
+  pings: Schema.Array(Ping),
+  unhandled: Schema.optional(Schema.Array(Ping)),
+});
+export const InboxHistory = Schema.Record(Schema.String, ItemState);
+export type InboxHistory = typeof InboxHistory.Type;
+
+export interface InboxItem extends Omit<InboxEntry, "projectId"> {
+  readonly id: string;
+  readonly accountId: string;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | null;
+  readonly host: string;
+  readonly later: boolean;
+  readonly pings: readonly Ping[];
+  readonly newPings: readonly Ping[];
+}
+
+function matchesCondition(item: InboxItem, condition: InboxCondition) {
+  const { kind, values } = condition;
+  if (kind === "ping" || kind === "newPing") {
+    return (kind === "ping" ? item.pings : item.newPings).some((ping) => values.includes(ping));
+  }
+  const text =
+    kind === "org" ? item.repository.split("/")[0] : kind === "repo" ? item.repository : item[kind];
+  return !!text && values.some((value) => value.trim().toLowerCase() === text.toLowerCase());
+}
+
+export function groupInboxItems(settings: InboxSettings, items: readonly InboxItem[]) {
+  const groups = settings.groups.map((group) => ({ group, items: [] as InboxItem[] }));
+  const byId = new Map(groups.map((section) => [section.group.id, section]));
+  const fallback = byId.get(settings.fallbackGroupId) ?? groups[0];
+  for (const item of items) {
+    const rule = settings.rules.find(
+      ({ conditions, groupId }) =>
+        byId.has(groupId) &&
+        conditions.length > 0 &&
+        conditions.every((condition) => matchesCondition(item, condition)),
+    );
+    const target = rule ? byId.get(rule.groupId) : fallback;
+    target?.items.push(item);
+  }
+  let count = 0;
+  const counts = new Map<string, number>();
+  for (const section of groups) {
+    section.items.sort(
+      (a, b) =>
+        Number(a.later) - Number(b.later) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+    );
+    counts.set(section.group.id, section.items.length);
+    if (section.group.count) count += section.items.length;
+  }
+  return { groups, count, counts };
+}
+
+function notificationPings(reason: string | null): readonly Ping[] {
+  if (reason === "mention" || reason === "team_mention") return ["mention"];
+  if (reason === "review_requested") return ["reviewRequest"];
+  return [];
+}
+
+export function inboxItems(
+  pages: ReadonlyArray<readonly [EnvironmentId, InboxListResult]>,
+  history: InboxHistory,
+) {
+  const items = new Map<string, InboxItem>();
+  for (const [environmentId, { accountId, projectId, entries }] of pages) {
+    for (const entry of entries) {
+      // A GitHub account can be connected to more than one T3 environment.
+      const id = JSON.stringify([accountId, entry.repository.toLowerCase(), entry.number]);
+      const previous = history[id];
+      if (previous?.doneAt && Date.parse(previous.doneAt) >= Date.parse(entry.updatedAt)) continue;
+      const current = items.get(id);
+      const newer = !current || Date.parse(entry.updatedAt) > Date.parse(current.updatedAt);
+      // Prefer the notification for Done, but use the newest timestamp from either source.
+      const updatedAt = newer ? entry.updatedAt : current.updatedAt;
+      const preferEntry =
+        !current ||
+        (entry.threadId && !current.threadId) ||
+        (!!entry.threadId === !!current.threadId && newer);
+      const source = preferEntry
+        ? { ...entry, environmentId, projectId: entry.projectId ?? projectId }
+        : current;
+      const newPings = [
+        ...new Set([...(previous?.unhandled ?? []), ...notificationPings(source.reason)]),
+      ];
+      items.set(id, {
+        ...source,
+        id,
+        accountId,
+        updatedAt,
+        host: "github.com",
+        author: source.author ?? entry.author ?? current?.author ?? null,
+        later: previous?.laterAt === updatedAt,
+        pings: [...new Set([...(previous?.pings ?? []), ...newPings])],
+        newPings,
+      });
+    }
+  }
+  return [...items.values()];
+}
+
+// GitHub exposes a single reason. Keep observed pings through later comments until Done.
+export function rememberInboxPings(
+  history: InboxHistory,
+  items: readonly InboxItem[],
+): InboxHistory {
+  const changed = items.filter((item) =>
+    item.newPings.some((ping) => !history[item.id]?.unhandled?.includes(ping)),
+  );
+  if (!changed.length) return history;
+  const next = { ...history };
+  for (const item of changed) {
+    const state = next[item.id];
+    if (state?.doneAt && Date.parse(state.doneAt) >= Date.parse(item.updatedAt)) continue;
+    delete next[item.id];
+    next[item.id] = { ...state, pings: item.pings, unhandled: item.newPings };
+  }
+  return Object.fromEntries(Object.entries(next).slice(-5000));
+}
+
+export function updateInboxHistory(
+  history: InboxHistory,
+  item: InboxItem,
+  action: "done" | "later",
+): InboxHistory {
+  const state = history[item.id];
+  const next = { ...history };
+  delete next[item.id];
+  next[item.id] =
+    action === "done"
+      ? { doneAt: item.updatedAt, pings: item.pings }
+      : { ...state, pings: item.pings, laterAt: item.later ? undefined : item.updatedAt };
+  return Object.fromEntries(Object.entries(next).slice(-5000));
+}

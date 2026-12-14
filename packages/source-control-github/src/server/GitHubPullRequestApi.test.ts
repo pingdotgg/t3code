@@ -13,6 +13,7 @@ import * as Redacted from "effect/Redacted";
 
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import * as GitHubInbox from "./GitHubInbox.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -745,6 +746,108 @@ it.effect(
 );
 
 layer("GitHubPullRequestApi.layer", (it) => {
+  it.effect(
+    "merges read GitHub inbox notifications with authored work and pins Done to the listed account",
+    () =>
+      Effect.gen(function* () {
+        mockedCredential.mockImplementation((host) =>
+          defaultCredential(host).pipe(
+            Effect.map((held) => ({ ...held, fingerprint: "inbox-test" })),
+          ),
+        );
+        const thread = (number: number, type: string) => ({
+          id: String(100 + number),
+          unread: false,
+          reason: "mention",
+          updated_at: "2026-07-01T00:00:00Z",
+          repository: { full_name: "acme/web" },
+          subject: {
+            type,
+            title: "Title",
+            url: `https://api.github.com/repos/acme/web/${type === "PullRequest" ? "pulls" : "issues"}/${number}`,
+          },
+        });
+        const work = {
+          repository_url: "https://api.github.com/repos/acme/web",
+          title: "Title",
+          updated_at: "2026-07-02T00:00:00Z",
+        };
+        const author = { __typename: "User", login: "octocat" };
+        route(
+          ["user", { id: 42, login: "me" }],
+          [
+            "notifications?all=true&per_page=100&page=2",
+            [
+              thread(1, "Issue"),
+              thread(2, "PullRequest"),
+              thread(3, "Issue"),
+              thread(4, "Release"),
+            ],
+          ],
+          [
+            "search/issues?",
+            {
+              items: [
+                { ...work, number: 1 },
+                { ...work, number: 5, pull_request: {} },
+              ],
+            },
+          ],
+          [
+            "issueOrPullRequest",
+            {
+              data: {
+                _0_repository: { issueOrPullRequest: { __typename: "PullRequest", author } },
+                _1_repository: { issueOrPullRequest: { __typename: "Issue", author } },
+              },
+            },
+          ],
+        );
+        const inbox = yield* GitHubInbox.make;
+        const page = yield* inbox.list({ ownIssues: true, ownPullRequests: true, page: 2 });
+        expect(page).toMatchObject({
+          viewer: "me",
+          accountId: "42",
+          hasMore: false,
+          entries: [
+            {
+              number: 1,
+              threadId: "101",
+              author: "me",
+              reason: "mention",
+              updatedAt: work.updated_at,
+            },
+            {
+              number: 2,
+              threadId: "102",
+              author: "octocat",
+              type: "pullRequest",
+              url: "https://github.com/acme/web/pull/2",
+            },
+            { number: 3, threadId: "103", author: "octocat", type: "issue" },
+            { number: 5, threadId: null, author: "me", type: "pullRequest" },
+          ],
+        });
+        expect(mockedExecute.mock.calls.filter(([call]) => call.kind === "graphql")).toHaveLength(
+          1,
+        );
+        const mismatch = yield* inbox
+          .done({ threadId: "101", expectedAccountId: "43" })
+          .pipe(Effect.flip);
+        expect(mismatch.reason).toBe("account-changed");
+        const invalid = yield* inbox
+          .done({ threadId: "../100", expectedAccountId: page.accountId })
+          .pipe(Effect.flip);
+        expect(invalid.reason).toBe("failed");
+        yield* inbox.done({ threadId: "101", expectedAccountId: page.accountId });
+        expect(
+          mockedExecute.mock.calls.filter(
+            ([call]) => call.kind === "rest" && call.method === "DELETE",
+          ),
+        ).toMatchObject([[{ host: "github.com", path: "notifications/threads/101" }]]);
+      }),
+  );
+
   it.effect("tails Actions job logs and re-runs a run's failed jobs together", () =>
     Effect.gen(function* () {
       const runOf: Record<string, number> = {

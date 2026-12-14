@@ -230,6 +230,7 @@ export const make = Effect.gen(function* () {
       sessionKeyPairing: true,
       questionAttachments: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
+      githubInbox: true,
       pullRequests: true,
       pullRequestChecks: true,
       issues: true,

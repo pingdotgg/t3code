@@ -1,0 +1,253 @@
+import {
+  InboxError,
+  InboxDoneInput,
+  type InboxEntry,
+  type InboxListInput,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as RequestResolver from "effect/RequestResolver";
+import * as Schema from "effect/Schema";
+import { GraphQLClient, GraphQLResolver } from "effect/graphql";
+
+import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
+import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
+import * as GitHubRest from "./GitHubRest.ts";
+import { InboxGraphQLGroup } from "./inbox.graphql.ts";
+
+const host = "github.com";
+const pageSize = 100;
+const isNotificationThreadId = Schema.is(InboxDoneInput.fields.threadId);
+const notifications = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        reason: Schema.String,
+        updated_at: Schema.String,
+        repository: Schema.NullOr(Schema.Struct({ full_name: Schema.String })),
+        subject: Schema.Struct({
+          title: Schema.String,
+          type: Schema.String,
+          url: Schema.NullOr(Schema.String),
+        }),
+      }),
+    ),
+  ),
+);
+
+const authored = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      items: Schema.Array(
+        Schema.Struct({
+          number: Schema.Int,
+          title: Schema.String,
+          updated_at: Schema.String,
+          repository_url: Schema.String,
+          pull_request: Schema.optional(Schema.Unknown),
+        }),
+      ),
+    }),
+  ),
+);
+
+function inboxError(
+  cause: GitHubPullRequestApi.GitHubPullRequestApiError | Schema.SchemaError | InboxError,
+) {
+  switch (cause._tag) {
+    case "InboxError":
+      return cause;
+    case "GitHubCliMissingError":
+    case "GitHubHostDisabledError":
+    case "GitHubNotSignedInError":
+    case "GitHubApiAuthenticationError":
+      return new InboxError({ reason: "unavailable", cause });
+    case "GitHubApiRateLimitError":
+    case "SourceControlRateLimitPausedError":
+      return new InboxError({ reason: "rate-limited", cause });
+    case "GitHubApiResponseError":
+      if (GitHubRequestPolicy.isForbiddenResponse(cause))
+        return new InboxError({ reason: "denied", cause });
+  }
+  return new InboxError({ reason: "failed", cause });
+}
+
+function entry(input: Omit<InboxEntry, "url">): InboxEntry | null {
+  if (
+    !/^[a-z\d-]+\/[a-z\d_.-]+$/i.test(input.repository) ||
+    /\/\.{1,2}$/.test(input.repository) ||
+    !Number.isSafeInteger(input.number) ||
+    input.number <= 0 ||
+    !input.title.trim() ||
+    !Number.isFinite(Date.parse(input.updatedAt))
+  )
+    return null;
+  const section = input.type === "issue" ? "issues" : "pull";
+  return {
+    ...input,
+    title: input.title.trim(),
+    url: `https://github.com/${input.repository}/${section}/${input.number}`,
+  };
+}
+
+const itemKey = (item: InboxEntry) => `${item.repository.toLowerCase()}/${item.number}`;
+const hasNext = (response: GitHubRest.GitHubRestResponse) =>
+  response.headers["link"]?.includes('rel="next"') === true;
+
+export const make = Effect.gen(function* () {
+  const api = yield* GitHubRest.GitHubRest;
+  const identity = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+  const client = yield* GraphQLClient.make(
+    InboxGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
+  ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+  const authors = GraphQLResolver.aliased(client.InboxAuthor, {
+    batchKey: GitHubGraphQlClient.batchKey,
+  }).pipe(RequestResolver.batchN(50));
+
+  const readNotifications = Effect.fn("GitHubInbox.readNotifications")(function* (page: number) {
+    const response = yield* api.rest({
+      host,
+      operation: "inboxNotifications",
+      path: `notifications?all=true&per_page=${pageSize}&page=${page}`,
+      allowReserve: false,
+    });
+    const rows = yield* notifications(response.body);
+    const entries: InboxEntry[] = [];
+    for (const { subject, repository, id, reason, updated_at } of rows) {
+      if (!repository || !subject.url || !isNotificationThreadId(id)) continue;
+      if (subject.type !== "PullRequest" && subject.type !== "Issue") continue;
+      const number = /\/(?:pulls|issues)\/(\d+)$/.exec(subject.url)?.[1];
+      if (!number) continue;
+      const item = entry({
+        repository: repository.full_name,
+        number: Number(number),
+        type: subject.type === "PullRequest" ? "pullRequest" : "issue",
+        title: subject.title,
+        updatedAt: updated_at,
+        author: null,
+        reason,
+        threadId: id,
+      });
+      if (item) entries.push(item);
+    }
+    return { entries, hasMore: hasNext(response) };
+  });
+
+  const readAuthored = Effect.fn("GitHubInbox.readAuthored")(function* (
+    input: InboxListInput,
+    viewer: string,
+    page: number,
+  ) {
+    const entries: InboxEntry[] = [];
+    // GitHub search exposes at most 1,000 results, regardless of the total count.
+    if ((!input.ownIssues && !input.ownPullRequests) || page > 1000 / pageSize)
+      return { entries, hasMore: false };
+    const kind =
+      input.ownIssues && input.ownPullRequests ? "" : input.ownIssues ? " is:issue" : " is:pr";
+    const q = encodeURIComponent(`author:${viewer} is:open${kind}`);
+    const response = yield* api.rest({
+      host,
+      operation: "inboxAuthored",
+      path: `search/issues?q=${q}&sort=updated&order=desc&per_page=${pageSize}&page=${page}`,
+      allowReserve: false,
+    });
+    const { items } = yield* authored(response.body);
+    for (const row of items) {
+      const repository = /^https:\/\/api\.github\.com\/repos\/(.+)$/.exec(row.repository_url)?.[1];
+      if (!repository) continue;
+      const item = entry({
+        repository,
+        number: row.number,
+        type: row.pull_request ? "pullRequest" : "issue",
+        title: row.title,
+        updatedAt: row.updated_at,
+        author: viewer,
+        reason: null,
+        threadId: null,
+      });
+      if (item) entries.push(item);
+    }
+    return { entries, hasMore: page < 1000 / pageSize && hasNext(response) };
+  });
+
+  const list = Effect.fn("GitHubInbox.list")(
+    (input: InboxListInput) =>
+      identity.withVerifiedCredential({ host, cwd: "." }, ({ accountId, viewer }) =>
+        Effect.gen(function* () {
+          const page = input.page ?? 1;
+          const [pending, own] = yield* Effect.all(
+            [readNotifications(page), readAuthored(input, viewer, page)],
+            { concurrency: 2 },
+          );
+          const extras = new Map(own.entries.map((item) => [itemKey(item), item]));
+          const entries = yield* Effect.forEach(
+            pending.entries,
+            (item) => {
+              const key = itemKey(item);
+              const extra = extras.get(key);
+              if (extra) {
+                extras.delete(key);
+                return Effect.succeed({
+                  ...item,
+                  author: viewer,
+                  updatedAt: extra.updatedAt > item.updatedAt ? extra.updatedAt : item.updatedAt,
+                });
+              }
+              const [owner, name] = item.repository.split("/");
+              return GraphQLResolver.request(
+                { owner: owner!, name: name!, number: item.number },
+                authors,
+              ).pipe(
+                Effect.map((result) => {
+                  const node = result.repository?.issueOrPullRequest;
+                  return {
+                    ...item,
+                    author: node && "author" in node ? (node.author?.login ?? null) : null,
+                  };
+                }),
+                // A revoked or deleted repository must not hide the rest of the inbox.
+                Effect.orElseSucceed(() => item),
+              );
+            },
+            { concurrency: "unbounded" },
+          ).pipe(
+            Effect.provideService(GitHubGraphQlClient.GitHubGraphQlTarget, {
+              host,
+              operation: "inboxAuthors",
+              allowReserve: false,
+            }),
+          );
+          return {
+            viewer,
+            accountId,
+            entries: [...entries, ...extras.values()],
+            hasMore: pending.hasMore || own.hasMore,
+          };
+        }),
+      ),
+    Effect.mapError(inboxError),
+  );
+
+  const done = Effect.fn("GitHubInbox.done")(
+    (input: InboxDoneInput) =>
+      identity.withVerifiedCredential({ host, cwd: "." }, ({ accountId }) =>
+        Effect.gen(function* () {
+          if (accountId !== input.expectedAccountId)
+            return yield* new InboxError({ reason: "account-changed" });
+          if (!isNotificationThreadId(input.threadId))
+            return yield* new InboxError({ reason: "failed" });
+          yield* api.rest({
+            host,
+            operation: "inboxDone",
+            method: "DELETE",
+            path: `notifications/threads/${input.threadId}`,
+            discardSuccessBody: true,
+            allowReserve: true,
+          });
+        }),
+      ),
+    Effect.mapError(inboxError),
+  );
+  return { list, done };
+});

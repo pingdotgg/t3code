@@ -107,6 +107,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       tailscalePeer: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
+  githubInbox: Schema.optionalKey(Schema.Boolean),
   pullRequests: Schema.optionalKey(Schema.Boolean),
   pullRequestChecks: Schema.optionalKey(Schema.Boolean),
   issues: Schema.optionalKey(Schema.Boolean),

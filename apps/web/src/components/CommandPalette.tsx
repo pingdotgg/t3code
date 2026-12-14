@@ -67,6 +67,7 @@ import {
   BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
+  InboxIcon,
   KeyboardIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -1971,6 +1972,25 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push(changeAppearanceItem);
 
   actionItems.push(themeEditorItem);
+
+  if (
+    environments.some(
+      ({ serverConfig, environmentId }) =>
+        serverConfig?.environment.capabilities.githubInbox &&
+        readEnvironmentScope(environmentId, AuthSourceControlWriteScope),
+    )
+  ) {
+    actionItems.push({
+      kind: "action",
+      value: "action:inbox",
+      searchTerms: ["github", "notifications", "triage", "inbox"],
+      title: gt`Open inbox`,
+      icon: <InboxIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/inbox" });
+      },
+    });
+  }
 
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({

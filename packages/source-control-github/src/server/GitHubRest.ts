@@ -140,8 +140,9 @@ export const make = Effect.gen(function* () {
       {
         host,
         operation: input.operation,
-        // All current paths spend `core`; search would need a different resource.
-        resource: "core",
+        resource: input.request.url.startsWith(`${gitHubApiUrls(host).rest}/search/`)
+          ? "search"
+          : "core",
         allowReserve: input.allowReserve,
         timeout: input.timeout,
       },

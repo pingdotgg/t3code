@@ -941,6 +941,11 @@ function createMergedEnvironmentQuery<Input, A>(
   };
 }
 
+export const useInboxLists = createMergedEnvironmentQuery(
+  "web-inbox:list",
+  pullRequestEnvironment.inboxList,
+);
+
 const usePullRequestHostListsQuery = createMergedEnvironmentQuery(
   "web-pull-requests:host-list",
   (target: EnvironmentQueryTarget<PullRequestListInput>) =>
