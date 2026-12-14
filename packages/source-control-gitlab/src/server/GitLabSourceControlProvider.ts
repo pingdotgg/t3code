@@ -22,7 +22,11 @@ import {
   type SourceControlCliDiscoverySpec,
   type SourceControlUnknownRemoteRefinementInput,
 } from "@t3tools/source-control-core/server/discovery";
-import { findAuthenticatedGitLabHost, parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
+import {
+  HOST_LINE_PATTERN,
+  findAuthenticatedGitLabHost,
+  parseGitLabAuthStatusHosts,
+} from "./gitLabAuthStatus.ts";
 
 const decodeLinkSubject = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -148,6 +152,14 @@ export const discovery = {
   label: "GitLab",
   executable: "glab",
   versionArgs: ["--version"],
+  // Creation uses unqualified glab api calls. An auth retry can find a different signed-in host.
+  publishHost: {
+    args: ["config", "get", "host"],
+    parse: (stdout) => {
+      const host = stdout.trim() || "gitlab.com";
+      return HOST_LINE_PATTERN.test(host) ? host : undefined;
+    },
+  },
   // Without --all, glab 1.79+ checks only the current host unless that is gitlab.com; older
   // glab lists every host and rejects --all. --all waits on every host, so ask it only after
   // the current host reports signed out.

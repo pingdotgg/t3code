@@ -44,6 +44,10 @@ export type SourceControlCliDiscoverySpec = SourceControlDiscoverySpecBase & {
   readonly versionArgs: ReadonlyArray<string>;
   /** Another program shares the executable's name; one that rejects `versionArgs` is not this CLI. */
   readonly rejectedVersionMeansMissing?: boolean;
+  readonly publishHost?: {
+    readonly args: ReadonlyArray<string>;
+    readonly parse: (stdout: string) => string | undefined;
+  };
   readonly authArgs: ReadonlyArray<string>;
   /** Asked in order while the answer is signed out; one counts only when it finds a sign-in. */
   readonly authRetryArgs?: (environment: NodeJS.ProcessEnv) => ReadonlyArray<ReadonlyArray<string>>;
@@ -287,25 +291,29 @@ export function probeSourceControlProvider(input: {
   }
 
   const spec = input.spec;
+  const runProbe = (
+    args: ReadonlyArray<string>,
+    environment: NodeJS.ProcessEnv,
+    operation: string,
+  ) =>
+    input.process.run({
+      operation,
+      command: spec.executable,
+      args,
+      cwd: input.cwd,
+      ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
+      allowNonZeroExit: true,
+      timeoutMs: probeTimeoutMs(spec),
+      maxOutputBytes: 8_000,
+      appendTruncationMarker: true,
+    });
   const runAuth = (args: ReadonlyArray<string>, environment: NodeJS.ProcessEnv) =>
-    input.process
-      .run({
-        operation: "source-control.discovery.auth",
-        command: spec.executable,
-        args,
-        cwd: input.cwd,
-        ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
-        allowNonZeroExit: true,
-        timeoutMs: probeTimeoutMs(spec),
-        maxOutputBytes: 8_000,
-        appendTruncationMarker: true,
-      })
-      .pipe(
-        Effect.map(spec.parseAuth),
-        Effect.catch((cause) =>
-          Effect.succeed(unknownAuth(Option.getOrUndefined(detailFromCause(cause)))),
-        ),
-      );
+    runProbe(args, environment, "source-control.discovery.auth").pipe(
+      Effect.map(spec.parseAuth),
+      Effect.catch((cause) =>
+        Effect.succeed(unknownAuth(Option.getOrUndefined(detailFromCause(cause)))),
+      ),
+    );
   const auth = Effect.gen(function* () {
     const environment = yield* HostProcess.Environment;
     const first = yield* runAuth(spec.authArgs, environment);
@@ -315,6 +323,22 @@ export function probeSourceControlProvider(input: {
       if (retry.status === "authenticated") return retry;
     }
     return first;
+  });
+
+  const details = Effect.gen(function* () {
+    if (!spec.publishHost) return { auth: yield* auth };
+    const environment = yield* HostProcess.Environment;
+    const [login, result] = yield* Effect.all(
+      [
+        auth,
+        runProbe(spec.publishHost.args, environment, "source-control.discovery.publish-host").pipe(
+          Effect.orElseSucceed(() => undefined),
+        ),
+      ],
+      { concurrency: "unbounded" },
+    );
+    const host = result?.exitCode === 0 ? spec.publishHost.parse(result.stdout) : undefined;
+    return { auth: login, ...(host ? { publishHost: host } : {}) };
   });
 
   const missing = (item: DiscoveryProbeResult): SourceControlProviderDiscoveryItem => ({
@@ -343,13 +367,13 @@ export function probeSourceControlProvider(input: {
       if (spec.rejectedVersionMeansMissing === true) {
         return Effect.flatMap(version, (item) =>
           item.status === "available"
-            ? Effect.map(auth, (auth) => ({ ...item, auth }))
+            ? Effect.map(details, (fields) => ({ ...item, ...fields }))
             : Effect.succeed(missing(item)),
         );
       }
-      return Effect.all([version, auth], { concurrency: "unbounded" }).pipe(
-        Effect.map(([item, auth]) =>
-          item.status === "available" ? { ...item, auth } : missing(item),
+      return Effect.all([version, details], { concurrency: "unbounded" }).pipe(
+        Effect.map(([item, fields]) =>
+          item.status === "available" ? { ...item, ...fields } : missing(item),
         ),
       );
     }),

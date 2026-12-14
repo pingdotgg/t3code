@@ -540,13 +540,14 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const publishRepositoryPrefill = publishAccount ? `${publishAccount}/` : "";
   const publishRepository = publishRepositoryOverride ?? publishRepositoryPrefill;
   const currentPublishProvider = publishProviderOption(publishProvider);
-  const publishHost = currentPublishProvider.definition.publishHost(
-    Option.getOrNull(
-      sourceControlDiscovery.data?.sourceControlProviders.find(
-        (provider) => provider.kind === publishProvider,
-      )?.auth.host ?? Option.none(),
-    ),
+  const selectedProvider = publishSourceControlProviders.find(
+    (provider) => provider.kind === publishProvider,
   );
+  const publishHost =
+    selectedProvider?.publishHost ??
+    currentPublishProvider.definition.publishHost(
+      Option.getOrNull(selectedProvider?.auth.host ?? Option.none()),
+    );
   const publishPathPlaceholder = currentPublishProvider.pathPlaceholder;
   const publishProviderLabel = currentPublishProvider.label;
   const publishedProvider = publishResult
@@ -729,9 +730,16 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 <T>Repository</T>
               </label>
               <div className="flex items-stretch overflow-hidden rounded-md border border-input bg-background focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring">
-                <span className="flex shrink-0 items-center gap-1.5 border-r border-input bg-muted/50 px-2.5 font-mono text-xs text-muted-foreground">
-                  <currentPublishProvider.Icon className="size-3.5" />
-                  {publishHost}/
+                <span className="flex max-w-1/2 shrink-0 items-center gap-1.5 border-r border-input bg-muted/50 px-2.5 font-mono text-xs text-muted-foreground">
+                  <currentPublishProvider.Icon className="size-3.5 shrink-0" />
+                  {publishHost && (
+                    <SharedTooltipTrigger
+                      render={<span className="truncate" />}
+                      label={publishHost}
+                    >
+                      {publishHost}/
+                    </SharedTooltipTrigger>
+                  )}
                 </span>
                 <input
                   ref={repositoryInputRef}
