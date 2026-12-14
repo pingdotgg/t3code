@@ -190,6 +190,11 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       },
       m,
     );
+  // An armed row confirms the threads it showed: a change to them remounts it unarmed.
+  const removalKey = (targets: ReadonlyArray<EnvironmentProject>) =>
+    plan(targets)
+      .projectThreads.map((thread) => thread.id)
+      .join(" ");
   const trimmed = name.trim();
 
   return (
@@ -239,7 +244,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           ...(members.length > 1
             ? [
                 <ConfirmRow
-                  key={`${member.environmentId}:${member.id}:remove`}
+                  key={`${member.environmentId}:${member.id}:remove:${removalKey([member])}`}
                   icon="minus.circle"
                   title={m(msg("Remove checkout"))}
                   confirmTitle={plan([member]).confirmationMessage}
@@ -264,6 +269,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       ))}
       <GroupedSection>
         <ConfirmRow
+          key={removalKey(members)}
           icon="trash"
           title={m(msg("Remove project"))}
           confirmTitle={plan(members).confirmationMessage}
