@@ -4204,7 +4204,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
         messageId: MessageId,
         text: Schema.String,
         notification: OrchestrationV2Notification,
-        /** Comments stay worth reading after a push, so the wake outlives a newer head. */
+        /** Comments and approval news stay worth reading after a push, so the wake outlives a newer head. */
         includesRemarks: Schema.optional(Schema.Boolean),
         /** With `others`, each pull request's own part, in the same order. */
         sections: Schema.optional(Schema.Array(PullRequestWakeSection)),

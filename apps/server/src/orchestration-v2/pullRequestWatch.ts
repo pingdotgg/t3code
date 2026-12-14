@@ -34,6 +34,10 @@ export type PullRequestWatchChange =
       readonly reviewDecision: PullRequestReviewDecision | null;
     };
 
+/** Comments and approval are recorded once, so a push must not drop the wake that reports them. */
+export const outlivesHead = (change: PullRequestWatchChange) =>
+  change.kind === "remarks" || change.kind === "approval-changed";
+
 export interface PullRequestWatchReport {
   readonly changes: ReadonlyArray<PullRequestWatchChange>;
   readonly next: ThreadPullRequestWatch;

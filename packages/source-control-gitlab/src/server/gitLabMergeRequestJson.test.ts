@@ -685,4 +685,18 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
     // A target branch moving on leaves merge_status at can_be_merged on fast-forward projects.
     expect(read({ detailedMergeStatus: "NEED_REBASE" })?.status).not.toBe(base?.status);
   });
+
+  it("moves approval and requested changes into status", () => {
+    const unapproved = read({ approved: false, approvedBy: { nodes: [] } });
+    const approved = read({ approved: true, approvedBy: { nodes: [{ username: "reviewer" }] } });
+    const changesRequested = read({
+      approved: false,
+      approvedBy: { nodes: [] },
+      reviewers: { nodes: [{ mergeRequestInteraction: { reviewState: "REQUESTED_CHANGES" } }] },
+    });
+
+    expect(approved?.status).not.toBe(unapproved?.status);
+    expect(changesRequested?.status).not.toBe(unapproved?.status);
+    expect(approved?.remarks).toBe(unapproved?.remarks);
+  });
 });
