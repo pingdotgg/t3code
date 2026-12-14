@@ -15,7 +15,7 @@ export class CommandReceiptStoreWriteError extends Schema.TaggedError<CommandRec
   },
 ) {
   override get message(): string {
-    return `Failed to write orchestration V2 command receipt ${this.commandId}.`;
+    return `Failed to write orchestration command receipt ${this.commandId}.`;
   }
 }
 
@@ -27,7 +27,7 @@ export class CommandReceiptStoreReadError extends Schema.TaggedError<CommandRece
   },
 ) {
   override get message(): string {
-    return `Failed to read orchestration V2 command receipt ${this.commandId}.`;
+    return `Failed to read orchestration command receipt ${this.commandId}.`;
   }
 }
 

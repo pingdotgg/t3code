@@ -278,7 +278,7 @@ export function isFoldableWorkItem(item: HistoryRow["item"]): boolean {
   );
 }
 
-/** A turn row beyond work items that v2 deferral can fold inside a completed run. */
+/** A turn row beyond work items that deferral can fold inside a completed run. */
 export function isFoldableTurnItemCandidate(item: HistoryRow["item"]): boolean {
   return (
     item.runId != null &&

@@ -68,7 +68,7 @@ export function SecretRequestCard(props: {
           : MinusIcon;
     return (
       <WorkLogRow
-        data-v2-item-type={item.type}
+        data-item-type={item.type}
         icon={<Icon className="size-3.5 text-icon-muted" aria-hidden />}
         wrapLabel
         label={
@@ -216,7 +216,7 @@ function PendingSecretRequestForm(props: {
 
   return (
     <form
-      data-v2-item-type={item.type}
+      data-item-type={item.type}
       className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
       onSubmit={onSubmit}
       autoComplete="off"

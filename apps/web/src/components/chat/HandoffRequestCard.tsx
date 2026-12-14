@@ -52,7 +52,7 @@ export function HandoffRequestCard(props: {
     display.kind === "pending-elsewhere" ? LockIcon : display.accepted ? CheckIcon : MinusIcon;
   return (
     <WorkLogRow
-      data-v2-item-type={props.item.type}
+      data-item-type={props.item.type}
       icon={<Icon className="size-3.5 text-icon-muted" aria-hidden />}
       label={
         <>
@@ -191,7 +191,7 @@ function PendingHandoffRequest(props: {
 
   return (
     <section
-      data-v2-item-type={item.type}
+      data-item-type={item.type}
       aria-label={m(TITLE)}
       className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
     >

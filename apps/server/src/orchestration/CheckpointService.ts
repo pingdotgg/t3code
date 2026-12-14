@@ -454,7 +454,7 @@ export const layer: Layer.Layer<
           isRepository ? ("repository" as const) : ("missing" as const),
         ),
         Effect.catch((cause) =>
-          Effect.logWarning("orchestration V2 checkpoint repository probe failed", {
+          Effect.logWarning("orchestration checkpoint repository probe failed", {
             scopeId: scope.id,
             cause: String(cause),
           }).pipe(Effect.as("error" as const)),
@@ -488,7 +488,7 @@ export const layer: Layer.Layer<
       const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
       if (Option.isNone(timeouts) || timeouts.value < 2) return false;
       yield* Effect.logWarning(
-        "orchestration V2 checkpoint baseline skipped after repeated capture timeouts",
+        "orchestration checkpoint baseline skipped after repeated capture timeouts",
         { scopeId: input.scope.id, ordinalWithinScope: input.ordinalWithinScope },
       );
       return true;
@@ -632,7 +632,7 @@ export const layer: Layer.Layer<
                   .pipe(
                     Effect.map((exists) => (exists ? ("ready" as const) : ("missing" as const))),
                     Effect.catch((cause) =>
-                      Effect.logWarning("orchestration V2 baseline ref lookup failed", {
+                      Effect.logWarning("orchestration baseline ref lookup failed", {
                         scopeId: input.scope.id,
                         checkpointRef,
                         cause: String(cause),
@@ -743,7 +743,7 @@ export const layer: Layer.Layer<
                   .pipe(Effect.as({ status: "ready" as const }));
           const captured: Captured = timedOutWhileWaiting
             ? yield* Effect.logWarning(
-                "orchestration V2 checkpoint capture skipped after a capture timed out in its folder",
+                "orchestration checkpoint capture skipped after a capture timed out in its folder",
                 { scopeId: input.scope.id, checkpointRef },
               ).pipe(Effect.as({ status: "error" as const }))
             : yield* snapshot.pipe(
@@ -752,7 +752,7 @@ export const layer: Layer.Layer<
                     Effect.succeed({ status: "missing" as const }),
                 }),
                 Effect.catch((cause) =>
-                  Effect.logWarning("orchestration V2 checkpoint capture failed", {
+                  Effect.logWarning("orchestration checkpoint capture failed", {
                     scopeId: input.scope.id,
                     checkpointRef,
                     cause: String(cause),
@@ -790,7 +790,7 @@ export const layer: Layer.Layer<
                   })
                   .pipe(
                     Effect.catch((cause) =>
-                      Effect.logWarning("orchestration V2 previous checkpoint ref lookup failed", {
+                      Effect.logWarning("orchestration previous checkpoint ref lookup failed", {
                         scopeId: input.scope.id,
                         checkpointRef: previousCheckpointRef,
                         cause: String(cause),
@@ -820,7 +820,7 @@ export const layer: Layer.Layer<
                   }),
                   checkpointStore.listAuthoredPaths(refs).pipe(
                     Effect.catch((cause) =>
-                      Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
+                      Effect.logWarning("orchestration checkpoint authored paths failed", {
                         scopeId: input.scope.id,
                         checkpointRef,
                         cause: String(cause),
@@ -839,7 +839,7 @@ export const layer: Layer.Layer<
                       })),
                   ),
                   Effect.catch((cause) =>
-                    Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
+                    Effect.logWarning("orchestration checkpoint diff summary failed", {
                       scopeId: input.scope.id,
                       checkpointRef,
                       cause: String(cause),
@@ -1039,7 +1039,7 @@ export const layer: Layer.Layer<
         (effect, input) =>
           effect.pipe(
             Effect.catch((cause) =>
-              Effect.logWarning("orchestration V2 repository checkpoint scopes unavailable", {
+              Effect.logWarning("orchestration repository checkpoint scopes unavailable", {
                 threadId: input.rootScope.threadId,
                 cause,
               }).pipe(Effect.as(null)),
@@ -1067,7 +1067,7 @@ export const layer: Layer.Layer<
                 VcsUnsupportedOperationError: () => Effect.void,
               }),
               Effect.catch((cause) =>
-                Effect.logWarning("orchestration V2 repository baseline capture failed", {
+                Effect.logWarning("orchestration repository baseline capture failed", {
                   scopeId: scope.id,
                   cause,
                 }),
@@ -1077,7 +1077,7 @@ export const layer: Layer.Layer<
         ).pipe(Effect.timeoutOption(BASELINE_CAPTURE_BUDGET));
         if (Option.isNone(captured)) {
           yield* Effect.logWarning(
-            "orchestration V2 repository baselines ran out of time; the rest start without one",
+            "orchestration repository baselines ran out of time; the rest start without one",
             { scopeCount: input.scopes.length },
           );
         }
@@ -1206,7 +1206,7 @@ export const layer: Layer.Layer<
               }),
             ).pipe(
               Effect.catch((cause) =>
-                Effect.logWarning("orchestration V2 stale repository snapshots kept", {
+                Effect.logWarning("orchestration stale repository snapshots kept", {
                   scopeId: scope.id,
                   cause: String(cause),
                 }),

@@ -17,7 +17,7 @@ export class ProviderAdapterDriverCreateError extends Schema.TaggedError<Provide
   },
 ) {
   override get message(): string {
-    return `Failed to create orchestration-v2 provider adapter ${this.instanceId} (${this.driver}): ${this.detail}`;
+    return `Failed to create provider adapter ${this.instanceId} (${this.driver}): ${this.detail}`;
   }
 }
 

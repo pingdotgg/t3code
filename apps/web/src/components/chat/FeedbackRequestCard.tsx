@@ -48,7 +48,7 @@ export function FeedbackRequestCard(props: {
           ? CheckIcon
           : MinusIcon;
     return (
-      <Collapsible data-v2-item-type={item.type}>
+      <Collapsible data-item-type={item.type}>
         <CollapsibleTrigger
           render={
             <WorkLogButton
@@ -119,7 +119,7 @@ function PendingFeedbackRequest(props: {
 
   return (
     <section
-      data-v2-item-type={props.item.type}
+      data-item-type={props.item.type}
       aria-label={m(TITLE)}
       className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
     >

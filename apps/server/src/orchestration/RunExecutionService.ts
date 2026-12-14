@@ -654,7 +654,7 @@ export class RunExecutionStartError extends Schema.TaggedError<RunExecutionStart
   },
 ) {
   override get message(): string {
-    return `Failed to start orchestration V2 run execution ${this.runId}.`;
+    return `Failed to start orchestration run execution ${this.runId}.`;
   }
 }
 
@@ -668,7 +668,7 @@ export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionInge
   },
 ) {
   override get message(): string {
-    return `Failed while ingesting orchestration V2 run execution ${this.runId}.`;
+    return `Failed while ingesting orchestration run execution ${this.runId}.`;
   }
 }
 const isRunExecutionIngestError = Schema.is(RunExecutionIngestError);
@@ -1190,7 +1190,7 @@ export const layer: Layer.Layer<
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
               : Effect.logWarning(
-                  "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
+                  "orchestration checkpoint baseline capture failed; starting provider without a baseline",
                   { runId: input.run.id, cause },
                 ),
           ),
@@ -1264,7 +1264,7 @@ export const layer: Layer.Layer<
               if (Cause.hasInterruptsOnly(cause)) {
                 return yield* Effect.failCause(cause);
               }
-              yield* Effect.logError("orchestration V2 run preparation failed", {
+              yield* Effect.logError("orchestration run preparation failed", {
                 runId: input.run.id,
                 cause,
               });
@@ -1588,7 +1588,7 @@ export const layer: Layer.Layer<
                 (cause) => !Cause.hasInterruptsOnly(cause),
                 (cause) =>
                   Effect.logWarning(
-                    "orchestration V2 failed to end work lost with the provider runtime",
+                    "orchestration failed to end work lost with the provider runtime",
                     { runId: input.run.id, cause },
                   ),
               ),
@@ -2119,7 +2119,7 @@ export const layer: Layer.Layer<
                   (cause) => !Cause.hasInterruptsOnly(cause),
                   (cause) =>
                     Effect.logWarning(
-                      "orchestration V2 failed to interrupt a provider turn that started after Stop",
+                      "orchestration failed to interrupt a provider turn that started after Stop",
                       { runId: input.run.id, cause },
                     ),
                 ),
@@ -2300,7 +2300,7 @@ export const layer: Layer.Layer<
                         (settleCause) => !Cause.hasInterruptsOnly(settleCause),
                         (settleCause) =>
                           Effect.logWarning(
-                            "orchestration V2 failed to settle a run after its workspace handoff",
+                            "orchestration failed to settle a run after its workspace handoff",
                             { runId: input.run.id, cause: settleCause },
                           ).pipe(Effect.as(false)),
                       ),
@@ -2311,7 +2311,7 @@ export const layer: Layer.Layer<
                       return;
                     }
                   }
-                  yield* Effect.logWarning("orchestration V2 provider event ingestion failed", {
+                  yield* Effect.logWarning("orchestration provider event ingestion failed", {
                     runId: input.run.id,
                     cause,
                   });
@@ -2343,7 +2343,7 @@ export const layer: Layer.Layer<
                             // its fiber, not this one: Effect never hands a fiber its own interrupt.
                             Effect.catchCause((interruptCause) =>
                               Effect.logWarning(
-                                "orchestration V2 failed to interrupt turn after ingestion failure",
+                                "orchestration failed to interrupt turn after ingestion failure",
                                 { runId: input.run.id, cause: interruptCause },
                               ).pipe(Effect.as(false)),
                             ),
@@ -2386,7 +2386,7 @@ export const layer: Layer.Layer<
                           (loadCause) => !Cause.hasInterruptsOnly(loadCause),
                           (loadCause) =>
                             Effect.logWarning(
-                              "orchestration V2 failed to read tool calls lost with the provider runtime",
+                              "orchestration failed to read tool calls lost with the provider runtime",
                               { runId: input.run.id, cause: loadCause },
                             ).pipe(Effect.as([])),
                         ),
@@ -2443,14 +2443,11 @@ export const layer: Layer.Layer<
                         }
                         const now = yield* DateTime.now;
                         if (DateTime.isGreaterThanOrEqualTo(now, nextRetryWarningAt)) {
-                          yield* Effect.logWarning(
-                            "orchestration V2 run failure finalization retry",
-                            {
-                              runId: input.run.id,
-                              attemptId: input.attempt.id,
-                              cause: writeCause,
-                            },
-                          );
+                          yield* Effect.logWarning("orchestration run failure finalization retry", {
+                            runId: input.run.id,
+                            attemptId: input.attempt.id,
+                            cause: writeCause,
+                          });
                           // Persistent storage failures must not flood the same disk.
                           nextRetryWarningAt = DateTime.add(now, { minutes: 10 });
                         }
@@ -2596,7 +2593,7 @@ export const layer: Layer.Layer<
             ),
           ),
           Effect.catchCause((cause) =>
-            Effect.logError("orchestration V2 provider turn start failed", {
+            Effect.logError("orchestration provider turn start failed", {
               runId: input.run.id,
               cause,
             }).pipe(

@@ -289,16 +289,16 @@
         Kit.stagger("delegated >> [data-assistant-citation-source] p", 3.75, 0.25, "rise", {
           y: 16,
         });
-        Kit.pop("delegated >> button[data-v2-item-type=subagent]", 4.4, {
+        Kit.pop("delegated >> button[data-item-type=subagent]", 4.4, {
           from: 0.8,
           origin: "left center",
         });
-        Kit.glow("delegated >> button[data-v2-item-type=subagent]", 4.7, 1.6);
+        Kit.glow("delegated >> button[data-item-type=subagent]", 4.7, 1.6);
         cap("#cap1", 3.6, 7.4);
 
         // 2. Open it read-only, watch it stream
         Kit.slide("watch-install >> [data-workspace-area=panel]", 6.75, { x: 560, dur: 0.55 });
-        Kit.punch("watch-install >> button[data-v2-item-type=subagent]", 6.75, 1.04);
+        Kit.punch("watch-install >> button[data-item-type=subagent]", 6.75, 1.04);
         Kit.stagger(
           "watch-done >> [data-workspace-area=panel] [data-assistant-citation-source] :is(p, li)",
           11.6,
@@ -347,8 +347,8 @@
               ease: "cubic-bezier(.3,1.2,.4,1)",
             },
             { t: 3.2, on: "ask-typed >> [data-chat-composer-form]", s: 1.75 },
-            { t: 3.75, on: "delegated >> button[data-v2-item-type=subagent]", s: 1.65, y: 400 },
-            { t: 6.4, on: "delegated >> button[data-v2-item-type=subagent]", s: 1.65, y: 400 },
+            { t: 3.75, on: "delegated >> button[data-item-type=subagent]", s: 1.65, y: 400 },
+            { t: 6.4, on: "delegated >> button[data-item-type=subagent]", s: 1.65, y: 400 },
             { t: 7.1, on: "watch-install >> [data-workspace-area=panel]", s: 1.6, y: 560 },
             { t: 12.5, on: "watch-done >> [data-workspace-area=panel]", s: 1.6, y: 560 },
             {
@@ -381,7 +381,7 @@
             { t: 5.4 },
             {
               t: 6.4,
-              at: "delegated >> button[data-v2-item-type=subagent]",
+              at: "delegated >> button[data-item-type=subagent]",
               dx: -120,
               click: true,
             },

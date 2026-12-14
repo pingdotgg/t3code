@@ -1459,7 +1459,7 @@ export const subscribeOrchestrationThread = Effect.fn("ws.orchestration.subscrib
             (cause) =>
               new OrchestrationGetThreadProjectionError({
                 threadId: input.threadId,
-                message: `Failed while streaming orchestration V2 thread ${input.threadId}`,
+                message: `Failed while streaming orchestration thread ${input.threadId}`,
                 cause,
               }),
           ),
@@ -1487,7 +1487,7 @@ export const subscribeOrchestrationThread = Effect.fn("ws.orchestration.subscrib
             (cause) =>
               new OrchestrationGetThreadProjectionError({
                 threadId: input.threadId,
-                message: `Failed while replaying orchestration V2 thread ${input.threadId}`,
+                message: `Failed while replaying orchestration thread ${input.threadId}`,
                 cause,
               }),
           ),
@@ -1525,7 +1525,7 @@ export const subscribeOrchestrationThread = Effect.fn("ws.orchestration.subscrib
           (cause) =>
             new OrchestrationGetThreadProjectionError({
               threadId: input.threadId,
-              message: `Failed to load orchestration V2 thread ${input.threadId}`,
+              message: `Failed to load orchestration thread ${input.threadId}`,
               cause,
             }),
         ),
@@ -1560,7 +1560,7 @@ export const subscribeOrchestrationThread = Effect.fn("ws.orchestration.subscrib
           (cause) =>
             new OrchestrationGetThreadProjectionError({
               threadId: input.threadId,
-              message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
+              message: `Failed to prepare orchestration thread ${input.threadId} replay`,
               cause,
             }),
         ),
@@ -1570,7 +1570,7 @@ export const subscribeOrchestrationThread = Effect.fn("ws.orchestration.subscrib
           (cause) =>
             new OrchestrationGetThreadProjectionError({
               threadId: input.threadId,
-              message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
+              message: `Failed to prepare orchestration thread ${input.threadId} replay`,
               cause,
             }),
         ),
@@ -1594,7 +1594,7 @@ export const subscribeOrchestrationThread = Effect.fn("ws.orchestration.subscrib
             (cause) =>
               new OrchestrationGetThreadProjectionError({
                 threadId: input.threadId,
-                message: `Failed to measure orchestration V2 thread ${input.threadId} replay`,
+                message: `Failed to measure orchestration thread ${input.threadId} replay`,
                 cause,
               }),
           ),
@@ -1612,7 +1612,7 @@ export const subscribeOrchestrationThread = Effect.fn("ws.orchestration.subscrib
             (cause) =>
               new OrchestrationGetThreadProjectionError({
                 threadId: input.threadId,
-                message: `Failed to locate recreated orchestration V2 thread ${input.threadId}`,
+                message: `Failed to locate recreated orchestration thread ${input.threadId}`,
                 cause,
               }),
           ),
@@ -1630,7 +1630,7 @@ export const subscribeOrchestrationThread = Effect.fn("ws.orchestration.subscrib
               (cause) =>
                 new OrchestrationGetThreadProjectionError({
                   threadId: input.threadId,
-                  message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
+                  message: `Failed to prepare orchestration thread ${input.threadId} replay`,
                   cause,
                 }),
             ),
@@ -2790,7 +2790,7 @@ export const layerWsRpc = (
                     return new OrchestrationDispatchRpcError({
                       commandId: command.commandId,
                       commandType: command.type,
-                      message: detail ?? "Failed to dispatch orchestration V2 command",
+                      message: detail ?? "Failed to dispatch orchestration command",
                       ...(detail === undefined ? {} : { detail }),
                       cause,
                     });
@@ -3032,7 +3032,7 @@ export const layerWsRpc = (
                   (cause) =>
                     new OrchestrationGetThreadProjectionError({
                       threadId: input.threadId,
-                      message: `Failed to load orchestration V2 thread ${input.threadId}`,
+                      message: `Failed to load orchestration thread ${input.threadId}`,
                       cause,
                     }),
                 ),

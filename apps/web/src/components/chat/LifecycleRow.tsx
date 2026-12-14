@@ -145,7 +145,7 @@ export function LifecycleRow(props: {
     if (props.resourceSummary) {
       return (
         <div
-          data-v2-item-type={item.type}
+          data-item-type={item.type}
           className="flex min-w-0 items-center gap-3 rounded-lg border border-border/60 p-3"
         >
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60">
@@ -169,7 +169,7 @@ export function LifecycleRow(props: {
     }
     return (
       <WorkLogRow
-        data-v2-item-type={item.type}
+        data-item-type={item.type}
         icon={<T3Wordmark className="size-4 text-icon-muted" aria-hidden />}
         label={
           item.title ? (
@@ -514,7 +514,7 @@ function SubagentTimelineLink(props: {
     completedAt: isoOrNull(agent?.completedAt ?? props.completedAt),
   };
   const row = {
-    "data-v2-item-type": "subagent",
+    "data-item-type": "subagent",
     "aria-description": statusLabel,
     icon: (
       <EnvironmentSubagentAvatar

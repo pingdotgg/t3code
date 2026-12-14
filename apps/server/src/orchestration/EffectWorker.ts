@@ -845,7 +845,7 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutbox;
       const executor = yield* OrchestrationEffectExecutor;
-      const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
+      const workerId = options.workerId ?? `orchestration:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
       const wasCancelled = (effectId: string) =>
         outbox.get(effectId).pipe(

@@ -539,11 +539,11 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
 
 function providerConstraints(
   provider: ServerProvider | undefined,
-  supportsOrchestrationV2: boolean,
+  hasAdapter: boolean,
 ): ReadonlyArray<string> {
   const constraints: Array<string> = [];
-  if (!supportsOrchestrationV2) {
-    constraints.push("No V2 provider adapter is registered.");
+  if (!hasAdapter) {
+    constraints.push("No provider adapter is registered.");
   }
   if (provider === undefined) return constraints;
   if (!isProviderAvailable(provider)) {
@@ -1921,7 +1921,7 @@ const make = Effect.gen(function* () {
       if (candidates.length === 0) {
         return yield* failure(
           "provider_unavailable",
-          `No V2 provider adapter is registered for driver ${requestedDriver}.`,
+          `No provider adapter is registered for driver ${requestedDriver}.`,
         );
       }
       const healthyCandidates = candidates.filter(
@@ -1950,7 +1950,7 @@ const make = Effect.gen(function* () {
         return yield* failure(
           "provider_unavailable",
           healthyCandidates.length === 0
-            ? `No available V2 provider instance for driver ${requestedDriver}.`
+            ? `No available provider instance for driver ${requestedDriver}.`
             : `No instance of driver ${requestedDriver} is enabled for this project.`,
         );
       }

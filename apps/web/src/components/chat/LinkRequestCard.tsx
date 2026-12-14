@@ -88,7 +88,7 @@ export function LinkRequestCard(props: {
             : MinusIcon;
     return (
       <WorkLogRow
-        data-v2-item-type={item.type}
+        data-item-type={item.type}
         icon={<Icon className="size-3.5 text-icon-muted" aria-hidden />}
         label={display.label}
       />
@@ -136,7 +136,7 @@ function PendingLinkRequest(props: {
 
   return (
     <div
-      data-v2-item-type={item.type}
+      data-item-type={item.type}
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
     >
       <div className="flex min-w-0 flex-col gap-1">

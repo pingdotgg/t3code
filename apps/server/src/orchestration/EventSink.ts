@@ -55,7 +55,7 @@ export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>
   },
 ) {
   override get message(): string {
-    return `Failed to write ${this.eventCount} orchestration V2 event(s).`;
+    return `Failed to write ${this.eventCount} orchestration event(s).`;
   }
 }
 
@@ -69,8 +69,8 @@ export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamErro
 ) {
   override get message(): string {
     return this.threadId === undefined
-      ? "Failed to stream orchestration V2 events."
-      : `Failed to stream orchestration V2 events for thread ${this.threadId}.`;
+      ? "Failed to stream orchestration events."
+      : `Failed to stream orchestration events for thread ${this.threadId}.`;
   }
 }
 

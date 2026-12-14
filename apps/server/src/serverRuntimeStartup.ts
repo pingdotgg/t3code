@@ -163,7 +163,7 @@ const recordStartupHeartbeat = Effect.gen(function* () {
       threadCount,
     })),
     Effect.catch((cause) =>
-      Effect.logWarning("failed to gather V2 startup counts for telemetry", {
+      Effect.logWarning("failed to gather startup counts for telemetry", {
         cause,
       }).pipe(
         Effect.as({
@@ -583,7 +583,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     }
     const { recovery, bootstrap: bootstrapTargets } = yield* runOrderedStartupPhases({
       importLegacyShells: runStartupPhase(
-        "orchestration-v2.legacy-v1.import-shells",
+        "orchestration.legacy-v1.import-shells",
         legacyV1ThreadImporter.reconcileShells.pipe(
           Effect.tap((summary) =>
             summary.importedThreadCount === 0
@@ -592,13 +592,13 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           ),
         ),
       ),
-      recover: runStartupPhase("orchestration-v2.recovery", providerRuntimeRecovery.recover),
+      recover: runStartupPhase("orchestration.recovery", providerRuntimeRecovery.recover),
       recoverDelegatedTasks: runStartupPhase(
-        "orchestration-v2.delegated-tasks.recover",
+        "orchestration.delegated-tasks.recover",
         orchestrator.recoverDelegatedTasks,
       ),
       startEffectWorker: runStartupPhase(
-        "orchestration-v2.effect-worker.start",
+        "orchestration.effect-worker.start",
         startEffectWorkerWithRelay({
           runWorker: EffectWorker.runDaemon,
           startRelay: agentAwarenessRelay.start(),

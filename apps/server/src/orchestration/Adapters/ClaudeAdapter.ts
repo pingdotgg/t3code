@@ -14594,7 +14594,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (context === null) {
             return {
               behavior: "deny",
-              message: "Claude V2 adapter has no active turn for this tool request.",
+              message: "Claude adapter has no active turn for this tool request.",
               toolUseID: callbackOptions.toolUseID,
             } satisfies PermissionResult;
           }
@@ -17795,7 +17795,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({
                 driver: CLAUDE_PROVIDER,
                 providerThreadId: snapshotInput.providerThread.id,
-                cause: "Claude V2 adapter does not implement snapshots.",
+                cause: "Claude adapter does not implement snapshots.",
               }),
             ),
           rollbackThread: Effect.fn("ClaudeAdapter.rollbackThread")(

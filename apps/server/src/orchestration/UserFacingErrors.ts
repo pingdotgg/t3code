@@ -4,7 +4,7 @@ import * as SqlError from "effect/sql/SqlError";
 
 const GENERIC_ERROR_PREFIXES = [
   "Failed to dispatch orchestration V2 command",
-  "Failed to dispatch orchestration command ",
+  "Failed to dispatch orchestration command",
   "Provider adapter failed while dispatching orchestration command ",
 ];
 

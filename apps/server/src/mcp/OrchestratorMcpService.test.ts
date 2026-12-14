@@ -1906,7 +1906,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.isFalse(disabledWithoutAdapter!.canRunChildTask);
           assert.isFalse(disabledWithoutAdapter!.canRunCrossProviderChildTask);
           assert.deepEqual(disabledWithoutAdapter!.constraints, [
-            "No V2 provider adapter is registered.",
+            "No provider adapter is registered.",
             "Provider instance is disabled.",
           ]);
 
@@ -1915,7 +1915,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.isFalse(fork!.canRunChildTask);
           assert.isFalse(fork!.canRunCrossProviderChildTask);
           assert.deepEqual(fork!.constraints, [
-            "No V2 provider adapter is registered.",
+            "No provider adapter is registered.",
             "Driver 'forkOnly' is not registered in this build.",
             "Provider instance is disabled.",
           ]);
@@ -3315,7 +3315,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 const expectedMessage =
                   `Provider ${codexInstanceId} cannot run a child task: ` +
                   (testCase.name === "explicit-disabled-without-adapter"
-                    ? "No V2 provider adapter is registered. "
+                    ? "No provider adapter is registered. "
                     : "") +
                   "Provider instance is disabled.";
                 assert.equal(error.message, expectedMessage);

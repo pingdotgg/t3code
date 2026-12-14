@@ -4107,7 +4107,7 @@ const makeOrchestrator = Effect.fn("orchestration.Orchestrator.layer")(function*
         return true;
       }).pipe(
         Effect.catch((cause) =>
-          Effect.logWarning("Failed to resume queued V2 run after recovery", {
+          Effect.logWarning("Failed to resume queued run after recovery", {
             threadId,
             cause,
           }).pipe(Effect.as(false)),
@@ -19232,7 +19232,7 @@ const makeOrchestrator = Effect.fn("orchestration.Orchestrator.layer")(function*
           )
           .pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
+              Effect.logWarning("Failed to start the next queued run", { threadId, cause }),
             ),
           );
       }
@@ -19241,7 +19241,7 @@ const makeOrchestrator = Effect.fn("orchestration.Orchestrator.layer")(function*
     (effect, stored, _afterCaptureFailure?: boolean) =>
       effect.pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to react to V2 run update", {
+          Effect.logWarning("Failed to react to run update", {
             threadId: stored.event.threadId,
             sequence: stored.sequence,
             cause,
