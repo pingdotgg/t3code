@@ -264,17 +264,34 @@ function buildAskQuestionOptions(
   return { options, labelToConst };
 }
 
+const ATTACHMENT_REFERENCE_LINE =
+  /^Attached (?:file|image) "(?:\\.|[^"\\])*": "(?:\\.|[^"\\])*"(?: \(text extracted to: "(?:\\.|[^"\\])*"\))?$/;
+
+function isAttachmentReferenceBlock(value: string): boolean {
+  return (
+    value.length > 0 && value.split("\n").every((line) => ATTACHMENT_REFERENCE_LINE.test(line))
+  );
+}
+
 function splitSingleSelectAttachmentAnswer(
   answer: string,
   labelToConst: ReadonlyMap<string, string>,
 ): { readonly constValue: string; readonly attachments: string } | undefined {
+  let best:
+    | { readonly length: number; readonly constValue: string; readonly attachments: string }
+    | undefined;
   for (const [label, constValue] of labelToConst) {
+    if (best !== undefined && label.length <= best.length) continue;
     const prefix = `${label}\n\n`;
     if (!answer.startsWith(prefix)) continue;
     const attachments = answer.slice(prefix.length);
-    if (attachments.startsWith("Attached ")) return { constValue, attachments };
+    if (isAttachmentReferenceBlock(attachments)) {
+      best = { length: label.length, constValue, attachments };
+    }
   }
-  return undefined;
+  return best === undefined
+    ? undefined
+    : { constValue: best.constValue, attachments: best.attachments };
 }
 
 /**
