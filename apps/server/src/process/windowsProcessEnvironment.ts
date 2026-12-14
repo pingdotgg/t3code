@@ -27,17 +27,6 @@ export interface WindowsProcessEnvironment {
   readonly commandLine: string;
 }
 
-export type WindowsProcessEnvironmentQuery = (
-  pids: ReadonlyArray<number>,
-  variable: string,
-) => Effect.Effect<ReadonlyMap<number, WindowsProcessEnvironment> | null>;
-
-/** Replaces native PEB reads. Tests set it to inspect Windows listeners without real PIDs. */
-export const Query = Context.Reference<WindowsProcessEnvironmentQuery | undefined>(
-  "t3/process/windowsProcessEnvironment/Query",
-  { defaultValue: () => undefined },
-);
-
 /** Lazily loads `ffi-rs` and opens kernel32/ntdll on first use; returns null if unavailable. */
 export const NativeBinding = Context.Reference<typeof import("ffi-rs") | null>(
   "t3/process/windowsProcessEnvironment/NativeBinding",
@@ -240,8 +229,6 @@ export const queryWindowsProcessEnvironments = Effect.fn("windowsProcessEnvironm
     variable: string,
   ) {
     if (pids.length === 0) return new Map<number, WindowsProcessEnvironment>();
-    const override = yield* Query;
-    if (override !== undefined) return yield* override(pids, variable);
     const platform = yield* HostProcess.Platform;
     const arch = yield* HostProcess.Architecture;
     if (platform === "win32" && (arch === "x64" || arch === "arm64")) {
