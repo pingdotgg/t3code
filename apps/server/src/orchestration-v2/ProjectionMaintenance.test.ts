@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  ContextTransferId,
   EventId,
   MessageId,
   NodeId,
@@ -1258,4 +1259,363 @@ it.effect(
         }
       }
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "skips previously compacted cold threads until new events arrive or threads cross the cold cutoff",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+
+      const initialNow = yield* DateTime.now;
+      const coldThread = makeThread(ThreadId.make("thread:cold-incremental"), initialNow);
+      const hugeOutput = `HEADER\n${"x".repeat(60_000)}\nTAIL_SUMMARY`;
+      const commandEvent = (
+        threadId: ThreadId,
+        suffix: string,
+        ordinal: number,
+        output: string,
+        at: DateTime.Utc,
+      ): OrchestrationV2DomainEvent => ({
+        id: EventId.make(`event:cold-inc:${threadId}:${suffix}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: at,
+        payload: {
+          id: TurnItemId.make(`turn-item:cold-inc:${threadId}:${suffix}`),
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: `cold inc ${suffix}`,
+          type: "command_execution",
+          input: "pnpm test",
+          output,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        },
+      });
+
+      yield* sink.write({
+        events: [
+          { ...threadCreated(coldThread, initialNow), id: EventId.make("event:cold-inc:created") },
+          ...Array.from({ length: 104 }, (_, index) =>
+            commandEvent(coldThread.id, `small-${index}`, index + 1, "small output", initialNow),
+          ),
+          commandEvent(coldThread.id, "big-1", 105, hugeOutput, initialNow),
+        ],
+      });
+
+      yield* TestClock.adjust("36 hours");
+      const agingNow = yield* DateTime.now;
+      const agingThread = makeThread(ThreadId.make("thread:cold-incremental-aging"), agingNow);
+      yield* sink.write({
+        events: [
+          {
+            ...threadCreated(agingThread, agingNow),
+            id: EventId.make("event:cold-inc-aging:created"),
+          },
+          commandEvent(agingThread.id, "aging-big", 1, hugeOutput, agingNow),
+        ],
+      });
+
+      yield* TestClock.adjust("156 hours");
+      let pages = 0;
+      const countPages = Effect.sync(() => {
+        pages += 1;
+      });
+
+      const pass1 = yield* maintenance.pruneEventStore(countPages);
+      assert.equal(pass1.compactedTurnItemCount, 1);
+      // 2 from pruneImportedLegacyHistory + 2 pages for 105 turn items on coldThread.
+      assert.equal(pages, 4);
+
+      pages = 0;
+      const pass2 = yield* maintenance.pruneEventStore(countPages);
+      assert.equal(pass2.compactedTurnItemCount, 0);
+      assert.equal(pages, 2);
+
+      yield* TestClock.adjust("6 hours");
+      pages = 0;
+      const pass3 = yield* maintenance.pruneEventStore(countPages);
+      assert.equal(pass3.compactedTurnItemCount, 0);
+      assert.equal(pages, 2);
+
+      yield* sink.write({
+        events: [commandEvent(coldThread.id, "big-2", 106, hugeOutput, initialNow)],
+      });
+
+      pages = 0;
+      const pass4 = yield* maintenance.pruneEventStore(countPages);
+      assert.equal(pass4.compactedTurnItemCount, 1);
+      assert.equal(pages, 4);
+
+      const newItem = (yield* projections.getThreadProjection(coldThread.id)).turnItems.find(
+        (item) => item.id === TurnItemId.make(`turn-item:cold-inc:${coldThread.id}:big-2`),
+      );
+      assert.equal(newItem?.type, "command_execution");
+      if (newItem?.type === "command_execution") {
+        assert.include(newItem.output ?? "", "output compacted from history");
+      }
+
+      // agingThread crosses the 7-day threshold without any new events written after creation.
+      yield* TestClock.adjust("1 day");
+      const pass5 = yield* maintenance.pruneEventStore();
+      assert.equal(pass5.compactedTurnItemCount, 1);
+
+      const agedItem = (yield* projections.getThreadProjection(agingThread.id)).turnItems[0];
+      assert.equal(agedItem?.type, "command_execution");
+      if (agedItem?.type === "command_execution") {
+        assert.include(agedItem.output ?? "", "output compacted from history");
+      }
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("re-scans a cold thread once a pending merge_back transfer completes", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+
+    const initialNow = yield* DateTime.now;
+    const sourceThread = makeThread(ThreadId.make("thread:cold-merge-back-source"), initialNow);
+    const targetThread = makeThread(ThreadId.make("thread:cold-merge-back-target"), initialNow);
+    const transferId = ContextTransferId.make("transfer:cold-merge-back");
+    const hugeOutput = `HEADER\n${"x".repeat(60_000)}\nTAIL_SUMMARY`;
+    const baseTransfer = {
+      id: transferId,
+      type: "merge_back" as const,
+      sourceThreadId: sourceThread.id,
+      targetThreadId: targetThread.id,
+      sourcePoint: { threadId: sourceThread.id },
+      basePoint: null,
+      sourceProviderInstanceId: providerInstanceId,
+      targetProviderInstanceId: providerInstanceId,
+      targetRunId: null,
+      resolution: null,
+      createdBy: "user" as const,
+      error: null,
+      createdAt: initialNow,
+    };
+    yield* sink.write({
+      events: [
+        {
+          ...threadCreated(sourceThread, initialNow),
+          id: EventId.make("event:cold-merge-back:source-created"),
+        },
+        {
+          ...threadCreated(targetThread, initialNow),
+          id: EventId.make("event:cold-merge-back:target-created"),
+        },
+        {
+          id: EventId.make("event:cold-merge-back:cmd"),
+          type: "turn-item.updated",
+          threadId: sourceThread.id,
+          occurredAt: initialNow,
+          payload: {
+            id: TurnItemId.make("turn-item:cold-merge-back:cmd"),
+            threadId: sourceThread.id,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "big command",
+            type: "command_execution",
+            input: "pnpm test",
+            output: hugeOutput,
+            startedAt: initialNow,
+            completedAt: initialNow,
+            updatedAt: initialNow,
+          },
+        },
+        {
+          id: EventId.make("event:cold-merge-back:transfer-pending"),
+          type: "context-transfer.created",
+          threadId: targetThread.id,
+          occurredAt: initialNow,
+          payload: {
+            ...baseTransfer,
+            status: "pending",
+            updatedAt: initialNow,
+            consumedAt: null,
+          },
+        },
+      ],
+    });
+
+    yield* TestClock.adjust("8 days");
+    const pass1 = yield* maintenance.pruneEventStore();
+    assert.equal(pass1.compactedTurnItemCount, 0);
+
+    yield* TestClock.adjust("1 minute");
+    const completedAt = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:cold-merge-back:transfer-consumed"),
+          type: "context-transfer.updated",
+          threadId: targetThread.id,
+          occurredAt: completedAt,
+          payload: {
+            ...baseTransfer,
+            status: "consumed",
+            updatedAt: completedAt,
+            consumedAt: completedAt,
+          },
+        },
+      ],
+    });
+
+    const pass2 = yield* maintenance.pruneEventStore();
+    assert.equal(pass2.compactedTurnItemCount, 1);
+
+    const compacted = (yield* projections.getThreadProjection(sourceThread.id)).turnItems[0];
+    assert.equal(compacted?.type, "command_execution");
+    if (compacted?.type === "command_execution") {
+      assert.include(compacted.output ?? "", "output compacted from history");
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "falls back to full scan and refreshes the cold compaction watermark when invalidated",
+  () =>
+    Effect.forEach(
+      ["stale-schema", "pruned-past-watermark", "clock-rollback"] as const,
+      (mode) =>
+        Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+          const sql = yield* SqlClient.SqlClient;
+
+          const initialNow = yield* DateTime.now;
+          const coldThread = makeThread(ThreadId.make(`thread:cold-fallback:${mode}`), initialNow);
+          const otherThread = makeThread(
+            ThreadId.make(`thread:cold-fallback-other:${mode}`),
+            initialNow,
+          );
+          const hugeOutput = `HEADER\n${"x".repeat(60_000)}\nTAIL_SUMMARY`;
+          yield* sink.write({
+            events: [
+              {
+                ...threadCreated(coldThread, initialNow),
+                id: EventId.make(`event:fallback:${mode}:created`),
+              },
+              {
+                id: EventId.make(`event:fallback:${mode}:cmd`),
+                type: "turn-item.updated",
+                threadId: coldThread.id,
+                occurredAt: initialNow,
+                payload: {
+                  id: TurnItemId.make(`turn-item:fallback:${mode}:cmd`),
+                  threadId: coldThread.id,
+                  runId: null,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "completed",
+                  title: "big command",
+                  type: "command_execution",
+                  input: "pnpm test",
+                  output: hugeOutput,
+                  startedAt: initialNow,
+                  completedAt: initialNow,
+                  updatedAt: initialNow,
+                },
+              },
+              {
+                ...threadCreated(otherThread, initialNow),
+                id: EventId.make(`event:fallback:${mode}:other-created`),
+              },
+            ],
+          });
+
+          yield* TestClock.adjust("8 days");
+          const now = yield* DateTime.now;
+          const nowIso = DateTime.formatIso(now);
+          const metaRows = yield* sql<{ readonly last_sequence: number }>`
+            SELECT last_sequence FROM orchestration_v2_projection_metadata
+            WHERE projection_name = 'thread-projections'
+          `;
+          const projected = metaRows[0]?.last_sequence ?? 0;
+
+          const upsertMeta = (
+            name: string,
+            schemaVersion: number,
+            seq: number,
+            updatedAt: string,
+          ) =>
+            sql`
+              INSERT INTO orchestration_v2_projection_metadata (
+                projection_name, schema_version, last_sequence, updated_at
+              ) VALUES (${name}, ${schemaVersion}, ${seq}, ${updatedAt})
+              ON CONFLICT(projection_name) DO UPDATE SET
+                schema_version = excluded.schema_version,
+                last_sequence = excluded.last_sequence,
+                updated_at = excluded.updated_at
+            `;
+
+          switch (mode) {
+            case "stale-schema":
+              yield* upsertMeta("cold-turn-item-compaction-through", 0, projected, nowIso);
+              break;
+            case "pruned-past-watermark":
+              yield* upsertMeta(
+                OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH,
+                ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+                projected,
+                nowIso,
+              );
+              yield* upsertMeta("cold-turn-item-compaction-through", 1, projected - 1, nowIso);
+              break;
+            case "clock-rollback":
+              yield* upsertMeta(
+                "cold-turn-item-compaction-through",
+                1,
+                projected,
+                DateTime.formatIso(DateTime.add(now, { days: 1 })),
+              );
+              break;
+          }
+
+          const pass = yield* maintenance.pruneEventStore();
+          assert.equal(pass.compactedTurnItemCount, 1);
+
+          const compacted = (yield* projections.getThreadProjection(coldThread.id)).turnItems[0];
+          assert.equal(compacted?.type, "command_execution");
+          if (compacted?.type === "command_execution") {
+            assert.include(compacted.output ?? "", "output compacted from history");
+          }
+
+          const watermarkRows = yield* sql<{
+            readonly schema_version: number;
+            readonly last_sequence: number;
+            readonly updated_at: string;
+          }>`
+            SELECT schema_version, last_sequence, updated_at
+            FROM orchestration_v2_projection_metadata
+            WHERE projection_name = 'cold-turn-item-compaction-through'
+          `;
+          assert.deepEqual(watermarkRows, [
+            { schema_version: 1, last_sequence: projected, updated_at: nowIso },
+          ]);
+        }).pipe(Effect.provide(layerTest)),
+      { discard: true },
+    ),
 );

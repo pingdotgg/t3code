@@ -37,6 +37,7 @@ function setup(
 ) {
   const sourceId = ThreadId.make("source");
   const prs = ["https://github.com/acme/app/pull/1", "https://github.com/acme/app/pull/2"];
+  let currentMergedCount = mergedCount;
   let published = 0;
   let item: WorkItem = {
     id: WorkItemId.make("delivery-1"),
@@ -94,6 +95,10 @@ function setup(
   let mcmFailure: Mcm.McmReleaseError["reason"] | undefined;
   let failWrite = false;
   let enabled = true;
+  let onGetHandler: ((id: WorkItemId) => Effect.Effect<void>) | undefined;
+  let onReadHandler: (() => Effect.Effect<void>) | undefined;
+  let onMcmReadHandler: (() => Effect.Effect<void>) | undefined;
+  let onRecordHandler: ((item: WorkItem) => Effect.Effect<void>) | undefined;
   let detail: RequirementIssueDetail = {
     id: "1",
     url: item.delivery!.issue.url,
@@ -132,7 +137,8 @@ function setup(
                 linkedAt: item.createdAt,
                 stack: null,
                 snapshot: {
-                  state: index < (mergedCount ?? 0) ? ("merged" as const) : ("open" as const),
+                  state:
+                    index < (currentMergedCount ?? 0) ? ("merged" as const) : ("open" as const),
                   title: "Feature",
                   headBranch: "feature",
                   baseBranch: "main",
@@ -149,7 +155,7 @@ function setup(
               reads++;
               readTransitions.push(input.includeTransitions ?? true);
               return detail;
-            }),
+            }).pipe(Effect.tap(() => (onReadHandler ? onReadHandler() : Effect.void))),
           setState: () =>
             failWrite
               ? Effect.fail(
@@ -162,24 +168,24 @@ function setup(
                 }),
         }),
         Layer.mock(Mcm.McmReleaseService)({
-          read: () => {
-            mcmReads++;
-            return mcmFailure === undefined
-              ? Effect.succeed(
-                  (item.delivery?.scope.changedServices ?? [])
-                    .slice(0, published)
-                    .map((service) => ({ ...service, planId: "123", completed: true })),
-                )
-              : Effect.fail(
-                  new Mcm.McmReleaseError({
-                    reason: mcmFailure,
-                    cause: new Error("MCM plan unavailable"),
-                  }),
-                );
-          },
+          read: () =>
+            Effect.gen(function* () {
+              mcmReads++;
+              if (onMcmReadHandler) yield* onMcmReadHandler();
+              if (mcmFailure !== undefined) {
+                return yield* new Mcm.McmReleaseError({
+                  reason: mcmFailure,
+                  cause: new Error("MCM plan unavailable"),
+                });
+              }
+              return (item.delivery?.scope.changedServices ?? [])
+                .slice(0, published)
+                .map((service) => ({ ...service, planId: "123", completed: true }));
+            }),
         }),
         Layer.mock(WorkItems.WorkItemService)({
-          get: () => Effect.succeed(item),
+          get: (id) =>
+            onGetHandler ? onGetHandler(id).pipe(Effect.as(item)) : Effect.succeed(item),
           mutate: () => Effect.succeed({ item, replayed: false }),
           recordDelivery: (_id, version, delivery) =>
             Effect.gen(function* () {
@@ -188,6 +194,7 @@ function setup(
               item = { ...item, delivery, version: item.version + 1 };
               const json = yield* encodeItemJson(item);
               yield* sql`UPDATE work_items SET item_json = ${json} WHERE id = ${item.id}`;
+              if (onRecordHandler) yield* onRecordHandler(item);
               return item;
             }).pipe(
               Effect.mapError((cause) =>
@@ -236,6 +243,21 @@ function setup(
     },
     reopen: () => {
       detail = { ...detail, state: "open", stateCategory: "todo" };
+    },
+    setMergedCount: (count: number) => {
+      currentMergedCount = count;
+    },
+    onGet: (handler: (id: WorkItemId) => Effect.Effect<void>) => {
+      onGetHandler = handler;
+    },
+    onRead: (handler: () => Effect.Effect<void>) => {
+      onReadHandler = handler;
+    },
+    onMcmRead: (handler: () => Effect.Effect<void>) => {
+      onMcmReadHandler = handler;
+    },
+    onRecord: (handler: (updated: WorkItem) => Effect.Effect<void>) => {
+      onRecordHandler = handler;
     },
   };
 }
@@ -784,3 +806,133 @@ it.effect("reads ONES transitions only when completing an open issue", () => {
     expect(test.readTransitions().slice(settled).includes(true)).toBe(false);
   }).pipe(Effect.provide(test.layer), Effect.scoped);
 });
+
+it.effect(
+  "throttles settled delivery background polling to 15 minutes and bypasses on edit or manual refresh",
+  () => {
+    const test = setup("meituan", 2);
+    return Effect.gen(function* () {
+      const gets = yield* Queue.unbounded<WorkItemId>();
+      const issueReads = yield* Queue.unbounded<number>();
+      const mcmReads = yield* Queue.unbounded<number>();
+      const recorded = yield* Queue.unbounded<number>();
+      const sql = yield* SqlClient.SqlClient;
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+
+      yield* TestClock.adjust("0 seconds");
+      const item = test.item();
+      const json = yield* encodeItemJson(item);
+      yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+      test.publish(2);
+      yield* sync.drain();
+      expect(test.closed()).toBe(1);
+      expect(test.item().delivery?.syncedRevision).toBe(1);
+
+      const baselineReads = test.reads();
+      const baselineMcmReads = test.mcmReads();
+      test.onGet((id) => Queue.offer(gets, id));
+      test.onRead(() => Queue.offer(issueReads, test.reads()));
+      test.onMcmRead(() => Queue.offer(mcmReads, test.mcmReads()));
+      test.onRecord((updated) => Queue.offer(recorded, updated.version));
+
+      for (let minute = 1; minute <= 14; minute++) {
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(gets)).toBe(item.id);
+      }
+      expect(test.reads()).toBe(baselineReads);
+      expect(test.mcmReads()).toBe(baselineMcmReads);
+
+      test.reopen();
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+      yield* Queue.take(issueReads);
+      yield* Queue.take(mcmReads);
+      yield* Queue.take(recorded);
+      expect(test.reads()).toBe(baselineReads + 1);
+      expect(test.mcmReads()).toBe(baselineMcmReads + 1);
+      expect(test.item().delivery?.evidence.anomaly).toContain("reopened");
+
+      const readsBeforeEdit = test.reads();
+      const mcmReadsBeforeEdit = test.mcmReads();
+      yield* test.edit();
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+      yield* Queue.take(issueReads);
+      yield* Queue.take(mcmReads);
+      expect(test.reads()).toBe(readsBeforeEdit + 1);
+      expect(test.mcmReads()).toBe(mcmReadsBeforeEdit + 1);
+
+      const readsBeforeManual = test.reads();
+      const mcmReadsBeforeManual = test.mcmReads();
+      yield* sync.refresh(item.id);
+      expect(test.reads()).toBe(readsBeforeManual + 1);
+      expect(test.mcmReads()).toBe(mcmReadsBeforeManual + 1);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect(
+  "throttles awaiting_merge background polling to 5 minutes and wakes immediately once PRs merge",
+  () => {
+    const test = setup("meituan", 0);
+    return Effect.gen(function* () {
+      const gets = yield* Queue.unbounded<WorkItemId>();
+      const issueReads = yield* Queue.unbounded<number>();
+      const mcmReads = yield* Queue.unbounded<number>();
+      const syncedItems = yield* Queue.unbounded<WorkItem>();
+      const sql = yield* SqlClient.SqlClient;
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+
+      yield* TestClock.adjust("0 seconds");
+      const item = test.item();
+      const json = yield* encodeItemJson(item);
+      yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+      test.publish(2);
+      yield* sync.drain();
+      expect(test.closed()).toBe(0);
+
+      const baselineReads = test.reads();
+      const baselineMcmReads = test.mcmReads();
+      test.onGet((id) => Queue.offer(gets, id));
+      test.onRead(() => Queue.offer(issueReads, test.reads()));
+      test.onMcmRead(() => Queue.offer(mcmReads, test.mcmReads()));
+      test.onRecord((updated) =>
+        updated.delivery?.syncedRevision === 1 ? Queue.offer(syncedItems, updated) : Effect.void,
+      );
+
+      for (let minute = 1; minute <= 4; minute++) {
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(gets)).toBe(item.id);
+      }
+      expect(test.reads()).toBe(baselineReads);
+      expect(test.mcmReads()).toBe(baselineMcmReads);
+      expect(test.closed()).toBe(0);
+
+      // After 5 minutes without PR changes, the throttle expires and probes external state once.
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+      yield* Queue.take(issueReads);
+      yield* Queue.take(mcmReads);
+      expect(test.reads()).toBe(baselineReads + 1);
+      expect(test.mcmReads()).toBe(baselineMcmReads + 1);
+      expect(test.closed()).toBe(0);
+
+      // The next minute re-enters the 5-minute throttle window until PR status changes.
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+      expect(test.reads()).toBe(baselineReads + 1);
+      expect(test.mcmReads()).toBe(baselineMcmReads + 1);
+
+      const readsBeforeMerge = test.reads();
+      const mcmReadsBeforeMerge = test.mcmReads();
+      test.setMergedCount(2);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+      const completed = yield* Queue.take(syncedItems);
+      expect(test.reads()).toBeGreaterThan(readsBeforeMerge);
+      expect(test.mcmReads()).toBe(mcmReadsBeforeMerge + 1);
+      expect(test.closed()).toBe(1);
+      expect(completed.delivery?.syncedRevision).toBe(1);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);

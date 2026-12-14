@@ -43,6 +43,13 @@ const sameDelivery = Schema.toEquivalence(WorkItemDelivery);
 const isIssueError = Schema.is(RequirementIssueError);
 const isMcmError = Schema.is(Mcm.McmReleaseError);
 
+const evidencePrKey = (delivery: WorkItemDelivery): string =>
+  delivery.scope.requiredPullRequests
+    .map((url) =>
+      delivery.evidence.pullRequests.some((pr) => pr.url === url && pr.merged) ? "1" : "0",
+    )
+    .join("");
+
 // Only a locally invalid plan id is unfixable at this version. A remote "not found" may be a
 // missing dependency, so it keeps the bounded backoff, as does a disabled integration.
 const isNonRetryableForVersion = (cause: unknown): boolean =>
@@ -85,15 +92,15 @@ export const layer = Layer.effect(
       onWritten?: (item: WorkItem) => void,
     ) {
       let item = initial;
-      if (item.delivery === undefined || item.archived) return;
+      if (item.delivery === undefined || item.archived) return false;
       if (
         item.delivery.issue.provider === "meituan" &&
         !isMeituanServiceEnabled(yield* settings.getSettings, "requirements")
       )
-        return;
+        return false;
       let delivery: WorkItemDelivery = item.delivery;
       const scope = delivery.scope;
-      if (scope.confirmedRevision !== scope.revision && !delivery.reopenRequest) return;
+      if (scope.confirmedRevision !== scope.revision && !delivery.reopenRequest) return false;
       const target = {
         projectId: item.projectId,
         provider: delivery.issue.provider,
@@ -102,9 +109,9 @@ export const layer = Layer.effect(
       };
       let detail = yield* issues.read({ ...target, includeTransitions: false });
       if (delivery.reopenRequest) {
-        if (delivery.reopenRequest.scopeRevision !== scope.revision) return;
+        if (delivery.reopenRequest.scopeRevision !== scope.revision) return false;
         const current = yield* items.get(item.id);
-        if (current.version !== item.version) return;
+        if (current.version !== item.version) return false;
         if (detail.stateCategory === "done")
           yield* issues.setState({ ...target, state: delivery.reopenRequest.state });
         const verified = yield* issues.read({ ...target, includeTransitions: false });
@@ -113,7 +120,7 @@ export const layer = Layer.effect(
             code: "execution",
             message: "The issue could not be reopened.",
           });
-        yield* items.recordDelivery(item.id, item.version, {
+        item = yield* items.recordDelivery(item.id, item.version, {
           ...delivery,
           reopenRequest: undefined,
           syncedRevision: undefined,
@@ -122,7 +129,9 @@ export const layer = Layer.effect(
           scope: { ...scope, confirmedRevision: null },
           evidence: { ...delivery.evidence, anomaly: null },
         });
-        return;
+        if (item.delivery) delivery = item.delivery;
+        onWritten?.(item);
+        return true;
       }
       const pullRequests = yield* Effect.forEach(item.sources, (source) =>
         threads.getThreadShell(source.threadId),
@@ -226,35 +235,43 @@ export const layer = Layer.effect(
         if (saved[0]) {
           yield* items.mutate(yield* decodeCommand(saved[0].payload_json));
           const current = yield* items.get(item.id);
-          if (current.delivery?.scope.revision === scope.revision && current.delivery.syncError)
-            yield* items.recordDelivery(item.id, current.version, {
+          item = current;
+          if (item.delivery) delivery = item.delivery;
+          onWritten?.(item);
+          if (current.delivery?.scope.revision === scope.revision && current.delivery.syncError) {
+            item = yield* items.recordDelivery(item.id, current.version, {
               ...current.delivery,
               syncError: null,
             });
+            if (item.delivery) delivery = item.delivery;
+            onWritten?.(item);
+          }
         }
       }
       if (decision.nextAction === "complete_external" && delivery.syncedRevision === undefined) {
         if (detail.stateCategory === "done") {
-          yield* items.recordDelivery(item.id, item.version, {
+          item = yield* items.recordDelivery(item.id, item.version, {
             ...delivery,
             syncedRevision: scope.revision,
             syncError: null,
           });
-          return;
+          if (item.delivery) delivery = item.delivery;
+          onWritten?.(item);
+          return true;
         }
         if (
           state === undefined ||
           (delivery.issue.provider === "meituan" &&
             !completedTransitions.some((transition) => transition.value === state))
         ) {
-          return;
+          return true;
         }
         const current = yield* items.get(item.id);
         if (
           current.version !== item.version ||
           current.delivery?.scope.confirmedRevision !== scope.revision
         )
-          return;
+          return false;
         yield* issues.setState({ ...target, state });
         const verified = yield* issues.read({ ...target, includeTransitions: false });
         if (verified.stateCategory !== "done")
@@ -262,17 +279,22 @@ export const layer = Layer.effect(
             code: "execution",
             message: "The external issue completion could not be confirmed.",
           });
-        yield* items.recordDelivery(item.id, item.version, {
+        item = yield* items.recordDelivery(item.id, item.version, {
           ...delivery,
           syncedRevision: scope.revision,
           externalState: verified.state,
           syncError: null,
         });
+        if (item.delivery) delivery = item.delivery;
+        onWritten?.(item);
       }
+      return true;
     });
 
     const SYNC_FAILURE_BASE_BACKOFF_MS = 60_000;
     const SYNC_FAILURE_MAX_BACKOFF_MS = 15 * 60_000;
+    const STEADY_SETTLED_POLL_INTERVAL_MS = 15 * 60_000;
+    const STEADY_AWAITING_MERGE_POLL_INTERVAL_MS = 5 * 60_000;
     const failureBackoffByItemId = new Map<
       WorkItemId,
       {
@@ -282,123 +304,216 @@ export const layer = Layer.effect(
         readonly version: number;
       }
     >();
+    const steadyPollByItemId = new Map<
+      WorkItemId,
+      {
+        readonly version: number;
+        readonly kind: "settled" | "awaiting_merge";
+        readonly prKey: string;
+        readonly nextPollAtMs: number;
+      }
+    >();
     let lastDrainedId: WorkItemId | undefined;
 
-    const drain = Effect.fn("DeliverySyncReactor.drain", { attributes: routineSpan })(function* () {
-      yield* drainSerial
-        .withPermits(1)(
-          Effect.gen(function* () {
-            const deadline = (yield* Clock.currentTimeMillis) + 30_000;
-            const rows = yield* sql<{
-              id: WorkItemId;
-            }>`SELECT id FROM work_items WHERE json_extract(item_json, '$.delivery') IS NOT NULL AND json_extract(item_json, '$.archived') = 0 ORDER BY id`;
-            const activeIds = new Set(rows.map((row) => row.id));
-            for (const id of failureBackoffByItemId.keys()) {
-              if (!activeIds.has(id)) failureBackoffByItemId.delete(id);
-            }
-            const start = rows.findIndex(
-              (row) => lastDrainedId === undefined || row.id > lastDrainedId,
-            );
-            const ordered = start < 0 ? rows : [...rows.slice(start), ...rows.slice(0, start)];
-            for (let offset = 0; offset < ordered.length; offset += 2) {
-              if ((yield* Clock.currentTimeMillis) >= deadline) break;
-              const batch = ordered.slice(offset, offset + 2);
-              // Release the manual-refresh lock between batches; never interrupt external writes.
-              yield* serial.withPermits(1)(
-                Effect.forEach(
-                  batch,
-                  ({ id }) =>
-                    Effect.gen(function* () {
-                      const item = yield* items.get(id);
-                      const backoff = failureBackoffByItemId.get(item.id);
-                      if (
-                        backoff !== undefined &&
-                        backoff.version === item.version &&
-                        (yield* Clock.currentTimeMillis) < backoff.nextAttemptAtMs
-                      ) {
-                        return;
-                      }
-                      failureBackoffByItemId.delete(item.id);
-                      // Track the latest version this attempt itself wrote. A version beyond it
-                      // can only come from a concurrent external edit.
-                      const attempt = { item };
-                      yield* refresh(item, (written) => {
-                        attempt.item = written;
-                      }).pipe(
-                        Effect.catch((cause) =>
-                          Effect.gen(function* () {
-                            yield* Effect.logWarning("delivery.sync-failed", {
-                              id: item.id,
-                              cause,
-                            });
-                            const syncError = syncErrorMessage(cause);
-                            let current = yield* items.get(WorkItemId.make(item.id));
-                            // The user may have fixed the item while this attempt was in flight.
-                            // A newer version owns its own state, so never stamp this failure on it
-                            // or park it behind the old version's backoff.
-                            if (current.version !== attempt.item.version) return;
-                            if (
-                              current.delivery !== undefined &&
-                              current.delivery.syncError !== syncError
-                            ) {
-                              current = yield* items.recordDelivery(current.id, current.version, {
-                                ...current.delivery,
-                                syncError,
+    // Runs inside drainOnce's span to avoid per-item span overhead when checking local PR snapshots.
+    const loadMergedPullRequestKey = Effect.fnUntraced(function* (item: WorkItem) {
+      const delivery = item.delivery;
+      if (delivery === undefined) return "";
+      const pullRequests = yield* Effect.forEach(item.sources, (source) =>
+        threads.getThreadShell(source.threadId),
+      );
+      const links = pullRequests.flatMap((thread) => thread?.pullRequests ?? []);
+      return delivery.scope.requiredPullRequests
+        .map((url) =>
+          links.some((link) => link.url === url && link.snapshot?.state === "merged") ? "1" : "0",
+        )
+        .join("");
+    });
+
+    const recordSteadyPoll = Effect.fnUntraced(function* (latest: WorkItem) {
+      const delivery = latest.delivery;
+      if (
+        delivery === undefined ||
+        latest.archived ||
+        delivery.reopenRequest !== undefined ||
+        Boolean(delivery.syncError) ||
+        delivery.scope.confirmedRevision !== delivery.scope.revision
+      ) {
+        return;
+      }
+      const scope = delivery.scope;
+      const now = yield* Clock.currentTimeMillis;
+      if (
+        delivery.syncedRevision === scope.revision ||
+        delivery.evidence.anomaly !== null ||
+        scope.requiredPullRequests.length === 0 ||
+        (delivery.issue.provider === "meituan" && scope.changedServices.length === 0)
+      ) {
+        steadyPollByItemId.set(latest.id, {
+          version: latest.version,
+          kind: "settled",
+          prKey: "",
+          nextPollAtMs: now + STEADY_SETTLED_POLL_INTERVAL_MS,
+        });
+        return;
+      }
+      const allPullRequestsMerged = scope.requiredPullRequests.every((url) =>
+        delivery.evidence.pullRequests.some((pr) => pr.url === url && pr.merged),
+      );
+      if (delivery.syncedRevision === undefined && !allPullRequestsMerged) {
+        steadyPollByItemId.set(latest.id, {
+          version: latest.version,
+          kind: "awaiting_merge",
+          prKey: evidencePrKey(delivery),
+          nextPollAtMs: now + STEADY_AWAITING_MERGE_POLL_INTERVAL_MS,
+        });
+      }
+    });
+
+    const drainOnce = Effect.fn("DeliverySyncReactor.drain", { attributes: routineSpan })(
+      function* (respectSteadyPollInterval: boolean) {
+        yield* drainSerial
+          .withPermits(1)(
+            Effect.gen(function* () {
+              const deadline = (yield* Clock.currentTimeMillis) + 30_000;
+              const rows = yield* sql<{
+                id: WorkItemId;
+              }>`SELECT id FROM work_items WHERE json_extract(item_json, '$.delivery') IS NOT NULL AND json_extract(item_json, '$.archived') = 0 ORDER BY id`;
+              const activeIds = new Set(rows.map((row) => row.id));
+              for (const id of failureBackoffByItemId.keys()) {
+                if (!activeIds.has(id)) failureBackoffByItemId.delete(id);
+              }
+              for (const id of steadyPollByItemId.keys()) {
+                if (!activeIds.has(id)) steadyPollByItemId.delete(id);
+              }
+              const start = rows.findIndex(
+                (row) => lastDrainedId === undefined || row.id > lastDrainedId,
+              );
+              const ordered = start < 0 ? rows : [...rows.slice(start), ...rows.slice(0, start)];
+              for (let offset = 0; offset < ordered.length; offset += 2) {
+                if ((yield* Clock.currentTimeMillis) >= deadline) break;
+                const batch = ordered.slice(offset, offset + 2);
+                // Release the manual-refresh lock between batches; never interrupt external writes.
+                yield* serial.withPermits(1)(
+                  Effect.forEach(
+                    batch,
+                    ({ id }) =>
+                      Effect.gen(function* () {
+                        const item = yield* items.get(id);
+                        const now = yield* Clock.currentTimeMillis;
+                        const backoff = failureBackoffByItemId.get(item.id);
+                        if (
+                          backoff !== undefined &&
+                          backoff.version === item.version &&
+                          now < backoff.nextAttemptAtMs
+                        ) {
+                          return;
+                        }
+                        failureBackoffByItemId.delete(item.id);
+                        if (respectSteadyPollInterval) {
+                          const steady = steadyPollByItemId.get(item.id);
+                          if (
+                            steady !== undefined &&
+                            steady.version === item.version &&
+                            now < steady.nextPollAtMs
+                          ) {
+                            if (steady.kind === "settled") return;
+                            const currentPrKey = yield* loadMergedPullRequestKey(item);
+                            if (currentPrKey === steady.prKey) return;
+                          }
+                        }
+                        steadyPollByItemId.delete(item.id);
+                        // Track the latest version this attempt itself wrote. A version beyond it
+                        // can only come from a concurrent external edit.
+                        const attempt = { item };
+                        const synced = yield* refresh(item, (written) => {
+                          attempt.item = written;
+                        }).pipe(
+                          Effect.catch((cause) =>
+                            Effect.gen(function* () {
+                              yield* Effect.logWarning("delivery.sync-failed", {
+                                id: item.id,
+                                cause,
                               });
-                            }
-                            const attempts =
-                              backoff?.version === item.version ? backoff.attempts + 1 : 1;
-                            const consecutiveTerminalMcmAttempts = isConfirmableTerminalMcmFailure(
-                              cause,
-                            )
-                              ? (backoff?.version === item.version
-                                  ? backoff.consecutiveTerminalMcmAttempts
-                                  : 0) + 1
-                              : 0;
-                            // Only a new item version can fix a permanently invalid plan, and an
-                            // MCM plan that stays missing or forbidden is unlikely to recover on
-                            // its own, so park this version instead of polling it forever.
-                            if (
-                              isNonRetryableForVersion(cause) ||
-                              consecutiveTerminalMcmAttempts >= MAX_TERMINAL_MCM_FAILURE_ATTEMPTS
-                            ) {
+                              const syncError = syncErrorMessage(cause);
+                              let current = yield* items.get(WorkItemId.make(item.id));
+                              // The user may have fixed the item while this attempt was in flight.
+                              // A newer version owns its own state, so never stamp this failure on it
+                              // or park it behind the old version's backoff.
+                              if (current.version !== attempt.item.version) return false;
+                              if (
+                                current.delivery !== undefined &&
+                                current.delivery.syncError !== syncError
+                              ) {
+                                current = yield* items.recordDelivery(current.id, current.version, {
+                                  ...current.delivery,
+                                  syncError,
+                                });
+                              }
+                              const attempts =
+                                backoff?.version === item.version ? backoff.attempts + 1 : 1;
+                              const consecutiveTerminalMcmAttempts =
+                                isConfirmableTerminalMcmFailure(cause)
+                                  ? (backoff?.version === item.version
+                                      ? backoff.consecutiveTerminalMcmAttempts
+                                      : 0) + 1
+                                  : 0;
+                              // Only a new item version can fix a permanently invalid plan, and an
+                              // MCM plan that stays missing or forbidden is unlikely to recover on
+                              // its own, so park this version instead of polling it forever.
+                              if (
+                                isNonRetryableForVersion(cause) ||
+                                consecutiveTerminalMcmAttempts >= MAX_TERMINAL_MCM_FAILURE_ATTEMPTS
+                              ) {
+                                failureBackoffByItemId.set(item.id, {
+                                  attempts,
+                                  consecutiveTerminalMcmAttempts,
+                                  nextAttemptAtMs: Number.POSITIVE_INFINITY,
+                                  version: current.version,
+                                });
+                                return false;
+                              }
+                              const delayMs = Math.min(
+                                SYNC_FAILURE_MAX_BACKOFF_MS,
+                                SYNC_FAILURE_BASE_BACKOFF_MS * Math.pow(2, attempts - 1),
+                              );
                               failureBackoffByItemId.set(item.id, {
                                 attempts,
                                 consecutiveTerminalMcmAttempts,
-                                nextAttemptAtMs: Number.POSITIVE_INFINITY,
+                                nextAttemptAtMs: (yield* Clock.currentTimeMillis) + delayMs,
                                 version: current.version,
                               });
-                              return;
-                            }
-                            const delayMs = Math.min(
-                              SYNC_FAILURE_MAX_BACKOFF_MS,
-                              SYNC_FAILURE_BASE_BACKOFF_MS * Math.pow(2, attempts - 1),
-                            );
-                            failureBackoffByItemId.set(item.id, {
-                              attempts,
-                              consecutiveTerminalMcmAttempts,
-                              nextAttemptAtMs: (yield* Clock.currentTimeMillis) + delayMs,
-                              version: current.version,
-                            });
-                          }),
-                        ),
-                      );
-                    }).pipe(Effect.ignoreCause({ log: true })),
-                  { concurrency: 2 },
-                ),
-              );
-              lastDrainedId = batch.at(-1)?.id;
-            }
-          }),
-        )
-        .pipe(Effect.ignoreCause({ log: true }));
-    });
+                              return false;
+                            }),
+                          ),
+                        );
+                        if (synced) {
+                          yield* recordSteadyPoll(attempt.item);
+                        }
+                      }).pipe(Effect.ignoreCause({ log: true })),
+                    { concurrency: 2 },
+                  ),
+                );
+                lastDrainedId = batch.at(-1)?.id;
+              }
+            }),
+          )
+          .pipe(Effect.ignoreCause({ log: true }));
+      },
+    );
     const refreshDelivery = Effect.fn("DeliverySyncReactor.refreshDelivery")(
       function* (id: WorkItemId) {
         yield* serial.withPermits(1)(
           Effect.gen(function* () {
             failureBackoffByItemId.delete(id);
-            yield* refresh(yield* items.get(id));
+            steadyPollByItemId.delete(id);
+            const attempt = { item: yield* items.get(id) };
+            const synced = yield* refresh(attempt.item, (written) => {
+              attempt.item = written;
+            });
+            if (synced) {
+              yield* recordSteadyPoll(attempt.item);
+            }
           }),
         );
         return { item: yield* items.get(id) };
@@ -413,7 +528,11 @@ export const layer = Layer.effect(
             }),
       ),
     );
-    yield* drain().pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.forkScoped);
+    // Delegates directly to drainOnce so background and explicit drains share one span definition.
+    const drain = Effect.fnUntraced(function* () {
+      yield* drainOnce(false);
+    });
+    yield* drainOnce(true).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.forkScoped);
     return { drain, refresh: refreshDelivery };
   }),
 );

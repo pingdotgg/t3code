@@ -247,6 +247,21 @@ describe("TraceDiagnostics", () => {
           durationMs: 1_400_000,
         },
         {
+          name: "elicitation/create",
+          traceId: "trace-elicitation",
+          spanId: "span-elicitation",
+          startMs: 6_100,
+          durationMs: 288_400,
+        },
+        {
+          name: "AcpAdapterV2.requestUserInputWithAdmission",
+          traceId: "trace-elicitation",
+          spanId: "span-elicitation-child",
+          parentSpanId: "span-elicitation",
+          startMs: 6_105,
+          durationMs: 288_390,
+        },
+        {
           name: "ClaudeAdapterV2.prompt",
           traceId: "trace-adapter",
           spanId: "span-adapter",
@@ -581,6 +596,42 @@ describe("TraceDiagnostics", () => {
       assert.deepStrictEqual(
         diagnostics,
         aggregateLines([...files.values()].flatMap((text) => text.split(/\r?\n/))),
+      );
+    }),
+  );
+
+  it.effect("ignores Cause.Done stream completion while still counting real OTLP errors", () =>
+    Effect.sync(() => {
+      const diagnostics = aggregateLines([
+        record({
+          name: "orchestration.subscribeCommandOutput",
+          traceId: "trace-done",
+          spanId: "span-done",
+          startMs: 1_000,
+          durationMs: 42,
+          status: {
+            code: "2",
+            message: '{"~effect/Cause/Done":"~effect/Cause/Done","_tag":"Done"}',
+          },
+        }),
+        record({
+          name: "subscribeServerConfig",
+          traceId: "trace-real-err",
+          spanId: "span-real-err",
+          startMs: 2_000,
+          durationMs: 100,
+          status: { code: "2", message: "SocketCloseError: 1006" },
+        }),
+      ]);
+
+      assert.equal(diagnostics.recordCount, 2);
+      assert.equal(diagnostics.failureCount, 1);
+      assert.equal(diagnostics.commonFailures.length, 1);
+      assert.equal(diagnostics.commonFailures[0]?.name, "subscribeServerConfig");
+      assert.equal(diagnostics.commonFailures[0]?.cause, "SocketCloseError: 1006");
+      assert.deepEqual(
+        diagnostics.latestFailures.map((failure) => failure.name),
+        ["subscribeServerConfig"],
       );
     }),
   );

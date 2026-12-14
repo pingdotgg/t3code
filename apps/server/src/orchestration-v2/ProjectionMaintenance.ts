@@ -86,6 +86,8 @@ const COLD_IMAGE_SCAN_BATCH_SIZE = 10;
 // Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
 // holds the newest legacy thread receipt a pass left, and later passes read no further.
 const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
+const COLD_COMPACTION_THROUGH = "cold-turn-item-compaction-through";
+const COLD_COMPACTION_VERSION = 1;
 // Titles default to the first message, so a tombstone cannot keep the real one.
 export const DELETED_THREAD_TITLE = "Deleted thread";
 
@@ -135,6 +137,7 @@ export const DELETED_THREAD_CONTENT_TABLES = [
 
 type MetadataRow = {
   readonly projection_name: string;
+  readonly schema_version: number;
   readonly last_sequence: number;
   readonly updated_at: string;
 };
@@ -144,17 +147,23 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
 
-    const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
+    const writeMetadata = (
+      name: string,
+      sequence: number,
+      at: DateTime.Utc,
+      schemaVersion = ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+    ) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
         projection_name, schema_version, last_sequence, updated_at
       )
       VALUES (
         ${name},
-        ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
+        ${schemaVersion},
         ${sequence},
         ${DateTime.formatIso(at)}
       )
       ON CONFLICT(projection_name) DO UPDATE SET
+        schema_version = excluded.schema_version,
         last_sequence = excluded.last_sequence,
         updated_at = excluded.updated_at
     `;
@@ -655,6 +664,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     const compactColdTurnItems = Effect.fnUntraced(function* (
       now: DateTime.Utc,
       betweenPages: Effect.Effect<void>,
+      watermark: {
+        readonly projected: number;
+        readonly effectivePrunedThrough: number;
+        readonly previousWatermark: MetadataRow | undefined;
+      },
     ) {
       const nowMs = DateTime.toEpochMillis(now);
       const coldCutoff = DateTime.formatIso(
@@ -663,6 +677,66 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       const archivedCutoff = DateTime.formatIso(
         DateTime.makeUnsafe(nowMs - Duration.toMillis(COLD_ARCHIVED_THREAD_MIN_AGE)),
       );
+      const { projected, effectivePrunedThrough, previousWatermark } = watermark;
+      const prevMs =
+        previousWatermark === undefined ? Number.NaN : Date.parse(previousWatermark.updated_at);
+      const useIncrementalFilter =
+        previousWatermark !== undefined &&
+        previousWatermark.schema_version === COLD_COMPACTION_VERSION &&
+        Number.isFinite(prevMs) &&
+        prevMs <= nowMs &&
+        previousWatermark.last_sequence <= projected &&
+        previousWatermark.last_sequence >= effectivePrunedThrough;
+      const incrementalFilter = useIncrementalFilter
+        ? (() => {
+            const prevColdCutoff = DateTime.formatIso(
+              DateTime.makeUnsafe(prevMs - Duration.toMillis(COLD_THREAD_MIN_AGE)),
+            );
+            const prevArchivedCutoff = DateTime.formatIso(
+              DateTime.makeUnsafe(prevMs - Duration.toMillis(COLD_ARCHIVED_THREAD_MIN_AGE)),
+            );
+            return sql`(
+              (
+                thread.updated_at > ${prevArchivedCutoff}
+                AND thread.updated_at <= ${archivedCutoff}
+                AND (
+                  thread.archived_at IS NOT NULL
+                  OR (
+                    json_valid(thread.payload_json)
+                    AND (
+                      json_extract(thread.payload_json, '$.settledAt') IS NOT NULL
+                      OR json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                    )
+                  )
+                )
+              )
+              OR (
+                thread.updated_at > ${prevColdCutoff}
+                AND thread.updated_at <= ${coldCutoff}
+              )
+              OR thread.thread_id IN (
+                SELECT stream_id
+                FROM orchestration_events
+                WHERE sequence > ${previousWatermark.last_sequence}
+                  AND application_event_version = 2
+                  AND aggregate_kind = 'thread'
+              )
+              OR EXISTS (
+                SELECT 1
+                FROM orchestration_v2_projection_context_transfers AS transfer
+                WHERE transfer.source_thread_id = thread.thread_id
+                  AND transfer.type = 'merge_back'
+                  AND transfer.updated_at >= ${previousWatermark.updated_at}
+              )
+              OR EXISTS (
+                SELECT 1
+                FROM orchestration_v2_legacy_imports AS imp
+                WHERE imp.thread_id = thread.thread_id
+                  AND imp.transcript_imported_at >= ${previousWatermark.updated_at}
+              )
+            )`;
+          })()
+        : sql`1 = 1`;
       const coldThreads = yield* sql<{ readonly thread_id: string }>`
         SELECT thread.thread_id
         FROM orchestration_v2_projection_threads AS thread
@@ -694,9 +768,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               AND transfer.type = 'merge_back'
               AND transfer.status = 'pending'
           )
+          AND ${incrementalFilter}
         ORDER BY thread.updated_at ASC, thread.thread_id ASC
       `.pipe(NodeSqliteClient.readOnly);
-      if (coldThreads.length === 0) return 0;
 
       const findPreservedImageTurnItemIds = Effect.fnUntraced(function* (threadId: string) {
         const quickIds = yield* sql<{ readonly turn_item_id: string }>`
@@ -887,6 +961,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           cursor = { ordinal: last.ordinal, turnItemId: last.turn_item_id };
         }
       }
+      yield* writeMetadata(COLD_COMPACTION_THROUGH, projected, now, COLD_COMPACTION_VERSION);
       return compacted;
     });
 
@@ -900,11 +975,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       function* (betweenPages: Effect.Effect<void> = Effect.void) {
         const now = yield* DateTime.now;
         const metadata = yield* sql<MetadataRow>`
-          SELECT projection_name, last_sequence, updated_at
+          SELECT projection_name, schema_version, last_sequence, updated_at
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
             'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
-            ${LEGACY_RECEIPTS_THROUGH}
+            ${LEGACY_RECEIPTS_THROUGH}, ${COLD_COMPACTION_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
@@ -941,8 +1016,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             });
           }
         }
+        let effectivePrunedThrough = prunedThrough;
         if (mark !== undefined && markIsDue) {
           const throughSequence = Math.max(Math.min(mark.last_sequence, projected), prunedThrough);
+          effectivePrunedThrough = throughSequence;
           if (throughSequence > prunedThrough) {
             // Publish the boundary first so resuming clients take a snapshot, never a partial replay.
             yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
@@ -985,7 +1062,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             AND created_at <= ${pairingLinkCutoff}
         `;
 
-        const compactedTurnItemCount = yield* compactColdTurnItems(now, betweenPages);
+        const compactedTurnItemCount = yield* compactColdTurnItems(now, betweenPages, {
+          projected,
+          effectivePrunedThrough,
+          previousWatermark: read(COLD_COMPACTION_THROUGH),
+        });
 
         const pageSizeRows = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
         const pageSize = pageSizeRows[0]?.page_size ?? 0;

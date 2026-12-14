@@ -3774,7 +3774,9 @@ function makeWatchdogTestLayer(input: {
   readonly ensureCounter?: { value: number } | undefined;
   /** Mutable so a test can simulate a transient snapshot read failure. */
   readonly shellSnapshotState?: { value: unknown } | undefined;
+  readonly shellSnapshotCounter?: { value: number } | undefined;
   readonly shellReadCounter?: { value: number } | undefined;
+  readonly failThreadShellRead?: { value: boolean } | undefined;
   /** Per-thread count of `getThreadRecords` reads, so cheap Tier-2 short-circuits are observable. */
   readonly recordsReadCounts?: Map<ThreadId, number> | undefined;
   readonly laneServiceLayer?:
@@ -3803,9 +3805,13 @@ function makeWatchdogTestLayer(input: {
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         getThreadShell: (threadId) => {
           if (input.shellReadCounter !== undefined) input.shellReadCounter.value += 1;
+          if (input.failThreadShellRead?.value === true) {
+            return Effect.fail(new Error("transient shell read error") as never);
+          }
           return Effect.succeed(shells.get(threadId) ?? null);
         },
         getShellSnapshot: () => {
+          if (input.shellSnapshotCounter !== undefined) input.shellSnapshotCounter.value += 1;
           if (input.shellSnapshotState !== undefined) {
             const snapshot = input.shellSnapshotState.value;
             return Effect.succeed(snapshot as never);
@@ -5454,6 +5460,148 @@ describe("BotWatchdogService", () => {
               "server:bot-watchdog-resume:thread:manual-risk:run:manual-risk:1",
             );
           }
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "reads only watched threads and lanes without scanning all shells when global supervision is off",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "bot-watchdog-targeted-",
+        });
+        yield* TestClock.setTime(WATCHDOG_NOW_MS);
+        const botThreadId = ThreadId.make("bot:targeted");
+        const projectId = ProjectId.make("project:targeted");
+        const watchedId = ThreadId.make("thread:targeted-watched");
+        const watchedLaneId = botLaneThreadIdFor(watchedId);
+        const excludedId = ThreadId.make("thread:targeted-excluded");
+        const unwatchedId = ThreadId.make("thread:targeted-unwatched");
+        const botShell = makeThreadShell({ id: botThreadId, projectId, title: "Bot" });
+        const watchedShell = makeThreadShell({
+          id: watchedId,
+          projectId,
+          title: "Watched",
+          status: "failed",
+          latestRunId: RunId.make("run:targeted-watched-0"),
+          lastError: "Provider failed",
+          updatedAt: WATCHDOG_NOW,
+        });
+        const watchedLaneShell = makeThreadShell({
+          id: watchedLaneId,
+          projectId,
+          title: "Watched lane",
+          status: "failed",
+          latestRunId: RunId.make("run:targeted-lane-0"),
+          lastError: "Lane failed",
+          updatedAt: WATCHDOG_NOW,
+        });
+        const excludedShell = makeThreadShell({
+          id: excludedId,
+          projectId,
+          title: "Excluded",
+          status: "failed",
+          latestRunId: RunId.make("run:targeted-excluded"),
+          lastError: "Provider failed",
+          updatedAt: WATCHDOG_NOW,
+        });
+        const unwatchedShell = makeThreadShell({
+          id: unwatchedId,
+          projectId,
+          title: "Unwatched",
+          status: "failed",
+          latestRunId: RunId.make("run:targeted-unwatched"),
+          lastError: "Provider failed",
+          updatedAt: WATCHDOG_NOW,
+        });
+        const shellSnapshotCounter = { value: 0 };
+        const shellReadCounter = { value: 0 };
+        const failThreadShellRead = { value: false };
+        const harness = makeWatchdogTestLayer({
+          baseDir,
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            botEnabled: true,
+            botThreadId,
+            botGlobalSupervision: false,
+            botWatchedThreadIds: [watchedId],
+            botExcludedThreadIds: [excludedId],
+            botAutoRemediate: true,
+          },
+          shells: [botShell, watchedShell, watchedLaneShell, excludedShell, unwatchedShell],
+          recordsByThread: new Map([
+            [watchedId, makeWatchdogRecords(watchedShell)],
+            [watchedLaneId, makeWatchdogRecords(watchedLaneShell)],
+          ]),
+          shellSnapshotCounter,
+          shellReadCounter,
+          failThreadShellRead,
+        });
+
+        yield* Effect.gen(function* () {
+          const watchdog = yield* BotWatchdogService.BotWatchdogService;
+          yield* watchdog.probeOnce();
+          assert.equal(shellSnapshotCounter.value, 0);
+
+          const initial = yield* watchdog.getSnapshot();
+          assert.equal(initial.botTarget?.threadId, botThreadId);
+          assert.deepEqual(
+            initial.targets.map((entry) => entry.threadId),
+            [watchedLaneId, watchedId],
+          );
+
+          for (let attempt = 1; attempt <= 2; attempt += 1) {
+            yield* watchdog.handleThreadMilestone(
+              makeSettledMilestone({
+                threadId: watchedId,
+                projectId,
+                runId: RunId.make(`run:targeted-watched-${attempt}`),
+                outcome: "failed",
+              }),
+            );
+          }
+          yield* watchdog.performAction({
+            threadId: watchedLaneId,
+            action: "mute",
+            durationMinutes: 30,
+          });
+
+          const beforeTransientFailure = yield* watchdog.getSnapshot();
+          const watchedBefore = beforeTransientFailure.targets.find(
+            (entry) => entry.threadId === watchedId,
+          );
+          const laneBefore = beforeTransientFailure.targets.find(
+            (entry) => entry.threadId === watchedLaneId,
+          );
+          assert.equal(watchedBefore?.circuitState, "open");
+          assert.equal(laneBefore?.healthStatus, "muted");
+
+          failThreadShellRead.value = true;
+          yield* watchdog.probeOnce();
+          assert.equal(shellSnapshotCounter.value, 0);
+
+          const afterTransientFailure = yield* watchdog.getSnapshot();
+          const watchedAfter = afterTransientFailure.targets.find(
+            (entry) => entry.threadId === watchedId,
+          );
+          const laneAfter = afterTransientFailure.targets.find(
+            (entry) => entry.threadId === watchedLaneId,
+          );
+          assert.equal(watchedAfter?.circuitState, "open");
+          assert.equal(watchedAfter?.lastErrorFingerprint, watchedBefore?.lastErrorFingerprint);
+          assert.equal(laneAfter?.healthStatus, "muted");
+          assert.equal(laneAfter?.mutedUntil, laneBefore?.mutedUntil);
+
+          failThreadShellRead.value = false;
+          const readsBeforeNullBot = shellReadCounter.value;
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          yield* settingsService.updateSettings({ botThreadId: null });
+          yield* watchdog.probeOnce();
+          assert.equal(shellSnapshotCounter.value, 0);
+          assert.equal(shellReadCounter.value, readsBeforeNullBot);
+          assert.isEmpty((yield* watchdog.getSnapshot()).targets);
         }).pipe(Effect.provide(harness.layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );

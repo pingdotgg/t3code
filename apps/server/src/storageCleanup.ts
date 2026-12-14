@@ -542,6 +542,8 @@ const make = Effect.gen(function* () {
   const unmergedBranchPrCache = new Map<
     string,
     {
+      readonly common: string;
+      readonly projectId: ProjectId;
       readonly checkedAt: number;
       readonly expiresAt: number;
       readonly seenInMergedPrList: boolean;
@@ -784,6 +786,7 @@ const make = Effect.gen(function* () {
   })(function* (
     worktreePaths: ReadonlyArray<string>,
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
+    realPathCache?: Map<string, string>,
   ) {
     const contains = (projectPath: string) =>
       worktreePaths.some(
@@ -795,9 +798,11 @@ const make = Effect.gen(function* () {
       if (contains(projectPath)) return true;
       // Touching a WSL share from Windows goes through WSL, and opens its install prompt once WSL is removed.
       if (isWslSharePath(project.workspaceRoot)) continue;
-      const realPath = yield* fs
-        .realPath(projectPath)
-        .pipe(Effect.orElseSucceed(() => projectPath));
+      let realPath = realPathCache?.get(projectPath);
+      if (realPath === undefined) {
+        realPath = yield* fs.realPath(projectPath).pipe(Effect.orElseSucceed(() => projectPath));
+        realPathCache?.set(projectPath, realPath);
+      }
       if (contains(realPath)) return true;
     }
     return false;
@@ -3664,8 +3669,14 @@ const make = Effect.gen(function* () {
       commonDir: string | null;
       branch: string | null;
     };
+    type WorkspaceReferenceSnapshot = {
+      readonly references: ReadonlyArray<WorkspaceReference>;
+      readonly uniqueWorkspaceRoots: ReadonlyArray<{ readonly workspaceRoot: string }>;
+      readonly workspaceRealPathCache: Map<string, string>;
+    };
+    const projectRealPathCache = new Map<string, string>();
     // One sweep inspects many branches; this query is the same for all of them.
-    let cachedWorkspaceReferences: ReadonlyArray<WorkspaceReference> | undefined;
+    let cachedWorkspaceReferences: WorkspaceReferenceSnapshot | undefined;
     const loadWorkspaceReferences = Effect.fn("StorageCleanup.workspaceReferences", {
       attributes: routineSpan,
     })(function* (fresh = false) {
@@ -3711,8 +3722,20 @@ const make = Effect.gen(function* () {
           FROM projection_projects p, json_each(p.workspace_config_json, '$.roots') r
           WHERE p.deleted_at IS NULL
         `.pipe(NodeSqliteClient.readOnly);
-      cachedWorkspaceReferences = references;
-      return references;
+      const uniqueWorkspaceRoots = [
+        ...new Set(
+          references.flatMap((reference) =>
+            typeof reference.workspacePath === "string" ? [reference.workspacePath] : [],
+          ),
+        ),
+      ].map((workspaceRoot) => ({ workspaceRoot }));
+      const referenceSnapshot: WorkspaceReferenceSnapshot = {
+        references,
+        uniqueWorkspaceRoots,
+        workspaceRealPathCache: new Map<string, string>(),
+      };
+      cachedWorkspaceReferences = referenceSnapshot;
+      return referenceSnapshot;
     });
     const readBranches = Effect.fn("StorageCleanup.readLocalBranches")(function* (
       cwd: string,
@@ -3876,6 +3899,7 @@ const make = Effect.gen(function* () {
               (yield* containsProjectRoot(
                 yield* worktreePaths(branch.worktreePath),
                 snapshot.projects,
+                projectRealPathCache,
               ))
             )
               return keep("contains a project checkout");
@@ -3962,6 +3986,8 @@ const make = Effect.gen(function* () {
                     if (oldest !== undefined) unmergedBranchPrCache.delete(oldest);
                   }
                   unmergedBranchPrCache.set(branchKey, {
+                    common,
+                    projectId: project.id,
                     checkedAt: now,
                     expiresAt: now + ttlMs,
                     seenInMergedPrList,
@@ -3986,8 +4012,8 @@ const make = Effect.gen(function* () {
               const workspaceReferenceProtection = Effect.fn(
                 "StorageCleanup.workspaceReferenceProtection",
                 { attributes: routineSpan },
-              )(function* (references: ReadonlyArray<WorkspaceReference>) {
-                for (const reference of references) {
+              )(function* (referenceSnapshot: WorkspaceReferenceSnapshot) {
+                for (const reference of referenceSnapshot.references) {
                   if (
                     reference.commonDir !== null &&
                     pathKey(reference.commonDir) === commonKey &&
@@ -3995,19 +4021,15 @@ const make = Effect.gen(function* () {
                   )
                     return "branch is retained by a multi-repository workspace";
                 }
-                if (resolvedWorktreePaths !== null) {
-                  const uniqueWorkspaceRoots = [
-                    ...new Set(
-                      references.flatMap((reference) =>
-                        typeof reference.workspacePath === "string"
-                          ? [reference.workspacePath]
-                          : [],
-                      ),
-                    ),
-                  ].map((workspaceRoot) => ({ workspaceRoot }));
-                  if (yield* containsProjectRoot(resolvedWorktreePaths, uniqueWorkspaceRoots))
-                    return "worktree belongs to a multi-repository workspace";
-                }
+                if (
+                  resolvedWorktreePaths !== null &&
+                  (yield* containsProjectRoot(
+                    resolvedWorktreePaths,
+                    referenceSnapshot.uniqueWorkspaceRoots,
+                    referenceSnapshot.workspaceRealPathCache,
+                  ))
+                )
+                  return "worktree belongs to a multi-repository workspace";
                 return null;
               });
               // A cached read covers most protected branches without touching SQL again.
@@ -4047,7 +4069,13 @@ const make = Effect.gen(function* () {
                   ? false
                   : yield* fs.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
               if (worktreePath !== null && resolvedWorktreePaths !== null) {
-                if (yield* containsProjectRoot(resolvedWorktreePaths, latestProjects))
+                if (
+                  yield* containsProjectRoot(
+                    resolvedWorktreePaths,
+                    latestProjects,
+                    projectRealPathCache,
+                  )
+                )
                   return "contains a project checkout";
                 if (yield* hasTerminal(worktreePath)) return "open terminal";
                 if (!worktreeExists) {
@@ -4512,12 +4540,8 @@ const make = Effect.gen(function* () {
           fs.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory))),
       );
       const commonDirCache = new Map<string, string | null>();
-      const resolveCommonDir = Effect.fn("StorageCleanup.resolveDeletedBranchRepository")(
-        function* (cwd: string) {
-          if (isWslSharePath(cwd)) return null;
-          const resolved = path.resolve(cwd);
-          const cached = commonDirCache.get(resolved);
-          if (cached !== undefined) return cached;
+      const resolveCommonDirUncached = Effect.fn("StorageCleanup.resolveDeletedBranchRepository")(
+        function* (resolved: string) {
           if (!(yield* fs.exists(resolved).pipe(Effect.orElseSucceed(() => false)))) {
             commonDirCache.set(resolved, null);
             return null;
@@ -4541,6 +4565,14 @@ const make = Effect.gen(function* () {
           return real;
         },
       );
+      // Skip span creation on cache hits so tight loops in loadProtectedBranches only trace actual lookups.
+      const resolveCommonDir = Effect.fnUntraced(function* (cwd: string) {
+        if (isWslSharePath(cwd)) return null;
+        const resolved = path.resolve(cwd);
+        const cached = commonDirCache.get(resolved);
+        if (cached !== undefined) return cached;
+        return yield* resolveCommonDirUncached(resolved);
+      });
       const isThreadDeletionPending = Effect.fn("StorageCleanup.isThreadDeletionPending")(
         function* (threadId: ThreadId) {
           if (pendingSettleScripts.has(threadId)) return true;
@@ -4763,7 +4795,7 @@ const make = Effect.gen(function* () {
             commonDir: string | null;
             branch: string | null;
           }>`
-            SELECT json_extract(r.value, '$.identity.commonDir') AS "commonDir",
+            SELECT DISTINCT json_extract(r.value, '$.identity.commonDir') AS "commonDir",
               json_extract(b.value, '$.launchBranch') AS branch
             FROM orchestration_v2_projection_workspace_revisions w,
               json_each(w.payload_json, '$.resources') r
@@ -4774,6 +4806,8 @@ const make = Effect.gen(function* () {
               FROM orchestration_v2_projection_threads t
               WHERE t.deleted_at IS NULL
             )
+              AND json_extract(r.value, '$.identity.commonDir') IS NOT NULL
+              AND json_extract(b.value, '$.launchBranch') IS NOT NULL
           `.pipe(NodeSqliteClient.readOnly);
           for (const row of liveRevisionBranches) {
             if (row.commonDir && row.branch) {
@@ -4784,13 +4818,15 @@ const make = Effect.gen(function* () {
             commonDir: string | null;
             branch: string | null;
           }>`
-            SELECT json_extract(r.value, '$.source.identity.commonDir') AS "commonDir",
+            SELECT DISTINCT json_extract(r.value, '$.source.identity.commonDir') AS "commonDir",
               json_extract(r.value, '$.branch') AS branch
             FROM workspace_preparations w, json_each(w.payload_json, '$.resources') r
             WHERE EXISTS (
               SELECT 1 FROM orchestration_v2_projection_threads t
               WHERE t.thread_id = w.thread_id AND t.deleted_at IS NULL
             )
+              AND json_extract(r.value, '$.source.identity.commonDir') IS NOT NULL
+              AND json_extract(r.value, '$.branch') IS NOT NULL
           `.pipe(NodeSqliteClient.readOnly);
           for (const row of livePrepBranches) {
             if (row.commonDir && row.branch) {
@@ -5287,6 +5323,45 @@ const make = Effect.gen(function* () {
     PullRequestService.PullRequestMergeEvent,
     "projectId" | "url" | "number" | "baseBranch"
   >;
+  // Inner git.execute traces actual repo lookups; avoid empty-cache wrapper spans on PR merges.
+  const invalidateUnmergedBranchPrCacheForMerge = Effect.fnUntraced(
+    function* (merge: MergedBase) {
+      if (unmergedBranchPrCache.size === 0) return;
+      const project = (yield* projectStore.listShells()).find(
+        (entry) => entry.id === merge.projectId,
+      );
+      let common: string | null = null;
+      if (project !== undefined && (yield* fs.exists(project.workspaceRoot))) {
+        const result = yield* git
+          .execute({
+            operation: "StorageCleanup.invalidateMergedRepository",
+            cwd: project.workspaceRoot,
+            args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            allowNonZeroExit: true,
+          })
+          .pipe(Effect.option);
+        if (Option.isSome(result) && result.value.exitCode === 0) {
+          const trimmed = result.value.stdout.trim();
+          if (trimmed.length > 0) common = trimmed;
+        }
+      }
+      if (common === null) {
+        unmergedBranchPrCache.clear();
+        return;
+      }
+      const commonKey = pathKey(common);
+      for (const [key, entry] of unmergedBranchPrCache) {
+        if (pathKey(entry.common) === commonKey || entry.projectId === merge.projectId) {
+          unmergedBranchPrCache.delete(key);
+        }
+      }
+    },
+    Effect.catch(() =>
+      Effect.sync(() => {
+        unmergedBranchPrCache.clear();
+      }),
+    ),
+  );
   const synchronizedMerges = new Set<string>();
   const synchronizeMergedBase = Effect.fn("StorageCleanup.synchronizeMergedBase")(
     function* (merge: MergedBase) {
@@ -5472,8 +5547,10 @@ const make = Effect.gen(function* () {
   const worker: DrainableWorker<SweepRequest> = yield* makeDrainableWorker(
     ({ completion, merge }: SweepRequest) => {
       if (merge !== undefined) {
-        unmergedBranchPrCache.clear();
-        return synchronizeMergedBase(merge).pipe(Effect.andThen(requestSweep));
+        return invalidateUnmergedBranchPrCacheForMerge(merge).pipe(
+          Effect.andThen(synchronizeMergedBase(merge)),
+          Effect.andThen(requestSweep),
+        );
       }
       if (completion !== undefined) {
         return sweep("manual").pipe(
