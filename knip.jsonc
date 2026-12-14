@@ -65,6 +65,8 @@
         "src/provider/testFixtures/*.mjs",
         // graphqlgen reads its config.
         "graphql.config.ts",
+        // Type-only check that every served MCP tool has work-log presentation.
+        "src/mcp/toolkits/presentationCoverage.ts",
       ],
       // The generated operations export every selection's class.
       "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
