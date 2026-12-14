@@ -250,9 +250,10 @@ A lander pushes the commit its checks passed for, stops if its checkout moved to
 
 When a rebase stops only because main and the branch both appended migrations to `apps/server/src/persistence/Migrations.ts`,
 the lander renumbers the branch's new ones after main's last in their registry, upstream's `Migrations/` or the fork's `CodeShipMigrations/`, and goes on.
-What names them moves too: their files, imports and entries, the paths that import those files, and the stop points (`toMigrationInclusive`, `toCodeShipMigrationInclusive`) in their own tests and on the lines that commit adds.
-A later commit applies without stopping, so the landing stops instead when the rebased branch still names an old number or file;
-any other conflict still stops the landing too.
+What names them moves too: their files, imports and entries, the paths that import those files, and the stop points (`toMigrationInclusive`, `toCodeShipMigrationInclusive`) on the lines the branch added up to that commit.
+A commit after the last renumbering applies without stopping, so the landing stops instead when the rebased branch still names an old number or file.
+A number held in a variable, or a path without its extension, is not rewritten: the checks after the rebase are what catch it.
+Any other conflict still stops the landing too.
 
 ### Lease lifetime
 

@@ -1728,20 +1728,26 @@ function appendedMigrations(stages, state) {
 
 /** The lines `git diff <revs>` adds to TypeScript files that name a stop point, with their file and line number. */
 function addedStopPoints(cwd, revs) {
-  const diff = git(cwd, [
-    "diff",
-    "-U0",
-    "--no-renames",
-    "--no-relative",
-    "--no-prefix",
-    "--no-color",
-    "--no-ext-diff",
-    `-G${STOP_POINT_TEXT}`,
-    ...revs,
-    "--",
-    "*.ts",
-    `:(exclude)${MIGRATIONS_FILE}`,
-  ]).stdout;
+  const diff = git(
+    cwd,
+    [
+      "diff",
+      "-U0",
+      "--no-renames",
+      "--no-relative",
+      "--no-prefix",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-textconv",
+      `-G${STOP_POINT_TEXT}`,
+      ...revs,
+      "--",
+      "*.ts",
+      `:(exclude)${MIGRATIONS_FILE}`,
+    ],
+    // Unquoted, a name outside ASCII reads back as the file's path.
+    { config: [["core.quotePath", "false"]] },
+  ).stdout;
   const added = [];
   let file = null;
   let header = false;
@@ -1840,9 +1846,10 @@ function planMoves(cwd, { registry, ours, added }) {
 /**
  * Resolves a rebase stop where main and the picked commit only appended migrations: the commit's new ones move after
  * main's last, and so does what names them. Per registry, `state` keeps across picks each moved id's new one (`ids`),
- * each moved name's id (`final`) and each moved file stem's new one (`stems`). Returns the moves, or null otherwise.
+ * each moved name's id (`final`) and each moved file stem's new one (`stems`). The stop points the branch added since
+ * the tree `since`, the last stop's or main's, still hold its own numbers. Returns the moves, or null otherwise.
  */
-function renumberMigrations(cwd, state) {
+function renumberMigrations(cwd, state, since) {
   if (git(cwd, ["diff", "--name-only", "--diff-filter=U"]).stdout !== MIGRATIONS_FILE) return null;
   const stages = [1, 2, 3].map((stage) =>
     git(cwd, ["show", `:${stage}:${MIGRATIONS_FILE}`], { allowFailure: true }),
@@ -1863,26 +1870,20 @@ function renumberMigrations(cwd, state) {
       final.set(name, id);
     }
   }
-  const ownPaths = new Set(own.map(([from]) => from));
-  const stopPoints = Map.groupBy(
-    addedStopPoints(cwd, ["--cached", "HEAD"]).filter(({ file }) => !ownPaths.has(file)),
-    ({ file }) => file,
-  );
+  const stopPoints = Map.groupBy(addedStopPoints(cwd, ["--cached", since]), ({ file }) => file);
   for (const [from, to] of renames) git(cwd, ["mv", from, to]);
+  const renamedTo = new Map(renames);
   const edits = new Map();
   const edit = (file, change) => {
     const text = edits.get(file) ?? fs.readFileSync(path.join(cwd, file), "utf8");
     edits.set(file, change(text));
   };
   for (const [file, added] of stopPoints) {
-    edit(file, (text) => {
+    edit(renamedTo.get(file) ?? file, (text) => {
       const lines = text.split("\n");
       for (const { number } of added) lines[number - 1] = moveStopPoints(lines[number - 1], state);
       return lines.join("\n");
     });
-  }
-  for (const [, to] of own.filter(([, to]) => to.endsWith(".test.ts"))) {
-    edit(to, (text) => moveStopPoints(text, state));
   }
   for (const { registry } of plans) {
     const { stems } = state.get(registry);
@@ -1905,8 +1906,8 @@ function renumberMigrations(cwd, state) {
 /**
  * What a finished rebase that renumbered got wrong. Git follows a renamed migration's file by its content, so a later
  * commit's change can land in a look-alike main file, or keep the old number: the branch then changes a path it never
- * changed. A later commit applies without stopping, so a stop point it adds, or a path it imports, can still name the
- * old number: every stop point the branch added at a renumbered migration must reach the rebased branch moved.
+ * changed. A commit after the last stop applies unrewritten, so a stop point it adds, or a path it imports, can still
+ * name an old number: each line the branch added with a stop point at a renumbered migration must reach it moved.
  */
 function staleMigrations(cwd, state, { forkPoint, tip, base }) {
   const paths = (from, to) =>
@@ -1919,32 +1920,39 @@ function staleMigrations(cwd, state, { forkPoint, tip, base }) {
   };
   const own = new Set(paths(forkPoint, tip).map(renamed));
   const stale = new Set(paths(base, "HEAD").filter((file) => !own.has(file)));
-  const before = addedStopPoints(cwd, [forkPoint, tip]);
-  const after = addedStopPoints(cwd, [base, "HEAD"]);
-  for (const [registry, { ids, stems }] of state) {
-    if (ids.size === 0) continue;
-    const moved = new Set([...ids.keys(), ...ids.values()]);
-    const tally = (added, place, move) => {
-      const counts = new Map();
-      for (const { file, text } of added) {
-        for (const [, n] of text.matchAll(registry.stopPoint)) {
-          const id = move(Number(n));
-          if (!moved.has(id)) continue;
-          const at = `${place(file)}\0${id}`;
-          counts.set(at, (counts.get(at) ?? 0) + 1);
-        }
-      }
-      return counts;
-    };
-    const expected = tally(before, renamed, (id) => ids.get(id) ?? id);
-    const actual = tally(
-      after,
-      (file) => file,
-      (id) => id,
+  const moved = new Map(
+    [...state].map(([registry, { ids }]) => [registry, new Set([...ids.keys(), ...ids.values()])]),
+  );
+  const namesMoved = (text) =>
+    MIGRATION_REGISTRIES.some((registry) =>
+      [...text.matchAll(registry.stopPoint)].some(([, n]) => moved.get(registry).has(Number(n))),
     );
-    for (const at of new Set([...expected.keys(), ...actual.keys()])) {
-      if (expected.get(at) !== actual.get(at)) stale.add(at.split("\0")[0]);
+  // Whole lines, not ids: two stop points in one file that each moved wrong would otherwise even out.
+  const tally = (added) => {
+    const counts = new Map();
+    for (const { file, text } of added.filter(({ text }) => namesMoved(text))) {
+      const at = `${file}\0${text}`;
+      counts.set(at, (counts.get(at) ?? 0) + 1);
     }
+    return counts;
+  };
+  const expected = tally(
+    addedStopPoints(cwd, [forkPoint, tip]).map(({ file, text }) => {
+      const to = renamed(file);
+      return {
+        file: to,
+        text: [...state].reduce(
+          (line, [registry, { stems }]) => moveStems(line, to, registry, stems),
+          moveStopPoints(text, state),
+        ),
+      };
+    }),
+  );
+  const actual = tally(addedStopPoints(cwd, [base, "HEAD"]));
+  for (const at of new Set([...expected.keys(), ...actual.keys()])) {
+    if (expected.get(at) !== actual.get(at)) stale.add(at.split("\0")[0]);
+  }
+  for (const [registry, { stems }] of state) {
     for (const file of stemReferences(cwd, registry, [...stems.keys()], "HEAD")) stale.add(file);
   }
   return [...stale];
@@ -2028,6 +2036,7 @@ async function rebaseOnto(
     ]),
   );
   const moves = [];
+  let since = base;
   // The rebase rewrites the hooks too, so a conflict in one would leave git unable to run it, even to abort.
   // The lander holds the worktree's lock, which is all they check.
   const noHooks = ["core.hooksPath", "/dev/null"];
@@ -2049,7 +2058,8 @@ async function rebaseOnto(
       if (!stoppedRebase(cwd)) throw error;
       let moved = null;
       try {
-        if (!signal?.aborted) moved = renumberMigrations(cwd, state);
+        if (!signal?.aborted) moved = renumberMigrations(cwd, state, since);
+        if (moved) since = git(cwd, ["write-tree"]).stdout;
       } catch (renumberError) {
         await abort();
         throw renumberError;
@@ -2074,10 +2084,18 @@ async function rebaseOnto(
     }
   }
   if (moves.length === 0) return;
-  const forkPoint = git(cwd, ["merge-base", tip, base]).stdout;
-  const stale = staleMigrations(cwd, state, { forkPoint, tip, base });
+  // Kept rebased, the branch would hold main, and the next landing would not check it again.
+  const undo = () => git(cwd, ["reset", "-q", "--keep", tip]);
+  let stale;
+  try {
+    const forkPoint = git(cwd, ["merge-base", tip, base]).stdout;
+    stale = staleMigrations(cwd, state, { forkPoint, tip, base });
+  } catch (error) {
+    undo();
+    throw error;
+  }
   if (stale.length > 0) {
-    git(cwd, ["reset", "-q", "--keep", tip]);
+    undo();
     const error = new Error(
       `git rebase stopped: renumbering migrations would leave old numbers in ${stale.join(", ")}`,
     );

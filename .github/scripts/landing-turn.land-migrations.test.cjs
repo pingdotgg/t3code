@@ -396,14 +396,16 @@ const SERVICE = "apps/server/src/workflow/Mine.ts";
 /** A file elsewhere that imports the fork's migration Mine by its file. */
 const service = (own) =>
   `import mine from "../persistence/CodeShipMigrations/${own}.ts";\nexport default mine;\n`;
-const THEIRS_STOP = 'it("runs Theirs", () => runMigrations({ toCodeShipMigrationInclusive: 2 }));';
+const stopAt = (label, id) =>
+  `it("${label}", () => runMigrations({ toCodeShipMigrationInclusive: ${id} }));`;
+const THEIRS_STOP = stopAt("runs Theirs", 2);
 const mineStop = (id) =>
   `it("runs Mine", () => runMigrations({ toCodeShipMigrationInclusive: ${id}, toMigrationInclusive: 1 }));`;
 /** The shared Migrations.test.ts, with a stop at the fork's first migration and room between `top` and `bottom`. */
 const sharedTest = ({ top = [], bottom = [] } = {}) =>
   [
     ...top,
-    'it("runs ForkFirst", () => runMigrations({ toCodeShipMigrationInclusive: 1 }));',
+    stopAt("runs ForkFirst", 1),
     'it("keeps one", () => {});',
     'it("keeps two", () => {});',
     'it("keeps three", () => {});',
@@ -428,56 +430,165 @@ function pushTheirs({ git, clone }) {
   git(mover, "push", "-q", "origin", "HEAD:main");
 }
 
-test("a lander renumbers the fork's CodeShip migration, the paths that import it and the stop points it adds", async () => {
+test("a lander renumbers the fork's CodeShip migration, the paths that import it and the stop points the branch adds up to it", async () => {
   const repo = setup();
   const { root, origin, git, clone } = repo;
   try {
     seedBothRegistries(repo);
-    const lander = clone("lander");
-    fs.mkdirSync(path.join(lander, path.dirname(SERVICE)), { recursive: true });
-    fs.writeFileSync(path.join(lander, SERVICE), service("002_Mine"));
-    fs.writeFileSync(path.join(lander, SHARED_TEST), sharedTest({ bottom: [mineStop(2)] }));
-    commitMigrations(git, lander, [...FORK_FIRST, [2, "Mine"]], [[2, "Mine"]], "mine", FORK);
+    const register = (dir) =>
+      commitMigrations(git, dir, [...FORK_FIRST, [2, "Mine"]], [[2, "Mine"]], "mine", FORK);
+    const useMine = (dir) => {
+      fs.mkdirSync(path.join(dir, path.dirname(SERVICE)), { recursive: true });
+      fs.writeFileSync(path.join(dir, SERVICE), service("002_Mine"));
+      fs.writeFileSync(path.join(dir, SHARED_TEST), sharedTest({ bottom: [mineStop(2)] }));
+    };
+    const together = clone("together");
+    useMine(together);
+    register(together);
+    // A commit before the one that registers Mine applies without stopping; the renumbering still moves what it adds.
+    const before = clone("before");
+    useMine(before);
+    git(before, "add", ".");
+    git(before, "commit", "-qm", "use mine");
+    register(before);
     pushTheirs(repo);
+
+    for (const lander of [together, before]) {
+      const reports = [];
+      const result = await land({
+        cwd: lander,
+        remote: origin,
+        check: () => assert.fail("checked before the relaunch"),
+        report: (text) => reports.push(text),
+      });
+      assert.equal(result.status, "rebased");
+      assert.deepEqual(reports, ["renumbered CodeShip migration 2 -> 3"]);
+      assert.equal(git(lander, "status", "--porcelain"), "");
+      const show = (file) => git(lander, "show", `HEAD:${file}`);
+      assert.equal(
+        show(MIGRATIONS_FILE),
+        migrationsSource([[1, "First"]], [...FORK_FIRST, [2, "Theirs"], [3, "Mine"]]).trim(),
+      );
+      assert.deepEqual(
+        git(lander, "ls-files", FORK_DIR)
+          .split("\n")
+          .map((file) => path.posix.basename(file)),
+        [
+          "001_ForkFirst.test.ts",
+          "001_ForkFirst.ts",
+          "002_Theirs.test.ts",
+          "002_Theirs.ts",
+          "003_Mine.test.ts",
+          "003_Mine.ts",
+        ],
+      );
+      assert.equal(
+        show(`${FORK_DIR}/003_Mine.test.ts`),
+        migrationTest("Mine", 1, 3, "003_Mine", FORK).trim(),
+      );
+      assert.equal(show(SERVICE), service("003_Mine").trim());
+      // Main's stop at its own 2 and the stop that was there before stay; only the one the branch added moves.
+      assert.equal(
+        show(SHARED_TEST),
+        sharedTest({ top: [THEIRS_STOP], bottom: [mineStop(3)] }).trim(),
+      );
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** The fork's migration B's test, which its branch adds with A, before B: a stop after A, and room below. */
+const bTest = (own, afterA, more = []) =>
+  [
+    `import migration from "./${own}.ts";`,
+    stopAt("runs after A", afterA),
+    'it("keeps one", () => {});',
+    'it("keeps two", () => {});',
+    'it("keeps three", () => {});',
+    ...more,
+    "",
+  ].join("\n");
+
+test("a lander moves each stop point once across renumberings in both registries, and refuses one a later commit adds at an old number", async () => {
+  const repo = setup();
+  const { root, origin, git, clone } = repo;
+  try {
+    seedBothRegistries(repo);
+    const upstream = [[1, "First"]];
+    /** A branch that registers the fork's A, then the fork's B with upstream's UpMine in one commit. */
+    const branch = (name) => {
+      const dir = clone(name);
+      fs.mkdirSync(path.join(dir, FORK_DIR), { recursive: true });
+      fs.writeFileSync(path.join(dir, FORK_DIR, "003_B.test.ts"), bTest("003_B", 2));
+      commitMigrations(git, dir, [...FORK_FIRST, [2, "A"]], [[2, "A"]], "a", FORK, upstream);
+      fs.writeFileSync(path.join(dir, FORK_DIR, "003_B.ts"), 'export default "B";\n');
+      const fork = [...FORK_FIRST, [2, "A"], [3, "B"]];
+      commitMigrations(
+        git,
+        dir,
+        [...upstream, [2, "UpMine"]],
+        [[2, "UpMine"]],
+        "b",
+        UPSTREAM,
+        fork,
+      );
+      return dir;
+    };
+    const lands = branch("lands");
+    // Applied without stopping, so its stop after B keeps B's old number, beside A's moved one.
+    const swaps = branch("swaps");
+    fs.writeFileSync(
+      path.join(swaps, FORK_DIR, "003_B.test.ts"),
+      bTest("003_B", 2, [stopAt("runs after B", 3)]),
+    );
+    git(swaps, "commit", "-qam", "test b");
+    pushTheirs(repo);
+    const upTheirs = clone("up-theirs");
+    const theirs = [...upstream, [2, "UpTheirs"]];
+    commitMigrations(git, upTheirs, theirs, [[2, "UpTheirs"]], "up theirs", UPSTREAM, [
+      ...FORK_FIRST,
+      [2, "Theirs"],
+    ]);
+    git(upTheirs, "push", "-q", "origin", "HEAD:main");
 
     const reports = [];
     const result = await land({
-      cwd: lander,
+      cwd: lands,
       remote: origin,
       check: () => assert.fail("checked before the relaunch"),
       report: (text) => reports.push(text),
     });
     assert.equal(result.status, "rebased");
-    assert.deepEqual(reports, ["renumbered CodeShip migration 2 -> 3"]);
-    assert.equal(git(lander, "status", "--porcelain"), "");
-    const show = (file) => git(lander, "show", `HEAD:${file}`);
+    assert.deepEqual(reports, [
+      "renumbered CodeShip migration 2 -> 3",
+      "renumbered migration 2 -> 3",
+      "renumbered CodeShip migration 3 -> 4",
+    ]);
+    const show = (file) => git(lands, "show", `HEAD:${file}`);
     assert.equal(
       show(MIGRATIONS_FILE),
-      migrationsSource([[1, "First"]], [...FORK_FIRST, [2, "Theirs"], [3, "Mine"]]).trim(),
+      migrationsSource(
+        [...theirs, [3, "UpMine"]],
+        [...FORK_FIRST, [2, "Theirs"], [3, "A"], [4, "B"]],
+      ).trim(),
     );
-    assert.deepEqual(
-      git(lander, "ls-files", FORK_DIR)
-        .split("\n")
-        .map((file) => path.posix.basename(file)),
-      [
-        "001_ForkFirst.test.ts",
-        "001_ForkFirst.ts",
-        "002_Theirs.test.ts",
-        "002_Theirs.ts",
-        "003_Mine.test.ts",
-        "003_Mine.ts",
-      ],
-    );
+    assert.equal(show(`${FORK_DIR}/003_A.test.ts`), migrationTest("A", 1, 3, "003_A", FORK).trim());
+    assert.equal(show(`${FORK_DIR}/004_B.test.ts`), bTest("004_B", 3).trim());
     assert.equal(
-      show(`${FORK_DIR}/003_Mine.test.ts`),
-      migrationTest("Mine", 1, 3, "003_Mine", FORK).trim(),
+      show("apps/server/src/persistence/Migrations/003_UpMine.test.ts"),
+      migrationTest("UpMine", 1, 3, "003_UpMine").trim(),
     );
-    assert.equal(show(SERVICE), service("003_Mine").trim());
-    // Main's stop at its own 2 and the stop that was there before stay; only the one the branch added moves.
-    assert.equal(
-      show(SHARED_TEST),
-      sharedTest({ top: [THEIRS_STOP], bottom: [mineStop(3)] }).trim(),
+
+    const before = git(swaps, "rev-parse", "HEAD");
+    await assert.rejects(
+      () => land({ cwd: swaps, remote: origin, check: () => assert.fail("checked") }),
+      (error) =>
+        error.landingStatus === "conflict" &&
+        error.conflictFiles.includes(`${FORK_DIR}/004_B.test.ts`),
     );
+    assert.equal(git(swaps, "rev-parse", "HEAD"), before);
+    assert.equal(git(swaps, "status", "--porcelain"), "");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
