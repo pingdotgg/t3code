@@ -478,6 +478,37 @@ const BotProposeIssueTool = Tool.make("t3_bot_propose_issue", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.botCallersOnly);
 
+const BotLaneEscalateTool = Tool.make("t3_bot_lane_escalate", {
+  ...commandTool,
+  description:
+    "Supervision lanes only: report one verified milestone (`kind: milestone_ready`) or a blocker needing user confirmation (`kind: blocker`) to the main Bot Router. Stay silent during intermediate work; never use `t3_thread_send` to message the Router directly.",
+  parameters: Schema.Struct({
+    kind: Schema.Literals(["milestone_ready", "blocker"]),
+    summary: TrimmedNonEmptyString.check(Schema.isMaxLength(280)),
+    detail: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
+    sourceRunId: Schema.optional(RunId),
+  }),
+  success: Schema.Struct({
+    escalated: Schema.Boolean,
+    reason: Schema.Literals([
+      "escalated",
+      "duplicate",
+      "superseded",
+      "invalid_lane",
+      "disabled",
+      "not_supervised",
+      "unavailable",
+      "dispatch_failed",
+    ]),
+    targetThreadId: Schema.NullOr(ThreadId),
+    message: Schema.String,
+  }),
+})
+  .annotate(Tool.Title, "Escalate from supervision lane")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.botLaneCallersOnly);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
@@ -488,6 +519,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadBotStatusTool,
   BotTodoTool,
   BotProposeIssueTool,
+  BotLaneEscalateTool,
 
   ThreadGroupTool,
   PendingRequestTool,

@@ -3780,3 +3780,196 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+it.effect(
+  "cancels stale queued completed-run wakes by ordinal before starting the latest queued run",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const receiverThreadId = ThreadId.make("thread:completed-wake-receiver");
+      const targetThreadId = ThreadId.make("thread:completed-wake-target");
+      const projectId = ProjectId.make("project:completed-wake");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-completed-wake-receiver"),
+        threadId: receiverThreadId,
+        projectId,
+        title: "Receiver",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-completed-wake-target"),
+        threadId: targetThreadId,
+        projectId,
+        title: "Target",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const runIds = [3, 4, 5, 6].map((ordinal) => RunId.make(`run:completed-wake-${ordinal}`));
+      const run6 = runIds[3]!;
+      yield* projections.apply({
+        id: EventId.make("completed-wake:target-run6"),
+        type: "run.created",
+        threadId: targetThreadId,
+        occurredAt: now,
+        payload: {
+          id: run6,
+          threadId: targetThreadId,
+          ordinal: 1,
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message:target-run6"),
+          rootNodeId: NodeId.make("node:target-run6"),
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      const targetShell = yield* projections.getThreadShell(targetThreadId);
+      assert.equal(targetShell?.latestRunId, run6);
+      const providerSessionId = ProviderSessionId.make("session:completed-wake");
+      const providerThreadId = ProviderThreadId.make("provider-thread:completed-wake");
+      yield* projections.apply({
+        id: EventId.make("completed-wake:session"),
+        type: "provider-session.attached",
+        threadId: receiverThreadId,
+        occurredAt: now,
+        payload: {
+          id: providerSessionId,
+          driver: adapter.driver,
+          providerInstanceId: modelSelection.instanceId,
+          status: "ready",
+          cwd: "/repo",
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilitiesV2,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make("completed-wake:provider-thread"),
+        type: "provider-thread.updated",
+        threadId: receiverThreadId,
+        occurredAt: now,
+        payload: {
+          id: providerThreadId,
+          driver: adapter.driver,
+          providerInstanceId: modelSelection.instanceId,
+          providerSessionId,
+          appThreadId: receiverThreadId,
+          ownerNodeId: null,
+          nativeThreadRef: {
+            driver: adapter.driver,
+            nativeId: "native:completed-wake",
+            strength: "strong",
+          },
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      const activeRunId = RunId.make("run:completed-wake-active");
+      yield* projections.apply({
+        id: EventId.make("completed-wake:active-run"),
+        type: "run.created",
+        threadId: receiverThreadId,
+        occurredAt: now,
+        payload: {
+          id: activeRunId,
+          threadId: receiverThreadId,
+          ordinal: 2,
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+          providerThreadId,
+          userMessageId: MessageId.make("message:active-run"),
+          rootNodeId: NodeId.make("node:active-run"),
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      for (const [index, runId] of runIds.entries()) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`completed-wake-send-${index}`),
+          threadId: receiverThreadId,
+          messageId: MessageId.make(`completed-wake-message-${index}`),
+          text: `Wake ${index}`,
+          attachments: [],
+          notification: {
+            source: {
+              kind: "monitor",
+              completedRuns: [{ threadId: targetThreadId, runId }],
+            },
+            outcome: "completed",
+            summary: "Run completed",
+          },
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+      }
+      const queuedBefore = (yield* projections.getThreadRecords(receiverThreadId, ["runs"])).runs
+        .filter((run) => run.status === "queued")
+        .toSorted((left, right) => left.ordinal - right.ordinal);
+      assert.deepEqual(
+        queuedBefore.map((run) => run.ordinal),
+        [3, 4, 5, 6],
+      );
+      const activeRun = (yield* projections.getThreadRecords(receiverThreadId, ["runs"])).runs.find(
+        (run) => run.id === activeRunId,
+      );
+      assert.ok(activeRun);
+      yield* projections.apply({
+        id: EventId.make("completed-wake:active-run-completed"),
+        type: "run.updated",
+        threadId: receiverThreadId,
+        runId: activeRunId,
+        occurredAt: now,
+        payload: { ...activeRun, status: "completed", completedAt: now },
+      });
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make("completed-wake-resume"),
+        threadId: receiverThreadId,
+      });
+      const runsAfter = (yield* projections.getThreadRecords(receiverThreadId, ["runs"])).runs;
+      const statusByOrdinal = new Map(runsAfter.map((run) => [run.ordinal, run.status] as const));
+      assert.equal(statusByOrdinal.get(3), "cancelled");
+      assert.equal(statusByOrdinal.get(4), "cancelled");
+      assert.equal(statusByOrdinal.get(5), "cancelled");
+      const latestStatus = statusByOrdinal.get(6);
+      assert.ok(latestStatus);
+      assert.notEqual(latestStatus, "queued");
+      assert.notEqual(latestStatus, "cancelled");
+    }).pipe(Effect.provide(layerTest)),
+);

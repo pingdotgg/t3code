@@ -21,6 +21,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ProviderInstanceId,
   type RuntimeRequestId,
+  type RunId,
   type ServerSettings,
   type ThreadId,
   CommandId,
@@ -39,8 +40,10 @@ import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
+  monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -53,6 +56,7 @@ import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -72,6 +76,7 @@ import { BOT_FOLDER } from "./botCharter.ts";
 
 const MAX_INBOX_ITEMS = 100;
 const MAX_DELIVERY_BLOCKERS = 20;
+const MAX_LANE_ESCALATION_TOKENS = 500;
 
 interface LaneState {
   readonly targetThreadId: ThreadId;
@@ -109,6 +114,7 @@ export interface BotSupervisionLaneDispatchInput {
   readonly outcome: "failed" | "updated" | "completed";
   /** Defaults to `settings.botAutoRemediate`; an explicit value mirrors the caller's settings read. */
   readonly autoRemediate?: boolean | undefined;
+  readonly completedRun?: { readonly threadId: ThreadId; readonly runId: RunId } | undefined;
 }
 
 export interface BotSupervisionRecordEscalationInput {
@@ -128,6 +134,30 @@ export interface BotSupervisionResolveInboxInput {
   readonly dedupeKey?: string | undefined;
   readonly detail?: string | undefined;
   readonly excludeDetail?: string | undefined;
+  readonly excludeDedupeKeyPrefixes?: ReadonlyArray<string> | undefined;
+}
+
+export interface BotLaneEscalateInput {
+  readonly laneThreadId: ThreadId;
+  readonly kind: "milestone_ready" | "blocker";
+  readonly summary: string;
+  readonly detail?: string | undefined;
+  readonly sourceRunId?: RunId | undefined;
+}
+
+export interface BotLaneEscalateResult {
+  readonly escalated: boolean;
+  readonly reason:
+    | "escalated"
+    | "duplicate"
+    | "superseded"
+    | "invalid_lane"
+    | "disabled"
+    | "not_supervised"
+    | "unavailable"
+    | "dispatch_failed";
+  readonly targetThreadId: ThreadId | null;
+  readonly message: string;
 }
 
 export class BotSupervisionLaneService extends Context.Service<
@@ -138,6 +168,9 @@ export class BotSupervisionLaneService extends Context.Service<
     ) => Effect.Effect<BotLaneEnsureResult, BotLaneEnsureError>;
     /** Returns whether the event was actually delivered to the lane (creation included). */
     readonly dispatchToLane: (input: BotSupervisionLaneDispatchInput) => Effect.Effect<boolean>;
+    readonly escalateFromLane: (
+      input: BotLaneEscalateInput,
+    ) => Effect.Effect<BotLaneEscalateResult>;
     readonly recordBypassedEvent: (input: {
       readonly targetThreadId: ThreadId;
       readonly summary: string;
@@ -229,11 +262,14 @@ const make = Effect.gen(function* () {
   const requirementIssues = yield* Effect.serviceOption(RequirementIssues.IssueService);
   const threadIssues = yield* Effect.serviceOption(ThreadIssueService.ThreadIssueService);
   const triage = yield* Effect.serviceOption(BotIssueTriageService);
+  const serverEnvironment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
 
   // Serializes async lane launch/bind I/O only; pure in-memory inbox/lane mutations execute inside
   // synchronous steps so streamDomainEvents and overview reads never stall behind lane launches.
   const laneEnsureMutex = yield* Semaphore.make(1);
   const lanes = new Map<ThreadId, LaneState>();
+  const lastEscalatedByKey = new Map<string, string>();
+  const laneEscalationsInFlight = new Set<string>();
   const inbox: Array<InboxEntry> = [];
   let inboxSequence = 0;
   let inboxMutationSeq = 0;
@@ -660,11 +696,12 @@ const make = Effect.gen(function* () {
       "",
       `- Supervised thread: ${String(input.targetThreadId)} ("${input.targetTitle}")`,
       "- Scope: only diagnose, repair, and report on this thread and its linked pull requests. Never supervise or message any other thread from this lane.",
-      "- The global Bot router stays quiet for ordinary failures, CI churn, and mid-run completions; you handle them directly.",
-      "- Escalate to the user only through the global Bot router (approvals, questions, milestones).",
+      "- You own this single thread's completion gate checks, failure remediation, and watched-PR follow-up.",
+      "- Stay silent during intermediate work: do not report progress or routine outcomes to the main Router.",
+      '- Report to the main Router only through `t3_bot_lane_escalate` when the delivery gates are verified (`kind: "milestone_ready"`) or when a blocker needs a human decision (`kind: "blocker"`). Never message the main Router directly with `t3_thread_send`.',
       input.autoRemediate
-        ? "- Remediation is enabled: diagnose with `t3_thread_read` / `pull_request_read`, then drive the coding thread with `t3_thread_send` (or launch a worktree fix thread on its branch) to fix and push. Never edit application code directly in this coordination workspace."
-        : "- Remediation is disabled: diagnose and summarize root causes only. Wait for the user's confirmation before changing code, pushing, or driving any remediation.",
+        ? "- Remediation is enabled: verify delivery gates with `t3_thread_read` (tests/checks, code review, PR creation, and `watch_pull_request` coverage), diagnose with `pull_request_read`, then drive the coding thread with `t3_thread_send` (or launch a worktree fix thread on its branch) to fix and push. Never edit application code directly in this coordination workspace."
+        : "- Remediation is disabled: verify and summarize outcomes only. Wait for the user's confirmation before changing code, pushing, or driving any remediation.",
       "- Read the lane state below before repeating any action with side effects.",
       "",
       input.anchor ?? "<lane_state_anchor>\n(no lane state was available)\n</lane_state_anchor>",
@@ -687,8 +724,8 @@ const make = Effect.gen(function* () {
       input.text,
       "",
       input.autoRemediate
-        ? "Diagnose this one thread and drive remediation or follow-up as the outcome requires. Do not supervise any other thread."
-        : "Diagnose this one thread and summarize the root cause only. Wait for the user's confirmation before any remediation. Do not supervise any other thread.",
+        ? "Verify this one thread's delivery gates and drive remediation or follow-up as the outcome requires. Stay silent on intermediate progress; use `t3_bot_lane_escalate` once only for a verified `milestone_ready` or a `blocker` needing human confirmation. Do not supervise any other thread."
+        : "Verify this one thread's outcome and summarize it only. Wait for the user's confirmation before any remediation; use `t3_bot_lane_escalate` once only for a verified `milestone_ready` or a `blocker` needing user confirmation. Do not supervise any other thread.",
     ].join("\n");
 
   const dispatchText = (input: {
@@ -1009,6 +1046,14 @@ const make = Effect.gen(function* () {
         messageId: MessageId.make(`bot-lane-dispatch-msg:${ensured.laneThreadId}:${sendId}`),
         text,
         attachments: [],
+        notification: {
+          source: {
+            kind: "monitor",
+            ...(input.completedRun === undefined ? {} : { completedRuns: [input.completedRun] }),
+          },
+          outcome: input.outcome,
+          summary: TrimmedNonEmptyString.make(truncate(input.summary, 280)),
+        },
         mode: "queue",
         createdBy: "agent",
         creationSource: "server",
@@ -1129,6 +1174,243 @@ const make = Effect.gen(function* () {
       .pipe(Effect.ignore);
   });
 
+  const rememberLaneEscalation = (key: string, token: string) => {
+    lastEscalatedByKey.delete(key);
+    lastEscalatedByKey.set(key, token);
+    if (lastEscalatedByKey.size > MAX_LANE_ESCALATION_TOKENS) {
+      const oldest = lastEscalatedByKey.keys().next().value;
+      if (oldest !== undefined) lastEscalatedByKey.delete(oldest);
+    }
+  };
+
+  const escalateFromLane: BotSupervisionLaneService["Service"]["escalateFromLane"] = Effect.fn(
+    "BotSupervisionLaneService.escalateFromLane",
+  )(function* (input) {
+    if (!isBotLaneThreadId(input.laneThreadId)) {
+      return {
+        escalated: false,
+        reason: "invalid_lane",
+        targetThreadId: null,
+        message: "Only a supervision lane can escalate to the Bot router.",
+      } satisfies BotLaneEscalateResult;
+    }
+    const targetThreadId = botLaneTargetThreadId(input.laneThreadId);
+    if (targetThreadId === null) {
+      return {
+        escalated: false,
+        reason: "invalid_lane",
+        targetThreadId: null,
+        message: "Only a supervision lane can escalate to the Bot router.",
+      } satisfies BotLaneEscalateResult;
+    }
+
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    if (!settings?.botEnabled) {
+      return {
+        escalated: false,
+        reason: "disabled",
+        targetThreadId,
+        message: "Bot is turned off on this machine.",
+      } satisfies BotLaneEscalateResult;
+    }
+    if (settings.botThreadId === null) {
+      return {
+        escalated: false,
+        reason: "unavailable",
+        targetThreadId,
+        message: "The Bot router is unavailable.",
+      } satisfies BotLaneEscalateResult;
+    }
+    const botThreadId = settings.botThreadId;
+
+    const targetShell = yield* projections
+      .getThreadShell(targetThreadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (targetShell === null || !isSupervisedTarget(targetShell, settings)) {
+      return {
+        escalated: false,
+        reason: "not_supervised",
+        targetThreadId,
+        message: `Thread "${String(targetThreadId)}" is not supervised by the Bot.`,
+      } satisfies BotLaneEscalateResult;
+    }
+    const botShell = yield* projections
+      .getThreadShell(botThreadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (botShell === null || botShell.deletedAt !== null || botShell.archivedAt !== null) {
+      return {
+        escalated: false,
+        reason: "unavailable",
+        targetThreadId,
+        message: "The Bot router thread is unavailable.",
+      } satisfies BotLaneEscalateResult;
+    }
+
+    const effectiveRunId = input.sourceRunId ?? targetShell.latestRunId;
+    if (input.kind === "milestone_ready") {
+      const superseded =
+        targetShell.activeRunId !== null ||
+        (effectiveRunId !== null &&
+          targetShell.latestRunId !== null &&
+          targetShell.latestRunId !== effectiveRunId) ||
+        backgroundWorkHoldsCompletion(targetShell.pendingBackgroundTasks ?? []) ||
+        monitorHoldsWakeCompletion(targetShell) ||
+        (targetShell.runningSubagentCount ?? 0) > 0 ||
+        targetShell.blockedOnThreadWait === true;
+      if (superseded) {
+        return {
+          escalated: false,
+          reason: "superseded",
+          targetThreadId,
+          message: `Thread "${targetShell.title}" has newer or active work; this milestone is outdated.`,
+        } satisfies BotLaneEscalateResult;
+      }
+    }
+
+    const summaryText = truncate(input.summary, 280) || `Update on "${targetShell.title}"`;
+    const dedupeBase = `${String(targetThreadId)}\0${input.kind}`;
+    const token = effectiveRunId !== null ? String(effectiveRunId) : truncate(summaryText, 120);
+    const inFlightKey = `${dedupeBase}\0${token}`;
+    const duplicate = yield* Effect.sync(() => {
+      if (
+        lastEscalatedByKey.get(dedupeBase) === token ||
+        laneEscalationsInFlight.has(inFlightKey)
+      ) {
+        return true;
+      }
+      laneEscalationsInFlight.add(inFlightKey);
+      return false;
+    });
+    if (duplicate) {
+      return {
+        escalated: false,
+        reason: "duplicate",
+        targetThreadId,
+        message: "This escalation was already sent for the current run.",
+      } satisfies BotLaneEscalateResult;
+    }
+
+    return yield* Effect.gen(function* () {
+      if (input.kind === "milestone_ready") {
+        yield* recordEscalation({
+          kind: "milestone_ready",
+          targetThreadId,
+          targetTitle: targetShell.title,
+          summary: summaryText,
+          detail:
+            effectiveRunId !== null
+              ? String(effectiveRunId)
+              : input.detail
+                ? truncate(input.detail, 600)
+                : null,
+          dedupeKey: `${String(targetThreadId)}\0milestone_ready`,
+        });
+      } else {
+        yield* recordEscalation({
+          kind: "watchdog_confirmation",
+          targetThreadId,
+          targetTitle: targetShell.title,
+          summary: summaryText,
+          detail: input.detail
+            ? truncate(input.detail, 600)
+            : effectiveRunId !== null
+              ? String(effectiveRunId)
+              : null,
+          dedupeKey: `${String(targetThreadId)}\0lane_blocker\0${token}`,
+        });
+      }
+
+      const environmentId = Option.isSome(serverEnvironment)
+        ? yield* serverEnvironment.value.getEnvironmentId
+        : null;
+      const threadLink = formatThreadLink(
+        { environmentId, threadId: targetThreadId },
+        targetShell.title,
+      );
+      const lines =
+        input.kind === "milestone_ready"
+          ? [
+              "Supervision lane milestone ready:",
+              "",
+              `- Thread: ${threadLink} (${String(targetThreadId)})`,
+              `- Summary: ${summaryText}`,
+              ...(input.detail ? [`- Detail: ${truncate(input.detail, 600)}`] : []),
+              ...(effectiveRunId !== null ? [`- Run: ${String(effectiveRunId)}`] : []),
+              "",
+              "Report this verified milestone concisely to the user with the thread link, then end your turn immediately. Do not wake or message the supervision lane again.",
+            ]
+          : [
+              "Supervision lane blocker:",
+              "",
+              `- Thread: ${threadLink} (${String(targetThreadId)})`,
+              `- Summary: ${summaryText}`,
+              ...(input.detail ? [`- Detail: ${truncate(input.detail, 600)}`] : []),
+              "",
+              "Present this blocker to the user immediately with the thread link and ask for direction. Do not wake or message the supervision lane again.",
+            ];
+      const suffix = yield* randomId();
+      const dispatched = yield* threadManagement
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:bot-lane-escalate:${targetThreadId}:${suffix}`),
+          threadId: botThreadId,
+          messageId: MessageId.make(`message:bot-lane-escalate:${targetThreadId}:${suffix}`),
+          text: lines.join("\n"),
+          notification: {
+            source:
+              input.kind === "milestone_ready" && effectiveRunId !== null
+                ? {
+                    kind: "monitor",
+                    completedRuns: [{ threadId: targetThreadId, runId: effectiveRunId }],
+                  }
+                : { kind: "monitor" },
+            outcome: input.kind === "milestone_ready" ? "completed" : "failed",
+            summary: TrimmedNonEmptyString.make(summaryText),
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Bot lane escalation dispatch failed", {
+                  targetThreadId,
+                  kind: input.kind,
+                  cause,
+                }).pipe(Effect.as(false)),
+          ),
+        );
+      if (!dispatched) {
+        return {
+          escalated: false,
+          reason: "dispatch_failed",
+          targetThreadId,
+          message: "Could not deliver the escalation to the Bot router.",
+        } satisfies BotLaneEscalateResult;
+      }
+      rememberLaneEscalation(dedupeBase, token);
+      return {
+        escalated: true,
+        reason: "escalated",
+        targetThreadId,
+        message:
+          input.kind === "milestone_ready"
+            ? "Reported the verified milestone to the Bot router."
+            : "Reported the blocker to the Bot router.",
+      } satisfies BotLaneEscalateResult;
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          laneEscalationsInFlight.delete(inFlightKey);
+        }),
+      ),
+    );
+  });
+
   const resolveInboxItems: BotSupervisionLaneService["Service"]["resolveInboxItems"] = Effect.fn(
     "BotSupervisionLaneService.resolveInboxItems",
   )(function* (input) {
@@ -1140,7 +1422,9 @@ const make = Effect.gen(function* () {
       (input.requestId === undefined || entry.requestId === input.requestId) &&
       (input.dedupeKey === undefined || entry.dedupeKey === input.dedupeKey) &&
       (input.detail === undefined || entry.detail === input.detail) &&
-      (input.excludeDetail === undefined || entry.detail !== input.excludeDetail);
+      (input.excludeDetail === undefined || entry.detail !== input.excludeDetail) &&
+      (input.excludeDedupeKeyPrefixes === undefined ||
+        !input.excludeDedupeKeyPrefixes.some((prefix) => entry.dedupeKey.startsWith(prefix)));
     if (!inbox.some(matches)) return;
     const resolvedAtMs = yield* nowMs();
     for (const entry of inbox) {
@@ -1475,6 +1759,7 @@ const make = Effect.gen(function* () {
   return BotSupervisionLaneService.of({
     ensureLane,
     dispatchToLane,
+    escalateFromLane,
     recordBypassedEvent,
     recordEscalation,
     resolveInboxItems,

@@ -329,6 +329,50 @@ const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
 );
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+  t3_bot_lane_escalate: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      yield* botEnabled;
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.thread === undefined || !isBotLaneThreadId(scope.thread.threadId)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Only a supervision lane can escalate to the Bot router.",
+        });
+      }
+      const lane = yield* Effect.serviceOption(BotSupervisionLaneService.BotSupervisionLaneService);
+      if (Option.isNone(lane)) return yield* unavailable();
+      const result = yield* lane.value.escalateFromLane({
+        laneThreadId: scope.thread.threadId,
+        kind: input.kind,
+        summary: input.summary,
+        ...(input.detail === undefined ? {} : { detail: input.detail }),
+        ...(input.sourceRunId === undefined ? {} : { sourceRunId: input.sourceRunId }),
+      });
+      switch (result.reason) {
+        case "escalated":
+        case "duplicate":
+        case "superseded":
+          return result;
+        case "invalid_lane":
+        case "disabled":
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: result.message,
+          });
+        case "not_supervised":
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: result.message,
+          });
+        case "unavailable":
+        case "dispatch_failed":
+          return yield* new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: result.message,
+          });
+      }
+    }),
+  ),
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;

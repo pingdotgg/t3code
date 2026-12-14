@@ -232,15 +232,18 @@ const make = Effect.gen(function* () {
     const agentsPath = path.join(botWorkspaceDir, "AGENTS.md");
     const memoryPath = path.join(botWorkspaceDir, "MEMORY.md");
 
-    yield* fileSystem.writeFileString(
-      agentsPath,
-      buildBotAgentsMd({
-        botName: settings.botName,
-        globalSupervision: settings.botGlobalSupervision,
-        autoRemediate: settings.botAutoRemediate,
-        customInstructions: settings.botCustomInstructions,
-      }),
-    );
+    const expectedAgents = buildBotAgentsMd({
+      botName: settings.botName,
+      globalSupervision: settings.botGlobalSupervision,
+      autoRemediate: settings.botAutoRemediate,
+      customInstructions: settings.botCustomInstructions,
+    });
+    const existingAgents = yield* fileSystem
+      .readFileString(agentsPath)
+      .pipe(Effect.catchIf(isNotFoundPlatformError, () => Effect.succeed(null)));
+    if (existingAgents !== expectedAgents) {
+      yield* fileSystem.writeFileString(agentsPath, expectedAgents);
+    }
 
     yield* writeMemoryExclusively(
       botWorkspaceDir,

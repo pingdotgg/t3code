@@ -611,12 +611,16 @@ const make = Effect.gen(function* () {
   const resolveLaneInbox = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly kinds?: ReadonlyArray<BotRouterInboxItemKind>;
+    readonly excludeDedupeKeyPrefixes?: ReadonlyArray<string> | undefined;
   }) {
     if (Option.isNone(laneService)) return;
     yield* laneService.value
       .resolveInboxItems({
         targetThreadId: laneTargetOf(input.threadId),
         ...(input.kinds === undefined ? {} : { kinds: input.kinds }),
+        ...(input.excludeDedupeKeyPrefixes === undefined
+          ? {}
+          : { excludeDedupeKeyPrefixes: input.excludeDedupeKeyPrefixes }),
       })
       .pipe(Effect.ignore);
   });
@@ -660,13 +664,25 @@ const make = Effect.gen(function* () {
     const state =
       botTarget !== null && botTarget.threadId === threadId ? botTarget : targets.get(threadId);
     if (state === undefined || state === null) return;
+    const hadWatchdogEscalation =
+      state.circuitState === "open" ||
+      state.healthStatus === "awaiting_confirmation" ||
+      state.confirmationReason !== null ||
+      state.tier2Status === "stagnant";
     resetState(state, nowMs);
     // A completed run clears the circuit and the decisions it surfaced; leaving stale inbox items
     // would keep asking the user about a thread that is healthy again.
-    yield* resolveLaneInbox({
-      threadId,
-      kinds: ["watchdog_circuit_open", "watchdog_confirmation"],
-    });
+    if (hadWatchdogEscalation) {
+      const target = laneTargetOf(threadId);
+      yield* resolveLaneInbox({
+        threadId,
+        kinds: ["watchdog_circuit_open", "watchdog_confirmation"],
+        excludeDedupeKeyPrefixes: [
+          `${String(target)}\0lane_blocker\0`,
+          `${String(target)}\0lane_cycle_limit\0`,
+        ],
+      });
+    }
     yield* appendLog({
       threadId,
       targetKind: state.targetKind,
