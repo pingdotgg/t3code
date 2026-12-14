@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as References from "effect/References";
@@ -1447,9 +1448,11 @@ describe("VcsStatusBroadcaster", () => {
       yield* fs.makeDirectory(refsHeadsDir, { recursive: true });
       yield* fs.writeFileString(headPath, "ref: refs/heads/main\n");
       yield* fs.writeFileString(path.join(refsHeadsDir, "main"), "11111111\n");
+      yield* fs.writeFileString(path.join(refsHeadsDir, "alias"), "ref: refs/heads/next\n");
       yield* fs.writeFileString(path.join(refsHeadsDir, "next"), "22222222\n");
       let reads = 0;
       let watches = 0;
+      let failFirstHeadRead = true;
       let notifyRefMove: Deferred.Deferred<void> | null = null;
       const state: Parameters<typeof layerTestFor>[0] = {
         currentLocalStatus: { ...baseLocalStatus, refName: "main" },
@@ -1468,7 +1471,21 @@ describe("VcsStatusBroadcaster", () => {
         fileSystem: FileSystem.makeNoop({
           realPath: (cwd) => Effect.succeed(cwd),
           exists: (file) => fs.exists(file),
-          readFileString: (file) => fs.readFileString(file),
+          readFileString: (file) =>
+            Effect.suspend(() => {
+              if (file === headPath && failFirstHeadRead) {
+                failFirstHeadRead = false;
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "Busy",
+                    module: "FileSystem",
+                    method: "readFileString",
+                    pathOrDescriptor: file,
+                  }),
+                );
+              }
+              return fs.readFileString(file);
+            }),
           stat: (file) =>
             Effect.suspend(() => {
               if (file === headPath) reads++;
@@ -1488,13 +1505,28 @@ describe("VcsStatusBroadcaster", () => {
             assert.deepEqual(yield* branches, [{ refName: "main", isRepo: true }]);
             assert.strictEqual(watches, 0);
             assert.strictEqual(reads, 1);
-            state.currentLocalStatus = { ...baseLocalStatus, refName: "next" };
-            yield* fs.writeFileString(headPath + ".lock", "ref: refs/heads/next\n");
+
+            // Recover symbolic-ref tracking on the next tick after the transient Busy read.
+            const recovered = yield* Deferred.make<void>();
+            notifyRefMove = recovered;
+            yield* TestClock.adjust("1 second");
+            yield* Deferred.await(recovered);
+            const mainRefMoved = yield* Deferred.make<void>();
+            notifyRefMove = mainRefMoved;
+            const mainRef = path.join(refsHeadsDir, "main");
+            yield* fs.writeFileString(mainRef + ".lock", "44444444\n");
+            yield* fs.rename(mainRef + ".lock", mainRef);
+            yield* TestClock.adjust("1 second");
+            yield* Deferred.await(mainRefMoved);
+            notifyRefMove = null;
+
+            // Follow symbolic-ref chains (HEAD -> alias -> next) when the target branch ref moves.
+            state.currentLocalStatus = { ...baseLocalStatus, refName: "alias" };
+            yield* fs.writeFileString(headPath + ".lock", "ref: refs/heads/alias\n");
             yield* fs.rename(headPath + ".lock", headPath);
             yield* TestClock.adjust("1 second");
-            assert.deepEqual(yield* branches, [{ refName: "next", isRepo: true }]);
+            assert.deepEqual(yield* branches, [{ refName: "alias", isRepo: true }]);
 
-            // Updating the symbolic ref directly without touching HEAD or reflogs still triggers a read.
             const refMoved = yield* Deferred.make<void>();
             notifyRefMove = refMoved;
             const nextRef = path.join(refsHeadsDir, "next");
@@ -1508,6 +1540,29 @@ describe("VcsStatusBroadcaster", () => {
         const releasedAt = reads;
         yield* TestClock.adjust("5 seconds");
         assert.strictEqual(reads, releasedAt);
+      }).pipe(Effect.provide(layerTestFor(state)));
+
+      // Removing the git directory publishes a final update before the poller stops.
+      const removableGitDir = path.join(dir, "removable-git");
+      const removableHeadPath = path.join(removableGitDir, "HEAD");
+      yield* fs.makeDirectory(removableGitDir, { recursive: true });
+      yield* fs.writeFileString(removableHeadPath, "ref: refs/heads/main\n");
+      state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
+      state.headPath = removableHeadPath;
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const branches = yield* Stream.toPull(
+              broadcaster.streamBranchStatus({ cwd: removableGitDir }),
+            );
+            assert.deepEqual(yield* branches, [{ refName: "main", isRepo: true }]);
+            state.currentLocalStatus = { ...baseLocalStatus, isRepo: false, refName: null };
+            yield* fs.remove(removableGitDir, { recursive: true });
+            yield* TestClock.adjust("1 second");
+            assert.deepEqual(yield* branches, [{ refName: null, isRepo: false }]);
+          }),
+        );
       }).pipe(Effect.provide(layerTestFor(state)));
 
       // Reftable keeps a placeholder HEAD and makes refs/heads a file; only tables.list moves.

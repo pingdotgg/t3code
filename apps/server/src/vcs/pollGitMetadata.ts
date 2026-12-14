@@ -2,7 +2,11 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+
+// Matches Git's SYMREF_MAXDEPTH so symbolic-ref chains terminate cleanly.
+const MAX_SYMBOLIC_REF_DEPTH = 5;
 
 // On macOS closing an fs.watch directory handle can block the entire server in
 // uv__fsevents_close. Only sample the files that can invalidate this subscription.
@@ -28,6 +32,17 @@ export function pollGitMetadata(
         ),
       );
 
+    const readOptionalFile = (file: string) =>
+      fs.readFileString(file).pipe(
+        Effect.result,
+        Effect.map((result) => {
+          if (Result.isSuccess(result)) return { ok: true as const, content: result.success };
+          return result.failure.reason._tag === "NotFound"
+            ? { ok: true as const, content: null }
+            : { ok: false as const, content: null };
+        }),
+      );
+
     // A soft reset or ref move can unlink HEAD.lock between ticks without changing
     // HEAD or index; sampling the symbolic ref target also covers reflog-disabled repos.
     const baseStamps = (
@@ -37,31 +52,56 @@ export function pollGitMetadata(
     let cachedHeadStamp: string | null | undefined;
     let cachedCommonDir: string | undefined;
     let cachedRefPaths: ReadonlyArray<string> = [];
+    // Intermediate symbolic refs (everything before the final target) so retargeting an alias refreshes the chain.
+    let cachedIntermediateCount = 0;
+    let cachedIntermediateStamps: string | undefined;
 
     const resolveSymbolicRefPaths = Effect.gen(function* () {
-      const rawHead = yield* fs
-        .readFileString(path.join(directory, "HEAD"))
-        .pipe(Effect.orElseSucceed(() => ""));
-      const trimmed = rawHead.trim();
-      if (!trimmed.startsWith("ref:")) return [];
-      const target = trimmed.slice(4).trim();
-      if (target.length === 0 || path.isAbsolute(target)) return [];
-      if (cachedCommonDir === undefined) {
-        const common = yield* fs
-          .readFileString(path.join(directory, "commondir"))
-          .pipe(Effect.orElseSucceed(() => ""));
-        cachedCommonDir = common.trim() ? path.resolve(directory, common.trim()) : directory;
+      let commonDir = cachedCommonDir;
+      const visited: Array<string> = [];
+      const seen = new Set<string>();
+      let currentFile = path.join(directory, "HEAD");
+
+      for (let depth = 0; depth < MAX_SYMBOLIC_REF_DEPTH; depth++) {
+        const read = yield* readOptionalFile(currentFile);
+        if (!read.ok) return { ok: false as const, paths: [] as ReadonlyArray<string>, hops: 0 };
+        if (read.content === null) break;
+        const trimmed = read.content.trim();
+        if (!trimmed.startsWith("ref:")) break;
+        const target = trimmed.slice(4).trim();
+        if (target.length === 0 || path.isAbsolute(target)) break;
+
+        if (commonDir === undefined) {
+          const commonRead = yield* readOptionalFile(path.join(directory, "commondir"));
+          if (!commonRead.ok) {
+            return { ok: false as const, paths: [] as ReadonlyArray<string>, hops: 0 };
+          }
+          commonDir = commonRead.content?.trim()
+            ? path.resolve(directory, commonRead.content.trim())
+            : directory;
+        }
+
+        const resolvedTarget = path.resolve(commonDir, target);
+        const relativeTarget = path.relative(commonDir, resolvedTarget);
+        if (
+          relativeTarget === "" ||
+          relativeTarget.startsWith("..") ||
+          path.isAbsolute(relativeTarget) ||
+          seen.has(resolvedTarget)
+        ) {
+          break;
+        }
+        seen.add(resolvedTarget);
+        visited.push(resolvedTarget);
+        currentFile = resolvedTarget;
       }
-      const resolvedTarget = path.resolve(cachedCommonDir, target);
-      const relativeTarget = path.relative(cachedCommonDir, resolvedTarget);
-      if (
-        relativeTarget === "" ||
-        relativeTarget.startsWith("..") ||
-        path.isAbsolute(relativeTarget)
-      ) {
-        return [];
-      }
-      return [resolvedTarget, path.join(cachedCommonDir, "packed-refs")];
+
+      if (commonDir !== undefined) cachedCommonDir = commonDir;
+      const paths =
+        visited.length > 0 && commonDir !== undefined
+          ? [...visited, path.join(commonDir, "packed-refs")]
+          : [];
+      return { ok: true as const, paths, hops: Math.max(0, visited.length - 1) };
     });
 
     const sample = Effect.gen(function* () {
@@ -69,12 +109,39 @@ export function pollGitMetadata(
       if (values[0] === null && !(yield* fs.exists(directory))) return null;
       if (followSymbolicRef) {
         const headStamp = values[0] ?? null;
-        if (headStamp !== cachedHeadStamp) {
-          cachedHeadStamp = headStamp;
-          cachedRefPaths = headStamp === null ? [] : yield* resolveSymbolicRefPaths;
+        let refValues =
+          cachedRefPaths.length > 0 ? yield* Effect.forEach(cachedRefPaths, statStamp) : [];
+        const intermediateStamps =
+          cachedIntermediateCount > 0
+            ? refValues.slice(0, cachedIntermediateCount).join("|")
+            : undefined;
+        const chainChanged =
+          headStamp !== cachedHeadStamp ||
+          (cachedIntermediateCount > 0 && intermediateStamps !== cachedIntermediateStamps);
+
+        if (chainChanged) {
+          if (headStamp === null) {
+            cachedHeadStamp = null;
+            cachedRefPaths = [];
+            cachedIntermediateCount = 0;
+            cachedIntermediateStamps = undefined;
+            refValues = [];
+          } else {
+            const resolved = yield* resolveSymbolicRefPaths;
+            if (resolved.ok) {
+              cachedHeadStamp = headStamp;
+              cachedRefPaths = resolved.paths;
+              cachedIntermediateCount = resolved.hops;
+              refValues =
+                cachedRefPaths.length > 0 ? yield* Effect.forEach(cachedRefPaths, statStamp) : [];
+              cachedIntermediateStamps =
+                cachedIntermediateCount > 0
+                  ? refValues.slice(0, cachedIntermediateCount).join("|")
+                  : undefined;
+            }
+          }
         }
-        if (cachedRefPaths.length > 0) {
-          const refValues = yield* Effect.forEach(cachedRefPaths, statStamp);
+        if (refValues.length > 0) {
           return [...values, ...refValues].join("|");
         }
       }
@@ -98,11 +165,15 @@ export function pollGitMetadata(
               }),
             );
           }
-          onReady();
+          return Effect.sync(onReady).pipe(Effect.as(stamp));
         }
         return Effect.succeed(stamp);
       }),
-      Stream.takeWhile((stamp) => stamp !== null),
+      // When HEAD's git directory is removed after baseline, emit one final update before ending.
+      (stamps) =>
+        entry === "HEAD"
+          ? Stream.takeUntil(stamps, (stamp) => stamp === null)
+          : Stream.takeWhile(stamps, (stamp) => stamp !== null),
       Stream.drop(1),
       Stream.map((): FileSystem.WatchEvent => ({ _tag: "Update", path: entry })),
     );
