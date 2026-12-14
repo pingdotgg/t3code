@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { QuotaWorkflow } from "./autoWorkflowProtection.ts";
+import { releasesWorkflowParticipant } from "./workflowRefusal.ts";
 
 export interface WorkflowAssignmentRetry {
   readonly taskId: NodeId;
@@ -99,12 +100,11 @@ export const readAcceptedQuotaWorkflows = Effect.fn("AutoWorkflowDemand.readAcce
     if (!declaration?.rounds) continue;
     const assignments = new Map<string, ProviderDriverKind>();
     const accepted = new Map<string, Member>();
+    const ended = new Set<string>();
     for (const member of members) {
-      if (
-        member.status !== "cancelled" &&
-        member.status !== "interrupted" &&
-        member.status !== "failed"
-      ) {
+      if (releasesWorkflowParticipant(member.status)) {
+        ended.add(member.participant);
+      } else {
         const driver = ProviderDriverKind.make(member.driver);
         assignments.set(member.participant, driver);
         if (member.details) {
@@ -131,6 +131,7 @@ export const readAcceptedQuotaWorkflows = Effect.fn("AutoWorkflowDemand.readAcce
       projectId: ProjectId.make(declaration.project_id),
       rounds: yield* decodeRounds(declaration.rounds),
       assignments,
+      ...(ended.size > 0 ? { ended } : {}),
     });
   }
   return plans;

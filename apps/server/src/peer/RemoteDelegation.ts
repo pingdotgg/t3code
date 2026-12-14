@@ -761,8 +761,9 @@ const make = Effect.gen(function* () {
           const permitted = linkedWorkflowSeat(
             rounds!,
             membership.participant,
-            assigned,
+            new Map(roster.map((entry) => [entry.participant, entry])),
             target.environmentId,
+            WorkflowRefusal.endedWorkflowParticipants(members),
           );
           if (!permitted)
             return yield* new OrchestratorMcpFailure({
@@ -827,7 +828,7 @@ const make = Effect.gen(function* () {
         const refused = seat.excludedDrivers.includes(observed.driver)
           ? WorkflowRefusal.workflowRefusal(
               "diversity",
-              `${offered}, but its workflow round needs a driver other than ${WorkflowRefusal.bounded(seat.excludedDrivers)} to reach its required provider diversity.`,
+              `${offered}, but workflow participant "${seat.participant.id}" needs a driver other than ${WorkflowRefusal.bounded(seat.excludedDrivers)}, to reach its round's provider diversity or to stay independent of a participant already accepted.`,
             ).message
           : misses !== undefined
             ? WorkflowRefusal.workflowRefusal(

@@ -3,7 +3,9 @@ import type { DelegatedTaskRole } from "@t3tools/contracts/delegatedTaskRole";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
+  bindWorkflowParticipant,
   type ProviderWorkflowRounds,
+  waivableWorkflowParticipants,
   workflowTargetRank,
 } from "@t3tools/contracts/providerWorkflow";
 
@@ -13,7 +15,12 @@ export interface QuotaWorkflow {
   readonly rounds: ProviderWorkflowRounds;
   /** Live or completed assignments have already started. Their outstanding charge is accounted for by the meter. */
   readonly assignments: ReadonlyMap<string, ProviderDriverKind>;
+  /** Participants whose task failed, was cancelled, or was interrupted. */
+  readonly ended?: ReadonlySet<string>;
 }
+
+const workflowWaivers = (workflow: QuotaWorkflow) =>
+  waivableWorkflowParticipants(workflow.rounds, workflow.ended);
 
 export interface WorkflowChargeRoute {
   readonly projectId: ProjectId;
@@ -78,6 +85,7 @@ function solve(
   allowUnpriced?: ReadonlySet<WorkflowChargeRoute>,
 ) {
   const remaining = new Map(original);
+  const waivers = new Map(rounds.map((work) => [work.workflow, workflowWaivers(work.workflow)]));
   let best: Score | null = null;
   const minimumDebit = new Map<string, number>();
   let completed = true;
@@ -178,6 +186,8 @@ function solve(
       visit(roundIndex, seatIndex + 1, assigned, score, inRound);
       return;
     }
+    // Seats are visited in declaration order, so a reference this branch skipped is waived here.
+    const bound = bindWorkflowParticipant(seat, assigned, waivers.get(work.workflow)!);
     const credit = (driver: ProviderDriverKind, targetRank: number) => {
       assigned.set(seat.id, driver);
       visit(roundIndex, seatIndex + 1, assigned, score, {
@@ -195,7 +205,7 @@ function solve(
     ) {
       const route = prepaid.route;
       const rank = workflowTargetRank(
-        seat,
+        bound,
         route.driver,
         route.selection,
         assigned,
@@ -218,7 +228,7 @@ function solve(
       )
         continue;
       const rank = workflowTargetRank(
-        seat,
+        bound,
         route.driver,
         route.selection,
         assigned,
@@ -300,6 +310,7 @@ function pendingWorkflowPools(
     const seats = workflow.rounds
       .flatMap((r) => r.participants)
       .filter((seat) => !workflow.assignments.has(seat.id));
+    const waivable = workflowWaivers(workflow);
     const prepaid =
       claim && workflow.declarationTaskId === claim.declarationTaskId
         ? seats.find(
@@ -309,7 +320,7 @@ function pendingWorkflowPools(
                 (c) =>
                   c.projectId === workflow.projectId &&
                   workflowTargetRank(
-                    seat,
+                    bindWorkflowParticipant(seat, workflow.assignments, waivable),
                     c.driver,
                     c.selection,
                     workflow.assignments,

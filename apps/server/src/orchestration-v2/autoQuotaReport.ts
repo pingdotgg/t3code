@@ -6,7 +6,12 @@ import {
   type OrchestrationV2RunStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { ProviderWorkflowRounds, workflowTargetRank } from "@t3tools/contracts/providerWorkflow";
+import {
+  bindWorkflowParticipant,
+  ProviderWorkflowRounds,
+  waivableWorkflowParticipants,
+  workflowTargetRank,
+} from "@t3tools/contracts/providerWorkflow";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -14,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { attributableNativeTurn } from "./AutoQuotaHistory.ts";
 import { quotaEvidenceKey, quotaRouteKey } from "./AutoQuotaShadow.ts";
+import { releasesWorkflowParticipant } from "./workflowRefusal.ts";
 
 interface Sample {
   readonly request_key: string;
@@ -114,6 +120,10 @@ function completedRounds(rounds: ProviderWorkflowRounds, tasks: readonly Partici
       r.participants.flatMap((p) => p.targets?.flatMap((t) => t.differentDriverFrom ?? []) ?? []),
     ),
   );
+  const waivable = waivableWorkflowParticipants(
+    rounds,
+    tasks.filter((t) => releasesWorkflowParticipant(t.status)).map((t) => t.participant),
+  );
   let states = [{ assigned: new Map<string, ProviderDriverKind>(), count: 0 }];
   let uncertain = false;
   for (const round of rounds) {
@@ -127,6 +137,7 @@ function completedRounds(rounds: ProviderWorkflowRounds, tasks: readonly Partici
       const results = completed.get(seat.id) ?? [];
       for (const state of progress) {
         const choices = new Set<ProviderDriverKind>();
+        const bound = bindWorkflowParticipant(seat, state.assigned, waivable);
         for (const result of results) {
           if (seat.role && seat.role !== result.role) continue;
           if (!result.pick) {
@@ -135,7 +146,7 @@ function completedRounds(rounds: ProviderWorkflowRounds, tasks: readonly Partici
           }
           if (
             workflowTargetRank(
-              seat,
+              bound,
               result.driver,
               result.pick,
               state.assigned,

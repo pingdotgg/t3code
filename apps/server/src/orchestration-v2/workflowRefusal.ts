@@ -3,11 +3,14 @@ import type { DelegatedTaskRole } from "@t3tools/contracts/delegatedTaskRole";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
+  bindWorkflowParticipant,
   type ProviderWorkflowParticipant,
   type ProviderWorkflowParticipation,
   type ProviderWorkflowRounds,
   type ProviderWorkflowTarget,
   type WorkflowTargetMismatch,
+  waivableWorkflowParticipants,
+  workflowDependents,
   workflowTargetMismatch,
 } from "@t3tools/contracts/providerWorkflow";
 
@@ -20,6 +23,7 @@ export type WorkflowRefusalReason =
   | "participant_taken"
   | "target_mismatch"
   | "diversity"
+  | "independence"
   | "no_route";
 
 export interface WorkflowRefusal {
@@ -32,6 +36,8 @@ export interface WorkflowRosterEntry {
   readonly taskId: string;
   readonly status: string;
   readonly driver: ProviderDriverKind;
+  readonly selection?: ModelSelection | undefined;
+  readonly environmentId?: EnvironmentId | undefined;
 }
 
 export interface WorkflowChoice {
@@ -43,26 +49,49 @@ export interface WorkflowChoice {
 const LISTED = 16;
 const RELEASED_STATUSES: ReadonlySet<string> = new Set(["cancelled", "failed", "interrupted"]);
 
+/** A task in this status no longer holds its workflow participant. */
+export const releasesWorkflowParticipant = (status: string) => RELEASED_STATUSES.has(status);
+
 /** The members that hold their participant: a failed, cancelled or interrupted one frees it. */
 export function acceptedWorkflowRoster(
   members: ReadonlyArray<{
     readonly id: string;
     readonly status: string;
     readonly driver: ProviderDriverKind;
+    readonly modelSelection?: ModelSelection | undefined;
+    readonly remoteChild?: { readonly environmentId: EnvironmentId } | undefined;
     readonly workflowParticipation?: { readonly participant: string } | undefined;
   }>,
 ): WorkflowRosterEntry[] {
   return members.flatMap((member) =>
-    member.workflowParticipation && !RELEASED_STATUSES.has(member.status)
+    member.workflowParticipation && !releasesWorkflowParticipant(member.status)
       ? [
           {
             participant: member.workflowParticipation.participant,
             taskId: member.id,
             status: member.status,
             driver: member.driver,
+            ...(member.modelSelection ? { selection: member.modelSelection } : {}),
+            ...(member.remoteChild ? { environmentId: member.remoteChild.environmentId } : {}),
           },
         ]
       : [],
+  );
+}
+
+/** The participants a failed, cancelled or interrupted task ended, which no longer hold up others. */
+export function endedWorkflowParticipants(
+  members: ReadonlyArray<{
+    readonly status: string;
+    readonly workflowParticipation?: { readonly participant: string } | undefined;
+  }>,
+): ReadonlySet<string> {
+  return new Set(
+    members.flatMap((member) =>
+      member.workflowParticipation && releasesWorkflowParticipant(member.status)
+        ? [member.workflowParticipation.participant]
+        : [],
+    ),
   );
 }
 
@@ -176,6 +205,8 @@ export function workflowParticipantRefusal(input: {
   /** Undefined skips the role check, for a caller that has not resolved the role yet. */
   readonly role: DelegatedTaskRole | undefined;
   readonly choice?: WorkflowChoice;
+  /** Participants whose task ended; see `endedWorkflowParticipants`. */
+  readonly ended?: Iterable<string>;
 }): WorkflowRefusal | undefined {
   const { membership, rounds, roster, choice } = input;
   if (!rounds) return workflowDeclarationMissing(membership.declaredBy);
@@ -204,15 +235,27 @@ export function workflowParticipantRefusal(input: {
   const outside = `The selected provider, model, or options are outside the participant's permitted choices. Workflow participant "${slot.id}"`;
   const { selection } = choice;
   const drivers = new Map(roster.map((e) => [e.participant, e.driver]));
+  const waivable = waivableWorkflowParticipants(rounds, input.ended);
+  const bound = bindWorkflowParticipant(slot, drivers, waivable);
   if (!selection)
     return workflowRefusal(
       "target_mismatch",
-      `${outside} needs a model selection matching one of its targets: ${workflowTargetsText(slot, drivers)}.`,
+      `${outside} needs a model selection matching one of its targets: ${workflowTargetsText(bound, drivers)}.`,
       roster,
     );
-  const misses = workflowChoiceMisses(slot, { ...choice, selection }, drivers);
+  const misses = workflowChoiceMisses(bound, { ...choice, selection }, drivers);
   if (misses !== undefined)
     return workflowRefusal("target_mismatch", `${outside} targets: ${misses}.`, roster);
+  const routes = new Map(roster.map((entry) => [entry.participant, entry]));
+  const dependent = workflowDependents(rounds, slot.id, routes, waivable).find(
+    (peer) => peer.driver === choice.driver,
+  );
+  if (dependent)
+    return workflowRefusal(
+      "independence",
+      `Workflow participant "${dependent.participant}" was accepted as task ${routes.get(dependent.participant)!.taskId} on ${dependent.driver} with a target that needs a driver other than "${slot.id}"'s. Choose a driver other than ${dependent.driver}.`,
+      roster,
+    );
   if (round.minimumDistinctDrivers !== undefined && choice.driver !== undefined) {
     drivers.set(slot.id, choice.driver);
     const assigned = round.participants.flatMap((p) =>

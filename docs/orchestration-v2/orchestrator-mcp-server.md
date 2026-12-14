@@ -68,7 +68,8 @@ original brief, prior findings, responses, and unresolved objections. Track each
 reviewer by its own `taskId` and give each reviewer call its own
 `clientRequestId`, reused only to retry that call: parallel reviewers share a
 round, and a repeated key returns the first reviewer instead of starting another.
-The parent thread counts its `role: "review"` tasks in rounds, and the result's
+The parent thread counts in rounds each task with `role: "review"`, given in the
+call or declared by its workflow participant. The result's
 `reviewRound` reports the task's round. Reviewers started while the latest round
 is unanswered join that round, so parallel reviewers of one diff share it. A
 review that would be round 4 is refused with `review_round_limit`, quoting the
@@ -102,7 +103,7 @@ reviewer's thread is not a round of its own.
 
 A completed review task can leave its verdict as a server object, so an approval can be read after
 the chat moved on. No rebase or landing gate may rely on one until AB#10400 closes. A record exists
-for an explicit `role: "review"` in this environment with a verified `reviewTarget`,
+for a `role: "review"` task in this environment with a verified `reviewTarget`,
 or a local review whose own worktree is pinned to `worktreeCommit` or the asking
 thread's HEAD. For a linked review with `worktreeCommit`, the parent tracks
 the requested SHA in the delegated review round. Structured verdict records

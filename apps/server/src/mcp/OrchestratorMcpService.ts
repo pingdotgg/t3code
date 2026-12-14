@@ -84,7 +84,7 @@ import {
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
 } from "@t3tools/contracts/model";
-import { workflowParticipant } from "@t3tools/contracts/providerWorkflow";
+import { explicitWorkflowTarget, workflowParticipant } from "@t3tools/contracts/providerWorkflow";
 import { isProviderAvailable, type ServerProviderModel } from "@t3tools/contracts/provider";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -4688,7 +4688,6 @@ const make = Effect.gen(function* () {
             'Invalid argument "target": must be an object or omitted, not null. Omit "target" to inherit the parent model or use Auto.',
           );
         }
-        const review = yield* reviewRequest(input);
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         const reviewTarget = input.reviewTarget;
@@ -4751,14 +4750,7 @@ const make = Effect.gen(function* () {
                   if (target.environmentId !== scope.environmentId) return target;
                   changed = true;
                   const { environmentId: _local, ...rest } = target;
-                  const hasConstraint =
-                    rest.anyCompatible === true ||
-                    rest.driverKind !== undefined ||
-                    rest.providerInstanceId !== undefined ||
-                    rest.model !== undefined ||
-                    (rest.options?.length ?? 0) > 0 ||
-                    (rest.differentDriverFrom?.length ?? 0) > 0;
-                  return hasConstraint ? rest : { ...rest, anyCompatible: true as const };
+                  return explicitWorkflowTarget(rest);
                 }),
               };
             }),
@@ -4803,6 +4795,40 @@ const make = Effect.gen(function* () {
             subagentIds: declaredBy ? [...taskIds, declaredBy] : taskIds,
           })
           .pipe(Effect.mapError(threadManagementFailure));
+        const [current, legacy] = taskIds.map((id) =>
+          parent.subagents.find((task) => task.id === id && task.origin === "app_owned"),
+        );
+        let original = current ?? legacy;
+        if (current !== undefined && legacy !== undefined) {
+          // Older versions could accept both routes for one key. Sequence orders commits even at the same clock tick.
+          const [sharedSequence, legacySequence] = yield* Effect.all([
+            threadManagement.acceptedCommandSequence(commandId),
+            threadManagement.acceptedCommandSequence(legacyCommandId),
+          ]).pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+          if (
+            sharedSequence === undefined ||
+            legacySequence === undefined ||
+            sharedSequence === legacySequence
+          ) {
+            return yield* failure(
+              "orchestration_error",
+              "Two delegated tasks share this request key and their acceptance order is unknown.",
+            );
+          }
+          original = sharedSequence < legacySequence ? current : legacy;
+        }
+        // A participant's declared role is its role, so every review check below reads it.
+        if (input.role === undefined && input.workflowParticipation) {
+          const declaration =
+            input.workflowParticipation.rounds ??
+            parent.subagents.find((task) => task.id === declaredBy)?.workflowParticipation?.rounds;
+          const role =
+            original?.workflowRole ??
+            (declaration &&
+              workflowParticipant(declaration, input.workflowParticipation.participant)?.role);
+          if (role !== undefined) input = { ...input, role };
+        }
+        const review = yield* reviewRequest(input);
         if (
           input.role === "review" &&
           parent.thread.lineage?.relationshipToParent === "subagent" &&
@@ -4850,28 +4876,6 @@ const make = Effect.gen(function* () {
           );
         }
         const parentRootNodeId = parentRun.rootNodeId;
-        const [current, legacy] = taskIds.map((id) =>
-          parent.subagents.find((task) => task.id === id && task.origin === "app_owned"),
-        );
-        let original = current ?? legacy;
-        if (current !== undefined && legacy !== undefined) {
-          // Older versions could accept both routes for one key. Sequence orders commits even at the same clock tick.
-          const [sharedSequence, legacySequence] = yield* Effect.all([
-            threadManagement.acceptedCommandSequence(commandId),
-            threadManagement.acceptedCommandSequence(legacyCommandId),
-          ]).pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
-          if (
-            sharedSequence === undefined ||
-            legacySequence === undefined ||
-            sharedSequence === legacySequence
-          ) {
-            return yield* failure(
-              "orchestration_error",
-              "Two delegated tasks share this request key and their acceptance order is unknown.",
-            );
-          }
-          original = sharedSequence < legacySequence ? current : legacy;
-        }
         if (original !== undefined) {
           if (!matchesWorktreeTarget(original)) {
             return yield* failure(
@@ -4955,16 +4959,6 @@ const make = Effect.gen(function* () {
         let reviewedCheckout: OrchestrationV2ReviewSubject | undefined;
         const isRetryOfAcceptedDelegation =
           original !== undefined || (yield* threadManagement.hasReceipt(commandId));
-        if (input.role === undefined && input.workflowParticipation) {
-          const declaration =
-            input.workflowParticipation.rounds ??
-            parent.subagents.find((task) => task.id === declaredBy)?.workflowParticipation?.rounds;
-          const role =
-            original?.workflowRole ??
-            (declaration &&
-              workflowParticipant(declaration, input.workflowParticipation.participant)?.role);
-          if (role !== undefined) input = { ...input, role };
-        }
         const membership = input.workflowParticipation;
         // Refused before probes, placement, routing or forwarding, which all act before the commit's own check.
         if (membership && !isRetryOfAcceptedDelegation) {
@@ -5255,14 +5249,15 @@ const make = Effect.gen(function* () {
                 },
                 recheckBy,
               );
-            // auto:true, and a review of an Auto parent with no role model, leave the account to the quota router.
+            // auto:true, and a review or workflow seat of an Auto parent with no role model, leave the
+            // account to the quota router: the parent's own route would ignore the seat's targets.
             const autoPick =
               committedThread !== null
                 ? undefined
                 : input.auto === true ||
                     (reviewAssignment === undefined &&
                       input.auto === undefined &&
-                      input.role === "review" &&
+                      (input.role === "review" || input.workflowParticipation !== undefined) &&
                       !roleSelection &&
                       !namesProvider &&
                       (parentRun.autoRoute !== undefined ||
@@ -7226,7 +7221,11 @@ const make = Effect.gen(function* () {
                 admission,
                 restore,
               );
-          if (!admitted.existingForScopeKey && input.role === "review") {
+          // A workflow participant may be a review through its declared role alone.
+          if (
+            !admitted.existingForScopeKey &&
+            (input.role === "review" || input.workflowParticipation !== undefined)
+          ) {
             yield* cancelSupersededReviews(admitted.scope, admitted.taskId).pipe(
               Effect.ignore({ log: true }),
             );

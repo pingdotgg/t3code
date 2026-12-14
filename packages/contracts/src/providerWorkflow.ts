@@ -6,6 +6,34 @@ import type { ModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 const Name = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+
+interface WorkflowTargetFields {
+  readonly anyCompatible?: true | undefined;
+  readonly driverKind?: unknown;
+  readonly providerInstanceId?: unknown;
+  readonly environmentId?: unknown;
+  readonly model?: unknown;
+  readonly options?: ReadonlyArray<unknown> | undefined;
+  readonly differentDriverFrom?: ReadonlyArray<string> | undefined;
+}
+
+function isExplicitWorkflowTarget(target: WorkflowTargetFields) {
+  return (
+    target.anyCompatible === true ||
+    target.driverKind !== undefined ||
+    target.providerInstanceId !== undefined ||
+    target.model !== undefined ||
+    target.environmentId !== undefined ||
+    (target.options?.length ?? 0) > 0 ||
+    (target.differentDriverFrom?.length ?? 0) > 0
+  );
+}
+
+/** The target, marked anyCompatible once removing a constraint left it unrestricted. */
+export function explicitWorkflowTarget<T extends WorkflowTargetFields>(target: T) {
+  return isExplicitWorkflowTarget(target) ? target : { ...target, anyCompatible: true as const };
+}
+
 const Target = Schema.Struct({
   anyCompatible: Schema.optional(Schema.Literal(true)),
   driverKind: Schema.optional(ProviderDriverKind),
@@ -21,13 +49,7 @@ const Target = Schema.Struct({
 }).check(
   Schema.makeFilter(
     (target) =>
-      target.anyCompatible === true ||
-      target.driverKind !== undefined ||
-      target.providerInstanceId !== undefined ||
-      target.model !== undefined ||
-      target.environmentId !== undefined ||
-      (target.options?.length ?? 0) > 0 ||
-      (target.differentDriverFrom?.length ?? 0) > 0 ||
+      isExplicitWorkflowTarget(target) ||
       "An unrestricted fallback must explicitly use anyCompatible: true.",
   ),
 );
@@ -183,6 +205,84 @@ export function workflowTargetRank(
   return rank >= 0 ? rank : null;
 }
 
+/**
+ * The participants whose absence does not hold up a `differentDriverFrom` reference to them: one
+ * the workflow lets skip, and one whose task failed, was cancelled, or was interrupted.
+ */
+export function waivableWorkflowParticipants(
+  rounds: ProviderWorkflowRounds,
+  ended: Iterable<string> = [],
+): ReadonlySet<string> {
+  const waivable = new Set(ended);
+  for (const round of rounds)
+    for (const participant of round.participants)
+      if (participant.maySkip === true) waivable.add(participant.id);
+  return waivable;
+}
+
+/**
+ * The participant's targets with each reference to a waivable participant that holds no seat
+ * removed, so a skipped or ended peer cannot hold it up. A target left unrestricted accepts any
+ * compatible route, as an explicit one would.
+ */
+export function bindWorkflowParticipant(
+  participant: ProviderWorkflowParticipant,
+  acceptedDrivers: ReadonlyMap<string, ProviderDriverKind>,
+  waivable: ReadonlySet<string>,
+): ProviderWorkflowParticipant {
+  const waived = (id: string) => waivable.has(id) && !acceptedDrivers.has(id);
+  if (!participant.targets?.some((target) => target.differentDriverFrom?.some(waived)))
+    return participant;
+  const bind = (target: ProviderWorkflowTarget): ProviderWorkflowTarget => {
+    if (!target.differentDriverFrom?.some(waived)) return target;
+    const { differentDriverFrom, ...rest } = target;
+    const kept = (differentDriverFrom ?? []).filter((id) => !waived(id));
+    return explicitWorkflowTarget(kept.length > 0 ? { ...rest, differentDriverFrom: kept } : rest);
+  };
+  const [head, ...tail] = participant.targets;
+  return { ...participant, targets: [bind(head), ...tail.map(bind)] };
+}
+
+/** The route an accepted participant took; the selection is unknown for older records. */
+export interface AcceptedWorkflowRoute {
+  readonly driver: ProviderDriverKind;
+  readonly selection?: ModelSelection | undefined;
+  readonly environmentId?: EnvironmentId | undefined;
+}
+
+/**
+ * The accepted participants whose route needs a driver other than `participantId`'s: each one that
+ * took a target naming it while the reference was waived. Without a known route, any target may.
+ */
+export function workflowDependents(
+  rounds: ProviderWorkflowRounds,
+  participantId: string,
+  accepted: ReadonlyMap<string, AcceptedWorkflowRoute>,
+  waivable: ReadonlySet<string>,
+) {
+  const drivers = new Map([...accepted].map(([id, route]) => [id, route.driver]));
+  return rounds.flatMap((round) =>
+    round.participants.flatMap((participant) => {
+      const route = accepted.get(participant.id);
+      const names = (target: ProviderWorkflowTarget | undefined) =>
+        target?.differentDriverFrom?.includes(participantId) === true;
+      if (!route || participant.id === participantId || !participant.targets?.some(names))
+        return [];
+      const rank = route.selection
+        ? workflowTargetRank(
+            bindWorkflowParticipant(participant, drivers, waivable),
+            route.driver,
+            route.selection,
+            drivers,
+            route.environmentId,
+          )
+        : null;
+      if (rank !== null && !names(participant.targets[rank])) return [];
+      return [{ participant: participant.id, driver: route.driver, unknown: rank === null }];
+    }),
+  );
+}
+
 export const LinkedWorkflowSeat = Schema.Struct({
   participant: Participant,
   assignments: Schema.Array(Schema.Tuple([Name, ProviderDriverKind])).check(
@@ -195,12 +295,16 @@ export type LinkedWorkflowSeat = typeof LinkedWorkflowSeat.Type;
 export function linkedWorkflowSeat(
   rounds: ProviderWorkflowRounds,
   participantId: string,
-  assignments: ReadonlyMap<string, ProviderDriverKind>,
+  accepted: ReadonlyMap<string, AcceptedWorkflowRoute>,
   environmentId: EnvironmentId,
+  ended: Iterable<string> = [],
 ): LinkedWorkflowSeat | undefined {
   const round = rounds.find((r) => r.participants.some((p) => p.id === participantId));
-  const participant = round?.participants.find((p) => p.id === participantId);
-  if (!round || !participant || assignments.has(participantId)) return undefined;
+  const declared = round?.participants.find((p) => p.id === participantId);
+  if (!round || !declared || accepted.has(participantId)) return undefined;
+  const assignments = new Map([...accepted].map(([id, route]) => [id, route.driver]));
+  const waivable = waivableWorkflowParticipants(rounds, ended);
+  const participant = bindWorkflowParticipant(declared, assignments, waivable);
   const choices = participant.targets?.flatMap((target) => {
     if (
       target.environmentId !== undefined
@@ -221,10 +325,14 @@ export function linkedWorkflowSeat(
   );
   const depends = new Set(choices?.flatMap((c) => c.differentDriverFrom ?? []));
   const [first, ...later] = choices ?? [];
+  const diversity = used.size + pending - 1 < (round.minimumDistinctDrivers ?? 0) ? [...used] : [];
+  const independence = workflowDependents(rounds, participantId, accepted, waivable).map(
+    (dependent) => dependent.driver,
+  );
   return {
     participant: { ...participant, ...(first ? { targets: [first, ...later] } : {}) },
     assignments: [...assignments].filter(([id]) => depends.has(id)),
-    excludedDrivers: used.size + pending - 1 < (round.minimumDistinctDrivers ?? 0) ? [...used] : [],
+    excludedDrivers: [...new Set([...diversity, ...independence])],
   };
 }
 

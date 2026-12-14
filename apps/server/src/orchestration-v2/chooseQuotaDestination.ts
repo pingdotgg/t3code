@@ -9,9 +9,12 @@ import {
 } from "@t3tools/contracts/modelSelection";
 import type { AutoRouteDecision } from "@t3tools/contracts/orchestrationV2";
 import {
+  bindWorkflowParticipant,
   type ProviderWorkflowParticipation,
   type LinkedWorkflowSeat,
   type ProviderWorkflowParticipant,
+  waivableWorkflowParticipants,
+  workflowDependents,
   workflowParticipant,
   workflowTargetRank,
 } from "@t3tools/contracts/providerWorkflow";
@@ -158,50 +161,32 @@ const acceptedDemand = Effect.fn("AutoQuota.acceptedDemand")(function* (
     projectId: source?.projectId ?? projectId,
     rounds,
     assignments,
+    ...(source?.ended ? { ended: source.ended } : {}),
   };
   if (plan.projectId === projectId) {
     const index = plans.findIndex((p) => p.declarationTaskId === id);
     if (index === -1) plans.push(plan);
     else plans[index] = plan;
   }
-  // A reassignment must preserve the original target accepted by a later participant.
-  const dependent =
-    retry && source
-      ? rounds.flatMap((r) =>
-          r.participants.flatMap((p) => {
-            const accepted = source.members.get(p.id);
-            if (
-              !accepted ||
-              !p.targets?.some((target) => target.differentDriverFrom?.includes(seat.id))
-            )
-              return [];
-            if (!accepted.selection) return [{ driver: accepted.driver, unknown: true }];
-            const rank = workflowTargetRank(
-              p,
-              accepted.driver,
-              accepted.selection,
-              source.assignments,
-              accepted.environmentId,
-            );
-            return rank === null || p.targets[rank]?.differentDriverFrom?.includes(seat.id)
-              ? [{ driver: accepted.driver, unknown: rank === null }]
-              : [];
-          }),
-        )
-      : [];
+  const waivable = waivableWorkflowParticipants(rounds, source?.ended);
+  // A later participant keeps the target it was accepted with: a reassignment, and a seat that
+  // joins after one accepted while its reference here was waived, must take another driver.
+  const dependent = source ? workflowDependents(rounds, seat.id, source.members, waivable) : [];
   const used = new Set(
     round.participants.flatMap((p) => (assignments.has(p.id) ? [assignments.get(p.id)!] : [])),
   );
   const remaining = round.participants.filter((p) => !assignments.has(p.id)).length;
   const needsNewDriver = used.size + remaining - 1 < (round.minimumDistinctDrivers ?? 0);
+  // An unknown route may need any driver other than the original, so a reassignment keeps it.
   const allowedDriver = (driver: ServerProvider["driver"]) =>
     (!needsNewDriver || !used.has(driver)) &&
     (driver === retry?.expectedDriver ||
-      !dependent.some((peer) => peer.unknown || peer.driver === driver));
+      !dependent.some((peer) => (retry !== undefined && peer.unknown) || peer.driver === driver));
   return {
     plans,
     plan,
     seat,
+    waivable,
     allowedDriver,
     claim: { declarationTaskId: id, participant: seat.id },
   };
@@ -656,12 +641,16 @@ const chooseRoute = Effect.fn("AutoQuota.chooseRoute")(function* (
   }));
   const effectivePlan =
     claim && futurePlans.find((p) => p.declarationTaskId === claim.declarationTaskId);
-  const seat =
-    (options.linkedSeat ? applyRolePin(options.linkedSeat.participant) : undefined) ??
+  const declaredSeat =
     (claim && effectivePlan
       ? workflowParticipant(effectivePlan.rounds, claim.participant)
-      : undefined) ??
-    (demand.seat ? applyRolePin(demand.seat) : undefined);
+      : undefined) ?? (demand.seat ? applyRolePin(demand.seat) : undefined);
+  // The sending environment binds a linked seat; it alone knows the workflow's other tasks.
+  const seat = options.linkedSeat
+    ? applyRolePin(options.linkedSeat.participant)
+    : declaredSeat && plan && demand.waivable
+      ? bindWorkflowParticipant(declaredSeat, plan.assignments, demand.waivable)
+      : declaredSeat;
   const futureSeats = futurePlans
     .flatMap((p) => p.rounds.flatMap((r) => r.participants.filter((s) => !p.assignments.has(s.id))))
     .slice(0, 128);

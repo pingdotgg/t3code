@@ -5665,13 +5665,17 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.deepEqual(command.reviewEvidence?.subject, { head, tree, branch: "cs/review-me" });
           assert.deepInclude(command.workspaceStrategy, { type: "worktree", baseRef: head });
           assert.include(command.task, `created at commit ${head} (branch cs/review-me)`);
-          // A role only a workflow declares is no review call: it counts no round and pins nothing.
+          // A review role that only the workflow declares is a review: it counts a round and is pinned.
           yield* service.delegateTask(scope, yield* decodeDelegateInput(declaredOnly));
           const declared = (yield* Ref.get(dispatched))[1];
           assert.equal(declared?.type, "delegated_task.request");
           if (declared?.type !== "delegated_task.request") return;
-          assert.isUndefined(declared.review);
-          assert.isUndefined(declared.reviewEvidence);
+          assert.deepEqual(declared.review, { head });
+          assert.deepEqual(declared.reviewEvidence?.subject, {
+            head,
+            tree,
+            branch: "cs/review-me",
+          });
           // A workflow target naming this local environmentId is normalized to a local target.
           yield* service.delegateTask(
             scope,
@@ -10813,6 +10817,23 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.equal(refused.code, "review_round_limit");
         assert.include(refused.message, "~/.agents/rules/review.md");
         assert.equal(commands.length, 8);
+        // A review role that only the workflow declares counts the same way and meets the same limit.
+        const declaredReview = (participant: string, task: string) =>
+          decodeDelegateInput({
+            task,
+            mode: "async",
+            clientRequestId: `declared:${participant}`,
+            workflowParticipation: {
+              participant,
+              rounds: [{ id: "one", participants: [{ id: participant, role: "review" }] }],
+            },
+          });
+        yield* service.delegateTask(scope, yield* declaredReview("critic", "Do the work."));
+        assert.deepEqual(commands.at(-1)?.review, {});
+        const declaredRefused = yield* service
+          .delegateTask(scope, yield* declaredReview("late-critic", "Round 4."))
+          .pipe(Effect.flip);
+        assert.equal(declaredRefused.code, "review_round_limit");
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
@@ -11224,12 +11245,19 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
-  it.effect.each([
-    { parent: "has no Auto route", owner: false, quotaAware: false },
-    { parent: "is on a later turn of a quota-aware Auto thread", owner: true, quotaAware: true },
-  ])(
-    "a review from a parent that $parent runs quota-aware Auto: $quotaAware",
-    ({ owner, quotaAware }) =>
+  it.effect.each(
+    (["review", "workflow seat"] as const).flatMap((kind) => [
+      { kind, parent: "has no Auto route", owner: false, quotaAware: false },
+      {
+        kind,
+        parent: "is on a later turn of a quota-aware Auto thread",
+        owner: true,
+        quotaAware: true,
+      },
+    ]),
+  )(
+    "a $kind from a parent that $parent runs quota-aware Auto: $quotaAware",
+    ({ kind, owner, quotaAware }) =>
       Effect.gen(function* () {
         const commands: Array<{ readonly modelSelection?: ModelSelection }> = [];
         const parentSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
@@ -11295,12 +11323,26 @@ describe("OrchestratorMcpService provider resolution", () => {
         );
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          yield* service.delegateTask(scope, {
-            task: "Review the diff.",
-            role: "review",
-            mode: "async",
-            clientRequestId: "later-turn-review",
-          });
+          yield* service.delegateTask(
+            scope,
+            kind === "review"
+              ? {
+                  task: "Review the diff.",
+                  role: "review",
+                  mode: "async",
+                  clientRequestId: "later-turn-review",
+                }
+              : // The parent's own route would ignore the seat's targets.
+                yield* decodeDelegateInput({
+                  task: "Build the change.",
+                  mode: "async",
+                  clientRequestId: "later-turn-seat",
+                  workflowParticipation: {
+                    participant: "builder",
+                    rounds: [{ id: "one", participants: [{ id: "builder" }] }],
+                  },
+                }),
+          );
           assert.strictEqual(commands[0]?.modelSelection?.quotaAwareAuto === true, quotaAware);
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provideMerge(dependencies))));
       }),
@@ -11822,6 +11864,24 @@ describe("OrchestratorMcpService provider resolution", () => {
             .pipe(Effect.flip);
           assert.equal(recursiveError.code, "invalid_request");
           assert.include(recursiveError.message, "recursively delegate another review");
+
+          // 4. Nor through a review role only its workflow declares.
+          const declaredRecursiveError = yield* service
+            .delegateTask(
+              scope,
+              yield* decodeDelegateInput({
+                task: "Review the review as a declared critic.",
+                mode: "async",
+                clientRequestId: "ab7422-recursive-declared-review",
+                workflowParticipation: {
+                  participant: "critic",
+                  rounds: [{ id: "one", participants: [{ id: "critic", role: "review" }] }],
+                },
+              }),
+            )
+            .pipe(Effect.flip);
+          assert.equal(declaredRecursiveError.code, "invalid_request");
+          assert.include(declaredRecursiveError.message, "recursively delegate another review");
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provideMerge(dependencies))));
       }),
   );

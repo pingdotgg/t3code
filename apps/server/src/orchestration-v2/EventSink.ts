@@ -1222,6 +1222,7 @@ const layerBase: Layer.Layer<
             : members.find((member) => member.id === membership.declaredBy)?.workflowParticipation
                 ?.rounds,
         roster: WorkflowRefusal.acceptedWorkflowRoster(members),
+        ended: WorkflowRefusal.endedWorkflowParticipants(members),
         role: task.workflowRole ?? "general",
         choice: {
           driver: task.driver,

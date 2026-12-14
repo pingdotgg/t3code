@@ -606,6 +606,63 @@ it.effect(
 );
 
 it.effect(
+  "routes a participant whose reference was skipped or ended, and keeps a later joiner off its driver",
+  () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+      VALUES ('thread','local','test','a','full-access','default','today','today','{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+      VALUES ('a-1','thread',1,'a','running','today','{}')`;
+      const optional = [
+        {
+          id: "work",
+          participants: [{ id: "lead" }, { id: "scout", maySkip: true }, { id: "builder" }],
+        },
+        {
+          id: "check",
+          participants: [
+            { id: "critic", targets: [{ driverKind: a, differentDriverFrom: ["scout"] }] },
+            { id: "auditor", targets: [{ differentDriverFrom: ["builder"] }] },
+          ],
+        },
+      ];
+      const member = (id: string, participant: string, driver: string, status: string) =>
+        sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,run_id,parent_node_id,provider,driver,origin,status,updated_at,completion_delivery_state,payload_json)
+        VALUES (${id},'thread','a-1','a-1',${driver},${driver},'app_owned',${status},'today','pending',
+        ${JSON.stringify({
+          workflowParticipation:
+            id === source ? { participant, rounds: optional } : { participant, declaredBy: source },
+          modelSelection: { instanceId: driver, model: "main" },
+        })})`;
+      const join = (participant: string, only?: ProviderDriverKind) =>
+        chooseQuotaDestination(context, "delegated", {
+          workflow: { declaredBy: source, participant },
+          ...(only ? { accepts: (p: ServerProvider) => p.driver === only } : {}),
+        });
+      yield* member(source, "lead", "b", "waiting");
+
+      const waitingAuditor = yield* join("auditor");
+      const critic = yield* join("critic");
+      yield* member("critic-task", "critic", "a", "running");
+      const scoutOnCriticsDriver = yield* join("scout", a);
+      const scout = yield* join("scout");
+      yield* member("builder-task", "builder", "c", "failed");
+      const auditor = yield* join("auditor");
+
+      expect(waitingAuditor.kind).toBe("unavailable");
+      expect(critic).toMatchObject({ kind: "selected", decision: { driver: a } });
+      expect(scoutOnCriticsDriver.kind).toBe("unavailable");
+      expect(scout).toMatchObject({
+        kind: "selected",
+        decision: { driver: expect.not.stringMatching(/^a$/) },
+      });
+      expect(auditor.kind).toBe("selected");
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
   "names the workflow refusal instead of blaming funding when a participant is refused",
   () =>
     Effect.gen(function* () {

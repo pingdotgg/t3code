@@ -4,6 +4,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ProviderWorkflowRounds } from "@t3tools/contracts/providerWorkflow";
 import {
   acceptedWorkflowRoster,
+  endedWorkflowParticipants,
   workflowParticipantRefusal,
   type WorkflowRosterEntry,
 } from "./workflowRefusal.ts";
@@ -185,6 +186,66 @@ describe("workflowParticipantRefusal", () => {
   });
 });
 
+describe("workflowParticipantRefusal with a skipped or ended reference", () => {
+  const optional: ProviderWorkflowRounds = [
+    { id: "work", participants: [{ id: "scout", maySkip: true }, { id: "builder" }] },
+    {
+      id: "check",
+      participants: [
+        { id: "critic", targets: [{ differentDriverFrom: ["scout"] }] },
+        { id: "auditor", targets: [{ differentDriverFrom: ["builder"] }] },
+      ],
+    },
+  ];
+  const check = (participant: string, roster: WorkflowRosterEntry[], ended?: string[]) =>
+    workflowParticipantRefusal({
+      membership: join(participant),
+      rounds: optional,
+      roster,
+      role: "general",
+      choice: codexChoice,
+      ...(ended ? { ended: new Set(ended) } : {}),
+    });
+
+  it("accepts a participant whose referenced participant may be skipped and holds no seat", () => {
+    expect(check("critic", [])).toBeUndefined();
+  });
+
+  it("accepts a participant whose referenced participant's task ended", () => {
+    expect(check("auditor", [], ["builder"])?.reason).toBeUndefined();
+  });
+
+  it("still waits for a required participant that has not started", () => {
+    expect(check("auditor", [])?.reason).toBe("target_mismatch");
+  });
+
+  it("refuses a late participant on the driver of one seated while it was waived", () => {
+    const critic = {
+      participant: "critic",
+      taskId: "task-critic",
+      status: "running",
+      driver: codex,
+      selection: codexChoice.selection,
+    };
+
+    const refusal = check("scout", [critic]);
+
+    expect(refusal?.reason).toBe("independence");
+    expect(refusal?.message).toContain(
+      'Workflow participant "critic" was accepted as task task-critic on codex with a target that needs a driver other than "scout"\'s.',
+    );
+    expect(
+      workflowParticipantRefusal({
+        membership: join("scout"),
+        rounds: optional,
+        roster: [critic],
+        role: "general",
+        choice: { ...codexChoice, driver: claude },
+      }),
+    ).toBeUndefined();
+  });
+});
+
 describe("acceptedWorkflowRoster", () => {
   it("frees the participant of a failed, cancelled or interrupted task", () => {
     const member = (id: string, status: string) => ({
@@ -203,5 +264,43 @@ describe("acceptedWorkflowRoster", () => {
         { id: "plain", status: "running", driver: codex },
       ]).map((entry) => entry.participant),
     ).toEqual(["running", "completed"]);
+  });
+
+  it("keeps the route each accepted participant took", () => {
+    const modelSelection = codexChoice.selection;
+    const environmentId = EnvironmentId.make("box");
+
+    const [entry] = acceptedWorkflowRoster([
+      {
+        id: "task",
+        status: "running",
+        driver: codex,
+        modelSelection,
+        remoteChild: { environmentId },
+        workflowParticipation: { participant: "critic" },
+      },
+    ]);
+
+    expect(entry).toMatchObject({ selection: modelSelection, environmentId });
+  });
+});
+
+describe("endedWorkflowParticipants", () => {
+  it("names the participants of failed, cancelled or interrupted tasks", () => {
+    const member = (participant: string, status: string) => ({
+      status,
+      workflowParticipation: { participant },
+    });
+
+    const ended = endedWorkflowParticipants([
+      member("running", "running"),
+      member("completed", "completed"),
+      member("failed", "failed"),
+      member("cancelled", "cancelled"),
+      member("interrupted", "interrupted"),
+      { status: "failed" },
+    ]);
+
+    expect([...ended]).toEqual(["failed", "cancelled", "interrupted"]);
   });
 });
