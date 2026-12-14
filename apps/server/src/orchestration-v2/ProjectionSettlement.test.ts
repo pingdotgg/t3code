@@ -579,3 +579,62 @@ it.effect("sql: a finished subagent waits for its active parent to hold the resu
     assert.deepEqual(new Set(yield* ids()), new Set([parent, child]));
   }).pipe(Effect.provide(layerSql)),
 );
+
+it.effect("sql: settlement candidate sweep walks active shell index without temp sort", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    yield* createThread("archived-thread", { archivedAt: old });
+    yield* createThread("settled-thread", { settledOverride: "settled", settledAt: old });
+    yield* createThread("pinned-thread", { pinnedAt: old });
+    const older = yield* createThread("eligible-older", { updatedAt: old });
+    const newer = yield* createThread("eligible-newer", { updatedAt: now });
+
+    const statements: Array<string> = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          end(endTime, exit);
+          const query = span.attributes.get("db.query.text");
+          if (typeof query === "string") statements.push(query);
+        };
+        return span;
+      },
+    });
+    const sweep = yield* store.getSettlementCandidates().pipe(Effect.withTracer(tracer));
+    const single = yield* store.getSettlementCandidates(newer).pipe(Effect.withTracer(tracer));
+
+    const candidateQueries = statements.filter((statement) =>
+      statement.includes("FROM orchestration_v2_projection_threads t"),
+    );
+    assert.lengthOf(candidateQueries, 2);
+
+    const sql = yield* SqlClient.SqlClient;
+    const sweepPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${candidateQueries[0]!}`,
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(sweepPlan, "orchestration_v2_projection_threads_active_shell_idx");
+    assert.notInclude(sweepPlan, "TEMP B-TREE");
+
+    const singlePlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${candidateQueries[1]!}`,
+      [newer],
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(singlePlan, "SEARCH t USING INDEX");
+    assert.notInclude(singlePlan, "TEMP B-TREE");
+
+    assert.deepEqual(
+      sweep.map((thread) => thread.id),
+      [older, newer],
+    );
+    assert.deepEqual(
+      single.map((thread) => thread.id),
+      [newer],
+    );
+  }).pipe(Effect.provide(layerSql)),
+);
