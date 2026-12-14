@@ -1218,14 +1218,17 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
 
       const persisted = yield* store.read({ threadId: thread.id }).pipe(Stream.runCollect);
       const fullEvent = persisted.find((stored) => stored.sequence === completed!.sequence)!.event;
-      assert.equal(fullEvent.type, "turn-item.updated");
-      if (fullEvent.type === "turn-item.updated" && fullEvent.payload.type === "dynamic_tool") {
-        assert.deepEqual(fullEvent.payload.output, output);
+      if (fullEvent.type !== "turn-item.updated" || fullEvent.payload.type !== "dynamic_tool") {
+        assert.fail("Expected persisted dynamic_tool turn-item.updated event");
       }
+      assert.deepEqual(fullEvent.payload.output, output);
       const detail = (yield* projections.getThreadProjection(thread.id)).turnItems.find(
         (item) => item.id === tool.id,
-      )!;
-      if (detail.type === "dynamic_tool") assert.deepEqual(detail.output, output);
+      );
+      if (detail?.type !== "dynamic_tool") {
+        assert.fail("Expected projected dynamic_tool turn item");
+      }
+      assert.deepEqual(detail.output, output);
     }),
   );
 
@@ -1851,9 +1854,9 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
           }),
         ).pipe(Layer.provide(layerEffectOutbox));
         const layerEventSink = EventSink.layerFromStores.pipe(
+          Layer.provideMerge(layerStores),
           Layer.provide(
             Layer.mergeAll(
-              layerStores,
               layerPausingOutbox,
               layerCommandReceiptStore,
               ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
@@ -1865,11 +1868,13 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
 
         yield* Effect.gen(function* () {
           const eventSink = yield* EventSink.EventSinkV2;
+          const eventStore = yield* EventStore.EventStoreV2;
           const now = yield* DateTime.now;
           const first = makeThread(ThreadId.make("thread:foundation-publish-order:first"), now);
           const second = makeThread(ThreadId.make("thread:foundation-publish-order:second"), now);
+          const highWater = yield* eventSink.latestSequence();
           const published = yield* eventSink
-            .stream({ afterSequence: yield* eventSink.latestSequence() })
+            .stream({ afterSequence: highWater })
             .pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped({ startImmediately: true }));
 
           const firstWrite = yield* eventSink
@@ -1909,10 +1914,20 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
           else yield* Fiber.join(firstWrite);
           yield* Fiber.join(secondWrite);
 
-          const sequences = Array.from(yield* Fiber.join(published), (stored) => stored.sequence);
+          const delivered = Array.from(yield* Fiber.join(published));
+          const persisted = Array.from(
+            yield* eventStore.read({ afterSequence: highWater }).pipe(Stream.runCollect),
+          );
           assert.deepEqual(
-            sequences,
-            [...sequences].sort((left, right) => left - right),
+            delivered.map((stored) => [stored.sequence, stored.event.id]),
+            persisted.map((stored) => [stored.sequence, stored.event.id]),
+          );
+          assert.deepEqual(
+            new Set(persisted.map((stored) => stored.event.id)),
+            new Set([
+              "event:foundation-publish-order:first",
+              "event:foundation-publish-order:second",
+            ]),
           );
         }).pipe(Effect.provide(layerEventSink));
       }).pipe(Effect.provide(layerDatabase)),

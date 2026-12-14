@@ -260,6 +260,31 @@ export const Thread = {
       Effect.succeed({ type: "thread.stop", commandId: ctx.nextCommandId("stop"), threadId: tid }),
   }),
 
+  stopSubagent: (parentThreadId: ThreadId, child: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `subagent.stop (${child})`,
+    threadId: parentThreadId,
+    peerId: child,
+    build: Effect.fn("Story.Thread.stopSubagent")(function* (ctx, tid, childTid) {
+      const projection = yield* projectionOf(ctx.orchestrator, tid);
+      const subagent = yield* orFail(
+        projection.subagents.find((candidate) => candidate.childThreadId === childTid),
+        `Thread.stopSubagent: no subagent for ${childTid} on ${tid}`,
+      );
+      const runId = yield* orFail(
+        subagent.runId ?? activeRunId(projection),
+        `Thread.stopSubagent: subagent ${subagent.id} has no run on ${tid}`,
+      );
+      return {
+        type: "subagent.stop" as const,
+        commandId: ctx.nextCommandId("stop-subagent"),
+        threadId: tid,
+        runId,
+        subagentId: subagent.id,
+      };
+    }),
+  }),
+
   interrupt: (
     threadId: ThreadId,
     options: { readonly holdQueue?: boolean } = {},

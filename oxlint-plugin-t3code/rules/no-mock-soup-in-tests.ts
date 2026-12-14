@@ -92,7 +92,14 @@ const isProxyServiceDouble = (node: {
   readonly parent?: unknown;
 }): boolean => {
   if (!isIdentifier(unwrapExpression(node.callee), "Proxy")) return false;
-  if (isLayerServiceCall(node.parent)) return true;
+  const target = unwrapExpression(node.arguments[0]);
+  if (
+    isLayerServiceCall(node.parent) &&
+    Option.isSome(target) &&
+    target.value.type === "ObjectExpression"
+  ) {
+    return true;
+  }
   const handler = unwrapExpression(node.arguments[1]);
   if (Option.isNone(handler) || handler.value.type !== "ObjectExpression") return false;
   return handler.value.properties.some((prop) => {

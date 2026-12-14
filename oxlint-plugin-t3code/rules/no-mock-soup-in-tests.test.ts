@@ -99,6 +99,22 @@ describe("t3code/no-mock-soup-in-tests", () => {
       });
     `,
   );
+
+  rule.valid(
+    "allows delegating Proxy wrappers passed to Layer.succeed",
+    `
+      import * as Layer from "effect/Layer";
+
+      const inspected = Layer.succeed(
+        SomeService,
+        new Proxy(realService, {
+          get(target, prop, receiver) {
+            return Reflect.get(target, prop, receiver);
+          },
+        }),
+      );
+    `,
+  );
 });
 
 const storyRule = createOxlintRuleHarness("t3code/no-mock-soup-in-tests", {

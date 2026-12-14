@@ -493,6 +493,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       const settled = yield* Deferred.make<void>();
       const completed = yield* Ref.make(0);
 
+      const effectB1Settled = yield* Deferred.make<void>();
       const trackedOutbox: EffectOutbox.EffectOutboxV2["Service"] = {
         ...outbox,
         succeed: (input) =>
@@ -500,11 +501,16 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
             .succeed(input)
             .pipe(
               Effect.tap(() =>
-                Ref.updateAndGet(completed, (count) => count + 1).pipe(
-                  Effect.flatMap((count) =>
-                    count === 3 ? Deferred.succeed(settled, undefined) : Effect.void,
+                Effect.all([
+                  input.effectId === effectB1
+                    ? Deferred.succeed(effectB1Settled, undefined)
+                    : Effect.void,
+                  Ref.updateAndGet(completed, (count) => count + 1).pipe(
+                    Effect.flatMap((count) =>
+                      count === 3 ? Deferred.succeed(settled, undefined) : Effect.void,
+                    ),
                   ),
-                ),
+                ]),
               ),
             ),
       };
@@ -548,8 +554,13 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         ]);
         assert.isFalse(yield* Deferred.isDone(gates.get(effectA2)!.started));
 
-        yield* Deferred.succeed(gates.get(effectA1)!.release, undefined);
         yield* Deferred.succeed(gates.get(effectB1)!.release, undefined);
+        yield* Deferred.await(effectB1Settled);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        assert.isFalse(yield* Deferred.isDone(gates.get(effectA2)!.started));
+
+        yield* Deferred.succeed(gates.get(effectA1)!.release, undefined);
         yield* Deferred.await(gates.get(effectA2)!.started);
         yield* Deferred.succeed(gates.get(effectA2)!.release, undefined);
         yield* Deferred.await(settled);
