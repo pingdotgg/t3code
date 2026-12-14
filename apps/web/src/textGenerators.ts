@@ -14,6 +14,7 @@ import {
   type TextGeneratorKind,
   type TextGeneratorModel,
 } from "@t3tools/contracts";
+import { minimaxTextGeneratorPresets } from "@t3tools/shared/minimaxTextGeneratorPresets";
 import * as Effect from "effect/Effect";
 import { msg, useMessages } from "gt-react";
 import * as Option from "effect/Option";
@@ -30,7 +31,12 @@ import { formatEnvironmentQueryError } from "./state/query";
 import { serverEnvironment } from "./state/server";
 
 export interface TextGeneratorPreset {
-  readonly id: "openai" | "openrouter" | "anthropic" | "custom";
+  readonly id:
+    | "openai"
+    | "openrouter"
+    | "anthropic"
+    | "custom"
+    | (typeof minimaxTextGeneratorPresets)[number]["id"];
   readonly label: string;
   readonly kind: TextGeneratorKind;
   /** Empty for a custom server, whose URL the user enters. */
@@ -51,6 +57,7 @@ export const TEXT_GENERATOR_PRESETS: ReadonlyArray<TextGeneratorPreset> = [
     kind: "anthropic",
     baseUrl: "https://api.anthropic.com/v1",
   },
+  ...minimaxTextGeneratorPresets,
   {
     id: "custom",
     label: msg("Custom (OpenAI-compatible)"),
