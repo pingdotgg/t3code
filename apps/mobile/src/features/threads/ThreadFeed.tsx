@@ -4344,10 +4344,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [resumeScroll] = useState(() =>
     resolveThreadWorkGroupInitialScroll(groupedFeed, props.resumePosition),
   );
-  const gapSeamsByRow = historyGapSeamsByRow(props.historyControls?.gaps, groupedFeed, (row) =>
-    row.type === "guest-pending" || row.type === "pending-fold"
-      ? undefined
-      : feedEntryHistoryEndOrdinal(row),
+  const gapSeamsByRow = historyGapSeamsByRow(
+    props.historyControls?.gaps,
+    groupedFeed,
+    (row) =>
+      row.type === "guest-pending" || row.type === "pending-fold"
+        ? undefined
+        : feedEntryHistoryEndOrdinal(row),
+    (row) => (row.type === "run-fold" && !row.expanded ? row.runId : undefined),
   );
   const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
   const historyLoading = props.historyControls?.loading ?? false;

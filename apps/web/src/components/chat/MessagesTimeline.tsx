@@ -1134,6 +1134,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     historyControls?.gaps,
     rows,
     timelineRowHistoryEndOrdinal,
+    (row) => (row.kind === "turn-fold" && !row.expanded ? row.runId : undefined),
   );
   const historyAutoLoadSuppressed =
     restoringThreadPosition ||

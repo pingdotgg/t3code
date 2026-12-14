@@ -133,10 +133,18 @@ function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot):
   const prompt = visible[0];
   const gapSeam =
     snapshot.historyGapCursor === undefined ? undefined : oldestHistorySeam(visible.slice(1));
+  const seamRunId = visible.find((row) => row.sourceItemId === gapSeam?.seamItemId)?.item.runId;
   const gap: ThreadHistoryGap | undefined =
     snapshot.historyGapCursor === undefined || prompt === undefined || gapSeam === undefined
       ? undefined
-      : { ...gapSeam, afterOrdinal: prompt.item.ordinal, cursor: snapshot.historyGapCursor };
+      : {
+          ...gapSeam,
+          afterOrdinal: prompt.item.ordinal,
+          cursor: snapshot.historyGapCursor,
+          ...(prompt.item.runId !== null && prompt.item.runId === seamRunId
+            ? { runId: prompt.item.runId }
+            : {}),
+        };
   return {
     historyCursor,
     ...(topSeam === undefined ? {} : { topSeam }),

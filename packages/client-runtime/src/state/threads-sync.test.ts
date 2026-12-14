@@ -1737,10 +1737,10 @@ describe("EnvironmentThreads", () => {
 
   it.effect("a snapshot's prompt gap fills up to the prompt and passes older rows to the top", () =>
     Effect.gen(function* () {
-      const command = (id: string, ordinal: number) => ({
+      const command = (id: string, ordinal: number, runId: string | null = null) => ({
         id,
         threadId: THREAD_ID,
-        runId: null,
+        runId,
         nodeId: null,
         providerThreadId: null,
         providerTurnId: null,
@@ -1766,9 +1766,9 @@ describe("EnvironmentThreads", () => {
       });
       const [older, prompt, middle, recent] = [
         command("item:older", 5),
-        command("item:prompt", 10),
-        command("item:middle", 20),
-        command("item:recent", 50),
+        command("item:prompt", 10, "run:long"),
+        command("item:middle", 20, "run:long"),
+        command("item:recent", 50, "run:long"),
       ];
       const cursors: Array<string | null> = [];
       const harness = yield* makeHarness({
@@ -1809,7 +1809,13 @@ describe("EnvironmentThreads", () => {
         (state) => state.history.historyCursor === "before-prompt",
       );
       expect(opened.history.gaps).toEqual([
-        { cursor: "before-recent", seamItemId: recent.id, ordinal: 50, afterOrdinal: 10 },
+        {
+          cursor: "before-recent",
+          seamItemId: recent.id,
+          ordinal: 50,
+          afterOrdinal: 10,
+          runId: "run:long",
+        },
       ]);
 
       expect(yield* harness.loadEarlier(undefined, { gapSeamItemId: recent.id })).toEqual({
