@@ -210,3 +210,11 @@ Architecture and its constraints: `docs/internals/overview.md`. Glossary: `docs/
 ## Additional tips
 
 - Security is important, but should not be over-indexed on, especially for dev mode/maintainer-only features.
+
+## Fork Verifier Rule
+
+- Run `bun run verify` and require exit `0` before building a Nightly Mac app or pushing a custom fork change.
+- Never rely on AI self-ratings as proof; report exact command output and timings.
+- Put regression tests for custom fork fixes in `*.fork.test.ts` beside the changed module so `bun run verify` runs them automatically.
+- Use `bun run verify:bench --save <file>` and `--compare <file>` to prove before/after ms numbers on browser, cursor, or UI speed changes.
+- Keep fork verification isolated (`scripts/verify*`, `*.fork.test.ts`) so upstream rebases stay clean.
