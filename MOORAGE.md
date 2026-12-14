@@ -161,37 +161,30 @@ which belongs to T3 Code's stable track, and no release is published on that tra
   checkout made for it. It needs `cargo-xwin` and Rust's `x86_64-pc-windows-msvc` target beside the
   toolchain below.
 
-## The installation on this machine
+## The installation on a computer
 
-Moorage Next runs as its own user service beside the official T3 Code (`t3code.service`, `~/.t3`),
-sharing nothing with it.
+The Linux server is the central one; a Windows PC runs its own server and is linked to it under
+**Settings > Environments**, so agents on Linux can start and follow work there. Each runs beside an
+official T3 Code (`t3code.service`, `~/.t3`) and shares nothing with it.
 
-| What               | Where                                                    |
-| ------------------ | -------------------------------------------------------- |
-| Service            | `moorage-next.service` (systemd user unit)               |
-| Server             | `http://127.0.0.1:3790`                                  |
-| Tailnet address    | `https://<machine>.<tailnet>.ts.net:9450` (tailnet only) |
-| Data (T3CODE_HOME) | `~/.local/share/moorage-next/home`                       |
-| Releases           | `~/.local/share/moorage-next/releases/<commit>`          |
-| Current release    | `~/.local/share/moorage-next/current` (link)             |
-| Service log        | `~/.local/share/moorage-next/logs/service.log`           |
+| What               | Linux                                      | Windows                                    |
+| ------------------ | ------------------------------------------ | ------------------------------------------ |
+| Set up or repair   | `scripts/moorage-next/install.sh`          | `scripts/moorage-next/install-windows.ps1` |
+| Service            | `moorage-next.service` (systemd user unit) | task `moorage-next-<domain>-<user>`        |
+| Server             | `http://127.0.0.1:3790`                    | the same                                   |
+| Tailnet address    | `https://<machine>.<tailnet>.ts.net:9450`  | the same                                   |
+| Data (T3CODE_HOME) | `~/.local/share/moorage-next/home`         | `%LOCALAPPDATA%\MoorageNext\home`          |
+| Versions           | `<data>/runtime/versions`                  | the same                                   |
+| Service variables  | `<data>/service.env`                       | the same                                   |
+| Service log        | `<data>/userdata/logs/boot-service.log`    | the same                                   |
 
-After merging to `main`, install the new commit:
+Both scripts install the newest release, and the server updates itself from then on (Releases).
+`service.env` sets `DO_NOT_TRACK=1`, so the fork sends no usage data to T3's servers. On Windows the
+server runs while the person is signed in, so lock the PC instead of signing out.
 
-```sh
-git fetch origin && git switch --detach origin/main
-scripts/moorage-next/install.sh            # or: scripts/moorage-next/install.sh <commit>
-```
+Never run T3 Code's own install scripts or `npx t3` for it: they install the official T3 Code.
 
-It builds the commit in a temporary worktree the way T3 Code's release builds its CLI archive,
-unpacks it into a new release folder, points the unit at it and restarts only
-`moorage-next.service`. It keeps the three newest releases; installing an older commit switches back
-to it. The unit runs `t3 serve` directly, without the service launcher, so it does not update itself.
-It sets `DO_NOT_TRACK=1`, so the fork sends no usage data
-to T3's servers. Without the launcher, `t3 serve` also writes a five-minute pairing
-link to the service log on every start, so the log is readable only by its owner.
-
-The tailnet route was added once with
+The Linux server's tailnet route was added once with
 `tailscale serve --bg --https=9450 http://127.0.0.1:3790`. Never use port 443 for it: a serve route
 on 443 turns off public Funnel for the machine's other apps.
 
@@ -232,7 +225,7 @@ restart ends the thread that is at work; `examples` brings it back.
 
 ### Toolchain
 
-`install.sh` needs `vp` (Vite+, which brings the Node and pnpm versions `package.json` pins), Rust's
+`build-release.sh` and `dev.sh` need `vp` (Vite+, which brings the Node and pnpm versions `package.json` pins), Rust's
 `cargo` and `patchelf`, found in `~/.local/share/moorage-next/toolchain/bin` or on `PATH`. The
 toolchain folder holds the `vp` binary from the npm package `@voidzero-dev/vite-plus-cli-linux-x64-gnu`
 (the `vite-plus` version in `pnpm-workspace.yaml`) with `VP_HOME` set to
