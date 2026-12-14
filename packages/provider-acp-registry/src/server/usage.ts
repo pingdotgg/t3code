@@ -16,8 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { AcpRegistrySettings } from "../settings.ts";
 
-// Slice B adds "kilo" to UsageProviderKind; the cast keeps this slice independently type-checkable.
-const KILO_PROVIDER = "kilo" as UsageProviderKind;
+const KILO_PROVIDER = "kilo" satisfies UsageProviderKind;
 const KILO_DB_NAME_PATTERN = /^kilo(?:-[a-zA-Z0-9_-]+)?\.db$/;
 const KILO_COMMAND_PATTERN = /^kilo(\.exe|\.cmd)?$/i;
 
