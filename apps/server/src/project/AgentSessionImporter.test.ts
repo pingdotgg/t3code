@@ -34,7 +34,9 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as NativeHistorySync from "../orchestration-v2/NativeHistorySync.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -233,10 +235,6 @@ const makeImporter = Effect.fn(function* (
       Layer.provide(
         Layer.mergeAll(
           sinkLayer,
-          Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-            get: () => Effect.succeedNone,
-          }),
           settings,
           Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
           Layer.succeed(
@@ -287,10 +285,37 @@ const makeImporter = Effect.fn(function* (
     ),
   );
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
+  const nativeHistory = Context.get(
+    yield* Layer.build(
+      NativeHistorySync.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            sinkLayer,
+            Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              get: () => Effect.succeedSome({ workspaceRoot: "/workspace/project" } as never),
+            }),
+            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+              get: () => Effect.succeedNone,
+            }),
+            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)(
+              getAdapter === undefined ? {} : { get: getAdapter },
+            ),
+            Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
+            Layer.succeed(
+              ThreadCommandExecutor.ThreadCommandExecutor,
+              threadCommands ?? (yield* ThreadCommandExecutor.make),
+            ),
+          ),
+        ),
+      ),
+    ),
+    NativeHistorySync.NativeHistorySync,
+  );
   return {
     run: importer.importRecentAgentThreads({ projectId }),
     importNativeHistory: importer.importNativeHistory,
-    syncCodexHistory: importer.syncCodexHistory,
+    syncCodexHistory: nativeHistory.sync,
     published,
   };
 });
