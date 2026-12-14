@@ -414,6 +414,12 @@ describe("wordsHast", () => {
     }
   });
 
+  it("reads bracket display math that starts on the \\[ line", () => {
+    const html = wordsHtml("\\[ \\frac{a}{b}\n-\nc \\]", { math: true });
+    expect(html).not.toContain("<h2");
+    expect(html.match(/<svg /g)).toHaveLength(1);
+  });
+
   it("keeps prose direction separate from inline math", () => {
     const dir = (source: string) =>
       /^<\w+[^>]* dir="(\w+)"/.exec(wordsHtml(source, { math: true }))?.[1];

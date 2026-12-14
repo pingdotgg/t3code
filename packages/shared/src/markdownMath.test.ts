@@ -58,6 +58,12 @@ describe("chat math parsing", () => {
     expect(text("$$E=mc^2")).toBe("$$E=mc^2");
   });
 
+  it("reads bracket display math that starts on the \\[ line", () => {
+    expect(formulas("\\[ \\frac{a}{b}\n-\nc \\]")).toEqual([["display", "\\frac{a}{b}\n-\nc "]]);
+    // A `\]` on the opening line keeps the inline reading.
+    expect(formulas("\\[1\\] Smith\n-\nsee \\]")).toEqual([]);
+  });
+
   it("keeps prices, shell variables, and skill tokens as prose", () => {
     for (const prose of [
       "It costs $5 and $10.",
