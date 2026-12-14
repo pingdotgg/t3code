@@ -45,7 +45,7 @@ import {
   gitManagerTestLayer,
   pullRequestServiceTestLayer,
   type PullRequestTestThread,
-} from "./testkit/pullRequestFixtures.ts";
+} from "./testkit/PullRequestFixtures.ts";
 
 const NOW = "2026-08-28T12:00:00.000Z";
 const PROJECT_ID = ProjectId.make("sync-project");
