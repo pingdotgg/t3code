@@ -355,13 +355,25 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       Effect.tapError((error) =>
         Effect.gen(function* () {
           const refusal = rejectedDraft(error);
-          if (refusal?.reason !== "unknown-setup" && refusal?.reason !== "missing-workspace")
-            return;
+          if (!refusal || refusal.reason === "invalid-draft") return;
           const { threadId } = command;
-          const blocked =
-            refusal.reason === "missing-workspace"
-              ? sink.isPendingLegacyMcpLaunch(threadId, target.thread.projectId)
-              : sink.isLegacyWorkspaceDraft(threadId);
+          let blocked: Effect.Effect<boolean, EventSinkStreamError>;
+          if (refusal.reason === "preparing") {
+            const setup = sink.getEmptySetupState(threadId);
+            const state = yield* setup;
+            if (state === undefined) return;
+            blocked = setup.pipe(Effect.map((current) => current === state));
+            // Active setup can finish without a thread update. Warn only if it stops.
+            if (state === "owned") {
+              awaitingPrompt.set(threadId, blocked);
+              return;
+            }
+          } else {
+            blocked =
+              refusal.reason === "missing-workspace"
+                ? sink.isPendingLegacyMcpLaunch(threadId, target.thread.projectId)
+                : sink.isLegacyWorkspaceDraft(threadId);
+          }
           const itemId = TurnItemId.make(`turn-item:pr-watch-paused:${threadId}`);
           const now = yield* DateTime.now;
           const saved = yield* sink.write({
@@ -606,6 +618,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       Effect.tap(() => (item.reason === undefined ? Effect.void : ended(item.target, item.reason))),
       Effect.catchCause((cause) => {
         lastReads.delete(item.groupKey);
+        if (Option.exists(Cause.findErrorOption(cause), isDraftRejection)) return Effect.void;
         return logFailure("pull request watch update failed", {
           threadId: item.target.thread.id,
           pullRequest: item.groupKey,

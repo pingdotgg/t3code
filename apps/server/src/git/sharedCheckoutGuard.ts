@@ -7,6 +7,7 @@ import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 
 import * as GitWorkflowService from "./GitWorkflowService.ts";
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -112,17 +113,42 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     (snapshot) => snapshot.pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] }))),
     { concurrency: "unbounded" },
   );
+  const threads = snapshots.flatMap((snapshot) => [
+    ...snapshot.threads,
+    ...snapshot.archivedThreads,
+  ]);
   const busy = busyThreadsInCheckout({
     checkoutPaths: threadPaths,
     projectIds,
-    threads: snapshots.flatMap((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads]),
+    threads,
   });
   const titles = [...new Map(busy.map((thread) => [thread.id, thread.title])).values()];
-  if (titles.length === 0) return;
-  return yield* new GitCommandError({
-    operation,
-    command: "git checkout",
-    cwd,
-    detail: describeBusyCheckout(titles),
-  });
+  const refuse = (detail: string) =>
+    new GitCommandError({ operation, command: "git checkout", cwd, detail });
+  if (titles.length > 0) return yield* refuse(describeBusyCheckout(titles));
+
+  // An empty worktree launch can own its checkout before the first run exists.
+  // Check before Git switches, since rejecting the metadata update would be too late.
+  const drafts = new Map(
+    threads
+      .filter(
+        ({ worktreePath, latestRunId }) =>
+          latestRunId === null &&
+          worktreePath !== null &&
+          threadPaths.some((path) => samePath(worktreePath, path)),
+      )
+      .map((thread) => [thread.id, thread]),
+  );
+  if (drafts.size === 0) return;
+  const launches = yield* ThreadLaunchService;
+  const pending = yield* launches
+    .findUnfinishedSetup([...drafts.keys()])
+    .pipe(Effect.mapError(() => refuse("Could not check workspace setup. Try again.")));
+  const draft = pending === undefined ? undefined : drafts.get(pending);
+  if (draft) {
+    const move = draft.archivedAt === null ? "move the thread" : "restore the thread and move it";
+    return yield* refuse(
+      `Workspace setup for '${draft.title}' is unfinished. Wait for setup to finish. If it stopped, ${move} to another project before switching branches.`,
+    );
+  }
 });

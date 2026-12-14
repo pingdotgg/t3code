@@ -75,9 +75,6 @@ export class WorktreeSetupTracker extends Context.Service<
     readonly holdWorkspace: (threadId: ThreadId) => Effect.Effect<Effect.Effect<void>>;
     readonly workspaceIsHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
     readonly awaitWorkspaceRelease: (threadId: ThreadId) => Effect.Effect<void>;
-    /** Why a launch with no run could not make its worktree; a new hold clears it. */
-    readonly failWorkspace: (threadId: ThreadId, detail: string) => Effect.Effect<void>;
-    readonly workspaceFailure: (threadId: ThreadId) => Effect.Effect<string | null>;
     readonly trackWorkspaceRetry: (
       threadId: ThreadId,
     ) => Effect.Effect<
@@ -140,7 +137,6 @@ export const make = Effect.gen(function* () {
     { count: number; readonly released: Deferred.Deferred<void> }
   >();
   const workspaceRetries = new Map<ThreadId, Set<Deferred.Deferred<void>>>();
-  const workspaceFailures = new Map<ThreadId, string>();
   const changes = yield* PubSub.unbounded<{
     readonly threadId: ThreadId;
     readonly snapshot: WorktreeSetupSnapshot | null;
@@ -354,7 +350,6 @@ export const make = Effect.gen(function* () {
 
   const holdWorkspace = (threadId: ThreadId) =>
     Effect.sync(() => {
-      workspaceFailures.delete(threadId);
       const hold = workspaceHolds.get(threadId) ?? {
         count: 0,
         released: Deferred.makeUnsafe<void>(),
@@ -379,14 +374,6 @@ export const make = Effect.gen(function* () {
       const hold = workspaceHolds.get(threadId);
       return hold === undefined ? Effect.void : Deferred.await(hold.released);
     });
-
-  const failWorkspace = (threadId: ThreadId, detail: string) =>
-    Effect.sync(() => {
-      workspaceFailures.set(threadId, detail);
-    });
-
-  const workspaceFailure = (threadId: ThreadId) =>
-    Effect.sync(() => workspaceFailures.get(threadId) ?? null);
 
   const trackWorkspaceRetry = Effect.fn("WorktreeSetupTracker.trackWorkspaceRetry")(function* (
     threadId: ThreadId,
@@ -465,8 +452,6 @@ export const make = Effect.gen(function* () {
     holdWorkspace,
     workspaceIsHeld,
     awaitWorkspaceRelease,
-    failWorkspace,
-    workspaceFailure,
     trackWorkspaceRetry,
     stopWorkspaceRetries,
     get,

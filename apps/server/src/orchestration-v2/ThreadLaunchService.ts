@@ -63,8 +63,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { processOwnerIsLive } from "../serverRuntimeState.ts";
-import { ExclusiveServerLockId } from "../serverOwnership.ts";
+import * as WorkspaceSetupOwner from "./workspaceSetupOwner.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
@@ -194,8 +193,7 @@ export class ThreadLaunchRefusedError extends Schema.TaggedError<ThreadLaunchRef
   override get message(): string {
     if (this.reason === "missing-workspace") return EventSink.missingWorkspaceMessage;
     if (this.reason === "unknown-setup") return EventSink.unknownWorkspaceSetupMessage;
-    if (this.reason === "preparing")
-      return "Retry after workspace setup finishes. If setup stopped, retry the original launch without a prompt and specify the worktree, or start a new thread.";
+    if (this.reason === "preparing") return EventSink.pendingWorkspaceMessage;
     return this.reason === "invalid-draft"
       ? "This launch requires an empty active thread in the target project."
       : launchResultUnavailableMessage;
@@ -310,6 +308,7 @@ export class ThreadLaunchRepositoryUnusableError extends Schema.TaggedError<Thre
 export class ThreadLaunchService extends Context.Service<
   ThreadLaunchService,
   {
+    readonly findUnfinishedSetup: EventSink.EventSinkV2Shape["findUnfinishedSetup"];
     readonly launch: (
       input: ThreadLaunchInput,
     ) => Effect.Effect<
@@ -379,10 +378,6 @@ function failureDetail(error: unknown): string {
   return `Workspace preparation failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
-// Services can close without their process exiting, even when an outage
-// prevents the final write that releases their setup claims.
-const liveLaunchServices = new Set<string>();
-
 const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const projects = yield* ProjectService.ProjectService;
@@ -409,34 +404,13 @@ const make = Effect.gen(function* () {
     strategy.type === "root" && strategy.branch === undefined
       ? git.currentBranch(workspaceRoot).pipe(Effect.orElseSucceed(() => null))
       : Effect.succeed(strategy.branch ?? null);
-  const lockId = yield* ExclusiveServerLockId;
-  const serviceId = yield* randomUuidV4;
-  const setupOwner = {
-    pid: process.pid,
-    startedAt: performance.timeOrigin,
-    serviceId,
-    ...(lockId === undefined ? {} : { lockId }),
-  };
+  const setupOwner = yield* WorkspaceSetupOwner.register();
   const runSetup = (commandId: CommandId, previousPath: string | null = null) =>
     Effect.succeed({ commandId, previousPath, owner: setupOwner });
-  const ownerIsLive = (owner: typeof setupOwner) => {
-    if (owner.pid === setupOwner.pid) {
-      return Effect.succeed(
-        owner.startedAt === setupOwner.startedAt && liveLaunchServices.has(owner.serviceId),
-      );
-    }
-    // Another process cannot still hold this exact lock file. Different
-    // state directories can share a database, so no other lock proves exit.
-    if (lockId !== undefined && lockId === owner.lockId) return Effect.succeed(false);
-    return processOwnerIsLive(processRunner, owner);
-  };
+  const ownerIsLive = (owner: typeof setupOwner) =>
+    WorkspaceSetupOwner.isLive(owner, setupOwner.lockId, processRunner);
   const preparationScope = yield* Scope.make("sequential");
-  liveLaunchServices.add(serviceId);
-  yield* Effect.addFinalizer(() =>
-    Scope.close(preparationScope, Exit.void).pipe(
-      Effect.ensuring(Effect.sync(() => liveLaunchServices.delete(serviceId))),
-    ),
-  );
+  yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
 
   const mapError =
     (input: PreparationInput, operation: ThreadLaunchError["operation"], threadId?: ThreadId) =>
@@ -1129,6 +1103,7 @@ const make = Effect.gen(function* () {
           .dispatch({
             type: "thread.metadata.update",
             commandId: CommandId.make(`${input.commandId}:workspace`),
+            fromWorkspaceSetup: true,
             threadId,
             branch: recordedBranch,
             worktreePath,
@@ -1195,9 +1170,9 @@ const make = Effect.gen(function* () {
                 .dispatch({
                   type: "thread.metadata.update",
                   commandId: CommandId.make(`${input.commandId}:branch-rename`),
+                  fromWorkspaceSetup: true,
                   threadId,
                   branch: renamed.branch,
-                  worktreePath: worktreeCwd,
                   expectedBranch: oldBranch,
                   expectedWorktreePath: worktreeCwd,
                 })
@@ -1485,6 +1460,7 @@ const make = Effect.gen(function* () {
                 .dispatch({
                   type: "thread.metadata.update",
                   commandId: CommandId.make(`${input.commandId}:cancel-workspace`),
+                  fromWorkspaceSetup: true,
                   threadId,
                   expectedWorktreePath: workspaceRecorded ? removedPath : null,
                   worktreePath: null,
@@ -1635,17 +1611,11 @@ const make = Effect.gen(function* () {
     });
     yield* preparation.pipe(
       Effect.onError((cause) =>
-        Effect.andThen(
-          // No run carries this failure, so the next message must not start in the checkout.
-          runId === null && holdsWorkspace && !Cause.hasInterruptsOnly(cause)
-            ? setupTracker.failWorkspace(threadId, failureDetail(Cause.squash(cause)))
-            : Effect.void,
-          failPreparedRun(
-            input,
-            threadId,
-            runId,
-            Cause.hasInterruptsOnly(cause) ? "Worktree setup cancelled." : Cause.squash(cause),
-          ),
+        failPreparedRun(
+          input,
+          threadId,
+          runId,
+          Cause.hasInterruptsOnly(cause) ? "Worktree setup cancelled." : Cause.squash(cause),
         ),
       ),
       Effect.onError(() => releaseClaim),
@@ -1978,7 +1948,7 @@ const make = Effect.gen(function* () {
               type: "message.dispatch",
               commandId: messageCommandId,
               threadId,
-              requireEmptyThreadInProject: input.projectId,
+              launchClaim: { projectId: input.projectId, sequence: claimed.sequence },
               ...(claimed.launchResult !== "empty"
                 ? { workspaceSetup: yield* runSetup(input.commandId) }
                 : {}),
@@ -2110,6 +2080,9 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.onError(() => release));
       }
       const projection = yield* readProjection;
+      if (initialMessage === undefined && projection.thread.projectId !== input.projectId) {
+        return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
+      }
 
       return {
         threadId,
@@ -2322,6 +2295,7 @@ const make = Effect.gen(function* () {
     });
 
   return ThreadLaunchService.of({
+    findUnfinishedSetup: eventSink.findUnfinishedSetup,
     launch,
     checkWorktreeBase,
     isNonGitProject,

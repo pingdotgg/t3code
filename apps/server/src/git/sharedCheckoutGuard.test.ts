@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -131,6 +132,7 @@ describe("assertCheckoutIdle", () => {
               : null) as never,
           ),
       }),
+      Layer.mock(ThreadLaunchService)({ findUnfinishedSetup: () => Effect.undefined }),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         getShellSnapshot: (options) =>
           options?.worktreePath !== undefined && input.failWorktreeLookup

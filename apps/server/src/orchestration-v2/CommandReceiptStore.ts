@@ -58,15 +58,15 @@ export const SetupOwner = Schema.NullOr(
 
 // Keep other first sends blocked after Stop, even if the script already succeeded.
 // The original empty launch can acknowledge that checkout without running setup again.
-const EmptySetupState = Schema.Union([
+export const EmptySetupState = Schema.Union([
   SetupOwner,
   Schema.Struct({ projectId: ProjectId, preparedPath: Schema.String }),
 ]);
 
 // A draft claim still needs a separate message. An empty launch accepts one
-// only after any blocking workspace setup has finished.
+// after setup. Picking a base branch alone does not confirm workspace setup.
 const LaunchResult = Schema.Union([
-  Schema.Literals(["draft", "empty"]),
+  Schema.Literals(["draft", "empty", "workspace", "branch"]),
   Schema.Struct({
     setupOwner: EmptySetupState,
     // Only a recovered pre-upgrade launch lacks the original workspace request.

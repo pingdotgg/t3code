@@ -314,12 +314,19 @@ function compactWorkEntryText(value: string): string {
   return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
 }
 
+function isStandaloneWarning(item: OrchestrationV2TurnItem) {
+  return item.type === "system_notice" && item.runId === null && item.level === "warning";
+}
+
 export function workEntryRowLabel(
   entry: WorkLogPresentationEntry,
   expanded = false,
   resolve: M = mFallback,
 ): string {
   if (entry.itemType === "fork") return entry.label;
+  if (entry.structuredPayload && isStandaloneWarning(entry.structuredPayload)) {
+    return expanded ? entry.label : compactWorkEntryText(entry.label);
+  }
   if (entry.questionAnswer) {
     const heading = getQuestionTextPreview(entry.questionAnswer);
     if (heading) return compactWorkEntryText(heading);
@@ -812,7 +819,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "run_interrupt_result":
       return item.message ? runStopReasonLabel(item.message, resolve) : null;
     case "system_notice":
-      return item.message || null;
+      return isStandaloneWarning(item) ? null : item.message || null;
     case "error":
       return item.failure.message;
     case "compaction":
@@ -928,7 +935,9 @@ export function formatItemFullDetail(
   row: OrchestrationV2ProjectedTurnItem,
   item: OrchestrationV2TurnItem,
   resolve: M = mFallback,
-): string {
+): string | null {
+  // A standalone warning expands the label itself, with no second copy below it.
+  if (isStandaloneWarning(item)) return null;
   if (item.type === "user_input_request" && item.questionAnswer) {
     return getQuestionAnswerHistory(item.questionAnswer, item.questions, resolve)
       .entries.map(({ question, text, attachments }) =>
@@ -959,7 +968,7 @@ export function formatItemCopyText(
     return `${item.markdown.trimEnd()}\n`;
   }
   if (item.type === "user_input_request" && item.questionAnswer) {
-    return formatItemFullDetail(row, item, resolve);
+    return formatItemFullDetail(row, item, resolve) ?? "";
   }
   const summary = itemSummary(item, itemToolPresentation(item, resolve), resolve);
   const detail = item.type === "notification" ? null : itemPreview(item, resolve);

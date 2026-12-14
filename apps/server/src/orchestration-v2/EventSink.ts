@@ -41,6 +41,8 @@ import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { ExclusiveServerLockId } from "../serverOwnership.ts";
+import * as WorkspaceSetupOwner from "./workspaceSetupOwner.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -56,6 +58,9 @@ export type RunSetup = typeof RunSetup.Type;
 const RunSetupJson = Schema.fromJsonString(RunSetup);
 const decodeRunSetup = Schema.decodeUnknownEffect(RunSetupJson);
 const encodeRunSetup = Schema.encodeEffect(RunSetupJson);
+const decodeEmptyOwner = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(CommandReceiptStore.EmptySetupState),
+);
 const unclaimedSetup = JSON.stringify({ setupOwner: null });
 
 export type LaunchDraft = Pick<
@@ -65,7 +70,11 @@ export type LaunchDraft = Pick<
   /** Only an explicit launch requires a fully empty history. A normal first run can follow an import. */
   readonly allowExistingMessages: boolean;
   readonly requireVerifiedSetup?: boolean;
+  readonly launchSequence?: number;
 };
+
+export const pendingWorkspaceMessage =
+  "Try again after workspace setup finishes. If setup stopped, move this thread to another project or start a new thread. If the launch used a clientRequestId, the original caller can retry with the same ID, an explicit worktree and no prompt.";
 
 export const unknownWorkspaceSetupMessage =
   "The previous server did not record whether setup finished. Check the workspace before sending the prompt directly to the thread.";
@@ -83,8 +92,7 @@ export class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChang
   override get message(): string {
     if (this.reason === "missing-workspace") return missingWorkspaceMessage;
     if (this.reason === "unknown-setup") return unknownWorkspaceSetupMessage;
-    if (this.reason === "preparing")
-      return "Try again after workspace setup finishes. If setup stopped, retry the original launch without a prompt and specify the worktree, or start a new thread.";
+    if (this.reason === "preparing") return pendingWorkspaceMessage;
     return "The thread changed. Check its workspace and messages, then try again.";
   }
 }
@@ -289,6 +297,12 @@ export interface EventSinkV2Shape {
     expected: RunSetup | null,
     next: RunSetup,
   ) => Effect.Effect<boolean, EventSinkV2Error>;
+  readonly findUnfinishedSetup: (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<ThreadId | undefined, EventSinkStreamError>;
+  readonly getEmptySetupState: (
+    threadId: ThreadId,
+  ) => Effect.Effect<"owned" | "released" | undefined, EventSinkStreamError>;
   readonly isLegacyWorkspaceDraft: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EventSinkStreamError>;
@@ -1157,15 +1171,47 @@ const layerBase: Layer.Layer<
         return { receipt: existing.value, storedEvents };
       });
 
+    const lockId = yield* ExclusiveServerLockId;
+    const emptySetup = (threads: ThreadId | ReadonlyArray<ThreadId>) => sql<{
+      readonly aggregate_id: ThreadId;
+      readonly command_id: CommandId;
+      readonly owner: string;
+    }>`
+      SELECT aggregate_id, command_id, NULLIF(launch_result, '') -> '$.setupOwner' AS owner
+      FROM orchestration_command_receipts
+      WHERE aggregate_kind = 'thread'
+        AND aggregate_id ${
+          typeof threads === "string"
+            ? sql`= ${threads}`
+            : sql`IN (SELECT value FROM json_each(${JSON.stringify(threads)}))`
+        }
+        AND json_type(NULLIF(launch_result, ''), '$.setupOwner') IS NOT NULL
+      LIMIT 1
+    `;
+    const readEmptySetup = Effect.fn("orchestrationV2.EventSink.readEmptySetup")(function* (
+      threadId: ThreadId,
+    ) {
+      const [row] = yield* emptySetup(threadId).pipe(NodeSqliteClient.readOnly);
+      if (!row) return;
+      const owner = yield* decodeEmptyOwner(row.owner);
+      const owned =
+        owner !== null && "pid" in owner && (yield* WorkspaceSetupOwner.isLive(owner, lockId));
+      const state: "owned" | "released" = owned ? "owned" : "released";
+      return { commandId: row.command_id, owner, state };
+    });
+
     // Older launches recorded even a root binding as a :workspace command.
-    // A title edit is also a metadata update, but leaves the binding undecided.
-    const latestWorkspaceBinding = (threadId: ThreadId) => sql<{ readonly legacy: number }>`
-      SELECT command_type = 'thread.metadata.update' AND launch_result = '' AS legacy
+    // A branch choice invalidates older launches without confirming the checkout.
+    const latestWorkspaceChange = (threadId: ThreadId, scope: "binding" | "selection") => sql<{
+      readonly legacy: number;
+    }>`
+      SELECT result_sequence, command_type = 'thread.metadata.update' AND launch_result = '' AS legacy
       FROM orchestration_command_receipts
       WHERE aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
+        ${scope === "binding" ? sql`AND launch_result IS NOT '"branch"'` : sql``}
         AND (command_type IN ('thread.workspace.move', 'thread.project.adopt-folder')
           OR (command_type = 'thread.metadata.update' AND (
-            NULLIF(launch_result, '') IS NOT NULL OR (launch_result = ''
+            launch_result NOT IN ('', '"draft"') OR (launch_result = ''
               AND substr(CAST(command_id AS BLOB), -length(':workspace')) = CAST(':workspace' AS BLOB))
           )))
       ORDER BY result_sequence DESC LIMIT 1
@@ -1174,7 +1220,7 @@ const layerBase: Layer.Layer<
       SELECT payload_json FROM orchestration_v2_projection_threads
       WHERE thread_id = ${threadId} AND project_id = ${projectId}
         AND archived_at IS NULL AND deleted_at IS NULL
-        AND NOT EXISTS (${latestWorkspaceBinding(threadId)})
+        AND NOT EXISTS (${latestWorkspaceChange(threadId, "binding")})
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId})
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId})
     `;
@@ -1258,14 +1304,43 @@ const layerBase: Layer.Layer<
           // Existing commands replay above. Another server may still be setting up
           // this draft, or have finished and changed the checkout since planning.
           if (input.expectedDraft !== undefined) {
+            // A deliberate move can replace a stopped empty launch. Retire its
+            // claim under the same writer lock as the move so a retry cannot take it.
+            if (
+              input.commandType === "thread.workspace.move" ||
+              input.launchResult === "workspace"
+            ) {
+              const pending = yield* readEmptySetup(input.threadId);
+              if (pending?.state === "released") {
+                yield* commandReceipts.changeWorkspaceSetup(
+                  pending.commandId,
+                  pending.owner,
+                  "empty",
+                );
+              }
+            }
+            // The old server wrote its own binding after creation. Only a later
+            // choice of workspace must invalidate a prompt under the original key.
+            const { launchSequence } = input.expectedDraft;
+            const moved =
+              launchSequence === undefined
+                ? sql`0`
+                : sql`EXISTS (
+                  SELECT 1 FROM (${latestWorkspaceChange(input.threadId, "selection")})
+                  WHERE legacy = 0 AND result_sequence > ${launchSequence}
+                )`;
+            const startsRun = input.events.some(
+              (event) => event.type === "run.created" && event.threadId === input.threadId,
+            );
+            const needsSetup =
+              input.commandType !== "thread.metadata.update" ||
+              input.launchResult !== undefined ||
+              startsRun;
             const [draft] = yield* sql<{ readonly preparing: number; readonly changed: number }>`
               SELECT json_extract(payload_json, '$.worktreePath') IS NOT ${input.expectedDraft.worktreePath}
-                OR json_extract(payload_json, '$.branch') IS NOT ${input.expectedDraft.branch} AS changed,
-                EXISTS (
-                  SELECT 1 FROM orchestration_command_receipts
-                  WHERE aggregate_kind = 'thread' AND aggregate_id = ${input.threadId}
-                    AND json_type(NULLIF(launch_result, ''), '$.setupOwner') IS NOT NULL
-                ) AS preparing
+                OR json_extract(payload_json, '$.branch') IS NOT ${input.expectedDraft.branch}
+                OR ${moved} AS changed,
+                ${needsSetup ? sql`EXISTS (${emptySetup(input.threadId)})` : sql`0`} AS preparing
               FROM orchestration_v2_projection_threads
               WHERE thread_id = ${input.threadId} AND project_id = ${input.expectedDraft.projectId}
                 AND archived_at IS NULL AND deleted_at IS NULL
@@ -1287,10 +1362,9 @@ const layerBase: Layer.Layer<
             const bound = input.expectedDraft.worktreePath !== null;
             if (
               (!bound || input.expectedDraft.requireVerifiedSetup) &&
-              input.events.some(
-                (event) => event.type === "run.created" && event.threadId === input.threadId,
-              ) &&
-              ((bound && (yield* latestWorkspaceBinding(input.threadId))[0]?.legacy === 1) ||
+              startsRun &&
+              ((bound &&
+                (yield* latestWorkspaceChange(input.threadId, "binding"))[0]?.legacy === 1) ||
                 (yield* isPendingLegacyMcpLaunch(input.threadId, input.expectedDraft.projectId)))
             ) {
               return yield* new LaunchDraftChangedError({
@@ -1719,10 +1793,23 @@ const layerBase: Layer.Layer<
 
     return EventSinkV2.of({
       isPendingLegacyMcpLaunch,
+      findUnfinishedSetup: Effect.fn("orchestrationV2.EventSink.findUnfinishedSetup")((ids) =>
+        emptySetup(ids).pipe(
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => rows[0]?.aggregate_id),
+          Effect.mapError((cause) => new EventSinkStreamError({ cause })),
+        ),
+      ),
+      getEmptySetupState: Effect.fn("orchestrationV2.EventSink.getEmptySetupState")((threadId) =>
+        readEmptySetup(threadId).pipe(
+          Effect.map((pending) => pending?.state),
+          Effect.mapError((cause) => new EventSinkStreamError({ cause })),
+        ),
+      ),
       isLegacyWorkspaceDraft: Effect.fn("orchestrationV2.EventSink.isLegacyWorkspaceDraft")(
         (threadId) =>
           sql`
-            SELECT 1 FROM (${latestWorkspaceBinding(threadId)}) WHERE legacy = 1
+            SELECT 1 FROM (${latestWorkspaceChange(threadId, "binding")}) WHERE legacy = 1
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}
               )

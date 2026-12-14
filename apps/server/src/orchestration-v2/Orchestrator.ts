@@ -511,6 +511,7 @@ export type ThreadCommand = (
       { readonly type: "thread.create" | "thread.metadata.update" }
     > & {
       readonly launchProjectId?: ProjectId;
+      readonly fromWorkspaceSetup?: true;
       readonly emptyLaunch?:
         | "empty"
         | {
@@ -520,7 +521,7 @@ export type ThreadCommand = (
     })
   | (Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> & {
       /** Only a launch sending its first prompt separately needs an empty thread at commit. */
-      readonly requireEmptyThreadInProject?: ProjectId;
+      readonly launchClaim?: { readonly projectId: ProjectId; readonly sequence: number };
     })
 ) & { readonly workspaceSetup?: RunSetup };
 type DispatchCommand =
@@ -803,15 +804,30 @@ function isLaunch(command: ThreadCommand) {
   return (
     command.type === "thread.create" ||
     (command.type === "thread.metadata.update" && command.expectedEmpty === true) ||
-    (command.type === "message.dispatch" && command.requireEmptyThreadInProject !== undefined)
+    (command.type === "message.dispatch" && command.launchClaim !== undefined)
   );
+}
+
+function workspaceChange(
+  command: Extract<ThreadCommand, { type: "thread.metadata.update" }>,
+  current: Pick<LaunchDraft, "worktreePath" | "branch">,
+) {
+  if (command.worktreePath !== undefined && command.worktreePath !== current.worktreePath)
+    return "workspace";
+  if (command.branch !== undefined && command.branch !== current.branch) return "branch";
+  return undefined;
 }
 
 function launchResultFor(
   command: ThreadCommand,
   events: ReadonlyArray<OrchestrationV2DomainEvent>,
+  draft: LaunchDraft | undefined,
 ): CommandReceiptV2["launchResult"] {
-  if (!isLaunch(command)) return;
+  if (!isLaunch(command)) {
+    return draft && command.type === "thread.metadata.update" && command.continuation === undefined
+      ? workspaceChange(command, draft)
+      : undefined;
+  }
   for (const event of events) {
     if (event.type === "run.created" && event.threadId === commandThreadId(command)) {
       return { runId: event.payload.id };
@@ -4048,27 +4064,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     (effect) => Effect.ignore(effect),
   );
 
-  const ensureLaunchWorktree = Effect.fn("Orchestrator.ensureLaunchWorktree")(function* (
-    command: Extract<DispatchCommand, { readonly type: "message.dispatch" }>,
-  ) {
-    yield* awaitLaunchWorktree(command.threadId);
-    const failure = yield* worktreeSetupTracker.workspaceFailure(command.threadId);
-    if (failure === null) return;
-    const { thread } = yield* projectionStore
-      .getThreadRecords(command.threadId, [])
-      .pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-        ),
-      );
-    if (thread.worktreePath !== null) return;
-    return yield* new OrchestratorCommandRejectedError({
-      commandId: command.commandId,
-      commandType: command.type,
-      cause: `This thread's worktree could not be created. Retry the original launch without a prompt or start a new thread. ${failure}`,
-    });
-  });
-
   const isUnreadSteer = (item: OrchestrationV2TurnItem) =>
     item.type === "user_message" &&
     item.status === "pending" &&
@@ -5013,20 +5008,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const readThreadForMutation = Effect.fnUntraced(function* (
     command: ThreadCommand & { readonly threadId: ThreadId },
   ) {
+    const picker =
+      command.type === "thread.metadata.update" &&
+      (command.worktreePath !== undefined || command.branch !== undefined) &&
+      !command.fromWorkspaceSetup &&
+      command.launchProjectId === undefined;
     if (
+      picker ||
       (command.type === "thread.metadata.update" &&
         (command.expectedEmpty === true || command.continuation !== undefined)) ||
       (command.type === "message.dispatch" && command.guestMessageId !== undefined)
     ) {
       const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
         latestRunLimit: 1,
+        ...(picker ? { runStatuses: ["preparing"] as const } : {}),
       });
+      const change = picker ? workspaceChange(command, thread) : undefined;
+      // A delayed default must not replace a checkout or base picked on another client.
+      const staleDefault =
+        picker && command.expectedEmpty && (change === "workspace" || thread.branch !== null);
+      if (change && (staleDefault || runs.some((run) => run.status === "preparing"))) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: new LaunchDraftChangedError({
+            threadId: command.threadId,
+            reason: staleDefault ? "invalid-draft" : "preparing",
+          }),
+        });
+      }
       const projectId =
         command.type === "thread.metadata.update"
           ? command.expectedEmpty === true
             ? (command.launchProjectId ?? thread.projectId)
             : undefined
-          : command.requireEmptyThreadInProject;
+          : command.launchClaim?.projectId;
       return { thread, draft: runs.length === 0 ? launchDraft(thread, projectId) : undefined };
     }
     const thread = yield* projectionStore
@@ -8341,13 +8357,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // Capture the checkout used to plan the first run. Another process can
     // finish binding a draft, or start run one itself, before this commit.
-    const firstPrompt =
-      command.requireEmptyThreadInProject !== undefined || projection.runs.length === 0;
+    const firstPrompt = command.launchClaim !== undefined || projection.runs.length === 0;
     if (firstPrompt) {
       guardDraft?.({
-        ...launchDraft(projection.thread, command.requireEmptyThreadInProject),
+        ...launchDraft(projection.thread, command.launchClaim?.projectId),
+        ...(command.launchClaim ? { launchSequence: command.launchClaim.sequence } : {}),
         requireVerifiedSetup:
-          command.requireEmptyThreadInProject !== undefined ||
+          command.launchClaim !== undefined ||
           command.creationSource === "server" ||
           command.creationSource === "provider" ||
           command.scheduledTaskId !== undefined ||
@@ -18834,7 +18850,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // beats the run-end reaction places the ended run's unread steers before it starts anything.
     if (
       command.type === "message.dispatch" &&
-      command.requireEmptyThreadInProject === undefined &&
+      command.launchClaim === undefined &&
       command.restartContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
       (command.dispatchMode.type === "start_immediately" ||
@@ -19020,7 +19036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
-        launchResult: launchResultFor(command, plan.events),
+        launchResult: launchResultFor(command, plan.events, plan.expectedDraft),
         ...(command.type === "prepared-run.retry" ||
         command.type === "prepared-run.release" ||
         command.type === "prepared-run.fail"
@@ -19209,7 +19225,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.dispatchMode.type === "start_immediately" ||
         command.dispatchMode.type === "queue_after_active")
     ) {
-      yield* ensureLaunchWorktree(command);
+      yield* awaitLaunchWorktree(command.threadId);
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),

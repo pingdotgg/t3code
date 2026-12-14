@@ -455,14 +455,18 @@ it.effect("a refused prompt cannot claim an unfinished worktree from an older MC
     // The old server stopped before it saved a checkout. A pending setup would block a move.
     yield* sql`UPDATE orchestration_command_receipts SET launch_result = '' WHERE command_id = ${threadId}`;
 
-    const refusal = yield* launches
-      .launch({ ...request, initialMessage: { text: "Start", attachments: [] } })
-      .pipe(Effect.flip);
+    const initialMessage = { text: "Start", attachments: [] };
+    for (const launch of [
+      request,
+      { ...request, commandId: CommandId.make("new-claim"), reuseExistingThread: true },
+    ]) {
+      const refusal = yield* launches.launch({ ...launch, initialMessage }).pipe(Effect.flip);
+      assert.instanceOf(refusal, ThreadLaunch.ThreadLaunchRefusedError);
+    }
     const [receipt] = yield* sql`
       SELECT launch_result FROM orchestration_command_receipts WHERE command_id = ${threadId}
     `;
     assert.equal(receipt?.launch_result, "");
-    assert.instanceOf(refusal, ThreadLaunch.ThreadLaunchRefusedError);
   }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: process.cwd() }).layer)),
 );
 
@@ -653,6 +657,59 @@ it.live(
         }).pipe(Effect.provide(first.layer));
       }),
     ),
+);
+
+it.live.each([{ type: "root" }, { type: "worktree", baseRef: "main" }] as const)(
+  "a $type launch cannot send its old prompt after a checkout change",
+  (workspace) =>
+    withGitRepo("launch-change-checkout-", ({ repo, git }) => {
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: ({ worktreePath }) =>
+          blockingSetup(worktreePath, Effect.succeed({ exitCode: 1, durationMs: 0 })),
+      });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const request = launchInput({ command: "empty", workspace });
+        const { threadId } = yield* launches.launch(request);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        if (workspace.type === "root") {
+          yield* git.execute({ operation: "switch", cwd: repo, args: ["switch", "-c", "chosen"] });
+        }
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("choose-root"),
+          threadId,
+          branch: workspace.type === "root" ? "chosen" : "main",
+          worktreePath: null,
+        });
+
+        const stale = launches.launch({
+          ...request,
+          initialMessage: { text: "Use the original checkout", attachments: [] },
+        });
+        assert.instanceOf(yield* Effect.flip(stale), ThreadLaunch.ThreadLaunchRefusedError);
+        yield* threads.sendToThread({
+          commandId: CommandId.make("new-prompt"),
+          projectId,
+          threadId,
+          messageId: MessageId.make("new-message"),
+          text: "Use the new checkout",
+          attachments: [],
+          mode: "queue",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const { thread, messages } = yield* threads.getThreadProjection(threadId);
+        assert.isNull(thread.worktreePath);
+        assert.deepEqual(
+          messages.map((message) => message.text),
+          ["Use the new checkout"],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
 );
 
 it.live(

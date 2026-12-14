@@ -1274,7 +1274,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(row.projectedItem.item), messages)
     : null;
   const answerPreview = history?.preview;
-  const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
+  const expandedNotice = expanded && notice.type === "system_notice" && !fullDetail;
+  const accessiblePreview = expandedNotice
+    ? notice.message
+    : [previewText, answerPreview].filter(Boolean).join(": ");
   const displayText =
     readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, messages);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
@@ -1416,6 +1419,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   {answerPreview}
                 </Text>
               </View>
+            ) : expandedNotice ? (
+              <Text className="min-w-0 flex-1 text-sm text-foreground">{displayText}</Text>
             ) : (
               <WorkLogLabel
                 tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
