@@ -461,6 +461,7 @@ const UsageSourceDialog = (
                   label: m(msg("Label (optional)")),
                   value: draft.label,
                   placeholder: m(msg("Defaults to the hub's host name")),
+                  dir: "auto",
                   onInput: (value) => UsageSourcesMessage.ChangedDraftLabel({ value }),
                 }),
                 h.button.attr("type", "submit").attr("hidden", ""),
@@ -537,6 +538,7 @@ const DialogField = <M>(
     readonly type?: "text" | "password" | "url" | undefined;
     readonly autofocus?: boolean | undefined;
     readonly disabled?: boolean | undefined;
+    readonly dir?: "auto" | undefined;
   },
 ) =>
   Field.Root(h, {
@@ -554,6 +556,7 @@ const DialogField = <M>(
         })
           .attr("type", options.type ?? "text")
           .attr("placeholder", options.placeholder)
+          .attr("dir", options.dir)
           .attr("autocomplete", "off")
           .attr("spellcheck", "false")
           .attr("autofocus", options.autofocus === true ? "" : undefined),

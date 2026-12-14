@@ -862,6 +862,7 @@ const ListRow = (
             h.span.class("flex min-w-0 items-center gap-2").children(
               h.span
                 .class("truncate text-sm font-medium text-foreground")
+                .attr("dir", "auto")
                 .children(row.displayName),
               version
                 ? h.code
@@ -1327,7 +1328,7 @@ const IdentityRows = (h: H, m: M, row: AgentsProviderRow) => [
           value: row.instance.displayName ?? "",
           placeholder: row.driverLabel,
           onCommit: (value) => Msg.ChangedDisplayName({ instanceId: row.instanceId, value }),
-        }),
+        }).attr("dir", "auto"),
       ),
     ],
   }),

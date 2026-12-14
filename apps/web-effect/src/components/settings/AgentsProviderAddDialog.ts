@@ -334,6 +334,7 @@ const ChatGptAccountDialog = (
                     })
                       .attr("type", "text")
                       .attr("aria-label", m(msg("Account name")))
+                      .attr("dir", "auto")
                       .attr("placeholder", m(msg("e.g. Personal or Work"))),
                   }),
                   MultipleAccountsNote(h, m, "codex", environment),
@@ -672,6 +673,7 @@ export const AddProviderDialog = (
                                   m(msg({ context: "noun, display name" })`Label`),
                                 )
                                 .attr("placeholder", m(msg("e.g. Work")))
+                                .attr("dir", "auto")
                                 .on("keydown", identityKeys, { preventDefault: true }),
                             }),
                             Settings.Row(h, {
