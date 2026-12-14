@@ -14,6 +14,7 @@ import {
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { compressToolOutput, MAX_PAYLOAD_BYTES, MIN_OUTPUT_BYTES } from "./toolOutputStorage.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
   "ProjectionMaintenanceError",
@@ -62,6 +63,7 @@ const PURGE_BATCH_SIZE = 50;
 // Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
 // holds the newest legacy thread receipt a pass left, and later passes read no further.
 const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
+const COMPRESS_THROUGH = "tool-output-through-rowid";
 // Titles default to the first message, so a tombstone cannot keep the real one.
 export const DELETED_THREAD_TITLE = "Deleted thread";
 
@@ -543,6 +545,44 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         ),
       );
 
+    // Walk old rows once, newest first. Bound sparse scans as well as the bytes read per pass.
+    const compressOldOutputs = Effect.fn("ProjectionMaintenance.compressOldOutputs")(function* (
+      through: number,
+      betweenPages: Effect.Effect<void>,
+    ) {
+      const stop = Math.max(0, through - 50_000);
+      const pageSize = 8;
+      let remaining = 128 * 1024 * 1024;
+      let cursor = through;
+      while (cursor > stop && remaining > 0) {
+        const lower = Math.max(stop, cursor - 500);
+        const rows = yield* sql<{ rowid: number; payload_json: string }>`
+          SELECT rowid, payload_json FROM orchestration_v2_projection_turn_items
+          WHERE rowid > ${lower} AND rowid <= ${cursor}
+            AND type IN ('command_execution', 'dynamic_tool') AND status IN ('completed', 'failed')
+            AND inline_work_output = 0 AND output_json_bytes IS NULL AND output_zstd IS NULL
+            AND octet_length(payload_json) BETWEEN ${MIN_OUTPUT_BYTES} AND ${MAX_PAYLOAD_BYTES}
+          ORDER BY rowid DESC LIMIT ${pageSize}
+        `.pipe(NodeSqliteClient.readOnly);
+        for (const row of rows) {
+          remaining -= Buffer.byteLength(row.payload_json);
+          const output = compressToolOutput(row.payload_json, "stored");
+          if (output === undefined) continue;
+          // A late result or cleanup may have replaced this row since the reader saw it.
+          yield* sql`
+            UPDATE orchestration_v2_projection_turn_items
+            SET payload_json = ${output.payloadJson}, output_json_bytes = ${output.bytes},
+                output_zstd = ${output.compressed}
+            WHERE rowid = ${row.rowid} AND payload_json = ${row.payload_json}
+              AND inline_work_output = 0 AND output_json_bytes IS NULL AND output_zstd IS NULL
+          `;
+        }
+        cursor = rows.length < pageSize ? lower : rows.at(-1)!.rowid - 1;
+        yield* betweenPages;
+      }
+      return cursor;
+    });
+
     // A pass prunes through the mark the previous pass left once that mark is a day old, so
     // at least RETAINED_EVENT_HISTORY of events always remains. Receipts stay for idempotency.
     const pruneEventStore = Effect.fn("ProjectionMaintenance.pruneEventStore")(
@@ -553,7 +593,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
             'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
-            ${LEGACY_RECEIPTS_THROUGH}
+            ${LEGACY_RECEIPTS_THROUGH}, ${COMPRESS_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
@@ -561,10 +601,15 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const mark = read(EVENT_LOG_PRUNE_MARK);
         const prunedThrough = read(EVENT_LOG_PRUNED_THROUGH)?.last_sequence ?? 0;
         // Fixed bounds: foreground commits during the pass wait for the next one.
-        const bounds = yield* sql<{ readonly sequence: number; readonly receipt_row_id: number }>`
+        const bounds = yield* sql<{
+          readonly sequence: number;
+          readonly receipt_row_id: number;
+          readonly item_row_id: number;
+        }>`
           SELECT
             COALESCE((SELECT MAX(sequence) FROM orchestration_events), 0) AS sequence,
-            COALESCE((SELECT MAX(rowid) FROM orchestration_command_receipts), 0) AS receipt_row_id
+            COALESCE((SELECT MAX(rowid) FROM orchestration_command_receipts), 0) AS receipt_row_id,
+            COALESCE((SELECT MAX(rowid) FROM orchestration_v2_projection_turn_items), 0) AS item_row_id
         `.pipe(NodeSqliteClient.readOnly);
         const head = bounds[0]?.sequence ?? 0;
 
@@ -597,6 +642,16 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         deletedEventCount += legacy.deletedEventCount;
         if (legacy.legacyReceiptsThrough !== legacyReceiptsThrough) {
           yield* writeMetadata(LEGACY_RECEIPTS_THROUGH, legacy.legacyReceiptsThrough, now);
+        }
+
+        const through = read(COMPRESS_THROUGH)?.last_sequence;
+        if (through !== 0) {
+          const itemRowId = bounds[0]?.item_row_id ?? 0;
+          const cursor = yield* compressOldOutputs(
+            Math.min(itemRowId, through ?? itemRowId),
+            betweenPages,
+          );
+          yield* writeMetadata(COMPRESS_THROUGH, cursor, now);
         }
 
         const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
