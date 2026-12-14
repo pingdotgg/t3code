@@ -1626,6 +1626,58 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "keeps a named pre-tool assistant message out of final_answer when a new named reply follows",
+    () =>
+      Effect.gen(function* () {
+        const items = yield* runScriptedTextTurn([
+          u.msg("Neither follow-up has landed on main yet. Checking the branch.", "msg-pre-tool"),
+          u.tc("tool-1", "jj status", "execute", "in_progress", {
+            rawInput: { command: "jj status" },
+          }),
+          u.done("tool-1"),
+          u.msg("Both follow-ups are ready to merge.", "msg-post-tool"),
+        ]);
+        const latest = [...new Map(items.map((i) => [String(i.id), i])).values()].toSorted(
+          (a, b) => a.ordinal - b.ordinal,
+        );
+        const assistants = latest.flatMap((i) => (i.type === "assistant_message" ? [i] : []));
+        assert.equal(assistants.length, 2);
+        assert.equal(assistants[0]?.phase, undefined);
+        assert.equal(assistants[1]?.phase, undefined);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "reopens a named assistant message intact when an interleaved tool call runs mid-message",
+    () =>
+      Effect.gen(function* () {
+        const items = yield* runScriptedTextTurn([
+          u.msg("First part. ", "msg-same"),
+          { advance: "1 second" as const },
+          u.tc("interleaved-1", "ls", "execute", "in_progress", {
+            rawInput: { command: "ls" },
+          }),
+          u.done("interleaved-1"),
+          u.msg("Second part.", "msg-same"),
+        ]);
+        const history = new Map<
+          string,
+          Array<Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>>
+        >();
+        for (const item of items) {
+          if (item.type !== "assistant_message") continue;
+          history.set(String(item.id), [...(history.get(String(item.id)) ?? []), item]);
+        }
+        assert.equal(history.size, 1);
+        const snaps = [...history.values()][0]!;
+        assert.equal(new Set(snaps.map((i) => i.ordinal)).size, 1);
+        assert.equal(new Set(snaps.map((i) => DateTime.formatIso(i.startedAt!))).size, 1);
+        assert.equal(snaps.at(-1)?.text, "First part. Second part.");
+        assert.equal(snaps.at(-1)?.status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("replaces and removes identified ACP plans across turns", () =>
     Effect.gen(function* () {
       let ordinal = 0;
