@@ -294,3 +294,9 @@ it("matches plain-text paragraph and line-break splitting across user and assist
     }),
   ).toEqual(["First", "Second", "Item"]);
 });
+
+it("skips the hidden delimiter row of a one-column table without pipes", () => {
+  expect(
+    searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),
+  ).toEqual(["Name", "Ada"]);
+});
