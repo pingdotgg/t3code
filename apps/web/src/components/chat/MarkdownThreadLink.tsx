@@ -121,7 +121,9 @@ export function MarkdownThreadLink(props: {
             <ContextChipLabel>{title}</ContextChipLabel>
           </ContextChip>
         }
-        label={gt`Read the thread on ${{ label: linkedLabel }}`}
+        label={
+          <span data-privacy="project">{gt`Read the thread on ${{ label: linkedLabel }}`}</span>
+        }
       />
     );
   }

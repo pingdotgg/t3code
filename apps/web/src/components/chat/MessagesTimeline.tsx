@@ -1419,6 +1419,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 ? parentThreadLink.title
                 : gt`${{ title: parentThreadLink.title }} on ${{ environment: parentThreadLink.environmentLabel }}`
             }
+            detailDataPrivacy="title"
             icon={parentThreadLink.sideChat ? MessagesSquareIcon : BotIcon}
             {...(parentThreadLink.open === undefined
               ? {}

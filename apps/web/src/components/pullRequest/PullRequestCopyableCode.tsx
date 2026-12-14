@@ -11,6 +11,7 @@ export function PullRequestCopyableCode({
   copyLabel,
   copiedLabel,
   className,
+  dataPrivacy,
   tooltipSide = "top",
   onError,
 }: {
@@ -19,6 +20,7 @@ export function PullRequestCopyableCode({
   readonly copyLabel: string;
   readonly copiedLabel: string;
   readonly className?: string;
+  readonly dataPrivacy?: "project" | "title" | "message" | undefined;
   readonly tooltipSide?: "top" | "bottom";
   readonly onError?: (error: Error) => void;
 }) {
@@ -45,6 +47,7 @@ export function PullRequestCopyableCode({
         }
       >
         <code
+          data-privacy={dataPrivacy}
           className={cn(
             "col-start-1 row-start-1 min-w-0 truncate transition-opacity duration-150 motion-reduce:transition-none",
             isCopied ? "opacity-0" : "opacity-100",
@@ -63,7 +66,8 @@ export function PullRequestCopyableCode({
         </span>
       </TooltipTrigger>
       <TooltipPopup variant="code" side={tooltipSide}>
-        {`${isCopied ? t("Copied") : copyLabel}: ${value}`}
+        {`${isCopied ? t("Copied") : copyLabel}: `}
+        <span data-privacy={dataPrivacy}>{value}</span>
       </TooltipPopup>
     </Tooltip>
   );

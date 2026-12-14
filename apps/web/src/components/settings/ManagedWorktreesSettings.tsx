@@ -15,6 +15,7 @@ import type {
 import { ChevronRightIcon, RefreshCwIcon, RotateCcwIcon, Trash2Icon, CopyIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { isSensitiveBranchName } from "../../privacy/privacyMode";
 import { ResidualWorktreesSettings } from "./ResidualWorktreesSettings";
 import { CleanupResults } from "./StorageSettings";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
@@ -88,10 +89,14 @@ function WorktreeRow({
           {cleanable ? (
             <label className="flex min-h-7 min-w-0 items-center gap-2 pointer-coarse:min-h-11">
               <Checkbox checked={selected} disabled={!allowed || busy} onCheckedChange={onSelect} />
-              <span className="wrap-anywhere text-sm font-medium">{group.title}</span>
+              <span data-privacy="title" className="wrap-anywhere text-sm font-medium">
+                {group.title}
+              </span>
             </label>
           ) : (
-            <span className="wrap-anywhere text-sm font-medium">{group.title}</span>
+            <span data-privacy="title" className="wrap-anywhere text-sm font-medium">
+              {group.title}
+            </span>
           )}
           <Badge
             variant={group.status === "failed" ? "error" : needsAttention ? "warning" : "secondary"}
@@ -147,10 +152,12 @@ function WorktreeRow({
       {resource ? (
         <div className="flex flex-wrap gap-x-3 gap-y-1 wrap-anywhere text-xs text-muted-foreground">
           <span className="font-mono">
-            {branchLabel(resource)}
+            <span data-privacy={isSensitiveBranchName(resource.branch) ? "title" : undefined}>
+              {branchLabel(resource)}
+            </span>
             {resource.branchSource === "history" ? ` · ${t("Historical branch")}` : null}
           </span>
-          <span className="min-w-0 truncate font-mono">
+          <span data-privacy="project" className="min-w-0 truncate font-mono">
             …/{resource.path.split(/[\\/]/).filter(Boolean).slice(-2).join("/")}
           </span>
         </div>
@@ -179,13 +186,20 @@ function WorktreeRow({
                 <li key={entry.path} className="space-y-1 wrap-anywhere">
                   {group.resources.length > 1 ? (
                     <p>
-                      {entry.name} · {branchLabel(entry)}
+                      <span data-privacy="project">{entry.name}</span> ·{" "}
+                      <span
+                        data-privacy={isSensitiveBranchName(entry.branch) ? "title" : undefined}
+                      >
+                        {branchLabel(entry)}
+                      </span>
                       {entry.branchSource === "history" ? ` · ${t("Historical branch")}` : null}
                       {!entry.present ? ` · ${t("Working directory missing")}` : null}
                     </p>
                   ) : null}
                   <p className="text-muted-foreground">{t("Full path")}</p>
-                  <p className="select-text font-mono">{entry.path}</p>
+                  <p data-privacy="project" className="select-text font-mono">
+                    {entry.path}
+                  </p>
                 </li>
               ))}
             </ul>
@@ -207,7 +221,7 @@ function WorktreeRow({
                     params={{ environmentId, threadId: thread.id }}
                     className="inline-flex min-h-7 items-center wrap-anywhere text-primary hover:underline pointer-coarse:min-h-11"
                   >
-                    {thread.title}
+                    <span data-privacy="title">{thread.title}</span>
                   </Link>
                 </li>
               ))}

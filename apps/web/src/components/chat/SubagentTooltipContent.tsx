@@ -29,6 +29,7 @@ import { ThreadHoverCard } from "../ThreadHoverCard";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { deriveProviderInstanceEntries, shouldShowInstanceBadge } from "../../providerInstances";
 
 export function SubagentTooltipContent(props: {
@@ -198,20 +199,32 @@ export function SubagentTooltipContent(props: {
         {props.elapsed}
       </div>
       {metadata.map(({ label, value }, index) => {
-        const Icon =
-          props.childThread?.branch && !(hasProjectRow && index === 0) ? GitBranchIcon : FolderIcon;
+        const isBranch = Boolean(props.childThread?.branch) && !(hasProjectRow && index === 0);
+        const Icon = isBranch ? GitBranchIcon : FolderIcon;
         return (
           <div key={label} className="flex min-w-0 items-center gap-2">
             <Icon aria-hidden className="size-3 shrink-0" />
             <span className="sr-only">{label}</span>
-            <MiddleTruncate value={value} className="flex" showTitle={false} />
+            <MiddleTruncate
+              data-privacy={
+                isBranch ? (isSensitiveBranchName(value) ? "title" : undefined) : "project"
+              }
+              value={value}
+              className="flex"
+              showTitle={false}
+            />
           </div>
         );
       })}
       {preview ? (
         <div className="flex min-w-0 items-center gap-2">
           <TerminalIcon aria-hidden className="size-3 shrink-0" />
-          <MiddleTruncate value={preview} className="flex" showTitle={false} />
+          <MiddleTruncate
+            data-privacy="message"
+            value={preview}
+            className="flex"
+            showTitle={false}
+          />
         </div>
       ) : null}
     </ThreadHoverCard>

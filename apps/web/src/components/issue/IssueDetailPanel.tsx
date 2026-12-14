@@ -847,7 +847,10 @@ function IssueDetailContent({
             </form>
           ) : (
             <PullRequestDetailTitleRow className="group mt-1 gap-1">
-              <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug">
+              <h2
+                data-privacy="title"
+                className="min-w-0 flex-1 text-base font-semibold leading-snug"
+              >
                 {detail.title}
               </h2>
               {canEdit ? (
@@ -977,14 +980,20 @@ function IssueDetailContent({
                 onCancel={() => cancelEditing("body")}
               />
             ) : detail.bodyFormat === "html" ? (
-              <DocumentPages html={detail.body} name={detail.title} output flush />
+              <div data-privacy="message">
+                <DocumentPages html={detail.body} name={detail.title} output flush />
+              </div>
             ) : (
-              <PullRequestMarkdown
-                text={detail.body.trim().length > 0 ? detail.body : t("_No description provided._")}
-                cwd={cwd}
-                environmentId={environmentId}
-                threadRef={threadRef}
-              />
+              <div data-privacy={detail.body.trim().length > 0 ? "message" : undefined}>
+                <PullRequestMarkdown
+                  text={
+                    detail.body.trim().length > 0 ? detail.body : t("_No description provided._")
+                  }
+                  cwd={cwd}
+                  environmentId={environmentId}
+                  threadRef={threadRef}
+                />
+              </div>
             )}
             {detail.reactions !== undefined ? (
               <IssueReactionBar

@@ -279,6 +279,7 @@ interface ScopeOption {
   label: string;
   displayLabel?: ReactNode;
   secondary?: string;
+  displaySecondary?: ReactNode;
   icon?: ReactNode;
   offline?: boolean;
   pin?: {
@@ -314,8 +315,10 @@ function ScopeOptionLabel({
         icon={option.icon}
         title={<span className="truncate">{option.displayLabel ?? option.label}</span>}
         description={
-          option.secondary ? (
-            <span className="truncate text-xs text-muted-foreground">{option.secondary}</span>
+          option.displaySecondary || option.secondary ? (
+            <span className="truncate text-xs text-muted-foreground">
+              {option.displaySecondary ?? option.secondary}
+            </span>
           ) : null
         }
       />
@@ -643,6 +646,13 @@ function EnvironmentScopeMenu({
               ? t("No environments")
               : t("All environments")
       }
+      displayLabel={
+        selected ? (
+          <span data-privacy="project">
+            {settingsScopeEnvironmentLabel(selected, environments)}
+          </span>
+        ) : undefined
+      }
       value={environmentValue}
       onChange={(next) => onChange(selectEnvironmentAxis(value, next))}
       searchLabel={t("Search environments")}
@@ -659,13 +669,18 @@ function EnvironmentScopeMenu({
       getOptions={() =>
         options.map((environment) => {
           const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+          const secondaryText =
+            environments.length <= 1
+              ? ""
+              : secondary || settingsScopeEnvironmentAddress(environment);
           return {
             value: environment.environmentId,
             label: primary,
-            secondary:
-              environments.length <= 1
-                ? ""
-                : secondary || settingsScopeEnvironmentAddress(environment),
+            displayLabel: <span data-privacy="project">{primary}</span>,
+            secondary: secondaryText,
+            displaySecondary: secondaryText ? (
+              <span data-privacy="project">{secondaryText}</span>
+            ) : undefined,
             icon: (
               <EnvironmentMachineIcon
                 aria-hidden
@@ -703,6 +718,11 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
             ? t("Unavailable checkout")
             : t("All checkouts")
       }
+      displayLabel={
+        selected ? (
+          <span data-privacy="project">{settingsScopeCheckoutLabel(selected, checkouts)}</span>
+        ) : undefined
+      }
       value={value.checkout ?? ALL_CHECKOUTS_VALUE}
       onChange={(next) =>
         onChange(
@@ -716,11 +736,16 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
       allOption={{ value: ALL_CHECKOUTS_VALUE, label: t("All checkouts") }}
       optionValues={checkouts.map((member) => member.physicalProjectKey)}
       getOptions={() =>
-        checkouts.map((member) => ({
-          value: member.physicalProjectKey,
-          label: fileDisplayName(member.workspaceRoot),
-          secondary: member.workspaceRoot,
-        }))
+        checkouts.map((member) => {
+          const name = fileDisplayName(member.workspaceRoot);
+          return {
+            value: member.physicalProjectKey,
+            label: name,
+            displayLabel: <span data-privacy="project">{name}</span>,
+            secondary: member.workspaceRoot,
+            displaySecondary: <span data-privacy="project">{member.workspaceRoot}</span>,
+          };
+        })
       }
     />
   );
@@ -784,6 +809,15 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
             secondary: group.archived
               ? [t("Archived"), location].filter(Boolean).join(" · ")
               : location,
+            displaySecondary: location ? (
+              group.archived ? (
+                <>
+                  {t("Archived")} · <span data-privacy="project">{location}</span>
+                </>
+              ) : (
+                <span data-privacy="project">{location}</span>
+              )
+            ) : undefined,
             icon: (
               <ProjectFavicon
                 project={group}

@@ -31,7 +31,12 @@ export function ThreadLinkPicker({
   const threads = useVisibleThreadShells();
   const projects = useProjects();
   const otherEnvironmentIds = useConnectedEnvironmentIds().filter((id) => id !== environmentId);
-  const environmentLabel = useEnvironment(environmentId)?.label ?? gt`this environment`;
+  const environmentName = useEnvironment(environmentId)?.label;
+  const environmentLabel = environmentName ? (
+    <span data-privacy="project">{environmentName}</span>
+  ) : (
+    gt`this environment`
+  );
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
   const localSearch = useThreadSearch([environmentId], query, { titlesOnly: true });
@@ -94,10 +99,19 @@ export function ThreadLinkPicker({
               >
                 <PickerRowContent
                   icon={<MessageSquareIcon aria-hidden className="size-4 shrink-0" />}
-                  title={<span className="truncate">{thread.title || gt`Untitled thread`}</span>}
+                  title={
+                    <span data-privacy={thread.title ? "title" : undefined} className="truncate">
+                      {thread.title || gt`Untitled thread`}
+                    </span>
+                  }
                   description={
                     projectName ? (
-                      <span className="truncate text-xs text-muted-foreground">{projectName}</span>
+                      <span
+                        data-privacy="project"
+                        className="truncate text-xs text-muted-foreground"
+                      >
+                        {projectName}
+                      </span>
                     ) : null
                   }
                 />

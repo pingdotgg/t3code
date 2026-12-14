@@ -386,7 +386,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
           label={t("Automation")}
           fitLabel
           summary={summary}
-          summaryDataPrivacy={scheduledTaskTitle === undefined ? "message" : undefined}
+          summaryDataPrivacy={scheduledTaskTitle === undefined ? "message" : "title"}
           expanded={expanded}
           onToggle={() => setExpanded((value) => !value)}
         />
@@ -460,8 +460,8 @@ export function FoldedMessageHeader(props: {
   /** Set when the label is another thread's title, so privacy mode blurs it. */
   labelDataPrivacy?: "title" | undefined;
   summary: string;
-  /** Set when the summary is message content, so privacy mode blurs it with the body. */
-  summaryDataPrivacy?: "message" | undefined;
+  /** Set when the summary is message content or an automation title, so privacy mode blurs it. */
+  summaryDataPrivacy?: "message" | "title" | undefined;
   expanded: boolean;
   onToggle: () => void;
 }) {

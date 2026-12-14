@@ -33,6 +33,7 @@ import { memo, useState } from "react";
 
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { useQuietThreadProjection } from "~/state/entities";
 import { filesystemEnvironment, useFilesystemReadAccess } from "~/state/filesystem";
 import { useEnvironmentQuery } from "~/state/query";
@@ -122,8 +123,15 @@ const RepositorySection = memo(function RepositorySection(props: {
           aria-hidden
         />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="max-w-2/3 shrink-0 truncate">{props.name}</span>
-          <span className="min-w-0 truncate font-normal text-muted-foreground">
+          <span data-privacy="project" className="max-w-2/3 shrink-0 truncate">
+            {props.name}
+          </span>
+          <span
+            data-privacy={
+              summary?.isRepository && isSensitiveBranchName(summary.branch) ? "title" : undefined
+            }
+            className="min-w-0 truncate font-normal text-muted-foreground"
+          >
             {summary === null
               ? (status.error ?? "")
               : !summary.isRepository

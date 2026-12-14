@@ -20,6 +20,7 @@ import {
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { RelativeTime } from "~/components/RelativeTime";
 
 import { Button, InlineButton } from "../ui/button";
@@ -166,7 +167,9 @@ export function PullRequestDetailGhost({
             ) : null}
             {seed ? (
               <>
-                <span className="min-w-0 truncate font-medium">{seed.repository}</span>
+                <span data-privacy="project" className="min-w-0 truncate font-medium">
+                  {seed.repository}
+                </span>
                 <InlineButton
                   onClick={(event) => void openLink(seed.url, { event }).catch(console.error)}
                   onAuxClick={(event) => {
@@ -177,14 +180,21 @@ export function PullRequestDetailGhost({
                     number: seed.number,
                   })}
                 >
-                  <span className={statePresentation?.toneClassName}>#{seed.number}</span>
+                  <span data-privacy="title" className={statePresentation?.toneClassName}>
+                    #{seed.number}
+                  </span>
                   <ExternalLinkIcon aria-hidden className="size-2.5" />
                 </InlineButton>
               </>
             ) : (
               <>
                 <GhostBar className="w-24" />
-                <span className="shrink-0 text-xs text-muted-foreground">#{number ?? "…"}</span>
+                <span
+                  data-privacy={number != null ? "title" : undefined}
+                  className="shrink-0 text-xs text-muted-foreground"
+                >
+                  #{number ?? "…"}
+                </span>
               </>
             )}
           </div>
@@ -219,7 +229,12 @@ export function PullRequestDetailGhost({
               title={
                 <PullRequestDetailTitleRow>
                   {seed ? (
-                    <h1 className="truncate text-base font-semibold leading-snug">{seed.title}</h1>
+                    <h1
+                      data-privacy="title"
+                      className="truncate text-base font-semibold leading-snug"
+                    >
+                      {seed.title}
+                    </h1>
                   ) : (
                     <GhostBar className="h-5 w-4/5 max-w-md" />
                   )}
@@ -249,6 +264,7 @@ export function PullRequestDetailGhost({
                   <PullRequestCopyableCode
                     key={checkout}
                     value={checkout}
+                    dataPrivacy="title"
                     target={{
                       target: `${terminology.singular} checkout command`,
                       unavailableMessage: msg`Clipboard API is unavailable while copying ${select(
@@ -280,7 +296,10 @@ export function PullRequestDetailGhost({
                 <span className="inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1">
                   {seed ? (
                     <code className="flex min-w-0">
-                      <MiddleTruncate value={seed.baseBranch} />
+                      <MiddleTruncate
+                        data-privacy={isSensitiveBranchName(seed.baseBranch) ? "title" : undefined}
+                        value={seed.baseBranch}
+                      />
                     </code>
                   ) : (
                     <GhostBar className="h-3 w-12" />
@@ -292,6 +311,7 @@ export function PullRequestDetailGhost({
                   <PullRequestCopyableCode
                     key={seed.headBranch}
                     value={seed.headBranch}
+                    dataPrivacy={isSensitiveBranchName(seed.headBranch) ? "title" : undefined}
                     target={{
                       target: "branch name",
                       unavailableMessage: msg(

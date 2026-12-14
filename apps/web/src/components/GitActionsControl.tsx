@@ -52,6 +52,7 @@ import { RadioGroup } from "~/components/ui/radio-group";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { cn } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import {
   buildMenuItems,
   formatGitActionElapsed,
@@ -1132,6 +1133,7 @@ function CheckoutGitActionsControl({
   );
   const changesTotals = resolvedChangesTotals ?? { insertions: 0, deletions: 0 };
   const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;
+  const changesBaseRefSensitive = isSensitiveBranchName(resolvedChangesTotals?.baseRef);
   const changesBaseLabel = resolvedChangesTotals
     ? resolvedChangesTotals.baseRef === null
       ? gt`Uncommitted`
@@ -1865,9 +1867,18 @@ function CheckoutGitActionsControl({
               {changesBaseLabel ? (
                 <SharedTooltipTrigger
                   render={
-                    <span className="pointer-events-auto min-w-0 truncate font-normal text-muted-foreground" />
+                    <span
+                      data-privacy={changesBaseRefSensitive ? "title" : undefined}
+                      className="pointer-events-auto min-w-0 truncate font-normal text-muted-foreground"
+                    />
                   }
-                  label={changesBaseLabel}
+                  label={
+                    changesBaseRefSensitive ? (
+                      <span data-privacy="title">{changesBaseLabel}</span>
+                    ) : (
+                      changesBaseLabel
+                    )
+                  }
                   className="max-w-96 break-words"
                 >
                   {changesBaseLabel}

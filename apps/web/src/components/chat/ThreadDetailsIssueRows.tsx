@@ -145,7 +145,11 @@ function LinkedIssueRow({
     <>
       {glyph}
       <PullRequestRowLines
-        number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>{link.displayKey}</span>}
+        number={
+          <span data-privacy="title" className={PULL_REQUEST_ROW_NUMBER_CLASS}>
+            {link.displayKey}
+          </span>
+        }
         title={title}
         status={status}
         meta={
@@ -154,7 +158,9 @@ function LinkedIssueRow({
               <PullRequestActorLabel actor={detail.author} tooltip={false} />
             ) : null}
             {trackerIcon}
-            <span className="truncate">{link.scope}</span>
+            <span data-privacy="project" className="truncate">
+              {link.scope}
+            </span>
           </>
         }
         updatedAt={detail?.updatedAt ?? link.linkedAt}
@@ -175,10 +181,15 @@ function LinkedIssueRow({
         className="w-80 max-w-[calc(100vw-2rem)]"
       >
         {glyph}
-        <span className="min-w-0 flex-1 line-clamp-2 whitespace-normal leading-4.5">{title}</span>
+        <span
+          data-privacy="title"
+          className="min-w-0 flex-1 line-clamp-2 whitespace-normal leading-4.5"
+        >
+          {title}
+        </span>
       </SharedTooltipTrigger>
       <div className="flex h-5 min-w-0 items-center gap-1.5 ps-9 pe-2.5 text-xs text-muted-foreground">
-        <span aria-hidden className="shrink-0 tabular-nums">
+        <span aria-hidden data-privacy="title" className="shrink-0 tabular-nums">
           {link.displayKey}
         </span>
         {trackerIcon}

@@ -259,7 +259,9 @@ function BotMemoryPanelContent({ environmentId }: { readonly environmentId: Envi
                     <span className="text-2xs tabular-nums text-muted-foreground">
                       {entry.number}
                     </span>
-                    <span className="min-w-0 break-words">{entry.text}</span>
+                    <span data-privacy="message" className="min-w-0 break-words">
+                      {entry.text}
+                    </span>
                   </li>
                 ))}
               </ol>

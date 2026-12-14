@@ -119,6 +119,7 @@ export function BackgroundWorkDetails(props: {
       item,
       command,
       title,
+      describedApart,
       outputItemId,
       childThreadId,
       remoteChild,
@@ -166,10 +167,21 @@ export function BackgroundWorkDetails(props: {
         <DialogPanel>
           <div className="space-y-5">
             {sections.map(
-              ({ task, item, command, title, outputItemId, childThreadId, remoteChild }) => (
+              ({
+                task,
+                item,
+                command,
+                title,
+                describedApart,
+                outputItemId,
+                childThreadId,
+                remoteChild,
+              }) => (
                 <section key={task.taskId} className="space-y-2 text-sm">
                   <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="font-medium">{title}</h3>
+                    <h3 data-privacy={describedApart ? "title" : undefined} className="font-medium">
+                      {title}
+                    </h3>
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {t(backgroundWorkHoldsCompletion([task]) ? "Waiting" : "Running")}
                     </span>

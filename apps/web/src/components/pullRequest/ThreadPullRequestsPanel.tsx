@@ -326,14 +326,18 @@ function LinkRowImpl({
                 <>
                   <SharedTooltipTrigger
                     render={<span className="flex min-w-0 max-w-32 font-mono" />}
-                    label={link.repository}
+                    label={<span data-privacy="project">{link.repository}</span>}
                   >
-                    <MiddleTruncate value={link.repository} showTitle={false} />
+                    <MiddleTruncate
+                      data-privacy="project"
+                      value={link.repository}
+                      showTitle={false}
+                    />
                   </SharedTooltipTrigger>
                   <PullRequestRowBranches head={status.headBranch} base={status.baseBranch} />
                 </>
               ) : (
-                <span className="truncate font-mono">
+                <span data-privacy="project" className="truncate font-mono">
                   {link.host}/{link.repository}
                 </span>
               )}

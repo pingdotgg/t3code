@@ -79,3 +79,12 @@ export function subscribePrivacyMode(listener: () => void): () => void {
 export function usePrivacyModeEnabled(): boolean {
   return useSyncExternalStore(subscribePrivacyMode, isPrivacyModeEnabled, isPrivacyModeEnabled);
 }
+
+const GENERIC_BRANCH_PATTERN =
+  /^(?:refs\/heads\/|(?:refs\/remotes\/)?(?:origin|upstream)\/)?(?:main|master)$/i;
+
+/** Default branches carry no identifying context; custom and feature branches do. */
+export function isSensitiveBranchName(branch: string | null | undefined): boolean {
+  const trimmed = branch?.trim();
+  return Boolean(trimmed) && !GENERIC_BRANCH_PATTERN.test(trimmed!);
+}

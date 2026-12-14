@@ -148,6 +148,7 @@ import {
   SidebarThreadHostPressureLine,
 } from "./SidebarThreadHostPressure";
 import { MiddleTruncate } from "../ui/middle-truncate";
+import { isSensitiveBranchName } from "../../privacy/privacyMode";
 import {
   resolveSidebarRowLines,
   sidebarRowItemFlexClassName,
@@ -383,19 +384,29 @@ function SidebarThreadTooltip({
               kind={environmentMachine}
               className="size-3 shrink-0 stroke-muted-foreground"
             />
-            <div className="min-w-0 truncate text-foreground/75">{environmentLabel}</div>
+            <div data-privacy="project" className="min-w-0 truncate text-foreground/75">
+              {environmentLabel}
+            </div>
           </div>
         ) : null}
         {thread.branch ? (
           <div className="flex min-w-0 items-center gap-2">
             <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
-            <MiddleTruncate value={thread.branch} className="flex" />
+            <MiddleTruncate
+              data-privacy={isSensitiveBranchName(thread.branch) ? "title" : undefined}
+              value={thread.branch}
+              className="flex"
+            />
           </div>
         ) : null}
         {worktreePath ? (
           <div className="flex min-w-0 items-center gap-2">
             <FolderGit2Icon className="size-3 shrink-0 stroke-muted-foreground" />
-            <MiddleTruncate value={formatWorktreePathForDisplay(worktreePath)} className="flex" />
+            <MiddleTruncate
+              data-privacy="project"
+              value={formatWorktreePathForDisplay(worktreePath)}
+              className="flex"
+            />
           </div>
         ) : null}
         <SidebarThreadHostPressureLine environmentId={thread.environmentId} threadId={thread.id} />
@@ -1430,7 +1441,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           />
         }
         side="top"
-        label={props.environmentLabel}
+        label={<span data-privacy="project">{props.environmentLabel}</span>}
       >
         {environmentIcon}
       </SharedTooltipTrigger>
@@ -1448,14 +1459,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         />
       }
       side="top"
-      label={checkoutThread.branch}
+      label={
+        <span data-privacy={isSensitiveBranchName(checkoutThread.branch) ? "title" : undefined}>
+          {checkoutThread.branch}
+        </span>
+      }
     >
       <GitBranchIcon aria-hidden className="size-3 shrink-0 text-icon-muted" />
     </SharedTooltipTrigger>
   ) : null;
   const worktreeIndicator = <ThreadWorktreeIndicator thread={checkoutThread} />;
   const branchName = checkoutThread.branch ? (
-    <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
+    <MiddleTruncate
+      data-privacy={isSensitiveBranchName(checkoutThread.branch) ? "title" : undefined}
+      value={checkoutThread.branch}
+      showTitle={false}
+    />
   ) : null;
   const providerIcon = (
     <SidebarProviderStack
@@ -1564,7 +1583,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
           >
             {environmentIcon}
-            <span className="min-w-0 truncate">{props.environmentLabel}</span>
+            <span data-privacy="project" className="min-w-0 truncate">
+              {props.environmentLabel}
+            </span>
           </span>
         );
       case "branch":

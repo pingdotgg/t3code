@@ -276,10 +276,15 @@ export function ArchivedThreadsPanel() {
             contextMenuSourceOf(event),
           );
         }}
-        title={thread.title}
+        title={<span data-privacy="title">{thread.title}</span>}
         description={
           <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
-            {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
+            {hasMultipleEnvironments ? (
+              <>
+                <span data-privacy="project">{thread.environmentLabel}</span>
+                {" · "}
+              </>
+            ) : null}
             <T>
               Archived{" "}
               <Var>

@@ -194,7 +194,9 @@ export function ThreadAutomationsPanel(props: {
               render={<div className="min-w-0 flex-1" />}
               label={
                 <>
-                  <p className="font-medium">{task.title}</p>
+                  <p data-privacy="title" className="font-medium">
+                    {task.title}
+                  </p>
                   <p className="text-muted-foreground">
                     {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m, t)}
                   </p>
@@ -202,7 +204,10 @@ export function ThreadAutomationsPanel(props: {
               }
               side="left"
             >
-              <span className="block truncate text-sm font-medium text-foreground/80">
+              <span
+                data-privacy="title"
+                className="block truncate text-sm font-medium text-foreground/80"
+              >
                 {task.title}
               </span>
               <p className="truncate text-2xs text-muted-foreground">

@@ -2838,10 +2838,9 @@ code {
   outline: none;
 }
 
-/* Privacy mode: one root flag hides project names, thread titles and message
-   content. Only filter/opacity change, so the layout, bubble heights and scroll
-   position are untouched and toggling never reflows. Mark only those three
-   regions with data-privacy; everything else stays readable and usable. */
+/* Privacy mode: one root flag hides identifying names, titles and content.
+   Only filter/opacity change, so the layout, bubble heights and scroll
+   position are untouched and toggling never reflows. */
 html[data-privacy-mode="on"] [data-privacy="project"],
 html[data-privacy-mode="on"] [data-privacy="title"] {
   filter: blur(5.5px);
@@ -2854,6 +2853,12 @@ html[data-privacy-mode="on"] [data-privacy="message"] {
   filter: blur(6.5px);
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Prevent nested markers (e.g. a title chip inside a blurred message) from double-blurring. */
+html[data-privacy-mode="on"] [data-privacy] [data-privacy] {
+  filter: none;
+  opacity: 1;
 }
 
 html[data-privacy-mode="on"] [data-privacy="message"] img,

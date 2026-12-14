@@ -19,6 +19,7 @@ import {
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { shortcutLabelForCommand } from "~/keybindings";
+import { usePrivacyModeEnabled } from "~/privacy/privacyMode";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
@@ -99,6 +100,7 @@ export function SidebarProjectScopeMenu({
 }: SidebarProjectScopeMenuProps) {
   const t = useUiTranslation();
   const gt = useGT();
+  const privacyModeEnabled = usePrivacyModeEnabled();
   const [menuState, dispatchMenu] = useReducer(reduceSidebarProjectScopeMenuState, {
     open: false,
     query: "",
@@ -260,8 +262,10 @@ export function SidebarProjectScopeMenu({
           >
             {selectedProject ? (
               <ProjectLabel name={selectedProject.displayName} project={selectedProject} />
+            ) : scopedProjectNames ? (
+              <span data-privacy="project">{scopedProjectNames}</span>
             ) : (
-              scopedProjectNames || t("All projects")
+              t("All projects")
             )}
           </SidebarScopeTrigger>
         }
@@ -385,7 +389,11 @@ export function SidebarProjectScopeMenu({
                         variant="ghost-muted"
                         tabIndex={-1}
                         aria-hidden="true"
-                        title={gt`Project settings for ${{ project: project.displayName }}`}
+                        title={
+                          privacyModeEnabled
+                            ? undefined
+                            : gt`Project settings for ${{ project: project.displayName }}`
+                        }
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
                           handleProjectSettings(event, project);

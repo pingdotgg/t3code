@@ -12,6 +12,7 @@ import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadHoverCard } from "./ThreadHoverCard";
 import { ThreadPullRequestsMiniList } from "./ThreadStatusIndicators";
 import { MiddleTruncate } from "./ui/middle-truncate";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 
 type ChipProject = NonNullable<ReturnType<typeof useProject>>;
 
@@ -59,13 +60,19 @@ export function ThreadChipHoverCard(props: {
       {props.project ? (
         <div className="flex min-w-0 items-center gap-2">
           <ProjectFavicon project={props.project} className="size-3 shrink-0" />
-          <div className="min-w-0 truncate text-foreground/75">{props.project.title}</div>
+          <div data-privacy="project" className="min-w-0 truncate text-foreground/75">
+            {props.project.title}
+          </div>
         </div>
       ) : null}
       {shell?.branch ? (
         <div className="flex min-w-0 items-center gap-2">
           <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
-          <MiddleTruncate value={shell.branch} className="flex" />
+          <MiddleTruncate
+            data-privacy={isSensitiveBranchName(shell.branch) ? "title" : undefined}
+            value={shell.branch}
+            className="flex"
+          />
         </div>
       ) : null}
       {provider && modelLabel ? (

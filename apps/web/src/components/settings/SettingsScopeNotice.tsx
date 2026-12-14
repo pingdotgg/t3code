@@ -172,12 +172,19 @@ export function SettingsScopeNotice({
               className="text-sm font-medium"
             />
           ) : (
-            <span className="block truncate text-sm font-medium">{choice.label}</span>
+            <span data-privacy="project" className="block truncate text-sm font-medium">
+              {choice.label}
+            </span>
           )}
           {choice.secondary ? (
             <SharedTooltipTrigger
-              render={<span className="block truncate text-xs text-muted-foreground" />}
-              label={choice.secondary}
+              render={
+                <span
+                  data-privacy="project"
+                  className="block truncate text-xs text-muted-foreground"
+                />
+              }
+              label={<span data-privacy="project">{choice.secondary}</span>}
             >
               {choice.secondary}
             </SharedTooltipTrigger>

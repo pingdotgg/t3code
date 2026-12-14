@@ -168,18 +168,23 @@ function CompactDecisionCard({
               rel="noopener noreferrer"
               className="inline-flex shrink-0 items-center gap-0.5 font-mono text-2xs font-medium text-foreground hover:underline"
             >
-              {triage.displayKey}
+              <span data-privacy="title">{triage.displayKey}</span>
               <ExternalLinkIcon aria-hidden strokeWidth={1.5} className="size-2.5" />
             </a>
           ) : (
-            <span className="shrink-0 font-mono text-2xs font-medium text-foreground">
+            <span
+              data-privacy="title"
+              className="shrink-0 font-mono text-2xs font-medium text-foreground"
+            >
               {triage.displayKey}
             </span>
           )
         ) : null}
         {delivery !== undefined ? (
           <>
-            <span className="shrink-0 font-mono text-2xs text-foreground">#{delivery.issueId}</span>
+            <span data-privacy="title" className="shrink-0 font-mono text-2xs text-foreground">
+              #{delivery.issueId}
+            </span>
             <span className="shrink-0 tabular-nums">
               {gt`PR`} {delivery.mergedPullRequests}/{delivery.requiredPullRequests}
               {delivery.provider === "meituan"
@@ -201,11 +206,16 @@ function CompactDecisionCard({
         triageExpanded ? (
           <div className="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-2 gap-y-1 rounded-md bg-muted/50 px-2 py-1.5 text-2xs leading-relaxed">
             <span className="font-medium text-muted-foreground">{gt`Problem`}</span>
-            <span className="min-w-0 break-words text-foreground/90">{triage.problemSummary}</span>
+            <span data-privacy="message" className="min-w-0 break-words text-foreground/90">
+              {triage.problemSummary}
+            </span>
             <span className="font-medium text-muted-foreground">
               {gt({ context: "triage summary label for suspected code files" })`Files`}
             </span>
-            <span className="min-w-0 break-words font-mono text-foreground/90">
+            <span
+              data-privacy={triage.suspectedFiles.length > 0 ? "message" : undefined}
+              className="min-w-0 break-words font-mono text-foreground/90"
+            >
               {triage.suspectedFiles.length === 0
                 ? gt`No files inferred yet`
                 : triage.suspectedFiles.join(", ")}
@@ -215,12 +225,17 @@ function CompactDecisionCard({
                 <span className="font-medium text-muted-foreground">
                   {gt({ context: "triage summary label for missing information" })`Missing`}
                 </span>
-                <span className="min-w-0 break-words text-foreground/90">{triage.missingInfo}</span>
+                <span data-privacy="message" className="min-w-0 break-words text-foreground/90">
+                  {triage.missingInfo}
+                </span>
               </>
             )}
           </div>
         ) : (
-          <p className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground">
+          <p
+            data-privacy="message"
+            className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground"
+          >
             {triage.problemSummary}
           </p>
         )

@@ -280,6 +280,7 @@ export function LinkedThreadPane(props: {
   readonly onOpenInMainView?: (() => void) | undefined;
   readonly onClose?: (() => void) | undefined;
 }) {
+  const surfaceLabel = <span data-privacy="project">{props.surface.label}</span>;
   const renderHeader =
     props.onBackToSubagents || props.onOpenInMainView
       ? (title: string) => (
@@ -291,7 +292,7 @@ export function LinkedThreadPane(props: {
             trailing={
               <span className="shrink-0 text-2xs text-muted-foreground">
                 <T>
-                  on <Var>{props.surface.label}</Var>
+                  on <Var>{surfaceLabel}</Var>
                 </T>
               </span>
             }

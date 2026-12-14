@@ -5,6 +5,7 @@ import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
 import { ProjectLabel } from "./ProjectLabel";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { useUiTranslation } from "../hooks/useUiTranslation";
@@ -76,7 +77,11 @@ export function ThreadCommandSubtitle(props: {
             <ProjectLabel name={projectLabel} project={props.project ?? undefined} />
           ) : null}
           {projectLabel && environmentLabel ? <CommandPaletteMetaDot /> : null}
-          {environmentLabel ? <span className="shrink-0">{environmentLabel}</span> : null}
+          {environmentLabel ? (
+            <span data-privacy="project" className="shrink-0">
+              {environmentLabel}
+            </span>
+          ) : null}
         </span>
       ) : null}
 
@@ -85,7 +90,10 @@ export function ThreadCommandSubtitle(props: {
           {projectLabel || environmentLabel ? <CommandPaletteMetaDot /> : null}
           <span className="inline-flex min-w-0 items-center gap-1">
             <WorkspaceIcon variant={variant} isWorktree={isWorktree} />
-            <MiddleTruncate value={branchLabel} />
+            <MiddleTruncate
+              data-privacy={isSensitiveBranchName(branchLabel) ? "title" : undefined}
+              value={branchLabel}
+            />
           </span>
         </>
       ) : null}

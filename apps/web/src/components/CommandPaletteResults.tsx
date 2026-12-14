@@ -204,7 +204,10 @@ function ThreadRowContext({
     .filter((part) => part && part !== item.matchHint?.text)
     .join(" · ");
   return context ? (
-    <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+    <span
+      data-privacy="project"
+      className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs"
+    >
       {context}
     </span>
   ) : null;
@@ -235,9 +238,10 @@ function CommandPaletteResultContent({
           {item.titleLeadingContent}
           <span
             className="truncate"
-            dir={typeof title === "string" ? textDirection(title) : undefined}
+            dir={typeof title === "string" && !item.titlePrefix ? textDirection(title) : undefined}
             data-privacy={item.threadRef ? "title" : undefined}
           >
+            {item.titlePrefix}
             {title}
           </span>
           {description ? <ThreadRowContext item={item} /> : null}

@@ -2,6 +2,7 @@ import { type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { usePrivacyModeEnabled } from "~/privacy/privacyMode";
 
 export function MiddleTruncate({
   value,
@@ -9,13 +10,17 @@ export function MiddleTruncate({
   showTitle = true,
   variant = "default",
   className,
+  "data-privacy": dataPrivacy,
   ...props
 }: Omit<ComponentProps<"span">, "children"> & {
   value: string;
   tail?: number;
   showTitle?: boolean;
   variant?: "default" | "cap-aligned";
+  "data-privacy"?: string | undefined;
 }) {
+  const privacyModeEnabled = usePrivacyModeEnabled();
+  const effectiveShowTitle = showTitle && !(privacyModeEnabled && dataPrivacy !== undefined);
   const raw = splitForMiddleTruncate(value, tail);
   const split = raw && collapseSegments(raw);
   const headRef = useRef<HTMLSpanElement>(null);
@@ -30,7 +35,8 @@ export function MiddleTruncate({
   }, [head]);
   return (
     <span
-      {...(showTitle ? { title: value } : {})}
+      {...(effectiveShowTitle ? { title: value } : {})}
+      data-privacy={dataPrivacy}
       className={cn(
         "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
         variant === "cap-aligned" &&

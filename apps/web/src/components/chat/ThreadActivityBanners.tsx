@@ -38,6 +38,7 @@ import { Fragment } from "react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -101,7 +102,7 @@ export function childInputNowItem(
               )
             }
           >
-            {child.title}
+            <span data-privacy="title">{child.title}</span>
           </InlineButton>
           {index < childThreadInputs.length - 1 ? "," : null}
         </span>
@@ -157,11 +158,13 @@ export function goalNowItem(
           padding="compact"
           aria-label={resolve(msg("Goal objective"))}
         >
-          <p className="whitespace-pre-wrap wrap-anywhere text-sm">{presentation.objective}</p>
+          <p data-privacy="message" className="whitespace-pre-wrap wrap-anywhere text-sm">
+            {presentation.objective}
+          </p>
         </PopoverPopup>
       </Popover>
     ),
-    description: presentation.objective,
+    description: <span data-privacy="message">{presentation.objective}</span>,
     actions: controls.canClear ? (
       <>
         {controls.canResume ? (
@@ -266,13 +269,18 @@ export function backgroundWorkNowItem(
       kind: task.kind,
       label:
         item?.type === "command_execution" && commandDisplayText(item.input) === task.label ? (
-          <span className="font-mono in-data-[slot=popover-popup]:whitespace-pre-wrap">
+          <span
+            data-privacy="title"
+            className="font-mono in-data-[slot=popover-popup]:whitespace-pre-wrap"
+          >
             {task.label}
           </span>
         ) : task.label.includes("\n") ? (
-          <span className="in-data-[slot=popover-popup]:whitespace-pre-wrap">{task.label}</span>
+          <span data-privacy="title" className="in-data-[slot=popover-popup]:whitespace-pre-wrap">
+            {task.label}
+          </span>
         ) : (
-          task.label
+          <span data-privacy="title">{task.label}</span>
         ),
       activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
       startedAtMs: item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null,
@@ -280,6 +288,12 @@ export function backgroundWorkNowItem(
     };
   });
   const [only] = rows.length === 1 ? rows : [];
+  const onlyNamed =
+    only !== undefined &&
+    presentation.title ===
+      t(presentation.waiting ? "Waiting · {label}" : "Running · {label}", {
+        label: only.task.label,
+      });
   const newest = rows
     .filter((row) => row.activity)
     .toSorted((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
@@ -288,33 +302,38 @@ export function backgroundWorkNowItem(
   return {
     id: `background-work:${input.threadId}`,
     icon: rows.every(isCommand) ? <TerminalIcon /> : <CircleDashedIcon />,
-    title:
-      only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (
-        <>
-          {presentation.waiting ? (
-            <T>
-              Waiting · <Var>{only.label}</Var>
-            </T>
-          ) : (
-            <T>
-              Running · <Var>{only.label}</Var>
-            </T>
-          )}
-        </>
-      ) : (
-        presentation.title
-      ),
+    title: onlyNamed ? (
+      <>
+        {presentation.waiting ? (
+          <T>
+            Waiting · <Var>{only.label}</Var>
+          </T>
+        ) : (
+          <T>
+            Running · <Var>{only.label}</Var>
+          </T>
+        )}
+      </>
+    ) : (
+      presentation.title
+    ),
     description: only ? (
-      only.activity
+      only.activity ? (
+        <span data-privacy="message">{only.activity}</span>
+      ) : null
     ) : newest ? (
       <>
-        {newest.label}: {newest.activity}
+        {newest.label}: <span data-privacy="message">{newest.activity}</span>
       </>
     ) : (
       compactBackgroundWorkLabels(rows, resolve).map((row, index) => (
         <Fragment key={row.taskId}>
           {index > 0 ? ", " : null}
-          {row.label}
+          {typeof row.label === "string" ? (
+            <span data-privacy="title">{row.label}</span>
+          ) : (
+            row.label
+          )}
         </Fragment>
       ))
     ),
@@ -361,13 +380,27 @@ export function branchMismatchBannerItem(
   const branchTooltip = (
     <SharedTooltipTrigger
       render={
-        <code className="min-w-0 truncate font-medium text-foreground">
+        <code
+          data-privacy={isSensitiveBranchName(mismatch.threadBranch) ? "title" : undefined}
+          className="min-w-0 truncate font-medium text-foreground"
+        >
           {mismatch.threadBranch}
         </code>
       }
-      label={resolve(
-        msg`This thread last ran on ${{ branch: mismatch.threadBranch }}. Sending will continue on ${{ currentBranch: mismatch.currentBranch }}.`,
-      )}
+      label={
+        <span
+          data-privacy={
+            isSensitiveBranchName(mismatch.threadBranch) ||
+            isSensitiveBranchName(mismatch.currentBranch)
+              ? "title"
+              : undefined
+          }
+        >
+          {resolve(
+            msg`This thread last ran on ${{ branch: mismatch.threadBranch }}. Sending will continue on ${{ currentBranch: mismatch.currentBranch }}.`,
+          )}
+        </span>
+      }
       side="top"
     />
   );

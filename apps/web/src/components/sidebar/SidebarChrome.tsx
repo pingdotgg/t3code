@@ -145,8 +145,10 @@ export function SidebarEnvironmentPicker({
   const t = useUiTranslation();
   const connectedEnvironmentIds = new Set(useConnectedEnvironmentIds());
   const all = t("All environments");
-  const label =
-    environments.find((environment) => environment.environmentId === selectedId)?.label ?? all;
+  const selectedEnvironment = environments.find(
+    (environment) => environment.environmentId === selectedId,
+  );
+  const label = selectedEnvironment?.label ?? all;
   return (
     <Menu>
       <MenuTrigger
@@ -155,7 +157,7 @@ export function SidebarEnvironmentPicker({
             aria-label={t("Filter by environment: {environment}", { environment: label })}
             icon={<MonitorIcon />}
           >
-            {label}
+            {selectedEnvironment ? <span data-privacy="project">{label}</span> : label}
           </SidebarScopeTrigger>
         }
       />
@@ -175,7 +177,9 @@ export function SidebarEnvironmentPicker({
                 onClick={() => onSelect(environmentId)}
               >
                 <span className="flex min-w-0 items-center gap-3">
-                  <span className="min-w-0 max-w-40 flex-1 truncate">{label}</span>
+                  <span data-privacy="project" className="min-w-0 max-w-40 flex-1 truncate">
+                    {label}
+                  </span>
                   <SharedTooltipTrigger
                     render={<span role="img" aria-label={status} />}
                     label={status}

@@ -6,6 +6,7 @@ import type {
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { RelativeTime } from "~/components/RelativeTime";
 
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -80,8 +81,12 @@ export function PullRequestRowLines({
   return (
     <span className="min-w-0 flex-1">
       <span className="flex min-w-0 items-center gap-1.5">
-        {number}
-        <span className="min-w-0 truncate text-sm">{title}</span>
+        <span data-privacy="title" className="inline-flex shrink-0">
+          {number}
+        </span>
+        <span data-privacy="title" className="min-w-0 truncate text-sm">
+          {title}
+        </span>
         {signals ? (
           <span className="flex shrink-0 items-center gap-1 text-2xs">{signals}</span>
         ) : null}
@@ -119,10 +124,16 @@ export function PullRequestRowAuthor({
   return (
     <SharedTooltipTrigger
       render={<span className={cn("inline-flex min-w-0 items-center gap-1", className)} />}
-      label={actor?.name && actor.name !== login ? `${actor.name} (@${login})` : login}
+      label={
+        <span data-privacy="title">
+          {actor?.name && actor.name !== login ? `${actor.name} (@${login})` : login}
+        </span>
+      }
     >
       <PullRequestActorAvatar actor={actor} className="size-3.5" />
-      <span className={cn("truncate", labelClassName)}>{login}</span>
+      <span data-privacy="title" className={cn("truncate", labelClassName)}>
+        {login}
+      </span>
     </SharedTooltipTrigger>
   );
 }
@@ -130,9 +141,16 @@ export function PullRequestRowAuthor({
 export function PullRequestRowBranches({ head, base }: { head: string; base: string }) {
   return (
     <span className="flex min-w-0 items-center gap-1 font-mono">
-      <MiddleTruncate value={head} />
+      <MiddleTruncate
+        data-privacy={isSensitiveBranchName(head) ? "title" : undefined}
+        value={head}
+      />
       <span className="shrink-0">→</span>
-      <MiddleTruncate value={base} className="max-w-[45%] shrink-0" />
+      <MiddleTruncate
+        data-privacy={isSensitiveBranchName(base) ? "title" : undefined}
+        value={base}
+        className="max-w-[45%] shrink-0"
+      />
     </span>
   );
 }
