@@ -1016,6 +1016,42 @@ it.effect.skipIf(windowsHost)(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)(
+  "finds a linked Cursor launcher in WSL behind a cursor that is not the IDE",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-wsl-link-" });
+      const runs = path.join(home, "runs.log");
+      const script = `#!/bin/sh\necho "$@" >> '${runs}'\necho 3.33.34\n`;
+      const agentBin = path.join(home, "agent/bin");
+      const ideBin = path.join(home, "Cursor/resources/app/bin");
+      const linked = path.join(home, ".local/bin/cursor");
+      for (const dir of [agentBin, ideBin, path.dirname(linked)]) {
+        yield* fs.makeDirectory(dir, { recursive: true });
+      }
+      for (const file of [path.join(agentBin, "cursor"), path.join(ideBin, "cursor")]) {
+        yield* fs.writeFileString(file, script);
+        yield* fs.chmod(file, 0o755);
+      }
+      yield* fs.symlink(path.join(ideBin, "cursor"), linked);
+      const editor = EDITORS.find((editor) => editor.id === "cursor")!;
+
+      const resolved = yield* resolveEditorCommand(editor, {
+        HOME: home,
+        PATH: agentBin,
+        WSL_INTEROP: "/run/WSL/8_interop",
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(Path.Path, withSystemBin(path, path.join(home, "system-bin"))),
+      );
+
+      assert.deepEqual(resolved, Option.some({ command: linked, baseArgs: ["--classic"] }));
+      assert.isFalse(yield* fs.exists(runs), "editor discovery ran a cursor command");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect.each([
   { editor: "webstorm", installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm" },
 ] as const)(
