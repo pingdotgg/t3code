@@ -2224,10 +2224,55 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       }}
     />
   ) : undefined;
+  const replacesProjectIcon =
+    selectionMode &&
+    !grouped &&
+    Boolean(props.project) &&
+    VISIBLE_ROW_LINES.some((line) => rowLayout[line].some((token) => token.id === "projectIcon"));
+  const checkboxSize =
+    replacesProjectIcon ||
+    (selectionMode && variant !== "card" && !inFolder && Boolean(props.project))
+      ? Math.round(metrics.projectIconSize)
+      : 22;
+  const selectionCheckbox = selectionMode ? (
+    <View
+      pointerEvents="none"
+      importantForAccessibility="no-hide-descendants"
+      className="justify-center"
+      style={
+        variant === "card" && !replacesProjectIcon ? { height: metrics.titleLineHeight } : undefined
+      }
+    >
+      <View
+        className={cn(
+          "items-center justify-center",
+          multiSelected ? "border-primary bg-primary" : "border-secondary-border bg-transparent",
+        )}
+        style={{
+          width: checkboxSize,
+          height: checkboxSize,
+          borderRadius: checkboxSize / 2,
+          borderWidth: 1.75,
+        }}
+      >
+        {multiSelected ? (
+          <SymbolView
+            name="checkmark"
+            size={12}
+            tintColorClassName="accent-primary-foreground"
+            type="monochrome"
+            weight="bold"
+          />
+        ) : null}
+      </View>
+    </View>
+  ) : null;
+
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
       layout={props.outline?.differences.layout ?? rowLayout}
+      projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
       error={
         showsError
           ? {
@@ -2301,48 +2346,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     dimmedCardContent
   );
 
-  const selectionCheckbox = selectionMode ? (
-    <View
-      pointerEvents="none"
-      importantForAccessibility="no-hide-descendants"
-      className="justify-center"
-      style={variant === "card" ? { height: metrics.titleLineHeight } : undefined}
-    >
-      <View
-        className={cn(
-          "items-center justify-center",
-          multiSelected ? "border-primary bg-primary" : "border-secondary-border bg-transparent",
-        )}
-        style={{
-          width: 22,
-          height: 22,
-          borderRadius: 11,
-          borderWidth: 1.75,
-        }}
-      >
-        {multiSelected ? (
-          <SymbolView
-            name="checkmark"
-            size={12}
-            tintColorClassName="accent-primary-foreground"
-            type="monochrome"
-            weight="bold"
-          />
-        ) : null}
+  const selectableCardContent =
+    selectionMode && !replacesProjectIcon ? (
+      <View className="flex-row items-start gap-3">
+        {selectionCheckbox}
+        <View className="min-w-0 flex-1">{fadedCardContent}</View>
       </View>
-    </View>
-  ) : null;
-
-  // Keep card content at full width and clip on the row edge, like Mail edit mode,
-  // so entering multi-select never narrows titles into wrapping onto an extra line.
-  const selectableCardContent = selectionMode ? (
-    <View className="flex-row items-start gap-3">
-      {selectionCheckbox}
-      <View className="w-full shrink-0">{fadedCardContent}</View>
-    </View>
-  ) : (
-    fadedCardContent
-  );
+    ) : (
+      fadedCardContent
+    );
 
   const showsSlimIssues =
     Boolean(firstIssue) && !rowLayout.hidden.some((token) => token.id === "issues");
@@ -2409,7 +2421,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         className={cn(
           rowBackgroundClassName,
           grouped && "min-h-[44px] justify-center android:min-h-[48px]",
-          selectionMode && "overflow-hidden",
         )}
         accessibilityHint={
           selectionMode ? selectionHint : props.preview ? undefined : swipeAccessibilityHint
@@ -2498,20 +2509,26 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 ),
           )}
         >
-          {selectionCheckbox}
-          {!inFolder && props.project ? (
-            <View className={selected && snoozedRow ? undefined : "opacity-40"}>
-              <ProjectFavicon
-                environmentId={thread.environmentId}
-                faviconPath={props.project.faviconPath}
-                projectIcon={props.project.projectIcon}
-                size={metrics.projectIconSize}
-                projectTitle={props.project.title}
-                workspaceRoot={props.project.workspaceRoot}
-                fallbackProjects={projectIconFallbacks}
-              />
-            </View>
-          ) : null}
+          {selectionMode && !inFolder && props.project ? (
+            selectionCheckbox
+          ) : (
+            <>
+              {selectionCheckbox}
+              {!inFolder && props.project ? (
+                <View className={selected && snoozedRow ? undefined : "opacity-40"}>
+                  <ProjectFavicon
+                    environmentId={thread.environmentId}
+                    faviconPath={props.project.faviconPath}
+                    projectIcon={props.project.projectIcon}
+                    size={metrics.projectIconSize}
+                    projectTitle={props.project.title}
+                    workspaceRoot={props.project.workspaceRoot}
+                    fallbackProjects={projectIconFallbacks}
+                  />
+                </View>
+              ) : null}
+            </>
+          )}
           <View className="min-w-0 flex-1">
             <Text
               className={cn(
@@ -2980,6 +2997,8 @@ const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 export function ThreadRowLines(props: {
   readonly content: ThreadRowItemContent;
   readonly layout: SidebarRowLayout;
+  /** Replaces the project icon in place (e.g. multi-select checkbox without shifting titles). */
+  readonly projectIconReplacement?: ReactNode;
   /** A failed run's error, shown on the line under the title. */
   readonly error?: { readonly text: string; readonly className: string } | null;
   /** The run status. It takes the Time item's place, or ends the top line when Time is hidden. */
@@ -2997,7 +3016,13 @@ export function ThreadRowLines(props: {
   const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
     const node =
-      token.id === "time" && status !== null ? status : threadRowItemNode(token, content);
+      token.id === "time" && status !== null
+        ? status
+        : token.id === "projectIcon" &&
+            props.projectIconReplacement !== undefined &&
+            content.project
+          ? props.projectIconReplacement
+          : threadRowItemNode(token, content);
     nodes.set(token, node);
     return node;
   };

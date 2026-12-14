@@ -58,7 +58,7 @@ import {
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Platform } from "nitro-ui-core";
@@ -266,11 +266,6 @@ const SELECTION_WRAP_LAYOUT = {
   alignItems: "flex-start" as const,
   gap: 12,
 };
-// Keep card content at full width so entering multi-select never narrows titles into wrapping.
-const SELECTION_CONTENT_LAYOUT = {
-  width: "100%" as const,
-  flexShrink: 0,
-} as const;
 const SELECTION_CHECKBOX_WRAP_LAYOUT = {
   height: TITLE_LINE_HEIGHT,
   justifyContent: "center" as const,
@@ -745,6 +740,8 @@ interface ThreadCardProps {
   readonly tone?: ThreadRowTone;
   /** Omitted for a sample in the Thread rows preview: its badges and status do nothing. */
   readonly live?: ThreadCardLive;
+  /** Replaces the project icon in place (multi-select checkbox without shifting titles). */
+  readonly projectIconReplacement?: ReactNode;
 }
 
 function threadCardProvider(thread: EnvironmentThreadShell, context: CardContext) {
@@ -835,6 +832,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   return (
     <ThreadRowLines
       layout={outline?.differences.layout ?? context.rowLayout}
+      projectIconReplacement={props.projectIconReplacement}
       content={{
         tone,
         environmentId: thread.environmentId,
@@ -1027,18 +1025,20 @@ function defaultThreadCard(
       <View layout={TOP_ROW_LAYOUT}>
         {project === null ? null : (
           <View layout={PROJECT_ICON_WRAP_LAYOUT}>
-            <ProjectFavicon
-              environmentId={thread.environmentId}
-              projectTitle={project.title}
-              workspaceRoot={project.workspaceRoot}
-              faviconPath={project.faviconPath}
-              projectIcon={project.projectIcon}
-              size={PROJECT_ICON_SIZE}
-              opacity={fadeOpacity}
-              {...(context.projectIconFallbacks === undefined
-                ? {}
-                : { fallbackProjects: context.projectIconFallbacks })}
-            />
+            {props.projectIconReplacement ?? (
+              <ProjectFavicon
+                environmentId={thread.environmentId}
+                projectTitle={project.title}
+                workspaceRoot={project.workspaceRoot}
+                faviconPath={project.faviconPath}
+                projectIcon={project.projectIcon}
+                size={PROJECT_ICON_SIZE}
+                opacity={fadeOpacity}
+                {...(context.projectIconFallbacks === undefined
+                  ? {}
+                  : { fallbackProjects: context.projectIconFallbacks })}
+              />
+            )}
           </View>
         )}
         <Text
@@ -1616,6 +1616,16 @@ function ThreadListRowView(props: ThreadRowData) {
     firstIssue !== undefined &&
     !context.rowLayout.hidden.some((token) => token.id === "issues");
   const grouped = outline !== undefined;
+  const replacesProjectIcon =
+    selectionMode &&
+    !grouped &&
+    project !== null &&
+    (variant === "card"
+      ? !usesCustomLayout ||
+        (["top", "middle", "bottom"] as const).some((line) =>
+          context.rowLayout[line].some((token) => token.id === "projectIcon"),
+        )
+      : !inFolder);
   const cardLayout = grouped
     ? sidebarPane
       ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT
@@ -1661,6 +1671,7 @@ function ThreadListRowView(props: ThreadRowData) {
             context,
             tone,
             live,
+            ...(replacesProjectIcon ? { projectIconReplacement: selectionCheckbox } : {}),
           },
           theme,
           m,
@@ -1679,20 +1690,26 @@ function ThreadListRowView(props: ThreadRowData) {
         }
         style={syncStyle}
       >
-        {selectionCheckbox}
-        {inFolder || project === null ? null : (
-          <ProjectFavicon
-            environmentId={thread.environmentId}
-            projectTitle={projectTitle}
-            workspaceRoot={project.workspaceRoot}
-            faviconPath={project.faviconPath}
-            projectIcon={project.projectIcon}
-            size={PROJECT_ICON_SIZE}
-            opacity={context.selected && snoozedRow ? 1 : SLIM_ICON_OPACITY}
-            {...(context.projectIconFallbacks === undefined
-              ? {}
-              : { fallbackProjects: context.projectIconFallbacks })}
-          />
+        {replacesProjectIcon ? (
+          selectionCheckbox
+        ) : (
+          <>
+            {selectionCheckbox}
+            {inFolder || project === null ? null : (
+              <ProjectFavicon
+                environmentId={thread.environmentId}
+                projectTitle={projectTitle}
+                workspaceRoot={project.workspaceRoot}
+                faviconPath={project.faviconPath}
+                projectIcon={project.projectIcon}
+                size={PROJECT_ICON_SIZE}
+                opacity={context.selected && snoozedRow ? 1 : SLIM_ICON_OPACITY}
+                {...(context.projectIconFallbacks === undefined
+                  ? {}
+                  : { fallbackProjects: context.projectIconFallbacks })}
+              />
+            )}
+          </>
         )}
         <View layout={FLEX_ONE_LAYOUT}>
           <Text
@@ -1763,11 +1780,11 @@ function ThreadListRowView(props: ThreadRowData) {
     );
 
   const bodyWithSelection =
-    selectionMode && cardLayout ? (
-      <View layout={{ ...cardLayout, overflow: "hidden" }} style={syncStyle}>
+    selectionMode && cardLayout && !replacesProjectIcon ? (
+      <View layout={cardLayout} style={syncStyle}>
         <View layout={SELECTION_WRAP_LAYOUT}>
           <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
-          <View layout={SELECTION_CONTENT_LAYOUT}>{body}</View>
+          <View layout={FLEX_ONE_LAYOUT}>{body}</View>
         </View>
       </View>
     ) : cardLayout ? (
