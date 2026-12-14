@@ -74,6 +74,10 @@ object DeviceServer {
   val running: Boolean
     get() = guest?.process?.isAlive == true
 
+  // The reader holds this lock across the one automatic retry after an early exit.
+  @Synchronized
+  fun active(): Boolean = guest != null
+
   fun logFile(context: Context): File = File(DeviceRuntime(context) {}.home, "server.log")
 
   @Synchronized
@@ -92,7 +96,7 @@ object DeviceServer {
       DeviceRuntime(context) {}.start(
         listOf("t3", "serve", "--host", "127.0.0.1", "--port", "$port"),
         // Claude Code refuses full access as root unless it is told it runs in a sandbox.
-        mapOf("IS_SANDBOX" to "1"),
+        mapOf("IS_SANDBOX" to "1", "npm_config_prefix" to "/usr/local"),
       )
     } catch (error: Throwable) {
       bridge?.stop()

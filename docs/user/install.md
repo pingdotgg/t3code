@@ -80,6 +80,34 @@ Install from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude
 - Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/pingdotgg/t3code/releases?q=android-beta-).
 - If the mobile app crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
 
+### Run agents on Android
+
+This fork’s Android app can run Claude Code, Codex and Muse Code on a 64-bit phone without a computer. Use Wi-Fi for setup. The app downloads Ubuntu, a T3 Code server and the agents you choose.
+
+1. In **Settings → Environments**, add an environment and select **Run agents on this phone**.
+2. Tap **Install**, then **Connect** to add the phone as an environment. Installation continues in the background.
+3. Under **Providers**, install the agents you want and sign in to each one. You can add more later from **Setup and checks** on the phone’s environment page.
+
+The server keeps the phone awake and shows a notification while it runs. It starts when you open T3 Code unless you stopped it. To let agents reach files at `/sdcard`, allow **Phone storage**. Use **Test phone storage** to check that Ubuntu can create, read and delete a temporary file in Downloads. Keep Git repositories in Ubuntu’s home folder because shared phone storage lacks Unix file permissions and symlinks.
+
+- If an agent signs out, open **Setup and checks** and sign in to that agent again. Your phone stays paired. If the app loses its own connection, try **Start server** or **Reconnect**. Use **Pair again** if the server rejects the app’s sign-in.
+- **Update phone server** on the phone’s environment page installs the latest compatible server on your current release channel. New installs use this fork’s nightly builds. A restart can interrupt threads. Update agents separately under **Providers**.
+- If the server stops working after an update, open **Setup and checks** while it’s stopped. **Restore T3 Code** starts the previous version only if it can read the current database.
+- **Reinstall** and **Remove from this phone** delete Ubuntu, including projects, accounts and threads stored there.
+- Agents reach Android through Termux:API's commands, flags and output, such as
+  `termux-open` (also `xdg-open`), `termux-clipboard-get`, `termux-notification`,
+  `termux-share`, `termux-download`, `termux-tts-speak`, `termux-location` and
+  `termux-camera-photo`. While T3 Code isn't on screen, links, files and calls arrive as a
+  notification to tap, and the clipboard, camera, microphone and location can't be used.
+- Agents can open other apps and send them intents with Android's `am start` and
+  `am broadcast`, and list apps with `pm list packages`.
+- Commands that reach your location, camera, microphone, contacts, SMS, call log, phone,
+  notifications or other apps ask you first on the phone, even with full access. The
+  first time, Android also asks you to give T3 Code the permission. In **Settings > Agent
+  access** you can set each to **Always allow** or **Never**. If you installed T3 Code from
+  an APK file, Android may block notification access until you turn on **Allow restricted
+  settings** in T3 Code's App info.
+
 ## Providers
 
 Open **Settings → Providers** (web or desktop), select the environment, and enable the providers you use. Installation and sign-in always happen on the **environment's machine**.

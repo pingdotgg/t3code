@@ -17,3 +17,23 @@ android {
 dependencies {
   implementation 'androidx.core:core:1.17.0'
 }
+
+// Keep the phone launcher format and checksum verification in sync with this APK.
+abstract class StagePhoneInstaller extends DefaultTask {
+  @InputFile abstract RegularFileProperty getInstaller()
+  @OutputDirectory abstract DirectoryProperty getOutputDir()
+
+  @TaskAction
+  void stage() {
+    def destination = outputDir.file('install.sh').get().asFile
+    destination.parentFile.mkdirs()
+    destination.bytes = installer.get().asFile.bytes
+  }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+  def task = tasks.register("stage${variant.name.capitalize()}PhoneInstaller", StagePhoneInstaller) {
+    installer.set(rootProject.file('../../../scripts/install.sh'))
+  }
+  variant.sources.assets.addGeneratedSourceDirectory(task) { it.outputDir }
+}

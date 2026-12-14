@@ -28,38 +28,7 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 
 ## Run Claude Code on an Android phone
 
-The Android app can run Claude Code on the phone itself, so agents can work with the
-phone's files without another computer. In **Settings > Environments**, add an
-environment and choose **Run agents on this phone**, then follow the checklist. It needs a
-64-bit phone and about 1.1 GB of storage; setup downloads about 400 MB and takes a few
-minutes. Claude Code and a T3 Code server run in an Ubuntu system inside T3 Code, and the
-phone becomes an environment named after the device.
-
-- Setup and Claude sign-in keep going if you leave the app, with a notification. **Sign
-  in** opens your browser; if it shows a code instead of returning, paste the code into
-  the app.
-- Allow **Phone storage** in the checklist's **Keep it running** section so agents can
-  reach your files at `/sdcard`. Phone storage keeps no file permissions or symlinks, so
-  keep git repositories in Ubuntu's home folder.
-- The server shows a notification while it runs and keeps the phone awake. The app starts
-  it when you open it, unless you stopped it.
-- The phone's server doesn't update itself. **Update T3 Code and Claude Code** on the
-  phone's environment page in **Settings > Environments** updates both.
-- **Remove from this phone** in the checklist deletes Ubuntu, including the threads stored
-  on the phone.
-- Agents reach Android through Termux:API's commands, flags and output, such as
-  `termux-open` (also `xdg-open`), `termux-clipboard-get`, `termux-notification`,
-  `termux-share`, `termux-download`, `termux-tts-speak`, `termux-location` and
-  `termux-camera-photo`. While T3 Code isn't on screen, links, files and calls arrive as a
-  notification to tap, and the clipboard, camera, microphone and location can't be used.
-- Agents can open other apps and send them intents with Android's `am start` and
-  `am broadcast`, and list apps with `pm list packages`.
-- Commands that reach your location, camera, microphone, contacts, SMS, call log, phone,
-  notifications or other apps ask you first on the phone, even with full access. The
-  first time, Android also asks you to give T3 Code the permission. In **Settings > Agent
-  access** you can set each to **Always allow** or **Never**. If you installed T3 Code from
-  an APK file, Android may block notification access until you turn on **Allow restricted
-  settings** in T3 Code's App info.
+In this fork’s Android app, [set up the phone as an environment](./install.md#run-agents-on-android), then install Claude Code and select **Sign in**. If the browser shows a code instead of returning to T3 Code, paste it into the app.
 
 ## Compact long conversations
 

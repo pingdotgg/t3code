@@ -52,8 +52,9 @@ adds the feature, and remove it in the PR that drops the feature.
   `apps/mobile/src/state/workspace.ts`.
 - #11 The Android app can set the phone up as its own environment: it downloads
   Ubuntu into its own storage and runs it through proot from the APK's native
-  libraries, with the T3 server and Claude Code (from Anthropic's apt
-  repository) under a foreground service. It replaced #9's Termux setup:
+  libraries. The T3 server runs under a foreground service. Claude Code (apt),
+  Codex (npm) and Muse Code (Meta’s launcher) install separately, and the phone
+  can start and pair its server without signing in to an agent. It replaced #9's Termux setup:
   `apps/mobile/modules/t3-device-runtime/`,
   `apps/mobile/src/features/device-runtime/`,
   `apps/mobile/src/features/phone/`,

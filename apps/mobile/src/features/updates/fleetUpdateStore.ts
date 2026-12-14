@@ -42,6 +42,8 @@ import { msg, useMessages } from "gt-react-native";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { m } from "../../i18n/messages";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { phoneServerSettingsAtom } from "../../state/phone-server-settings";
+import { updatePhoneClaude } from "../phone/phone-provider";
 import { environmentPresentations } from "../../state/presentation";
 import {
   describeOutdatedServer,
@@ -85,7 +87,9 @@ const fleetMachineSnapshotsAtom = Atom.make((get) => {
     const environmentId = presentation.entry.target.environmentId;
     const enabled = presentation.entry.enabled;
     const connected = enabled && presentation.connection.phase === "connected";
-    const outdated = presentation.entry.serverUpdateRequired === true;
+    // The Android app owns the fork's server releases. Fleet updates still manage its agents.
+    const phone = environmentId === get(phoneServerSettingsAtom)?.environmentId;
+    const outdated = !phone && presentation.entry.serverUpdateRequired === true;
     const serverConfig = get(serverEnvironment.configValueAtom(environmentId));
     const session = get(environmentSession.sessionStateAtom(environmentId));
     const updateState = get(serverEnvironment.updateStateAtom(environmentId));
@@ -96,8 +100,9 @@ const fleetMachineSnapshotsAtom = Atom.make((get) => {
       connected,
       connection: presentation.connection,
       outdated,
-      serverVersion:
-        serverConfig?.environment.serverVersion ?? outdatedVersions.get(environmentId) ?? null,
+      serverVersion: phone
+        ? null
+        : (serverConfig?.environment.serverVersion ?? outdatedVersions.get(environmentId) ?? null),
       serverConfig,
       canMaintain: connected && sessionHasScope(session, AuthEnvironmentMaintainScope),
       canManageProviders: connected && sessionHasScope(session, AuthProvidersManageScope),
@@ -397,6 +402,13 @@ export async function startFleetUpdate(plan: FleetUpdatePlan): Promise<void> {
         const errors: string[] = [];
         await Promise.all(
           machine.candidates.map(async (candidate) => {
+            const providerName = PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.displayName;
+            try {
+              if (await updatePhoneClaude(machine.environmentId, candidate)) return;
+            } catch (error) {
+              errors.push(`${providerName}: ${formatCheckFailure(error)}`);
+              return;
+            }
             const result = await runAtomCommand(
               appAtomRegistry,
               serverEnvironment.updateProvider,
@@ -406,7 +418,6 @@ export async function startFleetUpdate(plan: FleetUpdatePlan): Promise<void> {
               },
               { reportFailure: false },
             );
-            const providerName = PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.displayName;
             if (result._tag === "Failure") {
               if (isAtomCommandInterrupted(result)) {
                 errors.push(`${providerName}: ${m(msg("Provider update interrupted"))}`);

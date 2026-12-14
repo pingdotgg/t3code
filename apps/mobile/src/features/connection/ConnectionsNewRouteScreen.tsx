@@ -484,7 +484,7 @@ function PhoneSection() {
     ? gt`Needs a 64-bit phone`
     : phone
       ? gt`Set up as ${{ name: phone.environmentLabel }}`
-      : gt`Claude Code on this phone, no other computer needed`;
+      : gt`Claude Code, Codex or Muse Code on this phone`;
   return (
     <View collapsable={false} className="gap-2">
       <Text className="px-4 text-sm font-t3-medium text-foreground-muted">

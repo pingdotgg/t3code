@@ -39,7 +39,7 @@ Your agents run wherever the T3 Code server runs (desktop, server, or VPS). Run 
 
 ## How do I use T3 Code on my phone?
 
-Install the [iOS](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=com.t3tools.t3code) app and connect it to your computer with T3 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
+Install the [iOS](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=com.t3tools.t3code) app and connect it to your computer with T3 Connect or a pairing link. When you connect to a computer, it runs the agents and must stay on. This fork’s Android app also lets you [run agents on the phone itself](./install.md#run-agents-on-android). See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
 
 ## Why does T3 Connect keep disconnecting?
 

@@ -191,6 +191,11 @@ class DeviceRuntime(private val context: Context, private val log: (String) -> U
     log("Claude Code signing key verified: $fingerprint")
   }
 
+  fun writeInstaller() {
+    val installer = context.assets.open("install.sh").bufferedReader().use { it.readText() }
+    replaceFile(File(rootfs, "usr/local/share/t3/install.sh"), installer)
+  }
+
   /** The server names its environment after PRETTY_HOSTNAME. */
   fun writeMachineInfo(deviceName: String) {
     val name = deviceName.filterNot { it == '"' || it == '\\' || it.isISOControl() }

@@ -24,15 +24,16 @@ private val INSTALL_STEPS = listOf(
   JobStep("ubuntu", "Downloading Ubuntu"),
   JobStep("packages", "Installing Ubuntu packages"),
   JobStep("node", "Installing Node.js"),
-  JobStep("claude-code", "Installing Claude Code"),
   JobStep("t3", "Installing T3 Code"),
   JobStep("cleanup", "Cleaning up"),
 )
 
-private val UPDATE_STEPS = listOf(
-  JobStep("t3", "Updating T3 Code"),
-  JobStep("upgrade-claude-code", "Updating Claude Code"),
-  JobStep("cleanup", "Cleaning up"),
+private val SERVER_UPDATE = listOf(JobStep("t3", "Updating T3 Code"))
+private val PROVIDER_STEPS = mapOf(
+  "claude-code" to JobStep("claude-code", "Installing Claude Code"),
+  "upgrade-claude-code" to JobStep("upgrade-claude-code", "Updating Claude Code"),
+  "codex" to JobStep("codex", "Installing Codex"),
+  "muse" to JobStep("muse", "Installing Muse Code"),
 )
 
 class RuntimeJobFailed(message: String) : CodedException("ERR_DEVICE_RUNTIME_JOB", message, null)
@@ -44,7 +45,7 @@ class T3DeviceRuntimeModule : Module() {
   private val jobLog = ArrayDeque<String>()
   @Volatile private var activeJob: DeviceRuntime? = null
   @Volatile private var jobState: Map<String, Any?>? = null
-  @Volatile private var login: ClaudeLogin? = null
+  @Volatile private var login: ProviderLogin? = null
   @Volatile private var loginState: Map<String, Any?>? = null
 
   override fun definition() = ModuleDefinition {
@@ -132,10 +133,6 @@ class T3DeviceRuntimeModule : Module() {
             runtime.writeMachineInfo(deviceName)
             0
           }
-          "claude-code" -> {
-            runtime.installClaudeKey()
-            runtime.run(listOf("/bin/bash", "-s", "--", step.id), stdin = script)
-          }
           else -> runtime.run(listOf("/bin/bash", "-s", "--", step.id), stdin = script)
         }
       }
@@ -147,8 +144,18 @@ class T3DeviceRuntimeModule : Module() {
       if (!installed(DeviceRuntime(context) {})) {
         throw CodedException("ERR_DEVICE_RUNTIME_MISSING", localized("The on-device runtime isn't installed."), null)
       }
-      startJob(context, "update", UPDATE_STEPS, promise) { runtime, step, script ->
-        if (step.id == "upgrade-claude-code") runtime.installClaudeKey()
+      startJob(context, "update", SERVER_UPDATE, promise) { runtime, step, script ->
+        runtime.run(listOf("/bin/bash", "-s", "--", step.id), stdin = script)
+      }
+    }
+
+    AsyncFunction("installProvider") { id: String, promise: Promise ->
+      val context = requireContext()
+      val provider = PROVIDER_STEPS.getValue(id)
+      val apt = id == "claude-code" || id == "upgrade-claude-code"
+      val steps = if (apt) listOf(provider, JobStep("cleanup", "Cleaning up")) else listOf(provider)
+      startJob(context, "provider", steps, promise) { runtime, step, script ->
+        if (apt && step == provider) runtime.installClaudeKey()
         runtime.run(listOf("/bin/bash", "-s", "--", step.id), stdin = script)
       }
     }
@@ -157,12 +164,13 @@ class T3DeviceRuntimeModule : Module() {
 
     Function("getJobLog") { synchronized(jobLog) { jobLog.toList() } }
 
-    AsyncFunction("inspect") { promise: Promise ->
+    AsyncFunction("inspect") { serverOnly: Boolean, promise: Promise ->
       val context = requireContext()
       inBackground(promise) {
         val runtime = DeviceRuntime(context) {}
         val script = context.assets.open("device-runtime-setup.sh").bufferedReader().readText()
-        val (code, output) = runtime.capture(listOf("/bin/bash", "-s", "--", "status"), stdin = script)
+        val step = if (serverOnly) "server-version" else "status"
+        val (code, output) = runtime.capture(listOf("/bin/bash", "-s", "--", step), stdin = script)
         if (code != 0) throw RuntimeJobFailed(output.trim().lines().takeLast(3).joinToString("\n"))
         output.lines().mapNotNull { line ->
           val separator = line.indexOf('=')
@@ -170,6 +178,30 @@ class T3DeviceRuntimeModule : Module() {
         }.toMap()
       }
     }
+
+    AsyncFunction("checkStorage") { promise: Promise ->
+      val context = requireContext()
+      inBackground(promise) {
+        runMaintenance(context, "storage")
+      }
+    }
+
+    AsyncFunction("confirmServer") { version: String, promise: Promise ->
+      val context = requireContext()
+      inBackground(promise) {
+        val pending = File(DeviceRuntime(context) {}.rootfs, "root/.t3/runtime/phone-pending")
+        if (DeviceServer.running && pending.isFile) runMaintenance(context, "confirm", version)
+      }
+    }
+
+    AsyncFunction("restoreServer") { promise: Promise ->
+      val context = requireContext()
+      inBackground(promise) {
+        runMaintenance(context, "restore")
+      }
+    }
+
+    Function("serverActive") { DeviceServer.active() }
 
     Function("startServer") { port: Int -> DeviceServer.start(requireContext(), port) }
 
@@ -196,18 +228,19 @@ class T3DeviceRuntimeModule : Module() {
       }
     }
 
-    Function("startLogin") {
+    Function("startLogin") { provider: String ->
       val context = requireContext()
       if (login?.running == true) return@Function null
-      val created = ClaudeLogin(DeviceRuntime(context) {}, ::openUrl) { state ->
-        Log.i(TAG, "Claude sign-in: ${state["state"]}")
+      val created = ProviderLogin(DeviceRuntime(context) {}, provider, ::openUrl) { event ->
+        val state = event + ("provider" to provider)
         if (state["state"] in setOf("done", "cancelled", "failed")) RuntimeForeground.release(Hold.Login)
         loginState = state
         mainHandler.post { sendEvent("onLogin", state) }
       }
       login = created
-      // The browser takes the screen while the user signs in; Claude has to keep running.
-      RuntimeForeground.hold(context, Hold.Login) { localized("Signing in to Claude…") }
+      RuntimeForeground.hold(context, Hold.Login) {
+        if (provider == "muse") localized("Signing in to Muse Code…") else localized("Signing in to Claude…")
+      }
       try {
         created.start()
       } catch (error: Throwable) {
@@ -220,9 +253,12 @@ class T3DeviceRuntimeModule : Module() {
 
     Function("cancelLogin") { login?.cancel() }
 
-    AsyncFunction("logout") { promise: Promise ->
+    AsyncFunction("logout") { provider: String, promise: Promise ->
       val context = requireContext()
-      inBackground(promise) { DeviceRuntime(context) {}.capture(listOf("claude", "auth", "logout")).first }
+      val command = if (provider == "muse") listOf("muse", "logout") else listOf("claude", "auth", "logout")
+      inBackground(promise) {
+        DeviceRuntime(context) {}.run(command, environment = mapOf("MUSE_NO_AUTO_UPDATE" to "1"))
+      }
     }
 
     // Stops the server and deletes Ubuntu with everything in it, then turns the runtime off.
@@ -259,6 +295,25 @@ class T3DeviceRuntimeModule : Module() {
     }
   }
 
+  private fun runMaintenance(context: Context, step: String, version: String? = null) {
+    val runtime = DeviceRuntime(context) {}
+    synchronized(this) {
+      if (activeJob != null) throw CodedException("ERR_DEVICE_RUNTIME_BUSY", localized("Setup or an update is already running."), null)
+      activeJob = runtime
+    }
+    try {
+      if (step == "restore") {
+        if (DeviceServer.active()) throw RuntimeJobFailed(localized("The server is running on this phone."))
+        runtime.writeInstaller()
+      }
+      val script = context.assets.open("device-runtime-setup.sh").bufferedReader().use { it.readText() }
+      val (code, output) = runtime.capture(listOfNotNull("/bin/bash", "-s", "--", step, version), stdin = script)
+      if (code != 0) throw RuntimeJobFailed(output.trim().lines().takeLast(3).joinToString("\n"))
+    } finally {
+      synchronized(this) { activeJob = null }
+    }
+  }
+
   private fun startJob(
     context: Context,
     kind: String,
@@ -282,6 +337,7 @@ class T3DeviceRuntimeModule : Module() {
         for ((index, step) in steps.withIndex()) {
           setJobState(kind, true, step, index, steps.size, null)
           appendLog("@@ ${step.title}")
+          if (step.id == "t3") runtime.writeInstaller()
           val code = runStep(runtime, step, script)
           if (code != 0) {
             val tail = synchronized(jobLog) { jobLog.filterNot { it.startsWith("@@") }.takeLast(4) }

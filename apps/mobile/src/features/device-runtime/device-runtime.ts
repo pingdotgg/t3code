@@ -10,7 +10,7 @@ import { m } from "../../i18n/messages";
 export const DEVICE_SERVER_PORT = 3774;
 
 export interface DeviceRuntimeJob {
-  readonly kind: "install" | "update";
+  readonly kind: "install" | "update" | "provider";
   readonly running: boolean;
   readonly step: string | null;
   readonly stepTitle: string | null;
@@ -19,13 +19,17 @@ export interface DeviceRuntimeJob {
   readonly error: string | null;
 }
 
-export type DeviceRuntimeLogin =
+export type LoginProvider = "claudeAgent" | "muse";
+
+export type DeviceRuntimeLogin = { readonly provider: LoginProvider } & (
   | { readonly state: "starting" }
   /** The browser is open; manualUrl ends on a code to paste, if the browser can't return. */
   | { readonly state: "browser"; readonly manualUrl: string | null }
+  | { readonly state: "deviceCode"; readonly url: string; readonly code: string }
   | { readonly state: "done" }
   | { readonly state: "cancelled" }
-  | { readonly state: "failed"; readonly message: string };
+  | { readonly state: "failed"; readonly message: string }
+);
 
 export interface DeviceRuntimeStatus {
   /** A 64-bit ARM phone, or an x86_64 emulator, with proot in the APK. */
@@ -42,9 +46,13 @@ export interface DeviceRuntimeStatus {
 export interface DeviceRuntimeInspection {
   readonly nodeVersion: string | null;
   readonly claudeVersion: string | null;
-  readonly claudeSignedIn: boolean;
+  readonly claudeSignedIn: boolean | null;
+  readonly codexInstalled: boolean;
+  readonly museVersion: string | null;
+  readonly museSavedLogin: boolean;
   readonly claudePlan: string | null;
   readonly t3Version: string | null;
+  readonly previousVersion: string | null;
 }
 
 export type AgentAccessPolicy = "ask" | "allow" | "deny";
@@ -75,17 +83,22 @@ declare class T3DeviceRuntimeModule extends NativeModule<DeviceRuntimeEvents> {
   openNotificationAccessSettings(): void;
   openDeveloperSettings(): void;
   update(): Promise<void>;
+  installProvider(id: "claude-code" | "codex" | "muse" | "upgrade-claude-code"): Promise<void>;
+  checkStorage(): Promise<void>;
+  confirmServer(version: string): Promise<void>;
+  restoreServer(): Promise<void>;
+  serverActive(): boolean;
   cancelJob(): void;
   getJobLog(): ReadonlyArray<string>;
-  inspect(): Promise<Readonly<Record<string, string>>>;
+  inspect(serverOnly: boolean): Promise<Readonly<Record<string, string>>>;
   startServer(port: number): void;
   stopServer(): Promise<void>;
   serverLog(lines: number): string;
   pair(scopes: ReadonlyArray<string>): Promise<string>;
-  startLogin(): void;
+  startLogin(provider: LoginProvider): void;
   submitLoginCode(code: string): void;
   cancelLogin(): void;
-  logout(): Promise<number>;
+  logout(provider: LoginProvider): Promise<number>;
   remove(): Promise<void>;
 }
 
@@ -113,14 +126,23 @@ export function parseDeviceInspection(
   return {
     nodeVersion: nonEmpty(values.node_version),
     claudeVersion: nonEmpty(values.claude_version),
-    claudeSignedIn: values.claude_signed_in === "true",
+    claudeSignedIn:
+      values.claude_signed_in === "true"
+        ? true
+        : values.claude_signed_in === "false"
+          ? false
+          : null,
+    codexInstalled: values.codex_installed === "true",
+    museVersion: nonEmpty(values.muse_version),
+    museSavedLogin: values.muse_saved_login === "true",
     claudePlan: nonEmpty(values.claude_plan),
     t3Version: nonEmpty(values.t3_version),
+    previousVersion: nonEmpty(values.previous_version),
   };
 }
 
 export async function inspectDeviceRuntime(): Promise<DeviceRuntimeInspection> {
-  return parseDeviceInspection(await requireDeviceRuntime().inspect());
+  return parseDeviceInspection(await requireDeviceRuntime().inspect(false));
 }
 
 /** The runtime's state, kept current by its job and sign-in events. */
@@ -160,7 +182,13 @@ export const deviceServer = {
   stop: () => requireDeviceRuntime().stopServer(),
   /** Mints a pairing token inside Ubuntu. Linking the phone to T3 Connect needs the admin scopes. */
   pairingUrl: () => requireDeviceRuntime().pair(AuthAdministrativeClientScopes),
-  /** Installs the newest server build and Claude Code. */
+  active: () => requireDeviceRuntime().serverActive(),
+  installedVersion: async () => (await requireDeviceRuntime().inspect(true)).t3_version,
   update: () => requireDeviceRuntime().update(),
+  restore: () => requireDeviceRuntime().restoreServer(),
+  // Cleanup can wait for the next connection. The server already answered successfully.
+  async confirm(version: string | null) {
+    if (version) await deviceRuntime?.confirmServer(version).catch(() => undefined);
+  },
   logTail: () => requireDeviceRuntime().serverLog(15),
 };

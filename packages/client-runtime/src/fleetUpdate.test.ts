@@ -92,6 +92,22 @@ describe("fleetUpdate", () => {
     expect(channels).toEqual(["stable", "nightly", "preview"]);
   });
 
+  it("updates providers on a host outside the fleet release channels", () => {
+    const phone = makeMachine("phone", {
+      serverVersion: null,
+      serverConfig: { ...makeMachine("phone").serverConfig!, providers: [makeProvider()] },
+    });
+    expect(collectFleetReleaseChannels([phone])).toEqual([]);
+    const plan = planFleetUpdate([phone], {
+      versions: { stable: "1.0.0" },
+      errors: {},
+      outdatedErrors: new Map(),
+    });
+    expect(plan.serverTargets).toEqual([]);
+    expect(plan.skippedRows).toEqual([]);
+    expect(plan.providerUpdateCount).toBe(1);
+  });
+
   it("plans server, desktop-managed, outdated, provider, and skipped machines accurately", () => {
     const machines: FleetUpdateMachine[] = [
       makeMachine("linux-srv", {

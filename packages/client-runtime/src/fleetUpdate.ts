@@ -31,7 +31,7 @@ export interface FleetUpdateMachine {
   readonly connected: boolean;
   readonly connectionError?: string | null;
   readonly outdated: boolean;
-  /** From serverConfig when connected, or from describeOutdatedHost when outdated. */
+  /** Null when the version is unknown or the host uses a separate release source. */
   readonly serverVersion: string | null;
   readonly serverConfig:
     | (Pick<ServerConfig, "environment" | "providers" | "managedPolicy"> & {
@@ -373,16 +373,20 @@ export function planFleetUpdate(
       providerUpdateCount += providers.length;
     }
 
-    const serverVersion = config.environment.serverVersion;
-    const channel = cliReleaseChannelOf(serverVersion);
-    const channelError = releases.errors[channel];
-    const latest = releases.versions[channel];
+    const serverVersion = machine.serverVersion;
+    const channel = serverVersion === null ? null : cliReleaseChannelOf(serverVersion);
+    const channelError = channel === null ? undefined : releases.errors[channel];
+    const latest = channel === null ? undefined : releases.versions[channel];
     let serverRow: FleetUpdateRow["server"] = null;
     let skippedReason: string | null = null;
 
     if (channelError !== undefined) {
       skippedReason = channelError;
-    } else if (latest !== undefined && compareSemverVersions(latest, serverVersion) > 0) {
+    } else if (
+      serverVersion !== null &&
+      latest !== undefined &&
+      compareSemverVersions(latest, serverVersion) > 0
+    ) {
       const selfUpdate = config.environment.capabilities.serverSelfUpdate ?? null;
       const desktopAppUpdate = config.environment.capabilities.desktopAppUpdate === true;
       const managedDenial = managedMachineUpdateDenial(

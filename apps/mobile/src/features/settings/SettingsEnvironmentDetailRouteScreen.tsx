@@ -33,6 +33,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
 import { EnvironmentPowerSettingsSection } from "../power/EnvironmentPowerSettingsSection";
+import { phoneSignInNeeded, updatePhoneClaude } from "../phone/phone-provider";
 import { PhoneServerSettingsSection } from "../phone/PhoneServerSettingsSection";
 import { usePhoneServerSettings } from "../../state/phone-server-settings";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
@@ -68,6 +69,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const navigation = useNavigation();
   const connections = useRemoteConnections();
   const phoneServer = usePhoneServerSettings();
+  const localPhone = phoneServer?.environmentId === environmentId;
   const environment = connections.connectedEnvironments.find(
     (entry) => entry.environmentId === environmentId,
   );
@@ -195,6 +197,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     setError(null);
     setNotice(null);
     void settlePromise(async () => {
+      if (await updatePhoneClaude(environmentId, provider)) {
+        setNotice(gt`Update succeeded`);
+        return;
+      }
       const result = await updateProvider({
         environmentId,
         input: { provider: provider.driver, instanceId },
@@ -254,13 +260,16 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               }
             />
             {Platform.OS === "android" ? (
-              phoneServer?.environmentId === environmentId ? (
-                <PhoneServerSettingsSection environmentId={environmentId} />
+              localPhone ? (
+                <PhoneServerSettingsSection
+                  environmentId={environmentId}
+                  providerBusy={providerBusy || updatingProviders.size > 0}
+                />
               ) : (
                 <EnvironmentPowerSettingsSection environmentId={environmentId} />
               )
             ) : null}
-            {outdated ? (
+            {outdated && !localPhone ? (
               <OutdatedServerUpdateSection
                 environmentId={environmentId}
                 label={environment.environmentLabel}
@@ -327,7 +336,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                           : gt`You are up to date.`}
                       </Text>
                     ) : null}
-                    {checkedRelease?.targetVersion &&
+                    {!localPhone &&
+                    checkedRelease?.targetVersion &&
                     !updatesDenial &&
                     !supportsEnvironmentUpdate(config.environment.capabilities) ? (
                       <Text className="text-sm text-foreground-muted">
@@ -344,7 +354,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       onPress={() => void tryOpenExternalUrl(supportUrl)}
                     />
                   ) : null}
-                  {updatesDenial ? null : (
+                  {updatesDenial || localPhone ? null : (
                     <SettingsActionRow
                       icon="arrow.clockwise"
                       label={gt`Check for updates`}
@@ -361,7 +371,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       }}
                     />
                   )}
-                  {checkedRelease?.targetVersion &&
+                  {!localPhone &&
+                  checkedRelease?.targetVersion &&
                   !updatesDenial &&
                   supportsEnvironmentUpdate(config.environment.capabilities) ? (
                     <SettingsActionRow
@@ -455,6 +466,13 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             </Text>
                           ) : null}
                         </View>
+                        {localPhone && phoneSignInNeeded(provider) ? (
+                          <SettingsActionRow
+                            icon="iphone"
+                            label={gt`Sign in to ${{ provider: provider.displayName ?? (provider.driver === "codex" ? "Codex" : "Claude Code") }} on this phone`}
+                            onPress={() => navigation.navigate("PhoneSetup")}
+                          />
+                        ) : null}
                         {canUpdateEnvironmentProvider(provider) ? (
                           <SettingsActionRow
                             icon="arrow.up.circle"

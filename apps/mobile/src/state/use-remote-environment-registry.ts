@@ -229,7 +229,7 @@ function confirmRemovePhone(environmentLabel: string, forget: () => void) {
   Dialog.alert(
     m(msg("Remove this phone?")),
     m(
-      msg`Forget ${{ environment: environmentLabel }} and its cached threads in the app. Ubuntu, Claude Code and your projects stay on the phone; phone setup can connect them again.`,
+      msg`Forget ${{ environment: environmentLabel }} and its cached threads in the app. Ubuntu, your agents and your projects stay on the phone. You can reconnect from phone setup.`,
     ),
     [
       { text: m(msg("Cancel")), style: "cancel" },

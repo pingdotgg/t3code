@@ -486,6 +486,7 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
+          unzip -p apps/mobile/android/app/build/outputs/apk/release/app-release.apk assets/install.sh | cmp - scripts/install.sh
           mkdir -p release-android
           cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk \
             "release-android/t3code-android-${VERSION}-arm64-v8a.apk"

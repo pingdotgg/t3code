@@ -2,6 +2,8 @@
 
 T3 Code runs OpenAI's Codex CLI on your environment and uses the CLI's own sign-in.
 
+In this fork’s Android app, you can [run Codex directly on your phone](./install.md#run-agents-on-android). Choose a sign-in method under Codex and follow the prompts.
+
 ## Set up Codex
 
 Click **Set up** next to Codex on the Welcome page, or **Add provider → Codex → Sign in to Codex** in **Settings → Providers**. T3 Code installs the Codex CLI if it is missing, then signs you in.

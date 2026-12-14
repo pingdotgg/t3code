@@ -240,13 +240,13 @@ function AntigravityProviderAccount({
   );
 }
 
-function ProviderAccount({
+export function ProviderAccount({
   environment,
   provider,
   divider,
   setup,
 }: {
-  readonly environment: SettingsTarget;
+  readonly environment: Pick<SettingsTarget, "environmentId" | "label">;
   readonly provider: ServerProvider;
   readonly divider: boolean;
   readonly setup?: ProviderSetupControls;

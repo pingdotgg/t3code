@@ -2,6 +2,8 @@
 
 Run [Muse Code](https://dev.meta.ai/docs/muse-code) on your T3 Code server. Muse Code is disabled by default.
 
+In this fork’s Android app, you can [run Muse Code directly on your phone](./install.md#run-agents-on-android). **Login saved** means Muse has credentials on the phone. If a turn fails because they expired, use **Change account** to sign in again.
+
 ## Set up Muse Code
 
 1. Install Muse Code on the server machine and run `muse login` as the user running T3 Code.
