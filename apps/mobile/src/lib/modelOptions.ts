@@ -18,11 +18,7 @@ import {
   isProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import {
-  buildExplicitProviderOptionSelectionsFromDescriptors,
-  getProviderOptionDescriptors,
-  isStickyModelOption,
-} from "@t3tools/shared/model";
+import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -151,31 +147,6 @@ function isDriverDisallowed(config: T3ServerConfig | null | undefined, driver: s
   );
 }
 
-function normalizeSelectionOptions(
-  selection: ModelSelection,
-  capabilities: ModelCapabilities | null,
-): ModelSelection {
-  if (!capabilities) {
-    return selection;
-  }
-  if (!selection.options?.length) {
-    return { instanceId: selection.instanceId, model: selection.model };
-  }
-  const options = buildExplicitProviderOptionSelectionsFromDescriptors(
-    getProviderOptionDescriptors({
-      caps: capabilities,
-      selections: selection.options,
-    }),
-    selection.options,
-  );
-  return options
-    ? { ...selection, options }
-    : {
-        instanceId: selection.instanceId,
-        model: selection.model,
-      };
-}
-
 const configsForCwd = new WeakMap<T3ServerConfig, Map<string | null, T3ServerConfig>>();
 
 /**
@@ -299,7 +270,11 @@ export function resolveSelectableModelSelection(
     isProviderEnabledForProject(config, provider, projectId) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated"
-    ? selection
+    ? normalizeSelectionOptions(
+        selection,
+        driver,
+        findSelectedModel(provider, selection.model)?.capabilities,
+      )
     : null;
 }
 
@@ -352,19 +327,17 @@ export function resolveThreadModelSelection(
 
 // Rows built after a pick on another instance carry no options for the thread's own model.
 export function withStoredThreadModelOptions(
-  selection: ModelSelection,
+  option: ModelOption,
   stored: ModelSelection,
 ): ModelSelection {
-  if (
-    (selection.options?.length ?? 0) > 0 ||
-    !stored.options?.length ||
-    selection.instanceId !== stored.instanceId ||
-    selection.model !== stored.model
-  ) {
-    return selection;
-  }
-  const options = stored.options.filter(isStickyModelOption);
-  return options.length > 0 ? { ...selection, options } : selection;
+  const { selection } = option;
+  const pick =
+    !selection.options?.length &&
+    selection.instanceId === stored.instanceId &&
+    selection.model === stored.model
+      ? stored
+      : selection;
+  return normalizeSelectionOptions(pick, option.providerDriver, option.capabilities);
 }
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
@@ -524,13 +497,7 @@ function computeModelOptions(
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
-        selection: normalizeSelectionOptions(
-          {
-            instanceId: provider.instanceId,
-            model: model.slug,
-          },
-          model.capabilities,
-        ),
+        selection: { instanceId: provider.instanceId, model: model.slug },
       });
     }
   }
@@ -549,10 +516,11 @@ function computeModelOptions(
     if (existing) {
       options.set(key, {
         ...existing,
-        selection:
-          existing.providerDriver === "antigravity"
-            ? fallbackModelSelection
-            : normalizeSelectionOptions(fallbackModelSelection, existing.capabilities),
+        selection: normalizeSelectionOptions(
+          fallbackModelSelection,
+          existing.providerDriver,
+          existing.capabilities,
+        ),
       });
     } else if (
       // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.

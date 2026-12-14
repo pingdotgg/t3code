@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
   ProjectId,
+  type ScheduledTaskId,
   type ScopedThreadRef,
   ThreadId,
   TurnItemId,
@@ -237,6 +238,20 @@ export function openNewChatWithDraft(): void {
   if (container === null || !container.isReady()) return;
   const targetTab: keyof TabRoutes = hasTab("Chats") ? "Chats" : "SettingsTab";
   showDetailInTab(targetTab, { name: "NewChat" }, [], (route) => route.name === "NewChat");
+}
+
+/** Opens a scheduled task in Settings, with the ScheduledTasks list underneath it. */
+export function openScheduledTask(environmentId: EnvironmentId, taskId: ScheduledTaskId): void {
+  if (container === null || !container.isReady()) return;
+  showDetailInTab(
+    "SettingsTab",
+    { name: "ScheduledTasks" },
+    [{ name: "ScheduledTask", params: { environmentId, taskId } }],
+    (route) =>
+      route.name === "ScheduledTask" &&
+      routeParams(route).environmentId === environmentId &&
+      routeParams(route).taskId === taskId,
+  );
 }
 
 /** Pushes a drill-in detail screen onto `tab`'s stack (used by Command Palette and global shortcuts). */
