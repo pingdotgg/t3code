@@ -4,8 +4,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  resolveThreadListV2SnoozeMenuSelection,
-  resolveThreadListV2SnoozePresets,
+  threadTitleSnoozes,
   threadTitleActions,
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -66,45 +65,34 @@ export function ThreadHeader(props: {
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
-  const { settleThread, unsettleThread, snoozeThread, unsnoozeThread } = useThreadListActions();
+  const triage = useThreadListActions();
   const [customFor, setCustomFor] = useState<string | null>(null);
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread ?? null));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
-  const triage = thread && threadTitleActions(thread, now);
-  const snoozeKey =
-    thread && triage?.secondary === "snooze" ? `${environmentId}:${thread.id}` : null;
+  const menu = thread && threadTitleActions(thread, now, m);
+  const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
-  if (thread && triage) {
-    if (triage.secondary === "snooze") {
-      const presets = serverConfig?.settings.snoozePresets;
-      const shown = resolveThreadListV2SnoozePresets({ secondary: "snooze", now, presets }, m);
+  if (thread && menu && serverConfig) {
+    if (snoozeKey) {
+      const date = new Date(now);
+      const choices = threadTitleSnoozes(date, serverConfig.settings.snoozePresets, m);
       titleMenu.push({
-        id: "snooze",
+        id: `${snoozeKey}:${date.toDateString()}`,
         title: gt`Snooze until`,
         icon: "clock",
         items: [
-          ...shown.map((preset) => ({
-            id: `snooze:${preset.id}`,
-            title: preset.label,
-            subtitle: preset.whenLabel,
+          ...choices.map(({ pick, ...item }) => ({
+            ...item,
             onPress: () => {
-              const selection = resolveThreadListV2SnoozeMenuSelection({
-                event: `snooze:${preset.id}`,
-                displayedPresets: shown,
-                now: new Date(),
-                presets,
-                resolve: m,
-              });
-              if (selection._tag === "selected") {
-                void snoozeThread(thread, selection.preset.snoozedUntil);
-              } else {
+              const until = pick();
+              if (until) void triage.snoozeThread(thread, until);
+              else
                 Dialog.alert(
                   gt`Could not snooze thread`,
                   gt`That snooze time has passed. Choose another time.`,
                 );
-              }
             },
           })),
           {
@@ -115,28 +103,7 @@ export function ThreadHeader(props: {
         ],
       });
     }
-    if (triage.primary === "unsnooze") {
-      titleMenu.push({
-        id: "wake",
-        title: gt`Wake thread`,
-        icon: "clock",
-        onPress: () => void unsnoozeThread(thread),
-      });
-    } else if (triage.primary === "unsettle") {
-      titleMenu.push({
-        id: "unsettle",
-        title: gt({ context: "verb, thread action" })`Un-settle`,
-        icon: "arrow.uturn.backward",
-        onPress: () => void unsettleThread(thread),
-      });
-    } else {
-      titleMenu.push({
-        id: "settle",
-        title: gt({ context: "verb, thread action" })`Settle`,
-        icon: "checkmark",
-        onPress: () => void settleThread(thread),
-      });
-    }
+    titleMenu.push({ ...menu.primary, onPress: () => void triage[menu.primary.id](thread) });
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
@@ -178,35 +145,37 @@ export function ThreadHeader(props: {
       : (gitMenu ?? props.activityMenu);
   const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
 
+  const bar = (
+    <AppBar
+      title={props.title}
+      titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
+      subtitle={props.subtitle}
+      subtitleAccent={props.subtitleAccent}
+      onBackToList={goBack}
+      backInSplitView={
+        props.onReturnToThread
+          ? {
+              accessibilityLabel: gt`Return to chat`,
+              icon: "chevron.left",
+              onPress: props.onReturnToThread,
+            }
+          : undefined
+      }
+      actions={actions}
+      menus={menus}
+      hideBottomBorder
+    />
+  );
+  if (!thread || !customFor || customFor !== snoozeKey) return bar;
   return (
     <>
-      <AppBar
-        title={props.title}
-        titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
-        subtitle={props.subtitle}
-        subtitleAccent={props.subtitleAccent}
-        onBackToList={goBack}
-        backInSplitView={
-          props.onReturnToThread
-            ? {
-                accessibilityLabel: gt`Return to chat`,
-                icon: "chevron.left",
-                onPress: props.onReturnToThread,
-              }
-            : undefined
-        }
-        actions={actions}
-        menus={menus}
-        hideBottomBorder
-      />
-      {thread && customFor !== null && customFor === snoozeKey ? (
-        <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 1 }}>
-          <CustomSnoozeSheet
-            onClose={() => setCustomFor(null)}
-            onSnooze={(until) => void snoozeThread(thread, until)}
-          />
-        </View>
-      ) : null}
+      {bar}
+      <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 1 }}>
+        <CustomSnoozeSheet
+          onClose={() => setCustomFor(null)}
+          onSnooze={(until) => void triage.snoozeThread(thread, until)}
+        />
+      </View>
     </>
   );
 }

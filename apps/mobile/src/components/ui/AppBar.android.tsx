@@ -158,6 +158,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const titleMenu = props.titleMenu?.items;
   const titleContent = titleMenu?.length ? (
     <AndroidAnchoredMenu
+      // The popup retains its submenu until the available actions or their date change.
+      key={titleMenu.map((item) => item.id).join("/")}
       accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
       actions={menuActionsFromAppBarItems(titleMenu)}
       onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}

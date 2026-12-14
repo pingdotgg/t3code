@@ -152,7 +152,7 @@ export function threadTitleDeadline(thread: EnvironmentThreadShell | null) {
   return grace === null ? null : grace + 1;
 }
 
-export function threadTitleActions(thread: EnvironmentThreadShell, now: string) {
+export function threadTitleActions(thread: EnvironmentThreadShell, now: string, m: M) {
   if (
     thread.archivedAt !== null ||
     !isListedThreadLineage(thread.lineage) ||
@@ -161,15 +161,32 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
   )
     return null;
 
-  if (effectiveSnoozed(thread, { now })) {
-    // The usage-limit card wakes its own snooze by updating the recovery schedule.
-    if (threadLimitRecoveryOwnsSnooze(thread)) return null;
-    return { primary: "unsnooze", secondary: null } as const;
-  }
-  return {
-    primary: thread.settledOverride === "settled" ? "unsettle" : "settle",
-    secondary: canSnooze(thread, { now }) ? "snooze" : null,
-  } as const;
+  const snoozed = effectiveSnoozed(thread, { now });
+  if (snoozed && threadLimitRecoveryOwnsSnooze(thread)) return null;
+  const primary = snoozed
+    ? ({ id: "unsnoozeThread", title: m(msg("Wake thread")), icon: "clock" } as const)
+    : thread.settledOverride === "settled"
+      ? ({
+          id: "unsettleThread",
+          title: m(msg({ context: "verb, thread action" })`Un-settle`),
+          icon: "arrow.uturn.backward",
+        } as const)
+      : ({
+          id: "settleThread",
+          title: m(msg({ context: "verb, thread action" })`Settle`),
+          icon: "checkmark",
+        } as const);
+  return { primary, snooze: !snoozed && canSnooze(thread, { now }) };
+}
+
+export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
+  const shown = resolveSnoozePresets(now, { presets }, resolve);
+  return shown.map(({ id, label, whenLabel }) => ({
+    id,
+    title: label,
+    subtitle: whenLabel,
+    pick: () => pickSnoozePreset({ id, shown, now: new Date(), presets, resolve })?.snoozedUntil,
+  }));
 }
 
 /**
