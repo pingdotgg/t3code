@@ -99,6 +99,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -324,9 +325,6 @@ const PR_LOOKUP_GIT_STATE_TTL = Duration.minutes(5);
 // Turn end looks up the PR ~0.5 s after local status; older reads are read again.
 const LOCAL_STATUS_GIT_READS_HANDOFF_TTL = Duration.seconds(5);
 const SETTLED_PR_LOOKUP_RECHECK_INTERVAL = Duration.minutes(15);
-// Shared by every background caller (backfill, settlement, cleanup), so startup discovery
-// cannot fill the git and forge process slots that foreground work also needs.
-const BRANCH_PR_LOOKUP_CONCURRENCY = 4;
 const PR_THREAD_CONTEXT_BYTES = 16_000;
 const NO_THREAD_CONTEXT = { history: undefined, producedBy: undefined };
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
@@ -2599,6 +2597,9 @@ export const make = Effect.gen(function* () {
     return Arr.sort(merged, pullRequestUpdatedAtDescOrder)[0] ?? null;
   });
 
+  // Keep the limit on local reads and unbatched hosts. Holding it while a batch fills
+  // would split a sweep into requests for just four heads each.
+  const branchPrLookups = yield* Semaphore.make(4);
   const findLatestPrForHeadContext = Effect.fn("findLatestPrForHeadContext")(function* (
     cwd: string,
     headContext: BranchHeadContext,
@@ -2616,13 +2617,17 @@ export const make = Effect.gen(function* () {
         : undefined,
     );
     let pageWasFull = false;
+    const branchLookup = yield* VcsProcess.BranchLookup;
     for (const headSelector of probe.headSelectors) {
-      const pullRequests = yield* provider.listChangeRequests({
+      const read = provider.listChangeRequests({
         cwd,
         headSelector,
         state: "all",
         limit: probe.limit,
       });
+      const pullRequests = yield* branchLookup && !probe.batches
+        ? branchPrLookups.withPermit(read)
+        : read;
       pageWasFull ||= pullRequests.length >= probe.limit;
 
       for (const pr of pullRequests.map(toPullRequestInfo)) {
@@ -2640,13 +2645,14 @@ export const make = Effect.gen(function* () {
     }
     // Forks reusing the head name can fill the page before the branch's own open PR.
     if (pageWasFull) {
-      const openPr = yield* findOpenPr(
+      const read = findOpenPr(
         cwd,
         headContext,
         headContext.headRepositoryOwnerLogin
           ? `${headContext.headRepositoryOwnerLogin}:${headContext.headBranch}`
           : undefined,
       );
+      const openPr = yield* branchLookup ? branchPrLookups.withPermit(read) : read;
       if (openPr) return openPr;
     }
     return parsed[0] ?? null;
@@ -3753,8 +3759,7 @@ export const make = Effect.gen(function* () {
     }
     prLookupGitStateByKey.set(entryKey, { readAtMs, value });
     return value;
-  });
-  const branchPrLookups = yield* Semaphore.make(BRANCH_PR_LOOKUP_CONCURRENCY);
+  }, branchPrLookups.withPermit);
   const settledPrLookupByBranchKey = new Map<
     string,
     { readonly url: string; readonly fingerprint: string; readonly confirmedAtMs: number }
@@ -4018,7 +4023,9 @@ export const make = Effect.gen(function* () {
     const latest =
       cached.latest ??
       (options.includeHeadRepository === true
-        ? yield* findMergedPrInHeadRepository(cacheCwd, cached.headContext)
+        ? yield* branchPrLookups.withPermit(
+            findMergedPrInHeadRepository(cacheCwd, cached.headContext),
+          )
         : null);
     if (latest === null) return null;
     if (
@@ -4079,6 +4086,9 @@ export const make = Effect.gen(function* () {
 
   const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
 
+  const branchLookupContext = Context.make(GitVcsDriver.BackgroundGitWork, true).pipe(
+    Context.add(VcsProcess.BranchLookup, true),
+  );
   const branchPullRequest: GitManager["Service"]["branchPullRequest"] = Effect.fn(
     "branchPullRequest",
   )(function* ({ cwd, branch }, options) {
@@ -4132,7 +4142,7 @@ export const make = Effect.gen(function* () {
       });
     }
     return confirmed;
-  }, branchPrLookups.withPermits(1));
+  }, Effect.provideContext(branchLookupContext));
 
   const checkedOutPullRequest: GitManager["Service"]["checkedOutPullRequest"] = Effect.fn(
     "checkedOutPullRequest",
