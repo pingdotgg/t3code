@@ -1111,7 +1111,7 @@ it.effect.skipIf(windowsHost)("discovers and launches OpenIDEA from its macOS ap
     const path = yield* Path.Path;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-openidea-" });
     const systemBin = path.join(home, "system-bin");
-    const executable = path.join(systemBin, "OpenIDEA.app/Contents/Resources/bin/openidea");
+    const executable = path.join(systemBin, "OpenIDEA.app/Contents/MacOS/openidea");
     yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
     yield* fs.writeFileString(executable, "#!/bin/sh\n");
     yield* fs.chmod(executable, 0o755);

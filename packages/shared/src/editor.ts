@@ -163,7 +163,12 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       for (const bundle of bundles) {
         const contents = path.join(root, bundle, "Contents");
         candidates.push(
-          ...(editor.id === "openidea" ? [path.join(contents, "Resources/bin", command)] : []),
+          ...(editor.id === "openidea"
+            ? [
+                path.join(contents, "MacOS", command),
+                path.join(contents, "Resources/bin", command),
+              ]
+            : []),
           ...(jetbrains || editor.id === "zed"
             ? [path.join(contents, "MacOS", editor.id === "zed" ? "cli" : command)]
             : [
@@ -209,6 +214,9 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
             ? "Microsoft VS Code Insiders"
             : editor.label;
       for (const root of roots) {
+        if (editor.id === "openidea") {
+          candidates.push(path.join(root, name, `${command}.exe`));
+        }
         candidates.push(
           path.join(root, name, "resources/app/bin", `${command}.cmd`),
           path.join(root, name, "resources/app/bin/code.cmd"),
