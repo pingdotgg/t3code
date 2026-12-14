@@ -5,9 +5,17 @@ import * as NodePath from "node:path";
 import JSZip from "jszip";
 import { defineConfig, type Plugin } from "vite-plus";
 
-import packageJson from "./package.json" with { type: "json" };
+import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
+import serverPackageJson from "../server/package.json" with { type: "json" };
 
 const root = import.meta.dirname;
+// The server hands out this build, so it carries the server's version. Browsers take only
+// dot-separated numbers as `version`; the full release version is shown where it is allowed.
+const releaseVersion = resolveTaggedSourceVersion(
+  NodePath.join(root, "../.."),
+  serverPackageJson.version,
+);
+const manifestVersion = /^\d+(\.\d+){0,3}/.exec(releaseVersion)?.[0] ?? "0.0.0";
 const ICONS = { 16: "favicon-16x16", 32: "favicon-32x32", 128: "icon-192x192" } as const;
 const iconPaths = Object.fromEntries(Object.keys(ICONS).map((size) => [size, `icons/${size}.png`]));
 
@@ -18,7 +26,9 @@ type Target = "chromium" | "firefox" | "safari";
 const manifest = (target: Target) => ({
   manifest_version: 3,
   name: "T3 Code",
-  version: packageJson.version,
+  version: manifestVersion,
+  // Firefox and Safari ignore `version_name`; Chromium shows it in place of `version`.
+  ...(target === "chromium" ? { version_name: releaseVersion } : {}),
   description: "Lets T3 Code agents open and use tabs of their own in this browser.",
   icons: iconPaths,
   action: {
