@@ -15,6 +15,10 @@
       "types": "./src/server.ts",
       "import": "./src/server.ts"
     },
+    "./server/recoveryFile": {
+      "types": "./src/server/recoveryFile.ts",
+      "import": "./src/server/recoveryFile.ts"
+    },
     "./server/usage": {
       "types": "./src/server/usage.ts",
       "import": "./src/server/usage.ts"

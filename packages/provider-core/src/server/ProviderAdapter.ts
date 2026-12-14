@@ -39,6 +39,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
@@ -1050,6 +1051,16 @@ export class ProviderAdapterV2 extends Context.Service<
       readonly text: string;
       readonly providerThreadId: ProviderThreadId;
     }) => Effect.Effect<boolean>;
+    /** Classifies a prompt that may have reached the provider before the server stopped, from the provider's own session record. */
+    readonly reconcileInterruptedPrompt?: (input: {
+      readonly nativeThreadId: string;
+      readonly nativeHeadId: string | null;
+      readonly text: string;
+      readonly startedAt: DateTime.Utc;
+    }) => Effect.Effect<{
+      readonly kind: "not_found" | "completed" | "incomplete" | "ambiguous";
+      readonly missingTools: ReadonlyArray<string>;
+    }>;
     readonly openSession: (
       input: ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<ProviderAdapterV2SessionRuntime, ProviderAdapterV2Error, Scope.Scope>;

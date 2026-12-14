@@ -97,6 +97,7 @@ import {
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
+import { inspectPiRecoverySession } from "./recoveryFile.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
@@ -522,6 +523,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     }),
     planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
+    }),
+    reconcileInterruptedPrompt: Effect.fn("PiAdapter.reconcileInterruptedPrompt")(function ({
+      nativeThreadId,
+      nativeHeadId,
+      text,
+      startedAt,
+    }) {
+      return Effect.promise(() =>
+        inspectPiRecoverySession(
+          nativeThreadId,
+          nativeHeadId,
+          text,
+          DateTime.toEpochMillis(startedAt),
+        ),
+      );
     }),
     openSession: Effect.fn("PiAdapterV2.openSession")(function* (
       input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,

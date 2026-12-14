@@ -39,6 +39,9 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { inspectPiRecoverySession } from "@t3tools/provider-pi/server/recoveryFile";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
 
@@ -46,6 +49,38 @@ const layerTest = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   EffectOutbox.layer,
 ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+// Pi instances read their session file through the adapter's interrupted-prompt capability.
+const isPiInstance = (instanceId: ProviderInstanceId) =>
+  /^(custom-pi$|pi-recovery-)/.test(instanceId);
+const layerProviderAdapters = Layer.succeed(
+  ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+  ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+    get: (instanceId) =>
+      isPiInstance(instanceId)
+        ? Effect.succeed({
+            instanceId,
+            driver: ProviderDriverKind.make("pi"),
+            reconcileInterruptedPrompt: (input: {
+              readonly nativeThreadId: string;
+              readonly nativeHeadId: string | null;
+              readonly text: string;
+              readonly startedAt: DateTime.Utc;
+            }) =>
+              Effect.promise(() =>
+                inspectPiRecoverySession(
+                  input.nativeThreadId,
+                  input.nativeHeadId,
+                  input.text,
+                  DateTime.toEpochMillis(input.startedAt),
+                ),
+              ),
+          } as unknown as ProviderAdapter.ProviderAdapterV2["Service"])
+        : Effect.fail(
+            new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
+          ),
+    list: () => Effect.succeed([]),
+  }),
+);
 const layerRecoveryTest = ProviderRuntimeRecovery.layer.pipe(
   Layer.provideMerge(
     EventSink.layer.pipe(
@@ -60,6 +95,7 @@ const layerRecoveryTest = ProviderRuntimeRecovery.layer.pipe(
     ),
   ),
   Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(layerProviderAdapters),
   Layer.provide(NodeCrypto.layerSecureRandom),
 );
 const layerRecoveryTestWithRestart = ProviderRuntimeRecovery.layer.pipe(
@@ -76,6 +112,24 @@ const layerRecoveryTestWithRestart = ProviderRuntimeRecovery.layer.pipe(
     ),
   ),
   Layer.provide(ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true })),
+  Layer.provide(layerProviderAdapters),
+  Layer.provide(NodeCrypto.layerSecureRandom),
+);
+const layerRecoveryTestWithoutRestart = ProviderRuntimeRecovery.layer.pipe(
+  Layer.provideMerge(
+    EventSink.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          EventStore.layer,
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          EffectOutbox.layer,
+          IdAllocator.layer,
+        ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+      ),
+    ),
+  ),
+  Layer.provide(ServerSettings.layerTest({ continueThreadsAfterServerUpdate: false })),
+  Layer.provide(layerProviderAdapters),
   Layer.provide(NodeCrypto.layerSecureRandom),
 );
 const providerInstanceId = ProviderInstanceId.make("codex");
@@ -367,13 +421,21 @@ it.effect.each([
 it.effect.each([
   { name: "no matching prompt", outcome: "resend", source: "mcp" },
   { name: "no matching human prompt", outcome: "resend", source: "server" },
+  {
+    name: "no human prompt with continuation off",
+    outcome: "queued",
+    source: "server",
+    continueAfterRestart: false,
+  },
   { name: "completed matching prompt", outcome: "completed", source: "mcp" },
   { name: "unanswered tool call", outcome: "held", source: "mcp" },
   { name: "malformed session", outcome: "held", source: "mcp" },
   { name: "unterminated session", outcome: "held", source: "mcp" },
   { name: "unreadable session", outcome: "held", source: "mcp" },
   { name: "old matching prompt", outcome: "resend", source: "mcp" },
-] as const)("reconciles Pi JSONL after a crash: $name", ({ name, outcome, source }) => {
+] as const)("reconciles Pi JSONL after a crash: $name", ({ name, outcome, source, ...options }) => {
+  const continueAfterRestart =
+    "continueAfterRestart" in options ? options.continueAfterRestart : true;
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pi-recovery-"));
   const file = NodePath.join(directory, "session.jsonl");
   return Effect.gen(function* () {
@@ -546,6 +608,7 @@ it.effect.each([
       const notice = projection.turnItems.find(
         (item) => item.type === "system_notice" && item.message.includes("could repeat work"),
       );
+      if (outcome === "queued") return assert.isUndefined(notice);
       if (notice?.type !== "system_notice") return assert.fail("Missing recovery warning");
       if (name === "unanswered tool call") {
         assert.include(notice.message, "read_file");
@@ -553,7 +616,9 @@ it.effect.each([
       }
     }
   }).pipe(
-    Effect.provide(layerRecoveryTestWithRestart),
+    Effect.provide(
+      continueAfterRestart ? layerRecoveryTestWithRestart : layerRecoveryTestWithoutRestart,
+    ),
     Effect.ensuring(
       Effect.sync(() => {
         NodeFS.rmSync(file, { force: true });
