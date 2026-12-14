@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture sets up a repository with two worktrees through git.
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -17,16 +20,20 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 const layerNoTrackedFolders = Layer.merge(
@@ -585,4 +592,86 @@ it.effect(
         }).pipe(Effect.provide(layerTest));
       }
     }),
+);
+
+it.effect("a turn after the thread moves to another worktree lists only its own edits", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-moved-thread-" });
+    const worktreeA = path.join(base, "a");
+    const worktreeB = path.join(base, "b");
+    const git = (cwd: string, ...args: Array<string>) =>
+      NodeChildProcess.execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+        cwd,
+        stdio: "ignore",
+      });
+    yield* fileSystem.makeDirectory(worktreeA);
+    git(worktreeA, "init", "-q", "-b", "main");
+    yield* fileSystem.writeFileString(path.join(worktreeA, "shared.txt"), "shared\n");
+    git(worktreeA, "add", ".");
+    git(worktreeA, "commit", "-q", "-m", "base");
+    git(worktreeA, "worktree", "add", "-q", "-b", "other", worktreeB);
+    yield* fileSystem.writeFileString(path.join(worktreeB, "branch-only.txt"), "b\n");
+    git(worktreeB, "add", ".");
+    git(worktreeB, "commit", "-q", "-m", "branch work");
+
+    const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+    const threadId = ThreadId.make("thread:moved");
+    const providerThreadId = ProviderThreadId.make("provider-thread:moved");
+    const createdAt = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+    const runTurn = Effect.fnUntraced(function* (ordinal: number, cwd: string, edit: string) {
+      const runId = RunId.make(`run:moved:${ordinal}`);
+      const nodeId = NodeId.make(`node:moved:${ordinal}`);
+      const scope = yield* checkpoints.prepareRootRunScope({
+        threadId,
+        runId,
+        rootNodeId: nodeId,
+        providerThreadId,
+        cwd,
+        createdAt,
+      });
+      yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: ordinal - 1 });
+      yield* fileSystem.writeFileString(path.join(cwd, edit), `${edit}\n`);
+      return yield* checkpoints.capture({
+        scope,
+        runId,
+        nodeId,
+        ordinalWithinScope: ordinal,
+        appRunOrdinal: ordinal,
+        capturedAt: createdAt,
+      });
+    });
+
+    yield* runTurn(1, worktreeA, "turn-1.txt");
+    // The thread moves to worktree B, which is on another branch of the same repository.
+    const second = yield* runTurn(2, worktreeB, "turn-2.txt");
+
+    assert.deepEqual(
+      second.files.map((file) => file.path),
+      ["turn-2.txt"],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            layerNoTrackedFolders,
+            CheckpointStore.layer.pipe(
+              Layer.provide(
+                VcsDriverRegistry.layer.pipe(
+                  Layer.provide(VcsProcess.layer.pipe(Layer.provide(NodeServices.layer))),
+                ),
+              ),
+              Layer.provide(NodeServices.layer),
+            ),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
 );
