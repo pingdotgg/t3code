@@ -1796,6 +1796,12 @@ it.effect(
       Effect.provide([
         passthroughSecrets,
         ServerSettings.layerTest({
+          backgroundActivity: {
+            schemaVersion: 1,
+            profile: "balanced",
+            baseProfile: "balanced",
+            overrides: {},
+          },
           usageLimitSources: {
             [UsageLimitSourceId.make("bad")]: {
               kind: "http",
@@ -1866,6 +1872,12 @@ it.effect("lets a manual refresh probe through a backoff and clears it on recove
     Effect.provide([
       passthroughSecrets,
       ServerSettings.layerTest({
+        backgroundActivity: {
+          schemaVersion: 1,
+          profile: "balanced",
+          baseProfile: "balanced",
+          overrides: {},
+        },
         usageLimitSources: {
           [sourceId]: {
             kind: "http",
@@ -1895,6 +1907,12 @@ it.effect("clears a failing source's backoff and probes at once when its config 
   const sourceId = UsageLimitSourceId.make("quota");
   const initial: ServerSettingsValue = {
     ...DEFAULT_SERVER_SETTINGS,
+    backgroundActivity: {
+      schemaVersion: 1,
+      profile: "balanced",
+      baseProfile: "balanced",
+      overrides: {},
+    },
     usageLimitSources: {
       [sourceId]: {
         kind: "http",

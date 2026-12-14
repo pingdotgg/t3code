@@ -6673,13 +6673,12 @@ it.effect(
         3,
       );
       assert.isDefined(decodedCompactBootstrap.config.sparseSettings);
-      assert.equal(decodedCompactBootstrap.config.sparseSettings?.idleCompaction, "onReturn");
+      assert.isUndefined(decodedCompactBootstrap.config.sparseSettings?.idleCompaction);
       // The model roles ride along as virtual models, so name the exact non-default keys
       // instead of a stale count; the 30% byte cut below still proves the payload stays compact.
       assert.deepEqual(Object.keys(decodedCompactBootstrap.config.sparseSettings ?? {}).sort(), [
         "defaultModelSelection",
         "fallbackModelSelection",
-        "idleCompaction",
         "providerDisplayNamesMigrated",
         "reviewGuideModelSelection",
         "sourceControlWriterModelSelection",
@@ -6692,6 +6691,7 @@ it.effect(
         ...expandCompactServerConfig(decodedCompactBootstrap.config),
         keybindings: mergeWithDefaultKeybindings(decodedCompactBootstrap.config.keybindings),
       };
+      assert.equal(expandedBootstrap.settings.idleCompaction, "beforeCacheExpires");
       const { serverTime: _expandedServerTime, ...expandedWithoutTime } = expandedBootstrap;
       const { serverTime: _legacyServerTime, ...legacyWithoutTime } = legacyBootstrap.config;
       assert.deepEqual(expandedWithoutTime, legacyWithoutTime);
