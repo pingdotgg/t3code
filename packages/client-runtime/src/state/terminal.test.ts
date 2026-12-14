@@ -8,6 +8,7 @@ import {
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalCloseInput,
+  type TerminalMetadataStreamEvent,
   type TerminalObserveInput,
   type TerminalOpenInput,
   type TerminalResizeInput,
@@ -426,6 +427,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
   const attachInputs = yield* Queue.unbounded<TerminalAttachInput>();
   const observeInputs = yield* Queue.unbounded<TerminalObserveInput>();
   const events = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+  const metadataEvents = yield* Queue.unbounded<TerminalMetadataStreamEvent>();
   let attachAttempt = 0;
   let observeAttempt = 0;
   const makeClient = () =>
@@ -450,6 +452,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
           ),
         );
       },
+      [WS_METHODS.subscribeTerminalMetadata]: () => Stream.fromQueue(metadataEvents),
     }) as unknown as RpcSession.RpcSession["client"];
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>({
     ...AVAILABLE_CONNECTION_STATE,
@@ -500,6 +503,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
     attachInputs,
     observeInputs,
     events,
+    metadataEvents,
     streamGeneration,
     reconnectSession: () =>
       SubscriptionRef.set(
@@ -1124,6 +1128,98 @@ effectIt.effect(
       });
     }),
 );
+
+for (const ending of [
+  {
+    name: "exits",
+    event: {
+      type: "upsert",
+      terminal: {
+        threadId,
+        terminalId: "term-1",
+        cwd: "/repo",
+        worktreePath: null,
+        status: "exited",
+        pid: null,
+        exitCode: 0,
+        exitSignal: null,
+        hasRunningSubprocess: false,
+        label: "Terminal 1",
+        updatedAt: "2026-11-15T00:00:01.000Z",
+      },
+    },
+  },
+  { name: "is removed", event: { type: "remove", threadId, terminalId: "term-1" } },
+] satisfies ReadonlyArray<{ name: string; event: TerminalMetadataStreamEvent }>) {
+  effectIt.effect(
+    `a terminal that ${ending.name} while detached is attached fresh, not resumed, when its id is reused`,
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeTerminalAtomsHarness();
+        const input = { threadId, terminalId: "term-1", cwd: "/repo", worktreePath: null };
+        const sent = {
+          ...input,
+          maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+          supportsSnapshotSequenceState: true,
+        };
+        const atom = harness.atoms.attach({ environmentId, input });
+
+        const metadataRegistry = AtomRegistry.make();
+        const metadataApplied = yield* Deferred.make<void>();
+        const unmountMetadata = metadataRegistry.subscribe(
+          harness.atoms.metadataFeed({ environmentId, input: null }),
+          (result) => {
+            if (AsyncResult.isSuccess(result)) Deferred.doneUnsafe(metadataApplied, Exit.void);
+          },
+          { immediate: true },
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unmountMetadata();
+            metadataRegistry.dispose();
+          }),
+        );
+
+        const firstRegistry = AtomRegistry.make();
+        const firstReady = yield* Deferred.make<void>();
+        const unmountFirst = firstRegistry.subscribe(
+          atom,
+          (result) => {
+            if (AsyncResult.isSuccess(result) && result.value.version >= 1) {
+              Deferred.doneUnsafe(firstReady, Exit.void);
+            }
+          },
+          { immediate: true },
+        );
+        expect(yield* Queue.take(harness.attachInputs)).toEqual(sent);
+        yield* Queue.offer(harness.events, {
+          type: "snapshot",
+          snapshot: makeSnapshot({ sessionGeneration: "gen-1", sequence: 2 }),
+        });
+        yield* Deferred.await(firstReady);
+        // The drawer is hidden or the thread left, so the view detaches while the shell runs.
+        unmountFirst();
+        firstRegistry.dispose();
+
+        // The shell ends while no view is attached; only the metadata feed sees it.
+        yield* Queue.offer(harness.metadataEvents, ending.event);
+        yield* Deferred.await(metadataApplied);
+
+        // A project action reuses term-1. Resuming would let the server answer "closed" when
+        // this attach beats the open, and the drawer then closes the brand-new terminal.
+        const secondRegistry = AtomRegistry.make();
+        const unmountSecond = secondRegistry.subscribe(atom, () => {}, { immediate: true });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unmountSecond();
+            secondRegistry.dispose();
+          }),
+        );
+        const reattach = yield* Queue.take(harness.attachInputs);
+        expect(reattach.resume).toBeUndefined();
+      }),
+  );
+}
 
 effectIt.effect(
   "re-attaching an exited cached buffer with restartIfNotRunning omits resume so the server restarts it",
