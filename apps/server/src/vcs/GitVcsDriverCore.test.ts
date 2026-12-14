@@ -10245,6 +10245,7 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       assert.strictEqual((yield* read).branchChanges, undefined, "too many files to count");
       assert.strictEqual(listings, 1);
       yield* read;
+      yield* writeTextFile(cwd, "notes.txt", "one\n");
       yield* read;
       assert.strictEqual(listings, 1, "the failed listing is not repeated within the backoff");
 
@@ -10357,14 +10358,17 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       yield* fs.remove(many, { recursive: true });
       const refreshed = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: false });
       assert.strictEqual(refreshed.hasWorkingTreeChanges, false);
+      // The folder returns alongside another root before the old listing fails.
+      yield* fs.makeDirectory(many);
+      yield* writeTextFile(cwd, "many/notes.txt", "one\ntwo\n");
+      yield* writeTextFile(cwd, "other.txt", "one\n");
+      yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: false });
       yield* Deferred.succeed(releaseListing, undefined);
       assert.strictEqual((yield* Fiber.join(first)).branchChanges, undefined);
 
-      yield* fs.makeDirectory(many);
-      yield* writeTextFile(cwd, "many/notes.txt", "one\ntwo\n");
       const status = yield* read;
       assert.strictEqual(listings, 2, "the returning folder is listed again");
-      assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 2, deletions: 0 });
+      assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 3, deletions: 0 });
     }),
   );
 });
