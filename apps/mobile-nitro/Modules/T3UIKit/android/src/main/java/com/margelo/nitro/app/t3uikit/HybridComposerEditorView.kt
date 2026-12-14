@@ -490,7 +490,7 @@ class ComposerEditText(context: Context) : EditText(context) {
     ) { _, payload ->
       val clip = payload.clip
       val mediaItems = extractMediaItems(clip)
-      if (mediaItems.isNotEmpty() && hasImagePasteHandler) {
+      if (mediaItems.isNotEmpty() && isEnabled && hasImagePasteHandler) {
         dispatchPastedMedia(mediaItems, payload)
         return@setOnReceiveContentListener null
       }
@@ -620,7 +620,7 @@ class ComposerEditText(context: Context) : EditText(context) {
       val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       val clip = cm?.primaryClip
       if (clip != null && clip.itemCount > 0) {
-        if (hasImagePasteHandler) {
+        if (isEnabled && hasImagePasteHandler) {
           val mediaItems = extractMediaItems(clip)
           if (mediaItems.isNotEmpty()) {
             dispatchPastedMedia(mediaItems)
@@ -660,13 +660,14 @@ class ComposerEditText(context: Context) : EditText(context) {
         retainedPayload?.hashCode()
       }
       if (urls.isNotEmpty()) {
-        post {
-          if (isEnabled && hasImagePasteHandler) {
+        val posted = post {
+          if (isAttachedToWindow && isEnabled && hasImagePasteHandler) {
             onImagePaste?.invoke(urls)
           } else {
             removeTemporaryPasteFiles(appContext, urls)
           }
         }
+        if (!posted) removeTemporaryPasteFiles(appContext, urls)
       }
     }.start()
   }
@@ -694,8 +695,30 @@ class ComposerEditText(context: Context) : EditText(context) {
     if (rawName.isNullOrEmpty()) return "paste-${UUID.randomUUID()}.$ext"
     val safe = rawName.replace(Regex("[/\\\\:\\p{Cntrl}]"), "_").trim().trim('.')
     if (safe.isEmpty()) return "paste-${UUID.randomUUID()}.$ext"
-    val suffix = ".$ext"
-    return if (safe.contains('.')) safe else "$safe$suffix"
+    val dotIndex = safe.lastIndexOf('.')
+    val hasExt = dotIndex > 0 && dotIndex < safe.length - 1
+    val rawStem = if (hasExt) safe.substring(0, dotIndex) else safe
+    val rawExt = if (hasExt) safe.substring(dotIndex) else ".$ext"
+    val safeExt = if (rawExt.toByteArray(Charsets.UTF_8).size <= 24) rawExt else ".$ext"
+    val stem = truncateUtf8(rawStem, 160)
+    return if (stem.isEmpty()) "paste-${UUID.randomUUID()}.$ext" else "$stem$safeExt"
+  }
+
+  private fun truncateUtf8(text: String, maxBytes: Int): String {
+    val builder = StringBuilder()
+    var bytes = 0
+    var i = 0
+    while (i < text.length) {
+      val cp = text.codePointAt(i)
+      val charCount = Character.charCount(cp)
+      val chunk = text.substring(i, i + charCount)
+      val chunkBytes = chunk.toByteArray(Charsets.UTF_8).size
+      if (bytes + chunkBytes > maxBytes) break
+      builder.append(chunk)
+      bytes += chunkBytes
+      i += charCount
+    }
+    return builder.toString()
   }
 
   private fun removeStaleTemporaryPastes(root: File) {
