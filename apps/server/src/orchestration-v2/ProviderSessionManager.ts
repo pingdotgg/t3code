@@ -2727,20 +2727,20 @@ export const layerWithOptions = (
           ),
         ).pipe(Effect.map(Option.isSome));
 
-      /** Releasing a runtime skips its threads' own idle unloads, so archive delivered children first. */
+      /**
+       * Releasing a runtime skips its threads' own idle unloads, so archive delivered children first.
+       * True when one had to wait, such as a child whose result was not yet delivered.
+       */
       const archiveDeliveredChildren = (entry: LiveSessionEntry) =>
-        Effect.forEach(
-          entry.idleThreadUnloads,
-          ([providerThreadId, pending]) =>
-            unloadIdleThread({
-              providerSessionId: entry.runtime.providerSessionId,
-              threadId: pending.threadId,
-              providerThreadId,
-              generation: pending.generation,
-              archiveOnly: true,
-            }),
-          { discard: true },
-        );
+        Effect.forEach(entry.idleThreadUnloads, ([providerThreadId, pending]) =>
+          unloadIdleThread({
+            providerSessionId: entry.runtime.providerSessionId,
+            threadId: pending.threadId,
+            providerThreadId,
+            generation: pending.generation,
+            archiveOnly: true,
+          }),
+        ).pipe(Effect.map((outcomes) => outcomes.includes("retry")));
 
       /** Reopens a runtime once nothing would be lost when an update may have replaced the files it runs from. */
       const releaseIfOutdated = Effect.fn("ProviderSessionManager.releaseIfOutdated")(function* (
@@ -2804,7 +2804,9 @@ export const layerWithOptions = (
                 ),
           ),
         );
-        yield* archiveDeliveredChildren(entry);
+        // A child skipped for its undelivered result keeps the runtime: the delivery can land before
+        // the check below, which would then retire the runtime with the child unarchived.
+        if (yield* archiveDeliveredChildren(entry)) return;
         yield* releaseEntry({
           providerSessionId,
           reason: "idle_timeout",
