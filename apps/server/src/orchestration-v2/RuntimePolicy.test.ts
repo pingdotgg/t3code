@@ -100,6 +100,8 @@ const layerWorkspaceFoldersTest = Layer.succeed(
   WorkspaceFolders.WorkspaceFolders.of({
     forThread: (input) =>
       Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace),
+    repositoryForThread: () =>
+      Effect.die("Unexpected call to WorkspaceFolders.repositoryForThread"),
     submodules: () => Effect.succeed([]),
     list: () => Effect.succeed({ folders: [] }),
     scan: () =>
