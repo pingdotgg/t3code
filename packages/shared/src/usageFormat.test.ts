@@ -36,6 +36,14 @@ describe("usage source messages", () => {
 });
 
 describe("token formatting", () => {
+  it("uses the app language's digits before and after the compact threshold", () => {
+    const locale = "en-US-u-nu-arab";
+    expect(formatTokens(42, locale)).toBe("٤٢");
+    expect(formatTokens(999, locale)).toBe("٩٩٩");
+    expect(formatTokens(1_000, locale)).toBe("١K");
+    expect(formatTokens(999)).toBe("999");
+  });
+
   it("uses the app language's decimal separator and keeps English unchanged", () => {
     expect([1_500, 1_250_000, 12_300, 999_999].map((n) => formatTokens(n))).toEqual([
       "1.50K",
