@@ -135,9 +135,9 @@ it.effect.each<{ emulatorTooling: boolean | string; adbFails: boolean }>([
       );
       // Without emulator tooling, the failed avdmanager probe is noise; the host's reason replaces it.
       if (emulatorTooling !== true) {
-        expect(listed.detail).toBe(emulatorTooling || undefined);
+        expect(listed.detail).toBeUndefined();
         expect(listed.androidDiscoveryIncomplete).toBe(false);
-        expect(listed.androidAvdsWithheld).toBe(emulatorTooling === false ? undefined : true);
+        expect(listed.androidAvdsUnavailable).toBe(emulatorTooling || undefined);
       }
     }),
 );
@@ -1743,8 +1743,7 @@ describe("locating a device id across hosts", () => {
             defaultList.pipe(
               Effect.map((listed) => ({
                 ...listed,
-                detail: "Command-line Tools are missing.",
-                androidAvdsWithheld: true,
+                androidAvdsUnavailable: "Command-line Tools are missing.",
               })),
             ),
         }),
@@ -1760,8 +1759,7 @@ describe("locating a device id across hosts", () => {
           expect(opened).toMatchObject({ deviceId: "emulator-5554" });
           const state = yield* service.list;
           expect(state.hostStatuses[LOCAL_DEVICE_HOST_ID]).toMatchObject({
-            androidAvdsWithheld: true,
-            detail: "Command-line Tools are missing.",
+            androidAvdsUnavailable: "Command-line Tools are missing.",
           });
         }),
     ),

@@ -40,6 +40,7 @@ import {
   deviceHubReadiness,
   incompleteListings,
   isAndroidDiscoveryUncertain,
+  androidAvdsUnavailableReasons,
 } from "./DeviceSetup";
 import { DeviceWorkspace } from "./DeviceWorkspace";
 import { trackUserDeviceOpen } from "../preview/agentOpenedPreviews";
@@ -251,6 +252,7 @@ export function DevicePanel(props: {
         ]
       : [];
   });
+  const avdsUnavailable = androidAvdsUnavailableReasons(state);
   const unavailablePlatforms = state.hosts.flatMap((host) =>
     host.platforms
       .filter((platform) => !platform.available)
@@ -462,10 +464,16 @@ export function DevicePanel(props: {
                     ))}
                   </div>
                 ) : null}
-                {hostReady &&
-                !isAndroidDiscoveryUncertain(state) &&
-                !state.devices.some((device) => device.platform === "android") &&
-                !unavailablePlatforms.some((platform) => platform.platform === "android") ? (
+                {hostReady && avdsUnavailable.length > 0 ? (
+                  avdsUnavailable.map((reason) => (
+                    <p key={reason} className="max-w-sm text-xs">
+                      {reason}
+                    </p>
+                  ))
+                ) : hostReady &&
+                  !isAndroidDiscoveryUncertain(state) &&
+                  !state.devices.some((device) => device.platform === "android") &&
+                  !unavailablePlatforms.some((platform) => platform.platform === "android") ? (
                   <p className="max-w-sm text-xs">
                     <T>
                       No Android virtual devices found. Create one in Android Studio's Device

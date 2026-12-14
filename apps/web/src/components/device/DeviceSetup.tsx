@@ -38,10 +38,16 @@ export const incompleteListings = (
   );
 
 export const isAndroidDiscoveryUncertain = (state: DeviceServiceState) =>
-  Object.values(state.hostStatuses).some(
-    (status) =>
-      incompleteListings(status).includes("android") ||
-      (status.status === "ready" && status.androidAvdsWithheld === true),
+  Object.values(state.hostStatuses).some((status) =>
+    incompleteListings(status).includes("android"),
+  );
+
+/** Why ready hosts list none of their Android virtual devices (missing SDK tools). */
+export const androidAvdsUnavailableReasons = (state: DeviceServiceState) =>
+  Object.values(state.hostStatuses).flatMap((status) =>
+    status.status === "ready" && status.androidAvdsUnavailable
+      ? [status.androidAvdsUnavailable]
+      : [],
   );
 
 /**
@@ -99,6 +105,10 @@ export function platformSetupStatus(
   resolve: MessageResolver = m,
 ) {
   const hasDevices = state.devices.some((device) => device.platform === platform);
+  const avdsUnavailable = platform === "android" ? androidAvdsUnavailableReasons(state) : [];
+  if (!hasDevices && avdsUnavailable[0]) {
+    return { ready: false, message: avdsUnavailable[0] };
+  }
   if (platform === "android" && !hasDevices && isAndroidDiscoveryUncertain(state)) {
     return {
       ready: false,

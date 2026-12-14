@@ -233,7 +233,8 @@ export const makeDeviceHubOperations = (options: {
     const avdmanagerFailed =
       hubList.errors?.some((error) => error.message.startsWith(AVDMANAGER_LIST_FAILED)) ?? false;
     // The hub can resolve avdmanager from another SDK root, so only its failure confirms the gap.
-    const avdsUnbootable = typeof avdTooling === "string" && avdmanagerFailed;
+    const avdsUnavailable =
+      typeof avdTooling === "string" && avdmanagerFailed ? avdTooling : undefined;
     const avdsAvailable =
       avdTooling === true || (typeof avdTooling === "string" && !avdmanagerFailed);
     const warnings = hubList.errors?.filter(
@@ -254,7 +255,6 @@ export const makeDeviceHubOperations = (options: {
         const head = errorHead(error.error ?? "");
         return boundDiagnostics(head ? `${error.message} ${head}` : error.message);
       }) ?? [];
-    if (avdsUnbootable) details.push(avdTooling);
     let androidDiscoveryIncomplete = false;
     if (androidAvailable) {
       if (avdmanagerFailed) {
@@ -299,7 +299,7 @@ export const makeDeviceHubOperations = (options: {
       devices,
       detail: details.join("\n") || undefined,
       androidDiscoveryIncomplete,
-      ...(avdsUnbootable ? { androidAvdsWithheld: true } : {}),
+      ...(avdsUnavailable ? { androidAvdsUnavailable: avdsUnavailable } : {}),
       ...(simulatorsUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
     };
   }).pipe(Effect.withSpan("DeviceHubOperations.list"));
