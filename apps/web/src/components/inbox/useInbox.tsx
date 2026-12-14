@@ -32,7 +32,11 @@ import {
   InboxSettingsSchema,
   updateInboxHistory,
   rememberInboxPings,
+  rememberInboxEdits,
 } from "./inbox";
+import { useInboxPrefetch } from "./InboxOffline";
+
+const loadChanges = () => import("./InboxChanges");
 
 function usePreferences() {
   const gt = useGT();
@@ -77,7 +81,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
   const gt = useGT();
   const [settings, updateSettings] = usePreferences();
   const [history, updateHistory] = useLocalStorage("t3.inbox.history", {}, InboxHistory);
-  const { environments } = useEnvironments();
+  const { environments, networkStatus } = useEnvironments();
   const connected = useConnectedEnvironmentIds();
   const supported = environments.filter(
     ({ environmentId, serverConfig }) =>
@@ -106,12 +110,26 @@ function useInboxData(active: boolean, inSettings: boolean) {
   // A later page may still belong to the previous account while its refresh is pending.
   const accounts = new Map<EnvironmentId, string>();
   const exhausted = new Set<EnvironmentId>();
-  const results = query.values.filter(([id, result]) => {
+  const live = query.values.filter(([id, result]) => {
     if (failed.has(id) || exhausted.has(id)) return false;
     if (!result.hasMore) exhausted.add(id);
     if (!accounts.has(id)) accounts.set(id, result.accountId);
     return accounts.get(id) === result.accountId;
   });
+  const offline = backgroundSync && networkStatus === "offline" && !live.length;
+  const [saved, setSaved] = useState<typeof live>([]);
+  const [snapshot, setSnapshot] = useState<typeof query.values | null>(null);
+  if ((backgroundSync && snapshot !== query.values) || (!backgroundSync && snapshot !== null)) {
+    setSnapshot(backgroundSync ? query.values : null);
+    if (!backgroundSync) setSaved([]);
+    else if (networkStatus !== "offline" && !query.isPending) {
+      const seen = new Set<EnvironmentId>();
+      setSaved(live.filter(([id]) => !seen.has(id) && seen.add(id)));
+    }
+  }
+  const results = offline
+    ? saved.filter(([id]) => environments.some(({ environmentId }) => environmentId === id))
+    : live;
   const missingNotifications = new Set<string>();
   const incompleteAccounts = new Set<string>();
   for (const [, result] of results) {
@@ -129,12 +147,13 @@ function useInboxData(active: boolean, inSettings: boolean) {
   useEffect(() => {
     if (query.values.length > 0) rememberPings();
   }, [query.values]);
+  useInboxPrefetch(items, backgroundSync, offline);
   const sections = groupInboxItems(settings, items);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [failure, setFailure] = useState<string | null>(null);
   const markDone = useAtomCommand(pullRequestEnvironment.inboxDone);
   function canMarkDone(item: InboxItem) {
-    return item.threadId !== null || !missingNotifications.has(item.accountId);
+    return !offline && (item.threadId !== null || !missingNotifications.has(item.accountId));
   }
   async function done(item: InboxItem) {
     if (pending.has(item.id) || !canMarkDone(item)) return;
@@ -156,6 +175,12 @@ function useInboxData(active: boolean, inSettings: boolean) {
       }
     }
     updateHistory((current) => updateInboxHistory(current, item, "done"));
+    if (item.type === "pullRequest" && item.projectId && item.headOid) {
+      const edits = await loadChanges()
+        .then(({ readInboxEdits }) => readInboxEdits(item))
+        .catch(() => null);
+      if (edits) updateHistory((current) => rememberInboxEdits(current, item, edits));
+    }
   }
   function later(item: InboxItem) {
     updateHistory((current) => updateInboxHistory(current, item, "later"));
@@ -184,7 +209,9 @@ function useInboxData(active: boolean, inSettings: boolean) {
   }, [backgroundSync]);
 
   const lastPages = new Map(results);
-  const more = [...lastPages].filter(([id, page]) => page.hasMore && (pages.get(id) ?? 1) < 1000);
+  const more = offline
+    ? []
+    : [...lastPages].filter(([id, page]) => page.hasMore && (pages.get(id) ?? 1) < 1000);
   function loadMore() {
     if (query.isPending) return;
     setPages((current) => {
@@ -208,25 +235,30 @@ function useInboxData(active: boolean, inSettings: boolean) {
     const timer = setTimeout(advance, ownIssues || ownPullRequests ? 2_000 : 250);
     return () => clearTimeout(timer);
   }, [nextCountPage, ownIssues, ownPullRequests]);
-  const error =
-    failure ??
-    query.error?.message ??
-    (missingNotifications.size > 0
-      ? gt`GitHub notifications are unavailable. Refresh before marking your own items done.`
-      : partial
-        ? gt`Some GitHub data is unavailable. Refresh to retry.`
-        : null) ??
-    (allowed.size === 0 && active ? gt`Connect to an environment with GitHub inbox access.` : null);
+  const error = offline
+    ? null
+    : (failure ??
+      query.error?.message ??
+      (missingNotifications.size > 0
+        ? gt`GitHub notifications are unavailable. Refresh before marking your own items done.`
+        : partial
+          ? gt`Some GitHub data is unavailable. Refresh to retry.`
+          : null) ??
+      (allowed.size === 0 && active
+        ? gt`Connect to an environment with GitHub inbox access.`
+        : null));
   return {
     ...sections,
     accounts: [...new Set(accounts.values())],
     hasFailedSources: failed.size > 0 || partial,
-    partial: partial || results.some(([, result]) => result.truncated),
+    partial:
+      partial || results.some(([, result]) => result.truncated || (offline && result.hasMore)),
     incompleteAccounts,
     canMarkDone,
     suggestions: inboxSuggestions(inSettings ? results : []),
     pages,
-    available: allowed.size > 0,
+    offline,
+    available: allowed.size > 0 || results.length > 0,
     settings,
     updateSettings,
     pending,
@@ -262,7 +294,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
       lastSeen.current.clear();
       return;
     }
-    if (data.loading) return;
+    if (data.loading || data.offline) return;
     const mode = getClientSettings().notificationMode;
     const canNotify =
       hasDesktopNotifications(mode) &&
@@ -321,6 +353,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     data.accounts,
     data.groups,
     data.loading,
+    data.offline,
     data.settings.backgroundSync,
     data.pages,
     data.hasFailedSources,
@@ -334,6 +367,25 @@ export function useInbox() {
   const value = useContext(InboxContext);
   if (!value) throw new Error("InboxProvider is missing");
   return value;
+}
+
+export function useInboxActivity(
+  environmentId: EnvironmentId,
+  repository: string | null,
+  number: number,
+) {
+  const inbox = useContext(InboxContext);
+  if (!inbox || !repository) return null;
+  for (const { items } of inbox.groups) {
+    const match = items.find(
+      (item) =>
+        item.environmentId === environmentId &&
+        item.number === number &&
+        item.repository.toLowerCase() === repository.toLowerCase(),
+    );
+    if (match) return { viewer: match.viewer, doneAt: match.doneAt };
+  }
+  return null;
 }
 
 export function useInboxSettings() {

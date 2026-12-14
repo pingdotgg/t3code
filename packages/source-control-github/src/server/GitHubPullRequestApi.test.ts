@@ -742,6 +742,8 @@ it.effect(
 
 layer("GitHubPullRequestApi.layer", (it) => {
   const avatarUrl = "https://avatars.githubusercontent.com/u/42?v=4";
+  const noComments = { comments: { nodes: [] } };
+  const noCommits = { headRefOid: "abc123", commits: { nodes: [] } };
   const inboxThread = (number: number, type: string) => ({
     id: String(100 + number),
     unread: false,
@@ -771,8 +773,25 @@ layer("GitHubPullRequestApi.layer", (it) => {
           updated_at: "2026-07-02T00:00:00Z",
         };
         const author = { __typename: "Bot", login: "dependabot", avatarUrl };
+        const me = { __typename: "User", login: "me", avatarUrl };
+        const lastCommentAt = "2026-07-01T04:00:00Z";
+        const lastCommitAt = "2026-07-01T05:00:00Z";
+        const comments = {
+          nodes: [
+            null,
+            { viewerDidAuthor: false, createdAt: lastCommentAt },
+            { viewerDidAuthor: true, createdAt: work.updated_at },
+          ],
+        };
+        const commits = {
+          nodes: [
+            { commit: { author: { user: { login: "alice" } }, committedDate: lastCommitAt } },
+            { commit: { author: { user: { login: "bob" } }, committedDate: lastCommentAt } },
+            { commit: { author: { user: { login: "Me" } }, committedDate: work.updated_at } },
+            { commit: { author: { user: null }, committedDate: work.updated_at } },
+          ],
+        };
         route(
-          ["user", { id: 42, login: "me" }],
           [
             "notifications?",
             [
@@ -796,10 +815,22 @@ layer("GitHubPullRequestApi.layer", (it) => {
             "issueOrPullRequest",
             {
               data: {
-                _0_repository: { issueOrPullRequest: { __typename: "PullRequest", author } },
+                _0_repository: {
+                  issueOrPullRequest: { __typename: "Issue", author: me, comments },
+                },
                 _1_repository: {
                   issueOrPullRequest: {
+                    __typename: "PullRequest",
+                    author,
+                    comments,
+                    commits,
+                    headRefOid: "abcdef",
+                  },
+                },
+                _2_repository: {
+                  issueOrPullRequest: {
                     __typename: "Issue",
+                    ...noComments,
                     author: {
                       ...author,
                       login: "another[bot]",
@@ -807,9 +838,19 @@ layer("GitHubPullRequestApi.layer", (it) => {
                     },
                   },
                 },
+                _3_repository: {
+                  issueOrPullRequest: {
+                    __typename: "PullRequest",
+                    author: me,
+                    comments: { nodes: [{ viewerDidAuthor: true, createdAt: work.updated_at }] },
+                    commits,
+                    headRefOid: "def456",
+                  },
+                },
               },
             },
           ],
+          ["user", { id: 42, login: "me" }],
         );
         const inbox = yield* GitHubInbox.make;
         const page = yield* inbox.list({ ownIssues: true, ownPullRequests: true, page: 2 });
@@ -832,6 +873,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
               authorAvatarUrl: avatarUrl,
               reason: "mention",
               updatedAt: work.updated_at,
+              lastCommentAt,
             },
             {
               number: 2,
@@ -840,6 +882,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
               authorAvatarUrl: avatarUrl,
               type: "pullRequest",
               url: "https://github.com/acme/web/pull/2",
+              lastCommentAt,
+              lastCommitAt,
+              headOid: "abcdef",
             },
             { number: 3, threadId: "103", author: "another[bot]", type: "issue" },
             {
@@ -848,10 +893,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
               author: "me",
               authorAvatarUrl: avatarUrl,
               type: "pullRequest",
+              lastCommitAt,
+              headOid: "def456",
             },
           ],
         });
+        expect(page.entries[0]).not.toHaveProperty("headOid");
         expect(page.entries[2]).not.toHaveProperty("authorAvatarUrl");
+        expect(page.entries[3]).not.toHaveProperty("lastCommentAt");
         expect(mockedExecute.mock.calls.filter(([call]) => call.kind === "graphql")).toHaveLength(
           1,
         );
@@ -977,7 +1026,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ),
       );
       route(
-        ["user", { id: 42, login: "me" }],
         ["notifications?", [inboxThread(7, "Issue")]],
         ["search/issues?", { items: null }],
         [
@@ -987,12 +1035,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
               _0_repository: {
                 issueOrPullRequest: {
                   __typename: "Issue",
+                  ...noComments,
                   author: { __typename: "User", login: "alice", avatarUrl },
                 },
               },
             },
           },
         ],
+        ["user", { id: 42, login: "me" }],
       );
       const inbox = yield* GitHubInbox.make;
       expect(yield* inbox.list({ ownIssues: false, ownPullRequests: true })).toMatchObject({
@@ -1016,7 +1066,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const input = { ownIssues: false, ownPullRequests: false };
       for (const type of ["NOT_FOUND", "FORBIDDEN", "INTERNAL", "RATE_LIMITED"]) {
         route(
-          ["user", { id: 42, login: "me" }],
           ["notifications?", [inboxThread(7, "Issue"), inboxThread(8, "PullRequest")]],
           [
             "issueOrPullRequest",
@@ -1026,6 +1075,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
                 _1_repository: {
                   issueOrPullRequest: {
                     __typename: "PullRequest",
+                    ...noComments,
+                    ...noCommits,
                     author: { __typename: "User", login: "alice", avatarUrl },
                   },
                 },
@@ -1033,6 +1084,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
               errors: [{ type, path: ["_0_repository"], message: "Lookup failed" }],
             },
           ],
+          ["user", { id: 42, login: "me" }],
         );
         const page = yield* inbox.list(input);
         expect(page.entries).toMatchObject([
@@ -1047,6 +1099,56 @@ layer("GitHubPullRequestApi.layer", (it) => {
           expect(page).not.toHaveProperty("partial");
         }
       }
+    }),
+  );
+
+  it.effect("batches activity for a full page of notifications and distinct authored work", () =>
+    Effect.gen(function* () {
+      const threads = Array.from({ length: 100 }, (_, index) =>
+        inboxThread(index + 1, "PullRequest"),
+      );
+      const items = threads.map((thread, index) => ({
+        number: index + 101,
+        repository_url: "https://api.github.com/repos/acme/web",
+        title: thread.subject.title,
+        updated_at: thread.updated_at,
+        pull_request: {},
+      }));
+      const repository = {
+        issueOrPullRequest: {
+          __typename: "PullRequest",
+          author: null,
+          headRefOid: "abc123",
+          comments: {
+            nodes: Array.from({ length: 10 }, () => ({
+              createdAt: "2026-07-01T00:00:00Z",
+              viewerDidAuthor: false,
+            })),
+          },
+          commits: {
+            nodes: Array.from({ length: 10 }, () => ({
+              commit: {
+                committedDate: "2026-07-01T00:00:00Z",
+                author: { user: { login: "alice" } },
+              },
+            })),
+          },
+        },
+      };
+      const data = Object.fromEntries(
+        Array.from({ length: 50 }, (_, index) => [`_${index}_repository`, repository]),
+      );
+      route(
+        ["notifications?", threads],
+        ["search/issues?", { items }],
+        ["issueOrPullRequest", { data }],
+        ["user", { id: 42, login: "me" }],
+      );
+      const inbox = yield* GitHubInbox.make;
+      const page = yield* inbox.list({ ownIssues: false, ownPullRequests: true });
+      expect(page.entries).toHaveLength(200);
+      expect(page.entries.every((item) => item.lastCommitAt && item.lastCommentAt)).toBe(true);
+      expect(variablesOf("issueOrPullRequest")).toHaveLength(4);
     }),
   );
 

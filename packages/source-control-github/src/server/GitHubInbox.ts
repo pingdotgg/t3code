@@ -14,7 +14,7 @@ import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
-import { InboxGraphQLGroup } from "./inbox.graphql.ts";
+import { InboxGraphQLGroup, type Issue, type PullRequest } from "./inbox.graphql.ts";
 
 const host = "github.com";
 // GitHub notifications require a personal credential before the account is verified and pinned.
@@ -107,6 +107,40 @@ function avatar(url: string | undefined) {
   return url?.startsWith("https://avatars.githubusercontent.com/") ? { authorAvatarUrl: url } : {};
 }
 
+function enrich(item: InboxEntry, node: Issue | PullRequest, viewer: string): InboxEntry {
+  const actor = node.author;
+  const author =
+    actor?.__typename === "Bot" && !actor.login.endsWith("[bot]")
+      ? `${actor.login}[bot]`
+      : actor?.login;
+  let lastCommentAt: string | undefined;
+  for (const comment of node.comments.nodes ?? []) {
+    if (
+      comment &&
+      !comment.viewerDidAuthor &&
+      (!lastCommentAt || comment.createdAt > lastCommentAt)
+    )
+      lastCommentAt = comment.createdAt;
+  }
+  let lastCommitAt: string | undefined;
+  if (node.__typename === "PullRequest") {
+    for (const row of node.commits.nodes ?? []) {
+      const commit = row?.commit;
+      const login = commit?.author?.user?.login;
+      if (!commit || !login || login.toLowerCase() === viewer.toLowerCase()) continue;
+      if (!lastCommitAt || commit.committedDate > lastCommitAt) lastCommitAt = commit.committedDate;
+    }
+  }
+  return {
+    ...item,
+    author: item.author ?? author ?? null,
+    ...avatar(actor?.avatarUrl),
+    ...(lastCommentAt && { lastCommentAt }),
+    ...(lastCommitAt && { lastCommitAt }),
+    ...(node.__typename === "PullRequest" && { headOid: node.headRefOid }),
+  };
+}
+
 const itemKey = (item: InboxEntry) => `${item.repository.toLowerCase()}/${item.number}`;
 const hasNext = (response: GitHubRest.GitHubRestResponse) =>
   response.headers["link"]?.includes('rel="next"') === true;
@@ -117,7 +151,7 @@ export const make = Effect.gen(function* () {
   const client = yield* GraphQLClient.make(
     InboxGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
   ).pipe(Effect.provide(GitHubGraphQlClient.layer));
-  const authors = GraphQLResolver.aliased(client.InboxAuthor, {
+  const activity = GraphQLResolver.aliased(client.InboxActivity, {
     batchKey: GitHubGraphQlClient.batchKey,
   }).pipe(RequestResolver.batchN(50));
 
@@ -205,35 +239,30 @@ export const make = Effect.gen(function* () {
           if (Result.isFailure(notificationsResult) && !own)
             return yield* notificationsResult.failure;
           const extras = new Map(own?.entries.map((item) => [itemKey(item), item]));
-          const rows = pending?.entries ?? [];
+          const rows = (pending?.entries ?? []).map((item) => {
+            const key = itemKey(item);
+            const extra = extras.get(key);
+            if (!extra) return item;
+            extras.delete(key);
+            return {
+              ...item,
+              author: viewer,
+              ...avatar(extra.authorAvatarUrl),
+              updatedAt: extra.updatedAt > item.updatedAt ? extra.updatedAt : item.updatedAt,
+            };
+          });
+          rows.push(...extras.values());
           const enriched = yield* Effect.all(
             rows.map((item) => {
-              const key = itemKey(item);
-              const extra = extras.get(key);
-              if (extra) {
-                extras.delete(key);
-                return Effect.succeed({
-                  ...item,
-                  author: viewer,
-                  ...avatar(extra.authorAvatarUrl),
-                  updatedAt: extra.updatedAt > item.updatedAt ? extra.updatedAt : item.updatedAt,
-                });
-              }
               const [owner, name] = item.repository.split("/");
               return GraphQLResolver.request(
                 { owner: owner!, name: name!, number: item.number },
-                authors,
+                activity,
               ).pipe(
-                GitHubGraphQlClient.call({ host, operation: "inboxAuthors", allowReserve: false }),
+                GitHubGraphQlClient.call({ host, operation: "inboxActivity", allowReserve: false }),
                 Effect.map((result) => {
                   const node = result.repository?.issueOrPullRequest;
-                  const actor = node && "author" in node ? node.author : null;
-                  if (!actor) return item;
-                  const author =
-                    actor.__typename === "Bot" && !actor.login.endsWith("[bot]")
-                      ? `${actor.login}[bot]`
-                      : actor.login;
-                  return { ...item, author, ...avatar(actor.avatarUrl) };
+                  return node && "author" in node ? enrich(item, node, viewer) : item;
                 }),
                 // A transient failure must not advance the client's notification watermark.
                 Effect.catchTags({
@@ -263,7 +292,7 @@ export const make = Effect.gen(function* () {
           return {
             viewer,
             accountId,
-            entries: [...entries, ...extras.values()],
+            entries,
             hasMore: Boolean(pending?.hasMore || own?.hasMore),
             ...(own?.truncated && { truncated: true as const }),
             ...(Object.keys(partial).length > 0 && { partial }),

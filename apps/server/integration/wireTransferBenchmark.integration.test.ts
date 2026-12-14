@@ -1450,6 +1450,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.succeed(TerminalManager.TerminalManager, terminalManager),
         Layer.mock(Orchestrator.OrchestratorV2)({}),
         Layer.mock(PullRequestService.PullRequestService)({
+          withRoutingCredential: (_, operation) => operation,
           diff: () => Effect.succeed(prDiffFixture),
         }),
         Layer.mock(ServerBrowser.ServerBrowser)({

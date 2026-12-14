@@ -13,19 +13,80 @@ export const Actor = Schema.Struct({
 })
 export interface Actor extends Schema.Struct.Type<typeof Actor.fields> {}
 
+/** Represents a comment on an Issue. */
+export const IssueComment = Schema.Struct({
+  /** Identifies the date and time when the object was created. */
+  createdAt: Shared.DateTime,
+  /** Did the viewer author this comment. */
+  viewerDidAuthor: Schema.Boolean
+})
+export interface IssueComment extends Schema.Struct.Type<typeof IssueComment.fields> {}
+
+/** The connection type for IssueComment. */
+export const IssueCommentConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(IssueComment)))
+})
+export interface IssueCommentConnection extends Schema.Struct.Type<typeof IssueCommentConnection.fields> {}
+
 /** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
 export const Issue = Schema.Struct({
   __typename: Schema.Literal("Issue"),
   /** The actor who authored the comment. */
-  author: Schema.NullOr(Actor)
+  author: Schema.NullOr(Actor),
+  /** A list of comments associated with the Issue. */
+  comments: IssueCommentConnection
 })
 export interface Issue extends Schema.Struct.Type<typeof Issue.fields> {}
+
+/** A user is an individual's account on GitHub that owns repositories and can make new content. */
+export const User = Schema.Struct({
+  /** The username used to login. */
+  login: Schema.String
+})
+export interface User extends Schema.Struct.Type<typeof User.fields> {}
+
+/** Represents an actor in a Git commit (ie. an author or committer). */
+export const GitActor = Schema.Struct({
+  /** The GitHub user corresponding to the email field. Null if no such user exists. */
+  user: Schema.NullOr(User)
+})
+export interface GitActor extends Schema.Struct.Type<typeof GitActor.fields> {}
+
+/** Represents a Git commit. */
+export const Commit = Schema.Struct({
+  /** The datetime when this commit was committed. */
+  committedDate: Shared.DateTime,
+  /** Authorship details of the commit. */
+  author: Schema.NullOr(GitActor)
+})
+export interface Commit extends Schema.Struct.Type<typeof Commit.fields> {}
+
+/** Represents a Git commit part of a pull request. */
+export const PullRequestCommit = Schema.Struct({
+  /** The Git commit object */
+  commit: Commit
+})
+export interface PullRequestCommit extends Schema.Struct.Type<typeof PullRequestCommit.fields> {}
+
+/** The connection type for PullRequestCommit. */
+export const PullRequestCommitConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestCommit)))
+})
+export interface PullRequestCommitConnection extends Schema.Struct.Type<typeof PullRequestCommitConnection.fields> {}
 
 /** A repository pull request. */
 export const PullRequest = Schema.Struct({
   __typename: Schema.Literal("PullRequest"),
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID,
+  /** A list of commits present in this pull request's head branch not present in the base branch. */
+  commits: PullRequestCommitConnection,
   /** The actor who authored the comment. */
-  author: Schema.NullOr(Actor)
+  author: Schema.NullOr(Actor),
+  /** A list of comments associated with the pull request. */
+  comments: IssueCommentConnection
 })
 export interface PullRequest extends Schema.Struct.Type<typeof PullRequest.fields> {}
 
@@ -46,8 +107,8 @@ export const Repository = Schema.Struct({
 })
 export interface Repository extends Schema.Struct.Type<typeof Repository.fields> {}
 
-/** `query InboxAuthor` */
-export const InboxAuthor = GraphQL.query("InboxAuthor", {
+/** `query InboxActivity` */
+export const InboxActivity = GraphQL.query("InboxActivity", {
   document: {
     variables: [
       { name: "owner", body: "String!" },
@@ -55,7 +116,7 @@ export const InboxAuthor = GraphQL.query("InboxAuthor", {
       { name: "number", body: "Int!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{author{__typename login avatarUrl}}...on PullRequest{author{__typename login avatarUrl}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{author{__typename login avatarUrl}comments(last:10){nodes{createdAt viewerDidAuthor}}}...on PullRequest{headRefOid commits(last:10){nodes{commit{committedDate author{user{login}}}}}author{__typename login avatarUrl}comments(last:10){nodes{createdAt viewerDidAuthor}}}}}"] }
     ],
     fragments: []
   },
@@ -69,10 +130,10 @@ export const InboxAuthor = GraphQL.query("InboxAuthor", {
     repository: Schema.NullOr(Repository)
   })
 })
-export declare namespace InboxAuthor {
-  export type Variables = typeof InboxAuthor.variables.Type
-  export type Result = typeof InboxAuthor.result.Type
+export declare namespace InboxActivity {
+  export type Variables = typeof InboxActivity.variables.Type
+  export type Result = typeof InboxActivity.result.Type
 }
 
 /** Every operation in inbox.graphql. */
-export const InboxGraphQLGroup = GraphQLGroup.make(InboxAuthor)
+export const InboxGraphQLGroup = GraphQLGroup.make(InboxActivity)

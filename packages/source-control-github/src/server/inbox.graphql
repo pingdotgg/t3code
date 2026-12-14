@@ -1,4 +1,4 @@
-query InboxAuthor($owner: String!, $name: String!, $number: Int!) {
+query InboxActivity($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issueOrPullRequest(number: $number) {
       ... on Issue {
@@ -6,11 +6,36 @@ query InboxAuthor($owner: String!, $name: String!, $number: Int!) {
           login
           avatarUrl
         }
+        comments(last: 10) {
+          nodes {
+            createdAt
+            viewerDidAuthor
+          }
+        }
       }
       ... on PullRequest {
+        headRefOid
+        commits(last: 10) {
+          nodes {
+            commit {
+              committedDate
+              author {
+                user {
+                  login
+                }
+              }
+            }
+          }
+        }
         author {
           login
           avatarUrl
+        }
+        comments(last: 10) {
+          nodes {
+            createdAt
+            viewerDidAuthor
+          }
         }
       }
     }

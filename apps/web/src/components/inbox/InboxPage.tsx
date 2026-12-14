@@ -7,6 +7,8 @@ import {
   ClockIcon,
   ExternalLinkIcon,
   EyeIcon,
+  FileDiffIcon,
+  MessageSquareIcon,
   InboxIcon,
   Maximize2Icon,
   PanelRightIcon,
@@ -40,7 +42,6 @@ import {
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "../chat/composerFocusRedirect";
 import { loadIssueDetailPanel, loadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
-import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import {
   PULL_REQUEST_PAGE_ROW_CLASS,
@@ -48,9 +49,7 @@ import {
   PULL_REQUEST_ROW_NUMBER_CLASS,
   PullRequestRowLines,
 } from "../pullRequest/PullRequestListRow";
-import { guideRunKey, useGuideRunStore } from "../pullRequest/guide/guideRunStore";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -60,6 +59,9 @@ import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import type { InboxItem } from "./inbox";
 import { useInbox } from "./useInbox";
+import { InboxOfflinePreview } from "./InboxOffline";
+
+const InboxChanges = lazy(async () => ({ default: (await import("./InboxChanges")).InboxChanges }));
 
 const IssueDetailPanel = lazy(loadIssueDetailPanel);
 const PullRequestDetailPanel = lazy(loadPullRequestDetailPanel);
@@ -146,16 +148,25 @@ function InboxRow({
   active,
   environment,
   select,
+  changes,
   actions,
 }: {
   item: InboxItem;
   active: boolean;
   environment: string | undefined;
   select: (item: InboxItem) => void;
+  changes: () => void;
   actions: React.ReactNode;
 }) {
   const gt = useGT();
   const issue = item.type === "issue";
+  const since = item.doneAt ? Date.parse(item.doneAt) : 0;
+  const newComment = item.lastCommentAt && Date.parse(item.lastCommentAt) > since;
+  const newCode =
+    !issue &&
+    item.lastCommitAt &&
+    Date.parse(item.lastCommitAt) > since &&
+    (!item.doneHead || item.headOid !== item.doneHead);
   const Icon = issue ? IssueGlyph.issue : PullRequestGlyph.pullRequest;
   return (
     <li
@@ -183,6 +194,14 @@ function InboxRow({
           number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>#{item.number}</span>}
           signals={
             <>
+              {newComment ? (
+                <SharedTooltipTrigger label={gt`New comments`} render={<span />}>
+                  <MessageSquareIcon
+                    className="size-3.5 text-info-foreground"
+                    aria-label={gt`New comments`}
+                  />
+                </SharedTooltipTrigger>
+              ) : null}
               {item.newPings.includes("mention") ? (
                 <SharedTooltipTrigger label={gt`Mention`} render={<span />}>
                   <AtSignIcon className="size-3.5 text-info-foreground" aria-label={gt`Mention`} />
@@ -221,6 +240,11 @@ function InboxRow({
           updatedAt={item.updatedAt}
         />
       </button>
+      {newCode ? (
+        <InboxButton label={item.edits ? gt`Changes since Done` : gt`Code`} onClick={changes}>
+          <FileDiffIcon className="text-info-foreground" />
+        </InboxButton>
+      ) : null}
       {actions}
     </li>
   );
@@ -243,53 +267,43 @@ export function InboxPage() {
     loadMore,
     canMarkDone,
     partial,
+    offline,
   } = useInbox();
+  type Tab = { id: string; view: "timeline" | "code" | "changes" };
+  const [tabs, setTabs] = useState<Tab[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [cursor, setCursor] = useState<{ id: string; index: number } | null>(null);
   const [preview, setPreview] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const items = groups.flatMap(({ items }) => items);
   const index = items.findIndex((item) => item.id === cursor?.id);
   const current = index === -1 ? Math.min(cursor?.index ?? 0, items.length - 1) : index;
-  const selected = items[current];
-  const target = preview && selected ? detailTarget(selected) : null;
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const openTabs = tabs.filter((tab) => byId.get(tab.id)?.projectId != null);
+  if (!loading && !error && tabs.length !== openTabs.length) {
+    setTabs(openTabs);
+    if (!openTabs.some((tab) => tab.id === activeId)) setActiveId(null);
+  }
+  const active = openTabs.find((tab) => tab.id === activeId);
+  const selected = active ? byId.get(active.id) : items[current];
+  const target = (active || preview) && selected ? detailTarget(selected) : null;
   const labels = new Map(environments.map((env) => [env.environmentId, env.label]));
-  const open = (item: InboxItem, code = false) => {
-    const detail = detailTarget(item);
-    if (!detail) {
-      void openLink(code ? item.url + "/files" : item.url).catch(console.error);
+  const open = (item: InboxItem, view: Tab["view"] = "timeline") => {
+    if (item.projectId === null) {
+      void openLink(view === "timeline" ? item.url : item.url + "/files").catch(console.error);
       return;
     }
-    const selection = {
-      selectedEnvironmentId: item.environmentId,
-      selectedProjectId: detail.reference.projectId,
-      selectedHost: item.host,
-    };
-    if (detail.type === "issue") {
-      void navigate({
-        to: "/issues",
-        search: {
-          ...readIssueListPreferences(),
-          ...selection,
-          tracker,
-          scope: detail.reference.scope,
-          key: detail.reference.key,
-        },
-      });
-    } else {
-      if (code)
-        useGuideRunStore
-          .getState()
-          .showPageDetailTab(guideRunKey(item.environmentId, detail.reference), "code");
-      void navigate({
-        to: "/pull-requests",
-        search: {
-          ...readPullRequestListPreferences(),
-          ...selection,
-          repository: item.repository,
-          number: item.number,
-        },
-      });
-    }
+    const tab = { id: item.id, view };
+    setTabs(
+      openTabs.some((other) => other.id === tab.id)
+        ? openTabs.map((other) => (other.id === tab.id ? tab : other))
+        : [...openTabs, tab],
+    );
+    setActiveId(item.id);
+  };
+  const close = (id: string) => {
+    setTabs(openTabs.filter((tab) => tab.id !== id));
+    if (id === activeId) setActiveId(null);
   };
   const select = (item: InboxItem) => {
     setCursor({ id: item.id, index: items.indexOf(item) });
@@ -322,7 +336,9 @@ export function InboxPage() {
     )
       return;
     const key = event.key.toLowerCase();
-    const focused = element.closest<HTMLElement>("[data-inbox-row]")?.dataset.inboxRow;
+    const focused = active
+      ? undefined
+      : element.closest<HTMLElement>("[data-inbox-row]")?.dataset.inboxRow;
     const row = focused ? items.find((item) => item.id === focused) : selected;
     if (!row) return;
     if (event.shiftKey) {
@@ -331,10 +347,14 @@ export function InboxPage() {
         event.repeat ||
         pending.has(row.id) ||
         !canMarkDone(row) ||
-        (!focused && !cursor)
+        (!focused && !cursor && !active)
       )
         return;
       done(row);
+    } else if (active) {
+      if (key === "escape") close(active.id);
+      else if (key === "c" && row.type === "pullRequest" && !event.repeat) open(row, "code");
+      else return;
     } else if (key === "j" || key === "k") {
       const from = focused ? items.indexOf(row) : cursor ? current : -1;
       const next = Math.min(items.length - 1, Math.max(0, from + (key === "j" ? 1 : -1)));
@@ -358,7 +378,7 @@ export function InboxPage() {
     ) {
       open(row);
     } else if (key === "c" && row.type === "pullRequest" && !event.repeat) {
-      open(row, true);
+      open(row, "code");
     } else return;
     event.preventDefault();
   });
@@ -398,7 +418,12 @@ export function InboxPage() {
           className="flex items-center gap-1 [-webkit-app-region:no-drag]"
           data-workspace-titlebar-controls
         >
-          <InboxButton label={gt`Refresh`} disabled={loading} onClick={refresh}>
+          {offline ? (
+            <Badge variant="secondary">
+              <T>Offline</T>
+            </Badge>
+          ) : null}
+          <InboxButton label={gt`Refresh`} disabled={loading || offline} onClick={refresh}>
             {loading ? <Spinner /> : <RefreshCwIcon />}
           </InboxButton>
           <InboxButton
@@ -411,19 +436,61 @@ export function InboxPage() {
             label={gt`Toggle preview`}
             aria-pressed={target !== null}
             aria-keyshortcuts="S"
-            disabled={selected?.projectId == null}
+            disabled={!!active || selected?.projectId == null}
             onClick={showPreview}
           >
             <PanelRightIcon />
           </InboxButton>
         </div>
       </WorkspacePageHeader>
+      {openTabs.length ? (
+        <div
+          role="group"
+          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1"
+          aria-label={gt`Inbox`}
+        >
+          <Button
+            size="sm"
+            variant={active ? "ghost-muted" : "secondary"}
+            onClick={() => setActiveId(null)}
+          >
+            <InboxIcon />
+            <T>Inbox</T>
+          </Button>
+          {openTabs.map(({ id }) => {
+            const item = byId.get(id)!;
+            return (
+              <div
+                key={id}
+                className={cn(
+                  "flex shrink-0 items-center rounded-md",
+                  activeId === id && "bg-accent",
+                )}
+              >
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-current={activeId === id || undefined}
+                  onClick={() => setActiveId(id)}
+                >
+                  <span className="max-w-48 truncate">
+                    {item.repository} #{item.number}
+                  </span>
+                </Button>
+                <InboxButton label={gt`Close`} onClick={() => close(id)}>
+                  <XIcon />
+                </InboxButton>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
       <div className="flex min-h-0 flex-1">
         <div
           ref={list}
           className={cn(
             "min-h-0 min-w-0 flex-1 overflow-y-auto",
-            target && "hidden @[52rem]/inbox:block @[52rem]/inbox:flex-[2]",
+            active ? "hidden" : target && "hidden @[52rem]/inbox:block @[52rem]/inbox:flex-[2]",
           )}
         >
           <WorkspacePageContainer className="min-h-full gap-4">
@@ -472,6 +539,7 @@ export function InboxPage() {
                         active={item === selected && cursor !== null}
                         environment={labels.size > 1 ? labels.get(item.environmentId) : undefined}
                         select={select}
+                        changes={() => open(item, item.edits ? "changes" : "code")}
                         actions={actions(item)}
                       />
                     ))}
@@ -491,20 +559,49 @@ export function InboxPage() {
         {target && selected ? (
           <aside className="flex min-h-0 min-w-0 flex-[3] flex-col overflow-hidden @[52rem]/inbox:border-s">
             <div className="flex items-center gap-2 border-b px-2 py-1.5">
-              <InboxButton label={gt`Close preview`} onClick={() => setPreview(false)}>
+              <InboxButton
+                label={active ? gt`Close` : gt`Close preview`}
+                onClick={() => (active ? close(active.id) : setPreview(false))}
+              >
                 <XIcon />
               </InboxButton>
               <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                 {selected.repository} #{selected.number}
               </span>
+              {active?.view === "changes" ? (
+                <Button size="sm" variant="outline" onClick={() => open(selected, "code")}>
+                  <T>Code</T>
+                </Button>
+              ) : null}
               {actions(selected)}
-              <InboxButton label={gt`Open`} onClick={() => open(selected)}>
-                <Maximize2Icon />
-              </InboxButton>
+              {active ? (
+                <InboxButton
+                  label={gt`Open on GitHub`}
+                  onClick={() => void openLink(selected.url).catch(console.error)}
+                >
+                  <ExternalLinkIcon />
+                </InboxButton>
+              ) : (
+                <InboxButton label={gt`Open`} onClick={() => open(selected)}>
+                  <Maximize2Icon />
+                </InboxButton>
+              )}
             </div>
             <div className="min-h-0 flex-1">
               <Suspense fallback={<Spinner />}>
-                {target.type === "issue" ? (
+                {offline ? (
+                  <InboxOfflinePreview item={selected} />
+                ) : active?.view === "changes" && selected.edits ? (
+                  <InboxChanges
+                    key={JSON.stringify([
+                      selected.id,
+                      selected.environmentId,
+                      selected.projectId,
+                      selected.updatedAt,
+                    ])}
+                    item={selected}
+                  />
+                ) : target.type === "issue" ? (
                   <IssueDetailPanel
                     key={selected.id}
                     environmentId={selected.environmentId}
@@ -512,12 +609,12 @@ export function InboxPage() {
                   />
                 ) : (
                   <PullRequestDetailPanel
-                    key={selected.id}
+                    key={selected.id + (active?.view ?? "preview")}
                     environmentId={selected.environmentId}
                     reference={target.reference}
                     shortcutsEnabled={false}
                     getShortcutContext={shortcutContext}
-                    initialTab="timeline"
+                    initialTab={active?.view === "code" ? "code" : "timeline"}
                   />
                 )}
               </Suspense>
@@ -525,7 +622,7 @@ export function InboxPage() {
           </aside>
         ) : null}
       </div>
-      {items.length > 0 ? (
+      {items.length > 0 && !active ? (
         <footer className="hidden items-center justify-center gap-4 border-t px-3 py-2 text-xs text-muted-foreground @[40rem]/inbox:flex pointer-coarse:hidden">
           <span className="flex items-center gap-1">
             <Kbd>J</Kbd>

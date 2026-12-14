@@ -52,6 +52,8 @@ import { useOpenLink } from "~/browser/useOpenLink";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
+import { InboxActivityDot, newActivityFilter, useInboxNavigation } from "../inbox/InboxActivity";
+import { useInboxActivity } from "../inbox/useInbox";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
@@ -491,6 +493,7 @@ export function IssueDetailPanel({
         ]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoringScroll = useRef(false);
+  const stopRestoring = useRef<(() => void) | null>(null);
   const editTitleButtonRef = useRef<HTMLButtonElement>(null);
   const titleFormRef = useRef<HTMLFormElement>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
@@ -501,10 +504,41 @@ export function IssueDetailPanel({
     const scrollTop = issueScrollPositions.get(scrollKey) ?? 0;
     if (scrollTop === 0) return;
     restoringScroll.current = true;
-    return holdScrollTop(scroller, scrollTop, () => {
+    stopRestoring.current = holdScrollTop(scroller, scrollTop, () => {
       restoringScroll.current = false;
+      stopRestoring.current = null;
     });
+    return stopRestoring.current;
   }, [scrollKey]);
+
+  const timeline: ReadonlyArray<TimelineItem> = [
+    ...comments.map((c): TimelineItem => ({ kind: "comment", at: c.createdAt, comment: c })),
+    ...(detail?.events ?? []).map((e): TimelineItem => ({
+      kind: "event",
+      at: e.createdAt,
+      event: e,
+    })),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
+  const activity = useInboxActivity(
+    environmentId,
+    detail?.tracker === "github" && detail.host === "github.com" ? detail.scope : null,
+    Number(reference.key),
+  );
+  const unread = new Map<string, number>();
+  if (activity) {
+    const isNew = newActivityFilter(activity);
+    timeline.forEach((item, index) => {
+      if (item.kind === "comment") {
+        if (isNew(item.at, item.comment.author?.login)) unread.set(`c:${item.comment.id}`, index);
+      } else if (isNew(item.at, item.event.actor?.login)) unread.set(`e:${item.event.id}`, index);
+    });
+  }
+  const jump = useInboxNavigation(
+    unread,
+    () => scrollRef.current,
+    () => stopRestoring.current?.(),
+  );
 
   if (detail === null) {
     if (detailQuery.error !== null && !detailQuery.isPending) {
@@ -518,11 +552,6 @@ export function IssueDetailPanel({
     }
     return <IssueDetailGhost seed={listEntry} />;
   }
-
-  const timeline: ReadonlyArray<TimelineItem> = [
-    ...comments.map((c): TimelineItem => ({ kind: "comment", at: c.createdAt, comment: c })),
-    ...detail.events.map((e): TimelineItem => ({ kind: "event", at: e.createdAt, event: e })),
-  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
   const access = issueWriteAccess(detail, canWrite, messages);
   const { blocked } = access;
@@ -966,6 +995,7 @@ export function IssueDetailPanel({
         <PullRequestSection
           key={`activity:${detail.url}`}
           openKey={`${scrollKey}:activity`}
+          revealCount={jump?.count ?? 0}
           title={
             detail.commentCount > 0
               ? gt`Activity (${{ count: detail.commentCount }})`
@@ -1004,6 +1034,9 @@ export function IssueDetailPanel({
                 >
                   <h3>
                     <PullRequestMetaLine className="text-xs text-muted-foreground">
+                      {unread.has(`c:${item.comment.id}`) ? (
+                        <InboxActivityDot id={`c:${item.comment.id}`} />
+                      ) : null}
                       <PullRequestActorLabel actor={item.comment.author} />
                       {item.comment.internal ? (
                         <Badge size="sm" variant="warning">
@@ -1052,6 +1085,9 @@ export function IssueDetailPanel({
                   key={`e:${item.event.id}`}
                   className="px-1 text-xs text-muted-foreground"
                 >
+                  {unread.has(`e:${item.event.id}`) ? (
+                    <InboxActivityDot id={`e:${item.event.id}`} />
+                  ) : null}
                   <PullRequestActorLabel actor={item.event.actor} />
                   <IssueEventText
                     event={item.event}

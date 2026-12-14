@@ -18,6 +18,10 @@ export const InboxEntry = Schema.Struct({
   title: TrimmedNonEmptyString,
   url: TrimmedNonEmptyString,
   updatedAt: IsoDateTime,
+  /** Recent activity by people other than the viewer, sampled from the last ten of each kind. */
+  lastCommentAt: Schema.optionalKey(IsoDateTime),
+  lastCommitAt: Schema.optionalKey(IsoDateTime),
+  headOid: Schema.optionalKey(TrimmedNonEmptyString),
   author: Schema.NullOr(TrimmedNonEmptyString),
   authorAvatarUrl: Schema.optionalKey(TrimmedNonEmptyString),
   reason: Schema.NullOr(TrimmedNonEmptyString),

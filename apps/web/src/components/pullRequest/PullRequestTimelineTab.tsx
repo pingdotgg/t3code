@@ -40,6 +40,8 @@ import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { RelativeTime } from "~/components/RelativeTime";
 
+import { InboxActivityDot, newActivityFilter, useInboxNavigation } from "../inbox/InboxActivity";
+import { useInboxActivity } from "../inbox/useInbox";
 import { Button } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -84,6 +86,7 @@ import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeReque
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ReactionSurface {
+  readonly unread: ReadonlyMap<string, number>;
   revealAnchor?: string | null;
   readonly canReact: (event: PullRequestTimelineEvent) => boolean;
   /** Absent where there is no composer beside the panel to add a remark to. */
@@ -306,6 +309,7 @@ function ConversationCard({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1">
             <h2 className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+              {reactions.unread.has(event.id) ? <InboxActivityDot id={event.id} /> : null}
               {event.kind === "review" ? (
                 <T>
                   <Var>
@@ -400,8 +404,25 @@ function uniqueConversationActors(events: ReadonlyArray<PullRequestTimelineEvent
 }
 
 interface Disclosure {
+  readonly jump: number;
   readonly saved: boolean | undefined;
   readonly onChange: (open: boolean) => void;
+}
+
+function useDisclosure(disclosure: Disclosure, initial: boolean) {
+  const [open, setOpen] = useState(disclosure.saved ?? initial);
+  const [seen, setSeen] = useState(0);
+  if (disclosure.jump > seen) {
+    setSeen(disclosure.jump);
+    setOpen(true);
+  }
+  return [
+    open,
+    (next: boolean) => {
+      setOpen(next);
+      disclosure.onChange(next);
+    },
+  ] as const;
 }
 
 function ConversationGroup({
@@ -421,16 +442,11 @@ function ConversationGroup({
   onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
-  const [open, setOpenState] = useState(
-    () =>
-      disclosure.saved ??
-      (revealAnchor != null &&
-        events.some((event) => pullRequestAnchorMatchesUrl(revealAnchor, event.url))),
+  const [open, setOpen] = useDisclosure(
+    disclosure,
+    revealAnchor != null &&
+      events.some((event) => pullRequestAnchorMatchesUrl(revealAnchor, event.url)),
   );
-  const setOpen = (next: boolean) => {
-    setOpenState(next);
-    disclosure.onChange(next);
-  };
   const gt = useGT();
   const actors = uniqueConversationActors(events);
   const first = events[0];
@@ -452,6 +468,9 @@ function ConversationGroup({
               open ? "text-foreground opacity-100" : "text-muted-foreground opacity-55",
             )}
           >
+            {!open && events.some(({ id }) => reactions.unread.has(id)) ? (
+              <InboxActivityDot />
+            ) : null}
             <span className="min-w-0 flex-1">
               <span className="block text-xs font-semibold">
                 {gt`${plural(
@@ -527,14 +546,13 @@ function ReviewThreadEvent({
 }) {
   const gt = useGT();
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
-  const [expanded, setExpanded] = useState(
-    () =>
-      disclosure.saved ??
-      ((revealAnchor != null &&
-        [event, ...thread.replies].some((item) =>
-          pullRequestAnchorMatchesUrl(revealAnchor, item.url),
-        )) ||
-        (!thread.isResolved && !dismissed)),
+  const [expanded, setExpanded] = useDisclosure(
+    disclosure,
+    (revealAnchor != null &&
+      [event, ...thread.replies].some((item) =>
+        pullRequestAnchorMatchesUrl(revealAnchor, item.url),
+      )) ||
+      (!thread.isResolved && !dismissed),
   );
   const replyCount = thread.replies.length + thread.moreReplies;
 
@@ -550,11 +568,13 @@ function ReviewThreadEvent({
         type="button"
         className="flex w-full min-w-0 items-center gap-2 px-2 py-2 text-left text-2xs text-muted-foreground hover:text-foreground"
         aria-expanded={expanded}
-        onClick={() => {
-          setExpanded(!expanded);
-          disclosure.onChange(!expanded);
-        }}
+        onClick={() => setExpanded(!expanded)}
       >
+        {!expanded &&
+        (reactions.unread.has(event.id) ||
+          thread.replies.some(({ id }) => reactions.unread.has(id))) ? (
+          <InboxActivityDot />
+        ) : null}
         {thread.path === null ? (
           <span className="min-w-0 truncate">
             <T context="review thread without a file">Overview</T>
@@ -653,9 +673,11 @@ function ReviewThreadEvent({
 }
 
 function CommitEvent({
+  unread,
   event,
   onOpen,
 }: {
+  unread: boolean;
   event: PullRequestTimelineEvent;
   onOpen: (oid: string) => void;
 }) {
@@ -672,6 +694,7 @@ function CommitEvent({
         fallback={<GitCommitHorizontalIcon className="size-3.5" />}
       />
       <div className="flex min-w-0 items-center gap-2.5 py-1.5">
+        {unread ? <InboxActivityDot id={event.id} /> : null}
         <div className="min-w-0 flex-1">
           <div className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary">
             {event.body ?? gt`Untitled commit`}
@@ -696,9 +719,11 @@ function CommitEvent({
 }
 
 function LifecycleEvent({
+  unread,
   event,
   term,
 }: {
+  unread: boolean;
   event: PullRequestTimelineEvent;
   term: ChangeRequestTermKind;
 }) {
@@ -745,6 +770,7 @@ function LifecycleEvent({
       <IconMarker icon={presentation.icon} />
       <div className="py-1.5 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
+          {unread ? <InboxActivityDot id={event.id} /> : null}
           {event.actor ? <ActorName actor={event.actor} /> : null}
           <span className="font-semibold text-foreground">{presentation.label}</span>
         </div>
@@ -811,6 +837,7 @@ function ReviewVerdictEvent({
       <div className="flex min-w-0 flex-wrap items-center gap-2 py-1.5">
         <div className="min-w-0 flex-1">
           <h2 className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+            {reactions.unread.has(event.id) ? <InboxActivityDot id={event.id} /> : null}
             <ActorName actor={event.actor} />
             <SharedTooltipTrigger
               disabled={!stale}
@@ -933,17 +960,6 @@ export function PullRequestTimelineTab({
 
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   const newestCommitAt = newestPullRequestCommitAt(detail.commits);
-  const reactions: ReactionSurface = {
-    revealAnchor: anchor,
-    canReact: (event) =>
-      event.comment !== undefined && canReactPullRequestComment(detail, event.comment),
-    onAddToChat: onAddToChat && ((comment) => onAddToChat({ kind: "comment", comment })),
-    environmentId,
-    threadRef,
-    reference,
-    completionScope: pullRequestCompletionScope(detail, environmentId, reference),
-    onRefresh,
-  };
   const editable = new Map(
     events
       .flatMap((event) => [event, ...(event.thread?.replies ?? [])])
@@ -959,6 +975,53 @@ export function PullRequestTimelineTab({
     row.kind === "comments" ? row.events.some(matches) : matches(row.event),
   );
   const stopHolding = useRef<(() => void) | null>(null);
+  const unread = new Map<string, number>();
+  const activity = useInboxActivity(
+    environmentId,
+    detail.provider === "github" && detail.url.startsWith("https://github.com/")
+      ? detail.repository
+      : null,
+    detail.number,
+  );
+  if (activity) {
+    const isNew = newActivityFilter(activity);
+    rows.forEach((row, index) => {
+      const mark = (event: PullRequestTimelineEvent) => {
+        if (
+          isNew(event.at, event.actor?.login) &&
+          !event.commitAuthors.some(
+            ({ login }) => login.toLowerCase() === activity.viewer.toLowerCase(),
+          )
+        )
+          unread.set(event.id, index);
+      };
+      if (row.kind === "comments") row.events.forEach(mark);
+      else {
+        mark(row.event);
+        row.event.thread?.replies.forEach(mark);
+      }
+    });
+  }
+  const reactions: ReactionSurface = {
+    unread,
+    revealAnchor: anchor,
+    canReact: (event) =>
+      event.comment !== undefined && canReactPullRequestComment(detail, event.comment),
+    onAddToChat: onAddToChat && ((comment) => onAddToChat({ kind: "comment", comment })),
+    environmentId,
+    threadRef,
+    reference,
+    completionScope: pullRequestCompletionScope(detail, environmentId, reference),
+    onRefresh,
+  };
+  const jump = useInboxNavigation(
+    unread,
+    () => listRef.current?.getScrollableNode(),
+    (index) => {
+      stopHolding.current?.();
+      return listRef.current?.scrollToIndex({ index, viewPosition: 0, animated: false });
+    },
+  );
   const reveal = useEffectEvent(() => {
     const list = listRef.current;
     const url = revealUrl;
@@ -1008,9 +1071,10 @@ export function PullRequestTimelineTab({
       : `thread:${event.id}:${matches(event) ? (linked?.count ?? "") : ""}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
   };
   const disclosureKey = `${environmentId}:${detail.url}`;
-  const disclosureFor = (row: PullRequestTimelineRow): Disclosure => {
+  const disclosureFor = (row: PullRequestTimelineRow, index: number): Disclosure => {
     const key = rowKey(row);
     return {
+      jump: jump && unread.get(jump.id) === index ? jump.count : 0,
       saved: timelineDisclosureByScopeKey.get(disclosureKey)?.get(key),
       onChange: (open) => {
         const saved = timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
@@ -1018,11 +1082,11 @@ export function PullRequestTimelineTab({
       },
     };
   };
-  const renderRow = ({ item: row }: { item: PullRequestTimelineRow }) => {
+  const renderRow = ({ item: row, index }: { item: PullRequestTimelineRow; index: number }) => {
     if (row.kind === "comments") {
       return (
         <ConversationGroup
-          disclosure={disclosureFor(row)}
+          disclosure={disclosureFor(row, index)}
           events={row.events}
           revealAnchor={anchor}
           editable={editable}
@@ -1036,7 +1100,7 @@ export function PullRequestTimelineTab({
     if (event.thread !== undefined) {
       return (
         <ReviewThreadEvent
-          disclosure={disclosureFor(row)}
+          disclosure={disclosureFor(row, index)}
           event={event}
           thread={event.thread}
           detail={detail}
@@ -1048,7 +1112,8 @@ export function PullRequestTimelineTab({
         />
       );
     }
-    if (event.kind === "commit") return <CommitEvent event={event} onOpen={onOpenCommit} />;
+    if (event.kind === "commit")
+      return <CommitEvent unread={unread.has(event.id)} event={event} onOpen={onOpenCommit} />;
     const outcome = pullRequestReviewOutcome(event.reviewState);
     if (outcome !== null) {
       return (
@@ -1062,7 +1127,7 @@ export function PullRequestTimelineTab({
         />
       );
     }
-    return <LifecycleEvent event={event} term={term} />;
+    return <LifecycleEvent unread={unread.has(event.id)} event={event} term={term} />;
   };
 
   if (events.length === 0) {
@@ -1092,7 +1157,7 @@ export function PullRequestTimelineTab({
         scrollerRef(list?.getScrollableNode() ?? null);
       }}
       data={rows}
-      extraData={{ editable, reactions, newestCommitAt }}
+      extraData={{ editable, reactions, newestCommitAt, jump }}
       keyExtractor={rowKey}
       renderItem={renderRow}
       estimatedItemSize={140}

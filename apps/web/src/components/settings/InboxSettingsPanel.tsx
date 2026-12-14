@@ -570,7 +570,7 @@ export function InboxSettingsPanel() {
       <SettingsSection title={gt`Background activity`} hideTitle>
         <SettingsRow
           {...searchable("inbox-background-sync")}
-          description={gt`Keep checking GitHub for counts and notifications when the inbox is closed.`}
+          description={gt`Check GitHub in the background and keep recent discussions and diffs available offline in this session.`}
           control={
             <Switch
               checked={settings.backgroundSync}

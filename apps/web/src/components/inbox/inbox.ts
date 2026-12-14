@@ -34,6 +34,8 @@ const Ping = Schema.Literals(["mention", "reviewRequest"]);
 type Ping = typeof Ping.Type;
 const ItemState = Schema.Struct({
   doneAt: Schema.optional(Schema.String),
+  doneHead: Schema.optional(Schema.String),
+  edits: Schema.optional(Schema.Array(Schema.Number)),
   laterAt: Schema.optional(Schema.String),
   pings: Schema.Array(Ping),
   unhandled: Schema.optional(Schema.Array(Ping)),
@@ -44,6 +46,10 @@ export type InboxHistory = typeof InboxHistory.Type;
 export interface InboxItem extends Omit<InboxEntry, "projectId"> {
   readonly id: string;
   readonly accountId: string;
+  readonly viewer: string;
+  readonly doneAt: string | undefined;
+  readonly doneHead: string | undefined;
+  readonly edits: readonly number[] | undefined;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly host: string;
@@ -100,7 +106,7 @@ export function inboxItems(
   history: InboxHistory,
 ) {
   const items = new Map<string, InboxItem>();
-  for (const [environmentId, { accountId, projectId, entries }] of pages) {
+  for (const [environmentId, { accountId, viewer, projectId, entries }] of pages) {
     for (const entry of entries) {
       // A GitHub account can be connected to more than one T3 environment.
       const id = JSON.stringify([accountId, entry.repository.toLowerCase(), entry.number]);
@@ -127,6 +133,10 @@ export function inboxItems(
         ...source,
         id,
         accountId,
+        viewer,
+        doneAt: previous?.doneAt,
+        doneHead: previous?.doneHead,
+        edits: previous?.edits,
         updatedAt,
         host: "github.com",
         author: source.author ?? entry.author ?? current?.author ?? null,
@@ -168,7 +178,27 @@ export function updateInboxHistory(
   delete next[item.id];
   next[item.id] =
     action === "done"
-      ? { doneAt: item.updatedAt, pings: item.pings }
+      ? { doneAt: item.updatedAt, doneHead: item.headOid, pings: item.pings }
       : { ...state, pings: item.pings, laterAt: item.later ? undefined : item.updatedAt };
   return Object.fromEntries(Object.entries(next).slice(-5000));
+}
+
+// Retain only edit fingerprints, never repository contents. Evict old comparisons
+// independently of Done history, which also prevents older notifications resurfacing.
+export function rememberInboxEdits(
+  history: InboxHistory,
+  item: InboxItem,
+  edits: readonly number[],
+) {
+  const current = history[item.id];
+  if (current?.doneAt !== item.updatedAt || current.doneHead !== item.headOid) return history;
+  const next = { ...history, [item.id]: { ...current, edits } };
+  let remaining = 16_384;
+  for (const key of Object.keys(next).reverse()) {
+    const state = next[key];
+    if (!state?.edits) continue;
+    remaining -= state.edits.length;
+    if (remaining < 0) next[key] = { ...state, edits: undefined };
+  }
+  return next;
 }
