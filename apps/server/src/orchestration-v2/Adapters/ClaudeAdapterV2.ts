@@ -774,20 +774,19 @@ export function makeClaudeDescendantPoll(
           return exited ? Effect.void : refresh;
         }),
         /**
-         * Reads the table while the CLI runs: its descendants outside its process group that
-         * started in `sinceSeconds` or later, and what else started then, which a job that left
-         * its tree may be among. Undefined when the read failed or no longer lists the CLI.
+         * Reads the table while the CLI runs: its descendants that started in `sinceSeconds` or
+         * later, and what else started then, which a job that left its tree may be among. The
+         * CLI's own group counts too: a worker an MCP server starts inherits it. Undefined when
+         * the read failed or no longer lists the CLI.
          */
-        startedOutsideGroup: (sinceSeconds: number) =>
+        startedSinceWhileRunning: (sinceSeconds: number) =>
           read((rows) => {
             tracker.record(rows, !exited);
-            const cli = rows.byPid.get(cliPid);
-            if (exited || cli === undefined) return undefined;
-            const outside = (row: ClaudeProcessRow) =>
-              row.pgid !== cli.pgid && row.startTimeSeconds >= sinceSeconds;
+            if (exited || !rows.byPid.has(cliPid)) return undefined;
+            const since = (row: ClaudeProcessRow) => row.startTimeSeconds >= sinceSeconds;
             return {
-              tracked: [...tracker.tracked.values()].filter(outside),
-              startedSince: tracker.startedSince(rows).filter(outside),
+              tracked: [...tracker.tracked.values()].filter(since),
+              startedSince: tracker.startedSince(rows).filter(since),
             };
           }),
         /**
@@ -1029,8 +1028,8 @@ export interface ClaudeAgentSdkQuerySession {
   >;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /**
-   * Whether a process the CLI started at `since` or later still runs outside the CLI's process
-   * group, such as a job a Bash call detached. Only closing the CLI ends it. True when unknown.
+   * Whether a process the CLI started at `since` or later still runs, such as a job a Bash call
+   * detached or a worker an MCP server started. Only closing the CLI ends it. True when unknown.
    */
   readonly jobsRunSince: (since: DateTime.Utc) => Effect.Effect<boolean>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
@@ -1988,7 +1987,7 @@ export const makeLayerQueryRunner = (
         // Whether a job from `sinceSeconds` on still runs, found as `stop` would find it.
         const jobsSince = (sinceSeconds: number) =>
           tracker
-            .startedOutsideGroup(sinceSeconds)
+            .startedSinceWhileRunning(sinceSeconds)
             .pipe(
               Effect.flatMap((found) =>
                 found === undefined || found.tracked.length > 0
@@ -2013,11 +2012,10 @@ export const makeLayerQueryRunner = (
               .map(Number),
           );
           const rows = yield* readProcessTable;
-          const cli = rows.find((row) => row.pid === cliPid);
-          if (cli === undefined) return true;
+          if (!rows.some((row) => row.pid === cliPid)) return true;
           return rows.some(
             (row) =>
-              members.has(row.pid) && row.pgid !== cli.pgid && row.startTimeSeconds >= sinceSeconds,
+              row.pid !== cliPid && members.has(row.pid) && row.startTimeSeconds >= sinceSeconds,
           );
         },
         Effect.orElseSucceed(() => true),

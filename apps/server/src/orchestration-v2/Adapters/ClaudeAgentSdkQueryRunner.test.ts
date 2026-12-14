@@ -401,6 +401,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       alive.resume();
 
       const stopped = yield* Deferred.make<string>();
+      const turnStart = DateTime.nowUnsafe();
       const session = yield* openFakeCli(cli).pipe(
         Effect.provide(
           realQueryRunner.pipe(
@@ -416,6 +417,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         ),
       );
       yield* Effect.promise(() => leftoverStarted);
+      // The job shares the CLI's group, as a worker an MCP server starts does, so a Stop closes.
+      assert.isTrue(yield* session.jobsRunSince(turnStart));
       yield* session.close;
       yield* Effect.promise(() => leftoverStopped);
       assert.strictEqual(yield* Deferred.await(stopped), "t3code-claude-test.scope");
