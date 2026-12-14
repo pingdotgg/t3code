@@ -71,6 +71,7 @@ const MIRROR_CHANGE_RETRIES = 30;
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "6 hours";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
+const INSTALL_CHECK_FRESH_MS = 60_000;
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
@@ -321,6 +322,10 @@ const make = Effect.gen(function* () {
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
   >([]);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
+  const downloadCheckRef = yield* Ref.make<{
+    readonly version: string;
+    readonly checkedAt: number;
+  } | null>(null);
   const configuredRef = yield* Ref.make(false);
   const finishedActions = yield* PubSub.unbounded<UpdateAction>();
   const stateChanges = yield* PubSub.sliding<DesktopUpdateState>(16);
@@ -539,6 +544,7 @@ const make = Effect.gen(function* () {
         !isNewerStableVersion(fetched.manifest.version, environment.appVersion) ||
         asset === undefined
       ) {
+        yield* Ref.set(downloadCheckRef, null);
         yield* Ref.set(offeredReleaseRef, Option.none());
         yield* updateState((s) => reduceDesktopUpdateStateOnNoUpdate(s, checkedAt));
         return true;
@@ -574,6 +580,10 @@ const make = Effect.gen(function* () {
           omittedReleaseCount,
         ),
       );
+      yield* Ref.set(downloadCheckRef, {
+        version: fetched.manifest.version,
+        checkedAt: DateTime.toEpochMillis(yield* DateTime.now),
+      });
       return true;
     }).pipe(
       Effect.catch((error) =>
@@ -775,6 +785,14 @@ const make = Effect.gen(function* () {
     }
     const retained = yield* Ref.get(updateStateRef);
     const artifactOpt = yield* Ref.get(downloadedArtifactRef);
+    const check = yield* Ref.get(downloadCheckRef);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const freshlyChecked =
+      retained.status === "downloaded" &&
+      check !== null &&
+      check.version === retained.downloadedVersion &&
+      now >= check.checkedAt &&
+      now - check.checkedAt < INSTALL_CHECK_FRESH_MS;
     let targetVersion = expectedVersion;
 
     if (
@@ -803,6 +821,7 @@ const make = Effect.gen(function* () {
     } else if (
       retained.downloadedVersion !== null &&
       (expectedVersion === undefined || retained.downloadedVersion === expectedVersion) &&
+      !freshlyChecked &&
       (yield* checkForUpdates("install", "acquire")) &&
       (yield* Ref.get(updateStateRef)).status === "available"
     ) {
@@ -935,6 +954,7 @@ const make = Effect.gen(function* () {
         const persisted = yield* desktopSettings
           .setUpdateMirrorUrl(trimmed)
           .pipe(Effect.mapError((cause) => new DesktopUpdateMirrorPersistenceError({ cause })));
+        yield* Ref.set(downloadCheckRef, null);
         yield* Ref.set(offeredReleaseRef, Option.none());
         yield* Ref.set(downloadedArtifactRef, Option.none());
         const nextBase = yield* makeBaseState(persisted.settings.updateMirrorUrl);

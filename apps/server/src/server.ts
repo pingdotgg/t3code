@@ -1001,7 +1001,6 @@ const layerMakeServer = Layer.unwrap(
       layerHttpListening,
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
-      layerTailscaleServe,
       RelayServerLayer.makeLayerSelfHostedRelayTunnel(relayTunnelParked),
       HeapSnapshot.layer,
     );
@@ -1010,6 +1009,8 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(RelayBrokerService.layer),
       Layer.provide(RelayLinkService.layer),
       Layer.provideMerge(layerRuntimeServices),
+      // Serve and session recovery can shut down together while the HTTP listener still owns its port.
+      Layer.merge(layerTailscaleServe),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(ServerEnvironment.layer))),
       Layer.provide(layerActivation),
       Layer.provideMerge(layerHttpServer),
