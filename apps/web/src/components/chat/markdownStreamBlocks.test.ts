@@ -20,7 +20,13 @@ const renderMarkdown = (source: string, math = false) =>
 
 const html = (source: string) => renderMarkdown(source);
 
-const punctuatedHeadings = ["Step 1: Install"];
+// The fence opens after the second block; the HTML in it is code.
+const fencedHtmlAfterTwoBlocks = [
+  "If x < y, continue.\n\nSelect this paragraph.\n\n```html\n<div>\n\n</div>\n```\n\nDone.",
+  '## Edit `file`\n\nIntro\n\n```html\n<div id="edit-file">\n```\n\n[back](#edit-file)',
+];
+
+const punctuatedHeadings = ["Step 1: Install", "Edit `markdown-stream.ts` and **wordsHast**"];
 
 describe("splitMarkdownBlocks", () => {
   it.each([
@@ -43,6 +49,16 @@ describe("splitMarkdownBlocks", () => {
     "See \\``a` <details>x `b`\n\nbody</details>",
     "Look at `foo\nbar` <details><summary>More</summary> `baz`\n\nHidden body</details>",
     "a ` b\nUse `<details>` x\n\nbody</details>",
+    "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
+    '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
+    'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
+    ...fencedHtmlAfterTwoBlocks,
+    "## Install\n\n[Plugin](#install-1)\n\n- First line\nsecond line\n\n  ```sh\n  bun install\n\t```\n  ## Install",
+    "## Install\n\n[Plugin](#install-1)\n\n- ```sh\n  bun install\n  ```\n  <h3>Install</h3>",
+    "## Install\n\n[Plugin](#install-1)\n\n- item\n\n    ```sh\n    bun install\n  ```\n  <h3>Install</h3>",
+    '## `foo`\n\ntext\n\n```html\n<p>\n```\n\n<a id="foo">x</a>\n\n[foo](#foo)',
+    "- item\n\n  ```html\n  <p>\n<details>\n\nbody\n\n</details>",
+    "★ Insight ───\n```html\n<details>\n\nbody\n```\n───\n\nafter",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
@@ -71,6 +87,33 @@ describe("splitMarkdownBlocks", () => {
     expect(splitMarkdownBlocks("a\n\n---\n\nb")).toEqual(["a\n\n", "---\n\n", "b"]);
     expect(splitMarkdownBlocks("Use `<details>`\n\nb")).toEqual(["Use `<details>`\n\n", "b"]);
   });
+
+  it("keeps tab-indented HTML in a sibling item's code block", () => {
+    const list =
+      "- Step 1\n\n    ```sh\n    bun install\n    ```\n\n- Step 2\n\n  ```\n\t<div>\n  ```";
+    expect(splitMarkdownBlocks("Intro.\n\nRead this.\n\n" + list)?.[0]).toBe("Intro.\n\n");
+  });
+
+  it("keeps splitting when a later chunk resumes from the last finished block", () => {
+    splitMarkdownBlocks("# One\n\n## Two\n\n");
+    expect(splitMarkdownBlocks("# One\n\n## Two\n\nPara")).toEqual([
+      "# One\n\n",
+      "## Two\n\n",
+      "Para",
+    ]);
+  });
+
+  it.each(fencedHtmlAfterTwoBlocks)(
+    "keeps earlier blocks split while HTML streams into a code fence: %j",
+    (text) => {
+      const fenceStart = text.indexOf("```");
+      const finished = splitMarkdownBlocks(text.slice(0, fenceStart));
+      expect(finished).toHaveLength(2);
+      for (let end = fenceStart + 1; end <= text.length; end++) {
+        expect(splitMarkdownBlocks(text.slice(0, end))?.slice(0, 2)).toEqual(finished);
+      }
+    },
+  );
 
   it.each(["[ref]\n\n[ref]: /later", "<details>\n\nbody\n\n</details>", "$$\na\n\nb\n$$"])(
     "keeps text with document-wide syntax whole: %j",

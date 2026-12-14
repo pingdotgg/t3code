@@ -373,7 +373,7 @@ const REGEX_WORD_BRANCH = /^(?:[\p{Letter}\p{Mark}\p{Number}_]\+?)+$/u;
 function simplifyWholeWordRegex(query: string): string | undefined {
   const branches = query.split("|").filter((branch) => !REGEX_ASSERTIONS_ONLY.test(branch));
   if (branches.length > 1 && branches.every((branch) => BARE_WORD.test(branch))) {
-    // fff picks the first alternative before the whole-word filter can reject a prefix.
+    // git grep and fff pick the first alternative before the whole-word check rejects a prefix.
     return branches.sort((left, right) => right.length - left.length).join("|");
   }
   return branches.every((branch) => REGEX_WORD_BRANCH.test(branch))
@@ -1399,6 +1399,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const searchContentsWithGit = Effect.fn("WorkspaceSearchIndex.searchContentsWithGit")(function* (
     input: Omit<ProjectSearchContentsInput, "cwd">,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
+    // Git would search a filter word (`src/ foo`, `foo *.ts`) as text, so filtered queries wait for
+    // fff. A lone word is never a filter to fff.
+    const words = input.query.trim().split(/\s+/);
+    if (words.length > 1 && words.some(isGrepFilterWord)) return Option.none();
     // Sized once per search: the regex runs below read the same files.
     const passes = yield* sharedGitGrepPasses;
     if (Option.isNone(passes)) return Option.none();
@@ -1464,13 +1468,20 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const matchesPerFile = new Map<string, number>();
     let fileCapped = false;
     let rangesCutOff = false;
+    // Git lists a file's lines together, so each file's ignore decision is made once.
+    let previousPath: string | undefined;
+    let excluded = false;
     for (const record of parseGitGrepRecords(
       result.value.stdout,
       3,
       result.value.stdoutTruncated,
     )) {
       const [relativePath, lineNumber, rawLine] = record as [string, string, string];
-      if (yield* isExcludedByIgnoreFiles(relativePath)) continue;
+      if (relativePath !== previousPath) {
+        previousPath = relativePath;
+        excluded = yield* isExcludedByIgnoreFiles(relativePath);
+      }
+      if (excluded) continue;
       const key = `${relativePath}\0${lineNumber}`;
       // Lines past the cut-off of a truncated ranges run have no ranges; stop there instead.
       if (rangesTruncated && !regexMatches.has(key)) {
@@ -1979,11 +1990,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const wordRegex =
       input.wholeWord && input.useRegex ? simplifyWholeWordRegex(input.query) : undefined;
     if (wordRegex === "") return { matches: [], truncated: false };
+    const searchInput = wordRegex === undefined ? input : { ...input, query: wordRegex };
     // Path reads subscribe through the symlink scan; content reads never reach it.
     yield* ensureWatching();
     yield* reloadIgnoredPaths(true);
     if (!(yield* isContentIndexReady())) {
-      const gitResult = yield* searchContentsWithGit(input);
+      const gitResult = yield* searchContentsWithGit(searchInput);
       if (Option.isSome(gitResult)) return gitResult.value;
       yield* waitForIndexReady(
         cwd,
@@ -2003,7 +2015,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const wholeWordPrefilter = buildWholeWordPrefilter(input);
     let { searchQuery, regexMode } = wholeWordPrefilter
       ? { searchQuery: wholeWordPrefilter.pattern, regexMode: true }
-      : buildContentSearchQuery(wordRegex === undefined ? input : { ...input, query: wordRegex });
+      : buildContentSearchQuery(searchInput);
     const deadline = performance.now() + CONTENT_SEARCH_TIME_BUDGET_MS;
     // Wrapping makes some invalid regexes valid (`a)|(b`), so fff compiles the regex as typed first.
     // It reports an invalid one whenever it returns lines for it.
