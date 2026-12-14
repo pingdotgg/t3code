@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
+  defaultInstanceIdForDriver,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -100,7 +101,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
     /** Provider status saved by an earlier server run. */
-    readonly statusCache?: (instanceId: ProviderInstanceId) => ServerProvider;
+    readonly statusCache?: ServerProvider;
     readonly pathRuntime?: boolean;
     readonly installState?: ProviderInstallState;
     readonly manifestVersion?: string | null;
@@ -127,7 +128,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const baseEnv = yield* HostProcess.Environment;
   const bundledCatalog = yield* ModelCatalog.ModelCatalog;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-driver-" });
-  const instanceId = ProviderInstanceId.make(path.basename(root));
+  const instanceId =
+    options.statusCache?.instanceId ?? ProviderInstanceId.make(path.basename(root));
   const mockAgentPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
@@ -135,7 +137,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${root}/.local/bin`;
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -310,7 +312,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   if (options.statusCache) {
     yield* writeProviderStatusCache({
       filePath: path.join(config.providerStatusCacheDir, `${instanceId}.json`),
-      provider: options.statusCache(instanceId),
+      provider: options.statusCache,
     });
   }
   if (options.signedIn) {
@@ -333,6 +335,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
       { name: "PATH", value: instancePath },
+      { name: "HOME", value: root },
       { name: "T3_ACP_ANTIGRAVITY", value: "1" },
       { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
       { name: "GEMINI_API_KEY", value: "must-not-be-used" },
@@ -464,6 +467,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ]);
           expect(launch.profileDirectory).toBe(h.profileDirectory);
           expect(launch.forceFileStorage).toBe("1");
+          expect(launch.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
           expect(launch.extendEnv).toBe(false);
         }
         for (const launch of h.launches) expect(launch.credentialKeys).toEqual([]);
@@ -1383,6 +1387,86 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
       yield* h.assertClosed;
     }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "only a lone Mac default can keep using Keychain until it has a profile token",
+    () =>
+      Effect.gen(function* () {
+        const driver = AntigravityDriver.driverKind;
+        const instanceId = defaultInstanceIdForDriver(driver);
+        const disabled = yield* makeHarness({
+          enabled: false,
+          statusCache: {
+            instanceId,
+            driver,
+            enabled: true,
+            installed: true,
+            version: "1.5.29",
+            status: "ready",
+            auth: { status: "authenticated", type: "oauth-personal", email: "legacy@example.com" },
+            checkedAt: "2026-12-10T00:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          },
+        });
+        const cached = yield* disabled.instance.snapshot.getSnapshot;
+        // An independent installation moves to file storage, even if the cached status has
+        // no email and the file later disappears.
+        yield* Effect.gen(function* () {
+          const h = yield* makeHarness({ statusCache: cached });
+          const tokenPath = h.path.join(
+            h.profileDirectory,
+            "antigravity-acp",
+            "antigravity-oauth-token",
+          );
+          yield* h.refresh();
+          yield* h.fs.writeFileString(tokenPath, "{}");
+          yield* h.refresh();
+          yield* h.fs.remove(tokenPath);
+          yield* h.refresh();
+          expect(
+            h.launches
+              .filter((launch) => launch.agent)
+              .map((launch) => launch.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE),
+          ).toEqual([undefined, "1", "1"]);
+
+          const restarted = yield* makeHarness({ statusCache: cached });
+          expect((yield* restarted.instance.snapshot.getSnapshot).auth.status).toBe(
+            "unauthenticated",
+          );
+        }).pipe(Effect.provide(Layer.fresh(layerTest)));
+
+        // Adding a second instance keeps the untouched default running, even though raw
+        // settings list only the second instance.
+        const running = yield* makeHarness({ statusCache: cached });
+        expect((yield* running.instance.snapshot.getSnapshot).auth.status).toBe("authenticated");
+        const secondary = ProviderInstanceId.make("antigravity-2");
+        const settings = yield* ServerSettings.ServerSettingsService;
+        running.controls.beforeAcquire = settings
+          .updateProviderInstance({
+            operation: "upsert",
+            instanceId: secondary,
+            instance: { driver },
+          })
+          .pipe(Effect.asVoid, Effect.orDie);
+        yield* running.refresh();
+        const other = yield* makeHarness({
+          statusCache: { ...cached, enabled: true, instanceId: secondary },
+        });
+        expect((yield* other.instance.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
+        yield* other.refresh();
+        for (const profile of [running, other]) {
+          const agent = profile.launches.find((launch) => launch.agent);
+          expect(agent?.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(ProviderHostLive.layer).pipe(Layer.provideMerge(ServerSettings.layerTest())),
+        ),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+      ),
   );
 
   it.effect.skipIf(windowsHost)("keeps API-key limits unsupported without asking for access", () =>

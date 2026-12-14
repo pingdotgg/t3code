@@ -256,6 +256,8 @@ interface AntigravityProviderOptions {
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
   readonly canInstall?: boolean;
   readonly auth?: { readonly type: string; readonly label: string };
+  readonly initialAuthStatus?: ServerProvider["auth"]["status"];
+  readonly missingPersonalLogin?: Effect.Effect<boolean>;
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
@@ -308,7 +310,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         installed: false,
         version: options.rememberedMetadata?.version ?? null,
         status: "warning",
-        auth: { status: "unknown", ...(options.auth ? { type: options.auth.type } : {}) },
+        auth: {
+          status: options.initialAuthStatus ?? "unknown",
+          ...(options.auth ? { type: options.auth.type } : {}),
+          ...(options.initialAuthStatus === "authenticated" ? { label: options.auth?.label } : {}),
+        },
         message: settings.enabled
           ? "Checking Antigravity availability."
           : "Antigravity is disabled in T3 Code settings.",
@@ -445,6 +451,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         // Retry once for a replacement account. Never attach the old reading to it.
         for (let attempt = 0; attempt < 2; attempt++) {
           const result: AntigravityUsageResult = yield* withUsageAccess(usageAccess, probe);
+          if (options.missingPersonalLogin && (yield* options.missingPersonalLogin)) {
+            if (options.clearUsage) yield* options.clearUsage;
+            return yield* clearAccountMetadata();
+          }
           // CLI-managed reads already verified their identity around the usage call.
           // For a file login check again before attaching the result to the current profile.
           const cliRead = "cliEmail" in result;
@@ -503,9 +513,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
     const grant = usageRevocations;
     const signedOut = before.draft.auth.status === "unauthenticated";
-    const address = signedOut ? undefined : yield* readAccountEmail;
+    const lostLogin =
+      initialized !== undefined &&
+      !signedOut &&
+      options.missingPersonalLogin &&
+      (yield* options.missingPersonalLogin);
+    const address = signedOut || lostLogin ? undefined : yield* readAccountEmail;
     // A newer session owns its quota read and token copy, even if this older check failed.
     if (!sameIdentity(yield* SubscriptionRef.get(metadata), before)) return yield* getSnapshot;
+    if (lostLogin) {
+      yield* clearAccount;
+      return yield* getSnapshot;
+    }
     const accountChanged = isOtherAccount(before.draft.auth.email, address);
     // A read already running belongs to the previous account; stop it before the address changes.
     if (accountChanged) yield* resetUsage;
@@ -748,8 +767,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     });
   });
 
-  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
-    yield* resetUsage;
+  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* (
+    keychainLocked = false,
+  ) {
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
@@ -760,12 +780,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         supportsAudioInput: false,
         draft: {
           ...state.draft,
-          auth: {
-            status: "unauthenticated",
-            ...(usesCredentials ? options.auth : {}),
-          },
+          auth: keychainLocked
+            ? state.draft.auth
+            : {
+                status: "unauthenticated",
+                ...(usesCredentials ? options.auth : {}),
+              },
           status: "warning",
-          message: signInMessage,
+          message: keychainLocked
+            ? "Unlock your Mac Keychain and refresh Antigravity models again."
+            : signInMessage,
           checkedAt: updatedAt,
           models: [],
           slashCommands: [],
@@ -783,6 +807,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     thinkingLevels.clear();
     defaultModelSlug = undefined;
   });
+
+  const clearAccount = resetUsage.pipe(Effect.andThen(clearAccountMetadata()));
 
   const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (
     cwd: string,
@@ -848,8 +874,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         }),
       ),
     ),
-    onSignedOut: clearAccountMetadata(),
-    onAuthRequired: clearAccountMetadata(),
+    onSignedOut: clearAccount,
+    onAuthRequired: clearAccount,
+    onKeychainLocked: resetUsage.pipe(Effect.andThen(clearAccountMetadata(true))),
     snapshotForCwd,
   };
 });

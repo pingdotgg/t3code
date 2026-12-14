@@ -110,7 +110,7 @@ export interface AntigravityAuthOptions<
     result: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     runtime: Runtime,
   ) => Effect.Effect<void>;
-  readonly onSignedOut: Effect.Effect<void>;
+  readonly onLogout: (succeeded: boolean) => Effect.Effect<void, ProviderSetupError>;
   readonly forwardCallback?: (callback: URL) => Effect.Effect<void, ProviderSetupError>;
   readonly usesBrowser?: boolean;
   /** Undefined when the runtime signs in through ACP `authenticate` and T3's browser helper. */
@@ -624,8 +624,9 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
                   "This Antigravity version does not support sign-out. Update the provider.",
                 );
               }
-              yield* runtime.request("logout", {});
-              yield* options.onSignedOut;
+              const outcome = yield* Effect.exit(runtime.request("logout", {}));
+              yield* options.onLogout(Exit.isSuccess(outcome));
+              yield* outcome;
             }).pipe(
               Effect.scoped,
               Effect.timeoutOrElse({

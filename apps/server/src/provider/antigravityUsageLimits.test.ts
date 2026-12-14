@@ -60,6 +60,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly legacyKeychain?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -78,7 +79,8 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   return yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+    environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0" },
+    useLegacyKeychain: Effect.succeed(input.legacyKeychain === true),
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -95,6 +97,7 @@ describe("Antigravity usage limits", () => {
         const usage = yield* probeWith({
           script: [
             `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 ] || exit 7`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
@@ -129,17 +132,18 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("reads the CLI's own sign-in from the user's home without a profile token", () =>
+    it.effect("only a legacy Keychain profile can read the host sign-in without a token", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const usage = yield* probeWith({
-          signedIn: false,
-          script: [
-            `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
-            `if [ "$1 $2" = "login --status" ]; then echo 'Signed in as person@x.com (Google OAuth).'; exit 0; fi`,
-            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
-          ].join("\n"),
-        });
+        const script = [
+          `[ -z "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" ] || exit 7`,
+          `if [ "$1 $2" = "login --status" ]; then echo 'Signed in as person@x.com (Google OAuth).'; exit 0; fi`,
+          `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
+          `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+        ].join("\n");
+        const signedOut = yield* (yield* probeWith({ signedIn: false, script })).probe;
+        expect(signedOut.unavailable?.message).toContain("Sign in");
+        const usage = yield* probeWith({ signedIn: false, legacyKeychain: true, script });
         const limits = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);

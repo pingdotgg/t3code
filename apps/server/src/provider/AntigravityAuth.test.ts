@@ -128,10 +128,11 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
         catalog = ["gemini-test"];
         events.push("catalog-published");
       }),
-    onSignedOut: Effect.sync(() => {
-      catalog = [];
-      events.push("catalog-cleared");
-    }),
+    onLogout: () =>
+      Effect.sync(() => {
+        catalog = [];
+        events.push("catalog-cleared");
+      }),
     forwardCallback: () =>
       options.forwardCallback ??
       Effect.sync(() => {

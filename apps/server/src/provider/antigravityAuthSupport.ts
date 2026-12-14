@@ -73,6 +73,7 @@ const removedEnvironmentKeys = new Set([
   "AGY_ACP_ENABLE_OAUTH",
   "GEMINI_HOME",
   "AGY_ACP_FORCE_FILE_STORAGE",
+  "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
   "AGY_CLI_DISABLE_AUTO_UPDATE",
   "BROWSER",
   "PYTHONUNBUFFERED",
@@ -138,10 +139,7 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
   }
 }
 
-/**
- * `auth.type` names the selected method so a native logout clears only that method's credentials
- * instead of every stored token. Never holds a credential.
- */
+/** Select the method and project without writing credentials to settings. */
 function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
@@ -165,6 +163,15 @@ function authSupportError(detail: string) {
 
 // The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
 const NATIVE_CLI_NO_BROWSER_PREFIX = "No browser is available here";
+
+export function isAntigravityKeychainLockedError(error: unknown): boolean {
+  return (
+    isAcpRequestError(error) &&
+    /keychain (?:is )?locked|errSecInteractionNotAllowed|user interaction is not allowed/i.test(
+      error.errorMessage,
+    )
+  );
+}
 
 export function isAntigravitySignInRequiredError(error: unknown): boolean {
   return (
@@ -194,6 +201,17 @@ export const resolveAntigravityInstanceDirectories = Effect.fn(
   } satisfies AntigravityInstanceDirectories;
 });
 
+/** Detect a CLI write without reading a token or treating file metadata as an account ID. */
+export const antigravityTokenVersion = (fs: FileSystem.FileSystem, tokenPath: string) =>
+  fs.stat(tokenPath).pipe(
+    Effect.map((info) => ({
+      inode: info.ino.valueOrUndefined,
+      size: info.size,
+      modifiedAt: info.mtime.valueOrUndefined?.getTime(),
+    })),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+  );
+
 function quoteBrowserArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
@@ -202,11 +220,19 @@ function antigravityEnvironment(
   profile: AntigravityProfile,
   baseEnv: NodeJS.ProcessEnv,
   auth: AntigravityAuthConfig,
+  useLegacyKeychain = false,
 ) {
+  const isolate = auth.authMethod === "oauth-personal" || profile.platform === "darwin";
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     // Windows treats environment keys as case-insensitive. Remove aliases too.
-    if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
+    const name = key.toUpperCase();
+    if (
+      !removedEnvironmentKeys.has(name) ||
+      (!isolate && name === "AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
+    ) {
+      environment[key] = value;
+    }
   }
   // Put the GCP pair in settings.json because GOOGLE_API_KEY takes precedence in the environment.
   const credential =
@@ -223,11 +249,13 @@ function antigravityEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: profile.caBundlePath }
       : {}),
-    // The 1.5 CLI ignores AGY_ACP_FORCE_FILE_STORAGE and keeps Google sign-ins in one OS keyring
-    // entry for every profile, unless it believes it runs over SSH. Sign-in then uses `--login`.
+    // Keep the SSH hint for older CLIs and headless personal sign-in.
     ...(auth.authMethod === "oauth-personal"
       ? { SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0" }
       : {}),
+    // On macOS even Enterprise and Agent Platform logout can delete the shared Google
+    // Keychain item. Elsewhere preserve the CLI's configured store for non-personal methods.
+    ...(isolate && !useLegacyKeychain ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" } : {}),
     GEMINI_HOME: profile.geminiHome,
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     // agy's troubleshooting docs specify "true"; the interactive CLI keeps self-updating with "1".
@@ -286,9 +314,9 @@ export function antigravityUsageEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: caBundlePath }
       : {}),
-    ...(home === undefined ? {} : { HOME: home, USERPROFILE: home }),
-    // The session's storage hint, so the read uses the same store: a token file where the CLI
-    // honors the hint, else the keyring entry every profile shares.
+    ...(home === undefined
+      ? {}
+      : { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }),
     SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
@@ -587,6 +615,7 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly cwd: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
+  readonly useLegacyKeychain?: boolean;
   readonly logFile?: string | undefined;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
@@ -605,6 +634,7 @@ export function buildAntigravityAcpSpawnInput(input: {
       input.profile,
       input.baseEnv ?? process.env,
       input.auth ?? ANTIGRAVITY_PERSONAL_AUTH,
+      input.useLegacyKeychain,
     ),
     extendEnv: false,
   };

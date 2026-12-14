@@ -70,7 +70,9 @@ export const hydrateCachedProvider = (input: {
 
   if (
     !input.fallbackProvider.enabled ||
-    input.cachedProvider.enabled !== input.fallbackProvider.enabled
+    input.cachedProvider.enabled !== input.fallbackProvider.enabled ||
+    (input.fallbackProvider.driver === "antigravity" &&
+      input.fallbackProvider.auth.status === "unauthenticated")
   ) {
     return input.fallbackProvider;
   }

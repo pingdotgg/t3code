@@ -10,6 +10,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { sortUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -25,6 +26,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import {
+  antigravityTokenVersion,
   antigravityUsageEnvironment,
   resolveAntigravityCaBundle,
 } from "./antigravityAuthSupport.ts";
@@ -63,8 +65,13 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
-const decodeTokenEmail = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
+const decodeTokenAccount = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      auth_method: Schema.optional(Schema.String),
+      id_token_email: Schema.optional(Schema.String),
+    }),
+  ),
 );
 
 const WINDOWS: Record<
@@ -133,6 +140,7 @@ function antigravityUsageOutputToLimits(
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
+  readonly useLegacyKeychain?: Effect.Effect<boolean>;
   readonly environment: NodeJS.ProcessEnv;
   /** The executable sessions use, held for the duration of the read. */
   readonly executable: Effect.Effect<
@@ -149,6 +157,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     input.environment,
   );
   const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+  const tokenVersion = antigravityTokenVersion(fs, tokenPath);
   const usageHome = path.join(input.profileDirectory, "usage-home");
   const usageTokenPath = path.join(
     usageHome,
@@ -183,6 +192,22 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     );
   });
 
+  // The CLI can leave a personal token in place after switching to Gemini Enterprise.
+  const profileAccount = fs.readFileString(tokenPath).pipe(
+    Effect.map((text) => {
+      const account = Option.getOrUndefined(decodeTokenAccount(text));
+      const method = account?.auth_method;
+      if (method) {
+        const personal = method === "consumer" || method === "oauth-personal";
+        const business =
+          method === "enterprise" || method === "oauth-business" || method === "business";
+        if (input.authMethod === "oauth-personal" ? !personal : !business) return null;
+      }
+      const email = account?.id_token_email?.trim();
+      return { email: email && /^[^\s@]+@[^\s@]+$/.test(email) ? email : undefined };
+    }),
+  );
+
   const read = Effect.gen(function* () {
     const started = yield* DateTime.now;
     const checkedAt = DateTime.formatIso(started);
@@ -190,18 +215,34 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    const hasToken = yield* fs.exists(tokenPath);
-    if (!hasToken) {
+    const token = yield* tokenVersion;
+    const keychain =
+      !token && input.authMethod === "oauth-personal" ? input.useLegacyKeychain : undefined;
+    const signInRequired = makeUnavailableUsageLimits({
+      checkedAt,
+      reason: "unsupported",
+      message: SIGN_IN_MESSAGE,
+    });
+    const discard = fs.remove(usageTokenPath, { force: true }).pipe(Effect.as(signInRequired));
+    const account = token ? yield* profileAccount : null;
+    if (!account) {
       yield* fs.remove(usageTokenPath, { force: true });
-      // Personal sign-ins only: for Gemini Enterprise, agy reports buckets that ignore the shared quota pool.
-      if (input.authMethod !== "oauth-personal") {
-        return makeUnavailableUsageLimits({
-          checkedAt,
-          reason: "unsupported",
-          message: SIGN_IN_MESSAGE,
-        });
-      }
+      // An empty profile must not pick up the account signed in to the terminal or IDE.
+      if (!keychain || !(yield* keychain)) return signInRequired;
     }
+    // A refreshed token is still valid for the same account. Without an address, even a
+    // replacement in the same profile could belong to someone else.
+    const stillCurrent =
+      keychain ??
+      Effect.gen(function* () {
+        const current = yield* tokenVersion;
+        if (!current) return false;
+        if (Equal.equals(token, current)) return true;
+        return (
+          account?.email !== undefined &&
+          (yield* profileAccount)?.email?.toLowerCase() === account.email.toLowerCase()
+        );
+      });
     const executable = yield* input.executable;
     if (
       executable.version !== null &&
@@ -214,17 +255,15 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    if (hasToken) {
+    if (token) {
       cliEmail = undefined;
       // Copy each time so the read follows the instance's current sign-in, not an older account.
       yield* fs.copyFile(tokenPath, usageTokenPath);
       yield* fs.chmod(usageTokenPath, 0o600);
     }
-    // No token file means the CLI keeps the sign-in itself (the 1.5 CLI prefers an unlocked macOS
-    // Keychain), so it reads from the real home. A signed-out CLI answers "Please sign in".
     const env = antigravityUsageEnvironment(
       input.environment,
-      hasToken ? usageHome : undefined,
+      token ? usageHome : undefined,
       caBundlePath,
     );
     // Status verifies the login online. Keep it off the session and health check paths.
@@ -238,14 +277,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ),
       Effect.orElseSucceed(() => undefined),
     );
-    const before = hasToken ? undefined : yield* statusEmail;
+    if (!(yield* stillCurrent)) return yield* discard;
+    const before = token ? undefined : yield* statusEmail;
     const [stdout, stderr, exitCode] = yield* run(executable.executablePath, env, [
       "usage",
       "--json",
     ]);
+    if (!(yield* stillCurrent)) return yield* discard;
     if (Number(exitCode) === 0) {
       const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
-      if (hasToken || !limits.windows.length) return limits;
+      if (token || !limits.windows.length) return limits;
 
       // A shared Keychain login can change outside T3 during the quota read. Only merge
       // windows when both checks agree, and never let the last check time out the quota.
@@ -295,14 +336,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ),
       ),
     ),
-    // Only the address is decoded, so the same account merges across machines and instances.
     accountEmail:
       input.authMethod === "oauth-personal" || input.authMethod === "oauth-business"
-        ? fs.readFileString(tokenPath).pipe(
-            Effect.map(
-              (text) =>
-                Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined,
-            ),
+        ? profileAccount.pipe(
+            Effect.map((account) => account?.email),
             Effect.orElseSucceed((error) =>
               error.reason._tag === "NotFound" ? cliEmail : undefined,
             ),
