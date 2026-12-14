@@ -10,7 +10,6 @@ import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
-import { Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-react";
 import {
   squashAtomCommandFailure,
@@ -64,11 +63,7 @@ import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 
-// Kept per route so a send in flight, and the multiple-model selections, survive
-// ChatView remounting while the user navigates.
-export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
-  Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
-);
+export { draftFanoutSelectionsAtom } from "./draftFanoutSelectionsAtom";
 const draftSendStateByRouteKey = new Map<
   string,
   {

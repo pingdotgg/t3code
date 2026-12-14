@@ -58,7 +58,7 @@ import {
 import {
   readPullRequestDetailSnapshot,
   writePullRequestDetailSnapshot,
-} from "../components/pullRequest/pullRequestDetail.logic";
+} from "../components/pullRequest/pullRequestDetailSnapshot";
 import { pullRequestChecksState } from "../components/pullRequest/pullRequestPresentation";
 import { useGuideRunStore } from "../components/pullRequest/guide/guideRunStore";
 import { formatEnvironmentQueryError } from "./query";

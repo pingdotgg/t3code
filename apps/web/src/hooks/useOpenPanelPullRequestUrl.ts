@@ -6,7 +6,7 @@ import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import {
   readPullRequestDetailSnapshot,
   resolvePullRequestReferenceHost,
-} from "../components/pullRequest/pullRequestDetail.logic";
+} from "../components/pullRequest/pullRequestDetailSnapshot";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { useProject } from "../state/entities";

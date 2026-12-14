@@ -46,7 +46,7 @@ import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
-import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { draftFanoutSelectionsAtom } from "./draftFanoutSelectionsAtom";
 
 interface DraftEnvironmentRoutingInput {
   readonly draftId: DraftId | null;
