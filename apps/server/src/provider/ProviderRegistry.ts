@@ -531,9 +531,15 @@ export const layer = Layer.effect(
           Effect.flatMap((instance) =>
             instance ? instance.snapshot.resolveMaintenance(options) : Effect.succeed(null),
           ),
-          Effect.map((capabilities) =>
-            capabilities ? ProviderInstallationGate.installingIdentity(capabilities) : null,
-          ),
+          Effect.map((capabilities) => {
+            if (!capabilities) return undefined;
+            // A CLI that is not found resolves with no install path and nothing to update.
+            const found =
+              capabilities.update !== null ||
+              capabilities.managedUpdate !== undefined ||
+              capabilities.installPath !== undefined;
+            return found ? ProviderInstallationGate.installingIdentity(capabilities) : undefined;
+          }),
         ),
       );
     }

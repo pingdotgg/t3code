@@ -23,6 +23,9 @@ interface InstanceGate {
 
 const ROOM_PERMITS = Number.MAX_SAFE_INTEGER;
 
+/** `null` when T3 does not update the instance's CLI; `undefined` when the CLI is not found now. */
+export type ResolvedInstallation = string | null | undefined;
+
 /** Tells other T3 servers on this machine that an installation is being replaced. */
 export interface InstallingMarker {
   readonly isInstalling: (installation: string) => Effect.Effect<boolean>;
@@ -51,7 +54,7 @@ export class ProviderInstallationGate extends Context.Service<
       resolve: (
         instanceId: ProviderInstanceId,
         options: { readonly fresh: boolean },
-      ) => Effect.Effect<string | null>,
+      ) => Effect.Effect<ResolvedInstallation>,
     ) => Effect.Effect<void>;
   }
 >()("t3/provider/ProviderInstallationGate") {}
@@ -123,7 +126,7 @@ export const make = (marker: InstallingMarker) => {
   let resolveInstallation = (
     _instanceId: ProviderInstanceId,
     _options: { readonly fresh: boolean },
-  ): Effect.Effect<string | null> => Effect.succeed(null);
+  ): Effect.Effect<ResolvedInstallation> => Effect.succeed(null);
 
   const execute = Effect.fn("ProviderInstallationGate.execute")(function* <A, E, R>(
     instanceId: ProviderInstanceId,
@@ -132,15 +135,18 @@ export const make = (marker: InstallingMarker) => {
     // Waited for before taking a permit, so this server's own update can still drain its work.
     let resolved = yield* resolveInstallation(instanceId, { fresh: false });
     // A first lookup during another server's install can cache "not installed" for an hour.
-    if (resolved === null && !knownInstallations.has(instanceId)) {
+    if (resolved === undefined && !knownInstallations.has(instanceId)) {
       const now = yield* Clock.currentTimeMillis;
       if (now - (freshLookupAt.get(instanceId) ?? -Infinity) >= FRESH_LOOKUP_INTERVAL_MS) {
         freshLookupAt.set(instanceId, now);
         resolved = yield* resolveInstallation(instanceId, { fresh: true });
       }
     }
-    if (resolved !== null) knownInstallations.set(instanceId, resolved);
-    const installation = resolved ?? knownInstallations.get(instanceId) ?? null;
+    // A CLI that is missing mid-install keeps its installation; one T3 no longer updates drops it.
+    if (resolved === null) knownInstallations.delete(instanceId);
+    else if (resolved !== undefined) knownInstallations.set(instanceId, resolved);
+    const installation =
+      resolved === undefined ? (knownInstallations.get(instanceId) ?? null) : resolved;
     if (installation !== null) {
       yield* marker.isInstalling(installation).pipe(
         Effect.repeat({
@@ -178,7 +184,7 @@ export const make = (marker: InstallingMarker) => {
     resolve: (
       instanceId: ProviderInstanceId,
       options: { readonly fresh: boolean },
-    ) => Effect.Effect<string | null>,
+    ) => Effect.Effect<ResolvedInstallation>,
   ) =>
     Effect.sync(() => {
       resolveInstallation = resolve;

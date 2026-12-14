@@ -69,14 +69,14 @@ it.effect("waits while another server on the machine updates the same installati
     // Started during the install, its cached lookup finds no CLI; only a fresh one names it.
     const startedServer = ProviderInstallationGate.make(marker);
     yield* startedServer.setInstallationResolver((_instanceId, { fresh }) =>
-      Effect.succeed(fresh ? NPM_GLOBAL : null),
+      Effect.succeed(fresh ? NPM_GLOBAL : undefined),
     );
     yield* thisServer.setInstallationResolver((instanceId) =>
       Effect.succeed(instanceId === INSTANCE_ID ? NPM_GLOBAL : null),
     );
     yield* thisServer.execute(INSTANCE_ID, Effect.void);
     // Mid-install the CLI can resolve as not installed; the gate keeps its last installation.
-    yield* thisServer.setInstallationResolver(() => Effect.succeed(null));
+    yield* thisServer.setInstallationResolver(() => Effect.undefined);
     const installing = yield* Deferred.make<void>();
     const finishInstall = yield* Deferred.make<void>();
     const log: Array<string> = [];
@@ -121,6 +121,33 @@ it.effect("waits while another server on the machine updates the same installati
     yield* Fiber.join(started);
     assert.deepStrictEqual(log.slice(0, 2), ["unrelated session started", "install finished"]);
     assert.sameMembers(log.slice(2), ["session started", "started server's session started"]);
+
+    // Moved to a CLI T3 does not update, the instance forgets its old installation, even when the
+    // new CLI is later briefly not found.
+    yield* thisServer.setInstallationResolver(() => Effect.succeed(null));
+    yield* thisServer.execute(INSTANCE_ID, Effect.void);
+    yield* thisServer.setInstallationResolver(() => Effect.undefined);
+    const reinstalling = yield* Deferred.make<void>();
+    const finishReinstall = yield* Deferred.make<void>();
+    const reinstall = yield* otherServer
+      .update(
+        [INSTANCE_ID],
+        Deferred.succeed(reinstalling, undefined).pipe(
+          Effect.andThen(Deferred.await(finishReinstall)),
+        ),
+        NPM_GLOBAL,
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.await(reinstalling);
+    yield* thisServer
+      .execute(
+        INSTANCE_ID,
+        Effect.sync(() => log.push("moved session started")),
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    assert.include(log, "moved session started");
+    yield* Deferred.succeed(finishReinstall, undefined);
+    yield* Fiber.join(reinstall);
   }),
 );
 
