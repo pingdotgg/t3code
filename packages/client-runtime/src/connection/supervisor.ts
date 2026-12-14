@@ -728,7 +728,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const isLongResume = (signal: ConnectedLeaseSignal) =>
     signal._tag === "Wakeup" && signal.reason === "application-active-long";
 
-  const isMobileResume = (signal: ConnectedLeaseSignal) =>
+  const isResume = (signal: ConnectedLeaseSignal) =>
     signal._tag === "Wakeup" &&
     (signal.reason === "application-active-probe" || signal.reason === "application-active-long");
 
@@ -879,7 +879,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // the socket, needs a fresh check only if the running one sees a frame.
       let recheck = false;
       let longResume = isLongResume(next);
-      let mobileResume = isMobileResume(next);
+      let resuming = isResume(next);
       const startSilentSocketCheck = Effect.gen(function* () {
         silentSocket = yield* Effect.forkChild(awaitSilentSocket(lease, routeKind, longResume));
         recheck = false;
@@ -963,7 +963,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (silentSocket) yield* Fiber.interrupt(silentSocket);
           if (Exit.isSuccess(probeEvent.exit)) {
             yield* Ref.set(probeUnanswered, false);
-            if (mobileResume) yield* confirmResume;
+            if (resuming) yield* confirmResume;
           }
           yield* probeEvent.exit;
           break;
@@ -973,7 +973,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           yield* stopProbe;
           return endDuringProbe === "reset";
         }
-        mobileResume ||= isMobileResume(probeEvent.signal);
+        resuming ||= isResume(probeEvent.signal);
         const signalTimeout = probeTimeoutFor(probeEvent.signal, routeKind);
         if (signalTimeout !== undefined) {
           // A retry or network signal wants a definite answer, even when its
@@ -1424,7 +1424,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     wakeups.changes.pipe(
       Stream.filter(ConnectionWakeups.reachesConnectionSupervisor),
       Stream.runForEach((reason) =>
-        // A long suspension can hide a network change the platform never reported.
+        // A suspended app can miss a network change.
         (reason === "network-changed" || reason === "application-active-long"
           ? forgetSilentRoutes
           : Effect.void

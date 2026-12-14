@@ -21,6 +21,12 @@ Revalidate the target after asynchronous storage reads, before presenting or rec
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket.
+  Desktop uses Electron's system resume event because the window can stay visible across sleep,
+  running the short long-resume check while ordinary visibility changes still give a busy host
+  time to answer.
+- Android stops JS timers while the app is in the background (iOS runs them only during its short
+  background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
+  reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply

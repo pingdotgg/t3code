@@ -127,51 +127,64 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
 
 const layerWakeups = Layer.effect(
   Wakeups.ConnectionWakeups,
-  Effect.map(RelaySession.RelayAuthSession, (relaySession) =>
-    Wakeups.ConnectionWakeups.of({
-      changes: Stream.mergeAll(
-        [
-          Stream.callback<"application-active">((queue) =>
-            Effect.acquireRelease(
-              Effect.sync(() => {
-                const listener = () => {
-                  if (document.visibilityState === "visible") {
-                    Queue.offerUnsafe(queue, "application-active");
-                  }
-                };
-                document.addEventListener("visibilitychange", listener);
-                return listener;
+  Effect.flatMap(RelaySession.RelayAuthSession, (relaySession) =>
+    Stream.mergeAll(
+      [
+        // A lid wake can leave the window visible and the old socket open but silent.
+        Stream.callback<"application-active-long">((queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() =>
+              window.desktopBridge?.onSystemResume?.(() => {
+                Queue.offerUnsafe(queue, "application-active-long");
               }),
-              (listener) =>
-                Effect.sync(() => {
-                  document.removeEventListener("visibilitychange", listener);
-                }),
-            ).pipe(Effect.asVoid),
-          ),
-          // A window left visible beside another app never fires visibilitychange when refocused.
-          Stream.callback<"application-focused">((queue) =>
-            Effect.acquireRelease(
+            ),
+            (unsubscribe) => Effect.sync(() => unsubscribe?.()),
+          ).pipe(Effect.asVoid),
+        ),
+        Stream.callback<"application-active">((queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              const listener = () => {
+                if (document.visibilityState === "visible") {
+                  Queue.offerUnsafe(queue, "application-active");
+                }
+              };
+              document.addEventListener("visibilitychange", listener);
+              return listener;
+            }),
+            (listener) =>
               Effect.sync(() => {
-                const listener = () => {
-                  if (document.visibilityState === "visible") {
-                    Queue.offerUnsafe(queue, "application-focused");
-                  }
-                };
-                window.addEventListener("focus", listener);
-                return listener;
+                document.removeEventListener("visibilitychange", listener);
               }),
-              (listener) =>
-                Effect.sync(() => {
-                  window.removeEventListener("focus", listener);
-                }),
-            ).pipe(Effect.asVoid),
-          ),
-          relaySession.accountChanges.pipe(Stream.map(() => "credentials-changed" as const)),
-          networkPathChanges,
-        ],
-        { concurrency: "unbounded" },
-      ),
-    }),
+          ).pipe(Effect.asVoid),
+        ),
+        // A window left visible beside another app never fires visibilitychange when refocused.
+        Stream.callback<"application-focused">((queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              const listener = () => {
+                if (document.visibilityState === "visible") {
+                  Queue.offerUnsafe(queue, "application-focused");
+                }
+              };
+              window.addEventListener("focus", listener);
+              return listener;
+            }),
+            (listener) =>
+              Effect.sync(() => {
+                window.removeEventListener("focus", listener);
+              }),
+          ).pipe(Effect.asVoid),
+        ),
+        relaySession.accountChanges.pipe(Stream.map(() => "credentials-changed" as const)),
+        networkPathChanges,
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(
+      // All environments and subscriptions share one Electron listener.
+      Stream.share({ capacity: "unbounded" }),
+      Effect.map((changes) => Wakeups.ConnectionWakeups.of({ changes })),
+    ),
   ),
 );
 
