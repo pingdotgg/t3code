@@ -7773,6 +7773,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const projectCandidates = yield* projectionStore.listActiveThreads(projectId, true);
       assert.isTrue(projectCandidates.some((thread) => thread.id === activeThreadId));
       assert.isTrue(projectCandidates.every((thread) => thread.projectId === projectId));
+      assert.isFalse(projectCandidates.some((thread) => thread.id === forkThreadId));
       const ordinary = yield* projectionStore.listActiveThreads(projectId);
       assert.isTrue(ordinary.some((thread) => thread.id === forkThreadId));
     }),
