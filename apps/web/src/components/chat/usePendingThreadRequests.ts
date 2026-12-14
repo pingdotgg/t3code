@@ -411,6 +411,9 @@ export function usePendingThreadRequests(input: {
     userInputResponsesInFlight.current.add(responseKey);
     const answerDraftKey = userInputDraftKey(environmentId, activeThreadId, requestId);
     const answerDraftBeforePreparation = usePendingUserInputAnswers.getState()[answerDraftKey];
+    // Read before the first await: the composer follows the route, so after the user switches
+    // threads it holds the other thread's model.
+    const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
     setRespondingUserInputRequestIds((existing) =>
       existing.includes(requestId) ? existing : [...existing, requestId],
     );
@@ -483,7 +486,6 @@ export function usePendingThreadRequests(input: {
         );
         return;
       }
-      const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
       const result = await respondToThreadUserInput({
         environmentId,
         input: {
