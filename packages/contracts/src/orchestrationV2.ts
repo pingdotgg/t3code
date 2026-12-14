@@ -477,7 +477,7 @@ export type OrchestrationV2RuntimePolicyCapabilities =
 
 /**
  * Whether the adapter fences a turn to a bot's tool policy: tools outside it are neither offered
- * to the model nor run. `none` means bots refuse to run on this provider.
+ * to the model nor run. `none` permits only owner turns of personal bots.
  */
 export const OrchestrationV2ToolPolicyCapabilities = Schema.Struct({
   enforcement: Schema.Literals(["native", "none"]),
@@ -509,7 +509,7 @@ export const OrchestrationV2ProviderCapabilities = Schema.Struct({
   runtimePolicy: OrchestrationV2RuntimePolicyCapabilities.pipe(
     Schema.withDecodingDefault(Effect.succeed({ enforcement: "client-boundary" as const })),
   ),
-  // Replay defaults old events to no fence, so a bot never runs on a guess.
+  // Replay defaults old events to no fence, so a team bot never runs on a guess.
   toolPolicy: OrchestrationV2ToolPolicyCapabilities.pipe(
     Schema.withDecodingDefault(Effect.succeed({ enforcement: "none" as const })),
   ),

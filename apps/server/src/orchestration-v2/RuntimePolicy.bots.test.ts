@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   BotId,
+  MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
   ProviderInstanceId,
@@ -67,6 +68,12 @@ const layer = (
           }),
         ),
         Layer.mock(BotThreads.BotThreads)({
+          askerForMessage: (_, id) =>
+            Effect.succeed(
+              id === "owner"
+                ? BotThreads.T3_OWNER_ASKER
+                : { channel: "team-relay", id: "other", displayName: "Visitor" },
+            ),
           forThread: (threadId) =>
             Effect.succeed(
               threadId === botThreadId
@@ -95,11 +102,12 @@ const layer = (
     ),
   );
 
-const resolve = (threadId: ThreadId, instanceId = claude) =>
+const resolve = (threadId: ThreadId, instanceId = claude, asker = "owner") =>
   Effect.gen(function* () {
     const policy = yield* RuntimePolicy.RuntimePolicyV2;
     return yield* policy.resolve({
       thread: thread(threadId),
+      messageId: MessageId.make(asker),
       modelSelection: { instanceId, model: "model" },
     });
   });
@@ -224,13 +232,30 @@ it.effect(
 );
 
 it.effect.each([codex, antigravity])(
-  "refuses a bot's turn on %s even in approval-required mode",
+  "runs only the personal bot owner's turn on %s",
   (instanceId) =>
     Effect.gen(function* () {
-      const error = yield* resolve(botThreadId, instanceId).pipe(Effect.flip);
+      const policy = yield* resolve(botThreadId, instanceId);
+      assert.deepStrictEqual(policy.bot?.toolPolicy, toolPolicy);
+      assert.notInclude(policy.bot?.instructions ?? "", "fenced thread");
+      const error = yield* resolve(botThreadId, instanceId, "other").pipe(Effect.flip);
       assert.instanceOf(error, RuntimePolicy.RuntimePolicyBotRefusedError);
       assert.strictEqual(error.reason, "provider-cannot-enforce-tool-policy");
+      assert.include(error.message, "owner");
+      assert.deepStrictEqual(
+        (yield* resolve(botThreadId, claude, "other")).bot?.toolPolicy,
+        toolPolicy,
+      );
     }).pipe(Effect.provide(layer())),
+);
+
+it.effect("refuses an unfenced team turn even for the owner", () =>
+  Effect.gen(function* () {
+    const error = yield* resolve(botThreadId, codex).pipe(Effect.flip);
+    assert.instanceOf(error, RuntimePolicy.RuntimePolicyBotRefusedError);
+    assert.strictEqual(error.reason, "provider-cannot-enforce-tool-policy");
+    assert.include(error.message, "team");
+  }).pipe(Effect.provide(layer(true, false, { kind: "team" }))),
 );
 
 it.effect("refuses a turn for a bot that is turned off", () =>

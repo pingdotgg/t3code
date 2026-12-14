@@ -28,6 +28,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { TEAM_RELAY_BOT_CHANNEL } from "../teamRelay/wakeProof.ts";
 import { isBrainPath } from "./BotWorkspace.ts";
 
 /** Whoever drives T3 Code's own UI: the environment's owner, on any of their paired devices. */
@@ -36,6 +37,26 @@ export const T3_OWNER_ASKER: BotAsker = {
   id: "owner",
   displayName: "T3 Code user",
 };
+
+// Routines use T3_OWNER_ASKER. A relay person id alone cannot prove ownership, especially
+// on a thread that belonged to a team bot before a change of kind.
+export const canRunUnfenced = (kind: BotKind, asker: BotAsker | undefined) =>
+  kind === "personal" &&
+  ((asker?.channel === BOT_T3_CHANNEL && asker.id === T3_OWNER_ASKER.id) ||
+    (asker?.channel === TEAM_RELAY_BOT_CHANNEL && asker.verifiedOwnerDm === true));
+
+type MessageSource = Pick<
+  OrchestrationV2ConversationMessage,
+  "creationSource" | "senderThreadId" | "linkedSender"
+>;
+
+export const isExternalMessage = (source: MessageSource) =>
+  source.creationSource === "mcp" ||
+  source.senderThreadId !== undefined ||
+  source.linkedSender !== undefined;
+
+export const UNFENCED_BOT_REFUSAL =
+  "This provider cannot limit the bot's tools. Only the owner of a personal bot can use it. For team bots or other askers, choose a provider that enforces tool permissions.";
 
 /** The channel one bot (or an agent's thread) uses to wake another bot through `t3_bot_message`. */
 export const BOT_CHANNEL = "bot";
@@ -117,7 +138,10 @@ export const continuedRunId = (input: {
     OrchestrationV2Run,
     "restartContinuationOfRunId" | "manualContinuationOfRunId" | "usageLimitContinuationOfRunId"
   >;
-  readonly message?: Pick<OrchestrationV2ConversationMessage, "delegatedCompletion">;
+  readonly message?: Pick<
+    OrchestrationV2ConversationMessage,
+    "delegatedCompletion" | "notification"
+  >;
   readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal">>;
   readonly inheritedBackgroundRunIds: ReadonlyArray<RunId>;
 }): RunId | undefined => {
@@ -125,7 +149,8 @@ export const continuedRunId = (input: {
     input.run.restartContinuationOfRunId ??
     input.run.manualContinuationOfRunId ??
     input.run.usageLimitContinuationOfRunId ??
-    input.message?.delegatedCompletion?.parentRunId;
+    input.message?.delegatedCompletion?.parentRunId ??
+    input.message?.notification?.sourceRunId;
   if (linked !== undefined) return linked;
   const background = new Set(input.inheritedBackgroundRunIds);
   return input.runs
@@ -166,6 +191,7 @@ export class BotThreads extends Context.Service<
       readonly threadId: ThreadId;
       readonly messageId: MessageId;
       readonly continuesMessageId?: MessageId;
+      readonly source?: MessageSource;
     }) => Effect.Effect<void, BotThreadsReadError>;
     /**
      * Lets this one command's answer to the request through; the caller has verified the asker.
@@ -401,18 +427,26 @@ const make = Effect.gen(function* () {
 
   const recordContinuation: BotThreads["Service"]["recordContinuation"] = Effect.fn(
     "BotThreads.recordContinuation",
-  )(function* ({ threadId, messageId, continuesMessageId }) {
+  )(function* ({ threadId, messageId, continuesMessageId, source }) {
     const policy = yield* forThread(threadId);
     if (policy === undefined) return;
-    const asker =
-      continuesMessageId === undefined
-        ? yield* latestAsker(threadId)
-        : yield* askerForMessage(threadId, continuesMessageId);
-    // The continued turn's proof goes with its asker, so the gateway still sees who asked.
-    const proof =
-      continuesMessageId === undefined
-        ? yield* latestWakeProof(threadId)
-        : yield* wakeProofForMessage(threadId, continuesMessageId);
+    // A new agent request cannot borrow the last asker's identity or gateway proof.
+    // Explicit bot replies and delegated tasks already have a row and keep it below.
+    let asker: BotAsker;
+    let proof: string | undefined;
+    if (source !== undefined && isExternalMessage(source)) {
+      asker = {
+        channel: "agent",
+        id: source.senderThreadId ?? messageId,
+        displayName: "Another agent",
+      };
+    } else if (continuesMessageId !== undefined) {
+      asker = yield* askerForMessage(threadId, continuesMessageId);
+      proof = yield* wakeProofForMessage(threadId, continuesMessageId);
+    } else {
+      asker = yield* latestAsker(threadId);
+      proof = yield* latestWakeProof(threadId);
+    }
     const now = DateTime.formatIso(yield* DateTime.now);
     // A retried start keeps the asker it was first given.
     yield* sql`

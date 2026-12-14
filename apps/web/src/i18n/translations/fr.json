@@ -10032,6 +10032,7 @@
   "c18513db2af4f78e": "Autoriser les routines planifiées et déclenchées par des événements",
   "8257030da7a4ad4e": "Modèle",
   "e75c2acd016e4987": "Seuls les fournisseurs qui font respecter les autorisations d’outils des bots peuvent les exécuter.",
+  "eb0d4fe1a5287d9b": "Ce fournisseur ne peut pas limiter les outils du bot. Vous seul pouvez donc utiliser ce bot.",
   "b6c45742331e7b10": "Dossier de travail",
   "862b3f06510db9b4": [
     "Chaque bot dispose de son propre dossier contenant ",
@@ -10424,7 +10425,7 @@
   "15803be23a4fc975": "Nouveau bot",
   "7aee4945dfaa036d": "Activez Bots dans les Paramètres pour créer un bot sur ce serveur.",
   "fe135c9c4a70a2bd": "Créer un bot",
-  "ddb92b33ecb3792d": "Un bot est un agent Claude nommé disposant de son propre fil, de restrictions d’outils, de routines et de compétences.",
+  "62641a752169acbd": "Un bot est un agent nommé qui possède son propre fil, ses routines et ses compétences.",
   "e91952ce5869d80c": "maintenant",
   "bba722410ed8cef3": "Rechercher des bots",
   "698df94cfb830a1c": "Rechercher des bots",
@@ -17396,7 +17397,7 @@
     ". Si vous la laissez vide, les bots utilisent Kev via TruSphere dès votre prochaine connexion à Messagerie."
   ],
   "f4a33626172feb09": "Fonctionnement des bots",
-  "82180bba3b72d7f0": "Un bot est un agent nommé qui répond aux messages dans son propre fil. Par défaut, il utilise ses outils autorisés sans demander ; chaque bot indique ce qu’il peut faire. Les bots fonctionnent uniquement avec les modèles Claude.",
+  "d305272a7c33b994": "Les bots personnels peuvent utiliser n’importe quel fournisseur. Les bots d’équipe ont besoin d’un fournisseur capable de limiter leurs outils.",
   "5e3d7b7f445500c2": ["Compétences et comportements de ", ["name"]],
   "9ca7bbf581992aac": ["Message pour ", ["name"]],
   "115c69de3202f664": "Ouvrir",
@@ -18952,7 +18953,7 @@
   "8d64869059ad6f90": "Liens invités",
   "612cd1682e2c6ea7": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
   "b43641ed4dc3539a": "Workflows",
-  "a4a94c655d03849f": "Des bots nommés qui répondent aux messages sous forme de fils sur ce serveur. Par défaut, ils utilisent leurs outils autorisés sans demander. Ils fonctionnent uniquement avec les modèles Claude. Tant que c’est désactivé, chaque appel et réveil de bot est refusé ; les bots sont conservés.",
+  "e40ce6d4373fbfc9": "Des bots nommés qui répondent aux messages sous forme de fils sur ce serveur. Désactiver les bots bloque tous les appels et déclenchements, mais conserve vos bots.",
   "1740c3938dd7faa9": "Nombre d’exécutions ignorées que chaque workflow conserve dans son historique. Les exécutions ignorées plus anciennes sont supprimées ; celles qui ont fait quelque chose sont toujours conservées.",
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
@@ -18973,8 +18974,8 @@
     },
     ". La désactivation arrête tous les liens invités."
   ],
-  "3224a215ed1e98b2": [
-    "Des bots nommés qui répondent aux messages sous forme de fils sur ce serveur. Ils utilisent leurs outils autorisés sans demander. Ils fonctionnent uniquement avec les modèles Claude. Ouvrez",
+  "b099023719ee3480": [
+    "Des bots nommés qui répondent aux messages sous forme de fils sur ce serveur. Ouvrez",
     " ",
     {
       "t": "Link",
@@ -18990,8 +18991,8 @@
     },
     "."
   ],
-  "6b4312173402edfc": [
-    "Des bots nommés qui répondent aux messages sous forme de fils sur ce serveur. Par défaut, ils utilisent leurs outils autorisés sans demander. Ils fonctionnent uniquement avec les modèles Claude. Ouvrez l’espace de travail",
+  "462ff4ba5d477207": [
+    "Des bots nommés qui répondent aux messages sous forme de fils sur ce serveur. Ouvrez l’espace de travail",
     " ",
     {
       "t": "Link",

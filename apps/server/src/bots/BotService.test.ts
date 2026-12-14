@@ -481,6 +481,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             FROM bot_conversation WHERE thread_id = ${next.threadId}`;
           assert.strictEqual((yield* latest)?.latestThreadId, next.threadId);
           const followUp = yield* bots.wakeOwnerThread({
+            asker: BotThreads.T3_OWNER_ASKER,
             botId: bot.id,
             text: "hello",
             wakeId: "owner-next",
@@ -772,6 +773,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
 
           // A bot with no owner chat yet gets one.
           const owner = yield* bots.wakeOwnerThread({
+            asker: BotThreads.T3_OWNER_ASKER,
             botId: bot.id,
             text: "Ready for review.",
             wakeId: "owner-msg:1",
@@ -798,6 +800,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           assert.strictEqual(yield* latest, owner.threadId);
 
           const second = yield* bots.wakeOwnerThread({
+            asker: BotThreads.T3_OWNER_ASKER,
             botId: bot.id,
             text: "One more thing.",
             wakeId: "owner-msg:2",
@@ -812,22 +815,91 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }),
   );
 
-  it.effect("refuses to wake a bot on a provider that cannot enforce its tool policy", () =>
+  it.effect("an owner message launches an unfenced personal bot", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
-      const exit = yield* run(
+      yield* run(
         world,
         Effect.gen(function* () {
           const bots = yield* BotService.BotService;
           const { bot } = yield* bots.upsert(
             botInput({ modelSelection: { instanceId: codex, model: "gpt-5" } }),
           );
-          return yield* bots.message({ botId: bot.id, text: "hello" });
+          yield* bots.message({ botId: bot.id, text: "hello" });
+          assert.lengthOf(yield* Ref.get(world.launches), 1);
         }),
-      ).pipe(Effect.exit);
-      assert.include(JSON.stringify(exit), "provider-cannot-enforce-tool-policy");
-      assert.lengthOf(yield* Ref.get(world.launches), 0);
+      );
     }),
+  );
+
+  it.effect("only verified owner DMs can wake an unfenced personal bot over relay", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(
+            botInput({ modelSelection: { instanceId: codex, model: "gpt-5" } }),
+          );
+          const dm = {
+            botId: bot.id,
+            channel: relayAsker.channel,
+            conversationKey: "dm",
+            text: "hello",
+          };
+          const denied = yield* bots.wake({ ...dm, asker: relayAsker }).pipe(Effect.flip);
+          assert.strictEqual(denied.reason, "provider-cannot-enforce-tool-policy");
+          assert.include(denied.message, "owner");
+          assert.lengthOf(yield* Ref.get(world.launches), 0);
+          const { threadId } = yield* bots.wake({
+            ...dm,
+            wakeId: "verified",
+            asker: { ...relayAsker, verifiedOwnerDm: true },
+          });
+          assert.lengthOf(yield* Ref.get(world.launches), 1);
+          const threads = yield* BotThreads.BotThreads;
+          const asker = yield* threads.askerForMessage(
+            threadId,
+            MessageId.make(`bot-wake:${bot.id}:verified`),
+          );
+          assert.isTrue(asker.verifiedOwnerDm);
+        }),
+      );
+    }),
+  );
+
+  it.effect.each(["create", "change model", "convert"] as const)(
+    "refuses to save an unfenced team bot (%s)",
+    (action) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const modelSelection = { instanceId: codex, model: "gpt-5" };
+            const existing =
+              action === "create"
+                ? undefined
+                : (yield* bots.upsert(
+                    botInput(action === "convert" ? { modelSelection } : { kind: "team" }),
+                  )).bot;
+            const before = yield* bots.list();
+            const error = yield* bots
+              .upsert(
+                botInput({
+                  ...(existing === undefined ? {} : { id: existing.id }),
+                  kind: "team",
+                  modelSelection,
+                }),
+              )
+              .pipe(Effect.flip);
+            assert.strictEqual(error.reason, "provider-cannot-enforce-tool-policy");
+            assert.deepStrictEqual(yield* bots.list(), before);
+          }),
+        );
+      }),
   );
 
   it.effect("disabling stops running turns and refuses new wakes", () =>
@@ -998,6 +1070,15 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
           message: { delegatedCompletion: { parentRunId: RunId.make("alice") } } as never,
           runs,
           inheritedBackgroundRunIds: [],
+        }),
+        "alice",
+      );
+      assert.strictEqual(
+        BotThreads.continuedRunId({
+          run: run("wake", 3),
+          message: { notification: { sourceRunId: RunId.make("alice") } } as never,
+          runs,
+          inheritedBackgroundRunIds: [RunId.make("bob")],
         }),
         "alice",
       );

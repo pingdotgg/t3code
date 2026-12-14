@@ -10,6 +10,7 @@ import {
   botKillSwitchNeedsRetry,
   botKillSwitchRows,
   botToolAllowed,
+  botProviderAccess,
   botTransferProgress,
   latestBotGateStatus,
   parseBotGateOutcome,
@@ -35,6 +36,10 @@ it("uses the instance’s tool policy support even when it differs from the lega
   const claude = ProviderDriverKind.make("claudeAgent");
   for (const name of ["codex", "antigravity"]) {
     const driver = ProviderDriverKind.make(name);
+    const provider = { driver, supportsBotToolPolicy: false };
+    expect(botProviderAccess(provider, "personal")).toBe("owner-only");
+    expect(botProviderAccess(provider, "team")).toBe("disabled");
+    expect(botProviderAccess({ driver, supportsBotToolPolicy: true }, "team")).toBe("fenced");
     expect(supportsBotToolPolicy({ driver })).toBe(false);
     expect(supportsBotToolPolicy({ driver, supportsBotToolPolicy: false })).toBe(false);
     expect(supportsBotToolPolicy({ driver, supportsBotToolPolicy: true })).toBe(true);

@@ -416,6 +416,7 @@ export const layer: Layer.Layer<
       const modelSelection = context.thread.modelSelection;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
         thread: context.thread,
+        messageId: null,
         modelSelection,
       });
       const existingSession = context.providerSession;

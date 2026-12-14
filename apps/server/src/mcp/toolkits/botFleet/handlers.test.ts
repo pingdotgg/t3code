@@ -793,6 +793,7 @@ it.effect("t3_bot_message_owner wakes the bot's main chat from a proactive check
       asker: { channel: BOT_CHANNEL, id: formatBotAskerId(BOT_BETA_ID, 1), displayName: "Beta" },
       ownerWakes,
     });
+    expect(ownerWakes[1]?.asker.channel).toBe(BOT_CHANNEL);
     expect(ownerWakes[1]?.text.startsWith("[Action requested from Beta]:")).toBe(true);
   }),
 );

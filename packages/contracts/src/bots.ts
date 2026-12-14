@@ -68,6 +68,8 @@ export type BotWake = typeof BotWake.Type;
 export const BotAsker = Schema.Struct({
   channel: BotChannelId,
   id: TrimmedNonEmptyString,
+  /** Set by Team Relay only after verifying the DM sender against the host's identity. */
+  verifiedOwnerDm: Schema.optionalKey(Schema.Literal(true)),
   email: Schema.optionalKey(TrimmedNonEmptyString),
   displayName: TrimmedNonEmptyString,
 });

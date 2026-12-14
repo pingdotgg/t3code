@@ -10922,6 +10922,7 @@
   "c18513db2af4f78e": "Zezwalaj na rutyny zaplanowane i wyzwalane zdarzeniami",
   "8257030da7a4ad4e": "Model",
   "e75c2acd016e4987": "Tylko dostawcy egzekwujący uprawnienia botów do narzędzi mogą uruchamiać boty.",
+  "eb0d4fe1a5287d9b": "Ten dostawca nie może ograniczyć narzędzi bota, więc tylko Ty możesz go używać.",
   "b6c45742331e7b10": "Folder roboczy",
   "862b3f06510db9b4": [
     "Każdy bot ma własny folder z ",
@@ -11314,7 +11315,7 @@
   "15803be23a4fc975": "Nowy bot",
   "7aee4945dfaa036d": "Włącz Boty w Ustawieniach, aby utworzyć bota na tym serwerze.",
   "fe135c9c4a70a2bd": "Utwórz bota",
-  "ddb92b33ecb3792d": "Bot to nazwany agent Claude z własnym wątkiem, ograniczeniami narzędzi, rutynami i umiejętnościami.",
+  "62641a752169acbd": "Bot to nazwany agent z własnym wątkiem, procedurami i umiejętnościami.",
   "e91952ce5869d80c": "teraz",
   "bba722410ed8cef3": "Szukaj botów",
   "698df94cfb830a1c": "Szukaj botów",
@@ -18677,7 +18678,7 @@
     ". Jeśli zostanie puste, boty będą używać Kev przez TruSphere po Twoim następnym zalogowaniu do Wiadomości."
   ],
   "f4a33626172feb09": "Jak działają boty",
-  "82180bba3b72d7f0": "Bot to nazwany agent, który odpowiada na wiadomości we własnym wątku. Domyślnie używa dozwolonych narzędzi bez pytania; każdy bot pokazuje, co potrafi. Boty działają tylko na modelach Claude.",
+  "d305272a7c33b994": "Boty osobiste mogą korzystać z dowolnego dostawcy. Boty zespołowe wymagają dostawcy, który może ograniczyć ich narzędzia.",
   "5e3d7b7f445500c2": ["Umiejętności i zachowania: ", ["name"]],
   "9ca7bbf581992aac": ["Wiadomość do ", ["name"]],
   "115c69de3202f664": "Otwórz",
@@ -20299,7 +20300,7 @@
   "8d64869059ad6f90": "Linki dla gości",
   "612cd1682e2c6ea7": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym T3 tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
   "b43641ed4dc3539a": "Przepływy pracy",
-  "a4a94c655d03849f": "Nazwane boty, które odpowiadają na wiadomości jako wątki na tym serwerze. Domyślnie używają dozwolonych narzędzi bez pytania. Działają tylko na modelach Claude. Gdy jest wyłączone, każde wywołanie i wybudzenie bota jest odrzucane; boty pozostają zachowane.",
+  "e40ce6d4373fbfc9": "Nazwane boty, które odpowiadają na wiadomości jako wątki na tym serwerze. Wyłączenie botów zatrzymuje wszystkie wywołania i wybudzenia, ale zachowuje Twoje boty.",
   "1740c3938dd7faa9": "Ile pominiętych uruchomień każdy workflow przechowuje w swojej historii. Starsze pominięte uruchomienia są usuwane, a uruchomienia, które coś zrobiły, są zawsze przechowywane.",
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
   "b02798098387a77e": "Przechowywane pominięte uruchomienia",
@@ -20320,8 +20321,8 @@
     },
     ". Wyłączenie kończy wszystkie linki gości."
   ],
-  "3224a215ed1e98b2": [
-    "Nazwane boty, które odpowiadają na wiadomości jako wątki na tym serwerze. Używają dozwolonych narzędzi bez pytania. Działają tylko na modelach Claude. Otwórz",
+  "b099023719ee3480": [
+    "Nazwane boty, które odpowiadają na wiadomości jako wątki na tym serwerze. Otwórz",
     " ",
     {
       "t": "Link",
@@ -20337,8 +20338,8 @@
     },
     "."
   ],
-  "6b4312173402edfc": [
-    "Nazwane boty, które odpowiadają na wiadomości jako wątki na tym serwerze. Domyślnie używają dozwolonych narzędzi bez pytania. Działają tylko na modelach Claude. Otwórz workspace",
+  "462ff4ba5d477207": [
+    "Nazwane boty, które odpowiadają na wiadomości jako wątki na tym serwerze. Otwórz workspace",
     " ",
     {
       "t": "Link",

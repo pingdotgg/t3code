@@ -3,6 +3,7 @@ import {
   botApprovalPolicyOfRuntimeMode,
   type BotApprovalPolicy,
   type BotAuditEntry,
+  type BotKind,
   type BotKillSwitchResult,
   type BotKillSwitchStep,
   type BotKillSwitchSystem,
@@ -15,6 +16,11 @@ import {
 export const supportsBotToolPolicy = (
   provider: Pick<ServerProvider, "driver" | "supportsBotToolPolicy">,
 ) => provider.supportsBotToolPolicy ?? provider.driver === "claudeAgent";
+
+export const botProviderAccess = (
+  provider: Pick<ServerProvider, "driver" | "supportsBotToolPolicy">,
+  kind: BotKind,
+) => (supportsBotToolPolicy(provider) ? "fenced" : kind === "personal" ? "owner-only" : "disabled");
 
 const globToRegExp = (glob: string) =>
   new RegExp(`^${glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);

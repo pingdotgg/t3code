@@ -9995,6 +9995,7 @@
   "c18513db2af4f78e": "Permitir rotinas agendadas e acionadas por eventos",
   "8257030da7a4ad4e": "Modelo",
   "e75c2acd016e4987": "Somente provedores que impõem as permissões de ferramentas dos bots podem executá-los.",
+  "eb0d4fe1a5287d9b": "Este provedor não pode limitar as ferramentas do bot, então só você pode usá-lo.",
   "b6c45742331e7b10": "Pasta de trabalho",
   "862b3f06510db9b4": [
     "Cada bot recebe sua própria pasta com ",
@@ -10387,7 +10388,7 @@
   "15803be23a4fc975": "Novo bot",
   "7aee4945dfaa036d": "Ative Bots nas Configurações para criar um bot neste servidor.",
   "fe135c9c4a70a2bd": "Criar um bot",
-  "ddb92b33ecb3792d": "Um bot é um agente Claude com nome, thread própria, restrições de ferramentas, rotinas e habilidades.",
+  "62641a752169acbd": "Um bot é um agente com nome, conversa própria, rotinas e habilidades.",
   "e91952ce5869d80c": "agora",
   "bba722410ed8cef3": "Buscar bots",
   "698df94cfb830a1c": "Buscar bots",
@@ -17340,7 +17341,7 @@
     ". Se ficar vazio, os bots usam o Kev via TruSphere assim que você entrar novamente em Mensagens."
   ],
   "f4a33626172feb09": "Como os bots funcionam",
-  "82180bba3b72d7f0": "Um bot é um agente com nome que responde mensagens como uma conversa própria. Por padrão, ele usa as ferramentas permitidas sem perguntar; cada bot mostra o que pode fazer. Bots rodam apenas em modelos Claude.",
+  "d305272a7c33b994": "Bots pessoais podem usar qualquer provedor. Bots de equipe precisam de um provedor que possa limitar suas ferramentas.",
   "5e3d7b7f445500c2": ["Habilidades e comportamentos de ", ["name"]],
   "9ca7bbf581992aac": ["Mensagem para ", ["name"]],
   "115c69de3202f664": "Abrir",
@@ -18888,7 +18889,7 @@
   "8d64869059ad6f90": "Links de convidado",
   "612cd1682e2c6ea7": "Execute workflows de várias etapas a partir de arquivos na pasta workflows da pasta T3 deste servidor. Abra-os pela paleta de comandos. Enquanto estiver desativado, nada dessa pasta é executado; as execuções aguardam até que seja ativado novamente.",
   "b43641ed4dc3539a": "Workflows",
-  "a4a94c655d03849f": "Bots com nome que respondem mensagens como conversas neste servidor. Por padrão, usam as ferramentas permitidas sem perguntar. Rodam apenas em modelos Claude. Enquanto desativado, toda chamada e ativação de bot é recusada; os bots são mantidos.",
+  "e40ce6d4373fbfc9": "Bots com nome que respondem mensagens como conversas neste servidor. Desativar os bots interrompe todas as chamadas e ativações, mas mantém seus bots.",
   "1740c3938dd7faa9": "Quantas execuções ignoradas cada workflow mantém no histórico. Execuções ignoradas mais antigas são excluídas; execuções que fizeram algo são sempre mantidas.",
   "a8db80235fa5f820": "Redefinir execuções ignoradas mantidas para o padrão",
   "b02798098387a77e": "Execuções ignoradas mantidas",
@@ -18909,8 +18910,8 @@
     },
     ". Desativar encerra todos os links de convidado."
   ],
-  "3224a215ed1e98b2": [
-    "Bots com nome que respondem mensagens como conversas neste servidor. Usam as ferramentas permitidas sem perguntar. Rodam apenas em modelos Claude. Abra",
+  "b099023719ee3480": [
+    "Bots com nome que respondem mensagens como conversas neste servidor. Abra",
     " ",
     {
       "t": "Link",
@@ -18926,8 +18927,8 @@
     },
     "."
   ],
-  "6b4312173402edfc": [
-    "Bots com nome que respondem mensagens como conversas neste servidor. Por padrão, usam as ferramentas permitidas sem perguntar. Rodam apenas em modelos Claude. Abra o workspace",
+  "462ff4ba5d477207": [
+    "Bots com nome que respondem mensagens como conversas neste servidor. Abra o workspace",
     " ",
     {
       "t": "Link",

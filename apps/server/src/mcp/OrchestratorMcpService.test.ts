@@ -2473,11 +2473,18 @@ describe("OrchestratorMcpService provider resolution", () => {
   it.effect.each([
     { name: "a Claude-like helper runs as the bot's own thread", native: true, asker: "owner" },
     { name: "the owner may use an unfenced provider", native: false, asker: "owner" },
+    {
+      name: "a team bot cannot delegate unfenced even for its owner",
+      native: false,
+      asker: "owner",
+      team: true,
+    },
     { name: "another asker may not use an unfenced provider", native: false, asker: "slack" },
     { name: "a bot's helper may not delegate again", native: true, asker: "owner", nested: true },
   ] as const)("bot delegate_task: $name", ({ native, asker, ...rest }) =>
     Effect.gen(function* () {
       const nested = "nested" in rest && rest.nested;
+      const team = "team" in rest && rest.team;
       const dispatched = yield* Ref.make<
         ReadonlyArray<{ readonly runtimeMode?: string; readonly commandId?: CommandId }>
       >([]);
@@ -2556,7 +2563,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 ? {
                     botId: BotId.make("bot-helper"),
                     name: "Helper",
-                    kind: "personal" as const,
+                    kind: team ? ("team" as const) : ("personal" as const),
                     enabled: true,
                     toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
                     instructions: "",
@@ -2613,7 +2620,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           SELECT thread_id, channel FROM bot_conversation
         `;
         const turns = yield* sql<{ readonly message_id: string }>`SELECT message_id FROM bot_turn`;
-        if (nested || (!native && asker !== "owner")) {
+        if (nested || (!native && (team || asker !== "owner"))) {
           assert.isTrue(Result.isFailure(result));
           if (Result.isFailure(result)) assert.equal(result.failure.code, "capability_denied");
           assert.lengthOf(commands, 0);
@@ -2624,10 +2631,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.lengthOf(commands, 1);
         // The parent here is full-access; a bot's helper never runs above approval-required.
         assert.equal(commands[0]?.runtimeMode, "approval-required");
-        if (!native) {
-          assert.lengthOf(fenced, 0);
-          return;
-        }
         const commandId = commands[0]?.commandId;
         assert.isDefined(commandId);
         const child = IdAllocator.derive.delegatedTaskThread({ commandId: commandId! });

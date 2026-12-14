@@ -174,6 +174,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       const modeFor = (instanceId: ProviderInstanceId, runtimeMode: RuntimeMode) =>
         policy
           .resolve({
+            messageId: null,
             thread: makeThread({ now, worktreePath: null, runtimeMode }),
             modelSelection: { instanceId, model: "test-model" },
           })
@@ -210,6 +211,7 @@ it.layer(layerTaskFolderPolicy)("RuntimePolicyV2 in a task folder", (it) => {
       });
 
       const { workspace } = yield* policy.resolve({
+        messageId: null,
         thread: makeThread({ now: yield* DateTime.now, worktreePath }),
         modelSelection,
       });
@@ -235,6 +237,7 @@ it.layer(
       const now = yield* DateTime.now;
       const resolve = (runtimeMode: RuntimeMode) =>
         policy.resolve({
+          messageId: null,
           thread: makeThread({ now, worktreePath: "/work", runtimeMode }),
           modelSelection,
         });

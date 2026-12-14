@@ -1,6 +1,7 @@
 import {
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
+  type MessageId,
   ModelSelection,
   OrchestrationV2AppThread,
   ProjectId,
@@ -76,7 +77,7 @@ export class RuntimePolicyBotRefusedError extends Schema.TaggedError<RuntimePoli
   override get message(): string {
     return this.reason === "bot-disabled"
       ? "This bot is turned off, so its thread cannot run."
-      : "This bot's provider cannot keep tools outside the bot's policy from the model, so the bot does not run on it. Switch the thread to a Claude model.";
+      : BotThreads.UNFENCED_BOT_REFUSAL;
   }
 }
 
@@ -99,6 +100,8 @@ export interface RuntimePolicyV2Shape {
   readonly resolve: (input: {
     readonly thread: OrchestrationV2AppThread;
     readonly modelSelection: ModelSelection;
+    /** Rollback opens a session without starting a turn. */
+    readonly messageId: MessageId | null;
   }) => Effect.Effect<ProviderAdapter.ProviderAdapterV2RuntimePolicy, RuntimePolicyV2Error>;
 }
 
@@ -171,12 +174,16 @@ interface BotCoreContext {
  * Who the bot is, its brain, its owner's standing instructions, then `AGENTS.md` and core memory.
  * The order is fixed and the files the bot rewrites come last, so the stable prefix stays cached.
  */
-const botInstructions = (bot: BotThreads.BotThreadPolicy, core: BotCoreContext): string => {
+const botInstructions = (
+  bot: BotThreads.BotThreadPolicy,
+  core: BotCoreContext,
+  fenced: boolean,
+): string => {
   const allowed = (tool: string) =>
     botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, tool));
   const identity = [
     `${bot.name.trim() === "" ? "You are a" : `You are ${bot.name.trim()}, a`} ${bot.kind} bot running in T3 Code, not a general coding session unless your standing instructions make you one. Take on your name and the persona your instructions give you. Don't report repository, git or branch status unless asked or your instructions call for it.`,
-    `You run in a fenced thread: only your configured tools are available, and actions that need approval go to the person who asked. You can propose new or updated skills for yourself with t3_bot_skill_propose; your owner reviews them before they take effect.${allowed("t3_bot_message_owner") ? " When running outside your main chat with your owner (such as a bot-to-bot message, routine, or proactive check), use t3_bot_message_owner whenever you need to message your owner or take action directly in your main chat with them." : ""}${allowed("bot_routines") ? " You can inspect and manage your own scheduled routines with bot_routines." : ""}${allowed("delegate_task") ? " You can hand self-contained work to another agent with delegate_task." : ""}${fleetSentence(allowed)}`,
+    `${fenced ? "You run in a fenced thread: only your configured tools are available, and actions that need approval go to the person who asked. " : ""}You can propose new or updated skills for yourself with t3_bot_skill_propose; your owner reviews them before they take effect.${allowed("t3_bot_message_owner") ? " When running outside your main chat with your owner (such as a bot-to-bot message, routine, or proactive check), use t3_bot_message_owner whenever you need to message your owner or take action directly in your main chat with them." : ""}${allowed("bot_routines") ? " You can inspect and manage your own scheduled routines with bot_routines." : ""}${allowed("delegate_task") ? " You can hand self-contained work to another agent with delegate_task." : ""}${fleetSentence(allowed)}`,
     ...(bot.gateway === undefined
       ? []
       : [
@@ -236,7 +243,7 @@ const botInstructions = (bot: BotThreads.BotThreadPolicy, core: BotCoreContext):
 /**
  * Lays a bot's rules over another runtime policy. A bot's thread is an ordinary thread whose mode
  * and model can change, so every turn is checked here rather than once at wake: it runs in the
- * bot's own mode, carries its tool policy and instructions, and runs only where the adapter fences.
+ * bot's own mode and carries its tool policy and instructions.
  */
 export const layerEnforcingBotPolicy: Layer.Layer<
   RuntimePolicyV2,
@@ -284,16 +291,25 @@ export const layerEnforcingBotPolicy: Layer.Layer<
           Effect.flatMap((adapter) => adapter.getCapabilities()),
           Effect.mapError(resolveError(input)),
         );
-        if (!supportsBotToolPolicy(capabilities)) {
-          return yield* new RuntimePolicyBotRefusedError({
-            threadId: input.thread.id,
-            reason: "provider-cannot-enforce-tool-policy",
-          });
+        const fenced = supportsBotToolPolicy(capabilities);
+        if (!fenced) {
+          const asker =
+            input.messageId === null
+              ? BotThreads.T3_OWNER_ASKER
+              : yield* bots.value
+                  .askerForMessage(input.thread.id, input.messageId)
+                  .pipe(Effect.mapError(resolveError(input)));
+          if (!BotThreads.canRunUnfenced(bot.kind, asker)) {
+            return yield* new RuntimePolicyBotRefusedError({
+              threadId: input.thread.id,
+              reason: "provider-cannot-enforce-tool-policy",
+            });
+          }
         }
         // The bot's own mode, still under the managed ceiling and the provider's supported modes.
         const thread = { ...input.thread, runtimeMode: bot.runtimeMode };
         const policy = yield* base.resolve({ ...input, thread });
-        const instructions = botInstructions(bot, yield* coreContextOf(bot.brainPath));
+        const instructions = botInstructions(bot, yield* coreContextOf(bot.brainPath), fenced);
         const brain = bot.brainPath === undefined ? {} : { brainPath: bot.brainPath };
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           ...policy,

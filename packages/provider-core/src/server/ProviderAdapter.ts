@@ -76,8 +76,8 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
   /**
-   * Set for a bot's thread. Only adapters declaring native `toolPolicy` enforcement ever receive
-   * it: they must keep tools outside the policy from the model and refuse any it still calls, and
+   * Set for a bot's thread. Adapters declaring native `toolPolicy` enforcement must
+   * keep tools outside the policy from the model and refuse any it still calls, and
    * apply the instructions as standing system instructions. `gateway` names the bot's MCP
    * gateway server, which turn start gives the session per turn; never its token.
    */

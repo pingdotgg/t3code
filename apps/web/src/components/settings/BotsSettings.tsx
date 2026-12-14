@@ -115,7 +115,7 @@ function BotsSectionBody({ environmentId }: { readonly environmentId: Environmen
       >
         <SettingsRow
           title={gt`How bots work`}
-          description={gt`A bot is a named agent that answers messages as its own thread. By default it uses its allowed tools without asking; each bot shows what it can do. Bots run only on Claude models.`}
+          description={gt`Personal bots can use any provider. Team bots need a provider that can limit their tools.`}
         />
         {failure ? (
           <p role="alert" className="px-3 py-2 text-sm text-destructive sm:px-4">

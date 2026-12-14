@@ -9810,6 +9810,7 @@
   "c18513db2af4f78e": "Allow scheduled and event-triggered routines",
   "8257030da7a4ad4e": "Model",
   "e75c2acd016e4987": "Only providers that enforce bot tool permissions can run bots.",
+  "eb0d4fe1a5287d9b": "This provider can't limit the bot's tools, so only you can use this bot.",
   "b6c45742331e7b10": "Working folder",
   "862b3f06510db9b4": [
     "Each bot gets its own folder with ",
@@ -10205,7 +10206,7 @@
   "15803be23a4fc975": "New bot",
   "7aee4945dfaa036d": "Enable Bots in Settings to create a bot on this server.",
   "fe135c9c4a70a2bd": "Create a bot",
-  "ddb92b33ecb3792d": "A bot is a named Claude agent with its own thread, tool fence, routines and skills.",
+  "62641a752169acbd": "A bot is a named agent with its own thread, routines and skills.",
   "e91952ce5869d80c": "now",
   "bba722410ed8cef3": "Search bots",
   "698df94cfb830a1c": "Search bots",
@@ -17113,7 +17114,7 @@
     ". Left empty, bots use Kev through TruSphere once you next sign in to Messaging."
   ],
   "f4a33626172feb09": "How bots work",
-  "82180bba3b72d7f0": "A bot is a named agent that answers messages as its own thread. By default it uses its allowed tools without asking; each bot shows what it can do. Bots run only on Claude models.",
+  "d305272a7c33b994": "Personal bots can use any provider. Team bots need a provider that can limit their tools.",
   "5e3d7b7f445500c2": ["Skills and behaviours for ", ["name"]],
   "9ca7bbf581992aac": ["Message to ", ["name"]],
   "115c69de3202f664": "Open",
@@ -18653,7 +18654,7 @@
   "8d64869059ad6f90": "Guest links",
   "612cd1682e2c6ea7": "Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "Workflows",
-  "a4a94c655d03849f": "Named bots that answer messages as threads on this server. By default they use their allowed tools without asking. They run only on Claude models. While off, every bot call and wake is refused; bots are kept.",
+  "e40ce6d4373fbfc9": "Named bots that answer messages as threads on this server. Turning bots off stops all calls and wakes but keeps your bots.",
   "1740c3938dd7faa9": "How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.",
   "a8db80235fa5f820": "Reset skipped runs kept to default",
   "b02798098387a77e": "Skipped runs kept",
@@ -18674,14 +18675,16 @@
     },
     ". Turning it off stops every guest link."
   ],
-  "3224a215ed1e98b2": [
-    "Named bots that answer messages as threads on this server. They use their allowed tools without asking and run only on Claude models. Open ",
+  "b099023719ee3480": [
+    "Named bots that answer messages as threads on this server. Open",
+    " ",
     {
       "t": "Link",
       "i": 1,
       "c": "Bots"
     },
-    " or manage team approvals in ",
+    " or manage team approvals in",
+    " ",
     {
       "t": "Link",
       "i": 2,
@@ -18689,8 +18692,8 @@
     },
     "."
   ],
-  "6b4312173402edfc": [
-    "Named bots that answer messages as threads on this server. By default they use their allowed tools without asking. They run only on Claude models. Open the",
+  "462ff4ba5d477207": [
+    "Named bots that answer messages as threads on this server. Open the",
     " ",
     {
       "t": "Link",

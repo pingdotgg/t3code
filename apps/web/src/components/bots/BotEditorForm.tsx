@@ -57,7 +57,7 @@ import {
   setBotAbilityLevel,
   type BotAbilityId,
 } from "./botAbilities.logic";
-import { summarizeBotCapabilities, supportsBotToolPolicy } from "./botGuardrails.logic";
+import { botProviderAccess, summarizeBotCapabilities } from "./botGuardrails.logic";
 import { BotGatewayAbilities } from "./BotGatewayAbilities";
 import {
   BotApprovalPolicySelect,
@@ -360,13 +360,22 @@ export function BotEditorForm({
     settings,
     selectedProject?.id ?? null,
   );
-  const botProviders = instanceEntries.filter((entry) => supportsBotToolPolicy(entry.snapshot));
+  const botProviders = instanceEntries.filter(
+    (entry) => botProviderAccess(entry.snapshot, draft.kind) !== "disabled",
+  );
   const unsupported = gt`This provider cannot enforce bot tool permissions.`;
   const picked = draft.modelSelection;
   const selection =
-    picked && botProviders.some((entry) => entry.enabled && entry.instanceId === picked.instanceId)
-      ? picked
-      : scheduledTaskDefaultModel(settings, selectedProject ?? null, botProviders);
+    picked === null
+      ? scheduledTaskDefaultModel(settings, selectedProject ?? null, botProviders)
+      : botProviders.some((entry) => entry.enabled && entry.instanceId === picked.instanceId)
+        ? picked
+        : null;
+  const ownerOnly = botProviders.some(
+    (entry) =>
+      entry.instanceId === selection?.instanceId &&
+      botProviderAccess(entry.snapshot, draft.kind) === "owner-only",
+  );
   const modelOptionsByInstance = getCustomModelOptionsByInstance(
     settings,
     providers,
@@ -675,28 +684,39 @@ export function BotEditorForm({
         </FieldRow>
         <ControlRow
           title={<T>Model</T>}
-          description={<T>Only providers that enforce bot tool permissions can run bots.</T>}
+          description={
+            draft.kind === "team" ? (
+              <T>Only providers that enforce bot tool permissions can run bots.</T>
+            ) : null
+          }
           control={
-            <ProviderModelPicker
-              environmentId={environmentId}
-              disabled={saving || !canOperate}
-              activeInstanceId={selection?.instanceId ?? NO_PROVIDER_MODEL_SELECTION.instanceId}
-              model={selection?.model ?? ""}
-              lockedProvider={null}
-              instanceEntries={instanceEntries}
-              modelOptionsByInstance={modelOptionsByInstance}
-              isComposerOwned={false}
-              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              getModelDisabledReason={(instanceId) =>
-                botProviders.some((entry) => entry.instanceId === instanceId) ? null : unsupported
-              }
-              getInstanceDisabledReason={(instanceId) =>
-                botProviders.some((entry) => entry.instanceId === instanceId) ? null : unsupported
-              }
-              onInstanceModelChange={(instanceId, model) =>
-                set({ modelSelection: createModelSelection(instanceId, model) })
-              }
-            />
+            <div className="flex min-w-0 flex-col items-start gap-1.5 @min-[32rem]/bot-row:items-end">
+              <ProviderModelPicker
+                environmentId={environmentId}
+                disabled={saving || !canOperate}
+                activeInstanceId={selection?.instanceId ?? NO_PROVIDER_MODEL_SELECTION.instanceId}
+                model={selection?.model ?? ""}
+                lockedProvider={null}
+                instanceEntries={instanceEntries}
+                modelOptionsByInstance={modelOptionsByInstance}
+                isComposerOwned={false}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                getModelDisabledReason={(instanceId) =>
+                  botProviders.some((entry) => entry.instanceId === instanceId) ? null : unsupported
+                }
+                getInstanceDisabledReason={(instanceId) =>
+                  botProviders.some((entry) => entry.instanceId === instanceId) ? null : unsupported
+                }
+                onInstanceModelChange={(instanceId, model) =>
+                  set({ modelSelection: createModelSelection(instanceId, model) })
+                }
+              />
+              {ownerOnly ? (
+                <p className="max-w-sm text-pretty text-xs text-muted-foreground">
+                  <T>This provider can't limit the bot's tools, so only you can use this bot.</T>
+                </p>
+              ) : null}
+            </div>
           }
         />
       </SettingsSection>

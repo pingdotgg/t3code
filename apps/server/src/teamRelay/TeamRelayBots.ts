@@ -359,6 +359,7 @@ const make = Effect.gen(function* () {
     const asker: BotAsker = {
       channel: TEAM_RELAY_BOT_CHANNEL,
       id: person.personId,
+      ...(bot.kind === "personal" ? { verifiedOwnerDm: true as const } : {}),
       ...(email ? { email } : {}),
       displayName: person.displayName.trim() || "Team Relay user",
     };

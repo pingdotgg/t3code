@@ -9918,6 +9918,7 @@
   "c18513db2af4f78e": "Tillåt schemalagda och händelsestyrda rutiner",
   "8257030da7a4ad4e": "Modell",
   "e75c2acd016e4987": "Endast leverantörer som upprätthåller botars verktygsbehörigheter kan köra botar.",
+  "eb0d4fe1a5287d9b": "Den här leverantören kan inte begränsa botens verktyg, så bara du kan använda boten.",
   "b6c45742331e7b10": "Arbetsmapp",
   "862b3f06510db9b4": [
     "Varje bot får en egen mapp med ",
@@ -10310,7 +10311,7 @@
   "15803be23a4fc975": "Ny bot",
   "7aee4945dfaa036d": "Aktivera Botar i Inställningar för att skapa en bot på den här servern.",
   "fe135c9c4a70a2bd": "Skapa en bot",
-  "ddb92b33ecb3792d": "En bot är en namngiven Claude-agent med egen tråd, verktygsbegränsningar, rutiner och färdigheter.",
+  "62641a752169acbd": "En bot är en namngiven agent med en egen tråd, rutiner och färdigheter.",
   "e91952ce5869d80c": "nu",
   "bba722410ed8cef3": "Sök efter botar",
   "698df94cfb830a1c": "Sök efter botar",
@@ -17233,7 +17234,7 @@
     ". Lämnas tomt använder botar Kev via TruSphere när du nästa gång loggar in i Meddelanden."
   ],
   "f4a33626172feb09": "Så fungerar botar",
-  "82180bba3b72d7f0": "En bot är en namngiven agent som svarar på meddelanden i en egen tråd. Som standard använder den sina tillåtna verktyg utan att fråga; varje bot visar vad den kan göra. Botar körs bara på Claude-modeller.",
+  "d305272a7c33b994": "Personliga botar kan använda valfri leverantör. Teambotar behöver en leverantör som kan begränsa deras verktyg.",
   "5e3d7b7f445500c2": ["Färdigheter och beteenden för ", ["name"]],
   "9ca7bbf581992aac": ["Meddelande till ", ["name"]],
   "115c69de3202f664": "Öppna",
@@ -18768,7 +18769,7 @@
   "8d64869059ad6f90": "Gästlänkar",
   "612cd1682e2c6ea7": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "b43641ed4dc3539a": "Arbetsflöden",
-  "a4a94c655d03849f": "Namngivna botar som svarar på meddelanden som trådar på den här servern. Som standard använder de sina tillåtna verktyg utan att fråga. De körs bara på Claude-modeller. När det är avstängt nekas alla botanrop och väckningar; botarna behålls.",
+  "e40ce6d4373fbfc9": "Namngivna botar som svarar på meddelanden som trådar på den här servern. När du stänger av botar stoppas alla anrop och väckningar, men dina botar finns kvar.",
   "1740c3938dd7faa9": "Hur många överhoppade körningar varje arbetsflöde behåller i sin historik. Äldre överhoppade körningar tas bort; körningar som gjorde något behålls alltid.",
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
   "b02798098387a77e": "Sparade överhoppade körningar",
@@ -18789,8 +18790,8 @@
     },
     ". Om du stänger av det stoppas alla gästlänkar."
   ],
-  "3224a215ed1e98b2": [
-    "Namngivna botar som svarar på meddelanden som trådar på den här servern. De använder sina tillåtna verktyg utan att fråga. De körs bara på Claude-modeller. Öppna",
+  "b099023719ee3480": [
+    "Namngivna botar som svarar på meddelanden som trådar på den här servern. Öppna",
     " ",
     {
       "t": "Link",
@@ -18806,8 +18807,8 @@
     },
     "."
   ],
-  "6b4312173402edfc": [
-    "Namngivna botar som svarar på meddelanden som trådar på den här servern. Som standard använder de sina tillåtna verktyg utan att fråga. De körs bara på Claude-modeller. Öppna arbetsytan",
+  "462ff4ba5d477207": [
+    "Namngivna botar som svarar på meddelanden som trådar på den här servern. Öppna arbetsytan",
     " ",
     {
       "t": "Link",
