@@ -93,7 +93,7 @@ const modelSelection = { instanceId, model: "gpt-5.4" };
 
 type LaunchedWith = Pick<
   ThreadLaunch.ThreadLaunchInput,
-  "modelSelection" | "runtimeMode" | "interactionMode"
+  "modelSelection" | "runtimeMode" | "interactionMode" | "workspaceStrategy"
 >;
 
 /** The thread the box launches for the task, which the test finishes. */
@@ -633,6 +633,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
     sendToThread: (input) => there(mocked.sendToThread(input), (real) => real.sendToThread(input)),
   });
   const layerBoxLaunches = Layer.mock(ThreadLaunch.ThreadLaunchService)({
+    checkWorktreeBase: () => Effect.void,
     launch: (input) =>
       Ref.get(thread.runless).pipe(
         Effect.flatMap((runless) =>
@@ -646,6 +647,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
                 modelSelection: input.modelSelection,
                 runtimeMode: input.runtimeMode,
                 interactionMode: input.interactionMode,
+                workspaceStrategy: input.workspaceStrategy,
               }),
             ),
             Effect.andThen(Effect.flatten(Ref.get(thread.afterLaunch))),
@@ -695,11 +697,18 @@ const boxToolkitLayer = (thread: BoxThread) => {
         ),
       ),
     ),
-    Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+    // A missing thread's read asks whether its id names a linked environment.
+    Layer.provide(Layer.mock(PeerLinks.PeerLinks)({ get: () => Effect.succeedNone })),
     Layer.provide(
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
     ),
-    Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+    // A new worktree without a base starts from the project's default remote branch.
+    Layer.provide(
+      Layer.mock(GitVcsDriver.GitVcsDriver)({
+        resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+        resolveDefaultBranchName: () => Effect.succeed("main"),
+      }),
+    ),
     Layer.provide(Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({})),
     Layer.provide(
       ServerConfig.layerTest(process.cwd(), { prefix: "t3-remote-delegation-box-" }).pipe(
@@ -1151,6 +1160,8 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
     erroring: false as boolean | "late",
     arriving: true,
     keys: [] as Array<string>,
+    /** The workspace each launch request asked for, in order. */
+    workspaces: [] as Array<unknown>,
     /** The `T3-Mode-Limit` each launch request left under, in order. */
     limits: [] as Array<string | null>,
     late: [] as Array<() => Promise<unknown>>,
@@ -1161,7 +1172,10 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
     const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : null;
     const rpc: {
       method?: string;
-      params?: { name?: string; arguments?: { clientRequestId: string } };
+      params?: {
+        name?: string;
+        arguments?: { clientRequestId: string; workspaceStrategy?: unknown };
+      };
     } = body?.startsWith("{") ? JSON.parse(body) : {};
     if (rpc.method === "initialize" && state.setup !== undefined) {
       reached.resolve();
@@ -1172,6 +1186,7 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
     }
     const first = state.keys.length === 0;
     state.keys.push(rpc.params.arguments?.clientRequestId ?? "");
+    state.workspaces.push(rpc.params.arguments?.workspaceStrategy);
     state.limits.push(new Headers(init?.headers).get(McpInvocationContext.MODE_LIMIT_HEADER));
     if (state.erroring) {
       if (state.erroring === "late") await (await nativeFetch(input, init)).text();
@@ -1601,6 +1616,66 @@ it.effect("a launch the box accepted before a restart is attached and followed o
         expect(
           (yield* after.orchestrator.getThreadProjection(parentThreadId)).subagents,
         ).toHaveLength(1);
+      }),
+    ).pipe(
+      Effect.provide(NodeHttpServer.layerTest),
+      Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
+    );
+  }),
+);
+
+it.effect("a worktree launch that never arrived is sent again as one after a restart", () =>
+  Effect.gen(function* () {
+    const launches = captureLaunches(yield* FetchHttpClient.Fetch);
+    launches.state.arriving = false;
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+        // No send reaches the box before the laptop goes down with its task launching.
+        const taskId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const retries = yield* steppedRetries;
+            const before = yield* makeLaptop(database, offers, linking).pipe(
+              Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+            );
+            yield* linkTo(before.links, b, "full-access");
+            yield* seedParent(before);
+            const delegated = yield* before.call("delegate_task", {
+              task: "Run the full suite on the box.",
+              target: { environmentId: box.environmentId },
+              isolation: "worktree",
+            });
+            expect(delegated.structuredContent).toMatchObject({ status: "starting" });
+            yield* Queue.take(retries.failed);
+            return (delegated.structuredContent as { taskId: NodeId }).taskId;
+          }),
+        );
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+
+        launches.state.arriving = true;
+        launches.state.losing = false;
+        const after = yield* makeLaptop(database, offers, linking);
+        yield* after.remote.start();
+        const attached = yield* attachedTask(after, taskId);
+        expect(attached?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));
+        // Every send asked for the same launch and a new checkout, so the task never
+        // falls back to the project's checkout there.
+        expect(launches.state.keys.length).toBeGreaterThan(2);
+        expect(new Set(launches.state.keys).size).toBe(1);
+        expect(launches.state.workspaces).toEqual(
+          launches.state.keys.map(() => ({ type: "worktree", startFromOrigin: true })),
+        );
+        expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toMatchObject({
+          type: "worktree",
+          baseRef: "origin/main",
+        });
+        expect(yield* Ref.get(thread.launches)).toHaveLength(1);
       }),
     ).pipe(
       Effect.provide(NodeHttpServer.layerTest),
@@ -2376,6 +2451,7 @@ it.effect("a task named only by environment inherits the parent's model, within 
         modelSelection: parentModelSelection,
         runtimeMode: "auto-accept-edits",
         interactionMode: "default",
+        workspaceStrategy: { type: "root" },
       });
 
       // Asking for more than the link allows is still refused there.

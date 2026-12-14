@@ -43,7 +43,8 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
 - **A delegated launch is kept before it is sent.**
   [`RemoteDelegation`](../../apps/server/src/peer/RemoteDelegation.ts) stores a task's launch with
-  the caller namespace, key, link session and caller modes it leaves under. The stored row is the
+  the caller namespace, key, link session, caller modes and worktree choice it leaves under, so a
+  retry never falls back to the project's checkout. The stored row is the
   claim: of the callers that ask for one launch at once, only the one whose row is kept sends it,
   and the others wait for that send and take its task. A lost reply can leave a thread running on
   the receiving side, so an open task's launch is asked again only under that same identity and

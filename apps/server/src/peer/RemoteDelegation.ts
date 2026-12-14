@@ -149,6 +149,11 @@ const Launch = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
+  /**
+   * Every send asks for a new checkout there. Absent, as on a launch kept before this field,
+   * the task runs in the project's checkout.
+   */
+  isolation: Schema.optional(Schema.Literal("worktree")),
   task: Schema.String,
   taskTitle: Schema.optional(Schema.String),
   completionWake: Schema.Literals(["always", "settled_only"]),
@@ -538,15 +543,6 @@ const make = Effect.gen(function* () {
         );
         if (taskId !== undefined) return { taskId };
       }
-      // A worktree there would branch from a commit this checkout has and the
-      // other may not, so a remote task runs in that project's checkout.
-      if (input.isolation === "worktree") {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use t3_thread_launch with environmentId and a worktree workspaceStrategy.',
-        });
-      }
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
@@ -642,6 +638,7 @@ const make = Effect.gen(function* () {
         modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
         ...(runtimeMode === undefined ? {} : { runtimeMode }),
         ...(interactionMode === undefined ? {} : { interactionMode }),
+        ...(input.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
         task: taskPrompt(input),
         ...(input.title === undefined ? {} : { taskTitle: input.title }),
         completionWake: input.mode === "wait" ? "settled_only" : "always",
@@ -763,33 +760,53 @@ const make = Effect.gen(function* () {
     launch: Launch,
     beforeSend?: Effect.Effect<void, OrchestratorMcpFailure>,
   ) =>
-    forwarding.call(
-      scope,
-      ProjectToolkit.tools.t3_thread_launch,
-      launch.environmentId,
-      {
-        projectId: launch.projectId,
-        title: launch.title,
-        modelSelection: launch.modelSelection,
-        ...(launch.runtimeMode === undefined ? {} : { runtimeMode: launch.runtimeMode }),
-        ...(launch.interactionMode === undefined
-          ? {}
-          : { interactionMode: launch.interactionMode }),
-        message: launch.task,
-        clientRequestId: launchKey(launch),
-        // The thread there shows it is this thread's subagent, with a way back.
-        delegatedFrom: {
-          environmentId: hereId,
-          threadId: launch.parentThreadId,
-          title: launch.parentTitle,
+    forwarding
+      .call(
+        scope,
+        ProjectToolkit.tools.t3_thread_launch,
+        launch.environmentId,
+        {
+          projectId: launch.projectId,
+          title: launch.title,
+          modelSelection: launch.modelSelection,
+          ...(launch.runtimeMode === undefined ? {} : { runtimeMode: launch.runtimeMode }),
+          ...(launch.interactionMode === undefined
+            ? {}
+            : { interactionMode: launch.interactionMode }),
+          // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
+          ...(launch.isolation === "worktree"
+            ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
+            : {}),
+          message: launch.task,
+          clientRequestId: launchKey(launch),
+          // The thread there shows it is this thread's subagent, with a way back.
+          delegatedFrom: {
+            environmentId: hereId,
+            threadId: launch.parentThreadId,
+            title: launch.parentTitle,
+          },
         },
-      },
-      {
-        ...launchBinding(launch),
-        ...(launch.bound === true ? {} : { bind: bindLaunch(launch) }),
-        ...(beforeSend === undefined ? {} : { beforeSend }),
-      },
-    );
+        {
+          ...launchBinding(launch),
+          ...(launch.bound === true ? {} : { bind: bindLaunch(launch) }),
+          ...(beforeSend === undefined ? {} : { beforeSend }),
+        },
+      )
+      .pipe(
+        // An older peer requires a base for a new checkout. That refusal holds for every send.
+        Effect.catchIf(
+          (error) =>
+            launch.isolation === "worktree" &&
+            error.code === "invalid_request" &&
+            error.message.includes("baseRef"),
+          () =>
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                'This linked environment does not yet support isolation "worktree" on delegate_task. Update the peer, omit isolation, or use t3_thread_launch with environmentId and an explicit workspaceStrategy.baseRef.',
+            }),
+        ),
+      );
 
   /**
    * The first send of a launch this caller kept. Answered, its task is recorded with its
