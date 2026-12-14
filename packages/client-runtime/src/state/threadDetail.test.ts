@@ -712,7 +712,14 @@ it("finds a streaming reply's text without rescanning the thread on each delta",
     requestId,
     responseMode: "message",
     questions: [
-      { id: "q", header: "Q", question: "Go?", required: true, allowCustomAnswer: true, options: [] },
+      {
+        id: "q",
+        header: "Q",
+        question: "Go?",
+        required: true,
+        allowCustomAnswer: true,
+        options: [],
+      },
     ],
   };
   const rows = [question, ...items];
@@ -772,4 +779,3 @@ it("finds a streaming reply's text without rescanning the thread on each delta",
   }
   registry.dispose();
 });
-
