@@ -42,6 +42,15 @@ describe("projectMonogram", () => {
     expect(projectMonogram("a\u{11442}\u{1140F}")).toBe("A\u{11442}\u{1140F}");
   });
 
+  it("keeps Brahmi, Grantha, Siddham and Kawi conjunct initials whole", () => {
+    expect(projectMonogram("\u{11013}\u{11046}\u{11031}\u{11013} \u{11014}")).toBe(
+      "\u{11013}\u{11046}\u{11031}\u{11014}",
+    );
+    expect(projectMonogram("\u{11315}\u{1134D}\u{11337}")).toBe("\u{11315}\u{1134D}\u{11337}");
+    expect(projectMonogram("\u{1158E}\u{115BF}\u{115AC}")).toBe("\u{1158E}\u{115BF}\u{115AC}");
+    expect(projectMonogram("\u{11F12}\u{11F42}\u{11F30}")).toBe("\u{11F12}\u{11F42}\u{11F30}");
+  });
+
   it("keeps a conjunct whole when ZWJ comes before the virama", () => {
     expect(projectMonogram("\u09B0\u200D\u09CD\u09AF\u09BE\u09AE")).toBe(
       "\u09B0\u200D\u09CD\u09AF\u09BE\u09AE",
@@ -75,6 +84,7 @@ describe("countProjectMonogramGraphemes", () => {
     expect(countProjectMonogramGraphemes("\u0CB8\u0CCD\u0CA4\u0CCD\u0CB0\u0CC0", segmenter)).toBe(
       1,
     );
+    expect(countProjectMonogramGraphemes("\u{11315}\u{1134D}\u{11337}", segmenter)).toBe(1);
   });
 
   it("counts Burmese vowel and tone signs with their letter", () => {

@@ -46,6 +46,9 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
+// Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.
+const FORMULA_OPEN_MARKERS = "(（*~";
+const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
@@ -212,13 +215,66 @@ export function composerMathRanges(
   for (const { start, end } of links) {
     masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
   }
+  // CJK writes `$a，$b` without an ASCII space; after a `$` on the same line, read the mark as one
+  // so the skill's `$` cannot close a formula (the earlier `$` keeps the line from indenting).
+  masked = masked.replace(SKILL_MENTION_PATTERN, (match, prefix: string, _: string, at: number) => {
+    if (!/^[^ \r\n]/.test(prefix) || match[prefix.length] !== "$") return match;
+    const opener = masked.lastIndexOf("$", at);
+    return opener >= 0 && !/[\r\n]/.test(masked.slice(opener, at)) ? ` ${match.slice(1)}` : match;
+  });
   // A `$` after emphasis markers opens a skill (`*$review*`), so a formula closing on it is prose.
   const markedSkills = new Set(
-    [...text.matchAll(SKILL_TOKEN_REGEX)]
+    [...text.matchAll(SKILL_MENTION_PATTERN)]
       .filter((match) => /[*~]$/.test(match[1] ?? ""))
       .map((match) => match.index + (match[1] ?? "").length),
   );
-  const ranges = findMath(masked).filter(({ end }) => !markedSkills.has(end - 1));
+  // `$20 ($x$)` and `$review **$x$**` pair the stray `$` with the wrapped formula's opening `$`.
+  // No formula ends in `(`, and emphasis closing right after a formula wraps it, so read again
+  // with those markers as spaces. That reading stands only if each such `$` then opens a formula
+  // and every other formula survives (`$2 + ($是$x$` would lose `$x$`).
+  let ranges = findMath(masked);
+  const openers = new Set<number>();
+  let unwrapped = "";
+  let cursor = 0;
+  for (const { end } of ranges) {
+    const opener = end - 1;
+    let from = opener;
+    while (from > cursor && FORMULA_OPEN_MARKERS.includes(masked.charAt(from - 1))) from -= 1;
+    // Markers open after a space or script punctuation; full-width `（` needs neither.
+    if (
+      from > 0 &&
+      !/\s/.test(masked.charAt(from - 1)) &&
+      !SCRIPT_PUNCTUATION.test(masked.charAt(from - 1))
+    ) {
+      from = masked.indexOf("（", from);
+    }
+    if (from < 0 || from >= opener) continue;
+    WRAPPED_FORMULA_REGEX.lastIndex = opener;
+    if (!WRAPPED_FORMULA_REGEX.test(masked)) continue;
+    const markers = masked.slice(from, opener);
+    const mirrored = [...markers].reverse().join("");
+    if (!/[(（]/.test(markers) && !masked.startsWith(mirrored, WRAPPED_FORMULA_REGEX.lastIndex)) {
+      continue;
+    }
+    openers.add(opener);
+    unwrapped += masked.slice(cursor, from) + " ".repeat(markers.length);
+    cursor = opener;
+  }
+  if (openers.size > 0) {
+    const reread = findMath(unwrapped + masked.slice(cursor));
+    const ends = new Map(reread.map(({ start, end }) => [start, end]));
+    // Some parsers read `($$x$$)` after a stray `$` as `$x$`; that one may grow into `$$x$$`.
+    let wrappedEnd = 0;
+    const stands = ranges.every(({ start, end }) => {
+      if (!openers.has(end - 1)) {
+        return markedSkills.has(end - 1) || ends.get(start) === end || end <= wrappedEnd;
+      }
+      wrappedEnd = ends.get(end - 1) ?? 0;
+      return wrappedEnd > 0;
+    });
+    if (stands) ranges = reread;
+  }
+  ranges = ranges.filter(({ end }) => !markedSkills.has(end - 1));
   return ranges.map(({ start, end }) => ({
     start,
     end,

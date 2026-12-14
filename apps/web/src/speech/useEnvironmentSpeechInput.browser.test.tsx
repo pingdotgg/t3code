@@ -275,6 +275,7 @@ function Probe(props: {
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
+  readonly acceptsAudio?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -282,6 +283,8 @@ function Probe(props: {
     projectName: props.projectName,
     cleanup: props.cleanup,
     ownerKey: props.ownerKey ?? "draft",
+    acceptsAudio: props.acceptsAudio === true,
+    attachAudio: mocks.committed,
     persistentDraft: props.persistent
       ? {
           readStoredText: () => mocks.storedDraft,
@@ -697,6 +700,58 @@ it("cleans text on a cloud-only draft environment only while cleanup is separate
   await screen.rerender(<Probe />);
   await act(() => mocks.voice.stop());
   expect(mocks.cleanupCalls).toHaveLength(1);
+});
+
+it("keeps a raw recording when the transcription connection changes", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using screen = await render(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    mocks.connected.delete("env-a");
+    await screen.rerender(<Probe acceptsAudio />);
+    expect(mocks.voice.state.phase).toBe("recording");
+    mocks.connected.add("env-a");
+    mocks.prepared.delete("env-a");
+    await screen.rerender(<Probe acceptsAudio />);
+    expect(mocks.voice.state.phase).toBe("recording");
+    using _fetch = stubGlobal("fetch", async () => {
+      throw new Error("Recording unavailable");
+    });
+    await act(() => mocks.voice.stop());
+    expect(mocks.voice.state.errorCode).toBe("finish-failed");
+    expect(mocks.transcribeCalls).toEqual([]);
+    setDestination("env-b");
+    await screen.rerender(<Probe />);
+    expect(mocks.voice.state.phase).toBe("error");
+    await act(() => mocks.voice.start());
+    await act(() => mocks.voice.stop());
+    expect(mocks.transcribeCalls).toEqual(["env-b"]);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("retries the saved dictation after switching to an audio model", async () => {
+  setup({ destination: "env-a" });
+  mocks.transcripts = [new Error("Offline"), "recovered"];
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using screen = await render(<Probe />);
+    await act(() => mocks.voice.start());
+    await act(() => mocks.voice.stop());
+    expect(mocks.voice.state.errorCode).toBe("transcription-failed");
+    await screen.rerender(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    expect(mocks.microphoneRequests).toHaveLength(1);
+    expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("recovered", expect.anything());
+    expect(mocks.voice.rawAudio).toBe(true);
+  } finally {
+    localStorage.removeItem(key);
+  }
 });
 
 it("delivers a queued submission for a persistent draft after switching owners", async () => {

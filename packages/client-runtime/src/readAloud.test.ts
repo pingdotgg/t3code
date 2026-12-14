@@ -494,6 +494,59 @@ it("seeks to a picked word in the audio when its time is known, else reads from 
   expect(controller.setSpeed(1.5)).toBeNull();
 });
 
+it("reads a speed change made while speech is prepared from where that speech starts", async () => {
+  const calls: Array<{ text: string; speed: number; from: number | undefined }> = [];
+  const prepared: Array<ReturnType<typeof deferred<SpeechPlayback>>> = [];
+  const controller = createReadAloudController((text, settings, _signal, from) => {
+    calls.push({ text, speed: settings.speed, from });
+    const ready = deferred<SpeechPlayback>();
+    prepared.push(ready);
+    return ready.promise;
+  });
+  let emit: ((word: SpokenWord | null) => void) | undefined;
+  const play = (index: number) => {
+    const finished = deferred<void>();
+    prepared[index]!.resolve({
+      play: async () => {},
+      pause: () => {},
+      stop: () => finished.resolve(),
+      finished: finished.promise,
+      words: (listener) => {
+        emit = listener;
+        return () => {};
+      },
+    });
+  };
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "local" as const };
+  const runs: Array<Promise<void> | null> = [];
+  const first = "The first reply reads on for a good while before it stops.";
+  runs.push(controller.start("1", first, settings));
+  play(0);
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  emit?.({ start: first.indexOf("before"), end: first.indexOf("before") + 6 });
+  controller.stop();
+
+  // A shorter reply than where the last one stopped still restarts at the new speed.
+  const second = "Short one.\n\nSecond part.";
+  runs.push(controller.start("2", second, settings));
+  expect(controller.getSnapshot().status).toBe("loading");
+  runs.push(controller.setSpeed(1.25));
+  await vi.waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2]).toEqual({ text: "Short one.\nSecond part.", speed: 1.25, from: undefined });
+
+  // A jump keeps its place when the speed changes before its speech is ready.
+  play(2);
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  runs.push(controller.jump("2", second.indexOf("Second")));
+  await vi.waitFor(() => expect(calls).toHaveLength(4));
+  runs.push(controller.setSpeed(1.5));
+  await vi.waitFor(() => expect(calls).toHaveLength(5));
+  expect(calls[4]).toEqual({ text: "Second part.", speed: 1.5, from: undefined });
+  controller.stop();
+  prepared.forEach((_, index) => play(index));
+  await Promise.all(runs);
+});
+
 it("follows the environment's word timings on the audio clock and estimates them when there are none", async () => {
   vi.useFakeTimers();
   try {
