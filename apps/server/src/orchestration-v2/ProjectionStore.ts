@@ -2297,7 +2297,7 @@ const decodeFallbackModelSelectionsOption = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(ModelSelection)),
 );
 
-const decodeAutoRoutingConstraints = Schema.decodeUnknownEffect(
+const decodeAutoRoutingConstraintsOption = Schema.decodeUnknownOption(
   Schema.fromJsonString(AutoRoutingConstraints),
 );
 
@@ -6283,7 +6283,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ORDER BY ordinal DESC
           LIMIT 1
         `;
-        return row && (yield* decodeAutoRoutingConstraints(row.routing_constraints_json));
+        if (row === undefined) return undefined;
+        const decoded = decodeAutoRoutingConstraintsOption(row.routing_constraints_json);
+        if (Option.isNone(decoded)) {
+          yield* Effect.logWarning("orchestration-v2.projection.routing-constraints-unreadable", {
+            threadId,
+          });
+        }
+        return Option.getOrUndefined(decoded);
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );

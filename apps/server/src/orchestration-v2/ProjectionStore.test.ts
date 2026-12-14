@@ -12554,6 +12554,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* routeRun(later, { capabilityTier: "deep" });
       assert.deepEqual((yield* limited)?.routingConstraints, { capabilityTier: "deep" });
       assert.deepEqual(yield* store.getAutoRoutingConstraints(threadId), asked);
+
+      // A newer build can save a tier this one does not know; the sweep must still see the chat.
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET payload_json = json_set(
+          payload_json, '$.autoRoute.routingConstraints.capabilityTier', 'a-newer-tier')
+        WHERE run_id = ${later.id}`;
+      assert.isUndefined((yield* limited)?.routingConstraints);
       yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId}`;
     }),
   );
