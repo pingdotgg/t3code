@@ -65,7 +65,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { mFallback, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
 import { m } from "~/i18n/messages";
 
@@ -236,7 +236,7 @@ function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolea
     cacheKey,
     { compactPartialHunkOffsets: true, ignoreWhitespace },
     // Cached parses keep a raw patch's reason in English; the view resolves it in the UI language.
-    mFallback,
+    mSource,
   );
   parses.set(cacheKey, parsed);
   return parsed;

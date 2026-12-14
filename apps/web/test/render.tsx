@@ -11,6 +11,7 @@ import { createRoot } from "react-dom/client";
 import { vi } from "vite-plus/test";
 import { page, utils, type Locator, type LocatorSelectors } from "vite-plus/test/browser";
 
+import { CurrentMessages } from "../src/i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "../src/i18n/locales";
 
 declare global {
@@ -93,7 +94,14 @@ export async function render(
   const wrap = (node: ReactNode) => {
     const routed = routerElement ? <RoutedUi value={node}>{routerElement}</RoutedUi> : node;
     // GT's hooks need its provider, as in the app.
-    return locale === false ? routed : <GTProvider locale={locale}>{routed}</GTProvider>;
+    return locale === false ? (
+      routed
+    ) : (
+      <GTProvider locale={locale}>
+        <CurrentMessages />
+        {routed}
+      </GTProvider>
+    );
   };
 
   let mounted = true;

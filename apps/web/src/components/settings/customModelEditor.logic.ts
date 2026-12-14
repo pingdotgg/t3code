@@ -4,7 +4,7 @@ import {
   type ProviderOptionDescriptor,
 } from "@t3tools/contracts";
 import { type CustomModelDefinition, createModelCapabilities } from "@t3tools/shared/model";
-import { mFallback, msg, type M, type Msg } from "gt-react";
+import { mSource, msg, type M, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -137,7 +137,7 @@ function newEditorKey(): string {
 /** A preset with its labels in the UI language, which is what the editor copies into a model. */
 export function resolveDescriptorPreset(
   preset: DescriptorPreset<string | Msg>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): DescriptorPreset {
   const { choices, ...rest } = preset;
   return {
