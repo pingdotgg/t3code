@@ -56,6 +56,7 @@ import {
   alertForAttentionTransition,
   alertForNewlyTerminal,
   alertForTerminalAggregate,
+  isAttentionPhase,
   rowPhasesChanged,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
@@ -278,7 +279,15 @@ function currentAggregateForJob(input: {
   if (job.activities.some((row) => !currentKeys.has(rowKey(row)) && liveKeys.has(rowKey(row)))) {
     return null;
   }
-  return current;
+  // An unshown row that can alert may be a transition from a slower clock; its own queued job
+  // carries the alert, and showing it here first would make that job look unchanged.
+  return sanitizeAgentActivityAggregateState({
+    ...current,
+    activities: current.activities.filter(
+      (row) =>
+        shownKeys.has(rowKey(row)) || (!isTerminalPhase(row) && !isAttentionPhase(row.phase)),
+    ),
+  });
 }
 
 // Suppressed Live Activity updates must not fall back to alert pushes or unchanged replays would ring.

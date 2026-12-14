@@ -987,6 +987,27 @@ describe("ApnsDeliveries", () => {
       states: [running("thread-dead", "1970-01-01T00:30:00.000Z"), approvalAtStart],
       shows: ["thread-approval"],
     },
+    {
+      name: "a hidden thread finished on a slower clock while a shown row expired",
+      at: "1970-01-01T03:00:00.000Z",
+      job: {
+        ...aggregate,
+        activeCount: 6,
+        updatedAt: "1970-01-01T02:59:00.000Z",
+        activities: [
+          ...[0, 1, 2, 3].map((index) =>
+            rowFor(running(`thread-${index}`, "1970-01-01T02:59:00.000Z")),
+          ),
+          rowFor(running("thread-4", "1970-01-01T00:30:00.000Z")),
+        ],
+      },
+      states: [
+        ...[0, 1, 2, 3].map((index) => running(`thread-${index}`, "1970-01-01T02:59:00.000Z")),
+        finished("thread-5", "1970-01-01T02:58:00.000Z"),
+        running("thread-4", "1970-01-01T00:30:00.000Z"),
+      ],
+      shows: ["thread-0", "thread-1", "thread-2", "thread-3"],
+    },
   ] as const)("rechecks a queued update against current rows: $name", (testCase) => {
     const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
     const sentThreadIds: Array<Array<string>> = [];
