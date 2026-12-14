@@ -23478,5 +23478,8 @@
     "Atualize o T3 Code manualmente para a versão ",
     ["version"],
     " nesta máquina."
-  ]
+  ],
+  "74e5c49937a6b79f": "Lista de threads",
+  "08d7f444b0d7c844": "Ocultar threads iniciadas por agentes",
+  "91a89d5cd5293d76": "Mostrar threads iniciadas por agentes"
 }

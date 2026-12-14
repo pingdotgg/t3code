@@ -16,6 +16,7 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useUiStateStore } from "../uiStateStore";
 import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
@@ -69,8 +70,14 @@ function IndexDraftLanding() {
     expectsPrimaryEnvironment();
   const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
 
+  // Launch opens a draft in the sidebar's tab, or anywhere when that tab has no project.
+  const threadTab = useUiStateStore((store) => store.sidebarThreadTab);
+  const openProjects = projects.filter((project) => project.archivedAt == null);
+  const tabProjects = openProjects.filter(
+    (project) => (project.isScratch === true) === (threadTab === "no-project"),
+  );
   const recentProjects = sortScopedProjectsForSidebar(
-    projects.filter((project) => project.archivedAt == null),
+    tabProjects.length > 0 ? tabProjects : openProjects,
     threads,
     "updated_at",
   );

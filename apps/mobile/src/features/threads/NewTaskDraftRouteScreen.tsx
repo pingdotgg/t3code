@@ -91,12 +91,26 @@ const idleBranchCheckoutAtom = Atom.make(AsyncResult.initial<BranchCheckoutResul
   Atom.withLabel("mobile:new-task-branch-checkout:idle"),
 );
 
+const composerFocusedRequests = new Set<string>();
+
 export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraftRouteParams>) {
   const gt = useGT();
   const currentRoute = useRoute();
   const goBack = useWorkspaceBackNavigation();
   const params = route.params ?? {};
   const draftId = Array.isArray(params.draftId) ? params.draftId[0] : params.draftId;
+  const { requestId } = params;
+  const [focusComposer] = useState(
+    () =>
+      (Array.isArray(params.focusComposer) ? params.focusComposer[0] : params.focusComposer) ===
+        "1" &&
+      requestId !== undefined &&
+      !composerFocusedRequests.has(requestId),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a tab that rebuilds this draft from its saved params must not raise the keyboard again
+  useEffect(() => {
+    if (focusComposer && requestId !== undefined) composerFocusedRequests.add(requestId);
+  }, [focusComposer, requestId]);
   const projects = useProjects();
   const { state: catalogState } = useWorkspaceState();
 
@@ -219,6 +233,7 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
               : params.incomingShareId
           }
           draftId={draftId}
+          focusComposer={focusComposer}
         />
       )}
     </>

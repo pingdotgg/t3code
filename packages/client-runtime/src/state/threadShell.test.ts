@@ -21,7 +21,7 @@ import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
-import { filterVisibleThreadListThreads } from "./threadList.ts";
+import { filterVisibleThreadListThreads, threadListTabProjectKeys } from "./threadList.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
 import { childThreadInputsTitle, createEnvironmentThreadShellAtoms } from "./threadShell.ts";
 
@@ -1117,6 +1117,48 @@ describe("v2 thread shell lists", () => {
 });
 
 describe("filterVisibleThreadListThreads", () => {
+  it("lists scratch threads in the No project tab, without the ones agents started", () => {
+    const here = EnvironmentId.make("environment-here");
+    const projects = [
+      { environmentId: here, id: "scratch", isScratch: true as const },
+      { environmentId: here, id: "repo" },
+    ];
+    const thread = (id: string, projectId: string, createdBy: "user" | "agent" | "system") => ({
+      environmentId: here,
+      id: ThreadId.make(id),
+      projectId,
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+      source: { createdBy },
+    });
+    const threads = [
+      thread("typed", "scratch", "user"),
+      thread("imported", "scratch", "system"),
+      thread("bot", "scratch", "agent"),
+      thread("repo-work", "repo", "user"),
+    ];
+    const ids = (tab: "projects" | "no-project", excludeAgentCreated: boolean) =>
+      filterVisibleThreadListThreads(threads, {
+        scopedProjectKeys: threadListTabProjectKeys(projects, tab),
+        excludeAgentCreated,
+      }).map((entry) => entry.id);
+
+    expect(ids("no-project", true)).toEqual(["typed", "imported"]);
+    expect(ids("no-project", false)).toEqual(["typed", "imported", "bot"]);
+    expect(ids("projects", true)).toEqual(["repo-work"]);
+    // Projects lists everything but scratch, so a thread whose project has not loaded stays listed.
+    const unloaded = thread("unloaded", "not-loaded-yet", "user");
+    expect(
+      filterVisibleThreadListThreads([...threads, unloaded], {
+        excludedProjectKeys: threadListTabProjectKeys(projects, "no-project"),
+      }).map((entry) => entry.id),
+    ).toEqual(["repo-work", "unloaded"]);
+  });
+
   it("lists a moved thread once, where it continues", () => {
     const here = EnvironmentId.make("environment-here");
     const there = EnvironmentId.make("environment-there");

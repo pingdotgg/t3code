@@ -12,6 +12,9 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 Threads don't require a project. Pick **No project** (or press `mod+alt+n` on web/desktop) to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
 
+- The switch at the top of the thread list keeps these threads apart: **No project** lists them from every machine, and **Projects** lists everything else. Each side shows how many of its threads wait on you, and the app remembers your choice.
+- While **No project** is selected, **New thread** starts a scratch thread, and opening the app starts a draft there. On mobile, tap the bar at the bottom of the list to start one with the keyboard already open.
+- **No project** hides threads that an agent started, such as threads a bot opened over MCP. Use the agent button next to search (web/desktop) or the list filter (mobile) to show them.
 - Deleting a scratch thread leaves its folder on disk.
 - Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your T3 data directory itself is inside a Git repo).
 - Choose **Turn into project** from the thread menu to promote the folder into a real project in place, then **Initialize Git** if needed.

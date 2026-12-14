@@ -17,6 +17,7 @@ import {
 } from "./threadSearch.ts";
 import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
+import { resolveThreadRequest, type ThreadListStatusInput } from "./threadStatus.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
   sortActiveThreadsByOrderKey,
@@ -40,12 +41,17 @@ export type VisibleThreadListThread = Pick<
 > & {
   readonly projectId: string;
   readonly handoff?: EnvironmentThreadShell["handoff"];
+  readonly source?: { readonly createdBy?: EnvironmentThreadShell["source"]["createdBy"] };
 };
 
 export interface FilterVisibleThreadListOptions {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly scopedProjectKeys?: ReadonlySet<string> | null | undefined;
+  /** Leaves out these projects' threads; threads of projects not loaded yet stay listed. */
+  readonly excludedProjectKeys?: ReadonlySet<string> | undefined;
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
+  /** Leaves out threads an agent created, such as ones a bot opened over MCP. */
+  readonly excludeAgentCreated?: boolean | undefined;
 }
 
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
@@ -107,6 +113,8 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   const delegatedUnderParent = options.delegatedUnderParent ?? EMPTY_KEYS;
   const environmentId = options.environmentId ?? null;
   const scopedProjectKeys = options.scopedProjectKeys ?? null;
+  const excludedProjectKeys = options.excludedProjectKeys ?? EMPTY_KEYS;
+  const excludeAgentCreated = options.excludeAgentCreated === true;
   const listed = threads.filter(
     (thread) =>
       thread.archivedAt === null &&
@@ -117,7 +125,9 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
       ) &&
       (environmentId === null || thread.environmentId === environmentId) &&
       (scopedProjectKeys === null ||
-        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)) &&
+      !excludedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`) &&
+      !(excludeAgentCreated && thread.source?.createdBy === "agent"),
   );
   // Only a continuation the list shows hides its source; otherwise both would vanish.
   const movedCopies = movedThreadCopyKeys(listed);
@@ -128,6 +138,37 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
         threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
       ),
   );
+}
+
+/** The two thread lists: threads in projects, and threads started without a project. */
+export type ThreadListTab = "projects" | "no-project";
+
+/** The project keys a tab lists: every scratch project for No project, every other one for Projects. */
+export function threadListTabProjectKeys(
+  projects: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly id: string;
+    readonly isScratch?: true | undefined;
+  }>,
+  tab: ThreadListTab,
+): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const project of projects) {
+    if ((project.isScratch === true) === (tab === "no-project")) {
+      keys.add(`${project.environmentId}:${project.id}`);
+    }
+  }
+  return keys;
+}
+
+/** How many threads a list shows that wait on the user: an approval, an answer, or a guest. */
+export function countThreadsAwaitingUser<T extends VisibleThreadListThread & ThreadListStatusInput>(
+  threads: readonly T[],
+  options: FilterVisibleThreadListOptions,
+): number {
+  return filterVisibleThreadListThreads(threads, options).filter(
+    (thread) => resolveThreadRequest(thread) !== null,
+  ).length;
 }
 
 export function resolveThreadListSection(input: {
@@ -175,7 +216,9 @@ export type PartitionableThread = Pick<
   | "updatedAt"
   | "activeOrderKey"
 > & {
-  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> & {
+    readonly createdBy?: EnvironmentThreadShell["source"]["createdBy"];
+  };
 };
 
 export interface PartitionThreadListInput<T extends PartitionableThread> {
@@ -184,6 +227,8 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly scopedProjectKeys?: ReadonlySet<string> | null | undefined;
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
+  readonly excludedProjectKeys?: ReadonlySet<string> | undefined;
+  readonly excludeAgentCreated?: boolean | undefined;
   readonly snoozeEnvironmentIds?: EnvironmentLookup | undefined;
   readonly settlementEnvironmentIds?: EnvironmentLookup | undefined;
   /** Settled threads with queued offline outbox messages stay out of Settled. */
@@ -220,6 +265,8 @@ export function partitionThreadList<T extends PartitionableThread>(
     environmentId: input.environmentId,
     scopedProjectKeys: input.scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
+    excludedProjectKeys: input.excludedProjectKeys,
+    excludeAgentCreated: input.excludeAgentCreated,
   });
   const workingShelfEnabled = input.workingShelfEnabled === true;
   const checkWorking = input.isWorking ?? isThreadWorking;
@@ -500,10 +547,16 @@ export function resolveOlderSettledScopes(input: {
       }>
     | null
     | undefined;
+  readonly excludeAgentCreated?: boolean | undefined;
 }): ReadonlyArray<OlderSettledScope> {
   const { environmentIds, scopedProjectKeys = null, projectRefs = null } = input;
+  const excludeAgentCreated = input.excludeAgentCreated === true;
   if (scopedProjectKeys === null && projectRefs === null) {
-    return environmentIds.map((environmentId) => ({ environmentId, projectIds: null }));
+    return environmentIds.map((environmentId) => ({
+      environmentId,
+      projectIds: null,
+      excludeAgentCreated,
+    }));
   }
   return environmentIds.flatMap((environmentId): ReadonlyArray<OlderSettledScope> => {
     const projectIds =
@@ -515,7 +568,7 @@ export function resolveOlderSettledScopes(input: {
               key.startsWith(prefix) ? [ProjectId.make(key.slice(prefix.length))] : [],
             );
           })();
-    return projectIds.length === 0 ? [] : [{ environmentId, projectIds }];
+    return projectIds.length === 0 ? [] : [{ environmentId, projectIds, excludeAgentCreated }];
   });
 }
 

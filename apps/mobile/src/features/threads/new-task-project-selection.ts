@@ -106,6 +106,32 @@ export function resolveNewTaskScratchOption(input: {
   return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
 }
 
+/**
+ * Where a new thread from the No project tab starts: the No project folder of the list's
+ * machine when it has one, else the machine whose folder `openScratch` makes.
+ */
+export function noProjectNewTaskTarget(
+  input: Parameters<typeof resolveNewTaskScratchOption>[0] & {
+    readonly projects: ReadonlyArray<EnvironmentProject>;
+  },
+):
+  | { readonly kind: "project"; readonly project: EnvironmentProject }
+  | { readonly kind: "create"; readonly environmentId: EnvironmentId }
+  | null {
+  const folders = input.projects.filter(
+    (project) => project.isScratch === true && project.archivedAt == null,
+  );
+  // Across all machines, one that already has the folder needs no round trip.
+  const option = resolveNewTaskScratchOption({
+    ...input,
+    selectedEnvironmentId: input.selectedEnvironmentId ?? folders[0]?.environmentId ?? null,
+  });
+  if (option === null) return null;
+  const project = folders.find((folder) => folder.environmentId === option.environmentId);
+  if (project) return { kind: "project", project };
+  return option.ready ? { kind: "create", environmentId: option.environmentId } : null;
+}
+
 /** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */
 export function workspaceFolderName(workspaceRoot: string): string | null {
   return /^(?:[a-zA-Z]:)?[/\\]*$/.test(workspaceRoot) ? null : fileBasename(workspaceRoot);

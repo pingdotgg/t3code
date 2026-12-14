@@ -91,7 +91,28 @@ export function createScratchProjectActions(input: {
     }
   };
 
-  return { scratchWorkspaceRootFor, scratchEnvironmentId, openScratchProject, startScratchThread };
+  /** Starts a scratch thread on the machine `scratchEnvironmentId` picks, or says no machine can. */
+  const startScratchThreadNear = (fallback: EnvironmentId | null) => {
+    const environmentId = scratchEnvironmentId(fallback);
+    if (environmentId === null) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: m(msg("None of your machines can start a thread without a project right now.")),
+        }),
+      );
+      return;
+    }
+    void startScratchThread(environmentId);
+  };
+
+  return {
+    scratchWorkspaceRootFor,
+    scratchEnvironmentId,
+    openScratchProject,
+    startScratchThread,
+    startScratchThreadNear,
+  };
 }
 
 export function useScratchProject() {

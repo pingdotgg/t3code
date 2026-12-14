@@ -14109,5 +14109,9 @@
     "Version ",
     ["version"],
     " är inte en fork-build och kan därför inte söka efter uppdateringar."
-  ]
+  ],
+  "91a89d5cd5293d76": "Visa trådar som agenter startat",
+  "397f536e078e8437": ["Projekt · ", ["count"]],
+  "669aa60ad4e42933": "Projekt",
+  "ac4731a2e106c65b": ["Inget projekt · ", ["count"]]
 }

@@ -1007,10 +1007,32 @@ describe("resolveSidebarRouteReveal", () => {
         routeKeyInPlace: false,
         isSearching: false,
         scopedProjectKeys,
+        excludedProjectKeys: new Set(),
+        excludeAgentCreated: false,
         delegatedUnderParent: new Set(),
         findThread,
       }),
-    ).toEqual({ pendingKey: hiddenKey, widensScope: true });
+    ).toEqual({ pendingKey: hiddenKey, widensScope: true, thread: hidden });
+  });
+
+  it("reveals an agent-started thread the No project tab hides", () => {
+    const agentThread = {
+      ...makeThreadFixture({ projectId: ProjectId.make("project-scoped") }),
+      source: { ...hidden.source, createdBy: "agent" as const },
+    };
+    expect(
+      resolveSidebarRouteReveal({
+        reveal: { observedKey: "environment-test:other", pendingKey: null },
+        routeKey: hiddenKey,
+        routeKeyInPlace: false,
+        isSearching: false,
+        scopedProjectKeys,
+        excludedProjectKeys: new Set(),
+        excludeAgentCreated: true,
+        delegatedUnderParent: new Set(),
+        findThread: (key) => (key === hiddenKey ? agentThread : undefined),
+      }).widensScope,
+    ).toBe(true);
   });
 });
 

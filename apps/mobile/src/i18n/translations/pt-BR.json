@@ -14236,5 +14236,9 @@
     "A versão ",
     ["version"],
     " não é um build do fork, então não pode verificar atualizações."
-  ]
+  ],
+  "91a89d5cd5293d76": "Mostrar threads iniciadas por agentes",
+  "397f536e078e8437": ["Projetos · ", ["count"]],
+  "669aa60ad4e42933": "Projetos",
+  "ac4731a2e106c65b": ["Nenhum projeto · ", ["count"]]
 }

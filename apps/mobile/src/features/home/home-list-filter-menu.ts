@@ -53,6 +53,11 @@ export function buildHomeListFilterMenuItems(
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
     readonly onSelectThreads?: () => void;
+    /** Offered in the No project tab only. */
+    readonly agentStartedThreads?: {
+      readonly shown: boolean;
+      readonly onToggle: () => void;
+    };
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
@@ -106,6 +111,15 @@ export function buildHomeListFilterMenuItems(
           onPress: () => props.onProjectChange(project.key),
         })),
       ],
+    });
+  }
+
+  if (props.agentStartedThreads) {
+    items.push({
+      id: "agent-started-threads",
+      title: resolve(msg("Show threads agents started")),
+      selected: props.agentStartedThreads.shown,
+      onPress: props.agentStartedThreads.onToggle,
     });
   }
 

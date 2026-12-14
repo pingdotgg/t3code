@@ -3,7 +3,6 @@ import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   useAppearancePreferences,
   useAndroidFloatingTabs,
@@ -73,13 +72,17 @@ import {
 import {
   buildHomeProjectScopes,
   homeProjectIconFallbacksByKey,
-  resolveHomeProjectFilterScope,
+  projectsTabFilterScopes,
+  resolveProjectsTabFilterScope,
   sortHomeProjectScopes,
 } from "../home/homeThreadList";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
-import { useFabScroll } from "../home/FabScrollContext";
+import { useFabScroll, useSuppressAndroidHomeFab } from "../home/FabScrollContext";
+import { useThreadListTab } from "../home/thread-list-tab";
+import { NoProjectTaskBar, ThreadListTabSwitch } from "../home/ThreadListTabControls";
+import { openNoProjectDraft } from "./open-no-project-draft";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import { useThreadRowLayout, useThreadSwipes } from "./thread-row-layout";
@@ -246,17 +249,31 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ),
     [projects, options.selectedEnvironmentId, options.projectGroupingMode, messages],
   );
-  const projectFilterOptions = pickableProjectGroups(
-    sortHomeProjectScopes({
-      scopes: projectScopes,
-      threads,
-      pendingTasks: [],
-      projectSortOrder: "updated_at",
-    }),
-  ).map((scope) => ({
-    key: scope.key,
-    label: scope.title,
-  }));
+  const listTab = useThreadListTab({
+    projects,
+    threads,
+    environmentId: options.selectedEnvironmentId,
+    filterScope: resolveProjectsTabFilterScope(projectScopes, projects, options),
+  });
+  const projectFilterOptions =
+    listTab.tab === "no-project"
+      ? []
+      : projectsTabFilterScopes(
+          sortHomeProjectScopes({
+            scopes: projectScopes,
+            threads,
+            pendingTasks: [],
+            projectSortOrder: "updated_at",
+          }),
+        ).map((scope) => ({
+          key: scope.key,
+          label: scope.title,
+        }));
+  // No project threads have their own tab, so its group gets no folder here.
+  const projectsTabScopes = useMemo(
+    () => projectScopes.filter((scope) => !scope.representative.isScratch),
+    [projectScopes],
+  );
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
     [projectScopes],
@@ -276,7 +293,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ),
     [projectScopes],
   );
-  const selectedProjectScope = resolveHomeProjectFilterScope(projectScopes, projects, options);
+  const selectedProjectScope = listTab.filterScope;
   // This map reaches LegendList's extraData, which re-renders every row whenever it changes
   // identity; the hook keeps it stable.
   const {
@@ -289,10 +306,18 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projects,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
-    projectRefs: selectedProjectScope?.projectRefs ?? null,
+    projectRefs: listTab.projectRefs,
     query: props.searchQuery,
   });
   const selectedProjectKey = selectedProjectScope?.key ?? null;
+  const listScopeKey = `${listTab.tab}:${selectedProjectKey ?? "all"}`;
+  const agentStartedThreads =
+    listTab.tab === "no-project"
+      ? {
+          shown: listTab.showAgentStartedThreads,
+          onToggle: listTab.toggleShowAgentStartedThreads,
+        }
+      : undefined;
   const projectByKey = useMemo(() => {
     const map = new Map<string, EnvironmentProject>();
     for (const project of projects) {
@@ -306,7 +331,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
   const listActive = tabActive && props.visible;
-  const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${props.searchQuery.trim()}`;
+  const showsNoProjectBar = listTab.tab === "no-project" && !searching;
+  useSuppressAndroidHomeFab(listActive && showsNoProjectBar);
+  const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${listScopeKey}:${props.searchQuery.trim()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   const resetSelection = lastSettledResetKey !== settledResetKey;
   if (resetSelection) {
@@ -344,8 +371,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleShowAll: toggleProjectFolderShowAll,
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
-    enabled: boringSidebarEnabled,
-    projectScopes,
+    enabled: boringSidebarEnabled && listTab.tab === "projects",
+    projectScopes: projectsTabScopes,
     threads: launchingThreads,
     filterScope: selectedProjectScope,
     collapsedKeys: collapsedProjectFolderKeys,
@@ -378,7 +405,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threads: launchingThreads,
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
-    projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
+    projectRefs: listTab.projectRefs,
+    settledProjectRefs: listTab.settledProjectRefs,
+    ...(listTab.excludedProjectKeys === undefined
+      ? {}
+      : { excludedProjectKeys: listTab.excludedProjectKeys }),
+    excludeAgentCreated: listTab.excludeAgentCreated,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
@@ -462,7 +494,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       activeNewTask === null &&
       shelfPreferencesLoaded,
     options.selectedEnvironmentId,
-    selectedProjectKey,
+    listScopeKey,
     () => listRef.current?.getState(),
   );
 
@@ -764,7 +796,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         accessibilityLabel: gt`Search threads`,
       }}
       filter={{
-        customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null,
+        customized:
+          options.selectedEnvironmentId !== null ||
+          selectedProjectKey !== null ||
+          agentStartedThreads?.shown === true,
         items: buildHomeListFilterMenuItems(
           {
             environments,
@@ -776,6 +811,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             ...(visibleThreads.length > 0 && !selectionMode
               ? { onSelectThreads: () => startSelection() }
               : {}),
+            ...(agentStartedThreads ? { agentStartedThreads } : {}),
           },
           messages,
         ),
@@ -827,6 +863,35 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ) : null}
     </View>
   );
+  const tabSwitch = (
+    <ThreadListTabSwitch
+      tab={listTab.tab}
+      awaitingUser={listTab.awaitingUser}
+      onTabChange={listTab.setTab}
+      className="px-3 pb-2"
+    />
+  );
+  const bottomNotice = (
+    <ThreadUndoNotice
+      visible={props.visible}
+      onOpenThread={props.onOpenThread}
+      onClearanceChange={setNoticeClearance}
+      selectionBar={selectionBar}
+      dock={
+        showsNoProjectBar ? (
+          <NoProjectTaskBar
+            onPress={() =>
+              void openNoProjectDraft({
+                environmentId: options.selectedEnvironmentId,
+                focusComposer: true,
+                selectThreadRoute: (params) => selectDetail({ name: "Thread", params }),
+              })
+            }
+          />
+        ) : undefined
+      }
+    />
+  );
 
   if (Platform.OS === "ios") {
     return (
@@ -869,16 +934,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={tabSwitch}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
-          <ThreadUndoNotice
-            visible={props.visible}
-            onOpenThread={props.onOpenThread}
-            onClearanceChange={setNoticeClearance}
-            selectionBar={selectionBar}
-          />
+          {bottomNotice}
         </View>
       </>
     );
@@ -900,7 +961,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         }}
       >
         {listItems.length === 0 ? (
-          <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          <>
+            <View className="pt-1.5">{tabSwitch}</View>
+            <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          </>
         ) : (
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
@@ -932,6 +996,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={tabSwitch}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
@@ -939,12 +1004,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         )}
       </View>
       {header}
-      <ThreadUndoNotice
-        visible={props.visible}
-        onOpenThread={props.onOpenThread}
-        onClearanceChange={setNoticeClearance}
-        selectionBar={selectionBar}
-      />
+      {bottomNotice}
     </View>
   );
 }

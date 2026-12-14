@@ -169,6 +169,10 @@ export function useThreadListV2(input: {
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs: LayoutInput["projectRefs"];
+  readonly excludedProjectKeys?: ReadonlySet<string>;
+  /** Older settled rows load per project; the projects to read when `projectRefs` is null. */
+  readonly settledProjectRefs?: LayoutInput["projectRefs"];
+  readonly excludeAgentCreated?: boolean;
   readonly searchQuery: string;
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
   readonly searchMatches: ReadonlyMap<string, unknown>;
@@ -289,9 +293,16 @@ export function useThreadListV2(input: {
           input.environmentId === null
             ? [...input.settlementEnvironmentIds]
             : [input.environmentId],
-        projectRefs: input.projectRefs,
+        projectRefs: input.projectRefs ?? input.settledProjectRefs,
+        excludeAgentCreated: input.excludeAgentCreated,
       }),
-    [input.environmentId, input.projectRefs, input.settlementEnvironmentIds],
+    [
+      input.environmentId,
+      input.projectRefs,
+      input.settledProjectRefs,
+      input.excludeAgentCreated,
+      input.settlementEnvironmentIds,
+    ],
   );
   const olderSettledShelf = useOlderSettledShelf({
     scopes,
@@ -307,6 +318,10 @@ export function useThreadListV2(input: {
         threads: threads.filter((thread) => thread.archivedAt === null),
         environmentId: input.environmentId,
         projectRefs: input.projectRefs,
+        ...(input.excludedProjectKeys === undefined
+          ? {}
+          : { excludedProjectKeys: input.excludedProjectKeys }),
+        excludeAgentCreated: input.excludeAgentCreated,
         searchQuery: input.searchQuery,
         matchedThreadKeys: new Set(input.searchMatches.keys()),
         ...(input.projectTitleByKey === undefined
@@ -347,6 +362,8 @@ export function useThreadListV2(input: {
       threads,
       input.environmentId,
       input.projectRefs,
+      input.excludedProjectKeys,
+      input.excludeAgentCreated,
       input.searchQuery,
       input.searchMatches,
       input.projectTitleByKey,

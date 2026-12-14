@@ -15355,5 +15355,9 @@
     "Wersja ",
     ["version"],
     " nie jest kompilacją forka, więc nie może sprawdzać aktualizacji."
-  ]
+  ],
+  "91a89d5cd5293d76": "Pokaż wątki uruchomione przez agentów",
+  "397f536e078e8437": ["Projekty · ", ["count"]],
+  "669aa60ad4e42933": "Projekty",
+  "ac4731a2e106c65b": ["Brak projektu · ", ["count"]]
 }

@@ -14019,5 +14019,9 @@
     "Version ",
     ["version"],
     " is not a fork build, so it cannot check for updates."
-  ]
+  ],
+  "91a89d5cd5293d76": "Show threads agents started",
+  "397f536e078e8437": ["Projects · ", ["count"]],
+  "669aa60ad4e42933": "Projects",
+  "ac4731a2e106c65b": ["No project · ", ["count"]]
 }

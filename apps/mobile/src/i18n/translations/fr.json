@@ -14297,5 +14297,9 @@
     "La version ",
     ["version"],
     " n’est pas un build du fork, elle ne peut donc pas rechercher de mises à jour."
-  ]
+  ],
+  "91a89d5cd5293d76": "Afficher les fils lancés par des agents",
+  "397f536e078e8437": ["Projets · ", ["count"]],
+  "669aa60ad4e42933": "Projets",
+  "ac4731a2e106c65b": ["Aucun projet · ", ["count"]]
 }
