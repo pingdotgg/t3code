@@ -580,6 +580,7 @@ function CleanupModelRow() {
       ),
     },
     textGenerationProviders,
+    instanceEntries,
   );
   const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
@@ -641,17 +642,7 @@ function CleanupModelRow() {
             <Switch
               checked={dedicated}
               disabled={!dedicated && !hasProvider}
-              onCheckedChange={(checked) =>
-                cleanupModel.setModel(
-                  checked
-                    ? createModelSelection(
-                        settings.textGenerationModelSelection.instanceId,
-                        settings.textGenerationModelSelection.model,
-                        settings.textGenerationModelSelection.options,
-                      )
-                    : null,
-                )
-              }
+              onCheckedChange={(checked) => cleanupModel.setModel(checked ? selection : null)}
               aria-label={gt`Use a separate cleanup model`}
             />
           </div>
