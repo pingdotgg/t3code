@@ -309,6 +309,61 @@ describe("global voice input", () => {
     },
   );
 
+  it("warns about sustained capture loss without stopping or sending the draft", async () => {
+    vi.useFakeTimers();
+    try {
+      let sample: VoiceRecordingSample | null = null;
+      const { session, recorder } = createSession({ sampleRecording: () => sample });
+      const commit = vi.fn();
+      await session.start(
+        createVoiceInputTarget("first", () => "hello", commit, { start: 5, end: 5 }),
+      );
+
+      // Startup can take longer than the interruption threshold.
+      vi.advanceTimersByTime(1_600);
+      expect(session.getSnapshot().captureInterrupted).toBe(false);
+
+      sample = { durationMillis: 2_400, metering: -100 };
+      vi.advanceTimersByTime(1_600);
+      expect(session.getSnapshot().captureInterrupted).toBe(false);
+
+      sample = null;
+      vi.advanceTimersByTime(960);
+      expect(session.getSnapshot().captureInterrupted).toBe(false);
+      sample = { durationMillis: 2_480, metering: -20 };
+      vi.advanceTimersByTime(80);
+
+      // A valid sample resets the grace period. Allow one tick to observe the first null.
+      sample = null;
+      vi.advanceTimersByTime(960);
+      expect(session.getSnapshot().captureInterrupted).toBe(false);
+      vi.advanceTimersByTime(160);
+      expect(session.getSnapshot().captureInterrupted).toBe(true);
+
+      // Recovery must publish even when the elapsed second has not changed.
+      sample = { durationMillis: 2_560, metering: -100 };
+      vi.advanceTimersByTime(80);
+      expect(session.getSnapshot().captureInterrupted).toBe(false);
+
+      sample = null;
+      vi.advanceTimersByTime(10_000);
+      expect(session.getSnapshot().captureInterrupted).toBe(true);
+      expect(session.getSnapshot().state.phase).toBe("recording");
+      expect(session.getSnapshot().elapsedSeconds).toBe(2);
+      expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+      expect(recorder.stop).not.toHaveBeenCalled();
+      expect(commit).not.toHaveBeenCalled();
+
+      await session.controller.stop();
+      expect(session.getSnapshot().captureInterrupted).toBe(false);
+      expect(recorder.stop).toHaveBeenCalledOnce();
+      expect(commit).toHaveBeenCalledOnce();
+      expect(commit).toHaveBeenCalledWith("hello spoken text", { start: 17, end: 17 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("holds the screen awake and meters only while recording", async () => {
     vi.useFakeTimers();
     try {

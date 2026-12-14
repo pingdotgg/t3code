@@ -23,12 +23,16 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   const resolveMessage = useMessages();
   const visible =
     resolveVoiceComposerPresentation(voice.state, resolveMessage).statusLabel !== null &&
-    !voice.ownerFocused;
+    (!voice.ownerFocused || voice.captureInterrupted);
   const pill = visible ? <EdgeDictationPill /> : null;
   return (
     <>
       <View className="flex-1">{props.children}</View>
-      {pill && Platform.OS === "ios" ? <FullWindowOverlay>{pill}</FullWindowOverlay> : pill}
+      {pill && !voice.ownerFocused && Platform.OS === "ios" ? (
+        <FullWindowOverlay>{pill}</FullWindowOverlay>
+      ) : (
+        pill
+      )}
     </>
   );
 }
@@ -56,6 +60,25 @@ function EdgeDictationPill() {
       ? insets.bottom + fabClearance + 16
       : Math.max(insets.bottom, 12) + IOS_BOTTOM_CHROME_CLEARANCE;
 
+  const interruption = voice.captureInterrupted ? gt`Voice recording was interrupted.` : null;
+  if (interruption && voice.ownerFocused) {
+    return (
+      <View
+        pointerEvents="none"
+        className="absolute inset-x-4 items-center"
+        style={{ top: insets.top + 12 }}
+      >
+        <Text
+          accessibilityLiveRegion="polite"
+          accessibilityRole="alert"
+          className="rounded-3xl border border-border bg-card px-4 py-3 text-sm text-danger-foreground"
+        >
+          {interruption}
+        </Text>
+      </View>
+    );
+  }
+
   if (isError && voice.state.errorCode === "no-speech") {
     return (
       <View pointerEvents="none" className="absolute inset-x-4 items-center" style={{ bottom }}>
@@ -78,7 +101,7 @@ function EdgeDictationPill() {
           bottom,
           right: insets.right,
           height: PILL_HEIGHT,
-          ...(isError
+          ...(isError || interruption
             ? { width: Math.min(width - insets.left - insets.right - 32, ERROR_MAX_WIDTH) }
             : null),
         }}
@@ -132,13 +155,27 @@ function EdgeDictationPill() {
           <>
             {/* The level is the whole face of the pill; the draft it records into is its label. */}
             <Pressable
-              accessibilityLabel={label}
+              accessibilityLabel={interruption ?? label}
               accessibilityRole="button"
-              className="h-[30px] justify-center px-2 active:opacity-70"
+              className={
+                interruption
+                  ? "min-w-0 flex-1 justify-center self-stretch active:opacity-70"
+                  : "h-[30px] justify-center px-2 active:opacity-70"
+              }
               hitSlop={{ top: 6, bottom: 6, left: 6 }}
               onPress={() => voice.session.openDraft()}
             >
-              <CompactVoiceWaveform audioLevels={voice.audioLevels} />
+              {interruption ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  className="text-xs text-danger-foreground"
+                  numberOfLines={1}
+                >
+                  {interruption}
+                </Text>
+              ) : (
+                <CompactVoiceWaveform audioLevels={voice.audioLevels} />
+              )}
             </Pressable>
             {phase === "recording" ? (
               <Pressable

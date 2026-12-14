@@ -12,6 +12,7 @@ import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voic
 import { resolvePendingDictationSend } from "./voiceInputPresentation";
 
 const VOICE_METERING_INTERVAL_MS = 80;
+const CAPTURE_INTERRUPTION_MS = 1_000;
 const NO_SPEECH_NOTE_MS = 2_500;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
@@ -30,6 +31,7 @@ export type VoiceInputSnapshot = {
   readonly ownerKey: string | null;
   readonly label: string | null;
   readonly elapsedSeconds: number;
+  readonly captureInterrupted: boolean;
   readonly focusedOwners: ReadonlySet<string>;
   /** The owner whose send is waiting for this dictation's transcript. */
   readonly pendingSendOwnerKey: string | null;
@@ -90,6 +92,7 @@ export class VoiceInputSession {
     ownerKey: null,
     label: null,
     elapsedSeconds: 0,
+    captureInterrupted: false,
     focusedOwners: new Set(),
     pendingSendOwnerKey: null,
     draftHadText: false,
@@ -98,6 +101,8 @@ export class VoiceInputSession {
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
+  private hasRecordingSample = false;
+  private missingSampleSince: number | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(dependencies: VoiceInputSessionDependencies) {
@@ -234,6 +239,7 @@ export class VoiceInputSession {
       ownerKey: this.ownerKey,
       label: this.label,
       elapsedSeconds,
+      captureInterrupted: state.phase === "recording" && this.snapshot.captureInterrupted,
       pendingSendOwnerKey: this.pendingSend?.ownerKey ?? null,
     });
     if (sendStep === "send") pendingSend?.send();
@@ -251,6 +257,8 @@ export class VoiceInputSession {
   private stopRecordingActivity(): void {
     if (this.meteringInterval !== null) clearInterval(this.meteringInterval);
     this.meteringInterval = null;
+    this.hasRecordingSample = false;
+    this.missingSampleSince = null;
     this.releaseKeepAwake?.();
     this.releaseKeepAwake = null;
   }
@@ -258,7 +266,19 @@ export class VoiceInputSession {
   private sampleRecording(): void {
     if (this.controller.currentState.phase !== "recording") return;
     const sample = this.dependencies.sampleRecording();
-    if (!sample) return;
+    if (sample === null) {
+      // The recorder can take a few ticks to start. Silence still produces a sample.
+      if (!this.hasRecordingSample || this.snapshot.captureInterrupted) return;
+      const now = Date.now();
+      this.missingSampleSince ??= now;
+      if (now - this.missingSampleSince >= CAPTURE_INTERRUPTION_MS) {
+        this.setAudioLevels(SILENT_LEVELS);
+        this.publish({ ...this.snapshot, captureInterrupted: true });
+      }
+      return;
+    }
+    this.hasRecordingSample = true;
+    this.missingSampleSince = null;
 
     const level = normalizeVoiceInputDecibels(sample.metering);
     if (level !== 0 || this.audioLevels.some((sample) => sample !== 0)) {
@@ -266,8 +286,8 @@ export class VoiceInputSession {
     }
 
     const elapsedSeconds = Math.max(0, Math.floor(sample.durationMillis / 1_000));
-    if (elapsedSeconds !== this.snapshot.elapsedSeconds) {
-      this.publish({ ...this.snapshot, elapsedSeconds });
+    if (elapsedSeconds !== this.snapshot.elapsedSeconds || this.snapshot.captureInterrupted) {
+      this.publish({ ...this.snapshot, elapsedSeconds, captureInterrupted: false });
     }
   }
 
