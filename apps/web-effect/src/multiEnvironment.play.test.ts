@@ -412,6 +412,52 @@ it.effect(
     }).pipe(Effect.provide(gatewayOnBuildBox)),
 );
 
+const mcpFailureOnBuildBox = LayersFixtures.makeTest({
+  environments: [
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    {
+      environmentId: EnvironmentId.make("remote-env"),
+      label: "Build box",
+      primary: false,
+      phase: "connected",
+      error: null,
+      address: "https://build-box.example",
+    },
+  ],
+  serverConfigs: {
+    "remote-env": ServerConfigFixtures.serverConfig({
+      providers: [
+        {
+          instanceId: "codex",
+          driver: "codex",
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-12-07T12:00:00.000Z",
+          models: [],
+          mcpStartupFailures: [
+            { name: "tracker", canDisable: true, definedBy: "agent", projectId: null },
+          ],
+        },
+      ],
+    }),
+  },
+  server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+});
+
+it.effect("settings points at an MCP server that failed to start, as apps/web (#54291)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* router.push(AppRoute.SettingsSection({ params: { section: "general" } }));
+    yield* play.click(HtmlLocator.role("button", { name: "1 MCP server needs attention" }));
+    assert.strictEqual(router.location().url, "/settings/tools");
+  }).pipe(Effect.provide(mcpFailureOnBuildBox)),
+);
+
 it.effect("Sharing & access and Usage list an offline environment, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

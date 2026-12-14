@@ -1,5 +1,6 @@
 import { mcpStartupFailureRows } from "./settings/toolsSettingsLogic.ts";
-import { msg } from "gt-i18n";
+import { CircleAlert } from "lucide";
+import { msg, part as gtPart, plural } from "gt-i18n";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { AsyncResult } from "effect/reactivity";
@@ -74,6 +75,7 @@ import {
   Button,
   Dialog,
   Kbd,
+  LucideIcon,
   PlainButton,
   Settings,
   Toast,
@@ -851,9 +853,41 @@ const NavEvents = UiSchema.TaggedEnum({
   PickedSearchResult: { section: Schema.String, targetId: Schema.String },
 });
 
+const McpIssue = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  count: Schema.Number,
+});
+
+/** apps/web's SettingsSidebarNav notice: each connected environment's failed MCP servers. */
+function mcpIssuesOf(
+  props: SettingsProps,
+  configs: Component.KeyedResults<typeof LiveServerConfig>,
+): ReadonlyArray<typeof McpIssue.Type> {
+  return configs.flatMap((entry) => {
+    const config = loaded(entry.result);
+    const environment = connectedEnvironmentsOf(props).find(
+      (env) => env.environmentId === entry.args.environmentId,
+    );
+    if (config === null || environment === undefined) return [];
+    const count = new Set(
+      mcpStartupFailureRows(config).map(({ definedBy, projectId, name }) =>
+        JSON.stringify([definedBy, projectId, name]),
+      ),
+    ).size;
+    return count === 0
+      ? []
+      : [{ environmentId: environment.environmentId, label: environment.label, count }];
+  });
+}
+
 const NavDef = Html.component({
   name: "SettingsNav",
-  props: Schema.Struct({ navSection: Schema.String, availability: NavAvailability }),
+  props: Schema.Struct({
+    navSection: Schema.String,
+    availability: NavAvailability,
+    mcpIssues: Schema.Array(McpIssue),
+  }),
   model: Schema.Struct({
     search: Schema.String,
     searchResultIndex: Schema.Number,
@@ -1102,6 +1136,42 @@ const SettingsNav = NavDef.make({
                       ),
                     )
                 : h.div.class("flex flex-col gap-4").children(
+                    h.props.mcpIssues.map((issue) => {
+                      const message = m(
+                        msg`${plural(
+                          { count: issue.count },
+                          {
+                            one: gtPart`${{ count: issue.count }} MCP server needs attention`,
+                            other: gtPart`${{ count: issue.count }} MCP servers need attention`,
+                          },
+                        )}`,
+                      );
+                      const several = h.props.mcpIssues.length > 1;
+                      return PlainButton(h, {
+                        onPress: NavMessage.SelectedSection({ section: "tools" }),
+                      })
+                        .key(`mcp-issue:${issue.environmentId}`)
+                        .attr("aria-label", several ? `${message} (${issue.label})` : message)
+                        .class(
+                          "flex min-h-10 w-full items-center gap-[var(--sidebar-control-gap)] rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-left hover:bg-sidebar-row-hover",
+                        )
+                        .children(
+                          h.span
+                            .class("shrink-0 text-warning")
+                            .children(LucideIcon(h, CircleAlert, { size: 16 })),
+                          h.span
+                            .class("min-w-0 text-xs", compactOpen ? "" : "max-md:sr-only")
+                            .children(
+                              h.span
+                                .class("block whitespace-normal leading-tight")
+                                .children(message),
+                              several &&
+                                h.span
+                                  .class("block truncate text-sidebar-muted-foreground")
+                                  .children(issue.label),
+                            ),
+                        );
+                    }),
                     compactOpen
                       ? null
                       : PlainButton(h, { onPress: NavMessage.PressedCompactSearch() })
@@ -1576,7 +1646,11 @@ const SettingsViewBase = SettingsDef.make({
     const body = h.div.class("relative flex min-h-0 flex-1").children(
       // Section rail and search, as apps/web's SettingsSidebarNav draws them.
       SettingsNav(h, {
-        props: { navSection, availability },
+        props: {
+          navSection,
+          availability,
+          mcpIssues: mcpIssuesOf(h.props, h.queries.connectedConfigs),
+        },
         onEmit: (event) => {
           switch (event._tag) {
             case "SelectedSection":
