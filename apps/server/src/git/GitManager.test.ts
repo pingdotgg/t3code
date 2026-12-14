@@ -22,7 +22,6 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
-import * as Tracer from "effect/Tracer";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as Clock from "effect/Clock";
@@ -648,6 +647,7 @@ function makeManager(input?: {
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
   setupScriptRunner?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"];
   gitConfigReads?: string[];
+  defaultBranchRead?: Deferred.Deferred<void>;
   gitCommands?: string[];
   gitSpawnGate?: {
     readonly matches: (args: ReadonlyArray<string>) => boolean;
@@ -703,15 +703,21 @@ function makeManager(input?: {
         }),
       ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)))
     : Layer.empty;
-  const gitVcsDriver = input?.gitConfigReads
+  const defaultBranchRead = input?.defaultBranchRead
+    ? Deferred.succeed(input.defaultBranchRead, undefined)
+    : Effect.void;
+  const watchGitReads = input?.gitConfigReads || input?.defaultBranchRead;
+  const gitVcsDriver = watchGitReads
     ? Layer.effect(
         GitVcsDriver.GitVcsDriver,
         GitVcsDriver.make.pipe(
           Effect.map((service) =>
             GitVcsDriver.GitVcsDriver.of({
               ...service,
+              resolveDefaultBranchName: (cwd, remote) =>
+                service.resolveDefaultBranchName(cwd, remote).pipe(Effect.tap(defaultBranchRead)),
               readConfigValue: (cwd, key) =>
-                Effect.sync(() => input.gitConfigReads?.push(key)).pipe(
+                Effect.sync(() => input?.gitConfigReads?.push(key)).pipe(
                   Effect.andThen(service.readConfigValue(cwd, key)),
                 ),
             }),
@@ -1266,7 +1272,39 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  function makeRepointedLookup(prListGate?: FakeProviderScenario["prListGate"]) {
+  it.effect("lets five batchable branch lookups reach the provider before any reply", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      yield* runGit(cwd, ["remote", "add", "origin", "git@github.com:owner/repo.git"]);
+      const branches = ["a", "b", "c", "d", "e"];
+      for (const branch of branches) {
+        yield* runGit(cwd, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
+      }
+      const started = yield* Queue.unbounded<string>();
+      const release = yield* Deferred.make<void>();
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          headBranchProbe: ({ headSelectors }) => ({ headSelectors, limit: 100, batches: true }),
+          prListGate: (head) =>
+            Queue.offer(started, head).pipe(Effect.andThen(Deferred.await(release))),
+        },
+      });
+      const sweep = yield* Effect.forEach(
+        branches,
+        (branch) => manager.branchPullRequest({ cwd, branch }),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkChild);
+      expect((yield* Queue.takeN(started, branches.length)).toSorted()).toEqual(branches);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(sweep);
+    }),
+  );
+
+  function makeRepointedLookup(
+    prListGate?: FakeProviderScenario["prListGate"],
+    defaultBranchRead?: Deferred.Deferred<void>,
+  ) {
     return Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
@@ -1281,6 +1319,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         originalRemoteDir,
       );
       const { manager, providerCalls } = yield* makeManager({
+        ...(defaultBranchRead && { defaultBranchRead }),
         providerScenario: {
           ...(prListGate && { prListGate }),
           prListSequence: [
@@ -1328,10 +1367,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const started = yield* Queue.unbounded<string>();
       const releaseStatus = yield* Deferred.make<void>();
       const blockers = ["a", "b", "c", "d"];
-      const { cwd, branch, manager, repoint } = yield* makeRepointedLookup((head) =>
-        Queue.offer(started, head).pipe(
-          Effect.andThen(blockers.includes(head) ? Effect.never : Deferred.await(releaseStatus)),
-        ),
+      const defaultBranchRead = yield* Deferred.make<void>();
+      const { cwd, branch, manager, repoint } = yield* makeRepointedLookup(
+        (head) =>
+          Queue.offer(started, head).pipe(
+            Effect.andThen(blockers.includes(head) ? Effect.never : Deferred.await(releaseStatus)),
+          ),
+        defaultBranchRead,
       );
       for (const name of blockers) {
         yield* runGit(cwd, ["update-ref", `refs/remotes/origin/${name}`, "HEAD"]);
@@ -1343,34 +1385,22 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         .pipe(Effect.forkChild);
       expect(yield* Queue.take(started)).toBe(branch);
 
-      // Observe the last Git read before joining status and the identity read after it.
-      const reads = yield* Queue.unbounded<void>();
-      const tracer = Tracer.make({
-        span(options) {
-          if (
-            options.name === "GitVcsDriver.resolveDefaultBranchName" ||
-            (options.name === "GitManager.rememberPrLookupGitState" &&
-              Deferred.isDoneUnsafe(releaseStatus))
-          ) {
-            Queue.offerUnsafe(reads, undefined);
-          }
-          return new Tracer.NativeSpan(options);
-        },
-      });
+      // Let discovery finish its last Git read and join the pending status lookup.
       const lookup = yield* manager
         .branchPullRequest({ cwd, branch }, { confirmTerminal: false })
-        .pipe(Effect.withTracer(tracer), Effect.forkChild);
-      yield* Queue.take(reads);
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(defaultBranchRead);
       const held = yield* Effect.forEach(
         blockers,
         (other) => manager.branchPullRequest({ cwd, branch: other }),
         { concurrency: "unbounded" },
       ).pipe(Effect.forkChild);
-      yield* Queue.takeN(started, blockers.length);
+      expect((yield* Queue.takeN(started, blockers.length)).toSorted()).toEqual(blockers);
       yield* Deferred.succeed(releaseStatus, undefined);
       expect((yield* Fiber.join(status))?.pr?.number).toBe(219);
-      yield* Queue.take(reads);
       yield* repoint;
+      // Four unbatched calls still hold all permits, including the one needed to verify origin.
+      expect(lookup.pollUnsafe()).toBeUndefined();
       yield* manager.invalidateStatus(cwd);
       yield* Fiber.interrupt(held);
       expect(yield* Fiber.join(lookup)).toBeNull();
