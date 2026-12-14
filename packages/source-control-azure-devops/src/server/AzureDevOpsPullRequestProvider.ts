@@ -79,36 +79,54 @@ function recall<V>(cache: Map<string, V>, key: string): V | undefined {
 
 /**
  * Requests for a key whose read is still running join it instead of spawning another `az`. A read
- * interrupted under another request is run again for the ones that joined it.
+ * that failed under another request is tried once more for the ones that joined it, and one
+ * interrupted there is run again.
  */
 function sharedReads<A, E>() {
-  const pending = new Map<string, Deferred.Deferred<A, E>>();
-  const run = (key: string, read: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+  const pending = new Map<
+    string,
+    { readonly number: number; readonly result: Deferred.Deferred<A, E> }
+  >();
+  const run = (
+    key: string,
+    number: number,
+    read: Effect.Effect<A, E>,
+    retriesFailure = true,
+  ): Effect.Effect<A, E> =>
     Effect.uninterruptibleMask((restore) =>
       Effect.suspend(() => {
         const running = pending.get(key);
         if (running !== undefined) {
-          return restore(Effect.exit(Deferred.await(running))).pipe(
-            Effect.flatMap((exit) =>
-              Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
-                ? restore(run(key, read))
-                : exit,
-            ),
+          return restore(Effect.exit(Deferred.await(running.result))).pipe(
+            Effect.flatMap((exit) => {
+              if (Exit.isSuccess(exit)) return exit;
+              if (Cause.hasInterruptsOnly(exit.cause)) {
+                return restore(run(key, number, read, retriesFailure));
+              }
+              return retriesFailure ? restore(run(key, number, read, false)) : exit;
+            }),
           );
         }
-        const own = Deferred.makeUnsafe<A, E>();
+        const own = { number, result: Deferred.makeUnsafe<A, E>() };
         pending.set(key, own);
         return restore(read).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => {
               if (pending.get(key) === own) pending.delete(key);
-              Deferred.doneUnsafe(own, exit);
+              Deferred.doneUnsafe(own.result, exit);
             }),
           ),
         );
       }),
     );
-  return run;
+  /** Later requests start a read of their own; the ones already waiting still get its answer. */
+  const forget = (number?: number) =>
+    Effect.sync(() => {
+      for (const [key, entry] of pending) {
+        if (number === undefined || entry.number === number) pending.delete(key);
+      }
+    });
+  return { run, forget };
 }
 
 /** The blobs a file's two sides need, as the change list names them. */
@@ -257,8 +275,9 @@ export const make = Effect.gen(function* () {
 
   const readPullRequest = (input: { readonly cwd: string; readonly number: number }) => {
     const key = `${input.cwd} ${input.number}`;
-    return pullRequestReads(
+    return pullRequestReads.run(
       key,
+      input.number,
       cli.getPullRequest({ cwd: input.cwd, number: input.number }).pipe(
         Effect.tap((pullRequest) =>
           Effect.sync(() => {
@@ -280,14 +299,26 @@ export const make = Effect.gen(function* () {
     });
 
   const readChecks = (input: { readonly cwd: string }, pullRequest: AzureDevOpsPullRequest) =>
-    checkReads(
+    checkReads.run(
       `${input.cwd} ${pullRequest.number} ${pullRequest.isDraft}`,
+      pullRequest.number,
       cli.listPolicyChecks({
         cwd: input.cwd,
         number: pullRequest.number,
         isDraft: pullRequest.isDraft,
       }),
     );
+
+  const forgetChangeRequestReads = (scope?: { readonly number?: number }) =>
+    pullRequestReads.forget(scope?.number).pipe(Effect.andThen(checkReads.forget(scope?.number)));
+
+  // A read that starts while the write is in flight must not answer requests after it.
+  const writing =
+    <I extends { readonly number: number }, A, E>(write: (input: I) => Effect.Effect<A, E>) =>
+    (input: I): Effect.Effect<A, E> => {
+      const forget = forgetChangeRequestReads(input);
+      return forget.pipe(Effect.andThen(write(input)), Effect.ensuring(forget));
+    };
 
   /** A later slice names its iteration, which the list it was cut from already holds. */
   const diffScope = Effect.fn("AzureDevOpsPullRequestProvider.diffScope")(function* (input: {
@@ -740,7 +771,9 @@ export const make = Effect.gen(function* () {
       Effect.mapError(fail("getFileRevisions")),
     ),
 
-    runAction: (input) =>
+    forgetChangeRequestReads,
+
+    runAction: writing((input) =>
       cli
         .runPullRequestAction({
           cwd: input.cwd,
@@ -761,8 +794,9 @@ export const make = Effect.gen(function* () {
               },
           ),
         ),
+    ),
 
-    updateChangeRequest: (input) =>
+    updateChangeRequest: writing((input) =>
       cli
         .updatePullRequest({
           cwd: input.cwd,
@@ -771,6 +805,7 @@ export const make = Effect.gen(function* () {
           body: input.body,
         })
         .pipe(Effect.mapError(fail("updateChangeRequest"))),
+    ),
 
     listReviewerCandidates: () =>
       Effect.fail(
@@ -782,7 +817,7 @@ export const make = Effect.gen(function* () {
         }),
       ),
 
-    setReviewerRequest: (input) =>
+    setReviewerRequest: writing((input) =>
       cli
         .setPullRequestReviewers({
           cwd: input.cwd,
@@ -791,6 +826,7 @@ export const make = Effect.gen(function* () {
           requested: input.requested,
         })
         .pipe(Effect.mapError(fail("setReviewerRequest"))),
+    ),
 
     comment: () => unsupported("comment"),
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts";
@@ -237,6 +238,90 @@ describe("getChangeRequest", () => {
 
       expect(preview.number).toBe(7);
       expect(reads).toBe(2);
+    }),
+  );
+
+  it.effect("does not answer a refresh with a read from before the reads were dropped", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const release = yield* Deferred.make<void>();
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () =>
+              Effect.suspend(() => {
+                reads += 1;
+                return reads === 1
+                  ? Deferred.await(release).pipe(Effect.as(PULL_REQUEST))
+                  : Effect.succeed({ ...PULL_REQUEST, title: "Renamed" });
+              }),
+          }),
+        ),
+      );
+      const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+
+      const before = yield* Effect.forkChild(provider.getChangeRequestPreview!(input), {
+        startImmediately: true,
+      });
+      yield* provider.forgetChangeRequestReads!({ repository: "acme/web", number: 7 });
+      const refreshed = yield* provider.getChangeRequestPreview!(input);
+      yield* Deferred.succeed(release, undefined);
+
+      expect(refreshed.title).toBe("Renamed");
+      expect((yield* Fiber.join(before)).title).toBe(PULL_REQUEST.title);
+    }),
+  );
+
+  it.effect("reads again for a request that joined a read that failed", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      let threadReads = 0;
+      const release = yield* Deferred.make<void>();
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () =>
+              Effect.suspend(() => {
+                reads += 1;
+                return reads === 1
+                  ? Deferred.await(release).pipe(
+                      Effect.andThen(
+                        Effect.fail(
+                          new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
+                            command: "az",
+                            cwd: "/w",
+                            operation: "getPullRequest",
+                            cause: "connection reset",
+                          }),
+                        ),
+                      ),
+                    )
+                  : Effect.succeed(PULL_REQUEST);
+              }),
+            listThreads: () =>
+              Effect.sync(() => {
+                threadReads += 1;
+                return [];
+              }),
+          }),
+        ),
+      );
+      const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+
+      const preview = yield* Effect.forkChild(
+        Effect.exit(provider.getChangeRequestPreview!(input)),
+        {
+          startImmediately: true,
+        },
+      );
+      const activity = yield* Effect.forkChild(provider.getChangeRequestActivity(input), {
+        startImmediately: true,
+      });
+      yield* Deferred.succeed(release, undefined);
+
+      expect(Exit.isFailure(yield* Fiber.join(preview))).toBe(true);
+      expect((yield* Fiber.join(activity)).commentsTruncated).toBe(false);
+      expect({ reads, threadReads }).toEqual({ reads: 2, threadReads: 1 });
     }),
   );
 
