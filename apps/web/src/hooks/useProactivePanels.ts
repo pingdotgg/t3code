@@ -10,6 +10,7 @@ import {
   withPullRequestUrlHost,
 } from "../rightPanelStore";
 import { readThreadShell } from "../state/entities";
+import { isThreadPoppedOut } from "../threadPopoutStore";
 import type { TurnDiffSummary } from "../types";
 import {
   observeProactivePanelUserChoice,
@@ -167,21 +168,23 @@ export function useProactivePanels(input: {
         observedUserActionRevision: userActionRevision,
         currentUserActionRevision: panels.getUserActionRevision(threadRef),
       });
-      const activeThreadKind =
+      const activeChildRef =
         openSurface?.kind === "thread"
-          ? sideThreadKindOf(
-              readThreadShell(scopeThreadRef(threadRef.environmentId, openSurface.threadId))
-                ?.source ?? null,
-            )
+          ? scopeThreadRef(threadRef.environmentId, openSurface.threadId)
           : null;
+      const activeThreadKind =
+        activeChildRef === null
+          ? null
+          : sideThreadKindOf(readThreadShell(activeChildRef)?.source ?? null);
       openedProactive = panels.openProactive(
         threadRef,
         {
           kind: "subagents",
           key: proactiveSubagentsKey,
-          // A pop-out does not show conversation tabs, so there is no composer to keep there.
+          // A pop-out shows no conversation tabs, and a child in its own window leaves a placeholder here.
           activeThreadYields:
             poppedOut ||
+            (activeChildRef !== null && isThreadPoppedOut(activeChildRef)) ||
             (activeThreadKind !== null && sideThreadComposer(activeThreadKind) === "read-only"),
         },
         subagentsOfferRevision,
