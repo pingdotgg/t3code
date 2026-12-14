@@ -1,6 +1,5 @@
 import { getEnvironmentVoiceLiveUrl } from "@t3tools/client-runtime/voice-input";
 import {
-  VOICE_LIVE_INPUT_SAMPLE_RATE,
   VOICE_LIVE_OUTPUT_SAMPLE_RATE,
   VoiceLiveEvent,
   type ThreadId,
@@ -12,6 +11,9 @@ import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { chooseRecordingMicrophone } from "../speech/browserMicrophones";
+import workletUrl from "../speech/pcmWorklet.ts?worker&url";
+import { requestMicrophone } from "../speech/requestMicrophone";
 import { runEnvironmentSpeech } from "../speech/runEnvironmentSpeech";
 
 export type LiveVoicePhase =
@@ -33,21 +35,6 @@ export type LiveVoiceSnapshot = {
 };
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(VoiceLiveEvent));
-
-// 100 ms frames at 16 kHz. The worklet runs on the audio thread, so it only slices and posts.
-const FRAME_SAMPLES = VOICE_LIVE_INPUT_SAMPLE_RATE / 10;
-const TAP_WORKLET = `class Tap extends AudioWorkletProcessor {
-  constructor() { super(); this.frame = new Float32Array(${FRAME_SAMPLES}); this.length = 0; }
-  process(inputs) {
-    const channel = inputs[0] && inputs[0][0];
-    if (channel) for (let i = 0; i < channel.length; i++) {
-      this.frame[this.length++] = channel[i];
-      if (this.length === this.frame.length) { this.port.postMessage(this.frame.slice()); this.length = 0; }
-    }
-    return true;
-  }
-}
-registerProcessor("live-voice-tap", Tap);`;
 
 // Energy turn detection: speech after two loud frames, end of turn after 700 ms of quiet.
 // The reply plays through the speakers, so the bar to talk over it sits higher.
@@ -90,22 +77,23 @@ class LiveVoiceSession {
     try {
       const url = await runEnvironmentSpeech(getEnvironmentVoiceLiveUrl(prepared));
       if (this.stopped) return;
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      this.stream = await requestMicrophone(await chooseRecordingMicrophone());
       if (this.stopped) return this.stop();
       this.output = new AudioContext({ sampleRate: VOICE_LIVE_OUTPUT_SAMPLE_RATE });
-      this.input = new AudioContext({ sampleRate: VOICE_LIVE_INPUT_SAMPLE_RATE });
-      const module = URL.createObjectURL(new Blob([TAP_WORKLET], { type: "text/javascript" }));
-      try {
-        await this.input.audioWorklet.addModule(module);
-      } finally {
-        URL.revokeObjectURL(module);
-      }
+      this.input = new AudioContext();
+      // Dictation's capture worklet: 100 ms chunks resampled to 16 kHz, plus level readings.
+      await this.input.audioWorklet.addModule(workletUrl);
       if (this.stopped) return this.stop();
-      const tap = new AudioWorkletNode(this.input, "live-voice-tap");
-      tap.port.onmessage = (event: MessageEvent<Float32Array>) => this.handleFrame(event.data);
-      this.input.createMediaStreamSource(this.stream).connect(tap);
+      const capture = new AudioWorkletNode(this.input, "t3-pcm-capture", { channelCount: 1 });
+      capture.port.onmessage = ({ data }: MessageEvent<Float32Array | number | "stopped">) => {
+        if (data instanceof Float32Array) this.handleFrame(data);
+      };
+      this.input.createMediaStreamSource(this.stream).connect(capture);
+      // The processor emits silence, keeping the graph running without playing the microphone.
+      capture.connect(this.input.destination);
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+      capture.port.postMessage("start");
+      await this.input.resume();
       this.connect(url);
     } catch (error) {
       this.fail(
