@@ -532,6 +532,34 @@ describe("pools", () => {
     ]);
   });
 
+  it("excludes limits an older server retained for a signed-out login", () => {
+    const healthy = provider({
+      auth: { status: "authenticated", email: "personal@example.com", workspaceId: "ws-personal" },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [{ ...weekly, id: "secondary", usedPercent: 2 }],
+      },
+    });
+    const expired = provider({
+      auth: { status: "unauthenticated", workspaceId: "ws-personal" },
+      usageLimits: {
+        checkedAt: "2026-09-02T04:40:00.000Z",
+        windows: [{ ...weekly, id: "secondary", usedPercent: 1 }],
+      },
+    });
+    const accounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("env-expired"),
+          { entry: { target: { label: "Expired" } }, serverConfig: { providers: [expired] } },
+        ],
+        [EnvironmentId.make("env-healthy"), { ...laptop, serverConfig: { providers: [healthy] } }],
+      ]),
+    );
+    expect(accounts.map((account) => account.email)).toEqual(["personal@example.com"]);
+    expect(accounts[0]?.environments.map((env) => env.label)).toEqual(["Laptop"]);
+  });
+
   it.each([
     [
       "one remote hub under environment-local ids",
@@ -1138,6 +1166,44 @@ describe("/usage-limits", () => {
       plan: "Codex OSS",
     });
     expect(report?.notices).toEqual([]);
+  });
+
+  it("shows a signed-out instance as guidance beside the accounts, never as one of them", () => {
+    const guidance = "Codex CLI is not signed in.";
+    const signedOut = provider({
+      instanceId: ProviderInstanceId.make("codex-expired"),
+      displayName: "Expired",
+      status: "error",
+      auth: { status: "unauthenticated" },
+      message: guidance,
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [],
+        unavailable: { reason: "probeFailed", message: guidance },
+      },
+    });
+    // An older server keeps the last windows and workspace of the login that expired.
+    const retained = provider({
+      ...signedOut,
+      auth: { status: "unauthenticated", workspaceId: "ws-personal" },
+      usageLimits: { ...limits, checkedAt: "2026-09-03T11:30:00.000Z" },
+    });
+    for (const expired of [signedOut, retained]) {
+      for (const instanceId of [selected.instanceId, expired.instanceId]) {
+        const report = collectProviderUsageLimits(instanceId, [selected, expired], [], now);
+        expect(report?.accounts.map((account) => account.id)).toEqual(["codex"]);
+        expect(report?.notices).toEqual([`Expired: ${guidance}`]);
+      }
+      const alone = collectProviderUsageLimits(expired.instanceId, [expired], [], now);
+      expect(alone?.accounts.map((account) => account.limits)).toEqual([
+        {
+          checkedAt: "2026-09-03T11:30:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed", message: guidance },
+        },
+      ]);
+      expect(alone?.notices).toEqual([]);
+    }
   });
 
   it("supports a source-only provider and keeps duplicates when the native probe failed", () => {
