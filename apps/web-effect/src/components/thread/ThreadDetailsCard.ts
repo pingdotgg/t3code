@@ -2506,7 +2506,10 @@ function workflowMemberRow(h: H, m: M, member: WorkflowMember) {
       .class(ROW)
       .children(
         statusGlyph(h, Bot, member.status),
-        h.span.class("min-w-0 flex-1 truncate").children(member.title),
+        h.span
+          .class("min-w-0 flex-1 truncate text-left")
+          .attr("dir", textDirection(member.title))
+          .children(member.title),
         h.span.class("sr-only").children(member.status),
         member.timing.startedAt !== null &&
           h.span
