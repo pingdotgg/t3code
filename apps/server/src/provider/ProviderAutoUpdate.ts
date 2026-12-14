@@ -10,8 +10,17 @@ import { machineHasWork, workLease } from "./providerMaintenanceCommandCoordinat
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
+const DAY_MS = 86_400_000;
+
+/**
+ * Per provider release: when this server first saw it as the latest, and whether a failed install
+ * of it was retried. Keyed by release, so accounts sharing one CLI share the one retry.
+ */
+export type SeenReleases = Map<string, { seenAt: number; retried: boolean }>;
+
 export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   machineBusy: Effect.Effect<boolean>,
+  seen: SeenReleases,
 ) {
   const settings = yield* Settings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
@@ -20,7 +29,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     return (
       current.autoUpdateProviders &&
       current.enableProviderUpdateChecks &&
-      !(yield* KeepAwake.hasActiveWork) &&
+      !(yield* KeepAwake.hasProviderWork) &&
       // Other T3 servers on this machine run the same CLIs and publish their work as a lease.
       !(yield* machineBusy)
     );
@@ -31,23 +40,36 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   if (!(yield* isEligible)) return;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
-  const dayAgo = (yield* Clock.currentTimeMillis) - 86_400_000;
+  const now = yield* Clock.currentTimeMillis;
   for (const { instanceId } of yield* registry.refresh()) {
     // Re-read: an update's result lands on every instance sharing its installation.
     const next = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
-    const state = next?.updateState;
+    const latest = next?.versionAdvisory?.latestVersion;
     const compatibility = next?.compatibilityAdvisory?.latestVersionStatus;
     if (
       !next?.enabled ||
       next.versionAdvisory?.status !== "behind_latest" ||
       !next.versionAdvisory.canUpdate ||
-      // An attempt that did not land is retried a day later, not on every sweep.
-      ((state?.status === "failed" || state?.status === "unchanged") &&
-        Date.parse(state.finishedAt ?? "") > dayAgo) ||
+      !latest ||
       compatibility === "broken" ||
       compatibility === "unsupported"
     )
       continue;
+    const releaseKey = `${next.driver}\0${latest}`;
+    let release = seen.get(releaseKey);
+    if (release === undefined) {
+      release = { seenAt: now, retried: false };
+      seen.set(releaseKey, release);
+    }
+    // Compatibility ranges are open-ended, so a release must stay the latest for a day before it
+    // is installed: one that is pulled or marked broken in that time never is.
+    if (now - release.seenAt < DAY_MS) continue;
+    const state = next.updateState;
+    if (state?.status === "failed" || state?.status === "unchanged") {
+      // One retry a day after a failure; after that, the next release.
+      if (release.retried || Date.parse(state.finishedAt ?? "") > now - DAY_MS) continue;
+      release.retried = true;
+    }
     if (!(yield* isEligible)) return;
     yield* runner
       .updateProvider({ provider: next.driver, instanceId, canStart: isEligible })
@@ -59,7 +81,7 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     // Every server publishes its work, whether or not its own automatic updates are on.
     yield* KeepAwake.holdWhileWanted(
-      yield* KeepAwake.activeWork,
+      yield* KeepAwake.activeWork(KeepAwake.hasProviderWork),
       // A lost lease is taken again at once; a lock directory that cannot be used is retried slowly.
       Effect.scoped(Effect.flatMap(workLease(), ({ lost }) => lost)).pipe(
         Effect.catchCause((cause) =>
@@ -70,10 +92,16 @@ export const layer = Layer.effectDiscard(
         Effect.forever,
       ),
     ).pipe(forkParked);
-    yield* Effect.sleep("30 minutes").pipe(
-      Effect.andThen(sweep(machineHasWork())),
-      Effect.catchCause((cause) => Effect.logWarning("Provider auto-update failed", { cause })),
-      Effect.forever,
+    const seen: SeenReleases = new Map();
+    // The first pass waits out startup's provider probes; later ones run every 30 minutes.
+    yield* Effect.sleep("5 minutes").pipe(
+      Effect.andThen(
+        sweep(machineHasWork(), seen).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("Provider auto-update failed", { cause })),
+          Effect.andThen(Effect.sleep("30 minutes")),
+          Effect.forever,
+        ),
+      ),
       forkParked,
     );
   }),

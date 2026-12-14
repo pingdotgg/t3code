@@ -341,7 +341,7 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect("auto-updates eligible providers when idle and retries a failure a day later", () => {
+  it.effect("auto-updates a day-old release when idle and retries a failure once", () => {
     const installed: string[] = [];
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -373,15 +373,18 @@ describe("providerMaintenanceRunner", () => {
       ]);
       const runner = yield* makeTestRunner(registry);
       const otherServerBusy = yield* Ref.make(false);
-      const sweep = ProviderAutoUpdate.sweep(Ref.get(otherServerBusy)).pipe(
+      const sweep = ProviderAutoUpdate.sweep(Ref.get(otherServerBusy), new Map()).pipe(
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );
       yield* sweep;
       yield* settings.updateSettings({ autoUpdateProviders: true });
+      // Seeing the release starts its one-day wait.
+      yield* sweep;
+      yield* TestClock.adjust("1 day");
       yield* sql`INSERT INTO orchestration_v2_projection_runs
         (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-        VALUES ('run-1', 'thread-1', 1, 'codex', 'running', '2026-12-01', '{}')`;
+        VALUES ('run-1', 'thread-1', 1, 'codex', 'waiting', '2026-12-01', '{}')`;
       yield* sweep;
       yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
       yield* settings.updateSettings({ enableProviderUpdateChecks: false });
@@ -397,6 +400,9 @@ describe("providerMaintenanceRunner", () => {
       assert.deepStrictEqual(installed, ["native-agent"]);
       assert.strictEqual((yield* registry.getProviders)[1]?.updateState?.status, "failed");
 
+      yield* TestClock.adjust("1 day");
+      yield* sweep;
+      assert.deepStrictEqual(installed, ["native-agent", "native-agent"]);
       yield* TestClock.adjust("1 day");
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent", "native-agent"]);

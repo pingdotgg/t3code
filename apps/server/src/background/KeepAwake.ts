@@ -156,19 +156,9 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
-// An active run, background work `backgroundWorkHoldsCompletion` holds a thread for, or a pull
-// request watch with checks running (or unanswered after a push). One waiting on a person must not
-// hold: it can stay open for days. Payload filters match their partial indexes; json_each throws on
-// a payload that is not JSON, which would stop run detection too.
-export const hasActiveWork = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ readonly active: number }>`
-    SELECT (
+// Background work `backgroundWorkHoldsCompletion` holds a thread for.
+const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
       EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs
-        WHERE status IN ('preparing', 'starting', 'running')
-      )
-      OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
           INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
         WHERE (CASE WHEN json_valid(provider_thread.payload_json)
@@ -189,6 +179,21 @@ export const hasActiveWork = Effect.gen(function* () {
               OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
           )
       )
+`;
+
+// An active run, background work `backgroundWorkHoldsCompletion` holds a thread for, or a pull
+// request watch with checks running (or unanswered after a push). One waiting on a person must not
+// hold: it can stay open for days. Payload filters match their partial indexes; json_each throws on
+// a payload that is not JSON, which would stop run detection too.
+export const hasActiveWork = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly active: number }>`
+    SELECT (
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE status IN ('preparing', 'starting', 'running')
+      )
+      OR ${pendingBackgroundWork(sql)}
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread
         WHERE thread.deleted_at IS NULL
@@ -211,11 +216,31 @@ export const hasActiveWork = Effect.gen(function* () {
   return rows[0]?.active === 1;
 });
 
+/**
+ * Whether a provider CLI may be in use: a run, including one waiting on a person, or background
+ * work. Unlike keep-awake, a pull request watch does not count.
+ */
+export const hasProviderWork = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly active: number }>`
+    SELECT (
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+      )
+      OR ${pendingBackgroundWork(sql)}
+    ) AS active
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows[0]?.active === 1;
+});
+
 /** Whether this server has active work, read again on every event that can change it. */
-export const activeWork = Effect.gen(function* () {
+export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
+  check: typeof hasActiveWork,
+) {
   const events = yield* OrchestrationEventStore.OrchestrationEventStore;
   const sql = yield* SqlClient.SqlClient;
-  const hasWork = hasActiveWork.pipe(
+  const hasWork = check.pipe(
     Effect.provideService(SqlClient.SqlClient, sql),
     retryWithBackoff("keep-awake could not read active work"),
   );
@@ -257,7 +282,7 @@ export const layer = Layer.effectDiscard(
     if (command === undefined) return;
     const settings = yield* Settings.ServerSettingsService;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const active = yield* activeWork;
+    const active = yield* activeWork(hasActiveWork);
     const enabled = Stream.unwrap(
       Effect.gen(function* () {
         const changes = yield* settings.subscribeChanges;
