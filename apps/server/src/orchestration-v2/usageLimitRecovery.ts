@@ -41,14 +41,7 @@ export function blockingUsageWindow(
     thread.modelSelection.model,
   );
   if (!window || distance(window) > 90_000) return undefined;
-  // Don't guess between equally plausible session and weekly limits.
-  if (
-    windows.some(
-      (other) =>
-        other.id !== window.id && other.usedPercent >= 100 && distance(other) === distance(window),
-    )
-  )
-    return undefined;
+  // A tie needs no special case: a refill also requires every applicable window below 100 %.
   return { id: window.id, checkedAt: limits.checkedAt };
 }
 

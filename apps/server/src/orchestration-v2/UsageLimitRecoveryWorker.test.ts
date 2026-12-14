@@ -733,6 +733,26 @@ describe("early usage-limit recovery", () => {
     assert.isNull(check({ ...refreshed, instanceId: ProviderInstanceId.make("other") }));
   });
 
+  it("captures one of two full windows sharing a reset and resumes only once both refill", () => {
+    const model = { ...weekly, id: "weekly_pool", label: "Weekly pool" };
+    const shared = {
+      ...provider,
+      usageLimits: { ...provider.usageLimits!, windows: [weekly, model] },
+    };
+    const blockingWindow = blockingUsageWindow(thread, Date.parse(resetAt), nowMs, [shared]);
+    assert.isDefined(blockingWindow);
+    const candidate = { ...armed, limitRecovery: { ...recovery, blockingWindow } };
+    const reading = (modelPercent: number) => ({
+      ...provider,
+      usageLimits: {
+        ...free,
+        windows: [reset, { ...model, ...reset, id: model.id, usedPercent: modelPercent }],
+      },
+    });
+    assert.isNull(check(reading(100), candidate));
+    assert.equal(check(reading(0), candidate)?.type, "message.dispatch");
+  });
+
   it("rejects stale readings and respects a later manual snooze even at the same time", () => {
     const stale = { ...free, checkedAt: iso(nowMs - 2 * HOUR_MS) };
     assert.isNull(check({ ...provider, usageLimits: stale }));
