@@ -610,6 +610,7 @@ it.effect(
       const confirmed = ThreadId.make("thread:unconfirmed:confirmed");
       const later = ThreadId.make("thread:unconfirmed:later");
       const olderSettled = ThreadId.make("thread:unconfirmed:older-settled");
+      const fork = ThreadId.make("thread:unconfirmed:fork");
       yield* seedProject(projectId);
 
       yield* Effect.gen(function* () {
@@ -617,6 +618,7 @@ it.effect(
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const service = yield* ProjectService.make;
         const settled = nativeThreadCreated(projectId, olderSettled);
+        const forked = nativeThreadCreated(projectId, fork);
         yield* eventSink.write({
           events: [
             nativeThreadCreated(projectId, confirmed),
@@ -629,23 +631,43 @@ it.effect(
                 settledAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
               },
             },
+            {
+              ...forked,
+              payload: {
+                ...forked.payload,
+                lineage: {
+                  parentThreadId: confirmed,
+                  relationshipToParent: "fork",
+                  rootThreadId: confirmed,
+                },
+              },
+            },
           ],
         });
         // The caller's shell held `confirmed` and counted settled threads before its cut.
         const olderSettledBefore = "2026-02-01T00:00:00.000Z";
+        const refuse = (commandId: string, threadIds: ReadonlyArray<ThreadId>) =>
+          service
+            .delete({
+              commandId: CommandId.make(commandId),
+              projectId,
+              force: true,
+              threadIds,
+              olderSettledBefore,
+            })
+            .pipe(Effect.flip);
 
-        const refused = yield* service
-          .delete({
-            commandId: CommandId.make("command:unconfirmed:refused"),
-            projectId,
-            force: true,
-            threadIds: [confirmed],
-            olderSettledBefore,
-          })
-          .pipe(Effect.flip);
-        assert.equal(refused._tag, "ProjectNotEmptyError");
+        assert.equal(
+          (yield* refuse("command:unconfirmed:refused", [confirmed]))._tag,
+          "ProjectNotEmptyError",
+        );
+        // A fork shares its source's root but is its own listed thread.
+        assert.equal(
+          (yield* refuse("command:unconfirmed:refused-fork", [confirmed, later]))._tag,
+          "ProjectNotEmptyError",
+        );
         assert.isTrue(Option.isSome(yield* service.getById(projectId)));
-        for (const threadId of [confirmed, later, olderSettled]) {
+        for (const threadId of [confirmed, later, olderSettled, fork]) {
           assert.isNull((yield* projections.getThread(threadId)).deletedAt);
         }
 
@@ -653,13 +675,64 @@ it.effect(
           commandId: CommandId.make("command:unconfirmed:confirmed"),
           projectId,
           force: true,
-          threadIds: [confirmed, later],
+          threadIds: [confirmed, later, fork],
           olderSettledBefore,
         });
         assert.isTrue(Option.isNone(yield* service.getById(projectId)));
-        for (const threadId of [confirmed, later, olderSettled]) {
+        for (const threadId of [confirmed, later, olderSettled, fork]) {
           assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
         }
       }).pipe(Effect.provide(layerServices));
     }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect("removes a project whose archived thread left an idle subagent no shell holds", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:archived-parent");
+    const parent = ThreadId.make("thread:archived-parent:parent");
+    const subagent = ThreadId.make("thread:archived-parent:subagent");
+    yield* seedProject(projectId);
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const service = yield* ProjectService.make;
+      const archived = nativeThreadCreated(projectId, parent);
+      const child = nativeThreadCreated(projectId, subagent);
+      yield* eventSink.write({
+        events: [
+          {
+            ...archived,
+            payload: {
+              ...archived.payload,
+              archivedAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+            },
+          },
+          {
+            ...child,
+            payload: {
+              ...child.payload,
+              lineage: {
+                parentThreadId: parent,
+                relationshipToParent: "subagent",
+                rootThreadId: parent,
+              },
+            },
+          },
+        ],
+      });
+
+      yield* service.delete({
+        commandId: CommandId.make("command:archived-parent:delete"),
+        projectId,
+        force: true,
+        threadIds: [],
+        olderSettledBefore: "2026-02-01T00:00:00.000Z",
+      });
+      assert.isTrue(Option.isNone(yield* service.getById(projectId)));
+      for (const threadId of [parent, subagent]) {
+        assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+      }
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
 );

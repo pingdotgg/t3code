@@ -9,6 +9,7 @@ import {
   type ProjectUpdatePayload,
   type ProjectSnapshot,
   type ThreadId,
+  isListedThreadLineage,
   isOlderSettledThreadShell,
   type OrchestrationV2ThreadShellSnapshot,
 } from "@t3tools/contracts";
@@ -209,24 +210,23 @@ export class ProjectService extends Context.Service<
 
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
 
-// A caller's shell holds every active thread except older settled ones and the children it reads
-// with their root, so any other thread started or moved in after the caller looked.
+// Confirms count listed threads; subagents and side chats go with their parent. A listed thread
+// the caller's shell neither held nor counted as settled before its cut started after it looked.
 function hasUnseenThread(
   snapshot: Pick<OrchestrationV2ThreadShellSnapshot, "threads">,
   input: Pick<ProjectDeleteInput, "threadIds" | "olderSettledBefore">,
 ): boolean {
   const seen = new Set<string>(input.threadIds);
-  const byId = new Map(snapshot.threads.map((thread) => [thread.id, thread] as const));
   const beforeMs =
     input.olderSettledBefore === undefined
       ? null
       : DateTime.toEpochMillis(DateTime.makeUnsafe(input.olderSettledBefore));
-  return snapshot.threads.some((thread) => {
-    const rootId = thread.lineage.rootThreadId;
-    if (seen.has(thread.id) || seen.has(rootId)) return false;
-    const root = byId.get(rootId) ?? thread;
-    return beforeMs === null || !isOlderSettledThreadShell(root, beforeMs);
-  });
+  return snapshot.threads.some(
+    (thread) =>
+      isListedThreadLineage(thread.lineage) &&
+      !seen.has(thread.id) &&
+      (beforeMs === null || !isOlderSettledThreadShell(thread, beforeMs)),
+  );
 }
 
 export const make = Effect.gen(function* () {
