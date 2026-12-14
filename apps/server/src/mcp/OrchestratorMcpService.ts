@@ -3517,22 +3517,22 @@ const make = Effect.gen(function* () {
     }),
     cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, input) {
       const scope = yield* requireThreadScope(callerScope, "task_cancel");
+      yield* requireCapability(scope);
+      // The task runs in a linked environment: its thread there is stopped through the link.
+      // Its progress there is not read first, so a machine that does not answer cannot hold the
+      // cancel before it bounds its own round trips.
+      const remoteTask = (yield* loadTasks(scope.thread.threadId, [input.taskId])).find(
+        (task) =>
+          task.id === input.taskId &&
+          task.origin === "app_owned" &&
+          task.threadId === scope.thread.threadId &&
+          task.childThreadId === null &&
+          task.remoteChild !== undefined,
+      );
+      if (remoteTask !== undefined) return yield* remoteDelegation.cancel(scope, remoteTask, input);
       const current = yield* readTask(scope, input.taskId);
       const childThreadId = current.childThreadId;
-      if (childThreadId === null) {
-        // The task runs in a linked environment: its thread there is stopped through the link.
-        const subagents = yield* loadTasks(scope.thread.threadId, [input.taskId]);
-        const remoteTask = subagents.find(
-          (task) =>
-            task.id === input.taskId &&
-            task.origin === "app_owned" &&
-            task.remoteChild !== undefined,
-        );
-        if (remoteTask === undefined) {
-          return yield* taskNotFound(scope, input.taskId);
-        }
-        return yield* remoteDelegation.cancel(scope, remoteTask, input);
-      }
+      if (childThreadId === null) return yield* taskNotFound(scope, input.taskId);
       const key = yield* requestKey(input.clientRequestId);
       const parentProjection = yield* loadThreadRecords(scope.thread.threadId, []);
       // Cancelling stops the child and every task under it, each a write to a

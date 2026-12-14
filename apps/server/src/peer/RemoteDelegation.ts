@@ -67,6 +67,25 @@ const PENDING_WAIT_MS = 15 * 1_000;
 const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 /** A follower that hits this many defects in a row fails its task instead of retrying. */
 const FOLLOW_MAX_DEFECTS = 3;
+/**
+ * How long one cancel or Stop waits for a linked environment to answer, including the reads
+ * before and after the stop. A stop that runs out says nothing about whether it arrived: it
+ * fails as a lost reply does, so nothing records the thread as stopped and the same stop is
+ * sent again under the same key.
+ */
+const STOP_REPLY_TIMEOUT = Duration.seconds(30);
+const stopReplyTimedOut = new OrchestratorMcpFailure({
+  code: "orchestration_error",
+  message: "The linked environment did not answer in time.",
+});
+/** Bounds one stop there, or one read for it, by `STOP_REPLY_TIMEOUT`. */
+const answeredBeforeStopTimeout = <A, E, R>(request: Effect.Effect<A, E, R>) =>
+  request.pipe(
+    Effect.timeoutOrElse({
+      duration: STOP_REPLY_TIMEOUT,
+      orElse: () => Effect.fail(stopReplyTimedOut),
+    }),
+  );
 /** How a follower retries; tests step it by hand. */
 export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
   "t3/peer/RemoteDelegation/FollowRetrySchedule",
@@ -741,23 +760,48 @@ const make = Effect.gen(function* () {
         ...(key === undefined ? {} : { clientRequestId: `${key}:${remote.threadId}` }),
       },
     );
-    if (result.status === "interrupt_requested") return;
-    // Older peers report only the original run. A different active run could
-    // be its continuation or unrelated work. Never guess which one to stop.
+    // Older peers ignore the stop's scope and report only the original run.
     if (!result.checkedRestarts) {
-      const { thread } = yield* forwarding.readThread(scope, remote.environmentId, {
+      // The newest page only: a task item older than that page is not seen.
+      const { thread, items } = yield* forwarding.readThread(scope, remote.environmentId, {
         threadId: remote.threadId,
-        limit: 1,
+        view: "activity",
+        limit: 100,
         runLimit: 1,
+        maxCharsPerItem: 1,
       });
-      if (thread.activeRunId !== null && thread.activeRunId !== runId) {
+      // After a run that had ended, a different active run could be its continuation or
+      // unrelated work. Never guess which one to stop.
+      if (
+        result.status !== "interrupt_requested" &&
+        thread.activeRunId !== null &&
+        thread.activeRunId !== runId
+      ) {
         return yield* new OrchestratorMcpFailure({
           code: "orchestration_error",
           message:
             "This peer cannot confirm whether the run restarted. Update the linked server to confirm the stop.",
         });
       }
+      // Stopping the run there leaves its own tasks running, so the stop stays owed.
+      if (
+        items.some(
+          (item) =>
+            item.type === "subagent" &&
+            item.visibility === "local" &&
+            item.sourceThreadId === remote.threadId &&
+            item.runId === runId &&
+            (item.status === "pending" || item.status === "running" || item.status === "waiting"),
+        )
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message:
+            "This peer stopped the run but not its tasks. Update the linked server to stop them with it.",
+        });
+      }
     }
+    if (result.status === "interrupt_requested") return;
     return result.status;
   });
 
@@ -1088,6 +1132,7 @@ const make = Effect.gen(function* () {
           remote.stoppedThere !== true)
       ) {
         const confirmed = yield* stopTaskThere(scope, taskId, remote).pipe(
+          answeredBeforeStopTimeout,
           // Its thread there now runs above what this side may touch, say
           // because the parent here was lowered since; no retry changes that.
           Effect.catchTags({
@@ -1412,7 +1457,7 @@ const make = Effect.gen(function* () {
           key,
           reason,
         );
-      });
+      }).pipe(answeredBeforeStopTimeout);
       const keepStopped = reached || notes === undefined ? Effect.void : notes.stopped.keep;
       if (task.result !== null) {
         const delivery = task.completionDelivery?.state;
@@ -1476,6 +1521,7 @@ const make = Effect.gen(function* () {
           // here; its follower keeps trying to stop it there, across restarts.
           // What the stop came to: `ended` when it named a run that had already ended there,
           // `unstopped` when it could not be sent, neither once it reached the thread.
+          const sentAt = DateTime.toEpochMillis(yield* DateTime.now);
           const { ended, unstopped } = reached
             ? { ended: undefined, unstopped: undefined }
             : yield* recorded(
@@ -1493,10 +1539,23 @@ const make = Effect.gen(function* () {
           if (ended !== undefined) {
             // Send now and result wakes can leave the task waiting on another live run.
             // Cancel that wait locally. A finished answer still belongs to the follower.
+            // The stop and this read share one `STOP_REPLY_TIMEOUT`. Out of time, the run reads as
+            // unknown: the cancel fails and leaves the task's result for its retry.
+            const budget = Duration.toMillis(STOP_REPLY_TIMEOUT);
+            // Capped, so a wall clock set back never lengthens it.
+            const left = Math.min(
+              budget,
+              Math.max(0, budget - (DateTime.toEpochMillis(yield* DateTime.now) - sentAt)),
+            );
             const answer =
               remote.answeringRunId === undefined && remote.pendingRequest !== "user_only_input"
                 ? undefined
-                : yield* runState(scope, task);
+                : yield* runState(scope, task).pipe(
+                    Effect.timeoutOrElse({
+                      duration: Duration.millis(left),
+                      orElse: () => Effect.succeed(null),
+                    }),
+                  );
             if (answer === null) {
               return yield* new OrchestratorMcpFailure({
                 code: "orchestration_error",

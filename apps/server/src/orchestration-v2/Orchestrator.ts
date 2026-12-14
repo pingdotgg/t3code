@@ -408,6 +408,26 @@ function runtimePolicyCeilingCause(error: unknown) {
   return isRuntimePolicyAboveCeilingError(current) ? current : undefined;
 }
 
+/**
+ * A linked task's Stop that would reach another run's background work. The same Stop can pass
+ * once that work ends, so it records no rejection.
+ */
+class LinkedStopSharesProviderError extends Schema.TaggedError<LinkedStopSharesProviderError>()(
+  "LinkedStopSharesProviderError",
+  { runId: RunId },
+) {
+  override get message(): string {
+    return `Run ${this.runId} shares its provider with another run's background work.`;
+  }
+}
+const isLinkedStopSharesProviderError = Schema.is(LinkedStopSharesProviderError);
+
+function sharesProviderCause(error: unknown) {
+  let current = error;
+  while (isOrchestratorDispatchError(current)) current = current.cause;
+  return isLinkedStopSharesProviderError(current);
+}
+
 export class OrchestratorRuntimeModeAboveCeilingError extends Schema.TaggedError<OrchestratorRuntimeModeAboveCeilingError>()(
   "OrchestratorRuntimeModeAboveCeilingError",
   {
@@ -16044,7 +16064,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: `Run ${run.id} shares its provider with another run's background work.`,
+        cause: new LinkedStopSharesProviderError({ runId: run.id }),
       });
     }
 
@@ -16660,6 +16680,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* stopDelegatedTasks;
         return interrupted.value;
       }
+      // A linked task's Stop never falls back to stopping the thread around another run's work.
+      const refused = Exit.findErrorOption(interrupted);
+      if (Option.isSome(refused) && sharesProviderCause(refused.value)) return yield* refused.value;
       yield* Effect.logWarning("thread.stop could not interrupt the running turn", {
         threadId: command.threadId,
         runId: target.id,
@@ -19078,12 +19101,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes or an open question the user can change; a recorded rejection
-          // would block the retry.
+          // Refusals depend on modes, an open question the user can change or another run's
+          // background work that can end; a recorded rejection would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            sharesProviderCause(cause)
           ) {
             return yield* cause;
           }
