@@ -292,6 +292,8 @@ const Preferences = Schema.Struct({
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
+  /** Thread groups collapsed or expanded away from how their section starts. */
+  threadListToggledGroups: Schema.Array(Schema.String),
   threadListSnoozedShelfExpanded: Schema.Boolean,
   threadListSettledShelfExpanded: Schema.Boolean,
   /** Accounts that chose "Don't show this again" on the post-sign-in T3 Connect sheet. */
@@ -355,6 +357,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
+  threadListToggledGroups: [],
   threadListSnoozedShelfExpanded: false,
   threadListSettledShelfExpanded: false,
   connectOnboardingOptOutAccounts: [],
@@ -389,6 +392,13 @@ function decodeThreadRowLayout(value: unknown): Readonly<Record<string, Readonly
       Array.isArray(ids) ? [[line, ids.filter((id): id is string => typeof id === "string")]] : [],
     ),
   );
+}
+
+function decodeUniqueKeys(value: unknown, fallback: ReadonlyArray<string>): ReadonlyArray<string> {
+  if (!Array.isArray(value)) return fallback;
+  return [
+    ...new Set(value.filter((key): key is string => typeof key === "string" && key.length > 0)),
+  ];
 }
 
 /** Reads a saved preferences file, keeping each valid field and defaulting the rest. */
@@ -513,15 +523,14 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.threadListWorkingShelfExpanded,
       DEFAULT_PREFERENCES.threadListWorkingShelfExpanded,
     ),
-    threadListCollapsedProjectFolders: Array.isArray(record.threadListCollapsedProjectFolders)
-      ? [
-          ...new Set(
-            record.threadListCollapsedProjectFolders.filter(
-              (key): key is string => typeof key === "string" && key.length > 0,
-            ),
-          ),
-        ]
-      : DEFAULT_PREFERENCES.threadListCollapsedProjectFolders,
+    threadListCollapsedProjectFolders: decodeUniqueKeys(
+      record.threadListCollapsedProjectFolders,
+      DEFAULT_PREFERENCES.threadListCollapsedProjectFolders,
+    ),
+    threadListToggledGroups: decodeUniqueKeys(
+      record.threadListToggledGroups,
+      DEFAULT_PREFERENCES.threadListToggledGroups,
+    ),
     threadListSnoozedShelfExpanded: fieldOr(
       Schema.Boolean,
       record.threadListSnoozedShelfExpanded,
