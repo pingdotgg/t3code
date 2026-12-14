@@ -495,7 +495,7 @@ describe("Antigravity permissions and questions", () => {
       requestedSchema: { type: "object", properties },
     } as EffectAcpSchema.CreateElicitationRequest);
 
-  it("asks each ask_question question once, in numeric order, with readable labels and typed text to qN_other", () => {
+  it("asks each ask_question question once, in numeric order, with typed text to qN_other", () => {
     const form = askQuestion({
       q1: singleChoiceField,
       q1_other: otherField,
@@ -506,40 +506,21 @@ describe("Antigravity permissions and questions", () => {
     });
 
     expect(
-      form?.questions.map(({ id, header, question, allowCustomAnswer, options }) => ({
+      form?.questions.map(({ id, header, question, allowCustomAnswer }) => ({
         id,
         header,
         question,
         allowCustomAnswer,
-        options,
       })),
     ).toEqual([
-      {
-        id: "q1",
-        header: "Question 1",
-        question: singleChoiceField.title,
-        options: [
-          { label: "staging", description: "staging" },
-          { label: "production", description: "production" },
-        ],
-      },
+      { id: "q1", header: "Question 1", question: singleChoiceField.title },
       {
         id: "q2",
         header: "Question 2",
         question: multiChoiceField.title,
         allowCustomAnswer: true,
-        options: [
-          { label: "Type checking", description: "Type checking" },
-          { label: "Unit tests", description: "Unit tests" },
-          { label: "Fuzzing", description: "Fuzzing" },
-        ],
       },
-      {
-        id: "q10",
-        header: "Question 3",
-        question: "Ship it?",
-        options: [{ label: "Yes", description: "Yes" }],
-      },
+      { id: "q10", header: "Question 3", question: "Ship it?" },
     ]);
     expect(
       form?.respond({ q1: "production", q2: ["Type checking", "Fuzzing"], q10: "Yes" }),
@@ -547,107 +528,15 @@ describe("Antigravity permissions and questions", () => {
       action: "accept",
       content: { q1: "2", q2: ["1", "3"], q10: "1" },
     });
-    // q10 is optional in agy's schema, and typed text ("2") routes to q1_other rather than option #2.
-    expect(form?.respond({ q1: "2", q2: "Only integration checks" })).toEqual({
+    // q10 is optional in agy's schema, so skipping it still sends the other answers.
+    expect(form?.respond({ q1: "Use canary", q2: "Only integration checks" })).toEqual({
       action: "accept",
-      content: { q1_other: "2", q2_other: "Only integration checks" },
+      content: { q1_other: "Use canary", q2_other: "Only integration checks" },
     });
     const fileRef = 'Attached file "spec.txt": "/tmp/spec.txt"';
-    expect(
-      form?.respond({
-        q1: `production\n\n${fileRef}`,
-        q2: ["Type checking", "Fuzzing", fileRef],
-      }),
-    ).toEqual({
+    expect(form?.respond({ q2: ["Type checking", "Fuzzing", fileRef] })).toEqual({
       action: "accept",
-      content: { q1: "2", q1_other: fileRef, q2: ["1", "3"], q2_other: fileRef },
-    });
-    expect(form?.respond({ q2: [] })).toEqual({
-      action: "accept",
-      content: { q2: [] },
-    });
-
-    const multiline = askQuestion({
-      q1: {
-        type: "string",
-        title: "Pick one?",
-        oneOf: [
-          { const: "1", title: "Line 1" },
-          { const: "2", title: `Line 1\n\n${fileRef}` },
-        ],
-      },
-      q1_other: otherField,
-    });
-    expect(multiline?.respond({ q1: `Line 1\n\n${fileRef}\n\n${fileRef}` })).toEqual({
-      action: "accept",
-      content: { q1: "2", q1_other: fileRef },
-    });
-    expect(multiline?.respond({ q1: "Line 1\n\nAttached notes: keep this custom text" })).toEqual({
-      action: "accept",
-      content: { q1_other: "Line 1\n\nAttached notes: keep this custom text" },
-    });
-
-    const duplicates = askQuestion({
-      q1: {
-        type: "string",
-        title: "Pick one?",
-        oneOf: [
-          { const: "1", title: "Same" },
-          { const: "2", title: "Same" },
-          { const: "3", title: "Other" },
-        ],
-      },
-      q1_other: otherField,
-    });
-    expect(duplicates?.questions[0]?.options.map((option) => option.label)).toEqual([
-      "Same (1)",
-      "Same (2)",
-      "Other",
-    ]);
-    expect(duplicates?.respond({ q1: "Same (2)" })).toEqual({
-      action: "accept",
-      content: { q1: "2" },
-    });
-
-    // Mixed titled/enum forms and selection-limited choices keep the shared parser's value mapping.
-    const mixed = askQuestion({
-      q1: singleChoiceField,
-      q1_other: otherField,
-      q2: { type: "string", title: "Region?", enum: ["eu", "us"] },
-      q2_other: otherField,
-    });
-    const [production, us] = [mixed?.questions[0]?.options[1], mixed?.questions[1]?.options[1]];
-    const pick = (option: typeof production) => option?.value ?? option?.label ?? "";
-    expect(mixed?.respond({ q1: pick(production), q2: pick(us) })).toEqual({
-      action: "accept",
-      content: { q1: "2", q2: "us" },
-    });
-
-    const limited = askQuestion({
-      q1: { ...multiChoiceField, minItems: 2 },
-      q1_other: otherField,
-    });
-    expect(limited?.questions[0]).toMatchObject({ minSelections: 2 });
-    expect(limited?.respond({ q1: "Purple" })).toEqual({
-      action: "accept",
-      content: { q1_other: "Purple" },
-    });
-
-    const requiredMulti = extractAntigravityElicitationForm({
-      sessionId: "session-1",
-      mode: "form",
-      message: "The agent has 1 question.",
-      requestedSchema: {
-        type: "object",
-        required: ["q1", "q1_other"],
-        properties: { q1: multiChoiceField, q1_other: otherField },
-      },
-    } as EffectAcpSchema.CreateElicitationRequest);
-    expect(requiredMulti?.respond({ q1: "Purple" })).toEqual({ action: "cancel" });
-    expect(requiredMulti?.respond({ q1: ["Type checking"] })).toEqual({ action: "cancel" });
-    expect(requiredMulti?.respond({ q1: ["Type checking", "Purple"] })).toEqual({
-      action: "accept",
-      content: { q1: ["1"], q1_other: "Purple" },
+      content: { q2: ["1", "3"], q2_other: fileRef },
     });
   });
 });

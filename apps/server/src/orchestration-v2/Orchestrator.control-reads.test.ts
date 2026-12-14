@@ -3097,8 +3097,8 @@ it.effect("keeps a live question's answer after the provider reports it resolved
           header: "Colour",
           question: "Which colour should the button be?",
           options: [
-            { label: "Red", description: "Red", value: "1" },
-            { label: "Green", description: "Green", value: "2" },
+            { label: "Red", description: "Red" },
+            { label: "Green", description: "Green" },
           ],
           multiSelect: false,
         },
@@ -3141,7 +3141,7 @@ it.effect("keeps a live question's answer after the provider reports it resolved
       occurredAt: now,
       payload: pendingItem,
     });
-    const answers = { colour: "2" };
+    const answers = { colour: "Green" };
     yield* orchestrator.dispatch({
       type: "runtime-request.respond",
       commandId: CommandId.make("respond-live-answer-kept"),
