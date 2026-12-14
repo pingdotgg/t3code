@@ -18,6 +18,8 @@ import { resolveHostCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
+import { activationPath, packHistory, packingEnabled } from "./HistoryPacking.ts";
+import { isDatabaseBusy } from "./Migrations.ts";
 import { forkParked } from "../serverActivation.ts";
 
 // Bound each reclaim pass to one minute of churn.
@@ -44,6 +46,17 @@ export const ServerRestart = Context.Reference<Effect.Effect<void> | null>(
 );
 
 const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+
+const maintenanceThrottle = Effect.gen(function* () {
+  let sliceStarted = yield* Clock.monotonicTimeNanos;
+  return Effect.gen(function* () {
+    const elapsed = (yield* Clock.monotonicTimeNanos) - sliceStarted;
+    if (elapsed < 25_000_000n) return;
+    // Keep background maintenance at 10% duty, including pages that exceed the budget.
+    yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
+    sliceStarted = yield* Clock.monotonicTimeNanos;
+  });
+});
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -162,14 +175,7 @@ const make = Effect.gen(function* () {
   // Versioned: a stamp from before passes purged deleted threads must not delay the first purge.
   const compactedAtPath = path.join(path.dirname(config.dbPath), "compacted-at-v2");
   const compact = Effect.gen(function* () {
-    let sliceStarted = yield* Clock.monotonicTimeNanos;
-    const betweenPages = Effect.gen(function* () {
-      const elapsed = (yield* Clock.monotonicTimeNanos) - sliceStarted;
-      if (elapsed < 25_000_000n) return;
-      // Keep background maintenance at 10% duty, including pages that exceed the budget.
-      yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
-      sliceStarted = yield* Clock.monotonicTimeNanos;
-    });
+    const betweenPages = yield* maintenanceThrottle;
     const result = yield* maintenance.pruneEventStore(betweenPages);
     const completedAt = yield* Clock.currentTimeMillis;
     yield* fs.writeFileString(compactedAtPath, String(completedAt)).pipe(Effect.ignore);
@@ -215,6 +221,35 @@ const make = Effect.gen(function* () {
       ),
     ),
   );
+
+  if (yield* packingEnabled(config.dbPath).pipe(Effect.orElseSucceed(() => false))) {
+    const pack = Effect.gen(function* () {
+      const betweenBlocks = yield* maintenanceThrottle;
+      yield* packHistory(sql, DatabaseMaintenance.checkPackingSpace(config.dbPath), betweenBlocks);
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.catchIf(isDatabaseBusy, () => Effect.void),
+      Effect.catchTags({
+        DatabaseInsufficientSpaceError: () => Effect.void,
+        DiskSpaceCheckError: () => Effect.void,
+      }),
+    );
+    yield* forkParked(
+      Effect.sleep("5 minutes").pipe(
+        Effect.andThen(pack.pipe(Effect.repeat(Schedule.spaced("1 hour")))),
+        // An integrity failure stops this loop and requires a new offline verification.
+        Effect.catch((error) =>
+          fs
+            .remove(activationPath(config.dbPath), { force: true })
+            .pipe(
+              Effect.ignore,
+              Effect.andThen(Effect.logWarning("Stopped history packing", { reason: error._tag })),
+            ),
+        ),
+      ),
+    );
+  }
 
   const requestReclaim = Effect.gen(function* () {
     if (restart === null || pending === null || openedFile === null) {

@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
 
 import * as BootService from "../cloud/bootService.ts";
 import * as ServerConfig from "../config.ts";
@@ -67,7 +68,12 @@ const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* (
 
 export const runDoctor = Effect.fn("runDoctor")(function* (
   paths: { readonly dbPath: string; readonly serverRuntimeStatePath: string },
-  options: { readonly fix: boolean; readonly dryRun: boolean; readonly interactive?: boolean },
+  options: {
+    readonly fix: boolean;
+    readonly dryRun: boolean;
+    readonly interactive?: boolean;
+    readonly history?: DatabaseMaintenance.HistoryAction;
+  },
 ) {
   const databasePath = paths.dbPath;
   const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
@@ -76,6 +82,29 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
   yield* Console.log(
     `Database: ${formatBytes(status.databaseBytes)}, ${formatBytes(status.reclaimableBytes)} reclaimable.`,
   );
+  if (options.history) {
+    const action = options.history;
+    if (options.dryRun) {
+      yield* Console.log(`History maintenance (${action}). Dry run: nothing changed.`);
+      return;
+    }
+    yield* Console.log(`Running offline history maintenance (${action}). This can take minutes.`);
+    const result = yield* lockServerHome(paths).pipe(
+      Effect.andThen(maintenance.history(databasePath, status, action)),
+      Effect.scoped,
+    );
+    if (result.packed) {
+      yield* Console.log(
+        `Packed ${result.packed.nodes} nodes and ${result.packed.items} timeline items. Database: ${formatBytes(result.beforeBytes)} -> ${formatBytes(result.afterBytes)}.`,
+      );
+    }
+    if (result.backup)
+      yield* Console.log(`Restored ordinary rows. Original database kept at ${result.backup}.`);
+    yield* Console.log(
+      `Background history packing is ${action === "enable" ? "enabled" : "disabled"}.`,
+    );
+    return;
+  }
   const legacyRecords = status.legacyOnlyRecords;
   if (status.legacyDatabaseBytes !== null) {
     yield* Console.log(
@@ -203,6 +232,12 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
 
 export const doctorCommand = Command.make("doctor", {
   ...projectLocationFlags,
+  history: Flag.Literals("history", DatabaseMaintenance.historyActions).pipe(
+    Flag.withDescription(
+      "Stop the server first. Pack older history once, restore it to ordinary rows, or enable or disable background packing. Runs alone. Pack and restore leave background packing off.",
+    ),
+    Flag.optional,
+  ),
   fix: Flag.Boolean("fix").pipe(
     Flag.withDescription("Apply the recommended repairs without prompting."),
     Flag.withDefault(false),
@@ -217,16 +252,24 @@ export const doctorCommand = Command.make("doctor", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      if (Option.isSome(flags.history) && flags.fix) {
+        return yield* new CliError.UserError({
+          cause: "conflicting-repairs",
+          userMessage: "Run --history and --fix separately.",
+        });
+      }
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel, {
-        prepareDirectories: !flags.dryRun,
+        prepareDirectories: !flags.dryRun && Option.isNone(flags.history),
       });
       yield* reportSettingsFile().pipe(
         Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),
       );
-      yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
-        Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
-      );
+      yield* runDoctor(config, {
+        fix: flags.fix,
+        dryRun: flags.dryRun,
+        ...(Option.isSome(flags.history) && { history: flags.history.value }),
+      }).pipe(Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))));
     }),
   ),
 );
