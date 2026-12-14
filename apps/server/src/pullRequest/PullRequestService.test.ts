@@ -1235,7 +1235,7 @@ it.effect("keeps two hosts of one provider kind as two accounts", () =>
   }),
 );
 
-it.effect("stops new reads after a rate limit while leaving manual actions available", () =>
+it.effect("stops new reads only for shared rate limits and leaves manual actions available", () =>
   Effect.gen(function* () {
     let listCalls = 0;
     let actionCalls = 0;
@@ -1249,12 +1249,13 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
             Effect.sync(() => {
               listCalls += 1;
             }).pipe(
-              Effect.andThen(
+              Effect.andThen(() =>
                 Effect.fail(
                   new PullRequestProviderError({
                     provider: SourceControlProviderKind.make("github"),
                     operation: "listChangeRequests",
                     reason: "rate-limited",
+                    rateLimitResource: listCalls === 1 ? "graphql" : undefined,
                     detail: "GitHub API rate limit exceeded.",
                   }),
                 ),
@@ -1268,6 +1269,7 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
       ],
     });
 
+    const scoped = yield* service.list({ state: "closed", involvement: "all" });
     const first = yield* service.list({ state: "open", involvement: "all" });
     const paused = yield* service.list({ state: "open", involvement: "authored" });
     yield* service.runAction({
@@ -1277,7 +1279,8 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
       action: "close",
     });
 
-    assert.strictEqual(listCalls, 1);
+    assert.lengthOf(scoped.errors, 1);
+    assert.strictEqual(listCalls, 2);
     assert.strictEqual(actionCalls, 1);
     assert.lengthOf(first.errors, 1);
     assert.lengthOf(paused.errors, 1);
@@ -2612,14 +2615,16 @@ it.effect("authorizes cold source reads with paginated paths without fetching pa
   }),
 );
 
-const activityListing = (...oids: ReadonlyArray<string>) => ({
-  getChangeRequestActivity: () =>
+const activityListing = (
+  ...oids: ReadonlyArray<string>
+): Pick<PullRequestProviderApi, "getChangeRequestActivity"> => ({
+  getChangeRequestActivity: (_, mode) =>
     Effect.succeed({
       comments: [],
       commentCount: 0,
       commentsTruncated: false,
       reviewThreads: [],
-      commits: oids.map((oid) => ({
+      commits: (mode === undefined ? oids : []).map((oid) => ({
         oid,
         messageHeadline: "Change",
         committedDate: "2026-01-01T00:00:00.000Z",
@@ -2656,6 +2661,8 @@ it.effect("reads a commit's diff only for a commit the change request lists", ()
     const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
     const file = { changeType: "change" as const, oldPath: "a.ts", newPath: "a.ts" };
 
+    // An agent read without commits must not replace the list used to authorize commit diffs.
+    assert.deepStrictEqual((yield* service.activity(ref, "conversation")).commits, []);
     for (const commit of ["c".repeat(40), "abcdef", "A".repeat(41), ""]) {
       const diff = yield* service.diff({ ...ref, commit }).pipe(Effect.flip);
       const contents = yield* service
