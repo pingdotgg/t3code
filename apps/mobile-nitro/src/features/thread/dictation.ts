@@ -51,7 +51,7 @@ export function useDictation(draft: {
   readonly ownerKey: string;
   readonly label: string;
   readonly recordingHandler: VoiceInputTarget["recordingHandler"];
-  readonly read: () => VoiceDraftSnapshot;
+  readonly read: () => VoiceDraftSnapshot | null;
   readonly commit: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
 }): Dictation {
   const global = useGlobalVoiceInput();
@@ -94,25 +94,24 @@ export function useDictation(draft: {
       )
         return;
       const startSnapshot = captured.read();
-      const chat = appAtomRegistry.get(newChatDraftAtom);
+      if (!startSnapshot) return;
       void globalVoiceSession.start({
         ownerKey: captured.ownerKey,
         label: captured.label,
         recordingHandler: captured.recordingHandler,
-        prepareDraft: () =>
-          chat?.environmentId &&
-          scopedThreadKey({ environmentId: chat.environmentId, threadId: chat.threadId }) ===
-            captured.ownerKey
-            ? prepareDictatedChat(captured.ownerKey, chat)
-            : undefined,
-        readDraft: () => ({
-          ownerKey: captured.ownerKey,
-          text:
-            draftRef.current.ownerKey === captured.ownerKey
-              ? draftRef.current.read().text
-              : captured.read().text,
-          selection: startSnapshot.selection,
-        }),
+        prepareDraft: () => {
+          const chat = appAtomRegistry.get(newChatDraftAtom);
+          if (!chat?.environmentId) return;
+          const { environmentId, threadId } = chat;
+          if (scopedThreadKey({ environmentId, threadId }) !== captured.ownerKey) return;
+          return prepareDictatedChat(captured.ownerKey, chat);
+        },
+        readDraft: () => {
+          const current =
+            draftRef.current.ownerKey === captured.ownerKey ? draftRef.current : captured;
+          const latest = current.read();
+          return latest && { ...latest, selection: startSnapshot.selection };
+        },
         commitDraft: (text, selection) => {
           captured.commit(text, selection);
         },

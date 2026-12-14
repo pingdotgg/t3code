@@ -798,6 +798,15 @@ export function Composer(props: {
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
+      // A floating retry needs a reachable destination after failed preparation rolled back.
+      if (props.run === undefined && !readComposerDraft(composerKey).dictatedChat) {
+        const current = appAtomRegistry.get(newChatDraftAtom);
+        if (
+          current?.environmentId !== environmentId ||
+          current.threadId !== props.threadRef.threadId
+        )
+          return null;
+      }
       const text = draftRef.current;
       return {
         ownerKey: composerKey,
