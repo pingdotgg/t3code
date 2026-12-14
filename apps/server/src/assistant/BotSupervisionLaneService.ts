@@ -135,6 +135,7 @@ export interface BotSupervisionResolveInboxInput {
   readonly detail?: string | undefined;
   readonly excludeDetail?: string | undefined;
   readonly excludeDedupeKeyPrefixes?: ReadonlyArray<string> | undefined;
+  readonly dedupeKeyPrefixes?: ReadonlyArray<string> | undefined;
 }
 
 export interface BotLaneEscalateInput {
@@ -749,9 +750,12 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => new BotLaneEnsureError({ reason: "launch_failed", cause })));
   });
 
-  const ensureLane: BotSupervisionLaneService["Service"]["ensureLane"] = Effect.fn(
-    "BotSupervisionLaneService.ensureLane",
-  )(function* (input) {
+  const ensureLaneInternal = Effect.fn("BotSupervisionLaneService.ensureLaneInternal")(function* (
+    input: BotLaneEnsureInput & {
+      readonly sendPromptIfExisting?: boolean;
+      readonly autoRemediate?: boolean;
+    },
+  ) {
     return yield* laneEnsureMutex.withPermit(
       Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings.pipe(
@@ -834,7 +838,7 @@ const make = Effect.gen(function* () {
             targetThreadId: input.targetThreadId,
             targetTitle: targetShell.title,
             anchor,
-            autoRemediate: settings.botAutoRemediate,
+            autoRemediate: input.autoRemediate ?? settings.botAutoRemediate,
           });
           const text =
             input.prompt === undefined
@@ -926,7 +930,7 @@ const make = Effect.gen(function* () {
           }));
         }
 
-        if (input.prompt !== undefined) {
+        if (input.prompt !== undefined && input.sendPromptIfExisting !== false) {
           const sendId = yield* randomId();
           yield* threadManagement
             .sendToThread({
@@ -958,6 +962,12 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const ensureLane: BotSupervisionLaneService["Service"]["ensureLane"] = Effect.fn(
+    "BotSupervisionLaneService.ensureLane",
+  )(function* (input) {
+    return yield* ensureLaneInternal({ ...input, sendPromptIfExisting: true });
+  });
+
   const bumpBypassed = Effect.fnUntraced(function* (input: {
     readonly targetThreadId: ThreadId;
     readonly targetTitle: string;
@@ -986,12 +996,6 @@ const make = Effect.gen(function* () {
     if (settings === null) return false;
     const autoRemediate = input.autoRemediate ?? settings.botAutoRemediate;
 
-    const laneThreadId = botLaneThreadIdFor(targetThreadId);
-    const existingLane = yield* projections
-      .getThreadShell(laneThreadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    const laneExists = existingLane !== null && existingLane.deletedAt === null;
-
     const eventText = laneEventText({
       targetThreadId,
       targetTitle: shell.title,
@@ -1002,9 +1006,11 @@ const make = Effect.gen(function* () {
     });
     // A launch delivers the event as its single initial message; an existing lane gets a queued
     // follow-up instead. This keeps lazy creation to exactly one LLM run.
-    const ensured = yield* ensureLane({
+    const ensured = yield* ensureLaneInternal({
       targetThreadId,
-      ...(laneExists ? {} : { prompt: eventText }),
+      prompt: eventText,
+      sendPromptIfExisting: false,
+      autoRemediate,
     }).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Bot supervision lane ensure failed", {
@@ -1015,8 +1021,8 @@ const make = Effect.gen(function* () {
     );
     if (ensured === null) return false;
 
-    if (!laneExists) {
-      // The event rode along with lane creation (or with ensureLane's own queued send).
+    if (ensured.created) {
+      // The event rode along with lane creation.
       yield* bumpBypassed({
         targetThreadId,
         targetTitle: shell.title,
@@ -1291,35 +1297,6 @@ const make = Effect.gen(function* () {
     }
 
     return yield* Effect.gen(function* () {
-      if (input.kind === "milestone_ready") {
-        yield* recordEscalation({
-          kind: "milestone_ready",
-          targetThreadId,
-          targetTitle: targetShell.title,
-          summary: summaryText,
-          detail:
-            effectiveRunId !== null
-              ? String(effectiveRunId)
-              : input.detail
-                ? truncate(input.detail, 600)
-                : null,
-          dedupeKey: `${String(targetThreadId)}\0milestone_ready`,
-        });
-      } else {
-        yield* recordEscalation({
-          kind: "watchdog_confirmation",
-          targetThreadId,
-          targetTitle: targetShell.title,
-          summary: summaryText,
-          detail: input.detail
-            ? truncate(input.detail, 600)
-            : effectiveRunId !== null
-              ? String(effectiveRunId)
-              : null,
-          dedupeKey: `${String(targetThreadId)}\0lane_blocker\0${token}`,
-        });
-      }
-
       const environmentId = Option.isSome(serverEnvironment)
         ? yield* serverEnvironment.value.getEnvironmentId
         : null;
@@ -1393,6 +1370,43 @@ const make = Effect.gen(function* () {
         } satisfies BotLaneEscalateResult;
       }
       rememberLaneEscalation(dedupeBase, token);
+      if (input.kind === "milestone_ready") {
+        // A verified milestone supersedes stale blocker/cycle-limit cards for this target.
+        yield* resolveInboxItems({
+          targetThreadId,
+          kinds: ["watchdog_confirmation"],
+          dedupeKeyPrefixes: [
+            `${String(targetThreadId)}\0lane_blocker\0`,
+            `${String(targetThreadId)}\0lane_cycle_limit\0`,
+          ],
+        });
+        yield* recordEscalation({
+          kind: "milestone_ready",
+          targetThreadId,
+          targetTitle: targetShell.title,
+          summary: summaryText,
+          detail:
+            effectiveRunId !== null
+              ? String(effectiveRunId)
+              : input.detail
+                ? truncate(input.detail, 600)
+                : null,
+          dedupeKey: `${String(targetThreadId)}\0milestone_ready`,
+        });
+      } else {
+        yield* recordEscalation({
+          kind: "watchdog_confirmation",
+          targetThreadId,
+          targetTitle: targetShell.title,
+          summary: summaryText,
+          detail: input.detail
+            ? truncate(input.detail, 600)
+            : effectiveRunId !== null
+              ? String(effectiveRunId)
+              : null,
+          dedupeKey: `${String(targetThreadId)}\0lane_blocker\0${token}`,
+        });
+      }
       return {
         escalated: true,
         reason: "escalated",
@@ -1424,7 +1438,9 @@ const make = Effect.gen(function* () {
       (input.detail === undefined || entry.detail === input.detail) &&
       (input.excludeDetail === undefined || entry.detail !== input.excludeDetail) &&
       (input.excludeDedupeKeyPrefixes === undefined ||
-        !input.excludeDedupeKeyPrefixes.some((prefix) => entry.dedupeKey.startsWith(prefix)));
+        !input.excludeDedupeKeyPrefixes.some((prefix) => entry.dedupeKey.startsWith(prefix))) &&
+      (input.dedupeKeyPrefixes === undefined ||
+        input.dedupeKeyPrefixes.some((prefix) => entry.dedupeKey.startsWith(prefix)));
     if (!inbox.some(matches)) return;
     const resolvedAtMs = yield* nowMs();
     for (const entry of inbox) {

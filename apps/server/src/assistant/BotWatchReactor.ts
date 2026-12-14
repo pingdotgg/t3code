@@ -389,6 +389,11 @@ const make = Effect.gen(function* () {
 
   const failureWakeCounts = new Map<ThreadId, number>();
   const laneCompletionWakeCounts = new Map<ThreadId, number>();
+  const activeLaneCompletionTokens = new Map<ThreadId, Set<object>>();
+  const resetLaneCompletionWakeCount = (threadId: ThreadId) => {
+    laneCompletionWakeCounts.delete(threadId);
+    activeLaneCompletionTokens.delete(threadId);
+  };
   const trackedCompletedWakeReceivers = new Map<ThreadId, Set<ThreadId>>();
   const notifiedMentionMessageIds = new Set<MessageId>();
   // Tracks leading mentions whose post-commit follow-up (attachment claiming and Bot wake) has
@@ -832,18 +837,45 @@ const make = Effect.gen(function* () {
       filteredBatch.length === 1
         ? laneSummaryForItem(latest)
         : `${filteredBatch.length} updates for "${latest.thread.title}"`;
-    const delivered = yield* laneService.value.dispatchToLane({
-      targetThreadId,
-      text: lines.join("\n"),
-      summary,
-      outcome: laneOutcomeForItems(filteredBatch),
-      autoRemediate: settings.botAutoRemediate,
-      ...(completedRun === undefined ? {} : { completedRun }),
-    });
-    if (delivered) {
-      if (completedLaneEvent !== undefined && completionWakeCount !== null) {
-        laneCompletionWakeCounts.set(targetThreadId, completionWakeCount + 1);
+    const completionToken =
+      completedLaneEvent !== undefined && completionWakeCount !== null ? {} : null;
+    const releaseCompletionToken = () => {
+      if (completionToken === null) return;
+      const tokens = activeLaneCompletionTokens.get(targetThreadId);
+      if (tokens === undefined) return;
+      tokens.delete(completionToken);
+      if (tokens.size === 0) activeLaneCompletionTokens.delete(targetThreadId);
+    };
+    if (completionToken !== null) {
+      let tokens = activeLaneCompletionTokens.get(targetThreadId);
+      if (tokens === undefined) {
+        tokens = new Set<object>();
+        activeLaneCompletionTokens.set(targetThreadId, tokens);
       }
+      tokens.add(completionToken);
+    }
+    const delivered = yield* Effect.gen(function* () {
+      const delivered = yield* laneService.value.dispatchToLane({
+        targetThreadId,
+        text: lines.join("\n"),
+        summary,
+        outcome: laneOutcomeForItems(filteredBatch),
+        autoRemediate: settings.botAutoRemediate,
+        ...(completedRun === undefined ? {} : { completedRun }),
+      });
+      if (
+        delivered &&
+        completionToken !== null &&
+        activeLaneCompletionTokens.get(targetThreadId)?.has(completionToken) === true
+      ) {
+        laneCompletionWakeCounts.set(
+          targetThreadId,
+          (laneCompletionWakeCounts.get(targetThreadId) ?? 0) + 1,
+        );
+      }
+      return delivered;
+    }).pipe(Effect.ensuring(Effect.sync(releaseCompletionToken)));
+    if (delivered) {
       if (completedRun !== undefined) {
         rememberCompletedWakeReceiver(completedRun.threadId, botLaneThreadIdFor(targetThreadId));
       }
@@ -969,7 +1001,7 @@ const make = Effect.gen(function* () {
     }
     if (event.type === "thread.input_resolved") {
       failureWakeCounts.delete(event.threadId);
-      laneCompletionWakeCounts.delete(event.threadId);
+      resetLaneCompletionWakeCount(event.threadId);
       if (Option.isSome(laneService)) {
         yield* laneService.value
           .resolveInboxItems({
@@ -1342,7 +1374,7 @@ const make = Effect.gen(function* () {
     if (event.type === "thread.archived" || event.type === "thread.deleted") {
       if (!isBotLaneThreadId(event.threadId)) {
         failureWakeCounts.delete(event.threadId);
-        laneCompletionWakeCounts.delete(event.threadId);
+        resetLaneCompletionWakeCount(event.threadId);
         heldCompletedRunMilestones.delete(event.threadId);
         yield* cancelStaleQueuedCompletedWakes({ targetThreadId: event.threadId });
         if (Option.isSome(laneService)) {
@@ -1361,6 +1393,42 @@ const make = Effect.gen(function* () {
     }
 
     if (
+      event.type === "message.updated" &&
+      event.payload.role === "user" &&
+      event.payload.createdBy === "agent" &&
+      !event.payload.streaming &&
+      event.payload.notification === undefined &&
+      event.payload.senderThreadId !== undefined &&
+      !isBotLaneThreadId(event.payload.senderThreadId)
+    ) {
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      if (
+        settings?.botThreadId != null &&
+        event.payload.senderThreadId === settings.botThreadId &&
+        event.threadId !== settings.botThreadId
+      ) {
+        const targetThreadId = isBotLaneThreadId(event.threadId)
+          ? (botLaneTargetThreadId(event.threadId) ?? event.threadId)
+          : event.threadId;
+        failureWakeCounts.delete(targetThreadId);
+        resetLaneCompletionWakeCount(targetThreadId);
+        if (Option.isSome(laneService)) {
+          yield* laneService.value
+            .resolveInboxItems({
+              targetThreadId,
+              kinds: ["watchdog_confirmation"],
+              dedupeKeyPrefixes: [
+                `${String(targetThreadId)}\0lane_blocker\0`,
+                `${String(targetThreadId)}\0lane_cycle_limit\0`,
+              ],
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+      return;
+    }
+
+    if (
       event.type !== "message.updated" ||
       event.payload.role !== "user" ||
       event.payload.createdBy !== "user"
@@ -1373,7 +1441,7 @@ const make = Effect.gen(function* () {
       const targetThreadId = isBotLaneThreadId(event.threadId)
         ? (botLaneTargetThreadId(event.threadId) ?? event.threadId)
         : event.threadId;
-      laneCompletionWakeCounts.delete(targetThreadId);
+      resetLaneCompletionWakeCount(targetThreadId);
     }
 
     // A human message in a supervision lane stays in that lane; the router is not woken.
