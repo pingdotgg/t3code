@@ -1,0 +1,84 @@
+# Merge upstream into main
+
+Instructions for the weekly run of [`fork-update.yml`](../.github/workflows/fork-update.yml). It starts
+you on `main` in a fresh clone, with `upstream/main` (`pingdotgg/t3code`) fetched. Nobody can answer
+questions: decide, or fail the run. Commit locally and never push; the workflow pushes. Never open a
+pull request against upstream or post there.
+
+## Steps
+
+1. If `git merge-base --is-ancestor upstream/main HEAD` succeeds, report `OK: already up to date` and
+   stop.
+2. `git merge upstream/main`. Always merge; never rebase, squash or cherry-pick upstream.
+3. Resolve conflicts so that upstream's change and the fork's feature both keep working. Read the code
+   around them, and `git log -p HEAD...upstream/main -- <file>` for what each side wanted. See "What
+   the fork changes". Never drop a fork feature to make a conflict go away.
+4. Look for breakage without a conflict: upstream may have renamed, moved or replaced something a fork
+   feature uses.
+5. Commit the merge, then run the checks: `vp install` and `vp run check:changed upstream/main`. Fix
+   what fails because of the merge and commit it as `fix: build on latest upstream main`.
+6. Write the report.
+
+These check failures are known and don't count; every other failure does:
+
+- A missing Playwright browser (`Executable doesn't exist at .../chromium_headless_shell-...`).
+- An `unused patches` failure that is not `ERR_PNPM_UNUSED_PATCH`. That step resolves without the
+  lockfile, so new registry releases can trip a peer-dependency check.
+
+When `AgentContextBudget.test.ts` fails, set `apps/server/src/provider/agentContextBudget.json` to the
+measured values it prints. The fork adds MCP tools, so this is common after a merge.
+
+## If it can't be finished
+
+Fail the run when a conflict is beyond a confident fix or the checks can't be made green. Commit your
+best attempt without conflict markers first, because the runner is thrown away and the workflow saves
+only commits. `main` stays as it was.
+
+## What the fork changes
+
+- **Pipelines.** Proposed upstream in discussion `pingdotgg/t3code#26694`. It also carries a fix for
+  Claude's background-task roster in `ClaudeAdapterV2.ts` (`fix(claude): a finished background task no
+  longer blocks the wake turn`); without it a pipeline step cannot hand off while its wake turn runs.
+  On a conflict, keep upstream's code and re-apply that commit's two small edits. If upstream reworked
+  the code, keep the commit's tests (`claude_background_task_wake/output.ts` and the "release a
+  finished background task" adapter test) and make them pass.
+- **Linear.** Adds project and milestone drill-down (`issues.browse`) and Start chat / Run pipeline
+  from an issue to upstream's Issues (`packages/issue-tracker-linear`, `IssueService`, the Issues page
+  and panel, the mobile Issues tab). Keep upstream's Issues behaviour and re-apply those additions.
+  Never bring back a separate Linear page, route, tab, package or connection.
+- **Host capacity.** Admits new turns only while the machine has headroom and shows waiting turns as
+  Queued. Upstream ships the memory and load warnings itself.
+- **Multi-repo projects.** Cherry-picks of upstream's open series #35921, #35923, #35924 and #35925,
+  plus Pipelines glue and a desktop SSH-agent fix. Once upstream merges one of them, prefer upstream's
+  version and keep only what the fork adds on top. If it brings numbered migrations, drop the fork's
+  copy of that DDL from `MultiRepoSchema.ts` in the same run, so nothing creates the schema twice.
+  Don't port new commits from the open pull requests.
+- **No telemetry.** No product analytics, relay tracing or mobile crash reports, and builds without T3
+  Connect. It is switched off at a few chokepoints: `AnalyticsService.ts` is a no-op with upstream's
+  interface, `layer()` in `packages/shared/src/relayTracing.ts` never exports, `crashReportingAvailable`
+  in the mobile `observe.ts` is `false`, and `scripts/lib/public-config.ts` strips every Clerk, relay
+  URL and hosted OTLP key from the build environment. Take upstream's version and re-apply the
+  chokepoint. If upstream adds a new outbound telemetry sink or Connect build key, switch it off the
+  same way and say so in the report. Keep the tests asserting that nothing is exported.
+- **J4 Code releases.** `fork/` and `.github/workflows/fork-*.yml`. See [README.md](README.md).
+- **HTML full screen.** A chat link to an `.html` file opens in the HTML render's full screen dialog,
+  and the render's "Open full screen" button stays visible on long pages. Web and mobile.
+
+### Schema rule
+
+Fork tables and columns are never created by a numbered migration. The migrator would later treat an
+upstream migration with the same id as already applied, and the app would refuse to start. Pipelines
+uses `apps/server/src/persistence/PipelineSchema.ts`. Multi-repo
+(`projection_projects.tracked_folders_json`, `task_folders`) uses `MultiRepoSchema.ts` next to it,
+which renames a `task_folders` table from an older port to `task_folders_fork_v1` and never drops it.
+
+## Report
+
+Write it to the file the workflow names. The first line is exactly one of
+`OK: merged upstream <short sha>`, `OK: already up to date` or `FAILED: <what failed>`. Then, briefly:
+
+- **Upstream:** how many commits came in, and which fork features they touch.
+- **Conflicts:** each one that needed judgement and how you resolved it.
+- **Fixes and checks:** what you committed on top and the check results.
+- **Multi-repo:** which of #35921, #35923, #35924 and #35925 upstream has merged.
+- **Next step:** after a failure, what a human or agent has to do.

@@ -1,13 +1,13 @@
 name: Fork weekly update
 
-# Rebases the fork's feature branches onto upstream and rebuilds main from them, by running
-# Claude Code on fork-tools:rebuild-main.md. On success it starts the J4 Code release; on failure
-# it fails the run and, when the Pushover secrets are set, sends a notification.
+# Merges upstream into main by running Claude Code on fork/upstream-update.md, then starts the J4 Code
+# release. If the merge or its checks fail, main stays as it is, the attempt is pushed to
+# upstream-update/<run id>, the run fails and, when the Pushover secrets are set, notifies.
 #
-# Secrets: CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`), FORK_PUSH_TOKEN (fine-grained PAT for
-# this repository with Contents and Workflows read/write: rebased branches carry upstream's
-# workflow changes, which GITHUB_TOKEN may not push), optional PUSHOVER_APP_TOKEN and
-# PUSHOVER_USER_KEY.
+# Secrets: CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`), FORK_PUSH_TOKEN (fine-grained PAT of a
+# repository admin with Contents and Workflows read/write: upstream merges carry workflow changes,
+# which GITHUB_TOKEN may not push, and only admins bypass the "Protect main" ruleset), optional
+# PUSHOVER_APP_TOKEN and PUSHOVER_USER_KEY.
 
 on:
   schedule:
@@ -20,13 +20,11 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  # Starts fork-release.yml after a successful rebuild.
-  actions: write
   contents: read
 
 jobs:
-  rebuild:
-    name: Rebase feature branches and rebuild main
+  update:
+    name: Merge upstream into main
     if: github.repository != 'pingdotgg/t3code'
     runs-on: ubuntu-24.04
     timeout-minutes: 330
@@ -38,12 +36,11 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.FORK_PUSH_TOKEN }}
 
-      - name: Prepare remotes and fork points
+      - name: Fetch upstream
         run: |
           set -euo pipefail
           git remote add upstream https://github.com/pingdotgg/t3code.git
           git fetch --quiet upstream main
-          git fetch --quiet origin '+refs/fork-base/*:refs/fork-base/*' 'refs/heads/*:refs/remotes/origin/*'
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
@@ -63,15 +60,14 @@ jobs:
           set -uo pipefail
           REPORT_FILE="$RUNNER_TEMP/fork-update-report.md"
           prompt="You run unattended in GitHub Actions in a fresh clone of $GITHUB_REPOSITORY at $GITHUB_WORKSPACE, on branch main.
-          Remotes: origin (already authenticated; pushes may touch .github/workflows) and upstream (pingdotgg/t3code, read-only).
-          The fork-point refs refs/fork-base/* and every origin branch are fetched. No one can answer questions during this run.
+          upstream/main (pingdotgg/t3code) is fetched. No one can answer questions during this run.
 
-          Run \`git show origin/fork-tools:rebuild-main.md\` and follow it exactly.
+          Follow fork/upstream-update.md exactly. Commit locally and never push; the workflow pushes.
           When you are done, successful or not, write the report it describes to $REPORT_FILE.
           Its first line must be exactly one of:
-          OK: main pushed <short sha>
-          OK: main unchanged at <short sha>
-          FAILED: <branch> <what failed>"
+          OK: merged upstream <short sha>
+          OK: already up to date
+          FAILED: <what failed>"
           claude -p "$prompt" \
             --model claude-opus-5-5 \
             --dangerously-skip-permissions \
@@ -96,6 +92,34 @@ jobs:
           echo "$status"
           [[ "$status" == OK:* ]]
 
+      - name: Push main
+        id: push
+        if: success()
+        run: |
+          set -euo pipefail
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo "::error::Uncommitted changes left in the working tree"
+            exit 1
+          fi
+          git merge-base --is-ancestor upstream/main HEAD
+          # A pull request may have been merged while this run worked.
+          git fetch --quiet origin main
+          git merge --no-edit origin/main
+          git push origin HEAD:main
+
+      - name: Save the failed attempt
+        if: failure()
+        run: |
+          set -euo pipefail
+          git merge --abort 2>/dev/null || true
+          if [[ -z "$(git log origin/main..HEAD --format=%h -1)" ]]; then
+            echo "No commits to save."
+            exit 0
+          fi
+          branch="upstream-update/$GITHUB_RUN_ID"
+          git push origin "HEAD:refs/heads/$branch"
+          echo "The attempt is on \`$branch\`. Fix it there and open a pull request into main." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload transcript
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -110,15 +134,16 @@ jobs:
       - name: Start the J4 Code release
         if: success()
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run fork-release.yml --repo "$GITHUB_REPOSITORY" --ref main
+          # Not github.token: completing a run it started never triggers fork-release-retry.yml.
+          GH_TOKEN: ${{ secrets.FORK_PUSH_TOKEN }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=j4-release
 
       - name: Notify via Pushover
         if: failure()
         env:
           PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
           PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
-          STATUS: ${{ steps.outcome.outputs.status || 'FAILED before Claude Code ran' }}
+          STATUS: ${{ steps.push.outcome == 'failure' && 'FAILED to push main' || steps.outcome.outputs.status || 'FAILED before Claude Code ran' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [[ -z "$PUSHOVER_APP_TOKEN" || -z "$PUSHOVER_USER_KEY" ]]; then
