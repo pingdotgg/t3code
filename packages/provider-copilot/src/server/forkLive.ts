@@ -34,7 +34,9 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -48,6 +50,7 @@ import { resolveCommandPath } from "@t3tools/shared/shell";
 import { GitHubCopilotSettings } from "../settings.ts";
 import { makeGitHubCopilotAdapterV2 } from "./adapter.ts";
 import { copilotLaunchCommand, makeCopilotSdkClient } from "./copilotSdkClient.ts";
+import { COPILOT_STEER_TURN_ID, copilotSdkForkBoundary } from "./copilotSdkEvents.ts";
 import { makeCopilotSdkRuntime } from "./copilotSdkRuntime.ts";
 import { checkGitHubCopilotProviderStatus } from "./status.ts";
 import { makeGitHubCopilotTextGeneration } from "./textGeneration.ts";
@@ -550,6 +553,90 @@ const runMcpTurn = Effect.fn("forkLive.runMcpTurn")(function* (input: {
 }, Effect.scoped);
 
 /**
+ * A steer sent while the agent works: Copilot's history must carry the steer's mark, the fork
+ * boundary must keep it in its turn, and the turn must end once, after the steer was answered.
+ */
+const checkSteer = Effect.fn("forkLive.checkSteer")(function* (cwd: string) {
+  const name = "steer: marked in history, kept in its turn, and the turn ends after it";
+  const binary = BINARY || "copilot";
+  const base = makeCopilotSdkClient({
+    command: yield* copilotLaunchCommand(
+      (yield* resolveCommandPath(binary, { env: process.env })) ?? binary,
+    ),
+    args: [],
+    env: process.env,
+  });
+  yield* Effect.addFinalizer(() => Effect.promise(() => base.stop().catch(() => undefined)));
+  let session: Awaited<ReturnType<typeof base.createSession>> | undefined;
+  const runtime = yield* makeCopilotSdkRuntime({
+    cwd,
+    client: {
+      ...base,
+      createSession: async (config) => (session = await base.createSession(config)),
+    },
+  });
+  const working = yield* Deferred.make<void>();
+  yield* runtime.handleRequestPermission(() =>
+    Effect.succeed({ outcome: { outcome: "selected", optionId: "allow_once" } }),
+  );
+  yield* runtime.handleSessionUpdate(({ update }) =>
+    update.sessionUpdate === "tool_call" ? Deferred.succeed(working, undefined) : Effect.void,
+  );
+  yield* runtime.start();
+  const prompt = yield* runtime
+    .prompt({
+      prompt: [
+        {
+          type: "text",
+          text: "Run `git status`, then `git log -1`, then read a.txt, one command at a time, and describe each result.",
+        },
+      ],
+    })
+    .pipe(Effect.timeoutOption(TURN_TIMEOUT), Effect.forkChild);
+  const started = yield* Deferred.await(working).pipe(Effect.timeoutOption("90 seconds"));
+  if (Option.isNone(started)) {
+    yield* Fiber.join(prompt);
+    return report("SKIP", name, "the model ran no tool, so there was no turn to steer");
+  }
+  const steerId = yield* runtime.copilotSdk.steer({
+    text: "Stop there. Reply with just the word PIVOT.",
+  });
+  const result = yield* Fiber.join(prompt);
+  const history = session === undefined ? [] : yield* Effect.promise(() => session!.history());
+  const first = history.find(
+    (event) => event.type === "user.message" && event.agentId === undefined,
+  );
+  const steerIndex = history.findIndex(
+    (event) => event.type === "user.message" && event.data.clientTurnId === COPILOT_STEER_TURN_ID,
+  );
+  const steer = history[steerIndex];
+  const answered = history
+    .slice(steerIndex + 1)
+    .some((event) => event.type === "assistant.message" && event.agentId === undefined);
+  const stopReason = Option.match(result, {
+    onNone: () => "timed out",
+    onSome: (response) => response.stopReason,
+  });
+  const problems = [
+    steer === undefined ? "no user message carries the steer's mark" : undefined,
+    first !== undefined && copilotSdkForkBoundary(history, first.id) !== undefined
+      ? "the fork boundary cuts the turn at the steer"
+      : undefined,
+    steer !== undefined && !answered ? "the turn ended before the steer was answered" : undefined,
+    stopReason === "end_turn" ? undefined : `the turn ended ${stopReason}`,
+  ].filter((problem) => problem !== undefined);
+  report(problems.length === 0 ? "PASS" : "FAIL", name, problems.join("; ") || undefined);
+  if (steer?.type === "user.message") {
+    report(
+      "INFO",
+      `steer delivery: ${steer.data.delivery ?? "not reported"}; send id ${
+        steer.data.messageId === steerId ? "matches" : "differs from"
+      } the event's`,
+    );
+  }
+}, Effect.scoped);
+
+/**
  * On-demand MCP loading, measured against a server with 81 tools in a throwaway Copilot home so
  * the user's own servers and settings stay out of it.
  */
@@ -689,6 +776,7 @@ const live = Effect.gen(function* () {
     return report("SKIP", "all turn checks", "the installed CLI is not ready");
   }
   checkContextLabels(status.models);
+  if (flags.includes("--steer-only")) return yield* guarded("steer", checkSteer(cwd));
   yield* guarded("auto", checkAssisted(cwd));
   if (flags.includes("--auto-only")) return;
   yield* guarded("full-access", checkUnpromptedMode(cwd));

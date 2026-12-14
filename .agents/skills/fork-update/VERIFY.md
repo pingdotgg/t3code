@@ -71,7 +71,9 @@ re-test upstream's own changes.
   CLI). It runs in a temporary repository and adds about six short sessions to the owner's
   Copilot history. Its on-demand MCP check uses a throwaway Copilot home that holds only a test
   MCP server. Use `live --auto-only` for one prompt with no retry. It checks the CLI's actual
-  Assisted verdict against T3's approval prompt and the file on disk. A partial run leaves the
+  Assisted verdict against T3's approval prompt and the file on disk. Use `live --steer-only`
+  for one prompt and one steer: it checks the steer's mark in Copilot's history, the fork
+  boundary and how the turn ends. Both passed at `4370c23c91`, 2026-12-14, CLI 1.0.125. A partial run leaves the
   full row outstanding. A prompt can make multiple model calls. Report skipped cases separately.
 - **`skill`**: no script. In a dev build or the installed app, start a new Copilot thread, pick a
   skill from the `$` menu as the first message and send it. It passes when Copilot follows the
