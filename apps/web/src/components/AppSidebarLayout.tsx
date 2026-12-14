@@ -45,6 +45,7 @@ import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
+import { createSidebarThreadTabMemory } from "./sidebar/threadTabMemory";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
   clampThreadSidebarWidth,
@@ -432,6 +433,7 @@ export function AppSidebarLayout({
     observedKey: null,
     pendingKey: null,
   }));
+  const [sidebarTabMemory] = useState(createSidebarThreadTabMemory);
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   // The rendered route, not the location: a navigation moves the location one commit before
@@ -503,7 +505,7 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              <ThreadSidebar routeReveal={sidebarRouteReveal} tabMemory={sidebarTabMemory} />
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>
