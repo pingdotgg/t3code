@@ -798,7 +798,7 @@ export const make = Effect.gen(function* () {
     runAction: Effect.fn("BitbucketPullRequestApi.runAction")(function (input) {
       return withRepository(input.repository, (path) => {
         const pullRequest = `${path}/pullrequests/${input.number}`;
-        // Both reply with the pull request; a merge that runs long replies with a task instead.
+        // Each replies with the pull request; a merge that runs long replies with a task instead.
         const reply = Effect.map((response: { readonly body: string }) => {
           const decoded = decodePullRequestJson(response.body);
           return Result.isSuccess(decoded) ? decoded.success : undefined;
@@ -809,6 +809,15 @@ export const make = Effect.gen(function* () {
               method: "POST",
               url: `${pullRequest}/merge`,
               body: JSON.stringify({ merge_strategy: mergeStrategy(input.mergeMethod) }),
+            })
+            .pipe(reply);
+        }
+        if (input.action === "ready" || input.action === "draft") {
+          return bitbucket
+            .request({
+              method: "PUT",
+              url: pullRequest,
+              body: JSON.stringify({ draft: input.action === "draft" }),
             })
             .pipe(reply);
         }
