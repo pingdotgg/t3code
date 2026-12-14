@@ -112,7 +112,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         return Option.some({ command: match === matches[0] ? command : match, baseArgs });
       }
     }
-    if (matches.length > 0) return Option.some({ command, baseArgs });
+    return Option.none();
   }
   if (platform === "win32" && editor.id === "zed") {
     const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
