@@ -5,7 +5,7 @@ import { requestMicrophone } from "~/speech/requestMicrophone";
 /** Matches the dictation limit, so the spoken transcript and the clip end together. */
 const SCREEN_RECORDING_MAX_DURATION_MS = 5 * 60_000 - 5_000;
 
-export type ScreenRecordingAutoStop = "size" | "duration" | "source-ended";
+export type ScreenRecordingAutoStop = "size" | "duration" | "source-ended" | "failed";
 
 export interface ScreenRecordingResult {
   readonly video: File;
@@ -163,11 +163,15 @@ export async function startScreenRecording(options: {
     const chunks: Blob[] = [];
     let bytes = 0;
     let autoStopped = false;
+    let stopping = false;
     const autoStop = (reason: ScreenRecordingAutoStop) => {
-      if (autoStopped || recorder.state === "inactive") return;
+      if (autoStopped || stopping) return;
       autoStopped = true;
       options.onAutoStop(reason);
     };
+    // An encoder or capture failure ends the recorder on its own; the caller must still stop and release.
+    recorder.addEventListener("error", () => autoStop("failed"));
+    recorder.addEventListener("stop", () => autoStop("failed"));
     recorder.ondataavailable = (event) => {
       if (event.data.size === 0) return;
       chunks.push(event.data);
@@ -186,6 +190,7 @@ export async function startScreenRecording(options: {
     recorder.start(1_000);
 
     const finish = async (): Promise<ScreenRecordingResult> => {
+      stopping = true;
       window.clearTimeout(durationTimer);
       const recorderStopped = new Promise<void>((resolve) => {
         if (recorder.state === "inactive") resolve();
@@ -219,6 +224,7 @@ export async function startScreenRecording(options: {
         return finished;
       },
       cancel: () => {
+        stopping = true;
         window.clearTimeout(durationTimer);
         recorder.ondataavailable = null;
         if (recorder.state !== "inactive") recorder.stop();

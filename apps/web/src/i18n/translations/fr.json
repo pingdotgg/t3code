@@ -23607,5 +23607,7 @@
   "a1b150bb652bd3e0": "Audio du système",
   "61fd888fc68e2c24": "Transcrire l'audio du système",
   "a27773d37400fff8": "Configurez d'abord la saisie vocale",
-  "e082466cc5345dcf": "Aucun résultat"
+  "e082466cc5345dcf": "Aucun résultat",
+  "94efeeeaf88ce2fb": "L'enregistrement a été supprimé, car la discussion a changé.",
+  "5219f888236f2c52": "L'enregistrement s'est arrêté de façon inattendue."
 }

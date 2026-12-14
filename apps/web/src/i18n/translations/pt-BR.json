@@ -23508,5 +23508,7 @@
   "a1b150bb652bd3e0": "Áudio do sistema",
   "61fd888fc68e2c24": "Transcrever o áudio do sistema",
   "a27773d37400fff8": "Configure a entrada de voz primeiro",
-  "e082466cc5345dcf": "Nenhum resultado"
+  "e082466cc5345dcf": "Nenhum resultado",
+  "94efeeeaf88ce2fb": "A gravação foi descartada porque o chat mudou.",
+  "5219f888236f2c52": "A gravação parou inesperadamente."
 }

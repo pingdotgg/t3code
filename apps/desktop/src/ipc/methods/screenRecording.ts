@@ -6,7 +6,9 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Electron from "electron";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { isWaylandSession } from "../../snapShot/snapShot.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 
@@ -38,19 +40,30 @@ export const listRecordingSources = DesktopIpc.makeIpcMethod({
   payload: DesktopRecordingSourcesInputSchema,
   result: Schema.Array(DesktopRecordingSourceSchema),
   handler: Effect.fn("desktop.ipc.screenRecording.listSources")(function* ({ thumbnailIds }) {
-    // Capturing previews costs a frame per source, so the list and the previews are separate calls.
-    const sources = yield* getSources(false);
-    const wanted = new Set(thumbnailIds);
     const previews = new Map<string, string>();
-    if (wanted.size > 0) {
-      for (const source of yield* getSources(true)) {
-        if (wanted.has(source.id) && !source.thumbnail.isEmpty()) {
+    const addPreviews = (
+      list: ReadonlyArray<Electron.DesktopCapturerSource>,
+      ids: Set<string> | null,
+    ) => {
+      for (const source of list) {
+        if ((ids === null || ids.has(source.id)) && !source.thumbnail.isEmpty()) {
           previews.set(
             source.id,
             `data:image/jpeg;base64,${source.thumbnail.toJPEG(70).toString("base64")}`,
           );
         }
       }
+    };
+    let sources: ReadonlyArray<Electron.DesktopCapturerSource>;
+    if (isWaylandSession(yield* HostProcess.Platform, yield* HostProcess.Environment)) {
+      // The portal asks the user to pick a source on every call: ask once, with its preview.
+      if (thumbnailIds.length > 0) return [];
+      sources = yield* getSources(true);
+      addPreviews(sources, null);
+    } else {
+      // Capturing previews costs a frame per source, so the list and the previews are separate calls.
+      sources = yield* getSources(false);
+      if (thumbnailIds.length > 0) addPreviews(yield* getSources(true), new Set(thumbnailIds));
     }
     const primaryDisplayId = String(Electron.screen.getPrimaryDisplay().id);
     const displayLabels = new Map(

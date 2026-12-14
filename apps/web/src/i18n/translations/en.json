@@ -23195,5 +23195,7 @@
   "a1b150bb652bd3e0": "System audio",
   "61fd888fc68e2c24": "Transcribe system audio",
   "a27773d37400fff8": "Set up voice input first",
-  "e082466cc5345dcf": "No matches"
+  "e082466cc5345dcf": "No matches",
+  "94efeeeaf88ce2fb": "The recording was discarded because the chat changed.",
+  "5219f888236f2c52": "The recording stopped unexpectedly."
 }

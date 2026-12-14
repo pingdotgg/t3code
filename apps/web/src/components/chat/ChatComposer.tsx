@@ -2227,6 +2227,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
+  const [screenRecordingActive, setScreenRecordingActive] = useState(false);
   const dictationDisabled =
     !canOperateThread ||
     environmentUnavailable !== null ||
@@ -4469,8 +4470,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerScreenRecorder
           disabled={dictationDisabled}
           maxBytes={fileStagingLimit}
+          draftKey={attachmentTargetKey}
+          onActiveChange={setScreenRecordingActive}
           dictation={{
             available: speechInput.available,
+            idle: speechInput.state.phase === "idle",
             start: speechInput.start,
             bindRecording: speechInput.bindRecording,
           }}
@@ -4948,6 +4952,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
             {isComposerCollapsedMobile &&
             speechInput.state.phase === "idle" &&
+            // The footer holds the screen recorder controls; collapsing it would end a recording.
+            !screenRecordingActive &&
             // A model download reports in this footer, and its failure opens the setup dialog from it.
             speechDownload === null &&
             !speechInput.setup.open ? null : (

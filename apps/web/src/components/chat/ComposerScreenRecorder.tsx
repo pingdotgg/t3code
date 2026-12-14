@@ -12,7 +12,7 @@ import {
   Volume2Icon,
   XIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
   chooseRecordingSource,
@@ -37,6 +37,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { composerFloatingLayerProps } from "./composerEventScope";
+import { pendingDraftWork } from "./pendingDraftWork";
 
 type SourceKind = DesktopRecordingSource["kind"];
 
@@ -51,18 +52,33 @@ const memory = {
 
 type Phase = "idle" | "starting" | "recording" | "finishing";
 
+type BoundDictation = { readonly stop: () => Promise<void>; readonly cancel: () => void };
+
+/** One recording and the draft it belongs to. */
+interface RecordingRun {
+  readonly draftKey: string;
+  active: ActiveScreenRecording | null;
+  /** Present only when this recording started the dictation; `started` settles once it records. */
+  dictation: { readonly bound: BoundDictation; readonly started: Promise<void> } | null;
+  transcription: AbortController | null;
+  discarded: boolean;
+}
+
 export interface ComposerScreenRecorderProps {
   readonly disabled: boolean;
   readonly maxBytes: number;
+  /** The draft that receives the clip; switching drafts discards a recording in progress. */
+  readonly draftKey: string;
+  /** Keeps the composer footer mounted while a recording runs. */
+  readonly onActiveChange: (active: boolean) => void;
   /** The composer's own dictation, so the spoken words land in the draft as usual. */
   readonly dictation: {
     readonly available: boolean;
+    /** False while a dictation started by the user is running; the recorder then leaves it alone. */
+    readonly idle: boolean;
     readonly start: () => Promise<void>;
     /** Keeps control of this draft's recording even if the editor moves to another draft. */
-    readonly bindRecording: () => {
-      readonly stop: () => Promise<void>;
-      readonly cancel: () => void;
-    };
+    readonly bindRecording: () => BoundDictation;
   };
   readonly onAttach: (files: File[]) => Promise<unknown>;
 }
@@ -144,13 +160,9 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [startedAt, setStartedAt] = useState(0);
   const [now, setNow] = useState(0);
-  const activeRef = useRef<ActiveScreenRecording | null>(null);
+  const runRef = useRef<RecordingRun | null>(null);
   const finishRef = useRef<(() => void) | null>(null);
-  const transcriptionAbortRef = useRef<AbortController | null>(null);
   const listRequestRef = useRef(0);
-  const dictationRef = useRef<ReturnType<
-    ComposerScreenRecorderProps["dictation"]["bindRecording"]
-  > | null>(null);
   const voiceDestination = useVoiceTranscriptionDestination();
   const clientSettings = useClientSettings();
   const transcriptionDestination =
@@ -170,16 +182,55 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
   const ids = order[kind];
   const current = sources?.get(ids[0] ?? "");
 
+  const changePhase = (next: Phase) => {
+    setPhase(next);
+    props.onActiveChange(next !== "idle");
+  };
+
+  // Ends a run without attaching anything: its clip, its system transcript and the dictation it started.
+  const abandon = (run: RecordingRun) => {
+    run.discarded = true;
+    run.transcription?.abort();
+    run.active?.cancel();
+    run.active = null;
+    const dictation = run.dictation;
+    run.dictation = null;
+    if (dictation) {
+      dictation.bound.cancel();
+      // A dictation still preparing ignores cancel until it records.
+      void dictation.started.then(() => dictation.bound.cancel());
+    }
+    if (runRef.current === run) runRef.current = null;
+    finishRef.current = null;
+  };
+
+  const discardedNotice = () =>
+    toastManager.add({
+      type: "info",
+      title: gt`The recording was discarded because the chat changed.`,
+    });
+
+  const abandonOnUnmount = useEffectEvent(() => {
+    const run = runRef.current;
+    if (run) {
+      abandon(run);
+      // Opening another chat remounts the composer; say why the recording is gone.
+      discardedNotice();
+    }
+    props.onActiveChange(false);
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a recording cannot outlive the composer that will receive it
-  useEffect(
-    () => () => {
-      transcriptionAbortRef.current?.abort();
-      activeRef.current?.cancel();
-      activeRef.current = null;
-      dictationRef.current?.cancel();
-    },
-    [],
-  );
+  useEffect(() => () => abandonOnUnmount(), []);
+
+  const abandonForOtherDraft = useEffectEvent((draftKey: string) => {
+    const run = runRef.current;
+    if (!run || run.draftKey === draftKey) return;
+    abandon(run);
+    changePhase("idle");
+    discardedNotice();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a recording belongs to the draft that started it; another draft must never receive it
+  useEffect(() => abandonForOtherDraft(props.draftKey), [props.draftKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks the elapsed time shown while recording
   useEffect(() => {
@@ -230,11 +281,18 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
         ),
       };
       const nextKind = nextOrder[memory.kind].length > 0 ? memory.kind : "screen";
+      // Where the OS asks the user to pick (the Wayland portal), the list already carries the preview.
+      const listed = new Map(
+        list.flatMap((source) =>
+          source.thumbnailDataUrl ? [[source.id, source.thumbnailDataUrl] as const] : [],
+        ),
+      );
       remember({ order: nextOrder, kind: nextKind });
       setSources(byId);
       setOrder(nextOrder);
       setKind(nextKind);
-      return { byId, order: nextOrder, kind: nextKind };
+      if (listed.size > 0) setThumbnails(listed);
+      return { byId, order: nextOrder, kind: nextKind, listed };
     });
   };
 
@@ -253,7 +311,7 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
         if (loaded)
           requestThumbnails(
             loaded.order[loaded.kind].slice(0, RECORDING_QUICK_PICKS + 1),
-            new Map(),
+            loaded.listed,
           );
       })
       .catch(() => setSources(new Map()));
@@ -305,11 +363,12 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
     });
 
   const finish = () => {
-    const active = activeRef.current;
-    if (!active) return;
-    activeRef.current = null;
+    const run = runRef.current;
+    const active = run?.active;
+    if (!run || !active) return;
+    run.active = null;
     finishRef.current = null;
-    setPhase("finishing");
+    changePhase("finishing");
     const withTranscript = transcribe;
     const destination = transcriptionDestination;
     const options = {
@@ -317,10 +376,16 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
       speechTranslateToEnglish: clientSettings.speechTranslateToEnglish,
       speechCustomWords: clientSettings.speechCustomWords,
     };
-    const dictationStopped = dictationRef.current?.stop() ?? null;
-    dictationRef.current = null;
+    // Claim the draft first: a Send queued behind the dictation waits until the clip is attached.
+    pendingDraftWork.begin(run.draftKey);
+    const dictation = run.dictation;
+    run.dictation = null;
+    // A dictation still preparing ignores stop, so stop it once it records.
+    const dictationStopped = dictation
+      ? dictation.started.then(() => dictation.bound.stop())
+      : null;
     const abort = new AbortController();
-    transcriptionAbortRef.current = abort;
+    run.transcription = abort;
     void active
       .stop()
       .then(async ({ video, systemPcm }) => {
@@ -340,12 +405,16 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
           if (text) files.push(systemAudioTranscriptFile({ clipName: video.name, text }));
         }
         await dictationStopped?.catch(() => undefined);
-        if (!abort.signal.aborted) await props.onAttach(files);
+        if (!run.discarded) await props.onAttach(files);
       })
-      .catch((error: unknown) => showError(gt`Couldn't attach the recording`, error))
+      .catch((error: unknown) => {
+        if (!run.discarded) showError(gt`Couldn't attach the recording`, error);
+      })
       .finally(() => {
-        if (transcriptionAbortRef.current === abort) transcriptionAbortRef.current = null;
-        setPhase("idle");
+        pendingDraftWork.end(run.draftKey);
+        if (runRef.current !== run) return;
+        runRef.current = null;
+        changePhase("idle");
       });
   };
 
@@ -354,8 +423,9 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
       size: gt`The recording reached the attachment size limit.`,
       duration: gt`The recording reached the five-minute limit.`,
       "source-ended": gt`The recorded screen or window closed.`,
+      failed: gt`The recording stopped unexpectedly.`,
     };
-    toastManager.add({ type: "info", title: messages[reason] });
+    toastManager.add({ type: reason === "failed" ? "warning" : "info", title: messages[reason] });
     finishRef.current?.();
   };
 
@@ -363,7 +433,15 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
     if (!bridge || phase !== "idle") return;
     setOpen(false);
     setThumbnails(new Map());
-    setPhase("starting");
+    const run: RecordingRun = {
+      draftKey: props.draftKey,
+      active: null,
+      dictation: null,
+      transcription: null,
+      discarded: false,
+    };
+    runRef.current = run;
+    changePhase("starting");
     const knownSource = ids[0] && sources?.has(ids[0]) ? ids[0] : null;
     void (
       knownSource
@@ -380,29 +458,33 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
           maxBytes: props.maxBytes,
           onAutoStop,
         });
-        activeRef.current = recording;
+        // The composer unmounted or moved to another draft while capture started.
+        if (run.discarded) {
+          recording.cancel();
+          return;
+        }
+        run.active = recording;
         finishRef.current = finish;
-        if (microphone && props.dictation.available) {
-          void props.dictation.start().catch(() => undefined);
-          dictationRef.current = props.dictation.bindRecording();
+        if (microphone && props.dictation.available && props.dictation.idle) {
+          const started = props.dictation.start().catch(() => undefined);
+          run.dictation = { bound: props.dictation.bindRecording(), started };
         }
         setStartedAt(recording.startedAt);
         setNow(Date.now());
-        setPhase("recording");
+        changePhase("recording");
       })
       .catch((error: unknown) => {
-        setPhase("idle");
+        if (run.discarded) return;
+        if (runRef.current === run) runRef.current = null;
+        changePhase("idle");
         showError(gt`Couldn't start the recording`, error);
       });
   };
 
   const discard = () => {
-    activeRef.current?.cancel();
-    activeRef.current = null;
-    finishRef.current = null;
-    dictationRef.current?.cancel();
-    dictationRef.current = null;
-    setPhase("idle");
+    const run = runRef.current;
+    if (run) abandon(run);
+    changePhase("idle");
   };
 
   if (!bridge) return null;
