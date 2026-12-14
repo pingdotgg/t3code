@@ -10,7 +10,6 @@ const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 const PROCESS_BASIC_INFORMATION_BYTES = 48;
 const INITIAL_PID_CAPACITY = 4096;
 const MAX_ENUM_ATTEMPTS = 5;
-const IMAGE_NAME_INITIAL_CHARS = 4096;
 const IMAGE_NAME_MAX_CHARS = 32_768;
 
 // A single-executable server resolves packages on disk only through `require`.
@@ -43,32 +42,22 @@ const isInvalidHandle = (handle: bigint): boolean =>
   handle === 0n || handle === -1n || handle === 0xffffffffffffffffn;
 
 const queryImageBaseName = (
-  load: typeof import("ffi-rs").load,
-  DataType: typeof import("ffi-rs").DataType,
+  { DataType, load }: typeof import("ffi-rs"),
   handle: bigint,
-  initialBuf: Buffer,
+  imageBuf: Buffer,
   sizeBuf: Buffer,
-): string | null => {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const buf = attempt === 0 ? initialBuf : Buffer.allocUnsafe(IMAGE_NAME_MAX_CHARS * 2);
-    const capChars = buf.length >>> 1;
-    sizeBuf.writeUInt32LE(capChars, 0);
-    const ok = load({
-      library: KERNEL32,
-      funcName: "QueryFullProcessImageNameW",
-      retType: DataType.I32,
-      paramsType: [DataType.BigInt, DataType.U32, DataType.U8Array, DataType.U8Array],
-      paramsValue: [handle, 0, buf, sizeBuf],
-    }) as number;
-    if (ok !== 0) {
-      const len = sizeBuf.readUInt32LE(0);
-      if (len === 0 || len > capChars) return null;
-      const fullPath = buf.toString("utf16le", 0, len * 2);
-      const slashIndex = Math.max(fullPath.lastIndexOf("\\"), fullPath.lastIndexOf("/"));
-      return slashIndex >= 0 ? fullPath.slice(slashIndex + 1) : fullPath;
-    }
-  }
-  return null;
+): string => {
+  sizeBuf.writeUInt32LE(IMAGE_NAME_MAX_CHARS, 0);
+  const ok = load({
+    library: KERNEL32,
+    funcName: "QueryFullProcessImageNameW",
+    retType: DataType.I32,
+    paramsType: [DataType.BigInt, DataType.U32, DataType.U8Array, DataType.U8Array],
+    paramsValue: [handle, 0, imageBuf, sizeBuf],
+  }) as number;
+  const length = sizeBuf.readUInt32LE(0);
+  if (ok === 0 || length === 0 || length > IMAGE_NAME_MAX_CHARS) return "";
+  return imageBuf.toString("utf16le", 0, length * 2).replace(/^.*[\\/]/, "");
 };
 
 const readNativeWindowsProcessTable = (
@@ -104,7 +93,7 @@ const readNativeWindowsProcessTable = (
 
     const infoBuf = Buffer.allocUnsafe(PROCESS_BASIC_INFORMATION_BYTES);
     const retBuf = Buffer.allocUnsafe(4);
-    const nameBuf = Buffer.allocUnsafe(IMAGE_NAME_INITIAL_CHARS * 2);
+    const imageBuf = Buffer.allocUnsafe(IMAGE_NAME_MAX_CHARS * 2);
     const sizeBuf = Buffer.allocUnsafe(4);
     const processes: Array<WindowsProcessTableEntry> = [];
     const seen = new Set<number>();
@@ -138,9 +127,8 @@ const readNativeWindowsProcessTable = (
         if (status !== 0) continue;
         const ppid = Number(infoBuf.readBigUInt64LE(40));
         if (!Number.isSafeInteger(ppid) || ppid < 0) continue;
-        const name = queryImageBaseName(load, DataType, handle, nameBuf, sizeBuf);
-        if (name === null) continue;
-        processes.push({ pid, ppid, name });
+        // Keep a process whose name is unreadable: on Windows any terminal child counts as busy.
+        processes.push({ pid, ppid, name: queryImageBaseName(loaded, handle, imageBuf, sizeBuf) });
       } finally {
         load({
           library: KERNEL32,
@@ -168,6 +156,7 @@ export const readWindowsProcessTableNative = Effect.fn("process.readWindowsProce
     const arch = yield* HostProcess.Architecture;
     if (arch !== "x64" && arch !== "arm64") return null;
     const native = yield* NativeBinding;
-    return native === null ? null : readNativeWindowsProcessTable(native);
+    if (native === null) return null;
+    return yield* Effect.sync(() => readNativeWindowsProcessTable(native));
   },
 );
