@@ -1666,6 +1666,9 @@ const encodeProviderSessionPayload = Schema.encodeEffect(
 export const encodeProviderThreadPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
 );
+// Rows hold payloads as written, without the fields decoding defaults; readers see them filled.
+export const normalizeProviderThreadPayload = (json: string) =>
+  decodeProviderThreadPayload(json).pipe(Effect.flatMap(encodeProviderThreadPayload));
 const encodeProviderTurnPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
 );
