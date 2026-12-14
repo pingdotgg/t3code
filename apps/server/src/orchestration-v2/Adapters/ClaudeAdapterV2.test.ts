@@ -4005,7 +4005,8 @@ describe("ClaudeAdapterV2 skills, steering & model/selection updates", () => {
           "assistant",
           "00000000-0000-4000-8000-000000000c04",
           "00000000-0000-4000-8000-000000000c03",
-          [{ type: "text", text: "Answered." }],
+          // A long terminal reply pushes the last emitted message out of the first read.
+          [{ type: "text", text: "Answered.".repeat(2048) }],
         );
       const transcript =
         mode === "lags"

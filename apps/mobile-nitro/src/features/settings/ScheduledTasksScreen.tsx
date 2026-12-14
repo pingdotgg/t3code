@@ -885,53 +885,52 @@ function ScheduledTaskEditor(props: {
           }
         />
       </GroupedSection>
-      <GroupedSection title={m(msg("Destination"))} footer={destinationFooter}>
-        {offersThreadModes ? (
-          <ValueRow
-            key="thread-mode"
-            label={m(msg("Runs go to"))}
-            value={m(THREAD_MODE_LABELS[draft.threadMode])}
-            chevron="down"
-            disabled={disabled}
-            menu={
-              <MenuOverlay
-                items={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
-                  (mode) => ({
-                    id: mode,
-                    title: m(THREAD_MODE_LABELS[mode]),
-                    group: "thread-mode",
-                    on: draft.threadMode === mode,
-                  }),
-                )}
-                onSelect={(id) => {
-                  if (id === "new_thread") {
-                    updateDraft((current) => ({
-                      ...unbindDraftFromThread(current),
-                      threadMode: id,
-                    }));
-                  } else if (id === "continue" || id === "fresh_session") {
-                    updateDraft((current) => ({ ...current, threadMode: id }));
-                  }
-                }}
-              />
-            }
-          />
-        ) : null}
-        {!offersThreadModes || draft.threadMode !== "new_thread" ? (
-          <ValueRow
-            key="thread"
-            label={m(msg("Thread"))}
-            value={
-              draft.threadId === null && draft.threadMode !== "new_thread"
-                ? m(msg("Started by the first run"))
-                : destinationLabel
-            }
-            chevron="right"
-            disabled={disabled || draft.projectId === null}
-            onPress={() => navigation.push("ScheduledTaskThread")}
-          />
-        ) : null}
-      </GroupedSection>
+      {offersThreadModes || draft.threadMode !== "new_thread" ? (
+        <GroupedSection title={m(msg("Destination"))} footer={destinationFooter}>
+          {offersThreadModes ? (
+            <ValueRow
+              key="thread-mode"
+              label={m(msg("Runs go to"))}
+              value={m(THREAD_MODE_LABELS[draft.threadMode])}
+              chevron="down"
+              disabled={disabled}
+              menu={
+                <MenuOverlay
+                  items={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
+                    (mode) => ({
+                      id: mode,
+                      title: m(THREAD_MODE_LABELS[mode]),
+                      group: "thread-mode",
+                      on: draft.threadMode === mode,
+                    }),
+                  )}
+                  onSelect={(id) => {
+                    if (id === "new_thread") {
+                      updateDraft((current) => ({
+                        ...unbindDraftFromThread(current),
+                        threadMode: id,
+                      }));
+                    } else if (id === "continue" || id === "fresh_session") {
+                      updateDraft((current) => ({ ...current, threadMode: id }));
+                    }
+                  }}
+                />
+              }
+            />
+          ) : null}
+          {draft.threadMode !== "new_thread" ? (
+            <ValueRow
+              key="thread"
+              label={m(msg("Thread"))}
+              value={destinationLabel}
+              chevron="right"
+              // Without thread modes there is no way back to a new thread each run, so stay read-only.
+              disabled={disabled || !offersThreadModes || draft.projectId === null}
+              onPress={() => navigation.push("ScheduledTaskThread")}
+            />
+          ) : null}
+        </GroupedSection>
+      ) : null}
       <GroupedSection title={m(msg("Workspace"))}>
         <ValueRow
           label={m(msg("Run in"))}
