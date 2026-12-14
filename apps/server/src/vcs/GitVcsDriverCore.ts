@@ -5341,7 +5341,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
-          const args = [...(selection ? ["-c", "core.abbrev=no"] : []), "commit", "-m", subject];
+          // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
+          const args = [
+            ...(selection ? ["-c", "core.abbrev=no"] : []),
+            "-c",
+            "i18n.commitEncoding=UTF-8",
+            "commit",
+            "-m",
+            subject,
+          ];
           const trimmedBody = body.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
           if (trimmedBody.length > 0) {
             args.push("-m", trimmedBody);
