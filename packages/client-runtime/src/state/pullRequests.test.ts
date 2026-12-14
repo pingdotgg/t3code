@@ -217,14 +217,15 @@ it.effect.each([
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       Effect.result,
     );
-    const result = stalls
-      ? yield* Effect.gen(function* () {
-          const fiber = yield* Effect.forkChild(routed);
-          yield* Deferred.await(invalidationStalled);
-          yield* TestClock.adjust("1 second");
-          return yield* Fiber.join(fiber);
-        })
-      : yield* routed;
+    let result;
+    if (stalls) {
+      const fiber = yield* Effect.forkChild(routed);
+      yield* Deferred.await(invalidationStalled);
+      yield* TestClock.adjust("1 second");
+      result = yield* Fiber.join(fiber);
+    } else {
+      result = yield* routed;
+    }
 
     if (switchedAccount) {
       expect(result).toMatchObject({ _tag: "Failure", failure });
@@ -963,7 +964,9 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
     const all = list({ state: "all" });
     const openDrafts = list({ state: "open", filters: { draft: "only" } });
     const merged = list({ state: "merged" });
-    for (const atom of [...readers, all, openDrafts, merged]) {
+    // A quoted "is:draft" reaches the list as text; its filters travel in `filters`.
+    const literal = list({ state: "all", query: "is:draft" });
+    for (const atom of [...readers, all, openDrafts, merged, literal]) {
       registry.mount(atom);
       yield* Effect.promise(() => executeAtomQuery(registry, atom));
     }
@@ -986,6 +989,9 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
       { state: "merged", isDraft: false, observedAt: 100 },
     ]);
     expect(Option.getOrThrow(AsyncResult.value(registry.get(openDrafts))).entries).toEqual([]);
+    expect(Option.getOrThrow(AsyncResult.value(registry.get(literal))).entries).toMatchObject([
+      { state: "merged", isDraft: false },
+    ]);
     expect(replies).toEqual([{ target, reply: actionReply }]);
     // A cold start paints the saved copy, so the patch must replace the saved answer.
     const summaryKey = queryPersistenceKey(
@@ -998,6 +1004,47 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
     // Only a read can place a row the listing did not hold.
     yield* AtomRegistry.getResult(registry, merged, { suspendOnWaiting: true });
     expect(reads).toEqual(["list:merged"]);
+  }),
+);
+
+it.effect("shows a detail read's merge verdict in loaded list rows of the same branches", () =>
+  Effect.gen(function* () {
+    let detail: PullRequestListEntry = {
+      ...actionListEntry,
+      mergeability: "conflicting",
+      observedAt: 300,
+    };
+    const client = actionReplyClient({
+      [WS_METHODS.pullRequestsDetail]: () => Effect.sync(() => detail),
+      [WS_METHODS.pullRequestsList]: () =>
+        Effect.succeed({
+          entries: [{ ...actionListEntry, observedAt: 100 }],
+          viewers: {},
+          providers: [],
+          errors: [],
+          truncated: false,
+          nextCursors: {},
+        }),
+    });
+    const { atoms, registry } = yield* makeTestRuntime(client, undefined, false);
+    const list = atoms.list({ environmentId: TARGET.environmentId, input: { state: "open" } });
+    const detailAtom = atoms.detail({
+      environmentId: TARGET.environmentId,
+      input: actionReference,
+    });
+    registry.mount(list);
+    registry.mount(detailAtom);
+    yield* Effect.promise(() => executeAtomQuery(registry, list));
+    const mergeability = () =>
+      Option.getOrThrow(AsyncResult.value(registry.get(list))).entries[0]?.mergeability;
+
+    yield* Effect.promise(() => executeAtomQuery(registry, detailAtom));
+    expect(mergeability()).toBe("conflicting");
+
+    // A retargeted pull request's verdict is not this row's.
+    detail = { ...detail, baseBranch: "release", mergeability: "mergeable", observedAt: 400 };
+    yield* Effect.promise(() => executeAtomQuery(registry, detailAtom, { refresh: true }));
+    expect(mergeability()).toBe("conflicting");
   }),
 );
 
@@ -1099,6 +1146,46 @@ it.effect("shares one refresh stream between independently created pull request 
     yield* SubscriptionRef.update(revision, (value) => value + 1);
     for (const { ready } of changed) yield* ready.await;
     expect(subscriptions).toBe(1);
+  }),
+);
+
+it.effect("shows an open detail a description edited on the host, of a merged PR too", () =>
+  Effect.gen(function* () {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+    let body = "Old description";
+    let reads = 0;
+    const client = {
+      [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+      [WS_METHODS.pullRequestsDetail]: () =>
+        Effect.sync(() => {
+          reads++;
+          return { body, state: "merged" };
+        }),
+    } as unknown as WsRpcProtocolClient;
+    const { atoms, registry } = yield* makeTestRuntime(client);
+    const detail = atoms.detail({
+      environmentId: TARGET.environmentId,
+      input: { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 1 },
+    });
+    const unmount = registry.mount(detail);
+    yield* Effect.addFinalizer(() => Effect.sync(unmount));
+    expect((yield* AtomRegistry.getResult(registry, detail)).body).toBe("Old description");
+
+    const changed = Latch.makeUnsafe();
+    const stop = registry.subscribe(detail, (result) => {
+      if (AsyncResult.isSuccess(result) && result.value.body === "New description") {
+        changed.openUnsafe();
+      }
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    body = "New description";
+    // Not at 60 s, where the re-read would race the server's detail cache expiring.
+    vi.advanceTimersByTime(60_000);
+    expect(reads).toBe(1);
+    vi.advanceTimersByTime(5_000);
+    yield* changed.await;
+    expect(reads).toBe(2);
   }),
 );
 
@@ -1311,7 +1398,9 @@ it.effect.each([
       const read = () =>
         Effect.sync(() => {
           reads++;
-          return before;
+          return action === "disable-auto-merge"
+            ? { ...before, mergeQueue: { position: 1, state: "queued" }, autoMergeMethod: "squash" }
+            : before;
         });
       const client = actionReplyClient({
         [WS_METHODS.pullRequestsDetail]: read,
@@ -1361,6 +1450,11 @@ it.effect.each([
         ...shown,
         updatedAt: "2026-10-27T10:00:00Z",
       });
+      if (action === "disable-auto-merge") {
+        const summary = Option.getOrThrow(AsyncResult.value(registry.get(readers[2]!)));
+        expect(summary).not.toHaveProperty("mergeQueue");
+        expect(summary).not.toHaveProperty("autoMergeMethod");
+      }
       // Only a reopen re-reads, for the branch data and permissions its reply lacks.
       expect(reads).toBe(action === "reopen" ? 1 : 0);
     }),

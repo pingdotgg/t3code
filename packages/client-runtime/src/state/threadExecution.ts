@@ -47,6 +47,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   threadRuntimeIsActive,
+  type EnvironmentThreadShell,
   type ThreadRunSummary,
   type ThreadRuntimeSummary,
   type ThreadStructure,
@@ -154,18 +155,23 @@ function providerStartingPhase(phase: string | undefined, provider: string) {
 }
 
 /** The instances a client knows, so a run names its provider before the provider session exists. */
-export type ProviderDrivers = ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver">>;
+export type ProviderDrivers = ReadonlyArray<
+  Pick<ServerProvider, "instanceId" | "driver" | "displayName">
+>;
 
 /** A provider that has not produced output yet: its logo, and the step it reports. */
 export function presentProviderStarting(input: {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind | undefined;
+  readonly displayName?: string | undefined;
   readonly phase?: string | undefined;
 }): Pick<
   ThreadRunSummary,
   "providerStartingLabel" | "providerStartingLabelMsg" | "providerStarting"
 > {
-  const name = input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver];
+  const name =
+    input.displayName?.trim() ||
+    (input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver]);
   const label =
     name === undefined
       ? msg({ context: "a provider is launching" })`Starting`
@@ -196,11 +202,11 @@ function providerStarting(
   phase: string | undefined,
   providers: ProviderDrivers | undefined,
 ) {
+  const provider = providers?.find((candidate) => candidate.instanceId === run.providerInstanceId);
   return presentProviderStarting({
     instanceId: run.providerInstanceId,
-    driver:
-      session?.driver ??
-      providers?.find((provider) => provider.instanceId === run.providerInstanceId)?.driver,
+    driver: session?.driver ?? provider?.driver,
+    displayName: provider?.displayName,
     phase,
   });
 }
@@ -681,6 +687,19 @@ export function limitRecoveryOwnsSnooze(input: {
   );
 }
 
+export function threadLimitRecoveryOwnsSnooze(thread: EnvironmentThreadShell): boolean {
+  return (
+    thread.runtime?.status === "failed" &&
+    thread.runtime.lastErrorClass === "usage_limit" &&
+    limitRecoveryOwnsSnooze({
+      runId: thread.latestRun?.runId,
+      resetAt: thread.runtime.usageLimitResetAt,
+      recovery: thread.limitRecovery,
+      snoozedUntil: thread.snoozedUntil,
+    })
+  );
+}
+
 export function threadRuntimeHasInterruptibleRun(
   runtime: ThreadStructureRuntime | null | undefined,
 ): boolean {
@@ -805,6 +824,8 @@ export interface PendingBackgroundWorkItem {
   readonly kind: BackgroundWorkKind;
   readonly label: string;
   readonly childThreadId: ThreadId | undefined;
+  /** Only the user can finish it, such as unlocking a phone; listed first. */
+  readonly needsUserAction: boolean;
 }
 
 export interface PendingBackgroundWorkPresentation {
@@ -895,11 +916,13 @@ export function presentPendingBackgroundWork(
             ? resolve(BACKGROUND_WORK_KINDS[task.kind].singular)
             : label,
         childThreadId: task.kind === "subagent" ? task.childThreadId : undefined,
+        needsUserAction: task.needsUserAction === true,
       };
     })
     // `map` returned a new array; Hermes has no `toSorted`.
     .sort(
       (left, right) =>
+        Number(right.needsUserAction) - Number(left.needsUserAction) ||
         BACKGROUND_WORK_KINDS[left.kind].order - BACKGROUND_WORK_KINDS[right.kind].order,
     );
   const [only] = items;
@@ -923,6 +946,40 @@ export function presentPendingBackgroundWork(
     title: waiting ? resolve(msg`Waiting on ${{ groups }}`) : resolve(msg`Running ${{ groups }}`),
     items,
     waiting,
+  };
+}
+
+/**
+ * Awaited work only the user can finish, such as unlocking a phone, apart from the thread's own
+ * background work. The thread reads as Input because of `userAction`, so it is shown on its own.
+ */
+export function splitPendingBackgroundWork(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  resolve: M = mFallback,
+) {
+  const forUser = presentPendingBackgroundWork(
+    tasks.filter((task) => task.needsUserAction === true),
+    resolve,
+  );
+  return {
+    userAction:
+      forUser === null
+        ? null
+        : {
+            ...forUser,
+            title: resolve(
+              msg`Waiting on you · ${{
+                tasks: joinWithAnd(
+                  forUser.items.map((item) => item.label),
+                  resolve,
+                ),
+              }}`,
+            ),
+          },
+    background: presentPendingBackgroundWork(
+      tasks.filter((task) => task.needsUserAction !== true),
+      resolve,
+    ),
   };
 }
 

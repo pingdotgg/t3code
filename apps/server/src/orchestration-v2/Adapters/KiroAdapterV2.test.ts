@@ -1,12 +1,9 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
   type ModelSelection,
   NodeId,
   type ProviderApprovalDecision,
-  ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
   type ProviderTurnId,
@@ -16,6 +13,9 @@ import {
   type RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import { AcpScript, makeAcpContractDriver } from "@t3tools/provider-acp/testing";
+import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
@@ -25,7 +25,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -34,9 +33,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   ProviderAdapterTurnStartError,
@@ -65,44 +62,20 @@ import {
   makeKiroAdapterV2,
 } from "@t3tools/provider-kiro/testing";
 
-const testLayer = Layer.mergeAll(
-  NodeServices.layer,
-  NodeCrypto.layer,
-  IdAllocator.layer,
-  McpProviderSessions.layer,
-  TestProviderHost.layer().pipe(
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  ),
-);
+const testLayer = AdapterHarness.testLayer();
 
 const SESSION_ID = "sess_abb5e0cf-d4a2-4360-9f03-2f8f0889a707";
 const ENABLED_KIRO_SETTINGS = Schema.decodeSync(KiroSettings)({ enabled: true });
 
 type Frame = Record<string, unknown>;
-const outbound = (method: string, params: unknown = "<any>", label = method): Frame => ({
-  type: "expect_outbound",
-  label,
-  frame: { kind: "request", method, params },
-});
-const answer = (method: string, result: unknown, label = `${method}.result`): Frame => ({
-  type: "emit_inbound",
-  label,
-  frame: { kind: "response", method, result },
-});
-const update = (sessionUpdate: Record<string, unknown>): Frame => ({
-  type: "emit_inbound",
-  label: `update.${String(sessionUpdate.sessionUpdate)}`,
-  frame: {
-    kind: "notification",
-    method: "session/update",
-    params: { sessionId: SESSION_ID, update: sessionUpdate },
-  },
-});
-const kiroNotification = (method: string, params: unknown): Frame => ({
-  type: "emit_inbound",
-  label: method,
-  frame: { kind: "notification", method, params },
-});
+const outbound = (method: string, params: unknown = "<any>", label = method): Frame =>
+  AcpScript.outbound(method, params, label) as unknown as Frame;
+const answer = (method: string, result: unknown, label = `${method}.result`): Frame =>
+  AcpScript.answer(method, result, label) as unknown as Frame;
+const update = (sessionUpdate: Record<string, unknown>): Frame =>
+  AcpScript.update(SESSION_ID, sessionUpdate) as unknown as Frame;
+const kiroNotification = (method: string, params: unknown): Frame =>
+  AcpScript.notification(method, params) as unknown as Frame;
 
 /**
  * Kiro CLI 2.27.0 (KAS 0.66.22) `initialize` result, recorded with
@@ -405,29 +378,14 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       const suffix = `${threadId}:${ordinal}`;
       const turnSelection = { instanceId, model, ...(options === undefined ? {} : { options }) };
       return {
-        appThread: {
-          createdBy: "user",
-          creationSource: "web",
-          id: threadId,
-          projectId: ProjectId.make(`project:${threadId}`),
+        appThread: AdapterHarness.appThread({
+          threadId,
           title: "Kiro adapter test",
-          providerInstanceId: instanceId,
           modelSelection: turnSelection,
+          now,
           runtimeMode: runtimePolicy.runtimeMode,
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
           activeProviderThreadId: providerThread.id,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
+        }),
         threadId,
         runId: RunId.make(`run:${suffix}`),
         runOrdinal: ordinal,
@@ -435,13 +393,9 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
         attemptId: RunAttemptId.make(`attempt:${suffix}`),
         rootNodeId: NodeId.make(`node:${suffix}`),
         providerThread,
-        message: {
-          createdBy: "user",
-          creationSource: "web",
+        message: AdapterHarness.turnMessage(text, {
           messageId: MessageId.make(`message:${suffix}`),
-          text,
-          attachments: [],
-        },
+        }),
         modelSelection: turnSelection,
         runtimePolicy,
       };
@@ -465,6 +419,35 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
   }).pipe(Effect.scoped);
   // Closing the session stops the replay agent; every scripted frame must be used.
   yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
+});
+
+const kiroContractDriver = makeAcpContractDriver({
+  driver: KIRO_PROVIDER,
+  defaultModel: "auto",
+  runtimeDefaults: {
+    initializeResult: KIRO_V3_INITIALIZE as unknown as EffectAcpSchema.InitializeResponse,
+    configOptions: [
+      autopilotOption("off") as unknown as EffectAcpSchema.SessionConfigOption,
+      modeOption as unknown as EffectAcpSchema.SessionConfigOption,
+      modelOption("auto") as unknown as EffectAcpSchema.SessionConfigOption,
+    ],
+  },
+  makeAdapter: ({ attach }) =>
+    Effect.gen(function* () {
+      const selfInvocation = yield* resolveSelfInvocation();
+      return yield* makeKiroAdapterV2({
+        instanceId: ProviderInstanceId.make("kiro-contract"),
+        settings: ENABLED_KIRO_SETTINGS,
+        environment: {},
+        selfInvocation,
+        makeRuntime: (input) => Effect.succeed(attach(input)),
+      });
+    }),
+});
+
+AdapterContract.suite("KiroAdapterV2", {
+  ...kiroContractDriver,
+  forkThread: kiroContractDriver.basicTurn,
 });
 
 const collectTurn = (events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>) =>
@@ -1108,7 +1091,10 @@ describe("KiroAdapterV2 unknown model", () => {
   it.effect("fails the turn with Kiro's own unavailable-model message", () =>
     Effect.gen(function* () {
       const recorded = yield* readProviderReplayTranscript(
-        new URL("../testkit/fixtures/kiro_unknown_model/kiro_transcript.ndjson", import.meta.url),
+        new URL(
+          "../../../testkit/fixtures/kiro_unknown_model/kiro_transcript.ndjson",
+          import.meta.url,
+        ),
       );
       const firstPromptAnswer = recorded.entries.findIndex(
         (entry) =>

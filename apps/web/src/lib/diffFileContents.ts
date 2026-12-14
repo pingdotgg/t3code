@@ -45,7 +45,14 @@ type GetPullRequestDiffFileContents<E> = (request: {
 
 // Mirrors Pierre's splitFileContents so line counts match its hydration.
 function splitLines(contents: string): ReadonlyArray<string> {
-  return contents === "" ? [] : contents.split(/(?<=\n)/);
+  const lines: string[] = [];
+  let start = 0;
+  for (let end = contents.indexOf("\n"); end !== -1; end = contents.indexOf("\n", start)) {
+    lines.push(contents.slice(start, end + 1));
+    start = end + 1;
+  }
+  if (start < contents.length) lines.push(contents.slice(start));
+  return lines;
 }
 
 // Whitespace-insensitive: `git diff -w` prints context lines from only one side.

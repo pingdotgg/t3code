@@ -20,6 +20,7 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
+  usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -181,6 +182,13 @@ describe("new thread model fallback", () => {
 });
 
 describe("pace", () => {
+  it("shows consumed quota and elapsed pace when used display is selected", () => {
+    expect(usageLimitDisplayPercent(80, false)).toBe(80);
+    expect(usageLimitDisplayPercent(80, true)).toBe(20);
+    expect(usageLimitDisplayPercent(40, true)).toBe(60);
+    expect(usageLimitDisplayPercent(100, true)).toBe(0);
+    expect(usageLimitDisplayPercent(0, true)).toBe(100);
+  });
   it("places the clock three fifths through a five-hour window with two hours left", () => {
     expect(elapsedShare(window, now)).toBeCloseTo(0.6);
     expect(paceRemainingPercent(window, now)).toBe(40);
@@ -966,16 +974,16 @@ describe("pooled account columns", () => {
   });
 
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
-    const firstId = unnamed ? "alpha" : "gemini";
+    const firstId = unnamed ? "alpha" : "zeta";
     const firstLabel = unnamed ? "Antigravity" : "Gemini Models";
-    const secondId = unnamed ? "beta" : "3p";
+    const secondId = "beta";
     const secondLabel = unnamed ? "Antigravity" : "Claude and GPT models";
     const antigravity = ProviderDriverKind.make("antigravity");
     const interleaved = [
       {
         id: `${firstId}-weekly`,
         kind: "weekly" as const,
-        label: `${firstLabel} · Weekly`,
+        label: unnamed ? "Antigravity weekly" : "Weekly",
         usedPercent: 55,
         windowDurationMins: 10_080,
       },
@@ -996,7 +1004,7 @@ describe("pooled account columns", () => {
       {
         id: `${secondId}-weekly`,
         kind: "weekly" as const,
-        label: `${secondLabel} · Weekly`,
+        label: unnamed ? "Antigravity weekly" : "Claude and GPT weekly",
         usedPercent: 25,
         windowDurationMins: 10_080,
       },

@@ -327,6 +327,7 @@ const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
   command: new Set(),
   builtin: new Set(),
   timeout: new Set(["-k", "--kill-after", "-s", "--signal"]),
+  arch: new Set(["-arch", "-d", "-e"]),
 };
 PROGRAM_WRAPPERS.gtimeout = PROGRAM_WRAPPERS.timeout!;
 
@@ -407,7 +408,8 @@ function forEachCommand(
       visit(node as Command);
       break;
     case "CommandExpansion":
-    case "ProcessSubstitution": {
+    case "ProcessSubstitution":
+    case "ArithmeticCommandExpansion": {
       const { script } = node as Extract<WordPart, { type: "CommandExpansion" }>;
       if (script && !script.errors?.length && script.source === undefined) {
         forEachCommand(script.commands, visit, seen);
@@ -415,9 +417,10 @@ function forEachCommand(
       return;
     }
   }
-  // Word parts are lazy getters, which Object.values skips.
-  if ("parts" in node) forEachCommand(node.parts, visit, seen);
-  for (const value of Object.values(node)) {
+  // unbash builds children like Word.parts and Assignment.value in lazy getters, which
+  // Object.values skips; its node classes list them all in toJSON.
+  const { toJSON } = node as { toJSON?: () => object };
+  for (const value of Object.values(toJSON ? toJSON.call(node) : node)) {
     if (typeof value === "object") forEachCommand(value, visit, seen);
   }
 }
@@ -563,11 +566,17 @@ function interpreterArgs(
         }
         // zsh and ksh attach `-o` names (`-oshwordsplit`).
         const opts = program === "zsh" || program === "ksh" ? flag.split("o", 1)[0]! : flag;
-        // `-c` makes the first operand the script, so more options may follow it.
-        if (interpreter.inline(opts)) shellInline = true;
+        // `-c` makes the first operand the script, so more options may follow it; zsh accepts `+c` too.
+        if (
+          program === "zsh" ? /^[+-][a-zA-Z]*c[a-zA-Z]*$/u.test(opts) : interpreter.inline(opts)
+        ) {
+          shellInline = true;
+        }
         // `-s` reads the script from stdin even with operands.
         if (/^[+-][a-zA-Z]*s[a-zA-Z]*$/u.test(opts)) useStdin = opts[0] === "-";
         if (value === undefined) index += shellOptionValues(program, flag);
+        // zsh `-b`/`+b` ends option processing after this bundle.
+        if (program === "zsh" && /^[+-][a-zA-Z]*b[a-zA-Z]*$/u.test(opts)) optionsEnded = true;
         continue;
       }
       const optionalInline = interpreter.optionalInline?.has(name);

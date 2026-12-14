@@ -1,6 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  ComposerContextId,
   ContextTransferId,
+  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderInstanceId,
@@ -19,7 +22,10 @@ import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
-const layerTest = ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer));
+const layerTest = ContextHandoffService.layer.pipe(
+  Layer.provide(IdAllocator.layer),
+  Layer.provide(NodeCrypto.layerSecureRandom),
+);
 
 function importedItem(
   input:
@@ -126,10 +132,42 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
 });
 
 it.layer(layerTest)("ContextHandoffService token cap", (it) => {
-  it.effect("retains a long reply within the configured token cap", () =>
+  it.effect("keeps a long answer and its Reply link within the token cap", () =>
     Effect.gen(function* () {
       const service = yield* ContextHandoffService.ContextHandoffServiceV2;
       const replyText = "Detailed plan.\n".repeat(1_400);
+      const answer = importedItem({
+        role: "assistant",
+        id: "long-reply",
+        text: replyText,
+        ordinal: 2,
+      });
+      const reply = importedItem({
+        role: "user",
+        id: "reply",
+        text: "[Plan](t3-context://v1/response/plan) Use that.",
+        ordinal: 3,
+      });
+      if (reply.type !== "user_message") return assert.fail("Expected a user message");
+      const response = {
+        version: 1,
+        kind: "response",
+        contextId: ComposerContextId.make("plan"),
+        label: "Plan",
+        itemId: answer.id,
+        citation: {
+          version: 1,
+          environmentId: EnvironmentId.make("local"),
+          threadId: answer.threadId,
+          messageId: MessageId.make("message:long-reply"),
+          text: "Detailed plan.",
+          start: 0,
+          end: 14,
+          prefix: "",
+          suffix: "",
+        },
+      } as const;
+      const removed = { ...response, contextId: ComposerContextId.make("removed") };
       const handoff = yield* service.prepareProviderHandoff({
         threadId: ThreadId.make("thread:legacy-context"),
         targetRunId: RunId.make("run:handoff"),
@@ -143,12 +181,18 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         strategy: "full_thread_summary",
         items: [
           importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 }),
-          importedItem({ role: "assistant", id: "long-reply", text: replyText, ordinal: 2 }),
+          answer,
+          { ...reply, context: { version: 1, records: [response, removed] } },
         ],
       });
       assert.deepEqual(
         handoff.history?.messages.map((message) => message.text),
-        ["Write a plan", replyText],
+        [
+          "Write a plan",
+          replyText,
+          reply.text +
+            '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
+        ],
       );
       assert.equal(handoff.history?.omittedItems, 0);
     }),

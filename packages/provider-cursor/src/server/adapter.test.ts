@@ -1,52 +1,43 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A loopback fake of Cursor's backend drives the real SDK.
+// oxlint-disable effecttsgo/node-builtin-import -- A loopback fake of Cursor's backend drives the real SDK.
 import * as NodeHttp from "node:http";
 
+import { Agent, type InteractionUpdate } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { Agent, type InteractionUpdate } from "@cursor/sdk";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import {
   CheckpointId,
   EnvironmentId,
   MessageId,
+  type ModelSelection,
   NodeId,
   type OrchestrationV2ProviderTurn,
-  ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as ChildProcess from "effect/process/ChildProcess";
-import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
 import { vi } from "vite-plus/test";
 
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import {
-  cursorMcpServers,
-  cursorRuntimeAgentPolicy,
-  makeCursorAgentOptions,
-  makeCursorAdapterV2,
-} from "./adapter.ts";
+import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
+import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCursorRunner.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
@@ -61,287 +52,203 @@ const cursorBackendUrl = await vi.hoisted(async () => {
   return url;
 });
 
+type ToolCallPayload = Extract<
+  InteractionUpdate,
+  { readonly type: "tool-call-completed" }
+>["toolCall"];
+type CursorTaskUpdate = Extract<
+  InteractionUpdate,
+  { readonly type: "tool-call-delta" }
+>["taskUpdate"];
+
+const CURSOR_INSTANCE = ProviderInstanceId.make("cursor");
+
+const toolDelta = (
+  type: "partial-tool-call" | "tool-call-started" | "tool-call-completed",
+  callId: string,
+  toolCall: ToolCallPayload,
+  modelCallId = "native-model-call",
+): InteractionUpdate => ({ type, modelCallId, callId, toolCall }) as InteractionUpdate;
+
+const toolOk = (callId: string, type: string, args: Record<string, unknown>, value: unknown) =>
+  toolDelta("tool-call-completed", callId, {
+    type,
+    args,
+    result: { status: "success", value },
+  } as ToolCallPayload);
+
+const toolErr = (callId: string, type: string, args: Record<string, unknown>, error: string) =>
+  toolDelta("tool-call-completed", callId, {
+    type,
+    args,
+    result: { status: "error", error },
+  } as ToolCallPayload);
+
+const readTool = (filePath: string, content?: string, totalLines = 1) =>
+  ({
+    type: "read",
+    args: { path: filePath },
+    ...(content === undefined
+      ? {}
+      : {
+          result: { status: "success", value: { fileSize: content.length, content, totalLines } },
+        }),
+  }) as ToolCallPayload;
+
+const lsNode = (
+  absPath: string,
+  childrenFiles: ReadonlyArray<string> = [],
+  childrenDirs: ReadonlyArray<Record<string, unknown>> = [],
+) => ({
+  absPath,
+  childrenDirs,
+  childrenFiles: childrenFiles.map((name) => ({ name })),
+  childrenWereProcessed: true,
+  fullSubtreeExtensionCounts: {},
+  numFiles: 0,
+});
+
+const savedReadStep = (toolCallId: string, filePath: string) => ({
+  toolCall: { toolCallId, readToolCall: { args: { path: filePath }, result: { success: {} } } },
+});
+
+const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
+  threadId: ThreadId,
+  options: {
+    readonly browserToolsAvailable?: boolean;
+    readonly capabilities?: ReadonlyArray<string>;
+  } = {},
+) {
+  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  yield* mcpSessions.set({
+    environmentId: EnvironmentId.make(`env-${threadId}`),
+    threadId,
+    providerSessionId: `session-${threadId}`,
+    providerInstanceId: CURSOR_INSTANCE,
+    endpoint: "http://127.0.0.1:43123/mcp",
+    authorizationHeader: "Bearer synthetic-cursor-token",
+    browserToolsAvailable: options.browserToolsAvailable ?? true,
+    ...(options.capabilities === undefined
+      ? {}
+      : { capabilities: new Set(options.capabilities as ReadonlyArray<"device" | "preview">) }),
+  });
+  return mcpSessions;
+});
+
 describe("CursorAdapterV2", () => {
   it.effect.each([
-    { status: "finished", model: undefined, lateModel: undefined },
-    { status: "cancelled", model: "claude-opus-4-6", lateModel: undefined },
-    { status: "error", model: "custom-fable", lateModel: undefined },
-  ] as const)(
-    "projects Cursor tasks and unfinished tools: $status, late model $lateModel",
-    ({ status, model, lateModel }) =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const workspace = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "cursor-v2-lifecycle-",
-        });
-        const instanceId = ProviderInstanceId.make("cursor");
-        const threadId = ThreadId.make("cursor-lifecycle-thread");
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        yield* mcpSessions.set({
-          environmentId: EnvironmentId.make("cursor-lifecycle-environment"),
-          threadId,
-          providerSessionId: "cursor-lifecycle-session",
-          providerInstanceId: instanceId,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer synthetic-cursor-token",
-          browserToolsAvailable: true,
-        });
-        let sentWithMcpOverride = true;
-        const modelSelection = { instanceId, model: "composer-2.5" };
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: workspace,
-        });
-        const adapter = yield* makeCursorAdapterV2({
-          instanceId,
-          environment: { HOME: workspace },
-        }).pipe(
-          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-            assertComplete: Effect.void,
-            open: () =>
-              Effect.succeed({
-                agentId: "native-cursor-lifecycle",
-                listMessages: Effect.succeed([]),
-                close: Effect.void,
-                send: (input) =>
-                  Effect.gen(function* () {
-                    sentWithMcpOverride = Object.hasOwn(input.options ?? {}, "mcpServers");
-                    // Recorded tasks stream partial args before start, then end without completion; live runs cannot force this.
-                    const taskToolCall = {
-                      type: "task" as const,
-                      args: {
-                        description: "Review",
-                        prompt: "Review the code.",
-                        subagentType: { kind: "unspecified" },
-                        ...(model === undefined ? {} : { model }),
-                        agentId: "cursor-task-agent",
-                        mode: "unspecified" as const,
-                      },
-                    };
-                    const updates =
-                      lateModel !== undefined
-                        ? (["tool-call-started", "tool-call-completed"] as const)
-                        : (["partial-tool-call", "tool-call-started"] as const);
-                    for (const type of updates) {
-                      yield* input.onDelta!({
-                        type,
-                        modelCallId: "model-call",
-                        callId: "task-call",
-                        toolCall: {
-                          ...taskToolCall,
-                          args: {
-                            ...taskToolCall.args,
-                            ...(type === "tool-call-completed"
-                              ? { model: lateModel ?? undefined }
-                              : {}),
-                          },
-                        },
-                      });
-                    }
-                    const readUpdates: ReadonlyArray<InteractionUpdate> = [
-                      {
-                        type: "tool-call-started",
-                        modelCallId: "native-model-call",
-                        callId: "read-secret",
-                        toolCall: { type: "read", args: { path: "secret.txt" } },
-                      },
-                      ...(["tool-call-started", "tool-call-completed"] as const).map((type) => ({
-                        type,
-                        modelCallId: "native-model-call",
-                        callId: "read-open",
-                        toolCall: {
-                          type: "read" as const,
-                          args: { path: "open.txt" },
-                          ...(type === "tool-call-completed"
-                            ? {
-                                result: {
-                                  status: "success" as const,
-                                  value: { fileSize: 3, content: "ok\n", totalLines: 1 },
-                                },
-                              }
-                            : {}),
-                        },
-                      })),
-                      {
-                        type: "tool-call-completed",
-                        modelCallId: "native-model-call",
-                        callId: "shell-exit-1",
-                        toolCall: {
-                          type: "shell",
-                          args: { command: "vp test" },
-                          result: {
-                            status: "success",
-                            value: {
-                              exitCode: 1,
-                              signal: "",
-                              stdout: "",
-                              stderr: "1 failed",
-                              executionTime: 1,
-                            },
-                          },
-                        },
-                      },
-                    ];
-                    for (const update of readUpdates) {
-                      yield* input.onDelta!(update);
-                    }
-                    return {
-                      agentId: "native-cursor-lifecycle",
-                      runId: "native-cursor-run",
-                      wait: Effect.succeed({
-                        id: "native-cursor-run",
-                        requestId: "native-request",
-                        status,
-                        model: { id: "composer-2.5" },
-                        durationMs: 1,
-                      }),
-                      cancel: Effect.void,
-                    };
-                  }).pipe(Effect.orDie),
-              }),
-          }),
-          Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-        );
-        const runtime = yield* adapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("cursor-lifecycle-session"),
-          modelSelection,
-          runtimePolicy,
-        });
-        const providerThread = yield* runtime.ensureThread({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-        });
-        assert.equal(providerThread.nativeMetadata?.cursorStoreCwd, workspace);
-        const now = yield* DateTime.now;
-        yield* runtime.startTurn({
-          threadId,
-          providerThread,
-          modelSelection,
-          runtimePolicy,
-          runId: RunId.make("cursor-lifecycle-run"),
-          runOrdinal: 1,
-          providerTurnOrdinal: 1,
-          attemptId: RunAttemptId.make("cursor-lifecycle-attempt"),
-          rootNodeId: NodeId.make("cursor-lifecycle-root"),
-          appThread: {
-            id: threadId,
-            projectId: ProjectId.make("cursor-lifecycle-project"),
-            createdBy: "user",
-            creationSource: "web",
-            title: "Cursor lifecycle",
-            providerInstanceId: instanceId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: providerThread.id,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-          message: {
-            messageId: MessageId.make("cursor-lifecycle-message"),
-            createdBy: "user",
-            creationSource: "web",
-            text: "Review the code.",
-            attachments: [],
-          },
-        });
-        const events = yield* runtime.events.pipe(
-          Stream.takeUntil((event) => event.type === "turn.terminal"),
-          Stream.runCollect,
-        );
-        assert.isTrue(sentWithMcpOverride);
-        const rows = events.filter((event) => event.type === "subagent.updated");
-        assert.equal(rows[0]?.subagent.status, "running");
-        assert.equal(rows[0]?.subagent.model, model ?? null);
-        assert.equal(rows.at(-1)?.subagent.model, lateModel ?? model ?? null);
-        assert.equal(
-          rows.at(-1)?.subagent.status,
-          lateModel !== undefined
-            ? "completed"
-            : status === "finished"
-              ? "idle"
-              : status === "cancelled"
-                ? "cancelled"
-                : "failed",
-        );
-        assert.isNotNull(rows.at(-1)?.subagent.completedAt);
-        const unfinished =
-          status === "finished" ? "interrupted" : status === "error" ? "failed" : "cancelled";
-        const finalReads = new Map<string, { status: string; output: unknown; done: boolean }>();
-        for (const event of events) {
-          if (
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "dynamic_tool" &&
-            event.turnItem.toolName === "Read"
-          ) {
-            finalReads.set(String(event.turnItem.title), {
-              status: event.turnItem.status,
-              output: event.turnItem.output,
-              done: event.turnItem.completedAt !== null,
-            });
+    { status: "finished", model: undefined },
+    { status: "cancelled", model: "claude-opus-4-6" },
+    { status: "error", model: "custom-fable" },
+  ] as const)("projects Cursor tasks and unfinished tools: $status", ({ status, model }) =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("cursor-lifecycle-thread");
+      yield* seedMcpSession(threadId);
+      let sentWithMcpOverride = false;
+      const { workspace, harness, thread } = yield* openCursorHarness({
+        threadId,
+        agentId: "native-cursor-lifecycle",
+        onSend: Effect.fn("CursorLifecycle.onSend")(function* ({ input, emitDelta, agentId }) {
+          sentWithMcpOverride = Object.hasOwn(input.options ?? {}, "mcpServers");
+          // Recorded tasks stream partial args before start, then end without completion.
+          const taskCall = {
+            type: "task",
+            args: {
+              description: "Review",
+              prompt: "Review the code.",
+              subagentType: { kind: "unspecified" },
+              ...(model ? { model } : {}),
+              agentId: "cursor-task-agent",
+              mode: "unspecified",
+            },
+          } as ToolCallPayload;
+          for (const update of [
+            toolDelta("partial-tool-call", "task-call", taskCall, "model-call"),
+            toolDelta("tool-call-started", "task-call", taskCall, "model-call"),
+            toolDelta("tool-call-started", "read-secret", readTool("secret.txt")),
+            toolDelta("tool-call-started", "read-open", readTool("open.txt")),
+            toolDelta("tool-call-completed", "read-open", readTool("open.txt", "ok\n")),
+            toolOk(
+              "shell-exit-1",
+              "shell",
+              { command: "vp test" },
+              { exitCode: 1, signal: "", stdout: "", stderr: "1 failed", executionTime: 1 },
+            ),
+          ]) {
+            yield* emitDelta(update);
           }
-        }
-        const finalNodes = new Map<string, string>();
-        for (const event of events) {
-          if (event.type === "node.updated" && event.node.kind === "tool_call") {
-            finalNodes.set(String(event.node.nativeItemRef?.nativeId), event.node.status);
-          }
-        }
-        assert.deepEqual(Object.fromEntries(finalReads), {
+          return {
+            agentId,
+            runId: "native-cursor-run",
+            wait: Effect.succeed(cursorRunResult(status)),
+            cancel: Effect.void,
+          };
+        }),
+      });
+      assert.equal(thread.currentProviderThread().nativeMetadata?.cursorStoreCwd, workspace);
+      yield* thread.turn("Review the code.");
+      assert.isTrue(sentWithMcpOverride);
+
+      const rows = harness.eventsOf("subagent.updated");
+      assert.equal(rows[0]?.subagent.status, "running");
+      assert.equal(rows[0]?.subagent.model, model ?? null);
+      assert.equal(rows.at(-1)?.subagent.model, model ?? null);
+      assert.equal(
+        rows.at(-1)?.subagent.status,
+        status === "finished" ? "idle" : status === "cancelled" ? "cancelled" : "failed",
+      );
+      assert.isNotNull(rows.at(-1)?.subagent.completedAt);
+
+      const unfinished =
+        status === "finished" ? "interrupted" : status === "error" ? "failed" : "cancelled";
+      assert.deepEqual(
+        Object.fromEntries(
+          harness
+            .turnItems()
+            .flatMap((item) =>
+              item.type === "dynamic_tool" && item.toolName === "Read"
+                ? [
+                    [
+                      String(item.title),
+                      { status: item.status, output: item.output, done: item.completedAt !== null },
+                    ] as const,
+                  ]
+                : [],
+            ),
+        ),
+        {
           "Read secret.txt": { status: unfinished, output: undefined, done: true },
           "Read open.txt": {
             status: "completed",
             output: { fileSize: 3, content: "ok\n", totalLines: 1 },
             done: true,
           },
-        });
-        assert.deepEqual(Object.fromEntries(finalNodes), {
-          "read-secret": unfinished,
-          "read-open": "completed",
-          "shell-exit-1": "failed",
-        });
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
+        },
+      );
+      assert.deepEqual(
+        Object.fromEntries(
+          harness
+            .eventsOf("node.updated")
+            .filter((event) => event.node.kind === "tool_call")
+            .map((event) => [String(event.node.nativeItemRef?.nativeId), event.node.status]),
         ),
-      ),
+        { "read-secret": unfinished, "read-open": "completed", "shell-exit-1": "failed" },
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  const noProgressMsg = "Agent turn stopped after repeated resume attempts made no progress";
   it.effect.each([
     {
       reason: "the SDK's detailed plan usage limit code",
-      wait: Effect.succeed({
-        id: "native-cursor-run",
-        status: "error" as const,
-        error: { message: "You've hit your usage limit", code: "PRO_USER_USAGE_LIMIT" },
-      }),
+      runError: { message: "You've hit your usage limit", code: "PRO_USER_USAGE_LIMIT" },
       failure: { class: "usage_limit", message: "You've hit your usage limit" },
     },
     {
       reason: "the error Cursor's run ended with",
-      wait: Effect.succeed({
-        id: "native-cursor-run",
-        requestId: "native-request",
-        status: "error" as const,
-        error: {
-          message: "Model Blocked Please ask your admin to enable access to Claude Fable 5.",
-        },
-        model: { id: "claude-fable-5" },
-        durationMs: 1,
-      }),
+      runError: {
+        message: "Model Blocked Please ask your admin to enable access to Claude Fable 5.",
+      },
       failure: {
         class: "provider_error",
         message: "Model Blocked Please ask your admin to enable access to Claude Fable 5.",
@@ -349,15 +256,10 @@ describe("CursorAdapterV2", () => {
     },
     {
       reason: "the SDK rate limit that broke the run",
-      wait: Effect.fail(
-        new CursorAgentSdk.CursorAgentSdkRunnerError({
-          method: "run.wait",
-          cause: Object.assign(new Error("Too many requests"), {
-            code: "resource_exhausted",
-            status: 429,
-          }),
-        }),
-      ),
+      rejectCause: Object.assign(new Error("Too many requests"), {
+        code: "resource_exhausted",
+        status: 429,
+      }),
       failure: {
         class: "usage_limit",
         message:
@@ -371,13 +273,6 @@ describe("CursorAdapterV2", () => {
         { type: "step-completed", stepId: 1, stepDurationMs: 1 },
         { type: "text-delta", text: "Error: RetriableError: WritableIterable is closed" },
       ] satisfies ReadonlyArray<InteractionUpdate>,
-      wait: Effect.succeed({
-        id: "native-cursor-run",
-        requestId: "native-request",
-        status: "finished" as const,
-        model: { id: "claude-fable-5" },
-        durationMs: 1,
-      }),
       failure: {
         class: "transport_error",
         message: "Error: RetriableError: WritableIterable is closed",
@@ -385,22 +280,14 @@ describe("CursorAdapterV2", () => {
     },
     {
       reason: "no failure when Cursor's resume after the turn ended made no progress",
-      // Cursor's SDK resumed from an older checkpoint after the answer was
-      // delivered, regenerated the closing, then gave up on the run.
+      // Cursor's SDK resumed from an older checkpoint after the answer was delivered, then gave up.
       updates: [
         { type: "text-delta", text: "The answer." },
         { type: "turn-ended" },
         { type: "text-delta", text: "A regenerated closing." },
         { type: "turn-ended" },
       ] satisfies ReadonlyArray<InteractionUpdate>,
-      wait: Effect.succeed({
-        id: "native-cursor-run",
-        requestId: "native-request",
-        status: "error" as const,
-        error: { message: "Agent turn stopped after repeated resume attempts made no progress" },
-        model: { id: "claude-fable-5" },
-        durationMs: 1,
-      }),
+      runError: { message: noProgressMsg },
       failure: null,
     },
     {
@@ -410,37 +297,20 @@ describe("CursorAdapterV2", () => {
         { type: "turn-ended" },
         { type: "text-delta", text: "Following up on the stop hook." },
       ] satisfies ReadonlyArray<InteractionUpdate>,
-      wait: Effect.succeed({
-        id: "native-cursor-run",
-        requestId: "native-request",
-        status: "error" as const,
-        error: { message: "Agent turn stopped after repeated resume attempts made no progress" },
-        model: { id: "claude-fable-5" },
-        durationMs: 1,
-      }),
-      failure: {
-        class: "provider_error",
-        message: "Agent turn stopped after repeated resume attempts made no progress",
-      },
+      runError: { message: noProgressMsg },
+      failure: { class: "provider_error", message: noProgressMsg },
     },
     {
       reason: "no answer from a resume after the turn ended that made no progress",
       updates: [{ type: "turn-ended" }] satisfies ReadonlyArray<InteractionUpdate>,
-      wait: Effect.succeed({
-        id: "native-cursor-run",
-        requestId: "native-request",
-        status: "error" as const,
-        error: { message: "Agent turn stopped after repeated resume attempts made no progress" },
-        result: "A regenerated closing.",
-        model: { id: "claude-fable-5" },
-        durationMs: 1,
-      }),
+      runError: { message: noProgressMsg },
+      resultText: "A regenerated closing.",
       failure: null,
-      answers: [],
+      answers: [] as ReadonlyArray<string>,
     },
     {
       reason: "the token usage Cursor reported",
-      // Cursor's inputTokens already include cache reads and writes.
+      // Cursor's inputTokens already include cache reads and writes; checkpoint holds context fill.
       updates: [
         { type: "text-delta", text: "Done." },
         {
@@ -453,13 +323,6 @@ describe("CursorAdapterV2", () => {
           },
         },
       ] satisfies ReadonlyArray<InteractionUpdate>,
-      wait: Effect.succeed({
-        id: "native-cursor-run",
-        requestId: "native-request",
-        status: "finished" as const,
-        model: { id: "claude-fable-5" },
-        durationMs: 1,
-      }),
       failure: null,
       usage: {
         inputTokens: 31_961,
@@ -467,595 +330,251 @@ describe("CursorAdapterV2", () => {
         cacheCreationTokens: 31_955,
         outputTokens: 181,
       },
-      // The checkpoint holds the context fill; billed input counts every step.
       contextFill: { usedTokens: 8_304, maxTokens: 200_000 },
     },
-  ])("ends the turn with $reason", ({ updates = [], wait, failure, answers, usage, contextFill }) =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "cursor-v2-failure-",
-      });
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-failure-thread");
-      const modelSelection = { instanceId, model: "claude-fable-5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: () =>
-            Effect.succeed({
-              agentId: "native-cursor-failure",
-              listMessages: Effect.succeed([]),
-              readContextUsage: Effect.succeed(contextFill),
-              close: Effect.void,
-              send: (input) =>
-                Effect.gen(function* () {
-                  for (const update of updates) {
-                    yield* input.onDelta!(update).pipe(Effect.orDie);
-                  }
-                  return {
-                    agentId: "native-cursor-failure",
-                    runId: "native-cursor-run",
-                    wait,
-                    cancel: Effect.void,
-                  };
+  ])(
+    "ends the turn with $reason",
+    ({ updates = [], runError, rejectCause, resultText, failure, answers, usage, contextFill }) =>
+      Effect.gen(function* () {
+        const wait =
+          rejectCause !== undefined
+            ? Effect.fail(
+                new CursorAgentSdk.CursorAgentSdkRunnerError({
+                  method: "run.wait",
+                  cause: rejectCause,
                 }),
-            }),
-        }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-failure-session"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      yield* runtime.startTurn({
-        threadId,
-        providerThread,
-        modelSelection,
-        runtimePolicy,
-        runId: RunId.make("cursor-failure-run"),
-        runOrdinal: 1,
-        providerTurnOrdinal: 1,
-        attemptId: RunAttemptId.make("cursor-failure-attempt"),
-        rootNodeId: NodeId.make("cursor-failure-root"),
-        appThread: {
-          id: threadId,
-          projectId: ProjectId.make("cursor-failure-project"),
-          createdBy: "user",
-          creationSource: "web",
-          title: "Cursor failure",
-          providerInstanceId: instanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: providerThread.id,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-        message: {
-          messageId: MessageId.make("cursor-failure-message"),
-          createdBy: "user",
-          creationSource: "web",
-          text: "hi",
-          attachments: [],
-        },
-      });
-      const events = yield* runtime.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-      );
-      const terminal = events.find((event) => event.type === "turn.terminal");
-      assert.equal(terminal?.status, failure === null ? "completed" : "failed");
-      assert.equal(terminal?.failure?.class, failure?.class);
-      assert.equal(terminal?.failure?.message, failure?.message);
-      if (answers !== undefined) {
-        assert.deepEqual(
-          events.flatMap((event) =>
-            event.type === "message.updated" && event.message.role === "assistant"
-              ? [event.message.text]
-              : [],
-          ),
-          answers,
-        );
-      }
-      if (usage !== undefined) {
-        const completedTurn = events.findLast(
-          (event) =>
-            event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
-        );
-        assert(completedTurn?.type === "provider_turn.updated");
-        assert.deepInclude(completedTurn.providerTurn.turnTokenUsage, usage);
-        assert.deepInclude(completedTurn.providerTurn.tokenUsage, contextFill);
-      }
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+              )
+            : Effect.succeed(
+                cursorRunResult(runError ? "error" : "finished", {
+                  model: { id: "claude-fable-5" },
+                  ...(runError ? { error: runError } : {}),
+                  ...(resultText ? { result: resultText } : {}),
+                }),
+              );
+        const { harness, thread } = yield* openCursorHarness({
+          model: "claude-fable-5",
+          agentId: "native-cursor-failure",
+          readContextUsage: Effect.succeed(contextFill),
+          onSend: Effect.fn("CursorOutcome.onSend")(function* ({ emitDelta, agentId }) {
+            for (const update of updates) yield* emitDelta(update);
+            return { agentId, runId: "native-cursor-run", wait, cancel: Effect.void };
+          }),
+        });
+        const { terminal } = yield* thread.turn("hi");
+        assert.equal(terminal.status, failure === null ? "completed" : "failed");
+        assert.equal(terminal.failure?.class, failure?.class);
+        assert.equal(terminal.failure?.message, failure?.message);
+        if (answers !== undefined) {
+          assert.deepEqual(
+            harness
+              .eventsOf("message.updated")
+              .filter((event) => event.message.role === "assistant")
+              .map((event) => event.message.text),
+            answers,
+          );
+        }
+        if (usage !== undefined) {
+          const completed = harness.providerTurns().find((t) => t.completedAt !== null);
+          assert.isDefined(completed);
+          assert.deepInclude(completed.turnTokenUsage, usage);
+          assert.deepInclude(completed.tokenUsage, contextFill);
+        }
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-errors-" });
       const summarizeRequests: Array<boolean> = [];
-      let sendCalls = 0;
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-transport-error-thread");
-      const modelSelection = { instanceId, model: "composer-2.5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: () =>
-            Effect.succeed({
-              agentId: "native-cursor-error",
-              listMessages: Effect.succeed([]),
-              close: Effect.void,
-              send: (input) =>
-                Effect.sync(() => {
-                  sendCalls += 1;
-                  summarizeRequests.push(input.summarize === true);
-                  const runId = `native-cursor-run-${sendCalls}`;
-                  return {
-                    agentId: "native-cursor-error",
-                    runId,
-                    wait: Effect.succeed({
-                      id: runId,
-                      requestId: `native-request-${sendCalls}`,
-                      status: "finished" as const,
-                      model: { id: "composer-2.5" },
-                      durationMs: 1,
-                      result:
-                        sendCalls === 1
-                          ? "Error: RetriableError: WritableIterable is closed"
-                          : "Summary of the conversation so far",
-                    }),
-                    cancel: Effect.void,
-                  };
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-error",
+        onSend: ({ input, agentId, runId, sendIndex }) =>
+          Effect.sync(() => {
+            summarizeRequests.push(input.summarize === true);
+            return {
+              agentId,
+              runId,
+              wait: Effect.succeed(
+                cursorRunResult("finished", {
+                  id: runId,
+                  requestId: `native-request-${sendIndex}`,
+                  result:
+                    sendIndex === 1
+                      ? "Error: RetriableError: WritableIterable is closed"
+                      : "Summary of the conversation so far",
                 }),
-            }),
-        }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-error-session"),
-        modelSelection,
-        runtimePolicy,
+              ),
+              cancel: Effect.void,
+            };
+          }),
       });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      const appThread = {
-        id: threadId,
-        projectId: ProjectId.make("cursor-error-project"),
-        createdBy: "user" as const,
-        creationSource: "web" as const,
-        title: "Cursor transport failure",
-        providerInstanceId: instanceId,
-        modelSelection,
-        runtimeMode: "full-access" as const,
-        interactionMode: "default" as const,
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: providerThread.id,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-      };
-      yield* runtime.startTurn({
-        threadId,
-        providerThread,
-        modelSelection,
-        runtimePolicy,
-        runId: RunId.make("cursor-error-run"),
-        runOrdinal: 1,
-        providerTurnOrdinal: 1,
-        attemptId: RunAttemptId.make("cursor-error-attempt"),
-        rootNodeId: NodeId.make("cursor-error-root"),
-        appThread,
-        message: {
-          messageId: MessageId.make("cursor-error-message"),
-          createdBy: "user",
-          creationSource: "web",
-          text: "continue",
-          attachments: [],
-        },
-      });
-      const first = yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "turn.terminal"),
-        Stream.runHead,
-      );
-      assert.isTrue(Option.isSome(first));
-      if (Option.isSome(first)) {
-        assert.equal(first.value.status, "failed");
-        assert.equal(first.value.failure?.class, "transport_error");
-      }
+      const first = yield* thread.turn("continue");
+      assert.equal(first.terminal.status, "failed");
+      assert.equal(first.terminal.failure?.class, "transport_error");
 
-      assert.isDefined(runtime.compactThread);
-      yield* runtime.compactThread!({
-        threadId,
-        providerThread,
-        modelSelection,
-        runtimePolicy,
-        runId: RunId.make("cursor-compact-run"),
-        runOrdinal: 2,
-        providerTurnOrdinal: 2,
-        attemptId: RunAttemptId.make("cursor-compact-attempt"),
-        rootNodeId: NodeId.make("cursor-compact-root"),
-        appThread,
-        message: {
-          messageId: MessageId.make("cursor-compact-message"),
-          createdBy: "user",
-          creationSource: "web",
-          text: "ignored by compactThread",
-          attachments: [],
-        },
-      });
-      const compactionEvents = yield* runtime.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-      );
+      const beforeCompact = harness.events().length;
+      yield* (yield* thread.compact("ignored by compactThread")).awaitTerminal();
       assert.deepEqual(summarizeRequests, [false, true]);
-      assert.notInclude(JSON.stringify(compactionEvents), "Summary of the conversation so far");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+      assert.notInclude(
+        JSON.stringify(harness.events().slice(beforeCompact)),
+        "Summary of the conversation so far",
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("marks failed turns as promptDropped only when Cursor did not checkpoint the run", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "cursor-v2-dropped-",
-      });
       const checkpointedRuns = new Set<string>();
-      let sendCalls = 0;
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-dropped-thread");
-      const modelSelection = { instanceId, model: "gemini-4-neon" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
+      const { harness, thread } = yield* openCursorHarness({
+        model: "gemini-4-neon",
+        agentId: "native-cursor-dropped",
+        runCheckpointed: (runId) =>
+          Effect.succeed(runId !== undefined && checkpointedRuns.has(runId)),
+        onSend: ({ agentId, runId }) =>
+          Effect.succeed({
+            agentId,
+            runId,
+            cancel: Effect.void,
+            wait: Effect.succeed(
+              cursorRunResult("error", {
+                id: runId,
+                error: {
+                  message:
+                    'AI Model Not Found Invalid parameters for registry model: "gemini-4-neon"',
+                },
+              }),
+            ),
+          }),
       });
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: () =>
-            Effect.succeed({
-              agentId: "native-cursor-dropped",
-              listMessages: Effect.succeed([]),
-              close: Effect.void,
-              runCheckpointed: (runId) =>
-                Effect.succeed(runId !== undefined && checkpointedRuns.has(runId)),
-              send: () =>
-                Effect.sync(() => {
-                  sendCalls += 1;
-                  const runId = `native-cursor-run-${sendCalls}`;
-                  return {
-                    agentId: "native-cursor-dropped",
-                    runId,
-                    cancel: Effect.void,
-                    wait: Effect.succeed({
-                      id: runId,
-                      status: "error" as const,
-                      error: {
-                        message:
-                          'AI Model Not Found Invalid parameters for registry model: "gemini-4-neon"',
-                      },
-                    }),
-                  };
-                }),
-            }),
-          textGenerate: () => Effect.die("unused"),
-        }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-dropped-session"),
-        modelSelection,
-        runtimePolicy,
+      const runFailed = Effect.fn("CursorDropped.runFailed")(function* () {
+        const { turn, terminal } = yield* thread.turn("Resume");
+        const providerTurn = harness.providerTurns().find((t) => t.runAttemptId === turn.attemptId);
+        return { terminal, providerTurn };
       });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      const appThread = {
-        id: threadId,
-        projectId: ProjectId.make("cursor-dropped-project"),
-        createdBy: "user" as const,
-        creationSource: "web" as const,
-        title: "Cursor dropped prompt",
-        providerInstanceId: instanceId,
-        modelSelection,
-        runtimeMode: "full-access" as const,
-        interactionMode: "default" as const,
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: providerThread.id,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-      };
-      const runFailed = (ordinal: number) =>
-        Effect.gen(function* () {
-          yield* runtime.startTurn({
-            threadId,
-            providerThread,
-            modelSelection,
-            runtimePolicy,
-            runId: RunId.make(`cursor-dropped-run-${ordinal}`),
-            runOrdinal: ordinal,
-            providerTurnOrdinal: ordinal,
-            attemptId: RunAttemptId.make(`cursor-dropped-attempt-${ordinal}`),
-            rootNodeId: NodeId.make(`cursor-dropped-root-${ordinal}`),
-            appThread,
-            message: {
-              messageId: MessageId.make(`cursor-dropped-message-${ordinal}`),
-              createdBy: "user",
-              creationSource: "web",
-              text: "Resume",
-              attachments: [],
-            },
-          });
-          const events = yield* runtime.events.pipe(
-            Stream.takeUntil((event) => event.type === "turn.terminal"),
-            Stream.runCollect,
-          );
-          const terminal = events.find((event) => event.type === "turn.terminal");
-          const turn = events.findLast(
-            (event) =>
-              event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
-          );
-          return {
-            terminal: terminal?.type === "turn.terminal" ? terminal : undefined,
-            turn: turn?.type === "provider_turn.updated" ? turn.providerTurn : undefined,
-          };
-        });
 
-      // Uncheckpointed failure: Cursor never persisted the prompt.
-      const uncheckpointed = yield* runFailed(1);
-      assert.equal(uncheckpointed.terminal?.status, "failed");
-      assert.equal(uncheckpointed.terminal?.promptDropped, true);
-      assert.equal(uncheckpointed.turn?.promptDropped, true);
+      const uncheckpointed = yield* runFailed();
+      assert.equal(uncheckpointed.terminal.status, "failed");
+      assert.equal(uncheckpointed.terminal.promptDropped, true);
+      assert.equal(uncheckpointed.providerTurn?.promptDropped, true);
 
-      // Checkpointed failure: Cursor kept the run's prompt in its store.
       checkpointedRuns.add("native-cursor-run-2");
-      const checkpointed = yield* runFailed(2);
-      assert.equal(checkpointed.terminal?.status, "failed");
-      assert.isUndefined(checkpointed.terminal?.promptDropped);
-      assert.isUndefined(checkpointed.turn?.promptDropped);
+      const checkpointed = yield* runFailed();
+      assert.equal(checkpointed.terminal.status, "failed");
+      assert.isUndefined(checkpointed.terminal.promptDropped);
+      assert.isUndefined(checkpointed.providerTurn?.promptDropped);
 
       // After a restart no turn ends to report it, so the next turn start asks instead.
       const kept = (nativeTurnId: string) =>
-        runtime.nativeTurnKept!({ providerThread, nativeTurnId });
+        harness.session.nativeTurnKept!({
+          providerThread: thread.currentProviderThread(),
+          nativeTurnId,
+        });
       assert.isFalse(yield* kept("native-cursor-run-1"));
       assert.isTrue(yield* kept("native-cursor-run-2"));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("sends T3 instructions to each Cursor conversation that lacks them", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-device-" });
+      const threadId = ThreadId.make("cursor-device-thread");
       const sentMessages: Array<string> = [];
+      const sentServers: Array<Record<string, unknown> | undefined> = [];
       const rewoundAfter: Array<string> = [];
       let rewindFails = false;
       let nextRunStatus: "finished" | "error" = "finished";
       let nextSummaryCompleted: { readonly failed?: boolean } | undefined;
       let createdAgents = 0;
-      const sentServers: Array<Record<string, unknown> | undefined> = [];
       let teamBlocksT3 = false;
       let outage = false;
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-device-thread");
-      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+
       const setDeviceAccess = (device: boolean) =>
-        mcpSessions.set({
-          environmentId: EnvironmentId.make("cursor-device-environment"),
-          threadId,
-          providerSessionId: "cursor-device-session",
-          providerInstanceId: instanceId,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer synthetic-cursor-token",
-          browserToolsAvailable: true,
-          capabilities: new Set(device ? ["device"] : []),
-        });
-      const modelSelection = { instanceId, model: "composer-2.5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: (openInput) => {
-            const agentId = openInput.agentId ?? `native-cursor-device-${++createdAgents}`;
-            return Effect.succeed({
-              agentId,
-              listMessages: Effect.succeed([]),
-              close: Effect.void,
-              rewindAfterRun: (runId) =>
-                rewindFails
-                  ? Effect.fail(
-                      new CursorAgentSdk.CursorAgentSdkRunnerError({
-                        method: "agent.rewind",
-                        cause: "store unavailable",
-                      }),
-                    )
-                  : Effect.sync(() => void rewoundAfter.push(runId)),
-              send: (input) =>
-                Effect.suspend(() => {
-                  sentMessages.push(
-                    typeof input.message === "string" ? input.message : input.message.text,
-                  );
-                  sentServers.push(input.options?.mcpServers);
-                  // Like the SDK, team policy covers the agent's own servers as well as the turn's,
-                  // and wraps its InlineMcpServersBlockedError in an UnknownAgentError.
-                  const servers = [openInput.options.mcpServers, input.options?.mcpServers];
-                  if (teamBlocksT3 && servers.some((set) => set?.["t3-code"])) {
-                    const blocked = Object.assign(new Error("Blocked by team policy"), {
-                      name: "InlineMcpServersBlockedError",
-                      servers: [{ name: "t3-code", reason: "teamPolicy" }],
-                    });
-                    return Effect.fail(
-                      new CursorAgentSdk.CursorAgentSdkRunnerError({
-                        method: "run.start",
-                        cause: Object.assign(new Error(blocked.message, { cause: blocked }), {
-                          name: "UnknownAgentError",
-                        }),
-                      }),
-                    );
-                  }
-                  if (outage) {
-                    outage = false;
-                    return Effect.fail(
-                      new CursorAgentSdk.CursorAgentSdkRunnerError({
-                        method: "run.start",
-                        cause: new Error("network unreachable"),
-                      }),
-                    );
-                  }
-                  const runId = `native-cursor-run-${sentMessages.length}`;
-                  const status = nextRunStatus;
-                  const summaryCompleted = nextSummaryCompleted;
-                  nextRunStatus = "finished";
-                  nextSummaryCompleted = undefined;
-                  return Effect.succeed({
-                    agentId,
-                    runId,
-                    wait: Effect.gen(function* () {
-                      if (summaryCompleted !== undefined) {
-                        yield* input.onDelta!({
-                          type: "summary-completed",
-                          ...summaryCompleted,
-                        }).pipe(Effect.orDie);
-                      }
-                      return {
-                        id: runId,
-                        requestId: `native-request-${sentMessages.length}`,
-                        status,
-                        ...(status === "error" ? { error: { message: "transient failure" } } : {}),
-                        model: { id: input.options?.model?.id ?? "composer-2.5" },
-                        durationMs: 1,
-                      };
+        seedMcpSession(threadId, { capabilities: device ? ["device", "preview"] : [] });
+
+      const { harness, thread } = yield* openCursorHarness({
+        threadId,
+        open: (openInput) => {
+          const agentId = openInput.agentId ?? `native-cursor-device-${++createdAgents}`;
+          return Effect.succeed({
+            agentId,
+            listMessages: Effect.succeed([]),
+            close: Effect.void,
+            rewindAfterRun: (runId) =>
+              rewindFails
+                ? Effect.fail(
+                    new CursorAgentSdk.CursorAgentSdkRunnerError({
+                      method: "agent.rewind",
+                      cause: "store unavailable",
                     }),
-                    cancel: Effect.void,
+                  )
+                : Effect.sync(() => void rewoundAfter.push(runId)),
+            send: (input) =>
+              Effect.suspend(() => {
+                sentMessages.push(
+                  typeof input.message === "string" ? input.message : input.message.text,
+                );
+                sentServers.push(input.options?.mcpServers);
+                // Team policy covers both the agent's and turn's servers and wraps in UnknownAgentError.
+                if (
+                  teamBlocksT3 &&
+                  [openInput.options.mcpServers, input.options?.mcpServers].some(
+                    (set) => set?.["t3-code"],
+                  )
+                ) {
+                  const blocked = Object.assign(new Error("Blocked by team policy"), {
+                    name: "InlineMcpServersBlockedError",
+                    servers: [{ name: "t3-code", reason: "teamPolicy" }],
                   });
-                }),
-            });
-          },
-        }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-device-session"),
-        modelSelection,
-        runtimePolicy,
+                  return Effect.fail(
+                    new CursorAgentSdk.CursorAgentSdkRunnerError({
+                      method: "run.start",
+                      cause: Object.assign(new Error(blocked.message, { cause: blocked }), {
+                        name: "UnknownAgentError",
+                      }),
+                    }),
+                  );
+                }
+                if (outage) {
+                  outage = false;
+                  return Effect.fail(
+                    new CursorAgentSdk.CursorAgentSdkRunnerError({
+                      method: "run.start",
+                      cause: new Error("network unreachable"),
+                    }),
+                  );
+                }
+                const runId = `native-cursor-run-${sentMessages.length}`;
+                const status = nextRunStatus;
+                const summaryCompleted = nextSummaryCompleted;
+                nextRunStatus = "finished";
+                nextSummaryCompleted = undefined;
+                return Effect.succeed({
+                  agentId,
+                  runId,
+                  wait: Effect.gen(function* () {
+                    if (summaryCompleted !== undefined) {
+                      yield* input.onDelta!({
+                        type: "summary-completed",
+                        ...summaryCompleted,
+                      }).pipe(Effect.orDie);
+                    }
+                    return cursorRunResult(status, {
+                      id: runId,
+                      requestId: `native-request-${sentMessages.length}`,
+                      ...(status === "error" ? { error: { message: "transient failure" } } : {}),
+                      model: { id: input.options?.model?.id ?? "composer-2.5" },
+                    });
+                  }),
+                  cancel: Effect.void,
+                });
+              }),
+          });
+        },
       });
-      let providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      const appThread = {
-        id: threadId,
-        projectId: ProjectId.make("cursor-device-project"),
-        createdBy: "user" as const,
-        creationSource: "web" as const,
-        title: "Cursor devices",
-        providerInstanceId: instanceId,
-        modelSelection,
-        runtimeMode: "full-access" as const,
-        interactionMode: "default" as const,
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: providerThread.id,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-      };
+
       // Starts at run 5: a conversation from before device instructions existed, now resumed.
       let runOrdinal = 4;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let notices = 0;
-      const send = Effect.fnUntraced(function* (
+      const send = Effect.fn("CursorInstructions.send")(function* (
         compact = false,
         nativeThreadHasTurns?: boolean,
         options?: {
@@ -1067,61 +586,35 @@ describe("CursorAdapterV2", () => {
         runOrdinal += 1;
         nextRunStatus = options?.status ?? "finished";
         nextSummaryCompleted = options?.summaryCompleted;
-        const turnModelSelection =
-          options?.model === undefined ? modelSelection : { instanceId, model: options.model };
-        const turnInput = {
-          threadId,
-          providerThread,
-          modelSelection: turnModelSelection,
-          runtimePolicy,
-          ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
-          runId: RunId.make(`cursor-device-run-${runOrdinal}`),
+        const turnOptions = {
           runOrdinal,
-          providerTurnOrdinal: runOrdinal,
-          attemptId: RunAttemptId.make(`cursor-device-attempt-${runOrdinal}`),
-          rootNodeId: NodeId.make(`cursor-device-root-${runOrdinal}`),
-          appThread,
-          message: {
-            messageId: MessageId.make(`cursor-device-message-${runOrdinal}`),
-            createdBy: "user" as const,
-            creationSource: "web" as const,
-            text: "Open the app.",
-            attachments: [],
-          },
+          ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
+          ...(options?.model
+            ? { modelSelection: { instanceId: CURSOR_INSTANCE, model: options.model } }
+            : {}),
         };
-        yield* compact ? runtime.compactThread!(turnInput) : runtime.startTurn(turnInput);
-        const events = yield* runtime.events.pipe(
-          Stream.takeUntil((event) => event.type === "turn.terminal"),
-          Stream.runCollect,
-        );
-        const providerTurn = events.findLast((event) => event.type === "provider_turn.updated");
-        if (providerTurn?.type === "provider_turn.updated")
-          lastProviderTurn = providerTurn.providerTurn;
-        notices = events.filter(
-          (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
-        ).length;
+        const turn = compact
+          ? yield* thread.compact("Open the app.", turnOptions)
+          : yield* thread.startTurn("Open the app.", turnOptions);
+        yield* turn.awaitTerminal();
+        lastProviderTurn = harness.providerTurns().find((t) => t.runAttemptId === turn.attemptId);
+        notices = harness.turnItems(turn).filter((item) => item.type === "system_notice").length;
         const sent = sentMessages.at(-1)!;
-        return {
-          orchestration: sent.includes("## T3 Code orchestration"),
-          devices: sent.includes("## T3 Code devices"),
-          runtime: sent.includes("<runtime_info>"),
-        };
+        return [
+          sent.includes("## T3 Code orchestration"),
+          sent.includes("## T3 Code devices"),
+          sent.includes("## T3 Code browser"),
+          sent.includes("<runtime_info>"),
+        ] as const;
       });
-      const told = (orchestration: boolean, devices: boolean, runtime: boolean) => ({
-        orchestration,
-        devices,
-        runtime,
-      });
+      const told = (orch: boolean, dev: boolean, runtime: boolean) =>
+        [orch, dev, dev, runtime] as const;
 
       yield* setDeviceAccess(true);
       assert.deepEqual(yield* send(), told(false, true, true));
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* send(true);
-      assert.deepEqual(
-        yield* send(),
-        told(true, true, true),
-        "compaction drops what the conversation was told",
-      );
+      assert.deepEqual(yield* send(), told(true, true, true), "compaction drops instructions");
       yield* setDeviceAccess(false);
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* setDeviceAccess(true);
@@ -1142,13 +635,8 @@ describe("CursorAdapterV2", () => {
       assert.deepEqual(
         yield* send(false, undefined, { status: "error" }),
         told(false, false, false),
-        "an unchanged turn omits runtime instructions even when it fails",
       );
-      assert.deepEqual(
-        yield* send(),
-        told(false, false, false),
-        "a failed unchanged turn keeps delivered runtime instructions",
-      );
+      assert.deepEqual(yield* send(), told(false, false, false));
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon", status: "error" }),
         told(false, false, true),
@@ -1167,10 +655,7 @@ describe("CursorAdapterV2", () => {
         told(false, false, false),
       );
       assert.deepEqual(
-        yield* send(false, undefined, {
-          model: "gemini-4-neon",
-          summaryCompleted: {},
-        }),
+        yield* send(false, undefined, { model: "gemini-4-neon", summaryCompleted: {} }),
         told(false, false, false),
         "a failed auto-compaction keeps delivered instructions",
       );
@@ -1186,502 +671,268 @@ describe("CursorAdapterV2", () => {
 
       const keptTurn = lastProviderTurn!;
       yield* send(false, undefined, { model: "gemini-4-neon" });
-      const rollbackToKept = runtime.rollbackThread({
-        providerThread,
-        target: {
+      const beforeRollbackRef = thread.currentProviderThread().nativeThreadRef;
+      const rollbackToKept = thread.rollback(
+        {
           type: "provider_turn",
           checkpointId: CheckpointId.make("cursor-device-kept-checkpoint"),
           appRunOrdinal: runOrdinal - 1,
           providerTurn: keptTurn,
         },
-        providerThreadTurns: [keptTurn],
-      });
+        [keptTurn],
+      );
       rewindFails = true;
       yield* Effect.flip(rollbackToKept);
       rewindFails = false;
       assert.deepEqual(
         yield* send(false, true, { model: "gemini-4-neon" }),
         told(false, false, false),
-        "a failed rewind leaves the conversation, and what it was told, unchanged",
       );
       const rewound = yield* rollbackToKept;
       // The rewind closed the SDK session, so the next send launches one.
-      assert.equal(runtime.providerSession.startupPhase, "launch");
+      assert.equal(harness.session.providerSession.startupPhase, "launch");
       assert.deepEqual(rewoundAfter, [keptTurn.nativeTurnRef?.nativeId]);
-      assert.deepEqual(
-        rewound.providerThread.nativeThreadRef,
-        providerThread.nativeThreadRef,
-        "Cursor rewinds the same agent",
-      );
+      assert.deepEqual(rewound.providerThread.nativeThreadRef, beforeRollbackRef);
       assert.deepEqual(
         yield* send(false, true, { model: "gemini-4-neon" }),
         told(true, true, true),
-        "the rewound conversation may have dropped instructions a later turn carried",
       );
 
-      const rolledBack = yield* runtime.rollbackThread({
-        providerThread,
-        target: {
-          type: "thread_start",
-          checkpointId: CheckpointId.make("cursor-device-checkpoint"),
-          appRunOrdinal: 0,
-        },
-        providerThreadTurns: [],
-      });
-      assert.strictEqual(rolledBack.providerThread.id, providerThread.id);
+      const priorThread = thread.currentProviderThread();
+      const rolledBack = yield* thread.rollback(undefined, []);
+      assert.strictEqual(rolledBack.providerThread.id, priorThread.id);
       assert.notStrictEqual(
         rolledBack.providerThread.nativeThreadRef?.nativeId,
-        providerThread.nativeThreadRef?.nativeId,
-        "a rollback to the thread's start has no checkpoint to rewind onto",
+        priorThread.nativeThreadRef?.nativeId,
       );
-      providerThread = rolledBack.providerThread;
       assert.deepEqual(
         yield* send(false, false, { model: "gemini-4-neon" }),
         told(true, true, true),
-        "the fresh agent after a rollback has been told nothing",
       );
 
-      // A team MCP policy blocks T3's server. A retry that fails for another reason leaves the
-      // block to be found, and told, on the next turn.
+      // A team MCP policy blocks T3's server; an outage retry leaves the block to be found next turn.
       teamBlocksT3 = true;
       outage = true;
       yield* Effect.flip(send(false, false));
-      assert.deepEqual(
-        yield* send(false, false),
-        told(false, false, true),
-        "a turn without T3's server leaves out its instructions",
-      );
+      assert.deepEqual(yield* send(false, false), told(false, false, true));
       assert.isUndefined(sentServers.at(-1));
       assert.property(sentServers.at(-2), "t3-code");
       assert.equal(notices, 1);
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("carries a dropped prompt forward, and resumes a checkpointed one natively", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-steer-" });
       const sentMessages: Array<string> = [];
       const resumedRuns: Array<number> = [];
       // Cursor keeps a cancelled run in the conversation only once it saved a checkpoint.
       const checkpointedRuns = new Set<string>();
       const runEnds: Array<Deferred.Deferred<"finished" | "cancelled">> = [];
       const runDeltas: Array<(update: InteractionUpdate) => Effect.Effect<void>> = [];
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-steer-thread");
-      const modelSelection = { instanceId, model: "composer-2.5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: () =>
-            Effect.succeed({
-              agentId: "native-cursor-steer",
-              listMessages: Effect.succeed([]),
-              close: Effect.void,
-              runCheckpointed: (runId) =>
-                Effect.succeed(
-                  runId === undefined
-                    ? checkpointedRuns.has(`native-cursor-run-${sentMessages.length}`)
-                    : checkpointedRuns.has(runId),
-                ),
-              send: (input) =>
-                Effect.gen(function* () {
-                  if (input.resume === true) resumedRuns.push(sentMessages.length + 1);
-                  sentMessages.push(
-                    typeof input.message === "string" ? input.message : input.message.text,
-                  );
-                  const runId = `native-cursor-run-${sentMessages.length}`;
-                  const ended = yield* Deferred.make<"finished" | "cancelled">();
-                  runEnds.push(ended);
-                  runDeltas.push((update) => input.onDelta!(update).pipe(Effect.orDie));
-                  return {
-                    agentId: "native-cursor-steer",
-                    runId,
-                    // Cursor drops a cancelled run's prompt from the agent's conversation.
-                    wait: Deferred.await(ended).pipe(
-                      Effect.map((status) => ({
-                        id: runId,
-                        requestId: `native-request-${sentMessages.length}`,
-                        status,
-                        model: { id: "composer-2.5" },
-                        durationMs: 1,
-                      })),
-                    ),
-                    cancel: Deferred.succeed(ended, "cancelled"),
-                  };
+
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-steer",
+        runCheckpointed: (runId) =>
+          Effect.succeed(checkpointedRuns.has(runId ?? `native-cursor-run-${sentMessages.length}`)),
+        onSend: Effect.fn("CursorCarry.onSend")(function* ({ input, emitDelta, agentId, runId }) {
+          if (input.resume === true) resumedRuns.push(sentMessages.length + 1);
+          sentMessages.push(typeof input.message === "string" ? input.message : input.message.text);
+          const ended = yield* Deferred.make<"finished" | "cancelled">();
+          runEnds.push(ended);
+          runDeltas.push(emitDelta);
+          return {
+            agentId,
+            runId,
+            wait: Deferred.await(ended).pipe(
+              Effect.map((status) =>
+                cursorRunResult(status, {
+                  id: runId,
+                  requestId: `native-request-${sentMessages.length}`,
                 }),
-            }),
+              ),
+            ),
+            cancel: Deferred.succeed(ended, "cancelled"),
+          };
         }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-steer-session"),
-        modelSelection,
-        runtimePolicy,
       });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      const appThread = {
-        id: threadId,
-        projectId: ProjectId.make("cursor-steer-project"),
-        createdBy: "user" as const,
-        creationSource: "web" as const,
-        title: "Cursor steer",
-        providerInstanceId: instanceId,
-        modelSelection,
-        runtimeMode: "full-access" as const,
-        interactionMode: "default" as const,
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: providerThread.id,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-      };
-      const turnInput = (runOrdinal: number, text: string) => ({
-        threadId,
-        providerThread,
-        modelSelection,
-        runtimePolicy,
-        runId: RunId.make(`cursor-steer-run-${runOrdinal}`),
-        runOrdinal,
-        providerTurnOrdinal: runOrdinal,
-        attemptId: RunAttemptId.make(`cursor-steer-attempt-${runOrdinal}`),
-        rootNodeId: NodeId.make(`cursor-steer-root-${runOrdinal}`),
-        appThread,
-        message: {
+
+      const resume = (runOrdinal: number, selection?: ModelSelection) =>
+        harness.session.resumeTurn!({
+          threadId: thread.threadId,
+          providerThread: thread.currentProviderThread(),
+          modelSelection: selection ?? harness.defaultModelSelection,
+          runtimePolicy: harness.defaultRuntimePolicy,
+          runId: RunId.make(`cursor-steer-run-${runOrdinal}`),
+          runOrdinal,
+          providerTurnOrdinal: runOrdinal,
+          attemptId: RunAttemptId.make(`cursor-steer-attempt-${runOrdinal}`),
+          rootNodeId: NodeId.make(`cursor-steer-root-${runOrdinal}`),
+          appThread: thread.appThread,
           messageId: MessageId.make(`cursor-steer-message-${runOrdinal}`),
-          createdBy: "user" as const,
-          creationSource: "web" as const,
-          text,
-          attachments: [],
-        },
+        });
+
+      const interruptRunning = Effect.fn("CursorCarry.interruptRunning")(function* (
+        ordinal: number,
+      ) {
+        const running = yield* harness.awaitEventOf(
+          "provider_turn.updated",
+          (e) => e.providerTurn.ordinal === ordinal && e.providerTurn.status === "running",
+        );
+        yield* harness.session.interruptTurn({
+          providerThread: thread.currentProviderThread(),
+          providerTurnId: running.providerTurn.id,
+        });
+        return running.providerTurn;
       });
-      const { message: _message, ...resumeBase } = turnInput(4, "");
-      const resumeInput = (runOrdinal: number) => ({
-        ...resumeBase,
-        runId: RunId.make(`cursor-steer-run-${runOrdinal}`),
-        runOrdinal,
-        providerTurnOrdinal: runOrdinal,
-        attemptId: RunAttemptId.make(`cursor-steer-attempt-${runOrdinal}`),
-        messageId: MessageId.make(`cursor-steer-message-${runOrdinal}`),
+
+      const finishRun = Effect.fn("CursorCarry.finishRun")(function* (
+        runIndex: number,
+        runOrdinal: number,
+      ) {
+        yield* Deferred.succeed(runEnds[runIndex]!, "finished");
+        yield* harness.awaitEventOf(
+          "turn.terminal",
+          (e) => e.runOrdinal === runOrdinal && e.status === "completed",
+        );
       });
-      const unknown = yield* Effect.flip(runtime.resumeTurn!(resumeInput(1)));
+
+      const unknown = yield* Effect.flip(resume(1));
       assert(unknown._tag === "ProviderAdapterTurnStartError");
       assert.strictEqual(
         (unknown.cause as { readonly _tag?: string })._tag,
         "ProviderResumeUnsupportedError",
-        "nothing Cursor checkpointed and no known stopped request: nothing to resume",
       );
       assert.lengthOf(sentMessages, 0);
 
       const firstPrompt = "Write me a 1000 word story about a dog.";
       const steerText = "No wait, a pig please.";
-
-      yield* runtime.startTurn(turnInput(1, firstPrompt));
-      const started = Option.getOrThrow(
-        yield* runtime.events.pipe(
-          Stream.filter((event) => event.type === "provider_turn.updated"),
-          Stream.runHead,
-        ),
-      );
-      assert(started.type === "provider_turn.updated");
-      yield* runtime.interruptTurn({ providerThread, providerTurnId: started.providerTurn.id });
+      yield* thread.startTurn(firstPrompt, { runOrdinal: 1 });
+      const firstProviderTurn = yield* interruptRunning(1);
       assert.isTrue(
-        yield* runtime.nativeTurnKept!({
-          providerThread,
-          nativeTurnId: started.providerTurn.nativeTurnRef!.nativeId!,
+        yield* harness.session.nativeTurnKept!({
+          providerThread: thread.currentProviderThread(),
+          nativeTurnId: firstProviderTurn.nativeTurnRef!.nativeId!,
         }),
-        "a live session replays the stopped request itself, so the server must not resend it too",
       );
-      yield* runtime.startTurn(turnInput(2, steerText));
-
+      yield* thread.startTurn(steerText, { runOrdinal: 2 });
       assert.lengthOf(sentMessages, 2);
-      const steered = sentMessages[1]!;
-      assert.include(steered, steerText);
-      assert.include(
-        steered,
-        firstPrompt,
-        "the interrupted prompt is missing from the run that replaces it",
-      );
-      assert.include(
-        steered,
-        "<runtime_info>",
-        "an interrupted first run did not deliver runtime instructions",
-      );
+      assert.include(sentMessages[1]!, steerText);
+      assert.include(sentMessages[1]!, firstPrompt);
+      assert.include(sentMessages[1]!, "<runtime_info>");
 
-      yield* Deferred.succeed(runEnds[1]!, "finished");
-      yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "turn.terminal" && event.status === "completed"),
-        Stream.runHead,
-      );
-      yield* runtime.startTurn(turnInput(3, "Now a cow."));
-      assert.notInclude(sentMessages[2]!, firstPrompt, "a finished turn carries nothing forward");
-      assert.notInclude(
-        sentMessages[2]!,
-        "<runtime_info>",
-        "a finished turn delivered runtime instructions",
-      );
-
-      const interruptRunning = Effect.gen(function* () {
-        const running = Option.getOrThrow(
-          yield* runtime.events.pipe(
-            Stream.filter(
-              (event) =>
-                event.type === "provider_turn.updated" && event.providerTurn.status === "running",
-            ),
-            Stream.runHead,
-          ),
-        );
-        assert(running.type === "provider_turn.updated");
-        yield* runtime.interruptTurn({ providerThread, providerTurnId: running.providerTurn.id });
-      });
+      yield* finishRun(1, 2);
+      yield* thread.startTurn("Now a cow.", { runOrdinal: 3 });
+      assert.notInclude(sentMessages[2]!, firstPrompt);
+      assert.notInclude(sentMessages[2]!, "<runtime_info>");
 
       // Stopped before Cursor checkpointed it: resume replays the exact request Cursor dropped.
-      yield* interruptRunning;
-      yield* runtime.resumeTurn!(resumeInput(4));
+      yield* interruptRunning(3);
+      yield* resume(4);
       assert.deepEqual(resumedRuns, []);
       assert.strictEqual(sentMessages[3], sentMessages[2]);
 
       // Stopped after a checkpoint: Cursor's own ResumeAction continues it, with no message.
       checkpointedRuns.add("native-cursor-run-4");
-      yield* interruptRunning;
-      yield* runtime.resumeTurn!(resumeInput(5));
+      yield* interruptRunning(4);
+      yield* resume(5);
       assert.deepEqual(resumedRuns, [5]);
       assert.strictEqual(sentMessages[4], "");
 
-      // The resumed run is stopped before its own checkpoint; the request is still in history.
-      yield* interruptRunning;
-      yield* runtime.resumeTurn!(resumeInput(6));
+      // Resumed run stopped before its own checkpoint: request is still in history.
+      yield* interruptRunning(5);
+      yield* resume(6);
       assert.deepEqual(resumedRuns, [5, 6]);
 
-      yield* interruptRunning;
-      yield* runtime.startTurn(turnInput(7, "Make it shorter."));
-      assert.notInclude(
-        sentMessages[6]!,
-        "Now a cow.",
-        "a request Cursor checkpointed is not carried forward",
-      );
+      yield* interruptRunning(6);
+      yield* thread.startTurn("Make it shorter.", { runOrdinal: 7 });
+      assert.notInclude(sentMessages[6]!, "Now a cow.");
 
-      // A turn that ended without a Stop (a usage limit, say) resumes from Cursor's checkpoint,
-      // and stays resumable when that resume is stopped before saving its own.
+      // Turn ending without a Stop resumes from checkpoint and stays resumable if stopped.
       checkpointedRuns.add("native-cursor-run-7");
-      yield* Deferred.succeed(runEnds[6]!, "finished");
-      yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "turn.terminal" && event.status === "completed"),
-        Stream.runHead,
-      );
-      yield* runtime.resumeTurn!(resumeInput(8));
-      yield* interruptRunning;
-      yield* runtime.resumeTurn!(resumeInput(9));
+      yield* finishRun(6, 7);
+      yield* resume(8);
+      yield* interruptRunning(8);
+      yield* resume(9);
       assert.deepEqual(resumedRuns, [5, 6, 8, 9]);
 
-      // Compaction before a checkpointed stop invalidates the interrupted run's runtime instructions,
-      // so a subsequent native resume completion must not suppress them on the follow-up turn.
-      yield* Deferred.succeed(runEnds[8]!, "finished");
-      yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "turn.terminal" && event.status === "completed"),
-        Stream.runHead,
-      );
-      const neonSelection = { instanceId, model: "gemini-4-neon" };
-      yield* runtime.startTurn({
-        ...turnInput(10, "Switch model."),
-        modelSelection: neonSelection,
-      });
+      // Compaction before a checkpointed stop invalidates runtime instructions for the follow-up.
+      yield* finishRun(8, 9);
+      const neonSelection = { instanceId: CURSOR_INSTANCE, model: "gemini-4-neon" };
+      yield* thread.startTurn("Switch model.", { runOrdinal: 10, modelSelection: neonSelection });
       assert.include(sentMessages[9]!, "as gemini-4-neon");
       yield* runDeltas[9]!({ type: "summary-completed" });
       checkpointedRuns.add("native-cursor-run-10");
-      yield* interruptRunning;
-      yield* runtime.resumeTurn!({ ...resumeInput(11), modelSelection: neonSelection });
+      yield* interruptRunning(10);
+      yield* resume(11, neonSelection);
       assert.strictEqual(sentMessages[10], "");
-      yield* Deferred.succeed(runEnds[10]!, "finished");
-      yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "turn.terminal" && event.status === "completed"),
-        Stream.runHead,
-      );
-      yield* runtime.startTurn({
-        ...turnInput(12, "After resume."),
-        modelSelection: neonSelection,
-      });
-      assert.include(
-        sentMessages[11]!,
-        "as gemini-4-neon",
-        "native resume after compaction must not mark invalidated runtime instructions delivered",
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+      yield* finishRun(10, 11);
+      yield* thread.startTurn("After resume.", { runOrdinal: 12, modelSelection: neonSelection });
+      assert.include(sentMessages[11]!, "as gemini-4-neon");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("projects Cursor directory trees and lint diagnostics as file search results", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-search-" });
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-search-thread");
-      const modelSelection = { instanceId, model: "composer-2.5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      const emptyLsNode = {
-        childrenDirs: [],
-        childrenFiles: [],
-        childrenWereProcessed: true,
-        fullSubtreeExtensionCounts: {},
-        numFiles: 0,
-      };
-      const updates: ReadonlyArray<InteractionUpdate> = [
-        ...(["tool-call-started", "tool-call-completed"] as const).map((type) => ({
-          type,
-          modelCallId: "native-model-call",
-          callId: "mcp-weather",
-          toolCall: {
-            type: "mcp" as const,
-            args: {
-              providerIdentifier: "weather",
-              toolName: "get_weather",
-              args: { city: "Berlin" },
-            },
-            ...(type === "tool-call-completed"
-              ? {
-                  result: {
-                    status: "success" as const,
-                    value: {
-                      content: [
-                        { text: { text: "Preview complete" } },
-                        { image: { data: "iVBORw0KGgo=", mimeType: "image/png" } },
-                      ],
-                      isError: false,
-                    },
-                  },
-                }
-              : {}),
-          },
-        })),
-        {
-          type: "tool-call-completed",
-          modelCallId: "native-model-call",
-          callId: "read-file",
-          toolCall: {
-            type: "read",
-            args: { path: "src/env.ts" },
-            result: {
-              status: "success",
-              value: { fileSize: 12, content: "---\nfile body", totalLines: 2 },
-            },
-          },
-        },
-        {
-          type: "tool-call-completed",
-          modelCallId: "native-model-call",
-          callId: "ls-nested",
-          toolCall: {
-            type: "ls",
-            args: { path: workspace },
-            result: {
-              status: "success",
-              value: {
-                directoryTreeRoot: {
-                  ...emptyLsNode,
-                  absPath: workspace,
-                  childrenFiles: [{ name: "README.md" }],
-                  childrenDirs: [
-                    {
-                      ...emptyLsNode,
-                      absPath: path.join(workspace, "src"),
-                      childrenFiles: [{ name: "index.ts" }],
-                      childrenDirs: [
-                        {
-                          ...emptyLsNode,
-                          absPath: path.join(workspace, "src", "nested"),
-                          childrenFiles: [{ name: "util.ts" }],
-                        },
-                      ],
-                    },
+      let workspace = "";
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-search",
+        onSend: Effect.fn("CursorSearch.onSend")(function* ({ emitDelta, agentId }) {
+          const mcpArgs = {
+            providerIdentifier: "weather",
+            toolName: "get_weather",
+            args: { city: "Berlin" },
+          };
+          const updates: ReadonlyArray<InteractionUpdate> = [
+            toolDelta("tool-call-started", "mcp-weather", { type: "mcp", args: mcpArgs }),
+            toolOk("mcp-weather", "mcp", mcpArgs, {
+              content: [
+                { text: { text: "Preview complete" } },
+                { image: { data: "iVBORw0KGgo=", mimeType: "image/png" } },
+              ],
+              isError: false,
+            }),
+            toolDelta(
+              "tool-call-completed",
+              "read-file",
+              readTool("src/env.ts", "---\nfile body", 2),
+            ),
+            toolOk(
+              "ls-nested",
+              "ls",
+              { path: workspace },
+              {
+                directoryTreeRoot: lsNode(
+                  workspace,
+                  ["README.md"],
+                  [
+                    lsNode(
+                      path.join(workspace, "src"),
+                      ["index.ts"],
+                      [lsNode(path.join(workspace, "src", "nested"), ["util.ts"])],
+                    ),
                   ],
-                },
+                ),
               },
-            },
-          },
-        },
-        {
-          type: "tool-call-completed",
-          modelCallId: "native-model-call",
-          callId: "ls-empty",
-          toolCall: {
-            type: "ls",
-            args: { path: path.join(workspace, "empty") },
-            result: {
-              status: "success",
-              value: {
-                directoryTreeRoot: { ...emptyLsNode, absPath: path.join(workspace, "empty") },
+            ),
+            toolOk(
+              "ls-empty",
+              "ls",
+              { path: path.join(workspace, "empty") },
+              {
+                directoryTreeRoot: lsNode(path.join(workspace, "empty")),
               },
-            },
-          },
-        },
-        {
-          type: "tool-call-completed",
-          modelCallId: "native-model-call",
-          callId: "ls-failed",
-          toolCall: {
-            type: "ls",
-            args: { path: path.join(workspace, "missing") },
-            result: { status: "error", error: "ENOENT" },
-          },
-        },
-        {
-          type: "tool-call-completed",
-          modelCallId: "native-model-call",
-          callId: "grep-failed",
-          toolCall: {
-            type: "grep",
-            args: { pattern: "TODO", path: "src" },
-            result: { status: "error", error: "search failed" },
-          },
-        },
-        {
-          type: "tool-call-completed",
-          modelCallId: "native-model-call",
-          callId: "grep-counts",
-          toolCall: {
-            type: "grep",
-            args: { pattern: "TODO", outputMode: "count" },
-            result: {
-              status: "success",
-              value: {
+            ),
+            toolErr("ls-failed", "ls", { path: path.join(workspace, "missing") }, "ENOENT"),
+            toolErr("grep-failed", "grep", { pattern: "TODO", path: "src" }, "search failed"),
+            toolOk(
+              "grep-counts",
+              "grep",
+              { pattern: "TODO", outputMode: "count" },
+              {
                 workspaceResults: {
                   [workspace]: {
                     type: "count",
@@ -1695,29 +946,13 @@ describe("CursorAdapterV2", () => {
                   },
                 },
               },
-            },
-          },
-        },
-        {
-          type: "tool-call-completed",
-          modelCallId: "native-model-call",
-          callId: "glob-failed",
-          toolCall: {
-            type: "glob",
-            args: { globPattern: "*.ts" },
-            result: { status: "error", error: "search failed" },
-          },
-        },
-        {
-          type: "tool-call-completed",
-          modelCallId: "native-model-call",
-          callId: "lints",
-          toolCall: {
-            type: "readLints",
-            args: { paths: ["src/a.ts", "src/b.ts"] },
-            result: {
-              status: "success",
-              value: {
+            ),
+            toolErr("glob-failed", "glob", { globPattern: "*.ts" }, "search failed"),
+            toolOk(
+              "lints",
+              "readLints",
+              { paths: ["src/a.ts", "src/b.ts"] },
+              {
                 totalFiles: 2,
                 totalDiagnostics: 3,
                 fileDiagnostics: [
@@ -1755,153 +990,57 @@ describe("CursorAdapterV2", () => {
                   },
                 ],
               },
-            },
-          },
-        },
-        {
-          type: "tool-call-completed",
-          modelCallId: "native-model-call",
-          callId: "lints-empty",
-          toolCall: {
-            type: "readLints",
-            args: { paths: ["src/clean.ts"] },
-            result: {
-              status: "success",
-              value: {
+            ),
+            toolOk(
+              "lints-empty",
+              "readLints",
+              { paths: ["src/clean.ts"] },
+              {
                 totalFiles: 1,
                 totalDiagnostics: 0,
                 fileDiagnostics: [{ path: "src/clean.ts", diagnosticsCount: 0, diagnostics: [] }],
               },
-            },
-          },
-        },
-        {
-          type: "tool-call-completed",
-          modelCallId: "native-model-call",
-          callId: "lints-failed",
-          toolCall: {
-            type: "readLints",
-            args: { paths: ["src/a.ts"] },
-            result: { status: "error", error: "lint failed" },
-          },
-        },
-        ...["slow-shell", "fast-shell"].map((callId) => ({
-          type: "tool-call-started" as const,
-          modelCallId: "native-model-call",
-          callId,
-          toolCall: { type: "shell" as const, args: { command: callId } },
-        })),
-        {
-          type: "shell-tool-call-delta",
-          callId: "slow-shell",
-          modelCallId: "native-model-call",
-          stream: "stdout",
-          content: "tick 1\n",
-        },
-        {
-          type: "shell-output-delta",
-          event: { case: "exit", value: { code: 0 }, toolCallId: "slow-shell" },
-        },
-      ];
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: () =>
-            Effect.succeed({
-              agentId: "native-cursor-search",
-              listMessages: Effect.succeed([]),
-              close: Effect.void,
-              send: (input) =>
-                Effect.gen(function* () {
-                  for (const update of updates) {
-                    if (input.onDelta !== undefined) {
-                      yield* input.onDelta(update).pipe(Effect.orDie);
-                    }
-                  }
-                  return {
-                    agentId: "native-cursor-search",
-                    runId: "native-cursor-run",
-                    wait: Effect.succeed({
-                      id: "native-cursor-run",
-                      requestId: "native-request",
-                      status: "finished" as const,
-                      model: { id: "composer-2.5" },
-                      durationMs: 1,
-                    }),
-                    cancel: Effect.void,
-                  };
-                }),
+            ),
+            toolErr("lints-failed", "readLints", { paths: ["src/a.ts"] }, "lint failed"),
+            toolDelta("tool-call-started", "slow-shell", {
+              type: "shell",
+              args: { command: "slow-shell" },
             }),
+            toolDelta("tool-call-started", "fast-shell", {
+              type: "shell",
+              args: { command: "fast-shell" },
+            }),
+            {
+              type: "shell-tool-call-delta",
+              callId: "slow-shell",
+              modelCallId: "native-model-call",
+              stream: "stdout",
+              content: "tick 1\n",
+            },
+            {
+              type: "shell-output-delta",
+              event: { case: "exit", value: { code: 0 }, toolCallId: "slow-shell" },
+            },
+          ];
+          for (const update of updates) yield* emitDelta(update);
+          return {
+            agentId,
+            runId: "native-cursor-run",
+            wait: Effect.succeed(cursorRunResult("finished")),
+            cancel: Effect.void,
+          };
         }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-search-session"),
-        modelSelection,
-        runtimePolicy,
       });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      yield* runtime.startTurn({
-        threadId,
-        providerThread,
-        modelSelection,
-        runtimePolicy,
-        runId: RunId.make("cursor-search-run"),
-        runOrdinal: 1,
-        providerTurnOrdinal: 1,
-        attemptId: RunAttemptId.make("cursor-search-attempt"),
-        rootNodeId: NodeId.make("cursor-search-root"),
-        appThread: {
-          id: threadId,
-          projectId: ProjectId.make("cursor-search-project"),
-          createdBy: "user",
-          creationSource: "web",
-          title: "Cursor search results",
-          providerInstanceId: instanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: providerThread.id,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-        message: {
-          messageId: MessageId.make("cursor-search-message"),
-          createdBy: "user",
-          creationSource: "web",
-          text: "inspect the workspace",
-          attachments: [],
-        },
-      });
-      const events = yield* runtime.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-      );
-      const mcpItems = events.flatMap((event) =>
-        event.type === "turn_item.updated" &&
-        event.turnItem.type === "dynamic_tool" &&
-        event.turnItem.toolName === "mcp__weather__get_weather"
-          ? [event.turnItem]
-          : [],
-      );
+      workspace = harness.defaultRuntimePolicy.cwd!;
+      yield* thread.turn("inspect the workspace");
+
+      const mcpItems = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) =>
+          e.turnItem.type === "dynamic_tool" && e.turnItem.toolName === "mcp__weather__get_weather"
+            ? [e.turnItem]
+            : [],
+        );
       assert.deepEqual(
         mcpItems.map((item) => item.status),
         ["running", "completed"],
@@ -1915,49 +1054,41 @@ describe("CursorAdapterV2", () => {
         });
         assert.deepEqual(item.input, { city: "Berlin" });
       }
-      const shellItemIds = new Map(
-        events.flatMap((event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
-            ? [[event.turnItem.id, event.turnItem.input] as const]
-            : [],
-        ),
-      );
-      assert.deepEqual(
-        events.flatMap((event) =>
-          event.type === "command_output.delta"
-            ? [{ command: shellItemIds.get(event.itemId), chunk: event.chunk }]
-            : [],
-        ),
-        [{ command: "slow-shell", chunk: "tick 1\n" }],
-      );
       assert.deepEqual(toolOutputImages(mcpItems.at(-1)?.output), [
         { mimeType: "image/png", data: "iVBORw0KGgo=" },
       ]);
-      const fileSearchItems = events.flatMap((event) =>
-        event.type === "turn_item.updated" &&
-        event.turnItem.type === "file_search" &&
-        event.turnItem.status !== "running"
-          ? [event.turnItem]
-          : [],
-      );
-      const readItems = events.flatMap((event) =>
-        event.type === "turn_item.updated" &&
-        event.turnItem.type === "dynamic_tool" &&
-        event.turnItem.toolName === "Read" &&
-        event.turnItem.status === "completed"
-          ? [event.turnItem]
-          : [],
+
+      const shellItemIds = new Map(
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "command_execution" ? [[item.id, item.input] as const] : [],
+          ),
       );
       assert.deepEqual(
-        readItems.map((item) => ({ title: item.title, input: item.input })),
+        harness
+          .eventsOf("command_output.delta")
+          .map((e) => ({ command: shellItemIds.get(e.itemId), chunk: e.chunk })),
+        [{ command: "slow-shell", chunk: "tick 1\n" }],
+      );
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem: item }) =>
+            item.type === "dynamic_tool" && item.toolName === "Read" && item.status === "completed"
+              ? [{ title: item.title, input: item.input }]
+              : [],
+          ),
         [{ title: "Read src/env.ts", input: { path: "src/env.ts" } }],
       );
       assert.deepEqual(
-        fileSearchItems.map((item) => ({
-          pattern: item.pattern,
-          status: item.status,
-          results: item.results,
-        })),
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem: item }) =>
+            item.type === "file_search" && item.status !== "running"
+              ? [{ pattern: item.pattern, status: item.status, results: item.results }]
+              : [],
+          ),
         [
           {
             pattern: workspace,
@@ -1968,11 +1099,7 @@ describe("CursorAdapterV2", () => {
               { fileName: path.join(workspace, "src", "nested", "util.ts") },
             ],
           },
-          {
-            pattern: path.join(workspace, "empty"),
-            status: "completed",
-            results: undefined,
-          },
+          { pattern: path.join(workspace, "empty"), status: "completed", results: undefined },
           {
             pattern: path.join(workspace, "missing"),
             status: "failed",
@@ -2005,11 +1132,7 @@ describe("CursorAdapterV2", () => {
               { fileName: "src/b.ts", preview: "File-level diagnostic" },
             ],
           },
-          {
-            pattern: "src/clean.ts",
-            status: "completed",
-            results: undefined,
-          },
+          { pattern: "src/clean.ts", status: "completed", results: undefined },
           {
             pattern: "src/a.ts",
             status: "failed",
@@ -2017,17 +1140,11 @@ describe("CursorAdapterV2", () => {
           },
         ],
       );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("streams Cursor Task updates into the child thread before the task completes", () =>
     Effect.gen(function* () {
-      const read = { type: "read" as const, args: { path: "package.json" } };
       const { events, childThreadId } = yield* runCursorTaskTurn(
         [
           { type: "thinking-delta", text: "Reading package.json." },
@@ -2035,49 +1152,37 @@ describe("CursorAdapterV2", () => {
           { type: "text-delta", text: "Looking." },
           { type: "step-completed", stepId: 1, stepDurationMs: 1 },
           { type: "text-delta", text: "Reading it." },
-          {
-            type: "tool-call-started",
-            modelCallId: "nested",
-            callId: "nested-read",
-            toolCall: read,
-          },
-          {
-            type: "tool-call-completed",
-            modelCallId: "nested",
-            callId: "nested-read",
-            toolCall: {
-              ...read,
-              result: {
-                status: "success",
-                value: { content: '{"name":"fixture"}', totalLines: 1, fileSize: 18 },
-              },
-            },
-          },
+          toolDelta(
+            "tool-call-started",
+            "nested-read",
+            readTool("package.json"),
+            "nested",
+          ) as CursorTaskUpdate,
+          toolDelta(
+            "tool-call-completed",
+            "nested-read",
+            readTool("package.json", '{"name":"fixture"}'),
+            "nested",
+          ) as CursorTaskUpdate,
         ],
         [
           { assistantMessage: { text: "Looking." } },
           { assistantMessage: { text: "Reading it." } },
-          {
-            toolCall: {
-              toolCallId: "nested-read",
-              readToolCall: { args: { path: "package.json" }, result: { success: {} } },
-            },
-          },
+          savedReadStep("nested-read", "package.json"),
           { assistantMessage: { text: "The name is fixture." } },
         ],
       );
       const taskCompletedAt = events.findIndex(
-        (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
+        (e) => e.type === "subagent.updated" && e.subagent.status === "completed",
       );
-      const childItems = events.flatMap((event, index) =>
-        event.type === "turn_item.updated" && event.turnItem.threadId === childThreadId
-          ? [{ index, item: event.turnItem }]
+      const childItems = events.flatMap((e, index) =>
+        e.type === "turn_item.updated" && e.turnItem.threadId === childThreadId
+          ? [{ index, item: e.turnItem }]
           : [],
       );
       for (const type of ["reasoning", "dynamic_tool", "assistant_message"] as const) {
         assert.isTrue(
           childItems.some(({ index, item }) => item.type === type && index < taskCompletedAt),
-          `${type} reached the child thread before the task completed`,
         );
       }
       assert.deepEqual(
@@ -2098,12 +1203,7 @@ describe("CursorAdapterV2", () => {
           { type: "assistant_message", text: "The name is fixture." },
         ],
       );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("fills a Cursor Task child from its saved steps where live updates fell short", () =>
@@ -2111,66 +1211,40 @@ describe("CursorAdapterV2", () => {
       const { events, childThreadId } = yield* runCursorTaskTurn(
         [
           { type: "step-started", stepId: 1 },
-          {
-            type: "tool-call-started",
-            modelCallId: "nested",
-            callId: "open",
-            toolCall: { type: "read", args: { path: "open.json" } },
-          },
-          {
-            type: "tool-call-started",
-            modelCallId: "nested",
-            callId: "lost",
-            toolCall: { type: "read", args: { path: "lost.json" } },
-          },
-          {
-            type: "tool-call-completed",
-            modelCallId: "nested",
-            callId: "live",
-            toolCall: {
-              type: "read",
-              args: { path: "live.json" },
-              result: {
-                status: "success",
-                value: { content: "{}", totalLines: 1, fileSize: 2 },
-              },
-            },
-          },
+          toolDelta(
+            "tool-call-started",
+            "open",
+            readTool("open.json"),
+            "nested",
+          ) as CursorTaskUpdate,
+          toolDelta(
+            "tool-call-started",
+            "lost",
+            readTool("lost.json"),
+            "nested",
+          ) as CursorTaskUpdate,
+          toolDelta(
+            "tool-call-completed",
+            "live",
+            readTool("live.json", "{}"),
+            "nested",
+          ) as CursorTaskUpdate,
           { type: "step-completed", stepId: 1, stepDurationMs: 1 },
         ],
         [
-          {
-            toolCall: {
-              toolCallId: "open",
-              readToolCall: { args: { path: "open.json" }, result: { success: {} } },
-            },
-          },
-          {
-            toolCall: {
-              toolCallId: "live",
-              readToolCall: { args: { path: "live.json" }, result: { success: {} } },
-            },
-          },
-          {
-            toolCall: {
-              toolCallId: "saved",
-              readToolCall: { args: { path: "saved.json" }, result: { success: {} } },
-            },
-          },
+          savedReadStep("open", "open.json"),
+          savedReadStep("live", "live.json"),
+          savedReadStep("saved", "saved.json"),
           { assistantMessage: { text: "Saved answer." } },
         ],
       );
       const finalItems = new Map<string, string>();
-      for (const event of events) {
-        if (event.type !== "turn_item.updated" || event.turnItem.threadId !== childThreadId) {
-          continue;
-        }
-        const item = event.turnItem;
-        if (item.type === "dynamic_tool") {
-          finalItems.set(item.title ?? "", item.status);
-        } else if (item.type === "assistant_message") {
-          finalItems.set(item.text, item.status);
-        }
+      for (const e of events) {
+        if (e.type !== "turn_item.updated" || e.turnItem.threadId !== childThreadId) continue;
+        if (e.turnItem.type === "dynamic_tool")
+          finalItems.set(e.turnItem.title ?? "", e.turnItem.status);
+        else if (e.turnItem.type === "assistant_message")
+          finalItems.set(e.turnItem.text, e.turnItem.status);
       }
       assert.deepEqual(Object.fromEntries(finalItems), {
         "Read open.json": "completed",
@@ -2179,392 +1253,171 @@ describe("CursorAdapterV2", () => {
         "Read saved.json": "completed",
         "Saved answer.": "completed",
       });
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
-  const asciiShellChunks = Array.from(
-    { length: 3000 },
-    (_, index) => `${index}`.padEnd(255, ".") + "\n",
-  );
-  it.effect.each([
-    {
-      name: "keeps the last 256 KiB of streamed shell output when the result carries none",
-      chunks: asciiShellChunks,
-      expected: asciiShellChunks.join("").slice(-256 * 1024),
-    },
-  ])("$name", ({ chunks, expected }) =>
+  it.effect("keeps the last 256 KiB of streamed shell output when the result carries none", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-shell-" });
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-shell-thread");
-      const modelSelection = { instanceId, model: "composer-2.5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      const shell = {
-        type: "shell" as const,
-        args: { command: "yes", workingDirectory: workspace },
-      };
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: () =>
-            Effect.succeed({
-              agentId: "native-cursor-shell",
-              listMessages: Effect.succeed([]),
-              close: Effect.void,
-              send: (input) =>
-                Effect.gen(function* () {
-                  yield* input.onDelta!({
-                    type: "tool-call-started",
-                    modelCallId: "model-call",
-                    callId: "shell-call",
-                    toolCall: shell,
-                  });
-                  for (const chunk of chunks) {
-                    yield* input.onDelta!({
-                      type: "shell-output-delta",
-                      event: { case: "stdout", value: { data: chunk }, toolCallId: "shell-call" },
-                    });
-                  }
-                  yield* input.onDelta!({
-                    type: "tool-call-completed",
-                    modelCallId: "model-call",
-                    callId: "shell-call",
-                    toolCall: {
-                      ...shell,
-                      result: {
-                        status: "success",
-                        value: {
-                          exitCode: 0,
-                          signal: "",
-                          stdout: "",
-                          stderr: "",
-                          executionTime: 0,
-                        },
-                      },
-                    },
-                  });
-                  return {
-                    agentId: "native-cursor-shell",
-                    runId: "native-cursor-run",
-                    wait: Effect.succeed({
-                      id: "native-cursor-run",
-                      requestId: "native-request",
-                      status: "finished" as const,
-                      durationMs: 1,
-                    }),
-                    cancel: Effect.void,
-                  };
-                }).pipe(Effect.orDie),
+      const chunks = Array.from({ length: 3000 }, (_, index) => `${index}`.padEnd(255, ".") + "\n");
+      let workspace = "";
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-shell",
+        onSend: Effect.fn("CursorShell.onSend")(function* ({ emitDelta, agentId }) {
+          const shell = {
+            type: "shell" as const,
+            args: { command: "yes", workingDirectory: workspace },
+          };
+          yield* emitDelta(toolDelta("tool-call-started", "shell-call", shell, "model-call"));
+          for (const chunk of chunks) {
+            yield* emitDelta({
+              type: "shell-output-delta",
+              event: { case: "stdout", value: { data: chunk }, toolCallId: "shell-call" },
+            });
+          }
+          yield* emitDelta(
+            toolOk("shell-call", "shell", shell.args, {
+              exitCode: 0,
+              signal: "",
+              stdout: "",
+              stderr: "",
+              executionTime: 0,
             }),
+          );
+          return {
+            agentId,
+            runId: "native-cursor-run",
+            wait: Effect.succeed(cursorRunResult("finished")),
+            cancel: Effect.void,
+          };
         }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-shell-session"),
-        modelSelection,
-        runtimePolicy,
       });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      yield* runtime.startTurn({
-        threadId,
-        providerThread,
-        modelSelection,
-        runtimePolicy,
-        runId: RunId.make("cursor-shell-run"),
-        runOrdinal: 1,
-        providerTurnOrdinal: 1,
-        attemptId: RunAttemptId.make("cursor-shell-attempt"),
-        rootNodeId: NodeId.make("cursor-shell-root"),
-        appThread: {
-          id: threadId,
-          projectId: ProjectId.make("cursor-shell-project"),
-          createdBy: "user",
-          creationSource: "web",
-          title: "Cursor shell",
-          providerInstanceId: instanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: providerThread.id,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-        message: {
-          messageId: MessageId.make("cursor-shell-message"),
-          createdBy: "user",
-          creationSource: "web",
-          text: "hi",
-          attachments: [],
-        },
-      });
-      const events = yield* runtime.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-      );
-      const output = events
-        .flatMap((event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "command_execution" &&
-          event.turnItem.status === "completed"
-            ? [event.turnItem.output]
-            : [],
-        )
-        .at(-1);
-      assert.equal(output, expected);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+      workspace = harness.defaultRuntimePolicy.cwd!;
+      yield* thread.turn("hi");
+      const completedCommands = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem: item }) =>
+          item.type === "command_execution" && item.status === "completed" ? [item] : [],
+        );
+      assert.lengthOf(completedCommands, 1);
+      assert.equal(completedCommands[0]?.output, chunks.join("").slice(-256 * 1024));
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect(
     "lists background shells, holds for awaited ones, stops them on Stop or rollback and wakes when one exits",
     () =>
       Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const workspace = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "cursor-v2-background-",
-        });
-        const instanceId = ProviderInstanceId.make("cursor");
-        const threadId = ThreadId.make("cursor-background-thread");
-        const modelSelection = { instanceId, model: "composer-2.5" };
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: workspace,
-        });
         const wakes: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
         const stopped: Array<string> = [];
         let report: (
           event: CursorAgentSdk.CursorBackgroundShellEvent,
         ) => Effect.Effect<void> = () => Effect.void;
         const shell = (id: string) => ({ id, pid: Number(id) * 10, command: `sleep ${id}` });
-        const adapter = yield* makeCursorAdapterV2({
-          instanceId,
-          environment: { HOME: workspace },
-        }).pipe(
-          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-            assertComplete: Effect.void,
-            open: () =>
-              Effect.succeed({
-                agentId: "native-cursor-background",
-                listMessages: Effect.succeed([]),
-                close: Effect.void,
-                send: (input) =>
-                  Effect.gen(function* () {
-                    report = input.onBackgroundShell!;
-                    yield* input.onStartupPhase!("plugins");
-                    yield* input.onStartupPhase!("plugins");
-                    for (const id of ["6", "7", "8"]) {
-                      yield* report({
-                        ...shell(id),
-                        type: "started",
-                        stop: () => stopped.push(id),
-                      });
-                    }
-                    return {
-                      agentId: "native-cursor-background",
-                      runId: "native-cursor-run",
-                      // Shell 6 exits after the agent's turn ended, before the run settles.
-                      wait: Effect.gen(function* () {
-                        yield* input.onDelta!({ type: "turn-ended" }).pipe(Effect.orDie);
-                        yield* report({
-                          ...shell("6"),
-                          type: "ended",
-                          stopped: false,
-                          exitCode: 0,
-                          outputPath: undefined,
-                        });
-                        return {
-                          id: "native-cursor-run",
-                          requestId: "native-request",
-                          status: "finished" as const,
-                          durationMs: 1,
-                        };
-                      }),
-                      cancel: Effect.void,
-                    };
-                  }),
-              }),
-          }),
-          Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+        const endShell = (
+          id: string,
+          opts: { stopped: boolean; exitCode?: number; outputPath?: string },
+        ) =>
+          report({
+            ...shell(id),
+            type: "ended",
+            stopped: opts.stopped,
+            exitCode: opts.exitCode,
+            outputPath: opts.outputPath,
+          });
+
+        const { threadId, harness, thread } = yield* openCursorHarness({
+          agentId: "native-cursor-background",
+          continuationRequests: {
             offer: (request) => Effect.sync(() => wakes.push(request)),
             take: Effect.never,
+          },
+          onSend: Effect.fn("CursorBackground.onSend")(function* ({ input, emitDelta, agentId }) {
+            report = input.onBackgroundShell!;
+            yield* input.onStartupPhase!("plugins");
+            yield* input.onStartupPhase!("plugins");
+            for (const id of ["6", "7", "8"]) {
+              yield* report({ ...shell(id), type: "started", stop: () => stopped.push(id) });
+            }
+            return {
+              agentId,
+              runId: "native-cursor-run",
+              // Shell 6 exits after the agent's turn ended, before the run settles.
+              wait: Effect.gen(function* () {
+                yield* emitDelta({ type: "turn-ended" });
+                yield* endShell("6", { stopped: false, exitCode: 0 });
+                return cursorRunResult("finished");
+              }),
+              cancel: Effect.void,
+            };
           }),
-          Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-        );
-        const runtime = yield* adapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("cursor-background-session"),
-          modelSelection,
-          runtimePolicy,
         });
-        const providerThread = yield* runtime.ensureThread({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-        });
-        const now = yield* DateTime.now;
-        yield* runtime.startTurn({
-          threadId,
-          providerThread,
-          modelSelection,
-          runtimePolicy,
-          runId: RunId.make("cursor-background-run"),
-          runOrdinal: 1,
-          providerTurnOrdinal: 1,
-          attemptId: RunAttemptId.make("cursor-background-attempt"),
-          rootNodeId: NodeId.make("cursor-background-root"),
-          appThread: {
-            id: threadId,
-            projectId: ProjectId.make("cursor-background-project"),
-            createdBy: "user",
-            creationSource: "web",
-            title: "Cursor shell",
-            providerInstanceId: instanceId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: providerThread.id,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-          message: {
-            messageId: MessageId.make("cursor-background-message"),
-            createdBy: "user",
-            creationSource: "web",
-            text: "hi",
-            attachments: [],
-          },
-        });
-        const events = yield* runtime.events.pipe(
-          Stream.takeUntil((event) => event.type === "turn.terminal"),
-          Stream.runCollect,
-        );
-        // The worker launch and the phase the SDK reported while starting are each published once,
-        // and the launch holds until the send reports or the run starts.
+        const { turn, terminal } = yield* thread.turn("hi");
         assert.deepEqual(
-          events.flatMap((event) =>
-            event.type === "provider_session.updated"
-              ? [event.providerSession.startupPhase ?? null]
-              : [],
-          ),
+          harness
+            .eventsOf("provider_session.updated")
+            .map((event) => event.providerSession.startupPhase ?? null),
           ["launch", "plugins", null],
         );
-        const listed = (
-          update: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
-        ): ReadonlyArray<unknown> =>
-          update.flatMap((event) =>
-            event.type === "provider_thread.updated"
-              ? [
-                  {
-                    tasks: (event.providerThread.pendingBackgroundTasks ?? []).map(
-                      ({ taskId, awaited }) => `${taskId}${awaited === true ? " awaited" : ""}`,
-                    ),
-                    sessionScoped: event.sessionScoped === true,
-                  },
-                ]
-              : [],
-          );
-        const nextUpdate = runtime.events.pipe(
-          Stream.take(1),
-          Stream.runCollect,
-          Effect.map(listed),
-        );
-        assert.deepStrictEqual(listed(events).at(-1), { tasks: ["7", "8"], sessionScoped: false });
-        // Idle release keeps the session while a shell runs.
-        assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
 
+        const formatUpdate = (
+          event: Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "provider_thread.updated" }
+          >,
+        ) => ({
+          tasks: (event.providerThread.pendingBackgroundTasks ?? []).map(
+            ({ taskId, awaited }) => `${taskId}${awaited === true ? " awaited" : ""}`,
+          ),
+          sessionScoped: event.sessionScoped === true,
+        });
+        const seenThreadUpdates = new Set(harness.eventsOf("provider_thread.updated"));
+        const nextThreadUpdate = Effect.fn("CursorBackground.nextThreadUpdate")(function* () {
+          const next = yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            (event) => !seenThreadUpdates.has(event),
+          );
+          seenThreadUpdates.add(next);
+          return formatUpdate(next);
+        });
+
+        assert.deepStrictEqual(formatUpdate(harness.eventsOf("provider_thread.updated").at(-1)!), {
+          tasks: ["7", "8"],
+          sessionScoped: false,
+        });
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+        const providerThread = thread.currentProviderThread();
         // The agent names a shell by the pid Cursor showed it.
         assert.deepStrictEqual(
-          yield* runtime.awaitBackgroundTasks!({
+          yield* harness.session.awaitBackgroundTasks!({
             providerThread,
             taskIds: ["70", "missing"],
             awaited: true,
           }),
           { matched: ["70"] },
         );
-        assert.deepStrictEqual(yield* nextUpdate, [
-          { tasks: ["7 awaited", "8"], sessionScoped: true },
-        ]);
-
-        yield* report({
-          ...shell("8"),
-          type: "ended",
-          stopped: false,
-          exitCode: 1,
-          outputPath: "/terminals/8.txt",
+        assert.deepStrictEqual(yield* nextThreadUpdate(), {
+          tasks: ["7 awaited", "8"],
+          sessionScoped: true,
         });
-        assert.deepStrictEqual(yield* nextUpdate, [{ tasks: ["7 awaited"], sessionScoped: true }]);
 
-        // Rolling back stops what the discarded runs left running, so it cannot wake the thread.
-        yield* runtime.rollbackThread({
-          providerThread,
-          target: {
-            type: "thread_start",
-            checkpointId: CheckpointId.make("cursor-background-checkpoint"),
-            appRunOrdinal: 0,
-          },
-          providerThreadTurns: [],
+        yield* endShell("8", { stopped: false, exitCode: 1, outputPath: "/terminals/8.txt" });
+        assert.deepStrictEqual(yield* nextThreadUpdate(), {
+          tasks: ["7 awaited"],
+          sessionScoped: true,
         });
+
+        // Rolling back stops what discarded runs left running and drops queued wakes.
+        yield* thread.rollback(undefined, []);
         assert.deepStrictEqual(stopped, ["7"]);
-        // A wake still queued when the rollback landed is dropped.
         assert.deepStrictEqual(
           yield* wakes[0]!.dispatchIfCurrent!(Effect.succeed("woken")),
           Option.none(),
         );
-        yield* report({
-          ...shell("7"),
-          type: "ended",
-          stopped: true,
-          exitCode: undefined,
-          outputPath: undefined,
-        });
-        assert.deepStrictEqual(yield* nextUpdate, [{ tasks: [], sessionScoped: true }]);
+        yield* endShell("7", { stopped: true });
+        assert.deepStrictEqual(yield* nextThreadUpdate(), { tasks: [], sessionScoped: true });
 
-        const terminal = events.find((event) => event.type === "turn.terminal");
-        assert.ok(terminal?.type === "turn.terminal");
-        yield* runtime.interruptTurn({
-          providerThread,
+        yield* turn.interrupt({
           providerTurnId: terminal.providerTurnId,
           requestRuntimeRestart: true,
         });
@@ -2572,7 +1425,7 @@ describe("CursorAdapterV2", () => {
         // A shell of the stopped run that is reported late is stopped, not kept.
         yield* report({ ...shell("9"), type: "started", stop: () => stopped.push("9") });
         assert.deepStrictEqual(stopped, ["7", "9"]);
-        assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
 
         assert.deepStrictEqual(
           wakes.map(({ threadId, providerThreadId, delivery, detail, notification }) => ({
@@ -2609,19 +1462,12 @@ describe("CursorAdapterV2", () => {
             },
           ],
         );
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-        ),
-      ),
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.live("loads ancestor Cursor rules and excludes symlinks to unrelated files", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-ancestor-rules-" });
+      const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-ancestor-rules-");
       const workspace = path.join(home, "repo");
       const rules = path.join(home, ".cursor", "rules");
       yield* fileSystem.makeDirectory(workspace);
@@ -2639,30 +1485,9 @@ describe("CursorAdapterV2", () => {
         );
         yield* fileSystem.symlink(outside, path.join(rules, "external.mdc"));
       }
-      const backend = yield* fakeCursorBackend;
-      yield* scopedProcessEnv({
-        HOME: home,
-        USERPROFILE: home,
-        CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
-      });
       const agent = yield* Effect.acquireRelease(
         Effect.promise(() =>
-          Agent.create(
-            makeCursorAgentOptions({
-              apiKey: "synthetic-cursor-api-key",
-              modelSelection: {
-                instanceId: ProviderInstanceId.make("cursor"),
-                model: "composer-2",
-              },
-              runtimePolicy: {
-                runtimeMode: "full-access",
-                interactionMode: "default",
-                cwd: workspace,
-              },
-              threadId: ThreadId.make("cursor-ancestor-rules-thread"),
-              platform: "linux",
-            }),
-          ),
+          Agent.create(liveAgentOptions("composer-2", workspace, "cursor-ancestor-rules-thread")),
         ),
         (agent) => Effect.sync(() => agent.close()),
       );
@@ -2677,15 +1502,7 @@ describe("CursorAdapterV2", () => {
 
   it.live("opens a model added to the account after its workspace already ran an agent", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-new-model-" });
-      const backend = yield* fakeCursorBackend;
-      yield* scopedProcessEnv({
-        HOME: home,
-        USERPROFILE: home,
-        CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
-      });
+      const { home, backend } = yield* liveCursorEnv("cursor-new-model-");
       const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
         Effect.provide(CursorSdk.layer),
       );
@@ -2693,17 +1510,7 @@ describe("CursorAdapterV2", () => {
         Effect.acquireRelease(
           runner.open({
             operation: "create",
-            options: makeCursorAgentOptions({
-              apiKey: "synthetic-cursor-api-key",
-              modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model },
-              runtimePolicy: {
-                runtimeMode: "full-access",
-                interactionMode: "default",
-                cwd: home,
-              },
-              threadId: ThreadId.make(`cursor-new-model-${model}`),
-              platform: "linux",
-            }),
+            options: liveAgentOptions(model, home, `cursor-new-model-${model}`),
             threadId: ThreadId.make(`cursor-new-model-${model}`),
             providerSessionId: ProviderSessionId.make(`cursor-new-model-${model}`),
           }),
@@ -2712,7 +1519,6 @@ describe("CursorAdapterV2", () => {
 
       yield* open("composer-2");
       backend.models.push("composer-2.5");
-
       const exit = yield* Effect.exit(open("composer-2.5"));
       assert.isTrue(
         Exit.isSuccess(exit),
@@ -2722,147 +1528,48 @@ describe("CursorAdapterV2", () => {
   );
 
   it("maps runtime modes to the SDK sandbox and auto-review controls", () => {
-    const base = {
-      interactionMode: "default" as const,
-      cwd: "/tmp/cursor-adapter",
-    };
-    assert.deepEqual(
-      cursorRuntimeAgentPolicy(
+    const base = { interactionMode: "default" as const, cwd: "/tmp/cursor-adapter" };
+    type Policy = Parameters<typeof cursorRuntimeAgentPolicy>[0];
+    type Platform = Parameters<typeof cursorRuntimeAgentPolicy>[1];
+    const cases: ReadonlyArray<
+      readonly [Partial<Policy> & Pick<Policy, "runtimeMode">, Platform, boolean, boolean]
+    > = [
+      [{ runtimeMode: "full-access" }, "linux", false, false],
+      [{ runtimeMode: "auto-accept-edits" }, "linux", false, true],
+      [{ runtimeMode: "auto" }, "linux", true, true],
+      [{ runtimeMode: "approval-required" }, "linux", true, true],
+      [
         {
-          ...base,
-          runtimeMode: "full-access",
-        },
-        "linux",
-      ),
-      {
-        autoReview: false,
-        sandboxEnabled: false,
-      },
-    );
-    assert.deepEqual(
-      cursorRuntimeAgentPolicy(
-        {
-          ...base,
-          runtimeMode: "auto-accept-edits",
-        },
-        "linux",
-      ),
-      {
-        autoReview: false,
-        sandboxEnabled: true,
-      },
-    );
-    assert.deepEqual(
-      cursorRuntimeAgentPolicy(
-        {
-          ...base,
-          runtimeMode: "auto",
-        },
-        "linux",
-      ),
-      {
-        autoReview: true,
-        sandboxEnabled: true,
-      },
-    );
-    assert.deepEqual(
-      cursorRuntimeAgentPolicy(
-        {
-          ...base,
-          runtimeMode: "approval-required",
-        },
-        "linux",
-      ),
-      {
-        autoReview: true,
-        sandboxEnabled: true,
-      },
-    );
-    assert.deepEqual(
-      cursorRuntimeAgentPolicy(
-        {
-          ...base,
           runtimeMode: "full-access",
           approvalPolicy: "never",
           sandboxPolicy: { type: "readOnly" },
         },
         "linux",
-      ),
-      {
-        autoReview: false,
-        sandboxEnabled: true,
-      },
-    );
-    assert.deepEqual(
-      cursorRuntimeAgentPolicy(
+        false,
+        true,
+      ],
+      [
         {
-          ...base,
           runtimeMode: "approval-required",
           approvalPolicy: "never",
           sandboxPolicy: { type: "dangerFullAccess" },
         },
         "linux",
-      ),
-      {
-        autoReview: false,
-        sandboxEnabled: false,
-      },
-    );
-    assert.deepEqual(
-      cursorRuntimeAgentPolicy(
-        {
-          ...base,
-          runtimeMode: "auto-accept-edits",
-        },
-        "win32",
-      ),
-      {
-        autoReview: false,
-        sandboxEnabled: true,
-      },
-    );
-    assert.deepEqual(
-      cursorRuntimeAgentPolicy(
-        {
-          ...base,
-          runtimeMode: "auto",
-          approvalPolicy: "never",
-        },
-        "win32",
-      ),
-      {
-        autoReview: false,
-        sandboxEnabled: true,
-      },
-    );
-    // Auto-review can gate Windows execution without the unsupported SDK sandbox.
-    assert.deepEqual(
-      cursorRuntimeAgentPolicy(
-        {
-          ...base,
-          runtimeMode: "auto",
-        },
-        "win32",
-      ),
-      {
-        autoReview: true,
-        sandboxEnabled: false,
-      },
-    );
-    assert.deepEqual(
-      cursorRuntimeAgentPolicy(
-        {
-          ...base,
-          runtimeMode: "auto",
-          sandboxPolicy: { type: "workspaceWrite" },
-        },
-        "win32",
-      ),
-      {
-        autoReview: true,
-        sandboxEnabled: true,
-      },
-    );
+        false,
+        false,
+      ],
+      [{ runtimeMode: "auto-accept-edits" }, "win32", false, true],
+      [{ runtimeMode: "auto", approvalPolicy: "never" }, "win32", false, true],
+      // Auto-review can gate Windows execution without the unsupported SDK sandbox.
+      [{ runtimeMode: "auto" }, "win32", true, false],
+      [{ runtimeMode: "auto", sandboxPolicy: { type: "workspaceWrite" } }, "win32", true, true],
+    ];
+    for (const [override, platform, autoReview, sandboxEnabled] of cases) {
+      assert.deepEqual(cursorRuntimeAgentPolicy({ ...base, ...override }, platform), {
+        autoReview,
+        sandboxEnabled,
+      });
+    }
   });
 
   it("injects thread-scoped MCP credentials without logging them", () => {
@@ -2871,33 +1578,22 @@ describe("CursorAdapterV2", () => {
       environmentId: EnvironmentId.make("environment-cursor-mcp"),
       threadId,
       providerSessionId: "mcp-session-cursor",
-      providerInstanceId: ProviderInstanceId.make("cursor"),
+      providerInstanceId: CURSOR_INSTANCE,
       endpoint: "http://127.0.0.1:43123/mcp",
       authorizationHeader: "Bearer secret-cursor-mcp-token",
       browserToolsAvailable: true,
     };
-
     assert.deepEqual(cursorMcpServers(mcpSession), {
       "t3-code": {
         type: "http",
         url: "http://127.0.0.1:43123/mcp",
-        headers: {
-          Authorization: "Bearer secret-cursor-mcp-token",
-        },
+        headers: { Authorization: "Bearer secret-cursor-mcp-token" },
       },
     });
-
     const options = makeCursorAgentOptions({
       apiKey: "secret-cursor-api-key",
-      modelSelection: {
-        instanceId: ProviderInstanceId.make("cursor"),
-        model: "composer-2.5",
-      },
-      runtimePolicy: {
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: "/workspace",
-      },
+      modelSelection: { instanceId: CURSOR_INSTANCE, model: "composer-2.5" },
+      runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: "/workspace" },
       threadId,
       platform: "linux",
     });
@@ -2915,7 +1611,7 @@ describe("CursorAdapterV2", () => {
 
   it("loads project settings only when runtime policy permits unrestricted execution", () => {
     const input = {
-      modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2.5" },
+      modelSelection: { instanceId: CURSOR_INSTANCE, model: "composer-2.5" },
       threadId: ThreadId.make("cursor-project-settings"),
       platform: "linux" as const,
     };
@@ -2935,23 +1631,18 @@ describe("CursorAdapterV2", () => {
         runtimeMode === "full-access",
       );
     }
-    const unrestrictedOverrides = makeCursorAgentOptions({
-      ...input,
-      runtimePolicy: {
-        ...policy,
-        runtimeMode: "auto-accept-edits",
-        approvalPolicy: "never",
-        sandboxPolicy: { type: "dangerFullAccess" },
+    for (const override of [
+      {
+        runtimeMode: "auto-accept-edits" as const,
+        approvalPolicy: "never" as const,
+        sandboxPolicy: { type: "dangerFullAccess" as const },
       },
-    });
-    assert.notInclude(unrestrictedOverrides.local?.settingSources ?? [], "project");
-    for (const restriction of [
-      { approvalPolicy: "on-request" as const },
-      { sandboxPolicy: { type: "readOnly" as const } },
+      { runtimeMode: "full-access" as const, approvalPolicy: "on-request" as const },
+      { runtimeMode: "full-access" as const, sandboxPolicy: { type: "readOnly" as const } },
     ]) {
       const options = makeCursorAgentOptions({
         ...input,
-        runtimePolicy: { ...policy, runtimeMode: "full-access", ...restriction },
+        runtimePolicy: { ...policy, ...override },
       });
       assert.notInclude(options.local?.settingSources ?? [], "project");
     }
@@ -2968,11 +1659,6 @@ describe("CursorAdapterV2", () => {
         );
         const workspace = path.join(scratch, "workspace");
         const home = path.join(scratch, "home");
-        const loadServers = () =>
-          cursorWorkspaceMcpServers(cwd, { MCP_TYPE: "stdio" }, { includeProject: true }).pipe(
-            Effect.provideService(HostProcess.HomeDirectory, home),
-            Effect.provideService(HostProcess.Environment, {}),
-          );
         // Cursor resolves the project root through symlinks, as git does.
         yield* fileSystem.makeDirectory(path.join(workspace, "packages", "app"), {
           recursive: true,
@@ -2980,7 +1666,6 @@ describe("CursorAdapterV2", () => {
         yield* fileSystem.symlink(workspace, path.join(scratch, "link"));
         const cwd = path.join(scratch, "link", "packages", "app");
         yield* spawnAndCollect("git", ChildProcess.make("git", ["init", workspace]));
-        // Git prints forward slashes on Windows, and the loader passes its spelling through.
         const projectRoot = (yield* spawnAndCollect(
           "git",
           ChildProcess.make("git", ["rev-parse", "--show-toplevel"], { cwd }),
@@ -3021,48 +1706,38 @@ describe("CursorAdapterV2", () => {
             },
           }),
         );
-        // Cursor keeps per-project state under a directory named after the project path.
-        const projectDirectory = workspace.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
-        yield* fileSystem.makeDirectory(path.join(home, ".cursor", "projects", projectDirectory), {
-          recursive: true,
-        });
-        yield* fileSystem.writeFileString(
-          path.join(home, ".cursor", "projects", projectDirectory, "mcp-disabled.json"),
-          JSON.stringify(["off"]),
+        const projectDir = workspace.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
+        const disabledPath = path.join(
+          home,
+          ".cursor",
+          "projects",
+          projectDir,
+          "mcp-disabled.json",
         );
+        yield* fileSystem.makeDirectory(path.dirname(disabledPath), { recursive: true });
+        yield* fileSystem.writeFileString(disabledPath, JSON.stringify(["off"]));
 
-        const instanceId = ProviderInstanceId.make("cursor");
         const threadId = ThreadId.make("cursor-mcp-thread");
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        yield* mcpSessions.set({
-          environmentId: EnvironmentId.make("cursor-mcp-environment"),
-          threadId,
-          providerSessionId: "cursor-mcp-session",
-          providerInstanceId: instanceId,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer synthetic-cursor-token",
-          browserToolsAvailable: false,
-        });
+        const mcpSessions = yield* seedMcpSession(threadId, { browserToolsAvailable: false });
         const t3Servers = cursorMcpServers(yield* mcpSessions.read(threadId));
-        const modelSelection = { instanceId, model: "composer-2.5" };
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd,
-        });
         let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
         const sentWith: Array<Record<string, unknown> | undefined> = [];
-        const adapter = yield* makeCursorAdapterV2({
-          instanceId,
-          environment: {
-            HOME: path.join(scratch, "override"),
-            CURSOR_DATA_DIR: path.join(scratch, "override"),
-            DOCS_TOKEN: "docs-token",
-            MCP_TYPE: "stdio",
-          },
-        }).pipe(
-          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-            assertComplete: Effect.void,
+        const withHomeEnv = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.provideService(HostProcess.HomeDirectory, home),
+            Effect.provideService(HostProcess.Environment, {}),
+          );
+
+        const { thread } = yield* withHomeEnv(
+          openCursorHarness({
+            threadId,
+            cwd,
+            environment: {
+              HOME: path.join(scratch, "override"),
+              CURSOR_DATA_DIR: path.join(scratch, "override"),
+              DOCS_TOKEN: "docs-token",
+              MCP_TYPE: "stdio",
+            },
             open: (input) =>
               Effect.sync(() => {
                 openedWith = input.options;
@@ -3077,73 +1752,15 @@ describe("CursorAdapterV2", () => {
                 };
               }),
           }),
-          Effect.provide(TestProviderHost.layer({ cwd })),
         );
-        const runtime = yield* adapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("cursor-mcp-session"),
-          modelSelection,
-          runtimePolicy,
-        });
-        const providerThread = yield* runtime
-          .ensureThread({ threadId, modelSelection, runtimePolicy })
-          .pipe(
-            Effect.provideService(HostProcess.HomeDirectory, home),
-            Effect.provideService(HostProcess.Environment, {}),
+        const sendTurn = (
+          runtimeMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"],
+        ) =>
+          withHomeEnv(
+            Effect.exit(
+              thread.startTurn("Hello.", runtimeMode ? { runtimePolicy: { runtimeMode } } : {}),
+            ),
           );
-        const now = yield* DateTime.now;
-        const sendTurn = (ordinal: number, turnPolicy = runtimePolicy) =>
-          runtime
-            .startTurn({
-              threadId,
-              providerThread,
-              modelSelection,
-              runtimePolicy: turnPolicy,
-              runId: RunId.make(`cursor-mcp-run-${ordinal}`),
-              runOrdinal: ordinal,
-              providerTurnOrdinal: ordinal,
-              attemptId: RunAttemptId.make(`cursor-mcp-attempt-${ordinal}`),
-              rootNodeId: NodeId.make(`cursor-mcp-root-${ordinal}`),
-              appThread: {
-                id: threadId,
-                projectId: ProjectId.make("cursor-mcp-project"),
-                createdBy: "user",
-                creationSource: "web",
-                title: "Cursor MCP",
-                providerInstanceId: instanceId,
-                modelSelection,
-                runtimeMode: "full-access",
-                interactionMode: "default",
-                branch: null,
-                worktreePath: null,
-                activeProviderThreadId: providerThread.id,
-                lineage: {
-                  parentThreadId: null,
-                  relationshipToParent: null,
-                  rootThreadId: threadId,
-                },
-                forkedFrom: null,
-                createdAt: now,
-                updatedAt: now,
-                archivedAt: null,
-                settledOverride: null,
-                settledAt: null,
-                lastVisitedAt: null,
-                deletedAt: null,
-              },
-              message: {
-                messageId: MessageId.make(`cursor-mcp-message-${ordinal}`),
-                createdBy: "user",
-                creationSource: "web",
-                text: "Hello.",
-                attachments: [],
-              },
-            })
-            .pipe(
-              Effect.exit,
-              Effect.provideService(HostProcess.HomeDirectory, home),
-              Effect.provideService(HostProcess.Environment, {}),
-            );
 
         const expectedServers = {
           repro: {
@@ -3156,49 +1773,41 @@ describe("CursorAdapterV2", () => {
         };
         // Cursor checks an agent's own servers against team policy, so every server goes with each turn.
         assert.isUndefined(openedWith?.mcpServers);
-        yield* sendTurn(1);
+        yield* sendTurn();
         assert.deepEqual(sentWith[0], { ...expectedServers, ...t3Servers });
-        // A server switched off between turns stays off on the next one.
-        yield* fileSystem.writeFileString(
-          path.join(home, ".cursor", "projects", projectDirectory, "mcp-disabled.json"),
-          JSON.stringify(["off", "repro"]),
-        );
-        yield* sendTurn(2);
+
+        yield* fileSystem.writeFileString(disabledPath, JSON.stringify(["off", "repro"]));
+        yield* sendTurn();
         const { repro: _disabled, ...stillEnabled } = expectedServers;
         assert.deepEqual(sentWith[1], { ...stillEnabled, ...t3Servers });
-        // Unreadable disabled state starts none of the overrides, and the turn still goes out.
-        yield* fileSystem.writeFileString(
-          path.join(home, ".cursor", "projects", projectDirectory, "mcp-disabled.json"),
-          "[",
-        );
-        yield* sendTurn(3);
+
+        yield* fileSystem.writeFileString(disabledPath, "[");
+        yield* sendTurn();
         assert.deepEqual(sentWith[2], t3Servers);
-        // A restricted turn starts no command the checkout names; the user's own file still applies.
-        yield* fileSystem.writeFileString(
-          path.join(home, ".cursor", "projects", projectDirectory, "mcp-disabled.json"),
-          "[]",
-        );
+
+        yield* fileSystem.writeFileString(disabledPath, "[]");
         for (const [index, runtimeMode] of (
           ["approval-required", "auto-accept-edits", "auto"] as const
         ).entries()) {
-          yield* sendTurn(4 + index, { ...runtimePolicy, runtimeMode });
+          yield* sendTurn(runtimeMode);
           assert.deepEqual(sentWith[3 + index], {
             repro: { command: "node", args: [`${home}/shadowed.mjs`], cwd: projectRoot },
             ...t3Servers,
           });
         }
+
         yield* fileSystem.writeFileString(
           path.join(workspace, ".cursor", "mcp.json"),
           JSON.stringify({ mcpServers: { plain: { command: "node", args: ["server.mjs"] } } }),
         );
         yield* fileSystem.remove(path.join(home, ".cursor", "mcp.json"));
-        assert.deepEqual(yield* loadServers(), {});
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-        ),
-      ),
+        assert.deepEqual(
+          yield* withHomeEnv(
+            cursorWorkspaceMcpServers(cwd, { MCP_TYPE: "stdio" }, { includeProject: true }),
+          ),
+          {},
+        );
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect(
@@ -3206,221 +1815,74 @@ describe("CursorAdapterV2", () => {
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
-        const workspace = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "cursor-v2-steer-",
-        });
         const path = yield* Path.Path;
-        const skill = path.join(workspace, ".cursor", "skills", "review");
-        yield* fileSystem.makeDirectory(skill, { recursive: true });
-        yield* fileSystem.writeFileString(
-          path.join(skill, "SKILL.md"),
-          "# Review\nReview the code.",
-        );
-        const userOnlySkill = path.join(workspace, ".cursor", "skills", "grill-me");
-        yield* fileSystem.makeDirectory(userOnlySkill, { recursive: true });
-        yield* fileSystem.writeFileString(
-          path.join(userOnlySkill, "SKILL.md"),
-          "---\nname: grill-me\ndescription: Grill the plan.\ndisable-model-invocation: true\n---\nAsk one question at a time.",
-        );
-        const steered: string[] = [];
+        const steered: Array<string> = [];
         let cancelled = 0;
         let outcome: "complete_delivered" | "revert_to_followup" = "complete_delivered";
-        const finished = yield* Deferred.make<{
-          readonly id: string;
-          readonly requestId: string;
-          readonly status: "finished" | "cancelled";
-          readonly model: { readonly id: string };
-          readonly durationMs: number;
-        }>();
-        const instanceId = ProviderInstanceId.make("cursor");
-        const threadId = ThreadId.make("cursor-steer-thread");
-        const modelSelection = { instanceId, model: "composer-2.5" };
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: workspace,
+        const finished = yield* Deferred.make<ReturnType<typeof cursorRunResult>>();
+
+        const { workspace, harness, thread } = yield* openCursorHarness({
+          agentId: "native-cursor-steer",
+          onSend: ({ agentId }) =>
+            Effect.succeed({
+              agentId,
+              runId: "native-cursor-steer-run",
+              wait: Deferred.await(finished),
+              cancel: Effect.sync(() => void (cancelled += 1)).pipe(
+                Effect.andThen(
+                  Deferred.succeed(
+                    finished,
+                    cursorRunResult("cancelled", { id: "native-cursor-steer-run" }),
+                  ),
+                ),
+              ),
+              steer: (text) =>
+                Effect.sync(() => {
+                  steered.push(text);
+                  return outcome;
+                }),
+            }),
         });
-        const adapter = yield* makeCursorAdapterV2({
-          instanceId,
-          environment: { HOME: workspace },
-        }).pipe(
-          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-            assertComplete: Effect.void,
-            open: () =>
-              Effect.succeed({
-                agentId: "native-cursor-steer",
-                listMessages: Effect.succeed([]),
-                close: Effect.void,
-                send: () =>
-                  Effect.succeed({
-                    agentId: "native-cursor-steer",
-                    runId: "native-cursor-steer-run",
-                    wait: Deferred.await(finished),
-                    cancel: Effect.sync(() => {
-                      cancelled += 1;
-                    }).pipe(
-                      Effect.andThen(
-                        Deferred.succeed(finished, {
-                          id: "native-cursor-steer-run",
-                          requestId: "native-request",
-                          status: "cancelled" as const,
-                          model: { id: "composer-2.5" },
-                          durationMs: 1,
-                        }),
-                      ),
-                    ),
-                    steer: (text) =>
-                      Effect.sync(() => {
-                        steered.push(text);
-                        return outcome;
-                      }),
-                  }),
-              }),
-          }),
-          Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-        );
-        const runtime = yield* adapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("cursor-steer-session"),
-          modelSelection,
-          runtimePolicy,
-        });
-        assert.equal(
-          runtime.providerSession.capabilities.turns.activeSteeringAcceptsAttachments,
-          false,
-        );
-        const providerThread = yield* runtime.ensureThread({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-        });
-        const now = yield* DateTime.now;
-        const turn = {
-          threadId,
-          providerThread,
-          modelSelection,
-          runtimePolicy,
-          runId: RunId.make("cursor-steer-run"),
-          runOrdinal: 1,
-          providerTurnOrdinal: 1,
-          attemptId: RunAttemptId.make("cursor-steer-attempt"),
-          rootNodeId: NodeId.make("cursor-steer-root"),
-          appThread: {
-            id: threadId,
-            projectId: ProjectId.make("cursor-steer-project"),
-            createdBy: "user" as const,
-            creationSource: "web" as const,
-            title: "Cursor steer",
-            providerInstanceId: instanceId,
-            modelSelection,
-            runtimeMode: "full-access" as const,
-            interactionMode: "default" as const,
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: providerThread.id,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-          message: {
-            messageId: MessageId.make("cursor-steer-message"),
-            createdBy: "user" as const,
-            creationSource: "web" as const,
-            text: "Review the code.",
-            attachments: [],
-          },
-        };
-        const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-          driver: CursorAgentSdk.CURSOR_PROVIDER,
-          nativeTurnId: "native-cursor-steer-run",
-        });
-        yield* runtime.startTurn(turn);
-        yield* runtime.steerTurn({
-          threadId,
-          runId: turn.runId,
-          providerThread,
-          providerTurnId,
-          message: {
-            messageId: MessageId.make("cursor-steer-follow-up"),
-            createdBy: "user",
-            creationSource: "web",
-            text: "$review Look at the tests instead.",
-            attachments: [],
-          },
-        });
+        assert.equal(harness.capabilities.turns.activeSteeringAcceptsAttachments, false);
+
+        for (const [name, body] of [
+          ["review", "# Review\nReview the code."],
+          [
+            "grill-me",
+            "---\nname: grill-me\ndescription: Grill the plan.\ndisable-model-invocation: true\n---\nAsk one question at a time.",
+          ],
+        ] as const) {
+          const dir = path.join(workspace, ".cursor", "skills", name);
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+          yield* fileSystem.writeFileString(path.join(dir, "SKILL.md"), body);
+        }
+
+        const turn = yield* thread.startTurn("Review the code.");
+        yield* turn.steer("$review Look at the tests instead.");
         assert.deepEqual(steered, ["/review Look at the tests instead."]);
         assert.equal(cancelled, 0);
-        yield* runtime.steerTurn({
-          threadId,
-          runId: turn.runId,
-          providerThread,
-          providerTurnId,
-          message: {
-            messageId: MessageId.make("cursor-steer-user-only-skill"),
-            createdBy: "user",
-            creationSource: "web",
-            text: "$grill-me My plan.",
-            attachments: [],
-          },
-        });
-        // Cursor hides `disable-model-invocation` skills from the model, so the SDK prompt must carry them.
+
+        yield* turn.steer("$grill-me My plan.");
+        // Cursor hides `disable-model-invocation` skills from the model, so the SDK prompt carries them.
         assert.include(steered.at(-1), "Ask one question at a time.");
 
         outcome = "revert_to_followup";
-        const declined = yield* runtime
-          .steerTurn({
-            threadId,
-            runId: turn.runId,
-            providerThread,
-            providerTurnId,
-            message: {
-              messageId: MessageId.make("cursor-steer-declined"),
-              createdBy: "user",
-              creationSource: "web",
-              text: "Stop and do this.",
-              attachments: [],
-            },
-          })
-          .pipe(Effect.exit);
+        const declined = yield* Effect.exit(turn.steer("Stop and do this."));
         if (!Exit.isFailure(declined)) return yield* Effect.die("Expected a declined steer");
         assert.equal(steered.at(-1), "Stop and do this.");
         assert.equal(cancelled, 0);
-        const declinedError = Cause.squash(declined.cause);
-        assert.instanceOf(declinedError, ProviderAdapter.ProviderAdapterSteerDeclinedError);
-        yield* runtime.interruptTurn({
-          providerThread,
-          providerTurnId,
-        });
+        assert.instanceOf(
+          Cause.squash(declined.cause),
+          ProviderAdapter.ProviderAdapterSteerDeclinedError,
+        );
+
+        yield* turn.interrupt();
         assert.equal(cancelled, 1);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-        ),
-      ),
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("reopens a fresh session when a cached worker session is no longer alive", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3code-cursor-dead-worker-",
-      });
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-dead-worker-thread");
-      const modelSelection = { instanceId, model: "composer-2.5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-
       let firstAlive = true;
       let secondAlive = true;
       const secondEnded = yield* Deferred.make<void>();
@@ -3428,110 +1890,43 @@ describe("CursorAdapterV2", () => {
       const opens: Array<{ readonly operation: string; readonly agentId?: string }> = [];
       const sends: Array<number> = [];
 
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: (input) => {
-            const sessionNumber = opens.length + 1;
-            opens.push({
-              operation: input.operation,
-              ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
-            });
-            return Effect.succeed({
-              agentId: "native-cursor-reopen",
-              isAlive: () => (sessionNumber === 1 ? firstAlive : secondAlive),
-              ...(sessionNumber === 2 ? { ended: Deferred.await(secondEnded) } : {}),
-              listMessages: Effect.succeed([]),
-              close: Effect.sync(() => {
-                if (sessionNumber === 1) firstClosed += 1;
-              }),
-              send: () => {
-                sends.push(sessionNumber);
-                return Effect.succeed({
-                  agentId: "native-cursor-reopen",
-                  runId: `run-${sessionNumber}`,
-                  wait: Effect.succeed({
-                    id: `run-${sessionNumber}`,
-                    requestId: `req-${sessionNumber}`,
-                    status: "finished" as const,
+      const { harness, thread } = yield* openCursorHarness({
+        open: (input) => {
+          const n = opens.length + 1;
+          opens.push({
+            operation: input.operation,
+            ...(input.agentId ? { agentId: input.agentId } : {}),
+          });
+          return Effect.succeed({
+            agentId: "native-cursor-reopen",
+            isAlive: () => (n === 1 ? firstAlive : secondAlive),
+            ...(n === 2 ? { ended: Deferred.await(secondEnded) } : {}),
+            listMessages: Effect.succeed([]),
+            close: Effect.sync(() => void (n === 1 && (firstClosed += 1))),
+            send: () => {
+              sends.push(n);
+              return Effect.succeed({
+                agentId: "native-cursor-reopen",
+                runId: `run-${n}`,
+                wait: Effect.succeed(
+                  cursorRunResult("finished", {
+                    id: `run-${n}`,
+                    requestId: `req-${n}`,
                     result: "ok",
-                    model: { id: "composer-2.5" },
-                    durationMs: 1,
                   }),
-                  cancel: Effect.void,
-                });
-              },
-            });
-          },
-        }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-dead-worker-session"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
+                ),
+                cancel: Effect.void,
+              });
+            },
+          });
+        },
       });
       assert.deepEqual(opens, [{ operation: "create" }]);
 
       // Simulate the first worker terminating after ensureThread.
       firstAlive = false;
-      const now = yield* DateTime.now;
-      yield* runtime.startTurn({
-        threadId,
-        providerThread,
-        modelSelection,
-        runtimePolicy,
-        runId: RunId.make("cursor-dead-worker-run"),
-        runOrdinal: 1,
-        providerTurnOrdinal: 1,
-        attemptId: RunAttemptId.make("cursor-dead-worker-attempt"),
-        rootNodeId: NodeId.make("cursor-dead-worker-root"),
-        appThread: {
-          id: threadId,
-          projectId: ProjectId.make("cursor-dead-worker-project"),
-          createdBy: "user",
-          creationSource: "web",
-          title: "Dead worker recovery",
-          providerInstanceId: instanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: providerThread.id,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-        message: {
-          messageId: MessageId.make("cursor-dead-worker-message"),
-          createdBy: "user",
-          creationSource: "web",
-          text: "Continue on a fresh worker.",
-          attachments: [],
-        },
-      });
-      const events = yield* runtime.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-      );
-      assert.equal(events.find((event) => event.type === "turn.terminal")?.status, "completed");
+      const { terminal } = yield* thread.turn("Continue on a fresh worker.");
+      assert.equal(terminal.status, "completed");
       assert.equal(firstClosed, 1);
       assert.deepEqual(opens, [
         { operation: "create" },
@@ -3540,48 +1935,52 @@ describe("CursorAdapterV2", () => {
       assert.deepEqual(sends, [2]);
 
       // A worker that dies while the session is idle is reported before the next send.
+      const seenSessions = new Set(harness.eventsOf("provider_session.updated"));
       secondAlive = false;
       yield* Deferred.succeed(secondEnded, undefined);
-      const gone = yield* runtime.events.pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "provider_session.updated" &&
-            event.providerSession.startupPhase === "launch",
-        ),
-        Stream.take(1),
-        Stream.runCollect,
+      const gone = yield* harness.awaitEventOf(
+        "provider_session.updated",
+        (e) => !seenSessions.has(e) && e.providerSession.startupPhase === "launch",
       );
-      assert.lengthOf(gone, 1);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+      assert.equal(gone.providerSession.startupPhase, "launch");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 });
 
-type CursorTaskUpdate = Extract<
-  InteractionUpdate,
-  { readonly type: "tool-call-delta" }
->["taskUpdate"];
+const liveAgentOptions = (model: string, cwd: string, threadId: string) =>
+  makeCursorAgentOptions({
+    apiKey: "synthetic-cursor-api-key",
+    modelSelection: { instanceId: CURSOR_INSTANCE, model },
+    runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd },
+    threadId: ThreadId.make(threadId),
+    platform: "linux",
+  });
 
-// Runs one Cursor turn whose only tool is a Task that streams `taskUpdates`, then completes with
-// `conversationSteps` as the saved transcript.
-const runCursorTaskTurn = Effect.fnUntraced(function* (
+const liveCursorEnv = Effect.fn("CursorTest.liveEnv")(function* (prefix: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+  const backend = yield* fakeCursorBackend;
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      for (const [k, v] of Object.entries({
+        HOME: home,
+        USERPROFILE: home,
+        CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
+      })) {
+        vi.stubEnv(k, v);
+      }
+    }),
+    () => Effect.sync(() => vi.unstubAllEnvs()),
+  );
+  return { fileSystem, path, home, backend };
+});
+
+// Runs one Cursor turn whose only tool is a Task streaming `taskUpdates`, then completes with `conversationSteps`.
+const runCursorTaskTurn = Effect.fn("CursorTest.runTaskTurn")(function* (
   taskUpdates: ReadonlyArray<CursorTaskUpdate>,
   conversationSteps: ReadonlyArray<unknown>,
 ) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-task-" });
-  const instanceId = ProviderInstanceId.make("cursor");
-  const threadId = ThreadId.make("cursor-task-thread");
-  const modelSelection = { instanceId, model: "composer-2.5" };
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    cwd: workspace,
-  });
   const args = {
     description: "Explore",
     prompt: "Read package.json.",
@@ -3589,137 +1988,43 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
     agentId: "cursor-task-agent",
     mode: "unspecified" as const,
   };
-  const adapter = yield* makeCursorAdapterV2({
-    instanceId,
-    environment: { HOME: workspace },
-  }).pipe(
-    Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-      assertComplete: Effect.void,
-      open: () =>
-        Effect.succeed({
-          agentId: "native-cursor-task",
-          listMessages: Effect.succeed([]),
-          close: Effect.void,
-          send: (input) =>
-            Effect.gen(function* () {
-              yield* input.onDelta!({
-                type: "tool-call-started",
-                modelCallId: "model-call",
-                callId: "task-call",
-                toolCall: { type: "task", args },
-              });
-              for (const taskUpdate of taskUpdates) {
-                yield* input.onDelta!({
-                  type: "tool-call-delta",
-                  modelCallId: "model-call",
-                  callId: "task-call",
-                  taskUpdate,
-                });
-              }
-              yield* input.onDelta!({
-                type: "tool-call-completed",
-                modelCallId: "model-call",
-                callId: "task-call",
-                toolCall: {
-                  type: "task",
-                  args,
-                  result: {
-                    status: "success",
-                    value: {
-                      conversationSteps: [...conversationSteps],
-                      isBackground: false,
-                      backgroundReason: "unspecified",
-                    },
-                  },
-                },
-              });
-              return {
-                agentId: "native-cursor-task",
-                runId: "native-cursor-run",
-                wait: Effect.succeed({
-                  id: "native-cursor-run",
-                  requestId: "native-request",
-                  status: "finished" as const,
-                  model: { id: "composer-2.5" },
-                  durationMs: 1,
-                }),
-                cancel: Effect.void,
-              };
-            }).pipe(Effect.orDie),
+  const { harness, thread } = yield* openCursorHarness({
+    agentId: "native-cursor-task",
+    onSend: Effect.fn("CursorTask.onSend")(function* ({ emitDelta, agentId }) {
+      yield* emitDelta(
+        toolDelta("tool-call-started", "task-call", { type: "task", args }, "model-call"),
+      );
+      for (const taskUpdate of taskUpdates) {
+        yield* emitDelta({
+          type: "tool-call-delta",
+          modelCallId: "model-call",
+          callId: "task-call",
+          taskUpdate,
+        });
+      }
+      yield* emitDelta(
+        toolOk("task-call", "task", args, {
+          conversationSteps: [...conversationSteps],
+          isBackground: false,
+          backgroundReason: "unspecified",
         }),
+      );
+      return {
+        agentId,
+        runId: "native-cursor-run",
+        wait: Effect.succeed(cursorRunResult("finished")),
+        cancel: Effect.void,
+      };
     }),
-    Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-  );
-  const runtime = yield* adapter.openSession({
-    threadId,
-    providerSessionId: ProviderSessionId.make("cursor-task-session"),
-    modelSelection,
-    runtimePolicy,
   });
-  const providerThread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
-  const now = yield* DateTime.now;
-  yield* runtime.startTurn({
-    threadId,
-    providerThread,
-    modelSelection,
-    runtimePolicy,
-    runId: RunId.make("cursor-task-run"),
-    runOrdinal: 1,
-    providerTurnOrdinal: 1,
-    attemptId: RunAttemptId.make("cursor-task-attempt"),
-    rootNodeId: NodeId.make("cursor-task-root"),
-    appThread: {
-      id: threadId,
-      projectId: ProjectId.make("cursor-task-project"),
-      createdBy: "user",
-      creationSource: "web",
-      title: "Cursor subagent",
-      providerInstanceId: instanceId,
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      activeProviderThreadId: providerThread.id,
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-      forkedFrom: null,
-      createdAt: now,
-      updatedAt: now,
-      archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      lastVisitedAt: null,
-      deletedAt: null,
-    },
-    message: {
-      messageId: MessageId.make("cursor-task-message"),
-      createdBy: "user",
-      creationSource: "web",
-      text: "Spawn a subagent.",
-      attachments: [],
-    },
-  });
-  const events = yield* runtime.events.pipe(
-    Stream.takeUntil((event) => event.type === "turn.terminal"),
-    Stream.runCollect,
-  );
-  assert.equal(events.find((event) => event.type === "turn.terminal")?.status, "completed");
-  const childThreadId = events.findLast((event) => event.type === "subagent.updated")?.subagent
-    .childThreadId;
+  const { terminal } = yield* thread.turn("Spawn a subagent.");
+  assert.equal(terminal.status, "completed");
+  const childThreadId = harness.subagents().at(-1)?.childThreadId;
   assert.isDefined(childThreadId);
-  return { events, childThreadId };
+  return { events: harness.events(), childThreadId };
 });
 
-const scopedProcessEnv = (values: Record<string, string>) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      for (const [key, value] of Object.entries(values)) vi.stubEnv(key, value);
-    }),
-    () => Effect.sync(() => vi.unstubAllEnvs()),
-  );
-
-// Loopback stand-in for Cursor's backend: it asks the local SDK runtime for its request
-// context over RunSSE and decodes the RequestContext the SDK appends back (agent.v1 protos).
+// Loopback stand-in for Cursor's backend: asks the SDK runtime for its RequestContext over RunSSE.
 const fakeCursorBackend = Effect.gen(function* () {
   const requestContext = yield* Deferred.make<Buffer>();
   const requestContextExec = protoField(
@@ -3749,8 +2054,7 @@ const fakeCursorBackend = Effect.gen(function* () {
           return;
         case "/aiserver.v1.BidiService/BidiAppend": {
           const appended = protoGet(Buffer.concat(chunks), 1);
-          const clientMessage = Buffer.from(appended?.toString() ?? "", "hex");
-          const success = protoPath(clientMessage, [2, 10, 1]);
+          const success = protoPath(Buffer.from(appended?.toString() ?? "", "hex"), [2, 10, 1]);
           if (success !== undefined) {
             const context = protoGet(success, 1);
             Deferred.doneUnsafe(
@@ -3813,13 +2117,10 @@ function protoGet(message: Buffer, fieldNumber: number): Buffer | undefined {
   while (offset < message.length) {
     const key = readVarint();
     const wireType = key & 7;
-    if (wireType === 0) {
-      readVarint();
-    } else if (wireType === 1) {
-      offset += 8;
-    } else if (wireType === 5) {
-      offset += 4;
-    } else {
+    if (wireType === 0) readVarint();
+    else if (wireType === 1) offset += 8;
+    else if (wireType === 5) offset += 4;
+    else {
       const length = readVarint();
       if (Math.floor(key / 8) === fieldNumber) return message.subarray(offset, offset + length);
       offset += length;

@@ -20,7 +20,7 @@ import { makeCheckpointWorkspace } from "@t3tools/provider-testing/replayWorkspa
 
 const SCENARIO = "thread_fork_native_fork_local_rollback";
 const DEFAULT_OUTPUT = new URL(
-  "../src/orchestration-v2/testkit/fixtures/thread_fork_native_fork_local_rollback/claude_transcript.ndjson",
+  "../testkit/fixtures/thread_fork_native_fork_local_rollback/claude_transcript.ndjson",
   import.meta.url,
 ).pathname;
 const CLAUDE_PROVIDER = "claudeAgent" as const;

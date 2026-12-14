@@ -1,5 +1,6 @@
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -17,6 +18,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { formatVoiceElapsed } from "../voice/voiceInputPresentation.ts";
 
 // apps/mobile's ComposerAttachmentStrip: 72 pt tiles, 16 pt corners, a 22 pt remove button.
 const TILE = 72;
@@ -110,6 +112,41 @@ function RemoveButton(props: { readonly onPress: () => void }) {
   );
 }
 
+const VOICE_BLUE = "#087AFF";
+const VOICE_HEIGHT = 48;
+
+export function VoiceMessage(props: { readonly duration: number }) {
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignSelf: "flex-start",
+        alignItems: "center",
+        gap: 8,
+        height: VOICE_HEIGHT,
+        paddingLeft: 8,
+        paddingRight: 16,
+      }}
+      style={{ background: VOICE_BLUE, cornerRadius: VOICE_HEIGHT / 2 }}
+    >
+      <View
+        layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+        style={{ background: ON_OVERLAY, cornerRadius: 16 }}
+      >
+        <Icon name="play.fill" size={16} color={VOICE_BLUE} />
+      </View>
+      <View layout={{ flexDirection: "row" }}>
+        <Icon name="waveform" size={22} color={ON_OVERLAY} />
+        <Icon name="waveform" size={22} color={ON_OVERLAY} />
+        <Icon name="waveform" size={22} color={ON_OVERLAY} />
+      </View>
+      <Text fontSize={14} fontWeight="medium" color={ON_OVERLAY} iosRenderer="label">
+        {formatVoiceElapsed(props.duration)}
+      </Text>
+    </View>
+  );
+}
+
 function FileTile(props: { readonly name: string }) {
   const theme = useTheme();
   return (
@@ -149,6 +186,7 @@ function UploadBadge(props: {
   const status = useAttachmentUploadStatus(props.environmentId, props.attachment.id);
   if (status === undefined || status.status === "ready") return null;
   const failed = status.status === "failed";
+  const voice = voiceMessageDuration(props.attachment) !== null;
   return (
     <>
       {failed ? (
@@ -164,8 +202,8 @@ function UploadBadge(props: {
         }}
         layout={{
           position: "absolute",
-          left: 2,
-          bottom: 2,
+          left: voice ? 54 : 2,
+          bottom: voice ? 14 : 2,
           flexDirection: "row",
           alignItems: "center",
           gap: 2,
@@ -192,6 +230,8 @@ function DraftTile(props: {
   const theme = useTheme();
   const { attachment } = props;
   const preview = attachment.thumbnailPath || (attachment.kind === "image" ? attachment.path : "");
+  const duration = voiceMessageDuration(attachment);
+  if (duration !== null) return <VoiceMessage duration={duration} />;
   if (preview === "") return <FileTile name={attachment.name} />;
   return (
     <View
@@ -244,6 +284,8 @@ function QueuedTile(props: {
     mimeType: attachment.mimeType,
     disposition: "inline",
   });
+  const duration = voiceMessageDuration(attachment);
+  if (duration !== null) return <VoiceMessage duration={duration} />;
   if (!isImage) return <FileTile name={attachment.name} />;
   return url === null ? (
     <View
@@ -260,6 +302,12 @@ function QueuedTile(props: {
   );
 }
 
+function tileLayout(attachment: ChatAttachment | DraftAttachment) {
+  return voiceMessageDuration(attachment) === null
+    ? { width: TILE, height: TILE }
+    : { paddingRight: REMOVE + 8, height: VOICE_HEIGHT };
+}
+
 /** apps/mobile's ComposerAttachmentStrip: a horizontal row of removable tiles above the draft. */
 export function AttachmentStrip(props: {
   readonly environmentId: EnvironmentId;
@@ -273,11 +321,16 @@ export function AttachmentStrip(props: {
   readonly onPreviewQueued: (attachment: ChatAttachment) => void;
 }) {
   if (props.attachments.length === 0 && props.queued.length === 0) return null;
+  const height = [...props.queued, ...props.attachments].every(
+    (attachment) => voiceMessageDuration(attachment) !== null,
+  )
+    ? VOICE_HEIGHT
+    : TILE;
   return (
-    <ScrollView layout={{ flex: undefined, flexDirection: "row", height: TILE }}>
+    <ScrollView layout={{ flex: undefined, flexDirection: "row", height }}>
       <ScrollViewContent layout={{ flexDirection: "row", gap: 10 }}>
         {props.queued.map((attachment) => (
-          <View key={attachment.id} layout={{ width: TILE, height: TILE }}>
+          <View key={attachment.id} layout={tileLayout(attachment)}>
             <Pressable onPress={() => props.onPreviewQueued(attachment)}>
               <QueuedTile environmentId={props.environmentId} attachment={attachment} />
             </Pressable>
@@ -287,7 +340,7 @@ export function AttachmentStrip(props: {
           </View>
         ))}
         {props.attachments.map((attachment) => (
-          <View key={attachment.id} layout={{ width: TILE, height: TILE }}>
+          <View key={attachment.id} layout={tileLayout(attachment)}>
             <Pressable onPress={() => props.onPreview(attachment.id)}>
               <DraftTile environmentId={props.environmentId} attachment={attachment} />
             </Pressable>

@@ -136,13 +136,24 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
+  func readCacheFileSync(path: String) throws -> String? {
+    try? String(contentsOf: try Self.cacheURL(path), encoding: .utf8)
+  }
+
   func writeCacheFile(path: String, contents: String) throws -> any Promise<Void> {
-    return .async {
-      let url = try Self.cacheURL(path)
-      try FileManager.default.createDirectory(
-        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try Data(contents.utf8).write(to: url, options: .atomic)
-    }
+    return .async { try Self.writeCacheData(path, Data(contents.utf8)) }
+  }
+
+  func writeCacheFileBytes(path: String, contents: ArrayBuffer) throws -> any Promise<Void> {
+    let data = contents.toData(copyIfNeeded: true)
+    return .async { try Self.writeCacheData(path, data) }
+  }
+
+  private static func writeCacheData(_ path: String, _ data: Data) throws {
+    let url = try Self.cacheURL(path)
+    try FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try data.write(to: url, options: .atomic)
   }
 
   func readCacheFileBytes(path: String) throws -> any Promise<ArrayBuffer> {

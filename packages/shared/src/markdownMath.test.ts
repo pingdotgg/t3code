@@ -43,6 +43,11 @@ describe("chat math parsing", () => {
     expect(
       formulas("Where\n\\[\n\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}\n\\]\nholds."),
     ).toEqual([["display", "\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}"]]);
+    expect(formulas("\\[\nx\n  \\]")).toEqual([["display", "x"]]);
+  });
+
+  it.each(["\\[\n  ", "\\[\n1]"])("keeps unclosed bracket math as text in %j", (markdown) => {
+    expect(formulas(markdown)).toEqual([]);
   });
 
   it("keeps block syntax inside display blocks as TeX", () => {
@@ -125,8 +130,10 @@ describe("chat math parsing", () => {
 
   it("shows unfinished formulas as text while a response streams", () => {
     const message = "Energy \\(E = mc^2\\) and $$\\sum_i x_i$$ done.";
-    for (let end = 0; end <= message.length; end++) {
-      expect(() => parse(message.slice(0, end))).not.toThrow();
+    for (const response of [message, "Where\n\\[\n  x + y\n  \\]\ndone."]) {
+      for (let end = 0; end <= response.length; end++) {
+        expect(() => parse(response.slice(0, end))).not.toThrow();
+      }
     }
     expect(text("Energy \\(E = mc")).toBe("Energy (E = mc");
     expect(formulas("$$\nx^2")).toEqual([]);

@@ -13,10 +13,10 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 
 const SAMPLE_RATE = 16_000;
-const MAX_PCM_BYTES = SAMPLE_RATE * Float32Array.BYTES_PER_ELEMENT * 5 * 60;
 // Preparing a language for the first time downloads Apple's model.
 const PREPARE_TIMEOUT = Duration.minutes(10);
-const TRANSCRIBE_TIMEOUT = Duration.minutes(5);
+// Transcription is faster than real time, so a recording never needs longer than it lasted.
+const MIN_TRANSCRIBE_TIMEOUT_SECONDS = 5 * 60;
 
 const decodeOutput = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ value: Schema.String })),
@@ -172,17 +172,17 @@ export const layer = Layer.effect(
         return yield* yield* getPendingPrepare(locale);
       }),
       transcribe: Effect.fn("AppleSpeech.transcribe")(function* (locale, pcm) {
-        if (
-          pcm.byteLength === 0 ||
-          pcm.byteLength > MAX_PCM_BYTES ||
-          pcm.byteLength % Float32Array.BYTES_PER_ELEMENT !== 0
-        )
+        if (pcm.byteLength === 0 || pcm.byteLength % Float32Array.BYTES_PER_ELEMENT !== 0)
           return failed;
         return yield* Effect.scoped(
           Effect.gen(function* () {
             const file = yield* fileSystem.makeTempFileScoped({ suffix: ".wav" });
             yield* fileSystem.writeFile(file, encodeSpeechWav(pcm));
-            return yield* run(["transcribe", locale, file], TRANSCRIBE_TIMEOUT);
+            const seconds = pcm.byteLength / Float32Array.BYTES_PER_ELEMENT / SAMPLE_RATE;
+            return yield* run(
+              ["transcribe", locale, file],
+              Duration.seconds(Math.max(MIN_TRANSCRIBE_TIMEOUT_SECONDS, seconds)),
+            );
           }),
         ).pipe(Effect.orElseSucceed(() => failed));
       }),

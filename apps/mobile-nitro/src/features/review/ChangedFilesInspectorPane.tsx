@@ -76,9 +76,9 @@ function ChangedFileRow(props: Rows["file"]) {
             </Text>
           ) : null}
         </View>
-        <Text fontSize={12} fontWeight="semibold" color={theme.done}>{`+${file.additions}`}</Text>
+        <Text fontSize={12} fontWeight="semibold" color={theme.online}>{`+${file.additions}`}</Text>
         <Text fontSize={12} fontWeight="semibold" color={theme.danger}>{`−${file.deletions}`}</Text>
-        {props.viewed ? <Icon name="checkmark.circle.fill" size={16} color={theme.done} /> : null}
+        {props.viewed ? <Icon name="checkmark.circle.fill" size={16} color={theme.online} /> : null}
       </Pressable>
     </View>
   );
@@ -89,8 +89,8 @@ const renderers: ListRenderers<Rows> = {
 };
 
 /**
- * Changed-files list shown in the native 3rd Inspector column beside ThreadReviewScreen and
- * PullRequestDiffScreen. Tapping a row expands and scrolls directly to that file in the diff.
+ * Changed-files list shown in the native 3rd Inspector column beside ThreadReviewScreen. Tapping a
+ * row expands and scrolls directly to that file in the diff.
  */
 export function ChangedFilesInspectorPane(props: {
   readonly files: ReadonlyArray<ChangedInspectorFile>;

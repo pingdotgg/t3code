@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import type * as NodeOS from "node:os";
+import { hostPressureWarningKinds } from "@t3tools/contracts";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -18,6 +19,7 @@ import { vi } from "vite-plus/test";
 import * as Config from "../config.ts";
 import * as HostResources from "./HostResources.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
+import * as WindowsFixedDrives from "./windowsFixedDrives.ts";
 
 // An 8-CPU host; every cpus() call advances each CPU by 100 ms at `host.busy` utilization.
 const host = vi.hoisted(() => ({
@@ -405,18 +407,94 @@ describe("HostResources.layer", () => {
     ),
   );
 
-  it.effect("runs Windows PowerShell by absolute system path when discovering fixed drives", () =>
+  it.effect(
+    "runs Windows PowerShell by absolute system path when native drive discovery is unavailable",
+    () =>
+      Effect.gen(function* () {
+        setup();
+        const commands: Array<string> = [];
+        const winLayer = HostResources.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              FileSystem.layerNoop({}),
+              Layer.succeed(HostProcess.Platform, "win32"),
+              Layer.succeed(HostProcess.Environment, { SystemRoot: "D:\\WinSys" }),
+              Layer.succeed(WindowsFixedDrives.NativeModulePath, null),
+              NativeTelemetryClient.layerTest(),
+              layerConfig,
+              Layer.succeed(
+                ChildProcessSpawner.ChildProcessSpawner,
+                ChildProcessSpawner.make((command) => {
+                  if (command._tag === "StandardCommand") commands.push(command.command);
+                  return Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "NotFound",
+                      module: "ChildProcess",
+                      method: "spawn",
+                    }),
+                  );
+                }),
+              ),
+            ),
+          ),
+        );
+        yield* read.pipe(Effect.provide(winLayer));
+        expect(commands).toEqual([
+          String.raw`D:\WinSys\System32\WindowsPowerShell\v1.0\powershell.exe`,
+        ]);
+      }),
+  );
+
+  it.effect("discovers Windows fixed drives via native worker without spawning PowerShell", () =>
     Effect.gen(function* () {
       setup();
+      const config = yield* Config.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "win-fixed-drives-" });
+      const fakeKoffiPath = `${dir}/fake-koffi.cjs`;
+      yield* fs.writeFileString(
+        fakeKoffiPath,
+        `
+module.exports = {
+  out: (type) => type,
+  pointer: (type) => type,
+  load() {
+    return {
+      func(_cc, name) {
+        if (name === "GetLogicalDrives") return () => (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
+        if (name === "GetDriveTypeW") return (root) => (root === "E:\\\\" ? 2 : 3);
+        if (name === "GetVolumeInformationW") {
+          return (root, buf) => {
+            if (root === "F:\\\\") return 0;
+            const label = root === "C:\\\\" ? "System" : "";
+            buf.write(label + "\\0", 0, "utf16le");
+            return 1;
+          };
+        }
+        throw new Error("Unexpected Win32 call: " + name);
+      },
+    };
+  },
+};
+`,
+      );
+      host.realPaths = {
+        [config.baseDir]: "C:\\t3-state",
+        [config.worktreesDir]: "C:\\t3-state\\worktrees",
+      };
+      host.disksByPath["C:\\"] = { bavail: 100, blocks: 500, bsize: 1024 };
+      host.disksByPath["D:\\"] = { bavail: 200, blocks: 1000, bsize: 1024 };
       const commands: Array<string> = [];
       const winLayer = HostResources.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             FileSystem.layerNoop({}),
             Layer.succeed(HostProcess.Platform, "win32"),
-            Layer.succeed(HostProcess.Environment, { SystemRoot: "D:\\WinSys" }),
+            Layer.succeed(HostProcess.Environment, { SystemRoot: "C:\\Windows" }),
+            Layer.succeed(WindowsFixedDrives.NativeModulePath, fakeKoffiPath),
+            Layer.succeed(WindowsFixedDrives.NativeWorkerGate, { inFlight: false }),
             NativeTelemetryClient.layerTest(),
-            layerConfig,
+            Layer.succeed(Config.ServerConfig, config),
             Layer.succeed(
               ChildProcessSpawner.ChildProcessSpawner,
               ChildProcessSpawner.make((command) => {
@@ -433,11 +511,19 @@ describe("HostResources.layer", () => {
           ),
         ),
       );
-      yield* read.pipe(Effect.provide(winLayer));
-      expect(commands).toEqual([
-        String.raw`D:\WinSys\System32\WindowsPowerShell\v1.0\powershell.exe`,
+      const snapshot = yield* read.pipe(Effect.provide(winLayer));
+      expect(commands).toEqual([]);
+      expect(snapshot.disks).toEqual([
+        {
+          mount: "C:\\",
+          label: "System",
+          freeBytes: 100 * 1024,
+          totalBytes: 500 * 1024,
+          isT3Storage: true,
+        },
+        { mount: "D:\\", freeBytes: 200 * 1024, totalBytes: 1000 * 1024 },
       ]);
-    }),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(layerConfig, NodeServices.layer))),
   );
 });
 
@@ -671,19 +757,38 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  // Host I/O PSI counts threads parked on io_uring as stalled while the disk is idle.
+  it.effect("grades the agents' I/O pressure, not the host's", () =>
+    Effect.gen(function* () {
+      setup();
+      expect((yield* readPressure).io).toBe("none");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=66.00 avg60=67.00\nfull avg10=63.00 avg60=61.00\n"],
+          "/sys/fs/cgroup/agents/io.pressure": ["some avg10=0.00\nfull avg10=0.00\n"],
+        }),
+      ),
+    ),
+  );
+
   // Docker without systemd: no agents slice, and /proc/pressure is the whole host's.
-  it.effect("grades a container's own memory pressure, not the host's", () =>
+  it.effect("grades a container's own memory and I/O pressure, not the host's", () =>
     Effect.gen(function* () {
       setup();
       const pressure = yield* (yield* HostResources.HostResources).readPressure;
-      expect(pressure.memory).toBe("none");
+      expect(pressure).toMatchObject({ memory: "none", io: "none" });
     }).pipe(
       Effect.provide(
         linuxHost({
           "/proc/self/cgroup": ["0::/\n"],
           "/proc/pressure/memory": ["some avg10=4.70 avg60=4.00\nfull avg10=2.80 avg60=2.40\n"],
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
-          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=66.00 avg60=67.00\nfull avg10=63.00 avg60=61.00\n"],
+          "/sys/fs/cgroup/io.pressure": [
+            "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+          ],
           "/sys/fs/cgroup/memory.pressure": [
             "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
           ],
@@ -708,6 +813,24 @@ describe("HostResources pressure on Linux", () => {
       ),
     ),
   );
+
+  it.effect("reads I/O pressure from the container's own cgroup, not the host's", () =>
+    Effect.gen(function* () {
+      setup();
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure.io).toBe("none");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=60.00 avg60=55.00\nfull avg10=60.00 avg60=55.00\n"],
+          "/sys/fs/cgroup/io.pressure": [
+            "some avg10=5.00 avg60=4.50\nfull avg10=4.00 avg60=4.50\n",
+          ],
+        }),
+      ),
+    ),
+  );
 });
 
 const answersOnce = (level: number) => {
@@ -719,11 +842,11 @@ const answersOnce = (level: number) => {
   });
 };
 
-const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
+const layerDarwin = (monitor: Partial<NativeTelemetryClient.NativeTelemetryClient["Service"]>) =>
   HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        NativeTelemetryClient.layerTest({ memoryPressureLevel }),
+        NativeTelemetryClient.layerTest(monitor),
         Layer.succeed(HostProcess.Platform, "darwin"),
         FileSystem.layerNoop({}),
         layerConfig,
@@ -737,6 +860,32 @@ const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
   );
 
 describe("HostResources pressure on macOS", () => {
+  it.effect("keeps critical pressure visible but only warns above 8 GiB across the app", () => {
+    let bytes = 2 * GiB;
+    return Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("5 seconds");
+      const pressures = yield* Fiber.join(samples);
+      expect(pressures.map((p) => p.memory)).toEqual(["severe", "severe"]);
+      expect(pressures.map(hostPressureWarningKinds)).toEqual([[], ["memory"]]);
+    }).pipe(
+      Effect.provide(
+        layerDarwin({
+          memoryPressureLevel: Effect.succeed(4),
+          processFootprints: Effect.sync(() => [
+            { pid: 1, ppid: 0, name: "desktop", footprintBytes: bytes++ },
+            { pid: 2, ppid: 1, name: "agent", footprintBytes: 6 * GiB },
+          ]),
+        }),
+      ),
+    );
+  });
+
   it.effect("reads the level from the running sidecar instead of spawning sysctl", () =>
     Effect.gen(function* () {
       setup();
@@ -753,6 +902,6 @@ describe("HostResources pressure on macOS", () => {
         "severe",
         "none",
       ]);
-    }).pipe(Effect.provide(layerDarwin(answersOnce(4)))),
+    }).pipe(Effect.provide(layerDarwin({ memoryPressureLevel: answersOnce(4) }))),
   );
 });

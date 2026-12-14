@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import { SKILL_MENTION_PATTERN } from "./composerInlineTokens.ts";
 
 export type InlineSkill = Pick<ServerProviderSkill, "name" | "displayName">;
 
@@ -10,11 +11,6 @@ export function formatProviderSkillDisplayName(
 
 const SKILL_MONEY_GUARD_PATTERN = String.raw`[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?`;
 const SKILL_NAME_PATTERN = String.raw`(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)`;
-
-const SKILL_TOKEN_REGEX = new RegExp(
-  String.raw`(^|\s)\p{Sc}(?!${SKILL_MONEY_GUARD_PATTERN}(?:\s|$))${SKILL_NAME_PATTERN}(?=\s|$)`,
-  "gu",
-);
 
 const SKILL_NAME_EXACT_REGEX = new RegExp(
   String.raw`^(?!${SKILL_MONEY_GUARD_PATTERN}$)${SKILL_NAME_PATTERN}$`,
@@ -41,13 +37,12 @@ export function matchInlineCodeSkill<Skill extends Pick<InlineSkill, "name">>(
   const name = match[1]!;
   return skills.find((candidate) => candidate.name === name);
 }
-
 export function* matchInlineSkills<Skill extends InlineSkill>(
   text: string,
   skills: readonly Skill[],
 ) {
   const byName = new Map<string, Skill | undefined>();
-  for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
+  for (const match of text.matchAll(SKILL_MENTION_PATTERN)) {
     const name = match[2] ?? "";
     if (!byName.has(name)) {
       byName.set(
