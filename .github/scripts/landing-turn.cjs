@@ -1485,13 +1485,19 @@ async function dropTransientRef(cwd, ref, { lockWaitMs = PACKED_REFS_WAIT_MS } =
 /**
  * Finishes the deletions a rebase, its abort or `reset --keep` gave up on: git waits one second for another worktree's
  * packed-refs lock, then exits 0 and leaves the refs that worktree handoff refuses. The AUTO_MERGE even a clean
- * rebase leaves goes too, as handoff refuses it once HEAD moves.
+ * rebase leaves goes too, as handoff refuses it once HEAD moves, and so does the CHERRY_PICK_HEAD of a cherry-pick
+ * left pending before the landing: in the clean worktree a landing requires, that pick was empty.
  */
 async function dropRebaseRefs(cwd) {
-  if (stoppedRebase(cwd)) return;
-  await Promise.all(
-    ["REBASE_HEAD", "CHERRY_PICK_HEAD", "AUTO_MERGE"].map((ref) => dropTransientRef(cwd, ref)),
-  );
+  // Runs in a `finally`: a throw here would replace the rebase's own error, a conflict's files included.
+  try {
+    if (stoppedRebase(cwd)) return;
+    await Promise.all(
+      ["REBASE_HEAD", "CHERRY_PICK_HEAD", "AUTO_MERGE"].map((ref) => dropTransientRef(cwd, ref)),
+    );
+  } catch (error) {
+    warnLanding("clear rebase refs", error);
+  }
 }
 
 /** Remote commit of `refs/heads/${branch}`, keeping the event loop free for lease renewals. */
