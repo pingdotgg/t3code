@@ -1692,10 +1692,7 @@ function turnRunsTool(turn: ReadonlyArray<TranscriptStep> | undefined) {
       owed = failed ? 0 : (step.tool_calls?.length ?? 0);
       continue;
     }
-    if (NON_TOOL_RESULT_STEP_TYPES.has(step.type)) {
-      owed = 0;
-      continue;
-    }
+    // An error message is the result of the one call that failed, such as a call a hook denied.
     owed = Math.max(0, owed - 1);
     if (!FINISHED_STEP_STATUSES.has(stepStatus(step))) return true;
   }

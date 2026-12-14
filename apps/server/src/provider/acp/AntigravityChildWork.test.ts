@@ -1347,7 +1347,16 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
       const viewed = { step_index: 3, type: "VIEW_FILE", status: "DONE" };
       yield* quietTurn([batch, viewed]);
       expect(yield* profile.list).toEqual(active);
-      yield* quietTurn([batch, viewed, FINISHED_TOOL]);
+      yield* quietTurn([batch, viewed, { step_index: 4, type: "CHECKPOINT", status: "DONE" }]);
+      expect(yield* profile.list).toEqual(active);
+      yield* quietTurn([batch, viewed, { ...FINISHED_TOOL, step_index: 5 }]);
+      expect(yield* profile.list).toEqual(none);
+
+      // A call a hook denied ends in an error message, and the reply's next call still runs.
+      const denied = { step_index: 3, type: "ERROR_MESSAGE", status: "ERROR" };
+      yield* quietTurn([batch, denied]);
+      expect(yield* profile.list).toEqual(active);
+      yield* quietTurn([batch, denied, FINISHED_TOOL]);
       expect(yield* profile.list).toEqual(none);
 
       // A `schedule` timer returns at once, still running, and the child closes its turn.
@@ -1360,8 +1369,6 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
       expect(yield* profile.list).toEqual(none);
 
       yield* quietTurn([{ ...CALLING_TOOL, status: "CANCELED" }]);
-      expect(yield* profile.list).toEqual(none);
-      yield* quietTurn([batch, { step_index: 3, type: "ERROR_MESSAGE", status: "ERROR" }]);
       expect(yield* profile.list).toEqual(none);
       yield* quietTurn([CALLING_TOOL, { ...timer, status: "INVALID" }]);
       expect(yield* profile.list).toEqual(none);
