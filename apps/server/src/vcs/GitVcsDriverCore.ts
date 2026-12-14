@@ -5263,13 +5263,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
       }
     }
+    const selectedPaths = new Set(options?.stage?.filePaths);
+    // Selecting every current change stages them all, which can also finish a merge.
+    const selectsEveryChange =
+      selectedPaths.size > 0 &&
+      (yield* readStatusDetailsLocal(cwd, {
+        includeDivergence: false,
+        includeNumstat: false,
+      })).workingTree.files.every((file) => selectedPaths.has(file.path));
     const { selection, result } = yield* Effect.scoped(
       Effect.gen(function* () {
         const snapshot = options?.stage !== undefined ? yield* snapshotCommitIndex(cwd) : undefined;
         return yield* Effect.gen(function* () {
           const selection =
             options?.stage !== undefined
-              ? yield* stageCommitChanges(cwd, options.stage.filePaths)
+              ? yield* stageCommitChanges(
+                  cwd,
+                  selectsEveryChange ? undefined : options.stage.filePaths,
+                )
               : undefined;
           if (snapshot) yield* snapshot.recordStaged;
           const hasStagedChanges = selection
