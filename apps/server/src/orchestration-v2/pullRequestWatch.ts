@@ -276,21 +276,23 @@ export function evaluatePullRequestWatch(
   const mergify = (remark: PullRequestComment) =>
     remark.kind === "issue-comment" && /^mergify(?:\[bot\])?$/i.test(remark.author?.login ?? "");
   let mergeQueueEntry = headMoved ? undefined : watch.mergeQueueEntry;
-  const queueUpdates = fresh.filter(
-    (r) => mergify(r) && r.body.includes("-*- Mergify Payload -*-"),
-  );
-  const latestQueue = queueUpdates.toSorted(
-    (a, b) => Date.parse(activeAt(b)) - Date.parse(activeAt(a)),
-  )[0];
-  const transition = latestQueue && queueEntry(latestQueue);
-  if (latestQueue) mergeQueueEntry = transition ?? undefined;
+  const transitions = new Set<PullRequestComment>();
+  let latestQueue: PullRequestComment | undefined;
+  // Every session counts as queue progress, but only the newest update sets admission.
+  for (const remark of fresh) {
+    if (!mergify(remark) || !remark.body.includes("-*- Mergify Payload -*-")) continue;
+    const entry = queueEntry(remark);
+    if (entry !== undefined) transitions.add(remark);
+    if (!latestQueue || Date.parse(activeAt(remark)) > Date.parse(activeAt(latestQueue))) {
+      latestQueue = remark;
+      mergeQueueEntry = entry ?? undefined;
+    }
+  }
   // GitHub CheckRuns have no description. Require both an active queue comment and a live check.
   const admitted =
     mergeQueueEntry !== undefined &&
     checks.some((check) => check.name === "Mergify Merge Queue" && check.status === "pending");
   let mergeProtections = headMoved ? undefined : watch.mergeProtections;
-  const transitions = new Set<PullRequestComment>();
-  if (latestQueue && transition !== undefined) transitions.add(latestQueue);
   const actionable = fresh.filter((remark) => {
     if (isReviewAcknowledgement(remark)) return false;
     if (!mergify(remark)) return true;

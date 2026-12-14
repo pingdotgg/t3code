@@ -964,6 +964,24 @@ it("ignores Mergify estimate edits but wakes for validation and removal", () => 
   assert.equal(removed.changes.length, 1);
   assert.isUndefined(removed.next.mergeQueueEntry);
   assert.isFalse(removed.exhausted);
+  const second = { ...update(5, "dequeued", 456), id: "second-session" };
+  const batch = evaluatePullRequestWatch(tired, detail(), [second, departure]);
+  assert.deepEqual(batch.changes, [{ kind: "remarks", remarks: [second, departure] }]);
+  assert.isFalse(batch.exhausted);
+  assert.isUndefined(batch.next.mergeQueueEntry);
+  const rejoined = { ...update(5, "checking", 456), id: "second-session" };
+  const active = evaluatePullRequestWatch(tired, detail(), [rejoined, departure]);
+  assert.isFalse(active.exhausted);
+  assert.equal(
+    active.next.mergeQueueEntry,
+    evaluatePullRequestWatch(tired, detail(), [rejoined]).next.mergeQueueEntry,
+  );
+  assert.isTrue(
+    evaluatePullRequestWatch(tired, detail(), [
+      second,
+      { ...departure, body: departure.body.replace("dequeued", "unknown") },
+    ]).exhausted,
+  );
   for (const body of [
     departure.body.replace("dequeued", "unknown"),
     departure.body.replace(STARTED, "invalid"),
