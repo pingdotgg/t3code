@@ -218,3 +218,75 @@ export function mergeClaudeWorkflowProgress(input: {
     ...optional("durationMs", count(field(reported, "duration_ms")) ?? previous?.durationMs),
   };
 }
+
+/** Names one attempt of a member. A restart, a new agent id, or a new start time is another one. */
+export const claudeWorkflowMemberRun = (member: {
+  readonly attempt?: number | undefined;
+  readonly agentId?: string | undefined;
+  readonly startedAt?: number | undefined;
+}) => `${member.attempt ?? 1}:${member.agentId}:${member.startedAt}`;
+
+/**
+ * The attempt of each member, by index, that a frame reported as `start` with a start time and an
+ * agent id; a missing or unfamiliar state only displays as running. A member keeps its entry while
+ * the merged workflow shows that same attempt running and no frame of that attempt names a state
+ * Claude is not known to send, so a start never passes to its replacement.
+ */
+export function startedClaudeWorkflowRuns(input: {
+  readonly previous: ReadonlyMap<number, string> | undefined;
+  readonly workflow: OrchestrationV2SubagentWorkflow | undefined;
+  readonly message: unknown;
+}): ReadonlyMap<number, string> {
+  const { previous, workflow, message } = input;
+  // Each member's last entry in the frame: the run it started, or the attempt whose state is
+  // unfamiliar. An entry that names no attempt speaks for the one the member is on.
+  const reported = new Map<
+    number,
+    { readonly run: string } | { readonly attempt: number | undefined }
+  >();
+  for (const entry of hasClaudeWorkflowSnapshot(message) ? message.workflow_progress : []) {
+    const index = count(field(entry, "index"));
+    if (
+      text(field(entry, "type")) !== "workflow_agent" ||
+      text(field(entry, "label")) === undefined ||
+      index === undefined
+    ) {
+      continue;
+    }
+    const state = field(entry, "state");
+    const attempt = count(field(entry, "attempt"));
+    if (state !== "start") {
+      if (
+        state !== undefined &&
+        !(typeof state === "string" && Object.hasOwn(AGENT_STATES, state))
+      ) {
+        reported.set(index, { attempt });
+      }
+      continue;
+    }
+    const agentId = text(field(entry, "agentId"));
+    const startedAt = timestamp(field(entry, "startedAt"));
+    // An answer reused from an earlier run is reported as a member, but nothing runs for it.
+    if (field(entry, "cached") === true || agentId === undefined || startedAt === undefined) {
+      continue;
+    }
+    // A start that names no attempt is the first one, never the attempt the member is on now.
+    reported.set(index, { run: claudeWorkflowMemberRun({ attempt, agentId, startedAt }) });
+  }
+  const started = new Map<number, string>();
+  for (const member of workflow?.agents ?? []) {
+    if (member.state !== "running") continue;
+    const run = claudeWorkflowMemberRun(member);
+    const latest = reported.get(member.index);
+    const startedNow = latest !== undefined && "run" in latest && latest.run === run;
+    // A frame of an earlier attempt cannot end the start of this one.
+    const ended =
+      latest !== undefined &&
+      !("run" in latest) &&
+      (latest.attempt === undefined || latest.attempt >= (member.attempt ?? 1));
+    if (startedNow || (previous?.get(member.index) === run && !ended)) {
+      started.set(member.index, run);
+    }
+  }
+  return started;
+}
