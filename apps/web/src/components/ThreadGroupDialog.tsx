@@ -115,22 +115,19 @@ export function useSetThreadGroups() {
 const EMPTY_THREAD_GROUPS_ATOM = Atom.make<ReadonlyArray<ThreadGroup>>(Object.freeze([]));
 const ZERO_MEMBER_COUNT_ATOM = Atom.make(0);
 
-const readListedThreadGroups = createListedThreadGroupsCache();
-const listedThreadGroupsAtom = Atom.make((get) =>
-  readListedThreadGroups(
-    filterVisibleThreadListThreads(get(environmentThreadShells.threadShellsAtom), {
-      delegatedUnderParent: get(environmentThreadShells.delegatedUnderParentAtom),
-    }),
-  ),
+const visibleThreadsAtom = Atom.make((get) =>
+  filterVisibleThreadListThreads(get(environmentThreadShells.threadShellsAtom), {
+    delegatedUnderParent: get(environmentThreadShells.delegatedUnderParentAtom),
+  }),
 );
+
+const readListedThreadGroups = createListedThreadGroupsCache();
+const listedThreadGroupsAtom = Atom.make((get) => readListedThreadGroups(get(visibleThreadsAtom)));
 
 const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
   Atom.make(
-    (get) =>
-      filterVisibleThreadListThreads(get(environmentThreadShells.threadShellsAtom), {
-        delegatedUnderParent: get(environmentThreadShells.delegatedUnderParentAtom),
-      }).filter((thread) => thread.group?.id === groupId).length,
-  ).pipe(Atom.setIdleTTL(5 * 60_000)),
+    (get) => get(visibleThreadsAtom).filter((thread) => thread.group?.id === groupId).length,
+  ),
 );
 
 function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
