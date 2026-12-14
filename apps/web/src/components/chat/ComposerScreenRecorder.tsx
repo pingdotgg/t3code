@@ -196,9 +196,12 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture finishes asynchronously and must see whether dictation is idle now; the recording also stops owning its dictation once that goes idle
   useEffect(() => {
     dictationIdleRef.current = props.dictation.idle;
-    const owner = runRef.current?.dictation?.owner;
-    if (owner) observeDictationIdle(owner, props.dictation.idle);
-  }, [props.dictation.idle]);
+    const run = runRef.current;
+    // Switching drafts reports idle for the new draft; only the run's own draft can end its dictation.
+    if (run?.dictation && run.draftKey === props.draftKey) {
+      observeDictationIdle(run.dictation.owner, props.dictation.idle);
+    }
+  }, [props.dictation.idle, props.draftKey]);
 
   const changePhase = (next: Phase) => {
     setPhase(next);
