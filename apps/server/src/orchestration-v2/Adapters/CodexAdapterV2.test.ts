@@ -2370,6 +2370,51 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #55308 a hook warning's terminal colour codes reached the work row label verbatim
+  it.effect("strips terminal escapes from a completed hook's warning", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-hook-warning-ansi",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitNotification("hook/completed", {
+                threadId,
+                turnId,
+                run: {
+                  id: "stop:0:/home/me/.codex/hooks.json",
+                  eventName: "stop",
+                  handlerType: "command",
+                  executionMode: "sync",
+                  scope: "turn",
+                  sourcePath: "/home/me/.codex/hooks.json",
+                  source: "user",
+                  displayOrder: 0,
+                  status: "completed",
+                  statusMessage: null,
+                  startedAt: 1_782_622_440,
+                  completedAt: 1_782_622_440,
+                  durationMs: 16,
+                  entries: [
+                    {
+                      kind: "warning",
+                      text: "\u001b[1m\u001b[38;2;166;227;161m[catellect]\u001b[0m \u001b[1mmain*\u001b[0m +25 -1 ?3",
+                    },
+                  ],
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("work");
+      const messages = harness
+        .turnItems()
+        .flatMap((item) => (item.type === "system_notice" ? [item.message] : []));
+      assert.include(messages, "[catellect] main* +25 -1 ?3");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   const audioBudget = 50 * 1024 * 1024;
   const mp3 = Buffer.alloc(417);
   mp3.writeUInt32BE(0xfffb9000);
