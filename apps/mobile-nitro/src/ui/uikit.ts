@@ -4,7 +4,7 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
-import { copyText as copyPlatformText } from "../platform/native.ts";
+import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
 
 let native: T3UIKit | undefined;
 
@@ -127,6 +127,20 @@ export async function confirmAlert(input: {
   return index === 1;
 }
 
+export async function showCameraError(title: string): Promise<void> {
+  native ??= new T3UIKit();
+  if (Platform.OS === "ios" && native.cameraPermission() === "denied") {
+    const open = await confirmAlert({
+      title: m(msg("Camera access needed")),
+      message: m(msg("Camera access was denied for this app. Open Settings to enable it.")),
+      confirmTitle: m(msg("Open Settings")),
+    });
+    if (open) t3Platform().openAppSettings();
+    return;
+  }
+  alert(title, m(msg("Could not open the camera.")));
+}
+
 /** An alert with only OK. */
 export function alert(title: string, message: string): void {
   void showAlert(title, message);
@@ -212,6 +226,7 @@ let toastToken = 0;
 export function showToast(input: {
   readonly message: string;
   readonly actionTitle: string;
+  readonly inSidebar?: boolean;
   readonly onAction: () => void;
   readonly onDismiss: () => void;
 }): () => void {
@@ -220,6 +235,7 @@ export function showToast(input: {
   native.showToast(
     input.message,
     input.actionTitle,
+    input.inSidebar ?? false,
     () => {
       if (toastToken === token) toastToken += 1;
       input.onAction();
@@ -238,6 +254,14 @@ export function hideToast(): void {
   toastToken += 1;
   native ??= new T3UIKit();
   native.hideToast();
+}
+
+/** See T3UIKit.preloadSymbols. */
+export function preloadSymbols(
+  symbols: ReadonlyArray<{ readonly name: string; readonly size: number; readonly color: string }>,
+): void {
+  native ??= new T3UIKit();
+  native.preloadSymbols([...symbols]);
 }
 
 /** See T3UIKit's frame hitch recording: dropped frames and the list binds inside them. */

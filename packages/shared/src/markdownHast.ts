@@ -187,6 +187,8 @@ function normalizeLocalFileHref(href: string): string | undefined {
   if (/^sandbox:/i.test(href)) {
     return parseMarkdownSandboxFileLink(href) ? href.replace(/^sandbox:/i, "sandbox:") : "";
   }
+  // Without a scheme the URL constructor only throws, which costs microseconds per relative link.
+  if (!href.includes(":")) return href;
   try {
     const url = new URL(href);
     return isLocalEditorFileUrl(url) ? url.href : href;

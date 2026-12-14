@@ -401,7 +401,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         auth: { status: "authenticated", type: "oauth-personal" },
         supportsTextGeneration: true,
       });
-      expect(snapshot.models).toEqual(buildAntigravityModelsFromSession(sessionSetupResult));
+      expect(snapshot.models).toEqual(
+        buildAntigravityModelsFromSession(sessionSetupResult, undefined, {
+          supportsAudioInput: true,
+        }),
+      );
       expect(snapshot.slashCommands).toEqual(expectedCommands);
       expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual(
         expectedCommands,
@@ -469,13 +473,24 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       );
       yield* harness.provider.onConfigOptionsUpdated(configOptions);
       expect((yield* nextSnapshot)[0]).toMatchObject({
-        models: buildAntigravityModelsFromSession({ configOptions }),
+        models: buildAntigravityModelsFromSession({ configOptions }).map((model) => ({
+          ...model,
+          supportsAudioInput: true,
+        })),
         auth: before.auth,
         workspaceSnapshots: before.workspaceSnapshots,
         slashCommands: expectedCommands,
       });
       yield* harness.provider.onConfigOptionsUpdated([]);
       expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
+      yield* harness.provider.onSessionStarted({
+        ...started,
+        initializeResult: { ...initializeResult, agentCapabilities: {} },
+      });
+      const nextRefresh = yield* harness.nextPublish((snapshot) => snapshot.models.length === 3);
+      yield* harness.provider.onConfigOptionsUpdated(configOptions);
+      const refreshed = yield* nextRefresh;
+      expect(refreshed.models.some((model) => model.supportsAudioInput)).toBe(false);
     }),
   );
 
@@ -539,7 +554,19 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           currentValue: "high",
         });
         expect(carbon?.isDefault).toBeUndefined();
-        expect(carbon?.capabilities?.optionDescriptors).toEqual([]);
+        expect(carbon?.capabilities?.optionDescriptors).toEqual([
+          {
+            id: "thought_level",
+            label: "Thinking Level",
+            type: "select",
+            role: "reasoning",
+            options: [
+              { id: "low", label: "low" },
+              { id: "medium", label: "medium" },
+              { id: "high", label: "high" },
+            ],
+          },
+        ]);
 
         // Updating an observed model's choices keeps its recorded default while still offered,
         // and falls back if the agent removes that default.
@@ -664,7 +691,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         status: "error",
         auth: { status: "authenticated" },
       });
-      expect(snapshot.models).toEqual(buildAntigravityModelsFromSession(sessionSetupResult));
+      expect(snapshot.models).toEqual(
+        buildAntigravityModelsFromSession(sessionSetupResult, undefined, {
+          supportsAudioInput: true,
+        }),
+      );
       expect(snapshot.slashCommands).toEqual(expectedCommands);
       expect(snapshot.workspaceSnapshots?.[0]?.cwd).toBe("/workspace");
     }),

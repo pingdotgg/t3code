@@ -26,6 +26,7 @@ export const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS = [
   ".ico",
   ".heic",
   ".heif",
+  ".jfif",
   ".jpeg",
   ".jpg",
   ".png",
@@ -42,6 +43,8 @@ const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
   [".heif", "image/heif"],
   [".gif", "image/gif"],
   [".ico", "image/x-icon"],
+  // Chrome on Windows saves JPEGs from the web as .jfif.
+  [".jfif", "image/jpeg"],
   [".jpeg", "image/jpeg"],
   [".jpg", "image/jpeg"],
   [".png", "image/png"],

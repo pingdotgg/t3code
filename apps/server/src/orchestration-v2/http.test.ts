@@ -47,6 +47,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as Etag from "effect/http/Etag";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -213,7 +214,7 @@ const serveOrchestrationHttp = (
       Layer.provide(Layer.mock(ProjectEnrichmentService)({})),
       Layer.provide(HttpPlatform.layer),
       Layer.provide(Etag.layerWeak),
-      Layer.provide(NodeServices.layer),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest)),
     );
     const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });
     yield* Effect.addFinalizer(() => Effect.promise(dispose));
@@ -1845,5 +1846,12 @@ it.effect(
         (r) => r.item.runId === runId && r.item.deferredWork !== undefined,
       );
       expect(detachedActivityAnchor?.item.deferredWork?.deferredTurn).toBe(true);
+
+      const start = yield* historyPage(
+        "&deferWork=1&deferTurns=1&detach=1&throughStart=1",
+        detachedCursor,
+      );
+      expect(start.detached).toBe(true);
+      expect(start.items[0]?.sourceItemId).toBe("item:compat:u");
     }),
 );

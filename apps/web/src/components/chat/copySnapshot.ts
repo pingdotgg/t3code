@@ -7,9 +7,10 @@ import { msg } from "gt-react";
 import { m } from "../../i18n/messages";
 
 import { readMediaPng } from "../media/mediaContent";
+import { focusedClipboard } from "../../threadPopoutStore";
 
 export async function copySnapshot(src: string, text: string, fragment: string): Promise<void> {
-  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+  if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {
     throw new Error(m(msg("Snapshot copying requires a secure browser connection.")));
   }
   const formats = {
@@ -21,7 +22,7 @@ export async function copySnapshot(src: string, text: string, fragment: string):
   };
   // Start writing within the click gesture, before the image fetch or decode completes.
   try {
-    await navigator.clipboard.write([
+    await focusedClipboard().write([
       new ClipboardItem({
         ...formats,
         [COMPOSER_CONTEXT_CLIPBOARD_MIME]: new Blob([fragment], {
@@ -31,6 +32,6 @@ export async function copySnapshot(src: string, text: string, fragment: string):
     ]);
   } catch {
     // HTML carries the same snapshot metadata when custom clipboard formats are unsupported.
-    await navigator.clipboard.write([new ClipboardItem(formats)]);
+    await focusedClipboard().write([new ClipboardItem(formats)]);
   }
 }

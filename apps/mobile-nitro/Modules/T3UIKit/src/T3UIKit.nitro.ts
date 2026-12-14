@@ -27,6 +27,7 @@ export interface AttachmentPickerOptions {
   readonly maxImageEdge: number;
   /** MIME types an image may keep its own bytes in. */
   readonly imageMimeTypes: string[];
+  readonly shutterLabel: string;
 }
 
 /** A picked file, copied under the cache directory's `composer-attachments/`. */
@@ -52,6 +53,13 @@ export interface SecretPromptField {
   readonly placeholder: string;
   /** Masked, with a button to show it. */
   readonly secure: boolean;
+}
+
+/** An SF Symbol as SymbolIconView draws it: its name, point size and CSS color. */
+export interface SymbolPreload {
+  name: string;
+  size: number;
+  color: string;
 }
 
 /** What a picker returns: the copied picks and the names of those it could not read. */
@@ -92,9 +100,10 @@ export declare class T3UIKit extends HybridObject {
   dismiss(): void;
 
   /**
-   * Presents `content` (its React root already rendered) as a page sheet with medium and large
-   * detents. An empty title leaves the bar and its close button out; an empty placeholder leaves
-   * the search field out. A sheet presented over another stacks on iOS and replaces it on Android.
+   * Presents the rendered React root as a page sheet. An empty title hides the title and
+   * close button. iOS can still use the bar for search. An empty placeholder hides search.
+   * With a title, `onConfirm` adds a checkmark that calls it and closes the sheet. Close
+   * then cancels. A sheet over another stacks on iOS and replaces it on Android.
    */
   presentSheet(
     content: ViewController,
@@ -102,6 +111,7 @@ export declare class T3UIKit extends HybridObject {
     searchPlaceholder: string,
     onSearchTextChanged: (text: string) => void,
     onDismiss: () => void,
+    onConfirm?: () => void,
   ): void;
 
   /** Dismisses the topmost sheet. */
@@ -195,14 +205,13 @@ export declare class T3UIKit extends HybridObject {
   ): Promise<string | undefined>;
 
   /**
-   * apps/mobile's undo toast: a glass capsule with a checkmark, `message` and an `actionTitle`
-   * button, above the top screen's bottom bars. Swiping it away calls `onDismiss`; one at a
-   * time, so showing another replaces it without calling the old `onDismiss`. An empty
-   * `actionTitle` leaves out the button.
+   * apps/mobile's toast: `message`, an optional `actionTitle` button, swipe to dismiss. Showing
+   * another replaces it without its `onDismiss`. `inSidebar` keeps it in a visible sidebar column.
    */
   showToast(
     message: string,
     actionTitle: string,
+    inSidebar: boolean,
     onAction: () => void,
     onDismiss: () => void,
   ): void;
@@ -217,7 +226,7 @@ export declare class T3UIKit extends HybridObject {
   pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
 
   /**
-   * The system camera for one photo, fitted like a photo pick. Resolves empty when cancelled;
+   * Takes one photo, fitted like a photo pick. Resolves empty when cancelled;
    * rejects when there is no camera or access is denied.
    */
   takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
@@ -269,6 +278,12 @@ export declare class T3UIKit extends HybridObject {
   hitchReport(): string;
   /** Forgets recorded hitches and restarts the clock. */
   clearHitches(): void;
+
+  /**
+   * Draws SF Symbols off the main thread into SymbolIconView's cache, so the first row to show
+   * one does not draw it during its bind. Does nothing on Android, which has no SF Symbols.
+   */
+  preloadSymbols(symbols: SymbolPreload[]): void;
 
   /**
    * Renders SVG source to PNG bytes, `pixelSize` on its longer edge, with CoreSVG, since UIImage
