@@ -424,4 +424,13 @@ describe("change request media urls", () => {
       expected,
     );
   });
+
+  it("resolves GitLab uploads below the project, nested groups and all", () => {
+    expect(
+      resolveChangeRequestMediaUrl(
+        "/uploads/0123456789abcdef0123456789abcdef/shot.png",
+        "https://gitlab.com/group/sub/app/-/merge_requests/7",
+      ),
+    ).toBe("https://gitlab.com/group/sub/app/uploads/0123456789abcdef0123456789abcdef/shot.png");
+  });
 });

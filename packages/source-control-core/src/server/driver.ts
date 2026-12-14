@@ -23,6 +23,7 @@ import type * as SourceControlProvider from "./SourceControlProvider.ts";
 import type * as SourceControlRateLimit from "./SourceControlRateLimit.ts";
 
 export interface SourceControlMediaRequest {
+  /** The checkout the media was shown in, whose remotes say which hosts the server may sign in to. */
   readonly cwd?: string;
   /** A `fetchUrl` this host's definition returned from `mediaUrl`. */
   readonly url: string;

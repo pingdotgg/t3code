@@ -80,6 +80,29 @@ describe("GitLab change request URLs", () => {
   });
 });
 
+describe("GitLab uploads", () => {
+  const secret = "0123456789abcdef0123456789abcdef";
+  const media = (url: string) => definition.mediaUrl?.(new URL(url)) ?? null;
+
+  // The server fetches what this claims with the user's GitLab login.
+  it("claims only image uploads below a project over HTTPS", () => {
+    expect(media(`https://gitlab.com/group/sub/app/uploads/${secret}/shot.png?x=1`)).toMatchObject({
+      repository: "group/sub/app",
+      fileName: "shot.png",
+      fetchUrl: `https://gitlab.com/group/sub/app/uploads/${secret}/shot.png`,
+    });
+    for (const url of [
+      `http://gitlab.com/group/app/uploads/${secret}/shot.png`,
+      `https://user@gitlab.com/group/app/uploads/${secret}/shot.png`,
+      `https://gitlab.com/uploads/${secret}/shot.png`,
+      `https://gitlab.com/group/app/uploads/${secret}/notes.pdf`,
+      `https://gitlab.com/group/app/uploads/short/shot.png`,
+    ]) {
+      expect(media(url), url).toBeNull();
+    }
+  });
+});
+
 describe("GitLab remotes", () => {
   const recognize = (url: string) => recognizeRemoteWith(definition, url);
 
