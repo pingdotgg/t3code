@@ -6,7 +6,7 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Stop the microphone to add the recording to your draft. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording stays in the thread for playback.
 
-If the first message includes a recording and your [text generation model](./text-generation.md) can't use audio, this device can transcribe it in the background for the thread title and worktree branch name. This uses your selected transcription destination and skips transcript cleanup. The transcript stays out of the conversation. If transcription is off or unavailable, you can still send the recording.
+When the first message includes a recording, this device can transcribe it in the background for the thread title and worktree branch name. [Text generation](./text-generation.md) uses the transcript even when the same model accepts audio in chat. This uses your selected transcription destination and skips transcript cleanup. The transcript stays out of the conversation. If transcription is off or unavailable, you can still send the recording.
 
 Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` file.
 

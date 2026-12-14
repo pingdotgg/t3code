@@ -334,6 +334,7 @@ export class VoiceInputController {
   private skipPostProcessingRequested = false;
   private capturedDraft: VoiceDraftSnapshot | null = null;
   private recordingUri: string | null = null;
+  private uriBeforePrepare: string | null | undefined;
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
@@ -453,6 +454,7 @@ export class VoiceInputController {
       await this.dependencies.configureRecording();
       this.recordingConfigured = true;
       if (!this.isCurrent(operationToken)) return;
+      this.uriBeforePrepare = this.dependencies.recorder.uri;
       await this.dependencies.recorder.prepareToRecordAsync(abortController.signal);
       if (!this.isCurrent(operationToken)) return;
       if (this.dependencies.canStart?.() === false) return this.cancel();
@@ -798,9 +800,14 @@ export class VoiceInputController {
     this.transcriptionAbortController?.abort();
     this.postProcessingAbortController?.abort();
     this.rememberRecordingUri(this.recordingUri);
-    try {
-      this.rememberRecordingUri(this.dependencies.recorder.uri);
-    } catch {}
+    // A cancelled or failed start can still expose the previous draft's recording.
+    if (this.uriBeforePrepare !== undefined) {
+      try {
+        const uri = this.dependencies.recorder.uri;
+        if (uri !== this.uriBeforePrepare) this.rememberRecordingUri(uri);
+      } catch {}
+      this.uriBeforePrepare = undefined;
+    }
     if (this.recordingConfigured) {
       try {
         await this.dependencies.recorder.stop();

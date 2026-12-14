@@ -715,7 +715,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
-          Layer.mock(VoiceNaming.VoiceNaming)({ enrich: () => Effect.succeed("speech") }),
+          Layer.mock(VoiceNaming.VoiceNaming)({
+            enrich: (input) => Effect.succeed(input.voiceNaming ? "speech" : input.message),
+          }),
           Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
             listInstances: Effect.succeed(instances),
             getInstance: (id) =>
@@ -748,7 +750,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const generated = yield* service
       .generateThreadTitle({
         cwd: "/tmp",
-        message: "hello",
+        message: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        voiceNaming: { threadId: ThreadId.make("thread"), messageId: MessageId.make("first") },
         linkedContext: "",
         modelSelection:
           primaryState === "disabled, thread default model cannot generate text"
@@ -763,7 +766,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
-    expect(messages).toEqual([calls[0]?.instanceId === primary ? "hello" : "speech"]);
+    expect(messages).toEqual(["speech"]);
     expect(calls).toEqual([
       primaryState === "ready" ||
       primaryState === "pending" ||

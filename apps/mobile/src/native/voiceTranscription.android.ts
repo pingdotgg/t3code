@@ -9,6 +9,7 @@ import {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
+  type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
 
 type PreparedGoogleTranscription = { readonly locale: string; readonly mode: number };
@@ -41,6 +42,7 @@ const nativeErrorMessages: Readonly<Record<string, string | Msg>> = {
 };
 
 let nextOperationId = 0;
+let activeOperation: { id: number; background: boolean } | null = null;
 
 export function createLiveVoiceRecorder() {
   return Number(Platform.Version) >= 31 && native?.LiveVoiceRecorder
@@ -52,8 +54,8 @@ export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | nul
   if (!native || !(await native.checkAvailability())) return null;
   const module = native;
   return {
-    prepare: async ({ signal }) => {
-      const prepared = await runOperation(module, signal, "preparation-failed", (id) =>
+    prepare: async (options) => {
+      const prepared = await runOperation(module, options, "preparation-failed", (id) =>
         module.prepare(id),
       );
       const startLive = module.startLive?.bind(module);
@@ -61,14 +63,14 @@ export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | nul
         locale: prepared.locale,
         ...(module.LiveVoiceRecorder && startLive
           ? {
-              start: (uri: string, { signal }: { signal: AbortSignal }) =>
-                runOperation(module, signal, "transcription-failed", (id) =>
+              start: (uri: string, options: VoiceTranscriptionOptions) =>
+                runOperation(module, options, "transcription-failed", (id) =>
                   startLive(id, uri, prepared.locale, prepared.mode),
                 ),
             }
           : {}),
-        transcribe: (uri, { signal }) =>
-          runOperation(module, signal, "transcription-failed", (id) =>
+        transcribe: (uri, options) =>
+          runOperation(module, options, "transcription-failed", (id) =>
             module.transcribe(id, uri, prepared.locale, prepared.mode),
           ),
       };
@@ -78,18 +80,26 @@ export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | nul
 
 async function runOperation<T>(
   module: GoogleTranscriptionModule,
-  signal: AbortSignal,
+  { signal, background = false }: VoiceTranscriptionOptions,
   fallbackCode: "preparation-failed" | "transcription-failed",
   operation: (id: number) => Promise<T>,
 ): Promise<T> {
   throwIfVoiceTranscriptionAborted(signal);
+  const previous = activeOperation;
+  if (previous && background) throw new Error("voice-operation-busy");
   const id = ++nextOperationId;
+  activeOperation = { id, background };
   let cancellation: Promise<void> | undefined;
   const abort = () => {
     cancellation = module.cancel(id).catch(() => {});
   };
   signal.addEventListener("abort", abort, { once: true });
   try {
+    // Android has one speech slot. Reserve it for dictation while native cancellation drains.
+    if (previous?.background) {
+      await module.cancel(previous.id);
+      throwIfVoiceTranscriptionAborted(signal);
+    }
     const result = await operation(id);
     throwIfVoiceTranscriptionAborted(signal);
     return result;
@@ -109,6 +119,7 @@ async function runOperation<T>(
       cause: error,
     });
   } finally {
+    if (activeOperation?.id === id) activeOperation = null;
     signal.removeEventListener("abort", abort);
     await cancellation;
   }

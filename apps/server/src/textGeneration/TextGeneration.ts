@@ -83,7 +83,6 @@ export const make = Effect.gen(function* () {
     invoke: (
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
-      supportsAudio: boolean,
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
@@ -92,7 +91,6 @@ export const make = Effect.gen(function* () {
       return yield* invoke(
         TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
         selection,
-        false,
       );
     }
     const instances = yield* registry.listInstances;
@@ -170,14 +168,10 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
-    const supportsAudio =
-      snapshots
-        .find((provider) => provider.instanceId === selection.instanceId)
-        ?.models.find((model) => model.slug === selection.model)?.supportsAudioInput === true;
     return yield* installationGate.execute(
       selection.instanceId,
       resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection, supportsAudio)),
+        Effect.flatMap((service) => invoke(service, selection)),
       ),
     );
   });
@@ -203,9 +197,10 @@ export const make = Effect.gen(function* () {
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection, supportsAudio) =>
+        (service, modelSelection) =>
           Effect.gen(function* () {
-            const message = supportsAudio ? input.message : yield* voiceNaming.enrich(input);
+            // Even when chat accepts audio, naming runners only receive WAV metadata.
+            const message = yield* voiceNaming.enrich(input);
             return yield* service.generateBranchName({ ...input, message, modelSelection });
           }),
       );
@@ -234,7 +229,7 @@ export const make = Effect.gen(function* () {
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
-        (textGeneration, modelSelection, supportsAudio) =>
+        (textGeneration, modelSelection) =>
           Effect.gen(function* () {
             const linkedContext =
               input.linkedContext ??
@@ -246,7 +241,7 @@ export const make = Effect.gen(function* () {
               ));
             return yield* textGeneration.generateThreadTitle({
               ...input,
-              message: supportsAudio ? input.message : yield* voiceNaming.enrich(input),
+              message: yield* voiceNaming.enrich(input),
               linkedContext,
               modelSelection,
             });

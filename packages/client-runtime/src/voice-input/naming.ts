@@ -43,9 +43,10 @@ export function retainVoiceRecording(
     release,
     transcribe: async (signal) => {
       if (!source.canSend()) return "";
-      const prepared = await source.transcriber.prepare({ signal });
+      const options = { signal, background: true };
+      const prepared = await source.transcriber.prepare(options);
       if (!source.canSend()) return "";
-      const text = await prepared.transcribe(uri, { signal });
+      const text = await prepared.transcribe(uri, options);
       return source.canSend() ? text : "";
     },
   };

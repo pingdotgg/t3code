@@ -100,6 +100,9 @@ describe("environment voice input", () => {
     });
     await harness.controller.start();
     await harness.controller.stop();
+    const secondStart = harness.controller.start();
+    harness.controller.cancel();
+    await secondStart;
     expect(prepare).not.toHaveBeenCalled();
     expect(harness.deleted).toEqual([]);
     expect(pendingVoiceRecordings([{ ...file, sizeBytes: 251 }])).toEqual([]);
@@ -111,8 +114,17 @@ describe("environment voice input", () => {
     expect(transcribe).toHaveBeenCalledTimes(1);
     expect(harness.commits).toEqual([]);
     recording!.release();
+    harness.recorder.prepareToRecordAsync.mockRejectedValueOnce(new Error("device busy"));
+    await harness.controller.start();
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
     expect(pendingVoiceRecordings([file])).toEqual([]);
+    harness.recorder.prepareToRecordAsync.mockImplementationOnce(async () => {
+      harness.recorder.uri = "file:///partial.m4a";
+      harness.controller.cancel();
+      return undefined;
+    });
+    await harness.controller.start();
+    expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///partial.m4a"]);
   });
 
   it("attaches the stopped recording without sending audio to transcription or cleanup", async () => {
