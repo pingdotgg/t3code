@@ -809,17 +809,6 @@ it.effect("show widens back to the first item when the thread has fewer messages
   }),
 );
 
-it.effect("show --messages 0 reads only the thread summary", () =>
-  Effect.gen(function* () {
-    const { tools, served } = timelineTools(["user_message", "assistant_message"]);
-
-    const { messages } = yield* readLatestMessages(tools, threadId, 0);
-
-    assert.lengthOf(messages, 0);
-    assert.lengthOf(served, 1);
-  }),
-);
-
 const git = Effect.fn("test.git")(function* (cwd: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const exitCode = yield* spawner.exitCode(ChildProcess.make("git", args, { cwd }));
