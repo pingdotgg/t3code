@@ -273,24 +273,30 @@ it.effect("ignores metadata that names another issuer", () =>
 
 it.effect("offers sign-in when settings pin the other issuer the metadata names", () =>
   Effect.gen(function* () {
-    // NetSuite: the resource names its API host, whose metadata names the app host as issuer.
-    const authServer = yield* oauthServer({ issuer: "https://issuer.example" });
-    const mock = yield* oauthServer({ authorizationServer: authServer.base });
+    // NetSuite: its API host's metadata names its app host as issuer.
+    const mock = yield* oauthServer({ issuer: "https://issuer.example", resourceNamesSelf: true });
     const oauth = yield* McpClientOAuth.McpClientOAuth;
-    const server: ResolvedMcpServer = {
+    const pinned = (url: string): ResolvedMcpServer => ({
       name: "netsuite",
       transport: {
         type: "http",
-        url: mock.url,
+        url,
         headers: [],
         oauth: { clientId: "mine", issuer: "https://issuer.example" },
       },
-    };
-    assert.strictEqual(yield* oauth.status(server), "signedOut");
-    // Unpinned, another server's metadata naming some other issuer is still ignored.
+    });
+    assert.strictEqual(yield* oauth.status(pinned(mock.url)), "signedOut");
+    const { authorizationUrl } = yield* oauth.start(pinned(mock.url));
+    assert.strictEqual(new URL(authorizationUrl).searchParams.get("client_id"), "mine");
+
+    // Another server's metadata claiming that issuer doesn't get the sign-in, pinned or not.
+    const authServer = yield* oauthServer({ issuer: "https://issuer.example" });
+    const resource = yield* oauthServer({ authorizationServer: authServer.base });
+    assert.strictEqual(yield* oauth.status(pinned(resource.url)), "noSignIn");
+    yield* Effect.flip(oauth.start(pinned(resource.url)));
     const unpinned: ResolvedMcpServer = {
       name: "unpinned",
-      transport: { type: "http", url: mock.url, headers: [] },
+      transport: { type: "http", url: resource.url, headers: [] },
     };
     assert.strictEqual(yield* oauth.status(unpinned), "noSignIn");
   }).pipe(Effect.scoped, Effect.provide(layer)),

@@ -209,18 +209,15 @@ function discoveryFrom(
   authServer: Readonly<Record<string, unknown>> | undefined,
 ): Discovery | null {
   // The metadata must name the issuer it was fetched for, or another server's endpoints could
-  // stand in for it (RFC 8414 §3.3), unless settings pin the issuer it names. The MCP server's
-  // own origin may name another (NetSuite's API host names its app host): it is still held to
-  // the address it was fetched for, so it gains nothing it couldn't by naming that.
+  // stand in for it (RFC 8414 §3.3). Only the MCP server's own origin may name another
+  // (NetSuite's API host names its app host): it is held to the address it was fetched for, or
+  // to the issuer settings pin, so it gains nothing it couldn't by naming that.
   const named = stringOf(authServer?.issuer);
   if (named === undefined) return null;
-  const issuer =
-    pinned !== undefined && sameIdentifier(named, pinned)
-      ? pinned
-      : sameIdentifier(named, fetchedFor) || new URL(fetchedFor).origin === resource.origin
-        ? fetchedFor
-        : null;
-  if (issuer === null) return null;
+  if (!sameIdentifier(named, fetchedFor) && new URL(fetchedFor).origin !== resource.origin) {
+    return null;
+  }
+  const issuer = pinned !== undefined && sameIdentifier(named, pinned) ? pinned : fetchedFor;
   // Codes, verifiers, client secrets and refresh tokens go to these, so each must pass the
   // same policy as the server itself; a discovery document can name any address.
   const endpoint = (value: unknown) => {
