@@ -308,7 +308,11 @@ export function VideoFilePreview(props: {
   // half hour and goes away while the app reconnects. A player mounted for the next one autoplays,
   // which restarts a paused video and takes the audio from other apps.
   const [startedUrl, setStartedUrl] = useState<string | null>(null);
-  const url = props.url ?? startedUrl;
+  // The last URL the host signed. While the app reconnects there is none, and the started player
+  // must not be handed the one it opened: that one may have expired where a renewal has not.
+  const [latestUrl, setLatestUrl] = useState(props.url);
+  if (props.url !== null && props.url !== latestUrl) setLatestUrl(props.url);
+  const url = props.url ?? (startedUrl === null ? null : latestUrl);
   const radius = props.cornerRadius ?? 12;
 
   if (url === null) {
