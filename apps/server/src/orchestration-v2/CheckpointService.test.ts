@@ -130,7 +130,7 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
         Layer.mergeAll(
           IdAllocator.layer,
           layerNoTrackedFolders,
-          Layer.mock(CheckpointStore.CheckpointStore)({
+          checkpointStoreTestLayer({
             isGitRepository: () => Effect.succeed(true),
             captureCheckpoint: ({ onStagingTimeout }) => {
               if (canStage) return Effect.succeed(null);
