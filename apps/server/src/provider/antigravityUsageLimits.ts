@@ -289,6 +289,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: SIGN_IN_MESSAGE,
       });
     }
+    if (/no quota summary is available for this account/i.test(stderr.text)) {
+      return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+    }
     // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
     if (/unexpected argument "usage"/.test(stderr.text)) {
       return makeUnavailableUsageLimits({

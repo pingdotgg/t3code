@@ -274,6 +274,11 @@ describe("Antigravity usage limits", () => {
         expected: { reason: "unsupported", message: expect.stringContaining("Sign in") },
       },
       {
+        name: "an account without a quota summary",
+        script: "echo 'Error: no quota summary is available for this account' >&2; exit 1",
+        expected: { reason: "unsupported" },
+      },
+      {
         name: "a failed read",
         script: "echo 'Error: network unreachable' >&2; exit 1",
         expected: { reason: "probeFailed" },
