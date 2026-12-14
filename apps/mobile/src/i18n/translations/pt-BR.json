@@ -14095,5 +14095,8 @@
   ],
   "21b356f469c39669": "Não lida",
   "32f0cde520fa2f89": "Abrir automação",
-  "280f5129804c69ed": [["label"], " (opcional)"]
+  "280f5129804c69ed": [["label"], " (opcional)"],
+  "025dcc42eb22e58a": "Abrir conversas na sua última mensagem",
+  "3b2d9ef9d4799c03": "Abrir conversas",
+  "a4b4399b75cd2179": "Mostra sua última mensagem no topo com a resposta abaixo, em vez de pular para o fim."
 }
