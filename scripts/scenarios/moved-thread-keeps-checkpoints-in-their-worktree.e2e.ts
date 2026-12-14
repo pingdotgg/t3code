@@ -3,12 +3,12 @@ import * as NodeFS from "node:fs";
 
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const decodeLaunched = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -36,9 +36,30 @@ test(
     await git("switch", "main");
     await git("worktree", "add", destination, "b");
     try {
-      const { cli } = makeState(T3_HOME);
+      // Until its first ACP probe finishes, the replay provider advertises only a placeholder model.
+      await runPromise(
+        Effect.gen(function* () {
+          const client = yield* rpcClient(T3_HOME, app.baseUrl);
+          yield* client.subscribeServerConfig({}).pipe(
+            Stream.filter((event) => {
+              const providers =
+                event.type === "snapshot"
+                  ? event.config.providers
+                  : event.type === "providerStatuses"
+                    ? event.payload.providers
+                    : [];
+              return providers.some(
+                (provider) =>
+                  provider.instanceId === "devReplay" &&
+                  provider.models.some((model) => model.slug === "multi-turn"),
+              );
+            }),
+            Stream.runHead,
+          );
+        }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
+      );
       const started = await runPromise(
-        cli(
+        makeState(T3_HOME).cli(
           [
             "thread",
             "start",
@@ -58,12 +79,6 @@ test(
             "--json",
           ],
           [0, 2],
-        ).pipe(
-          Effect.retry({
-            schedule: Schedule.spaced("250 millis"),
-            times: 40,
-            while: (error) => error.message.includes("is not advertised by provider devReplay"),
-          }),
         ),
       );
       const { threadId } = await runPromise(decodeLaunched(started.stdout));

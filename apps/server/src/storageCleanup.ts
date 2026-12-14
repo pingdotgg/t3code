@@ -53,7 +53,10 @@ import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
-import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
+import {
+  checkpointRefForMovedBaseline,
+  checkpointRefForScopeOrdinal,
+} from "./orchestration-v2/CheckpointService.ts";
 import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
@@ -2409,6 +2412,12 @@ const make = Effect.gen(function* () {
           })).slice(0, -1),
         );
         scopeIdByPrefix.set(prefixes[1]!, row.scopeId);
+        prefixes.push(
+          (yield* checkpointRefForMovedBaseline({
+            scopeId: CheckpointScopeId.make(row.scopeId),
+            ordinalWithinScope: 0,
+          })).slice(0, -1),
+        );
         if (row.cwd !== null && !isWslSharePath(row.cwd)) {
           const scopeCwd = path.resolve(row.cwd);
           const own = checkouts.get(scopeCwd) ?? [];

@@ -1,16 +1,28 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, vi } from "@effect/vitest";
-import { CheckpointRef, CheckpointScopeId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  CheckpointRef,
+  CheckpointScopeId,
+  NodeId,
+  type OrchestrationV2CheckpointScope,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as CheckpointService from "../orchestration-v2/CheckpointService.ts";
 import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as CheckpointDiffQuery from "./CheckpointDiffQuery.ts";
@@ -199,50 +211,6 @@ it.effect.each([false, true])(
   },
 );
 
-it.effect("leaves the folder a moved thread came from out of its diffs", () => {
-  const diffCheckpoints = vi.fn((_input: CheckpointStore.DiffCheckpointsInput) =>
-    Effect.succeed("diff --git a/file b/file"),
-  );
-  const projection = makeProjectionAfterStoppedRun(true);
-  const layer = layerFor({
-    projection: Effect.succeed({
-      ...projection,
-      runs: projection.runs.map((run) => ({ ...run, status: "completed" as const })),
-      // The thread moved to another worktree after its first turn.
-      checkpoints: projection.checkpoints.map((checkpoint) => ({
-        ...checkpoint,
-        cwd: checkpoint.ordinalWithinScope < 2 ? "/repo" : "/repo-b",
-      })),
-    }),
-    diffCheckpoints,
-  });
-
-  return Effect.gen(function* () {
-    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
-    // The first turn there has no snapshot of that folder to compare with.
-    const moved = yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
-    assert.strictEqual(moved.diff, "");
-    yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 1 });
-    yield* query.getFullThreadDiff({ threadId, toTurnCount: 3 });
-    assert.deepEqual(
-      diffCheckpoints.mock.calls.map(([input]) => ({
-        from: input.fromCheckpointRef,
-        to: input.toCheckpointRef,
-      })),
-      [
-        {
-          from: yield* checkpointRefForScopeOrdinal({
-            scopeId: firstScopeId,
-            ordinalWithinScope: 0,
-          }),
-          to: "refs/t3/test/ordinal/1",
-        },
-        { from: "refs/t3/test/ordinal/2", to: "refs/t3/test/ordinal/3" },
-      ],
-    );
-  }).pipe(Effect.provide(layer));
-});
-
 const layerVcsProcess = VcsProcess.layer.pipe(Layer.provide(NodeServices.layer));
 const layerStore = CheckpointStore.layer.pipe(
   Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(layerVcsProcess))),
@@ -354,6 +322,125 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
       10_000_001,
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("diffs a moved thread's turns against its new worktree, not the one it left", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const process = yield* VcsProcess.VcsProcess;
+    const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+    const root = yield* fs
+      .makeTempDirectoryScoped({ prefix: "t3-diff-moved-" })
+      .pipe(Effect.flatMap(fs.realPath));
+    const first = path.join(root, "a");
+    const second = path.join(root, "b");
+    const git = (cwd: string, args: ReadonlyArray<string>) =>
+      process.run({ operation: "CheckpointDiffQuery.test.git", command: "git", cwd, args });
+    yield* fs.makeDirectory(first);
+    yield* git(first, ["init", "--initial-branch=main"]);
+    yield* git(first, ["config", "user.email", "test@test.com"]);
+    yield* git(first, ["config", "user.name", "Test"]);
+    yield* fs.writeFileString(path.join(first, "shared.txt"), "shared\n");
+    yield* git(first, ["add", "."]);
+    yield* git(first, ["commit", "-m", "initial"]);
+    yield* git(first, ["worktree", "add", "-b", "b", second]);
+    yield* fs.writeFileString(path.join(second, "b-only.txt"), "only on b\n");
+    yield* git(second, ["add", "."]);
+    yield* git(second, ["commit", "-m", "b"]);
+
+    const scope: OrchestrationV2CheckpointScope = {
+      id: firstScopeId,
+      threadId,
+      runId: firstRunId,
+      nodeId: NodeId.make("node:checkpoint-diff-v2:1"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:checkpoint-diff-v2"),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: first,
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    };
+    const turn = (runId: RunId, ordinal: number) => ({
+      runId,
+      nodeId: scope.nodeId,
+      ordinalWithinScope: ordinal,
+      appRunOrdinal: ordinal,
+      capturedAt: scope.createdAt,
+    });
+    yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 });
+    yield* fs.writeFileString(path.join(first, "a.txt"), "edited in a\n");
+    const firstTurn = yield* checkpoints.capture({ scope, ...turn(firstRunId, 1) });
+    const firstTurnCommit = yield* git(first, ["rev-parse", firstTurn.ref]);
+
+    // The thread moves: the same scope, now in the other worktree.
+    const moved = { ...scope, runId: secondRunId, cwd: second };
+    yield* checkpoints.captureBaseline({
+      scope: moved,
+      ordinalWithinScope: 1,
+      sourceOrdinalWithinScope: 1,
+      takenElsewhere: true,
+    });
+    yield* fs.writeFileString(path.join(second, "shared.txt"), "edited in b\n");
+    const secondTurn = yield* checkpoints.capture({
+      scope: moved,
+      ...turn(secondRunId, 2),
+      baselineTakenElsewhere: true,
+    });
+    assert.deepEqual(
+      [firstTurn, secondTurn].map(({ cwd, files }) => ({ cwd, files: files.map((f) => f.path) })),
+      [
+        { cwd: first, files: ["a.txt"] },
+        { cwd: second, files: ["shared.txt"] },
+      ],
+    );
+    assert.strictEqual(
+      (yield* git(second, ["rev-parse", firstTurn.ref])).stdout,
+      firstTurnCommit.stdout,
+    );
+
+    const query = yield* CheckpointDiffQuery.make.pipe(
+      Effect.provide(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getCheckpointContext: () =>
+            Effect.succeed({
+              runs: [
+                { id: firstRunId, ordinal: 1, status: "completed" },
+                { id: secondRunId, ordinal: 2, status: "completed" },
+              ],
+              checkpointScopes: [
+                { id: scope.id, runId: secondRunId, kind: "root_run", cwd: second },
+              ],
+              checkpoints: [firstTurn, secondTurn],
+            }),
+        }),
+      ),
+    );
+    for (const diff of [
+      (yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 })).diff,
+      (yield* query.getFullThreadDiff({ threadId, toTurnCount: 2 })).diff,
+    ]) {
+      assert.include(diff, "shared.txt");
+      assert.notInclude(diff, "b-only.txt");
+      assert.notInclude(diff, "a.txt");
+    }
+  }).pipe(
+    Effect.provide(
+      CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+              forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
+              submodules: () => Effect.succeed([]),
+            }),
+          ),
+        ),
+        Layer.provideMerge(layerTest),
+      ),
+    ),
+  ),
 );
 
 it.effect("adds a patch for each tracked repository that changed in the range", () => {

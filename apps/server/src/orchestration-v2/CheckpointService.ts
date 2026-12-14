@@ -200,6 +200,11 @@ export interface CheckpointServiceV2Shape {
     /** An earlier checkpoint that still holds this baseline: no run since it has run. */
     readonly sourceOrdinalWithinScope?: number | undefined;
     /**
+     * The checkpoint recorded at this ordinal is of a folder the thread has left. Its ref stays,
+     * and this folder is snapshotted under `checkpointRefForMovedBaseline`.
+     */
+    readonly takenElsewhere?: boolean | undefined;
+    /**
      * Also baselines the tracked repositories this thread reaches, a few at a time and all within
      * one budget, so many repositories delay a turn no longer than one. A repository that misses
      * the budget has no baseline this turn.
@@ -226,7 +231,7 @@ export interface CheckpointServiceV2Shape {
     readonly excludePaths?: ReadonlyArray<string>;
     /** `capturesSoFar` from before an earlier wait on the folder's lock, when there was one. */
     readonly capturesBeforeLock?: number;
-    /** The previous ordinal's snapshot is of another folder, so the turn lists no files. */
+    /** The previous ordinal's snapshot is of another folder: compare with `captureBaseline`'s. */
     readonly baselineTakenElsewhere?: boolean;
   }) => Effect.Effect<OrchestrationV2Checkpoint, CheckpointServiceV2Error>;
   /** How many captures have finished in a folder, for a caller that waits on it before `capture`. */
@@ -299,6 +304,15 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: 
 export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdinal")(
   (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
     scopeRef(input.scopeId, `ordinal/${input.ordinalWithinScope}`),
+);
+
+/**
+ * The baseline of a turn whose thread changed folders since its last one. The scope follows the
+ * thread, so the ordinal's own ref still holds the folder it left and must stay as it is.
+ */
+export const checkpointRefForMovedBaseline = Effect.fn("checkpointRefForMovedBaseline")(
+  (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
+    scopeRef(input.scopeId, `moved/${input.ordinalWithinScope}`),
 );
 
 function checkpointIdForScopeOrdinal(
@@ -391,6 +405,8 @@ export const layer: Layer.Layer<
     const crypto = yield* Digest.Digest;
     const checkpointRefFor = (input: Parameters<typeof checkpointRefForScopeOrdinal>[0]) =>
       checkpointRefForScopeOrdinal(input).pipe(Effect.provideService(Digest.Digest, crypto));
+    const movedBaselineRefFor = (input: Parameters<typeof checkpointRefForMovedBaseline>[0]) =>
+      checkpointRefForMovedBaseline(input).pipe(Effect.provideService(Digest.Digest, crypto));
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const workspaceLocks = yield* KeyedLock.make<string>();
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
@@ -497,6 +513,7 @@ export const layer: Layer.Layer<
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
       readonly sourceOrdinalWithinScope?: number | undefined;
+      readonly takenElsewhere?: boolean | undefined;
       readonly excludePaths: ReadonlyArray<string> | undefined;
     }) =>
       withWorkspaceLock(
@@ -506,7 +523,9 @@ export const layer: Layer.Layer<
             return;
           }
 
-          const checkpointRef = yield* checkpointRefFor({
+          const checkpointRef = yield* (
+            input.takenElsewhere === true ? movedBaselineRefFor : checkpointRefFor
+          )({
             scopeId: input.scope.id,
             ordinalWithinScope: input.ordinalWithinScope,
           });
@@ -518,6 +537,7 @@ export const layer: Layer.Layer<
             return;
           }
           const copied =
+            input.takenElsewhere !== true &&
             input.sourceOrdinalWithinScope !== undefined &&
             (yield* checkpointStore
               .copyCheckpointRef({
@@ -685,7 +705,9 @@ export const layer: Layer.Layer<
             scopeId: input.scope.id,
             ordinalWithinScope: input.ordinalWithinScope,
           });
-          const previousCheckpointRef = yield* checkpointRefFor({
+          const previousCheckpointRef = yield* (
+            input.baselineTakenElsewhere === true ? movedBaselineRefFor : checkpointRefFor
+          )({
             scopeId: input.scope.id,
             ordinalWithinScope: Math.max(0, input.ordinalWithinScope - 1),
           });
@@ -729,9 +751,7 @@ export const layer: Layer.Layer<
               ? captureWorkspaceCheckpoint({
                   cwd: input.scope.cwd,
                   checkpointRef,
-                  ...(input.ordinalWithinScope > 0 && input.baselineTakenElsewhere !== true
-                    ? { previousCheckpointRef }
-                    : {}),
+                  ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
               : checkpointStore
@@ -1246,9 +1266,21 @@ export const layer: Layer.Layer<
     const deleteStaleRefs: CheckpointServiceV2Shape["deleteStaleRefs"] = (input) =>
       withWorkspaceLock(
         input.scope.cwd,
-        checkpointStore.deleteCheckpointRefs({
-          cwd: input.scope.cwd,
-          checkpointRefs: input.checkpoints.map((checkpoint) => checkpoint.ref),
+        Effect.gen(function* () {
+          // A discarded turn's moved baseline would otherwise be reused by the turn replacing it.
+          const movedBaselines = yield* Effect.forEach(input.checkpoints, (checkpoint) =>
+            movedBaselineRefFor({
+              scopeId: input.scope.id,
+              ordinalWithinScope: Math.max(0, checkpoint.ordinalWithinScope - 1),
+            }),
+          );
+          yield* checkpointStore.deleteCheckpointRefs({
+            cwd: input.scope.cwd,
+            checkpointRefs: [
+              ...input.checkpoints.map((checkpoint) => checkpoint.ref),
+              ...new Set(movedBaselines),
+            ],
+          });
         }),
       ).pipe(
         Effect.mapError(

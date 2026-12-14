@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 
 import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import {
+  checkpointRefForMovedBaseline,
   checkpointRefForScopeOrdinal,
   nestedScopePaths,
 } from "../orchestration-v2/CheckpointService.ts";
@@ -403,7 +404,7 @@ export const make = Effect.gen(function* () {
           : undefined;
 
       // The scope follows a thread to another worktree, and a snapshot of the folder it left is
-      // no baseline for this one: the range then starts at the first snapshot taken here.
+      // no baseline for this one: the range then starts at the baseline the first turn here took.
       const takenElsewhere = projection.checkpoints
         .filter(
           (checkpoint) =>
@@ -415,27 +416,30 @@ export const make = Effect.gen(function* () {
             checkpoint.cwd !== toCheckpoint.cwd,
         )
         .reduce((last, checkpoint) => Math.max(last, checkpoint.ordinalWithinScope), -1);
-      const firstTakenHere =
+      const movedBaselineRef =
         takenElsewhere < 0
           ? undefined
-          : projection.checkpoints
-              .filter(
-                (checkpoint) =>
-                  checkpoint.status === "ready" &&
-                  checkpoint.scopeId === toCheckpoint.scopeId &&
-                  checkpoint.ordinalWithinScope > takenElsewhere &&
-                  checkpoint.ordinalWithinScope < toCheckpoint.ordinalWithinScope,
-              )
-              .toSorted((left, right) => left.ordinalWithinScope - right.ordinalWithinScope)[0];
-      if (takenElsewhere >= 0 && firstTakenHere === undefined) return yield* withRepositories("");
+          : yield* checkpointRefForMovedBaseline({
+              scopeId: toCheckpoint.scopeId,
+              ordinalWithinScope: takenElsewhere,
+            }).pipe(Effect.provideService(Digest.Digest, digest));
+      // Without one (its capture ran out of time) nothing here can be told from the other folder.
+      if (
+        movedBaselineRef !== undefined &&
+        !(yield* checkpointStore
+          .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: movedBaselineRef })
+          .pipe(Effect.orElseSucceed(() => false)))
+      ) {
+        return yield* withRepositories("");
+      }
 
       const firstScope =
         input.fromTurnCount === 0
           ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
           : undefined;
       const fromCheckpointRef =
-        firstTakenHere !== undefined
-          ? firstTakenHere.ref
+        movedBaselineRef !== undefined
+          ? movedBaselineRef
           : input.fromTurnCount === 0
             ? firstScope === undefined
               ? undefined

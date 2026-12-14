@@ -1489,12 +1489,25 @@ export const layer: Layer.Layer<
             .getThreadRecords(threadId, ["checkpoints"], { checkpointIds: [checkpointId] })
             .pipe(Effect.orElseSucceed(() => ({ checkpoints: [] }))),
       );
+      // The scope follows the thread to another worktree, where the last turn's snapshot is no
+      // baseline for this one.
+      const baselineCwd = yield* projectionStore
+        .getCheckpointCaptureContext(
+          threadId,
+          { runId: run.id, scopeId: checkpointScope.id },
+          { preservedCheckpoints: "baselines" },
+        )
+        .pipe(
+          Effect.map((context) => context.baselineCwd),
+          Effect.orElseSucceed(() => null),
+        );
       // Opening a session does not prompt the provider, so the workspace is still unchanged.
       const baseline = yield* runExecution.forkBaseline({
         appThread: projection.thread,
         run,
         checkpointScope,
         sourceOrdinalWithinScope,
+        baselineTakenElsewhere: baselineCwd !== null && baselineCwd !== checkpointScope.cwd,
       });
       const brokenNativeThread = providerThread.status === "error";
       // Opened without the broken native id, a session that was not live starts fresh.

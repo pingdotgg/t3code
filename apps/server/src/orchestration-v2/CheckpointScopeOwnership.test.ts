@@ -209,6 +209,11 @@ it.effect("resolves the thread baseline after a second root run replaces scope o
       context.checkpoints.map((checkpoint) => checkpoint.appRunOrdinal),
       [null, 1, 2],
     );
+    // Checkpoints recorded without a folder keep the one the scope had before it was replaced.
+    assert.deepEqual(
+      context.checkpoints.map((checkpoint) => checkpoint.cwd ?? null),
+      ["/repo", "/repo", null],
+    );
     assert.equal(context.checkpointScopes.length, 1);
     assert.equal(context.checkpointScopes[0]?.runId, secondRunId);
 

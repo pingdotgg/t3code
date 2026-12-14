@@ -3638,6 +3638,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "checkpoint-scope.created": {
               const payloadJson = yield* encodeCheckpointScopePayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
+              // A scope follows its thread to another folder. Checkpoints recorded before they
+              // carried a folder were taken in the one it is leaving, which is last known here.
+              writes.push(sql`
+              UPDATE orchestration_v2_projection_checkpoints
+              SET payload_json = json_set(payload_json, '$.cwd', (
+                SELECT json_extract(payload_json, '$.cwd')
+                FROM orchestration_v2_projection_checkpoint_scopes
+                WHERE scope_id = ${event.payload.id}
+              ))
+              WHERE scope_id = ${event.payload.id}
+                AND json_extract(payload_json, '$.cwd') IS NULL
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_checkpoint_scopes
+                  WHERE scope_id = ${event.payload.id}
+                    AND json_extract(payload_json, '$.cwd') <> ${event.payload.cwd}
+                )
+            `);
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_checkpoint_scopes (
                 scope_id,
