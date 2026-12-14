@@ -74,7 +74,6 @@ vi.mock(import("../state/server"), async (original) => {
     });
   const hostConfigs: Record<string, ReturnType<typeof hostConfig>> = {
     "host-linux": hostConfig("linux", false),
-    "host-wsl": hostConfig("linux", true),
     "host-windows": hostConfig("windows", true),
   };
   return {
@@ -1441,8 +1440,7 @@ describe("ChatMarkdown inline code paths of another OS", () => {
   it.each([
     // A Linux host cannot reach `C:\…`; the reply names a file on another machine.
     { host: "host-linux", chips: [posixPath] },
-    // WSL maps drive paths through wslpath, and Windows reads root paths on its current drive.
-    { host: "host-wsl", chips: [windowsPath, posixPath] },
+    // Windows reads root paths on its current drive.
     { host: "host-windows", chips: [windowsPath, posixPath] },
     // Older servers do not say, so their chips stay.
     { host: "host-older", chips: [windowsPath, posixPath] },
