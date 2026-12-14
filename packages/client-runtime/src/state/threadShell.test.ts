@@ -562,7 +562,8 @@ describe("v2 thread shell lists", () => {
     expect(resolveThreadListStatus(plain)).toBe("waiting");
     const login = waiting({ needsUserAction: true });
     expect(isThreadWorking(login)).toBe(false);
-    expect(resolveThreadListStatus(login)).toBe("input");
+    // No question to answer, so the list says it needs you rather than asking for input.
+    expect(resolveThreadListStatus(login)).toBe("action");
 
     // A snoozed wait stays snoozed after an unrelated run ends; only a fresh mark wakes it,
     // even behind an older open question.
@@ -594,6 +595,10 @@ describe("v2 thread shell lists", () => {
       snoozedAt: "2026-12-07T11:00:00.000Z",
       snoozedUntil: "2026-12-07T13:00:00.000Z",
     });
+    // An open question still reads as input while the wait runs.
+    expect(
+      resolveThreadListStatus(snoozed(["2026-12-07T10:00:00.000Z"], "2026-12-07T10:30:00.000Z")),
+    ).toBe("input");
     expect(canSnooze(snoozed(["2026-12-07T10:00:00.000Z"]), { now })).toBe(true);
     expect(effectiveSnoozed(snoozed(["2026-12-07T10:00:00.000Z"]), { now })).toBe(true);
     expect(

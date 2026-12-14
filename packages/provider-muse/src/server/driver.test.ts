@@ -148,7 +148,7 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         yield* Stream.take(instance.snapshot.streamChanges, 1).pipe(Stream.runDrain);
         expect((yield* instance.snapshot.getSnapshot).status).toBe("ready");
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
-        const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const policy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: null,
@@ -162,7 +162,7 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
               modelSelection: { instanceId, model: "muse-wonder-1.0", options: [] },
               runtimePolicy: policy,
             });
-            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* runtime.events.pipe(
               Stream.runForEach((event) => Queue.offer(events, event)),
               Effect.forkScoped,
