@@ -179,11 +179,11 @@ class GlobalVoiceSession {
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
-  private unsubscribeQuestions: (() => void) | null = null;
   private unsubscribeRoute: (() => void) | null = null;
   private unsubscribeRawAudio: (() => void) | null = null;
   private unsubscribeDictation: (() => void) | null = null;
   private unsubscribeAppState: (() => void) | null = null;
+  private unsubscribeQuestions: (() => void) | null = null;
   private readonly recorder: VoiceRecorder & { uri: string | null } = {
     uri: null,
     prepareToRecordAsync: async () => {
