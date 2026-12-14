@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,10 +12,21 @@ export type ThreadHistoryLoadEarlierResult =
   | { readonly _tag: "busy" }
   | { readonly _tag: "error"; readonly message: string };
 
+/** How a load may leave or fill a gap in the timeline. Only a client that draws gaps asks. */
+export type ThreadHistoryRangeRequest = {
+  /** With a target: take the page around it when it is far back, leaving a gap. */
+  readonly detach?: boolean;
+  /** Load the newest unloaded rows of the gap before this row. */
+  readonly gapSeamItemId?: string;
+  /** With a target: narrow loaded deferred-turn expansion to this run when known. */
+  readonly runId?: RunId | null;
+};
+
 export type ThreadHistoryHandler = {
   readonly loadEarlier: (
     throughEntryId?: string,
     workAnchorId?: string,
+    range?: ThreadHistoryRangeRequest,
   ) => Effect.Effect<ThreadHistoryLoadEarlierResult>;
   readonly reconcilePendingWork: () => Effect.Effect<void>;
 };
@@ -40,6 +51,7 @@ export class ThreadHistoryController extends Context.Service<
       threadId: ThreadId,
       throughEntryId?: string,
       workAnchorId?: string,
+      range?: ThreadHistoryRangeRequest,
     ) => Effect.Effect<ThreadHistoryLoadEarlierResult>;
     readonly reconcilePendingWork: (
       environmentId: EnvironmentId,
@@ -85,14 +97,14 @@ export const layer: Layer.Layer<ThreadHistoryController> = Layer.effect(
         });
       }),
       loadEarlier: Effect.fn("ThreadHistoryController.loadEarlier")(
-        function (environmentId, threadId, throughEntryId, workAnchorId) {
+        function (environmentId, threadId, throughEntryId, workAnchorId, range) {
           return Ref.get(handlers).pipe(
             Effect.flatMap((current) => {
               const handler = current.get(threadKey({ environmentId, threadId }));
               if (handler === undefined) {
                 return Effect.succeed({ _tag: "noop" } satisfies ThreadHistoryLoadEarlierResult);
               }
-              return handler.loadEarlier(throughEntryId, workAnchorId);
+              return handler.loadEarlier(throughEntryId, workAnchorId, range);
             }),
           );
         },

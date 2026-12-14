@@ -1,11 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  issueAssigneeSearchView,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
-  issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
+  matchingIssueLabels,
   noIssuePicks,
   type IssuePicks,
 } from "./issueSelection.ts";
@@ -74,22 +75,27 @@ describe("issue picker picks", () => {
     ]);
   });
 
-  it("keeps picks made after a write that then fails, and forgets the failed ones otherwise", () => {
-    const detail = { labels: [label("bug")] };
-    const picked = issuePicksFor(noIssuePicks<ReturnType<typeof label>>(), detail, true);
-    const sent = {
-      ...picked,
-      draft: toggleSelection(picked.draft, "docs", label("docs"), false),
-      written: ["bug", "docs"],
-    };
-    expect(issuePicksAfterFailedWrite(sent, sent).draft.size).toBe(0);
+  it("finds loaded assignees by names typed without their accents", () => {
+    const view = issueAssigneeSearchView({
+      loaded: [{ ...person("jmo", "u1"), name: "José Müller" }, person("theo", "u2")],
+      searchable: false,
+      query: "jose mul",
+      debouncedQuery: "jose mul",
+      search: { data: null, isPending: false, error: null },
+    });
+    expect(view.candidates.map((candidate) => candidate.id)).toEqual(["u1"]);
+  });
 
-    const later = { ...sent, draft: toggleSelection(sent.draft, "ui", label("ui"), false) };
-    const kept = issuePicksAfterFailedWrite(later, sent);
-    expect(kept.written).toBeNull();
-    expect(issueLabelsAfterPicks(detail, kept.draft)).toEqual(["bug", "docs", "ui"]);
-
-    const rewritten = { ...later, written: ["bug", "docs", "ui"] };
-    expect(issuePicksAfterFailedWrite(rewritten, sent)).toBe(rewritten);
+  it("finds labels by names and descriptions typed without their accents", () => {
+    const labels = [
+      label("Priorité"),
+      { ...label("ux"), description: "Expérience utilisateur" },
+      label("bug"),
+    ];
+    const names = (query: string) => matchingIssueLabels(labels, query).map((entry) => entry.name);
+    expect(names("priorite")).toEqual(["Priorité"]);
+    expect(names("experience")).toEqual(["ux"]);
+    expect(names("ux exp")).toEqual(["ux"]);
+    expect(names("  ")).toEqual(["Priorité", "ux", "bug"]);
   });
 });

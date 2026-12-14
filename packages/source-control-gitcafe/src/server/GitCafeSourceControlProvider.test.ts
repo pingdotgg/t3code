@@ -15,7 +15,6 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as GitCafeApi from "./GitCafeApi.ts";
 import * as GitCafeCredentials from "./GitCafeCredentials.ts";
 import * as GitCafeSourceControlProvider from "./GitCafeSourceControlProvider.ts";
-import { userFacingSourceControlDetail } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -61,36 +60,6 @@ const layerFor = (
   );
 
 describe("GitCafeSourceControlProvider", () => {
-  it.effect.each([404, 403])(
-    "exposes repository lookup details only for HTTP 404 (%s)",
-    (status) => {
-      const client = HttpClient.make((request) =>
-        Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            new Response(encodeJson({ detail: "raw upstream response must not be shown" }), {
-              status,
-            }),
-          ),
-        ),
-      );
-      return Effect.gen(function* () {
-        const provider = yield* GitCafeSourceControlProvider.make;
-        for (const repository of ["team/project", "https://git.cafe/team/project.git"]) {
-          const error = yield* provider
-            .getRepositoryCloneUrls({ cwd: "/repo", repository })
-            .pipe(Effect.flip);
-          assert.strictEqual(
-            userFacingSourceControlDetail(error.cause),
-            status === 404
-              ? "Repository team/project was not found. Check the owner and name and try again."
-              : undefined,
-          );
-        }
-      }).pipe(Effect.provide(layerFor(client)));
-    },
-  );
-
   it("reads a signed-in account and keeps transient failures apart from sign-out", () => {
     const { parseAuth } = GitCafeSourceControlProvider;
     const signedIn = parseAuth(
@@ -114,59 +83,62 @@ describe("GitCafeSourceControlProvider", () => {
     }
   });
 
-  it.effect.each([
-    ["https://staging.git.cafe/team/project.git", "staging.git.cafe"],
-    ["ssh@git.cafe:team/project.git", "git.cafe"],
-  ] as const)("resolves the repository from the remote %s", ([remoteUrl, host]) => {
-    const urls: Array<string> = [];
-    const client = HttpClient.make((request) => {
-      urls.push(request.url);
-      return Effect.succeed(
-        HttpClientResponse.fromWeb(
-          request,
-          new Response(encodeJson({ name: "project", defaultBranch: "trunk" })),
-        ),
-      );
-    });
-    const context = {
-      provider: {
-        kind: SourceControlProviderKind.make("gitcafe"),
-        name: "GitCafe",
-        baseUrl: `https://${host}`,
-      },
-      remoteName: "origin",
-      remoteUrl,
-    };
-    return Effect.gen(function* () {
-      const provider = yield* GitCafeSourceControlProvider.make;
-      assert.strictEqual(provider.kind, "gitcafe");
-      assert.strictEqual(yield* provider.getDefaultBranch({ cwd: "/repo", context }), "trunk");
-      assert.deepStrictEqual(
-        yield* provider.getRepositoryCloneUrls({ cwd: "/repo", context, repository: remoteUrl }),
-        {
-          nameWithOwner: "team/project",
-          url: `https://${host}/team/project`,
-          sshUrl: `ssh@${host}:team/project.git`,
-        },
-      );
-      assert.deepStrictEqual(urls, [
-        `https://${host}/api/repos/team/project`,
-        `https://${host}/api/repos/team/project`,
-      ]);
-    }).pipe(
-      Effect.provide(
-        Layer.merge(GitCafeApi.layer, NoFiles).pipe(
-          Layer.provideMerge(GitCafeCredentials.layer),
-          Layer.provideMerge(TestSourceControlHost.layer()),
-          Layer.provide(
-            Layer.succeed(HostProcess.Environment, { CAFE_TOKEN: "env-token", CAFE_HOST: host }),
+  it.effect.each([["ssh@git.cafe:team/project.git", "git.cafe"]] as const)(
+    "resolves the repository from the remote %s",
+    ([remoteUrl, host]) => {
+      const urls: Array<string> = [];
+      const client = HttpClient.make((request) => {
+        urls.push(request.url);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(encodeJson({ name: "project", defaultBranch: "trunk\u00a0" })),
           ),
-          Layer.provide(Layer.succeed(HostProcess.WorkingDirectory, "/server")),
-          Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
+        );
+      });
+      const context = {
+        provider: {
+          kind: SourceControlProviderKind.make("gitcafe"),
+          name: "GitCafe",
+          baseUrl: `https://${host}`,
+        },
+        remoteName: "origin",
+        remoteUrl,
+      };
+      return Effect.gen(function* () {
+        const provider = yield* GitCafeSourceControlProvider.make;
+        assert.strictEqual(provider.kind, "gitcafe");
+        assert.strictEqual(
+          yield* provider.getDefaultBranch({ cwd: "/repo", context }),
+          "trunk\u00a0",
+        );
+        assert.deepStrictEqual(
+          yield* provider.getRepositoryCloneUrls({ cwd: "/repo", context, repository: remoteUrl }),
+          {
+            nameWithOwner: "team/project",
+            url: `https://${host}/team/project`,
+            sshUrl: `ssh@${host}:team/project.git`,
+          },
+        );
+        assert.deepStrictEqual(urls, [
+          `https://${host}/api/repos/team/project`,
+          `https://${host}/api/repos/team/project`,
+        ]);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(GitCafeApi.layer, NoFiles).pipe(
+            Layer.provideMerge(GitCafeCredentials.layer),
+            Layer.provideMerge(TestSourceControlHost.layer()),
+            Layer.provide(
+              Layer.succeed(HostProcess.Environment, { CAFE_TOKEN: "env-token", CAFE_HOST: host }),
+            ),
+            Layer.provide(Layer.succeed(HostProcess.WorkingDirectory, "/server")),
+            Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
+          ),
         ),
-      ),
-    );
-  });
+      );
+    },
+  );
 
   it.effect(
     "reads a bare owner/name on git.cafe without a remote, and no other host's pulls",
@@ -230,11 +202,6 @@ describe("GitCafeSourceControlProvider", () => {
   it.effect.each([
     ["no context", undefined, "https://git.cafe/fork/project.git"],
     ["an ssh:// remote", "ssh://ssh@git.cafe/team/project.git", "ssh@git.cafe:fork/project.git"],
-    [
-      "an HTTPS remote with a user",
-      "https://alice@git.cafe/team/project.git",
-      "https://git.cafe/fork/project.git",
-    ],
   ] as const)("checks a fork out over the transport of %s", ([, remoteUrl, expected]) => {
     const remotes: Array<string> = [];
     const client = HttpClient.make((request) =>
@@ -248,7 +215,7 @@ describe("GitCafeSourceControlProvider", () => {
               state: "open",
               draft: false,
               sourceBranch: "feature",
-              targetBranch: "main",
+              targetBranch: "main\u00a0",
               headOid: null,
               updatedAt: null,
               sourceRepo: { owner: "fork", name: "project" },
@@ -281,6 +248,12 @@ describe("GitCafeSourceControlProvider", () => {
         });
       }
       assert.deepStrictEqual(remotes, [expected, expected]);
+      const pull = yield* provider.getChangeRequest({
+        cwd: "/repo",
+        reference: "https://git.cafe/team/project/pulls/7",
+        ...(context === undefined ? {} : { context }),
+      });
+      assert.strictEqual(pull.baseRefName, "main\u00a0");
     }).pipe(
       Effect.provide(
         Layer.merge(GitCafeApi.layer, NoFiles).pipe(

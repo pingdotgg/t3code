@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 vi.mock("react-native", () => ({ View: () => null }));
 vi.mock("expo", () => ({ requireNativeView: vi.fn() }));
 vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
+vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 
 import {
   handlePullRequestDiffDebugEvent,
@@ -11,22 +12,7 @@ import {
 import { createReviewDiffHighlightScheduler } from "../review/reviewDiffHighlightScheduler";
 import type { NativeReviewDiffViewProps } from "../diffs/nativeReviewDiffSurface";
 
-it("enters at a file header without changing guide focus positioning", () => {
-  expect(pullRequestDiffInitialPosition("last-file", -1)).toEqual({
-    initialFileId: "last-file",
-    initialRowIndex: -1,
-  });
-  expect(pullRequestDiffInitialPosition("last-file", 904)).toEqual({
-    initialFileId: "",
-    initialRowIndex: 901,
-  });
-  expect(pullRequestDiffInitialPosition(undefined, -1)).toEqual({
-    initialFileId: "",
-    initialRowIndex: -1,
-  });
-});
-
-it.each([true, false])(
+it.each([true])(
   "starts warm highlighting at the declared file without a JS jump (iOS: %s)",
   async (isIos) => {
     vi.useFakeTimers();

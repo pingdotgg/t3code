@@ -1,6 +1,7 @@
 import { LoaderCircleIcon, PauseIcon, PlayIcon, TriangleAlertIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { createContext, useContext, useRef, useState } from "react";
+import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
@@ -10,6 +11,18 @@ import { Spinner } from "../ui/spinner";
 export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElement) => void) | null>(
   null,
 );
+
+/**
+ * Chromium has no AIFF demuxer, so a known audio extension does not make a file playable.
+ * A declared alias the browser does not recognize (`audio/wave`) falls back to the extension.
+ */
+export function browserCanPlayAudio(file: { readonly name: string; readonly mimeType?: string }) {
+  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
+  const audio = document.createElement("audio");
+  if (mime?.startsWith("audio/") && audio.canPlayType(mime) !== "") return true;
+  const type = audioMimeTypeFromExtension(file.name.slice(file.name.lastIndexOf(".")));
+  return type === null ? !mime?.startsWith("audio/") : audio.canPlayType(type) !== "";
+}
 
 type AudioPreviewProps = {
   readonly src: string;
@@ -34,7 +47,11 @@ export function AudioPreview(props: AudioPreviewProps) {
 function StandardAudioPreview(props: AudioPreviewProps) {
   const onUnmount = useContext(AudioPreviewUnmountContext);
   const audioRef = useStableCallback((audio: HTMLAudioElement | null) => {
-    if (audio) return () => onUnmount?.(audio);
+    if (audio)
+      return () => {
+        onUnmount?.(audio);
+        cancelDetachedAudio(audio);
+      };
   });
   const [loadedSource, setLoadedSource] = useState<{ src: string; revision: string } | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -69,6 +86,16 @@ function StandardAudioPreview(props: AudioPreviewProps) {
   );
 }
 
+// Removing an audio element pauses it but leaves its download open.
+// React can reattach the ref in the same commit, so check once the commit has finished.
+function cancelDetachedAudio(audio: HTMLAudioElement) {
+  queueMicrotask(() => {
+    if (audio.isConnected) return;
+    audio.removeAttribute("src");
+    audio.load();
+  });
+}
+
 function audioTime(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 }
@@ -89,6 +116,7 @@ function AudioChip(props: AudioPreviewProps) {
       return () => {
         element.pause();
         onUnmount?.(element);
+        cancelDetachedAudio(element);
         audio.current = null;
       };
   });
@@ -96,13 +124,13 @@ function AudioChip(props: AudioPreviewProps) {
   const open = props.onOpen ?? (props.failed ? props.onRetry : undefined);
   const actionLabel = props.failed
     ? props.onOpen
-      ? gt("Audio unavailable. Open {name}", { name: props.name })
-      : gt("Audio unavailable. Retry {name}", { name: props.name })
+      ? gt`Audio unavailable. Open ${{ name: props.name }}`
+      : gt`Audio unavailable. Retry ${{ name: props.name }}`
     : loading
-      ? gt("Loading {name}", { name: props.name })
+      ? gt`Loading ${{ name: props.name }}`
       : playing
-        ? gt("Pause {name}", { name: props.name })
-        : gt("Play {name}", { name: props.name });
+        ? gt`Pause ${{ name: props.name }}`
+        : gt`Play ${{ name: props.name }}`;
   const Icon = props.failed
     ? TriangleAlertIcon
     : loading
@@ -117,7 +145,7 @@ function AudioChip(props: AudioPreviewProps) {
       {...(props.failed ? { state: "invalid" as const } : {})}
       {...(props.variant === "bubble" ? { shape: "bubble" as const } : {})}
       className="relative isolate overflow-hidden"
-      title={props.failed ? gt("Audio unavailable. Open the file or retry playback.") : props.name}
+      title={props.failed ? gt`Audio unavailable. Open the file or retry playback.` : props.name}
     >
       <span
         aria-hidden
@@ -153,8 +181,8 @@ function AudioChip(props: AudioPreviewProps) {
             onClick={open}
             aria-label={
               props.failed && !props.onOpen
-                ? gt("Retry {name}", { name: props.name })
-                : gt("Preview {name}", { name: props.name })
+                ? gt`Retry ${{ name: props.name }}`
+                : gt`Preview ${{ name: props.name }}`
             }
           >
             {middleTruncateAttachmentName(props.name)}
@@ -165,7 +193,7 @@ function AudioChip(props: AudioPreviewProps) {
       </ContextChipLabel>
       <span dir="ltr" className="shrink-0 self-baseline text-3xs text-current">
         {props.failed
-          ? gt("Unavailable")
+          ? gt`Unavailable`
           : loading
             ? "..."
             : duration > 0

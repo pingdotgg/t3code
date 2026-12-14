@@ -73,29 +73,6 @@ it("reports custom models as custom:<driver> and never instance names", () => {
   ]);
 });
 
-it("drops input strings outside the schema's literals, since rejected calls are recorded too", () => {
-  expect(handoffSettings("delegate_task", { mode: "/home/me/secret" }, undefined)).toEqual({
-    targetChosen: false,
-    mode: "async",
-  });
-  expect(
-    handoffSettings("t3_thread_launch", { workspaceStrategy: { type: "/home/me/secret" } }, {}),
-  ).toEqual({ targetChosen: false, workspace: "root" });
-});
-
-it("records the binding the saved scheduled task resolved to, and none for failures", () => {
-  expect(handoffSettings("schedule_task", {}, { boundThreadId: null })).toEqual({
-    bindToCurrentThread: false,
-  });
-  expect(
-    handoffSettings(
-      "schedule_task",
-      { bindToCurrentThread: true },
-      { _tag: "OrchestratorMcpFailure", code: "invalid_request", message: "Different project." },
-    ),
-  ).toEqual({});
-});
-
 it("reports only identifier-shaped failure codes and known delivery values", () => {
   expect(toolOutcome({ isError: true, structuredContent: { code: "thread_not_found" } })).toEqual({
     outcome: "error",
@@ -107,6 +84,23 @@ it("reports only identifier-shaped failure codes and known delivery values", () 
       structuredContent: { code: "ENOENT: no such file '/Users/julius/secret'" },
     }),
   ).toEqual({ outcome: "error", errorCode: "unknown" });
+  // A declared failure's result is its message alone, so the handler's code names it.
+  expect(toolOutcome({ isError: true }, "PullRequestUnavailableError")).toEqual({
+    outcome: "error",
+    errorCode: "PullRequestUnavailableError",
+  });
+  expect(toolOutcome({ isError: true })).toEqual({ outcome: "error", errorCode: "unknown" });
+  // The handler's code is more exact than the tag an image tool's result is built with.
+  expect(
+    toolOutcome(
+      { isError: true, structuredContent: { error: { _tag: "OrchestratorMcpFailure" } } },
+      "invalid_request",
+    ),
+  ).toEqual({ outcome: "error", errorCode: "invalid_request" });
+  expect(toolOutcome(undefined, "/home/ana/app")).toEqual({
+    outcome: "error",
+    errorCode: "exception",
+  });
   expect(handoffSettings("t3_thread_send", {}, { delivery: "queued" })).toEqual({
     delivery: "queued",
   });

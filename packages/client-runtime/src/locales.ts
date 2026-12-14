@@ -8,6 +8,7 @@ const NATIVE_LANGUAGE_NAMES: Readonly<Record<string, string>> = {
   fr: "Français",
   ja: "日本語",
   ko: "한국어",
+  pl: "Polski",
   "pt-BR": "Português (Brasil)",
   ru: "Русский",
   sv: "Svenska",
@@ -19,12 +20,17 @@ export function nativeLanguageName(locale: string): string {
 }
 
 // Our `zh` is Simplified, so Traditional tags only match an exact locale.
-const TRADITIONAL_CHINESE = /^zh[-_](hant|tw|hk|mo)\b/;
+const TRADITIONAL_CHINESE = /^zh-(hant|tw|hk|mo)\b/;
 
 function matchSupportedLocale(tag: string, supported: ReadonlyArray<string>): string | undefined {
-  const normalized = tag.trim().toLowerCase();
-  const language = normalized.split(/[-_]/)[0];
-  const exact = supported.find((locale) => locale.toLowerCase() === normalized);
+  const normalized = tag.trim().toLowerCase().replaceAll("_", "-");
+  const language = normalized.split("-")[0];
+  // BCP 47 extensions (`-u-nu-latn`, `-x-…`) start at a single-character subtag.
+  const base = normalized.split(/-[0-9a-z](?=-|$)/)[0];
+  const exact = supported.find((locale) => {
+    const candidate = locale.toLowerCase();
+    return candidate === normalized || candidate === base;
+  });
   if (exact || TRADITIONAL_CHINESE.test(normalized)) return exact;
   return supported.find((locale) => locale.toLowerCase() === language);
 }

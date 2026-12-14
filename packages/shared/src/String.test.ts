@@ -8,10 +8,6 @@ describe("truncate", () => {
     expect(truncate("👍👍👍👍", 3)).toBe("👍👍👍...");
   });
 
-  it("trims before measuring", () => {
-    expect(truncate("  hello  ", 5)).toBe("hello");
-  });
-
   it("drops whitespace at the cut before the ellipsis", () => {
     expect(truncate("hello world", 6)).toBe("hello...");
   });

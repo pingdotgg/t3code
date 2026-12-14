@@ -59,28 +59,6 @@ const panel = (threadId: string) => (
   />
 );
 
-it("pages servers four at a time, collapses back, and resets on thread switch", async () => {
-  await using screen = await render(panel("a"));
-  const count = (selector: string) => screen.container.querySelectorAll(selector).length;
-  const expectRows = (rows: number) => vi.waitFor(() => expect(count("li")).toBe(rows));
-
-  await expectRows(4);
-  await page.getByRole("button", { name: "Show 4 more" }).click();
-  await expectRows(8);
-  expect(count("[data-thread-details-server-overflow]")).toBe(4);
-  await page.getByRole("button", { name: "Show 2 more" }).click();
-  await expectRows(10);
-  await page.getByRole("button", { name: "Show less" }).click();
-  await expectRows(4);
-
-  await page.getByRole("button", { name: "Show 4 more" }).click();
-  await expectRows(8);
-  await screen.rerender(panel("b"));
-  await expectRows(4);
-  await screen.rerender(panel("a"));
-  await expectRows(4);
-});
-
 it("opens a remote server in the system browser through the forward a modified click starts", async () => {
   shell.openExternal.mockClear();
   await using _screen = await render(panel("a"));

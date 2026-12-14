@@ -317,12 +317,18 @@ export function probeSourceControlProvider(input: {
     return first;
   });
 
-  // A CLI that is not installed is never spawned, and auth waits until the version probe answers.
+  const missing = (item: DiscoveryProbeResult): SourceControlProviderDiscoveryItem => ({
+    ...item,
+    auth: unknownAuth(item.installHint),
+  });
+  // A CLI that is not installed is never spawned. Version and auth run together because a slow
+  // version command would otherwise hold the whole answer. A `gt` on PATH may be Graphite, so
+  // its auth waits until the version probe says which CLI it is.
   return isExecutableOnPath(spec.executable).pipe(
-    Effect.flatMap((found): Effect.Effect<DiscoveryProbeResult> =>
-      found
-        ? probeCli({ spec, process: input.process, cwd: input.cwd })
-        : Effect.succeed({
+    Effect.flatMap((found): Effect.Effect<SourceControlProviderDiscoveryItem> => {
+      if (!found) {
+        return Effect.succeed(
+          missing({
             kind: spec.kind,
             label: spec.label,
             executable: spec.executable,
@@ -331,12 +337,22 @@ export function probeSourceControlProvider(input: {
             installHint: spec.installHint,
             detail: Option.none(),
           }),
-    ),
-    Effect.flatMap((item): Effect.Effect<SourceControlProviderDiscoveryItem> =>
-      item.status === "available"
-        ? Effect.map(auth, (auth) => ({ ...item, auth }))
-        : Effect.succeed({ ...item, auth: unknownAuth(item.installHint) }),
-    ),
+        );
+      }
+      const version = probeCli({ spec, process: input.process, cwd: input.cwd });
+      if (spec.rejectedVersionMeansMissing === true) {
+        return Effect.flatMap(version, (item) =>
+          item.status === "available"
+            ? Effect.map(auth, (auth) => ({ ...item, auth }))
+            : Effect.succeed(missing(item)),
+        );
+      }
+      return Effect.all([version, auth], { concurrency: "unbounded" }).pipe(
+        Effect.map(([item, auth]) =>
+          item.status === "available" ? { ...item, auth } : missing(item),
+        ),
+      );
+    }),
   );
 }
 
@@ -454,6 +470,8 @@ function refineWithSpec(input: {
         ? Effect.fail(new UnknownRemoteUnanswered())
         : Effect.succeed(provider);
     }),
+    Effect.when(isExecutableOnPath(spec.executable)),
+    Effect.map(Option.getOrNull),
   );
 }
 

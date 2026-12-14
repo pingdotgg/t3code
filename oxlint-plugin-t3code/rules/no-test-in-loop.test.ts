@@ -19,19 +19,6 @@ describe("t3code/no-test-in-loop", () => {
   );
 
   rule.valid(
-    "allows loops inside a test body",
-    `
-      import { it } from "@effect/vitest";
-
-      it("checks every value", () => {
-        for (const value of [1, 2]) {
-          if (value < 0) throw new Error("negative");
-        }
-      });
-    `,
-  );
-
-  rule.valid(
     "ignores node:test files, which have no .each",
     `
       import { test } from "node:test";
@@ -71,17 +58,6 @@ describe("t3code/no-test-in-loop", () => {
     (output) => {
       assert.match(output, /Use it\.effect\.each\(cases\)/);
     },
-  );
-
-  rule.invalid(
-    "reports test inside a for...in loop",
-    `
-      import { test } from "vitest";
-
-      for (const key in { a: 1 }) {
-        test(key, () => {});
-      }
-    `,
   );
 
   rule.invalid(

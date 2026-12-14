@@ -62,6 +62,10 @@ export function silenceProjectCloneToasts(ref: ScopedProjectRef) {
   silencedCloneToasts.add(scopedProjectKey(ref));
 }
 
+export function unsilenceProjectCloneToasts(ref: ScopedProjectRef) {
+  silencedCloneToasts.delete(scopedProjectKey(ref));
+}
+
 export function isProjectCloneToastSilenced(ref: ScopedProjectRef): boolean {
   return silencedCloneToasts.has(scopedProjectKey(ref));
 }

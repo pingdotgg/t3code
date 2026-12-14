@@ -25,6 +25,7 @@ import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.type
 export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
 
 type AlertRequest = {
+  readonly choiceList?: boolean;
   readonly title: Parameters<typeof Alert.alert>[0];
   readonly message: Parameters<typeof Alert.alert>[1];
   readonly buttons: Parameters<typeof Alert.alert>[2];
@@ -91,6 +92,19 @@ export function alert(...[title, message, buttons, options]: Parameters<typeof A
   });
 }
 
+export function choose(title: string, choices: readonly AlertButton[]): void {
+  submitRequest({
+    kind: "alert",
+    request: {
+      title,
+      message: undefined,
+      choiceList: true,
+      buttons: [...choices, { text: m(msg("Cancel")), style: "cancel" }],
+      options: { cancelable: true },
+    },
+  });
+}
+
 export function confirm(request: ConfirmDialogRequest): void {
   submitRequest({ kind: "confirm", request });
 }
@@ -126,7 +140,8 @@ export function Host() {
           message: presented.request.message ?? undefined,
           confirmText: "",
         }}
-        alertActions={presented.request.buttons ?? [{ text: gt("OK") }]}
+        alertActions={presented.request.buttons ?? [{ text: gt`OK` }]}
+        choiceList={presented.request.choiceList === true}
         dismissable={presented.request.options?.cancelable ?? false}
         onAlertAction={(action) => {
           dismiss(presented.id);
@@ -165,7 +180,7 @@ function DialogPresentation(props: DialogPresentationProps) {
     props.onConfirm(value);
   };
   const actions = props.alertActions ?? [
-    { text: props.request.cancelText ?? gt("Cancel"), onPress: props.onCancel },
+    { text: props.request.cancelText ?? gt`Cancel`, onPress: props.onCancel },
     {
       text: props.request.confirmText,
       style: props.request.destructive ? ("destructive" as const) : ("default" as const),
@@ -262,6 +277,10 @@ function DialogPresentation(props: DialogPresentationProps) {
               </OutlinedTextField>
             </Column>
           </AlertDialog.Text>
+        ) : props.choiceList ? (
+          <AlertDialog.Text>
+            <Column modifiers={[verticalScroll()]}>{actions.slice(0, -1).map(renderAction)}</Column>
+          </AlertDialog.Text>
         ) : props.request.message ? (
           <AlertDialog.Text>
             <Text modifiers={[verticalScroll()]} style={bodyTypography}>
@@ -269,7 +288,7 @@ function DialogPresentation(props: DialogPresentationProps) {
             </Text>
           </AlertDialog.Text>
         ) : null}
-        {actions.length > 1 ? (
+        {!props.choiceList && actions.length > 1 ? (
           <AlertDialog.DismissButton>
             <FlowRow>{actions.slice(0, -1).map(renderAction)}</FlowRow>
           </AlertDialog.DismissButton>
@@ -285,6 +304,7 @@ function DialogPresentation(props: DialogPresentationProps) {
 }
 
 interface DialogPresentationProps {
+  readonly choiceList?: boolean;
   readonly alertActions?: readonly AlertButton[];
   readonly onAlertAction?: (action: AlertButton) => void;
   readonly dismissable?: boolean;

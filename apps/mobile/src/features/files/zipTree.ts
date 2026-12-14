@@ -1,4 +1,5 @@
-import { msg } from "gt-react-native";
+import { foldSearchText } from "@t3tools/shared/path";
+import { msg, plural, part as gtPart } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -93,7 +94,7 @@ function flatten(
   query: string,
 ): boolean {
   if (node.entry) {
-    if (query && !node.entry.path.toLowerCase().includes(query)) return false;
+    if (query && !foldSearchText(node.entry.path).includes(query)) return false;
     output.push({ node, depth });
     return true;
   }
@@ -115,7 +116,7 @@ export function flattenZipTree(
   query: string,
 ): ReadonlyArray<ZipTreeRow> {
   const output: ZipTreeRow[] = [];
-  const normalized = query.trim().toLowerCase();
+  const normalized = foldSearchText(query.trim());
   for (const node of nodes) flatten(output, node, 0, collapsed, normalized);
   return output;
 }
@@ -142,15 +143,21 @@ export function zipDownloadTimeLeft(
   );
   return seconds < 60
     ? resolve(
-        msg(
-          "{seconds, plural, one {About {seconds} second left} other {About {seconds} seconds left}}",
+        msg`${plural(
           { seconds },
-        ),
+          {
+            one: gtPart`About ${{ seconds }} second left`,
+            other: gtPart`About ${{ seconds }} seconds left`,
+          },
+        )}`,
       )
     : resolve(
-        msg(
-          "{minutes, plural, one {About {minutes} minute left} other {About {minutes} minutes left}}",
+        msg`${plural(
           { minutes: Math.ceil(seconds / 60) },
-        ),
+          {
+            one: gtPart`About ${{ minutes: Math.ceil(seconds / 60) }} minute left`,
+            other: gtPart`About ${{ minutes: Math.ceil(seconds / 60) }} minutes left`,
+          },
+        )}`,
       );
 }

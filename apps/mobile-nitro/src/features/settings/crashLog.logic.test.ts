@@ -1,0 +1,38 @@
+import { describe, expect, it } from "@effect/vitest";
+
+import {
+  compactFrame,
+  CRASH_LOG_WINDOW_MS,
+  createStartupCrashRecord,
+  decodeStartupCrashRecords,
+  encodeStartupCrashRecords,
+  pruneStartupCrashRecords,
+} from "./crashLog.logic.ts";
+
+describe("crashLog.logic", () => {
+  it("compacts JS stack frames to function and basename", () => {
+    expect(compactFrame("at App (/Users/dev/apps/mobile-nitro/src/App.tsx:42:5)")).toBe(
+      "App (App.tsx:42:5)",
+    );
+    expect(compactFrame("at anonymous (<anonymous>)")).toBe("anonymous");
+  });
+
+  it("prunes records older than 7 days and sorts newest first", () => {
+    const now = Date.parse("2026-12-01T12:00:00Z");
+    const recent = createStartupCrashRecord(new Error("boom"), undefined, now - 10_000);
+    const older = createStartupCrashRecord(new Error("earlier"), undefined, now - 60_000);
+    const expired = createStartupCrashRecord(
+      new Error("stale"),
+      undefined,
+      now - CRASH_LOG_WINDOW_MS - 1,
+    );
+    const encoded = encodeStartupCrashRecords([older, expired, recent]);
+    const decoded = decodeStartupCrashRecords(encoded, now);
+    expect(decoded.map((r) => r.description)).toEqual(["Error: boom", "Error: earlier"]);
+  });
+
+  it("handles corrupt crash log JSON safely", () => {
+    expect(decodeStartupCrashRecords("{not valid")).toEqual([]);
+    expect(pruneStartupCrashRecords([])).toEqual([]);
+  });
+});

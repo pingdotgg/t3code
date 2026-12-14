@@ -78,7 +78,7 @@ export interface LinearTemplate extends Omit<Template, "templateData"> {
 }
 
 type LinearTeamDetail = T3Team.Result["teams"]["nodes"][number];
-type LinearIssueDetail = NonNullable<T3Issue.Result["issue"]>;
+type LinearIssueDetail = Omit<NonNullable<T3Issue.Result["issue"]>, "allLabels">;
 
 /** The team with the workspace-wide labels that any of its issues may also carry. */
 export interface LinearTeamScope {
@@ -261,15 +261,14 @@ export const make = Effect.gen(function* () {
   );
 
   const storedToken = (operation: string) =>
-    host.credentials
-      .get(KIND)
-      .pipe(
-        Effect.flatMap(
-          Effect.fromOption(() =>
-            fail(operation, "unauthenticated", "Linear is not connected on this server."),
-          ),
+    host.credentials.get(KIND).pipe(
+      Effect.flatMap(
+        Effect.fromOption(() =>
+          fail(operation, "unauthenticated", "Linear is not connected on this server."),
         ),
-      );
+      ),
+      Effect.map((credential) => credential.token),
+    );
 
   const call = Effect.fn("LinearApi.call")(function* <A>(
     operation: string,
@@ -321,7 +320,8 @@ export const make = Effect.gen(function* () {
 
   const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
     call("getIssue", (linear) => linear.T3Issue({ id: identifier, comments })).pipe(
-      Effect.map((data) => data.issue),
+      // Label edits replace the whole set, so the detail carries every label, not the first 50.
+      Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
       // Linear answers an unknown identifier with an error and no data, not with null.
       Effect.catchIf(
         (error) => error.reason === "failed" && /not found/i.test(error.detail),

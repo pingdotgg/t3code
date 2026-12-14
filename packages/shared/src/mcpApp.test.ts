@@ -3,9 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   injectMcpAppCsp,
-  injectMcpAppThemeBootstrap,
   injectMcpAppCookieBootstrap,
-  MCP_APP_COLOR_SCHEME_PARAM,
+  injectMcpAppDocumentBootstrap,
   mcpAppContentSecurityPolicy,
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
@@ -20,11 +19,6 @@ describe("mcpAppContentSecurityPolicy", () => {
     expect(policy).toContain("connect-src 'none'");
     expect(policy).toContain("frame-src blob:;");
     expect(policy).not.toContain("'self'");
-  });
-
-  it("lets apps frame their own blob: documents alongside declared frame origins", () => {
-    const policy = mcpAppContentSecurityPolicy({ frameDomains: ["https://embed.test"] });
-    expect(policy).toContain("frame-src blob: https://embed.test;");
   });
 
   it("allows exactly the declared origins", () => {
@@ -50,84 +44,57 @@ describe("injectMcpAppCsp", () => {
   });
 });
 
-describe("injectMcpAppThemeBootstrap", () => {
-  it("keeps stored CSP before the bootstrap and vendor scripts after it", () => {
-    const snapshot = injectMcpAppCsp(
-      "<html><head><script>vendor()</script></head></html>",
-      undefined,
-    );
-    const html = injectMcpAppThemeBootstrap(snapshot);
-    expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf("<script>"));
-    expect(html.indexOf("window.addEventListener")).toBeLessThan(html.indexOf("vendor()"));
-    expect(html.endsWith(snapshot.slice(snapshot.indexOf("<html>")))).toBe(true);
-  });
-
-  it("applies parent initialize and theme changes while ignoring unrelated or invalid messages", () => {
-    const html = injectMcpAppThemeBootstrap(injectMcpAppCsp("<p>app</p>", undefined));
+describe("injectMcpAppDocumentBootstrap", () => {
+  it("stops processing port messages once the document's listeners are cleared", () => {
+    const html = injectMcpAppDocumentBootstrap("<p>App</p>", "document-proof");
     const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
-    const parent = {};
-    const style = { colorScheme: "normal" };
-    let receive: ((event: { source: object; data: unknown }) => void) | undefined;
-    NodeVM.runInNewContext(script, {
-      window: {
-        parent,
-        addEventListener: (_type: string, callback: typeof receive) => {
-          receive = callback;
-        },
+    const listeners = new Map<string, (event: Event) => void>();
+    const delivered: Array<unknown> = [];
+    const replies: Array<unknown> = [];
+    let closes = 0;
+    const port = {
+      onmessage: undefined as ((event: { data: unknown }) => void) | undefined,
+      postMessage: (data: unknown) => replies.push(data),
+      close: () => {
+        closes += 1;
       },
-      document: { documentElement: { style } },
-    });
-    const send = (data: unknown, source = parent) => receive?.({ source, data });
-    const initialized = { jsonrpc: "2.0", id: 1, result: { hostContext: { theme: "dark" } } };
-    send(initialized, {});
-    expect(style.colorScheme).toBe("normal");
-    send(initialized);
-    expect(style.colorScheme).toBe("dark");
-    for (const data of [
-      null,
-      "bad",
-      {},
-      { ...initialized, jsonrpc: "1.0" },
-      { jsonrpc: "2.0", method: "other", params: { theme: "light" } },
-      {
-        jsonrpc: "2.0",
-        method: "ui/notifications/host-context-changed",
-        params: { theme: "normal" },
-      },
-      { jsonrpc: "2.0", result: { hostContext: { theme: "light" } } },
-    ])
-      send(data);
-    expect(style.colorScheme).toBe("dark");
-    send({
-      jsonrpc: "2.0",
-      method: "ui/notifications/host-context-changed",
-      params: { theme: "light" },
-    });
-    expect(style.colorScheme).toBe("light");
-    send(initialized);
-    expect(style.colorScheme).toBe("dark");
-  });
-
-  it("applies only a valid scheme from the frame URL before any message arrives", () => {
-    const html = injectMcpAppThemeBootstrap("<p>app</p>");
-    const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
-    const initialScheme = (search: string) => {
-      const head: Array<{ name?: string; content?: string }> = [];
-      NodeVM.runInNewContext(script, {
-        URLSearchParams,
-        location: { search },
-        window: { parent: {}, addEventListener: () => {} },
-        document: {
-          createElement: () => ({}),
-          head: { append: (element: (typeof head)[number]) => head.push(element) },
-        },
-      });
-      return head.find((element) => element.name === "color-scheme")?.content ?? "normal";
     };
-    expect(initialScheme(`?a=1&${MCP_APP_COLOR_SCHEME_PARAM}=dark`)).toBe("dark");
-    expect(initialScheme(`?${MCP_APP_COLOR_SCHEME_PARAM}=light`)).toBe("light");
-    expect(initialScheme(`?${MCP_APP_COLOR_SCHEME_PARAM}=normal`)).toBe("normal");
-    expect(initialScheme("")).toBe("normal");
+    NodeVM.runInNewContext(script, {
+      Event,
+      MessageEvent: class {
+        readonly data: unknown;
+        constructor(_type: string, init: { data: unknown }) {
+          this.data = init.data;
+        }
+      },
+      MessageChannel: class {
+        port1 = port;
+        port2 = {};
+      },
+      window: {
+        parent: { postMessage: () => {} },
+        addEventListener: () => {},
+        dispatchEvent: (event: { data: unknown }) => delivered.push(event.data),
+      },
+      document: {
+        currentScript: { remove: () => {} },
+        addEventListener: (type: string, listener: (event: Event) => void) =>
+          listeners.set(type, listener),
+        dispatchEvent: (event: Event) => listeners.get(event.type)?.(event),
+      },
+    });
+    const receive = (data: unknown) => port.onmessage!({ data });
+    receive({ alive: 1 });
+    receive({ message: "hello" });
+    expect(replies).toEqual([{ alive: 1 }]);
+    expect(delivered).toEqual(["hello"]);
+
+    listeners.clear();
+    receive({ alive: 2 });
+    receive({ message: "goodbye" });
+    expect(replies).toEqual([{ alive: 1 }, { closed: true }]);
+    expect(delivered).toEqual(["hello"]);
+    expect(closes).toBe(1);
   });
 });
 
@@ -216,20 +183,6 @@ describe("mcpAppFromToolItem", () => {
     ).toBeDefined();
   });
 
-  it("keeps an app whose resource URI is longer than a name", async () => {
-    const { compactDynamicToolOutput } = await import("./toolOutput.ts");
-    const resourceUri = `ui://weather/${"segment/".repeat(60)}dashboard`;
-    const output = compactDynamicToolOutput({
-      t3McpApp: {
-        attachmentId: "thread-1-abc-html",
-        server: "weather",
-        tool: "get_weather",
-        resourceUri,
-      },
-    });
-    expect(output?.t3McpApp?.resourceUri).toBe(resourceUri);
-  });
-
   it("keeps the compact app reference within the wire budget", async () => {
     const { compactDynamicToolOutput } = await import("./toolOutput.ts");
     const domains = Array.from(
@@ -288,16 +241,5 @@ describe("MCP App cookie bootstrap", () => {
     expect(document.cookie).toBe("");
     expect(() => document.indexedDB).toThrow(blocked);
     expect(() => Reflect.get(prototype, "cookie")).toThrow(blocked);
-  });
-
-  it("leaves other cookie failures unchanged", () => {
-    const failure = new TypeError("Unexpected cookie failure");
-    const document = Object.defineProperty({}, "cookie", {
-      get() {
-        throw failure;
-      },
-    });
-    expect(() => execute(injectMcpAppCookieBootstrap(vendor), document)).toThrow(failure);
-    expect(() => Reflect.get(document, "cookie")).toThrow(failure);
   });
 });

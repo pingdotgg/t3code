@@ -98,8 +98,10 @@ const feedbackListCommand = Command.make("list", { ...authLocationFlags, json: j
           if (report.workaround) yield* Console.log(`  workaround: ${report.workaround}`);
           if (report.trace) {
             const { turns, textTurns, entries } = report.trace;
+            const turnLabel = turns === 1 ? "turn" : "turns";
+            const entryLabel = entries.length === 1 ? "entry" : "entries";
             yield* Console.log(
-              `  trace: outline of ${turns} turns (${entries.length} entries), text of ${textTurns}`,
+              `  trace: outline of ${turns} ${turnLabel} (${entries.length} ${entryLabel}), text of ${textTurns}`,
             );
           }
         }

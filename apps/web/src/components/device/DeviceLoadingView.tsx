@@ -38,8 +38,8 @@ export function DeviceLoadingView(props: {
             className="flex w-24 gap-1"
             aria-label={
               props.stage === "opening"
-                ? gt("Step 1 of 2: open device")
-                : gt("Step 2 of 2: connect video")
+                ? gt`Step 1 of 2: open device`
+                : gt`Step 2 of 2: connect video`
             }
           >
             <span className="h-1 flex-1 rounded-full bg-foreground/60" />
