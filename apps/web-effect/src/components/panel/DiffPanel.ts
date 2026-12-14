@@ -1,3 +1,4 @@
+import { bidiTitle } from "../../lib/bidi.ts";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
 import { Html } from "effect/ui/html";
@@ -2221,7 +2222,7 @@ export const DiffPanelNoDeps = Html.component({
                                 )
                                 .children(
                                   Menu.RadioItem(h, submenu, { value: `commit:${commit.sha}` })
-                                    .attr("title", commit.subject)
+                                    .attr("title", bidiTitle(commit.subject))
                                     .class("min-w-0 flex-1")
                                     .children(
                                       h.span
