@@ -1121,8 +1121,19 @@ export function buildTiptapContent(
       (openQuote !== null || rootLists.length > 0) &&
       isProseLine(entry, true) &&
       isProseLine(entries[proseIndex], false);
+    // Markdown reads a numbered item that does not start at 1 straight after a line as more of that line.
+    let listIndex = entryIndex + 1;
+    while (isProseLine(entries[listIndex], true)) listIndex += 1;
+    const next = entries[listIndex];
+    const laterListSeparator =
+      isProseLine(entries[entryIndex - 1], false) &&
+      isProseLine(entry, true) &&
+      next !== undefined &&
+      "line" in next &&
+      next.line.list?.kind === "ordered" &&
+      Number.parseInt(next.line.list.marker, 10) !== 1;
     flushQuote();
-    if (blockSeparator) {
+    if (blockSeparator || laterListSeparator) {
       flushLists();
       continue;
     }
@@ -1284,6 +1295,12 @@ function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number
   }
   if (previous.type.name === "blockquote") {
     return block.type.name === "paragraph" && block.content.size > 0;
+  }
+  if (previous.type.name === "paragraph" && previous.content.size > 0) {
+    let next = index;
+    while (isEmptyParagraph(blocks[next])) next += 1;
+    const marker = String(blocks[next]?.firstChild?.attrs.marker ?? "");
+    if (blocks[next]?.type.name === "orderedList" && Number.parseInt(marker, 10) !== 1) return true;
   }
   return (
     block.type.name === "horizontalRule" &&
