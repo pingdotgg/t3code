@@ -9,6 +9,7 @@ import {
   RelayEnvironmentConnectScope,
   RelayEnvironmentStatusScope,
 } from "@t3tools/contracts/relay";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -115,6 +116,8 @@ const relayAccountId = Effect.fn("clientRuntime.discovery.relayAccountId")(funct
   return typeof sub === "string" && sub.length > 0 ? Option.some(sub) : Option.none<string>();
 });
 
+const FOCUS_RECHECK_COOLDOWN_MS = 30_000;
+
 /** @public */
 export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const relay = yield* ManagedRelay.ManagedRelayClient;
@@ -125,6 +128,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const refreshLock = yield* Semaphore.make(1);
   const foregroundCheckLock = yield* Semaphore.make(1);
   const registrationCheckRequested = yield* Ref.make(false);
+  const lastRegistrationCheckAtMs = yield* Ref.make<Option.Option<number>>(Option.none());
   const hasRefreshed = yield* Ref.make(false);
   const accountGeneration = yield* Ref.make(0);
   const activeAccountId = yield* Ref.make<Option.Option<string>>(Option.none());
@@ -306,6 +310,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
+      yield* Ref.set(lastRegistrationCheckAtMs, Option.some(yield* Clock.currentTimeMillis));
       yield* SubscriptionRef.update(state, (current) => ({
         ...current,
         refreshing: false,
@@ -360,6 +365,17 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
             listed,
             (environment) => refreshStatus(generation, clerkToken, environment),
             { concurrency: "unbounded", discard: true },
+          ).pipe(
+            Effect.andThen(
+              Effect.gen(function* () {
+                if ((yield* Ref.get(accountGeneration)) === generation) {
+                  yield* Ref.set(
+                    lastRegistrationCheckAtMs,
+                    Option.some(yield* Clock.currentTimeMillis),
+                  );
+                }
+              }),
+            ),
           ),
         );
       }
@@ -380,6 +396,19 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         }),
       ),
     ),
+  );
+
+  // Window focus fires on every alt-tab and immediately after visibilitychange; skip it while
+  // another check is in flight or within the cooldown so focus bursts do not storm the relay.
+  const requestFocusedRegistrationCheck = foregroundCheckLock.withPermitsIfAvailable(1)(
+    Effect.gen(function* () {
+      const last = yield* Ref.get(lastRegistrationCheckAtMs);
+      const now = yield* Clock.currentTimeMillis;
+      if (Option.isSome(last) && now - last.value < FOCUS_RECHECK_COOLDOWN_MS) {
+        return;
+      }
+      yield* checkRegistrations();
+    }),
   );
 
   yield* connectivity.changes.pipe(
@@ -403,13 +432,16 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         ? Effect.gen(function* () {
             yield* Ref.update(accountGeneration, (current) => current + 1);
             yield* Ref.set(activeAccountId, Option.none());
+            yield* Ref.set(lastRegistrationCheckAtMs, Option.none());
             yield* Ref.set(offlineReportFingerprints, new Map());
             yield* SubscriptionRef.set(state, EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
             yield* refresh.pipe(Effect.forkScoped);
           })
-        : ConnectionWakeups.shouldRelistAccountAfterWakeup(reason)
-          ? requestRegistrationCheck.pipe(Effect.forkScoped)
-          : Effect.void,
+        : reason === "application-focused"
+          ? requestFocusedRegistrationCheck.pipe(Effect.forkScoped)
+          : ConnectionWakeups.shouldRelistAccountAfterWakeup(reason)
+            ? requestRegistrationCheck.pipe(Effect.forkScoped)
+            : Effect.void,
     ),
     Effect.forkScoped,
   );

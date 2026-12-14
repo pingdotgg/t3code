@@ -621,4 +621,73 @@ describe("RelayEnvironmentDiscovery", () => {
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
+
+  it.effect(
+    "throttles rapid application-focused bursts within the cooldown and rechecks after 30s",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.gen(function* () {
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          const requests = yield* Ref.get(harness.statusRequests);
+          for (const environment of environments) {
+            yield* Deferred.succeed(
+              requests.get(environment.environmentId)!,
+              status(environment, "online"),
+            );
+          }
+          yield* Effect.yieldNow;
+          yield* discovery.refresh;
+          expect(yield* Ref.get(harness.listCalls)).toBe(1);
+          expect(yield* Ref.get(harness.statusCalls)).toBe(environments.length);
+
+          // Simulate 10 rapid alt-tab focus events over 20s: zero extra relay calls.
+          for (let i = 0; i < 10; i += 1) {
+            yield* TestClock.adjust("2 seconds");
+            yield* harness.wake("application-focused");
+            yield* Effect.yieldNow;
+          }
+          expect(yield* Ref.get(harness.listCalls)).toBe(1);
+          expect(yield* Ref.get(harness.statusCalls)).toBe(environments.length);
+
+          // Once the 30s cooldown elapses, a focus wakeup rechecks cleanly.
+          yield* TestClock.adjust("15 seconds");
+          yield* harness.wake("application-focused");
+          yield* Deferred.await(harness.secondListCall);
+          yield* Effect.yieldNow;
+          expect(yield* Ref.get(harness.listCalls)).toBe(2);
+          expect(yield* Ref.get(harness.statusCalls)).toBe(environments.length * 2);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "does not double-check the relay when application-focused fires right after application-active",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.gen(function* () {
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          const requests = yield* Ref.get(harness.statusRequests);
+          for (const environment of environments) {
+            yield* Deferred.succeed(
+              requests.get(environment.environmentId)!,
+              status(environment, "online"),
+            );
+          }
+          yield* Effect.yieldNow;
+          yield* discovery.refresh;
+          expect(yield* Ref.get(harness.listCalls)).toBe(1);
+
+          // Tab switch fires visibilitychange ("application-active") and window.focus ("application-focused") back-to-back.
+          yield* harness.wake("application-active");
+          yield* harness.wake("application-focused");
+          yield* Deferred.await(harness.secondListCall);
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(yield* Ref.get(harness.listCalls)).toBe(2);
+          expect(yield* Ref.get(harness.statusCalls)).toBe(environments.length * 2);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
 });
