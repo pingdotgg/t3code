@@ -329,8 +329,19 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
             : nullable === undefined || name === PROVIDER_SESSIONS_TABLE
               ? ""
               : `WHERE thread_id IN (SELECT thread_id FROM copied_threads)${nullable ? " OR thread_id IS NULL" : ""}`;
-        yield* sql.unsafe(`INSERT INTO main."${name}" SELECT * FROM src."${name}" ${filter}`)
-          .unprepared;
+        // The destination recreates the source schema. Copy only stored node columns,
+        // in declaration order, so SQLite recomputes the virtual JSON columns.
+        const columns =
+          name === "orchestration_v2_projection_nodes"
+            ? (yield* sql<{ name: string }>`
+              SELECT name FROM pragma_table_info(${name}, 'src') ORDER BY cid
+            `)
+                .map((column) => `"${column.name.replaceAll('"', '""')}"`)
+                .join(", ")
+            : "*";
+        yield* sql.unsafe(
+          `INSERT INTO main."${name}" SELECT ${columns} FROM src."${name}" ${filter}`,
+        ).unprepared;
       }
       yield* sql`DELETE FROM main.sqlite_sequence`;
       yield* sql`INSERT INTO main.sqlite_sequence SELECT name, seq FROM src.sqlite_sequence`;
