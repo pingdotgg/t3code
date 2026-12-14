@@ -88,11 +88,12 @@ export function allowLongUpload(request: {
 const LONG_MIGRATION_HINT =
   "This step can take a while with a lot of chat history. T3 Code opens when it's done.";
 
+// The hint always takes its space, so a long step does not shift the centered page.
 function startupPage(migration: DatabaseMigrationProgress | null): string {
   const content = migration
-    ? `<h1>Finishing update</h1><div class="track"><div style="width:${((migration.current - 1) / migration.total) * 100}%"></div></div><p>Step ${migration.current} of ${migration.total}</p>${migration.long ? `<p class="hint">${LONG_MIGRATION_HINT}</p>` : ""}`
+    ? `<h1>Finishing update</h1><div class="track"><div style="width:${((migration.current - 1) / migration.total) * 100}%"></div></div><p>Step ${migration.current} of ${migration.total}</p><p class="hint${migration.long ? "" : " off"}">${LONG_MIGRATION_HINT}</p>`
     : "<h1>Starting T3 Code…</h1><p>The app opens when startup finishes.</p>";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="1"><title>Starting T3 Code</title><style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;font:15px system-ui}main{width:min(300px,80vw);display:grid;gap:10px;justify-items:center}h1{margin:0;font-size:17px;font-weight:500}p{margin:0;opacity:.6;font-variant-numeric:tabular-nums}.hint{font-size:13px;line-height:1.4}.track{width:100%;height:4px;border-radius:999px;overflow:hidden;background:color-mix(in srgb,currentColor 12%,transparent)}.track>div{height:100%;background:currentColor}</style></head><body><main>${content}</main></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="1"><title>Starting T3 Code</title><style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;font:15px system-ui}main{width:min(300px,80vw);display:grid;gap:10px;justify-items:center}h1{margin:0;font-size:17px;font-weight:500}p{margin:0;opacity:.6;font-variant-numeric:tabular-nums}.hint{font-size:13px;line-height:1.4}.off{visibility:hidden}.track{width:100%;height:4px;border-radius:999px;overflow:hidden;background:color-mix(in srgb,currentColor 12%,transparent)}.track>div{height:100%;background:currentColor}</style></head><body><main>${content}</main></body></html>`;
 }
 
 /**
