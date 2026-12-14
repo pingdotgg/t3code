@@ -3,6 +3,7 @@ import type { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { textDirection } from "@t3tools/shared/textDirection";
 
 /**
  * apps/web's MiddleTruncate: a long value keeps its end (a path's last segment, a branch's last
@@ -13,7 +14,9 @@ export function MiddleTruncate<Msg>(
   value: string,
   options: { readonly className?: string; readonly tail?: number } = {},
 ) {
-  const raw = splitForMiddleTruncate(value, options.tail);
+  const direction = textDirection(value);
+  // A head/tail split lays out left to right, so right-to-left text keeps one end-cut span.
+  const raw = direction === "rtl" ? null : splitForMiddleTruncate(value, options.tail);
   const split = raw && collapseSegments(raw);
   return h.span
     .attr("title", value)
@@ -36,7 +39,7 @@ export function MiddleTruncate<Msg>(
               .children(split.tail),
           ]
         : // Keyed so the head's imperative clip is not reused.
-          h.span.key("whole").class("min-w-0 truncate").children(value),
+          h.span.key("whole").class("min-w-0 truncate").attr("dir", direction).children(value),
     );
 }
 
