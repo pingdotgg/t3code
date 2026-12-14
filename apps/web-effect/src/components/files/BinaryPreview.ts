@@ -77,16 +77,27 @@ const WorkerRequest = Schema.Union([
 ]);
 type WorkerRequest = typeof WorkerRequest.Type;
 
+/** What the worker is sent: entry reads carry an id, so one the user left can be cancelled. */
+type PostedRequest =
+  | Exclude<WorkerRequest, { readonly type: "entry" }>
+  | { readonly type: "entry"; readonly id: number; readonly path: string }
+  | { readonly type: "cancel-entry"; readonly id: number };
+
 type WorkerResult =
   | { readonly type: "password"; readonly incorrect: boolean }
-  | ({ readonly type: "error" } & PreviewFailure)
+  | ({ readonly type: "error"; readonly id?: number } & PreviewFailure)
   | {
       readonly type: "archive";
       readonly entries: ReadonlyArray<ArchiveEntry>;
       readonly volume?: string;
       readonly sizeBytes?: number;
     }
-  | { readonly type: "entry"; readonly path: string; readonly bytes: Uint8Array<ArrayBuffer> }
+  | {
+      readonly type: "entry";
+      readonly id: number;
+      readonly path: string;
+      readonly bytes: Uint8Array<ArrayBuffer>;
+    }
   | { readonly type: "sqlite"; readonly tables: ReadonlyArray<typeof Table.Type> }
   | ({ readonly type: "rows" } & typeof Rows.Type);
 
@@ -209,7 +220,7 @@ function entryView(
 export class BinaryWorker extends Context.Service<
   BinaryWorker,
   {
-    readonly host: PreviewWorkerHost<WorkerRequest | OpenRequest, WorkerResult>;
+    readonly host: PreviewWorkerHost<PostedRequest | OpenRequest, WorkerResult>;
     /** The entry's view; an image entry's URL replaces the last one. */
     readonly showEntry: (path: string, bytes: Uint8Array<ArrayBuffer>) => Effect.Effect<EntryView>;
     readonly closeEntry: Effect.Effect<void>;
@@ -218,7 +229,7 @@ export class BinaryWorker extends Context.Service<
   static readonly layer = Layer.effect(
     BinaryWorker,
     Effect.gen(function* () {
-      const host = yield* makePreviewWorkerHost<WorkerRequest | OpenRequest, WorkerResult>({
+      const host = yield* makePreviewWorkerHost<PostedRequest | OpenRequest, WorkerResult>({
         url: new URL(
           "../../../../web/src/components/files/binaryPreview.worker.ts",
           import.meta.url,
@@ -273,7 +284,7 @@ const replyMessage = (
         BinaryPreviewMessage.RequestedPassword({ incorrect: result.incorrect }),
       );
     case "error": {
-      const { type: _type, ...failure } = result;
+      const { type: _type, id: _id, ...failure } = result;
       return Effect.succeed(BinaryPreviewMessage.FailedPreview({ failure }));
     }
     case "archive":
@@ -376,16 +387,34 @@ export class AskBinary extends Command.Service<AskBinary>()("t3/files/AskBinary"
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const worker = yield* BinaryWorker;
+      let nextEntryId = 0;
       return ({ request }) => {
+        if (request.type === "entry") {
+          // apps/web: an entry the user leaves cancels its read, so a disk image stops downloading.
+          const id = ++nextEntryId;
+          return worker.host
+            .ask(
+              { type: "entry", id, path: request.path },
+              {
+                answers: (result) =>
+                  (result.type === "error" && (result.id === undefined || result.id === id)) ||
+                  (result.type === "entry" && result.id === id),
+                timeout: "15 seconds",
+              },
+            )
+            .pipe(
+              Effect.onInterrupt(() => worker.host.post({ type: "cancel-entry", id })),
+              Effect.flatMap((result) => replyMessage(worker, result)),
+              Effect.catch((error) => Effect.succeed(failedPreview(error))),
+            );
+        }
         const answers = (result: WorkerResult) =>
           result.type === "error" ||
           (request.type === "unlock"
             ? opens(result)
-            : request.type === "entry"
-              ? result.type === "entry" && result.path === request.path
-              : result.type === "rows" &&
-                result.table === request.table &&
-                result.page === request.page);
+            : result.type === "rows" &&
+              result.table === request.table &&
+              result.page === request.page);
         return worker.host.ask(request, { answers, timeout: "15 seconds" }).pipe(
           Effect.flatMap((result) => replyMessage(worker, result)),
           Effect.catch((error) => Effect.succeed(failedPreview(error))),

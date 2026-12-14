@@ -3,6 +3,7 @@ import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, it, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
@@ -79,6 +80,7 @@ const FakeWorker = Layer.succeed(BinaryWorker, {
   host: {
     start: Effect.void,
     stop: Effect.void,
+    post: () => Effect.void,
     ask: (_request, { answers }) => {
       const reply = replies.find(answers);
       return reply === undefined ? Effect.never : Effect.succeed(reply);
@@ -101,11 +103,38 @@ layer(AskBinary.layer.pipe(Layer.provide(FakeWorker)))("AskBinary", (it) => {
   );
 });
 
+/** A worker whose entry reads never finish, recording what else it is sent. */
+const posted: Array<unknown> = [];
+const SlowEntryWorker = Layer.succeed(BinaryWorker, {
+  host: {
+    start: Effect.void,
+    stop: Effect.void,
+    post: (request) => Effect.sync(() => posted.push(request)),
+    ask: () => Effect.never,
+  },
+  showEntry: () => Effect.succeed({ kind: "unsupported" }),
+  closeEntry: Effect.void,
+});
+
+layer(AskBinary.layer.pipe(Layer.provide(SlowEntryWorker)))("AskBinary entries", (it) => {
+  it.effect("cancels the read of an entry the user leaves, as apps/web (#54604)", () =>
+    Effect.gen(function* () {
+      const read = yield* Effect.forkChild(
+        AskBinary.make({ request: { type: "entry", path: "App.app/Info.plist" } }).effect,
+      );
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(read);
+      assert.deepStrictEqual(posted, [{ type: "cancel-entry", id: 1 }]);
+    }),
+  );
+});
+
 /** A worker that lists a disk image from its URL, reading only the ranges it needs. */
 const DiskImageWorker = Layer.succeed(BinaryWorker, {
   host: {
     start: Effect.void,
     stop: Effect.void,
+    post: () => Effect.void,
     ask: (request) =>
       "src" in request
         ? Effect.succeed({

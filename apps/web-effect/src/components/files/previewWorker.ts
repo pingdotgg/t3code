@@ -50,6 +50,8 @@ export interface PreviewWorkerHost<Request, Reply> {
       readonly transfer?: ReadonlyArray<Transferable> | undefined;
     },
   ) => Effect.Effect<Reply, PreviewError>;
+  /** Posts `request` without waiting for a reply; nothing happens without a running worker. */
+  readonly post: (request: Request) => Effect.Effect<void>;
   /** Ends the worker, as a preview that failed or no longer needs it does. */
   readonly stop: Effect.Effect<void>;
 }
@@ -134,7 +136,12 @@ export const makePreviewWorkerHost = Effect.fn("PreviewWorkerHost.make")(functio
         );
   };
 
-  return { start, ask, stop };
+  const post = (request: Request) =>
+    Effect.sync(() => {
+      if (running?.failure === null) running.worker.postMessage(request, []);
+    });
+
+  return { start, ask, post, stop };
 });
 
 /**
