@@ -4,6 +4,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { NavigationRow } from "../../components/ui/NavigationRow";
+import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
@@ -43,10 +44,12 @@ import type { MessageResolver } from "../../i18n/messages";
 import { useWorkspaceState } from "../../state/workspace";
 
 import { useIncomingShare } from "../sharing/IncomingShareProvider";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
+  projectScopeWorkspaceChoices,
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -174,12 +177,14 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
+  const [expandedScopeKeys, setExpandedScopeKeys] = useState<ReadonlySet<string>>(() => new Set());
   const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
+  const { smallIconSize } = useAndroidControlSizing();
   const { getShare, releaseShareReservation } = useIncomingShare();
   const routeShareId = Array.isArray(route.params?.incomingShareId)
     ? route.params.incomingShareId[0]
@@ -310,6 +315,14 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
     void selectProject(project);
+  }
+
+  function toggleScope(scopeKey: string): void {
+    setExpandedScopeKeys((current) => {
+      const next = new Set(current);
+      if (!next.delete(scopeKey)) next.add(scopeKey);
+      return next;
+    });
   }
 
   async function startScratch(): Promise<void> {
@@ -548,41 +561,120 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   selectedEnvironmentId,
                   connectedEnvironmentIds,
                 );
+                const workspaceChoices = projectScopeWorkspaceChoices(scope);
+                const expanded = workspaceChoices !== null && expandedScopeKeys.has(scope.key);
+                const onScopePress = () =>
+                  workspaceChoices !== null
+                    ? toggleScope(scope.key)
+                    : chooseProject(selectionTarget);
+                const scopeSubtitle = hasMultipleProjects
+                  ? gt`${plural(
+                      { count: scope.projects.length },
+                      {
+                        other: part`${{ count: scope.projects.length }} workspaces`,
+                      },
+                    )}`
+                  : selectionTarget.workspaceRoot;
+                const memberRows = expanded
+                  ? workspaceChoices.map((project) =>
+                      Platform.OS === "android" ? (
+                        <NavigationRow
+                          className="bg-grouped-card pl-14"
+                          key={scopedProjectKey(project.environmentId, project.id)}
+                          title={project.title}
+                          subtitle={project.workspaceRoot}
+                          subtitleNumberOfLines={1}
+                          subtitleEllipsizeMode="middle"
+                          disabled={reservedDestinationProject !== null}
+                          onPress={() => chooseProject(project)}
+                          leading={
+                            <ProjectFavicon
+                              environmentId={project.environmentId}
+                              faviconPath={project.faviconPath}
+                              projectIcon={project.projectIcon}
+                              size={20}
+                              projectTitle={project.title}
+                              workspaceRoot={project.workspaceRoot}
+                            />
+                          }
+                        />
+                      ) : (
+                        <Pressable
+                          key={scopedProjectKey(project.environmentId, project.id)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${project.title}, ${project.workspaceRoot}`}
+                          disabled={reservedDestinationProject !== null}
+                          onPress={() => chooseProject(project)}
+                          className="flex-row items-center gap-3 border-t border-border-subtle bg-grouped-card py-3 pr-4 pl-10"
+                        >
+                          <ProjectFavicon
+                            environmentId={project.environmentId}
+                            faviconPath={project.faviconPath}
+                            projectIcon={project.projectIcon}
+                            size={18}
+                            projectTitle={project.title}
+                            workspaceRoot={project.workspaceRoot}
+                          />
+                          <View className="min-w-0 flex-1">
+                            <Text className="text-sm font-t3-bold text-foreground">
+                              {project.title}
+                            </Text>
+                            <Text
+                              className="text-xs text-foreground-muted"
+                              ellipsizeMode="middle"
+                              numberOfLines={1}
+                            >
+                              {project.workspaceRoot}
+                            </Text>
+                          </View>
+                          <SymbolView
+                            name="chevron.right"
+                            size={14}
+                            tintColorClassName="accent-chevron"
+                            type="monochrome"
+                          />
+                        </Pressable>
+                      ),
+                    )
+                  : null;
                 if (Platform.OS === "android") {
                   return (
-                    <NavigationRow
-                      className="bg-grouped-card"
-                      key={scope.key}
-                      title={scope.title}
-                      subtitle={
-                        hasMultipleProjects
-                          ? gt`${plural(
-                              { count: scope.projects.length },
-                              {
-                                other: part`${{ count: scope.projects.length }} workspaces`,
-                              },
-                            )}`
-                          : selectionTarget.workspaceRoot
-                      }
-                      subtitleNumberOfLines={1}
-                      subtitleEllipsizeMode="middle"
-                      disabled={reservedDestinationProject !== null}
-                      onPress={() => chooseProject(selectionTarget)}
-                      leading={
-                        <ProjectFavicon
-                          environmentId={scope.representative.environmentId}
-                          faviconPath={scope.representative.faviconPath}
-                          projectIcon={scope.representative.projectIcon}
-                          size={24}
-                          projectTitle={scope.representative.title}
-                          workspaceRoot={scope.representative.workspaceRoot}
-                          fallbackProjects={groupIconFallbacks(
-                            scope.projects,
-                            scope.representative,
-                          )}
-                        />
-                      }
-                    />
+                    <View key={scope.key} collapsable={false}>
+                      <NavigationRow
+                        className="bg-grouped-card"
+                        title={scope.title}
+                        subtitle={scopeSubtitle}
+                        subtitleNumberOfLines={1}
+                        subtitleEllipsizeMode="middle"
+                        disabled={workspaceChoices === null && reservedDestinationProject !== null}
+                        accessibilityState={workspaceChoices !== null ? { expanded } : undefined}
+                        onPress={onScopePress}
+                        trailing={
+                          workspaceChoices !== null ? (
+                            <SymbolView
+                              name={expanded ? "chevron.down" : "chevron.right"}
+                              size={smallIconSize}
+                              tintColorClassName="accent-chevron"
+                            />
+                          ) : undefined
+                        }
+                        leading={
+                          <ProjectFavicon
+                            environmentId={scope.representative.environmentId}
+                            faviconPath={scope.representative.faviconPath}
+                            projectIcon={scope.representative.projectIcon}
+                            size={24}
+                            projectTitle={scope.representative.title}
+                            workspaceRoot={scope.representative.workspaceRoot}
+                            fallbackProjects={groupIconFallbacks(
+                              scope.projects,
+                              scope.representative,
+                            )}
+                          />
+                        }
+                      />
+                      {memberRows}
+                    </View>
                   );
                 }
                 return (
@@ -593,8 +685,9 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={scope.title}
-                      disabled={reservedDestinationProject !== null}
-                      onPress={() => chooseProject(selectionTarget)}
+                      accessibilityState={workspaceChoices !== null ? { expanded } : undefined}
+                      disabled={workspaceChoices === null && reservedDestinationProject !== null}
+                      onPress={onScopePress}
                       className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5"
                     >
                       <View className="h-7 w-7 items-center justify-center">
@@ -620,23 +713,17 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           ellipsizeMode="middle"
                           numberOfLines={1}
                         >
-                          {hasMultipleProjects
-                            ? gt`${plural(
-                                { count: scope.projects.length },
-                                {
-                                  other: part`${{ count: scope.projects.length }} workspaces`,
-                                },
-                              )}`
-                            : selectionTarget.workspaceRoot}
+                          {scopeSubtitle}
                         </Text>
                       </View>
                       <SymbolView
-                        name="chevron.right"
+                        name={expanded ? "chevron.down" : "chevron.right"}
                         size={14}
                         tintColorClassName="accent-chevron"
                         type="monochrome"
                       />
                     </Pressable>
+                    {memberRows}
                   </View>
                 );
               })}

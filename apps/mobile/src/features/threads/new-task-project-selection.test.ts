@@ -9,6 +9,7 @@ import {
   isSameRepository,
   newTaskDestination,
   newTaskListEnvironmentId,
+  projectScopeWorkspaceChoices,
   resolveDraftProjectSelection,
   resolveEnvironmentProjectMatch,
   resolveNewTaskScratchOption,
@@ -77,6 +78,29 @@ describe("getProjectScopeSelectionTarget", () => {
     // With nothing connected, the usual order still applies.
     expect(target([], "server")).toBe(server);
     expect(target([])).toBe(mac);
+  });
+});
+
+describe("projectScopeWorkspaceChoices", () => {
+  it("offers every open checkout when one environment has several", () => {
+    const main = makeProject("acme-main", "mac");
+    const feature = makeProject("acme-feature", "mac");
+    const archived = { ...makeProject("acme-old", "mac"), archivedAt: "2026-07-02T00:00:00.000Z" };
+    const server = makeProject("acme", "server");
+    expect(projectScopeWorkspaceChoices(makeScope([main, feature, archived, server]))).toEqual([
+      main,
+      feature,
+      server,
+    ]);
+  });
+
+  it("leaves one checkout per environment to the environment picker", () => {
+    const main = makeProject("acme-main", "mac");
+    const archived = { ...makeProject("acme-old", "mac"), archivedAt: "2026-07-02T00:00:00.000Z" };
+    expect(projectScopeWorkspaceChoices(makeScope([main, archived]))).toBeNull();
+    expect(
+      projectScopeWorkspaceChoices(makeScope([main, makeProject("acme", "server")])),
+    ).toBeNull();
   });
 });
 

@@ -62,6 +62,18 @@ export function getProjectScopeSelectionTarget(
   return project;
 }
 
+/**
+ * A group's open checkouts to choose between, when it has several on one environment: the draft's
+ * environment picker can only switch between environments.
+ */
+export function projectScopeWorkspaceChoices(
+  scope: HomeProjectScope,
+): ReadonlyArray<EnvironmentProject> | null {
+  const open = scope.projects.filter(isPickableProjectMember);
+  const environments = new Set(open.map((project) => project.environmentId));
+  return environments.size < open.length ? open : null;
+}
+
 export function filterProjectScopes(
   scopes: ReadonlyArray<HomeProjectScope>,
   searchText: string,
