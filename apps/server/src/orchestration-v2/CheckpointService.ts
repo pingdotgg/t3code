@@ -160,7 +160,12 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
           .pipe(Effect.orElseSucceed(() => "")),
       ),
     );
-    const excluded = [...new Set(inside)].filter((relative) => !submodules.has(relative));
+    const excluded = [...new Set(inside)].filter(
+      (relative) =>
+        !submodules.has(relative) &&
+        // Git does not descend into these, and rejects any pathspec inside a submodule.
+        ![...inside, ...submodules].some((other) => relative.startsWith(`${other}/`)),
+    );
     if (excluded.length > 0) nested.set(outer.id, excluded);
   }
   return nested as NestedScopePaths;
