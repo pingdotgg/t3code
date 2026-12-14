@@ -464,6 +464,25 @@ function normalizeSessionUpdate(
         },
       };
     }
+    // Decoded by the v1 schema, which already has it; its blocks need the same normalization.
+    case "prompt_suggestions_update": {
+      const known = update as unknown as Extract<
+        AcpSchemaV1.SessionUpdate,
+        { readonly sessionUpdate: "prompt_suggestions_update" }
+      >;
+      return {
+        ...base,
+        update: {
+          sessionUpdate: "prompt_suggestions_update",
+          suggestions: known.suggestions.map((suggestion) => ({
+            prompt: suggestion.prompt.map((block) =>
+              normalizeContentBlock(block as AcpSchemaV2.ContentBlock),
+            ),
+          })),
+          ...(known._meta == null ? {} : { _meta: known._meta }),
+        },
+      };
+    }
     case "state_update":
     case "terminal_update":
     case "terminal_output_chunk":
@@ -695,10 +714,14 @@ function toV2InitializeRequest(
   request: AcpSchema.InitializeRequest,
 ): AcpSchemaV2.InitializeRequest {
   const capabilities = request.clientCapabilities;
+  // Unstable and newer than the v2 schema release we generate from; v2 agents read it here.
+  const promptSuggestions =
+    capabilities?.session?.promptSuggestions == null ? {} : { session: { promptSuggestions: {} } };
   return {
     protocolVersion: 2,
     info: request.clientInfo ?? { name: "t3-code", version: "unknown" },
     capabilities: {
+      ...promptSuggestions,
       ...(capabilities?.auth?.terminal === true ? { auth: { terminal: {} } } : {}),
       ...(capabilities?.elicitation == null ? {} : { elicitation: capabilities.elicitation }),
       ...(capabilities?._meta === undefined ? {} : { _meta: capabilities._meta }),

@@ -6,6 +6,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/attachmentPrompt";
@@ -19,7 +20,7 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 const GENERATION_TIMEOUT = "3 minutes";
 
 // Free models refuse denied read/shell permissions; ask and reject requests as they arrive.
-const GENERATION_PERMISSIONS = [{ action: "*", resource: "*", effect: "ask" }] as const;
+export const GENERATION_PERMISSIONS = [{ action: "*", resource: "*", effect: "ask" }] as const;
 
 // Provider error text stays in cause, outside detail.
 type Outcome =
@@ -63,21 +64,19 @@ const failedExecutionDetail = (error: {
   return "OpenCode could not generate the text.";
 };
 
-const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
+/**
+ * Prompts the session `open` creates once, rejecting every tool request, and reads its
+ * reply. `open` owns the session's cleanup through the scope it runs in.
+ */
+export const promptOnce = Effect.fn("OpenCode2TextGeneration.promptOnce")(function* <E>(
   connection: OpenCode2Server.OpenCode2Connection,
-  input: TextGenerationOperations.Request<Schema.Top>,
+  open: Effect.Effect<string, E, Scope.Scope>,
+  prompt: {
+    readonly text: string;
+    readonly files?: ReadonlyArray<{ readonly uri: string; readonly name: string }>;
+  },
 ) {
-  const { resolveAttachmentPath } = yield* ProviderHost.ProviderHost;
-  const fileSystem = yield* FileSystem.FileSystem;
   const { client } = connection;
-  const parsed = OpenCodeRuntime.parseOpenCodeModelSlug(input.modelSelection.model);
-  if (parsed === null) {
-    return yield* new TextGenerationError({
-      operation: input.operation,
-      detail: "OpenCode model selection must use the 'provider/model' format.",
-    });
-  }
-  const variant = OpenCodeRuntime.openCodeVariant(input.modelSelection);
   const outcome = yield* Deferred.make<Outcome>();
   let sessionId: string | undefined;
   const texts = new Map<string, string>();
@@ -152,43 +151,19 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     ),
     Effect.forkScoped,
   );
-  // The limit covers creating the session and sending the prompt as well, since
+  // The limit covers opening the session and sending the prompt as well, since
   // either request can stall while the event stream stays connected.
   const generate = Effect.gen(function* () {
-    const session = yield* client.session.create({
-      title: `T3 Code ${input.operation}`,
-      location: Location.PublicRef.make({ directory: AbsolutePath.make(input.cwd) }),
-      model: Model.Ref.make({
-        providerID: Provider.ID.make(parsed.providerID),
-        id: Model.ID.make(parsed.modelID),
-        ...(variant === undefined ? {} : { variant: Model.VariantID.make(variant) }),
-      }),
-      permissions: GENERATION_PERMISSIONS,
-    });
-    sessionId = session.id;
-    yield* Effect.addFinalizer(() =>
-      client.session
-        .remove({ sessionID: session.id })
-        .pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
-    );
-    const images: Array<{ uri: string; name: string }> = [];
-    // As in the adapter: an external server may not share T3's attachment directory, and
-    // OpenCode rejects the whole prompt if an attached file is missing.
-    for (const attachment of connection.external ? [] : (input.attachments ?? [])) {
-      if (!isProviderNativeImageAttachment(attachment)) continue;
-      const path = resolveAttachmentPath(attachment);
-      if (path === null) continue;
-      const exists = yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
-      if (exists) images.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
-    }
+    const id = yield* open;
+    sessionId = id;
     yield* client.session.prompt({
-      sessionID: session.id,
-      text: input.prompt,
-      ...(images.length === 0 ? {} : { files: images }),
+      sessionID: Session.ID.make(id),
+      text: prompt.text,
+      ...(prompt.files === undefined || prompt.files.length === 0 ? {} : { files: prompt.files }),
     });
     return yield* Deferred.await(outcome);
   });
-  const result = yield* generate.pipe(
+  return yield* generate.pipe(
     Effect.timeoutOrElse({
       duration: GENERATION_TIMEOUT,
       orElse: () =>
@@ -205,6 +180,52 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
         ),
     }),
   );
+});
+
+const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
+  connection: OpenCode2Server.OpenCode2Connection,
+  input: TextGenerationOperations.Request<Schema.Top>,
+) {
+  const { resolveAttachmentPath } = yield* ProviderHost.ProviderHost;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const { client } = connection;
+  const parsed = OpenCodeRuntime.parseOpenCodeModelSlug(input.modelSelection.model);
+  if (parsed === null) {
+    return yield* new TextGenerationError({
+      operation: input.operation,
+      detail: "OpenCode model selection must use the 'provider/model' format.",
+    });
+  }
+  const variant = OpenCodeRuntime.openCodeVariant(input.modelSelection);
+  const files: Array<{ uri: string; name: string }> = [];
+  // As in the adapter: an external server may not share T3's attachment directory, and
+  // OpenCode rejects the whole prompt if an attached file is missing.
+  for (const attachment of connection.external ? [] : (input.attachments ?? [])) {
+    if (!isProviderNativeImageAttachment(attachment)) continue;
+    const path = resolveAttachmentPath(attachment);
+    if (path === null) continue;
+    const exists = yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
+    if (exists) files.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
+  }
+  const create = Effect.gen(function* () {
+    const session = yield* client.session.create({
+      title: `T3 Code ${input.operation}`,
+      location: Location.PublicRef.make({ directory: AbsolutePath.make(input.cwd) }),
+      model: Model.Ref.make({
+        providerID: Provider.ID.make(parsed.providerID),
+        id: Model.ID.make(parsed.modelID),
+        ...(variant === undefined ? {} : { variant: Model.VariantID.make(variant) }),
+      }),
+      permissions: GENERATION_PERMISSIONS,
+    });
+    yield* Effect.addFinalizer(() =>
+      client.session
+        .remove({ sessionID: session.id })
+        .pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
+    );
+    return session.id;
+  });
+  const result = yield* promptOnce(connection, create, { text: input.prompt, files });
   if (result._tag === "failed") {
     return yield* new TextGenerationError({
       operation: input.operation,

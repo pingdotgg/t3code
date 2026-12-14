@@ -23,6 +23,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { handoffBudget } from "@t3tools/provider-core/server/handoffBudget";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -171,6 +172,7 @@ interface OpenPiOptions {
   readonly withOffers?: boolean;
   readonly initialNativeThreadId?: string;
   readonly backgroundCompaction?: Effect.Effect<boolean>;
+  readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly setup?: (fake: FakePi) => void;
 }
 
@@ -192,6 +194,9 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
     modelSelection: options.modelSelection ?? sel(options.model ?? "default"),
     runtimePolicy: { ...BASE_POLICY, ...options.runtimePolicy },
     backgroundCompaction: options.backgroundCompaction ?? Effect.succeed(false),
+    ...(options.promptSuggestions === undefined
+      ? {}
+      : { promptSuggestions: options.promptSuggestions }),
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
@@ -3133,6 +3138,61 @@ describe("PiAdapterV2", () => {
 
       yield* fake.emit(pi.settled());
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  piTest(
+    "predicts the next prompt in a tool-less copy of the session after a completed turn",
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const sessionFile = `${dir}/live.jsonl`;
+      const live = [
+        JSON.stringify({ type: "session", version: 3, id: "s", cwd: dir }),
+        JSON.stringify(sessionMessage("u1", null, "user", 1)),
+        "",
+      ].join("\n");
+      yield* fs.writeFileString(sessionFile, live);
+      const fake = yield* makeFakePi({ initialSessionFile: sessionFile });
+      const forkFake = yield* makeFakePi({
+        onPrompt: (_record, emit) => emit(pi.settled()),
+        override: (req, res) =>
+          Effect.succeed(
+            req["type"] === "get_last_assistant_text"
+              ? { ...res, data: { text: "  add tests for subtract\n" } }
+              : res,
+          ),
+      });
+      const { harness, thread } = yield* openPi({
+        fake,
+        forkFake,
+        model: "openai/model-a",
+        promptSuggestions: Effect.succeed(true),
+      });
+      const turn = yield* thread.startTurn("Add a subtract function.");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitTurnEnd();
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(yield* harness.awaitEventOf("prompt_suggestion.updated"), {
+        type: "prompt_suggestion.updated",
+        driver: PI_PROVIDER,
+        threadId: THREAD_ID,
+        runId: turn.runId,
+        text: "add tests for subtract",
+      });
+      const copyArgs = forkFake.lastSpawn().args;
+      assert.isTrue(copyArgs.includes("--no-tools") && copyArgs.includes("--no-extensions"));
+      assert.notEqual(copyArgs[copyArgs.indexOf("--fork") + 1], sessionFile);
+      assert.deepEqual(
+        forkFake.allRequests().map((r) => [r["type"], r["message"] ?? r["provider"]]),
+        [
+          ["set_model", "openai"],
+          ["set_thinking_level", undefined],
+          ["prompt", PROMPT_SUGGESTION_INSTRUCTION],
+          ["get_last_assistant_text", undefined],
+        ],
+      );
+      assert.equal(yield* fs.readFileString(sessionFile), live);
     }),
   );
 

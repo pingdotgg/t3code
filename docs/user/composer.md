@@ -85,11 +85,11 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 ## Suggested next prompt
 
-After a Claude or Codex turn completes, the empty composer shows a predicted next message (tab complete). This is on by default. Turn it off in **Settings → Threads → Suggest next prompt** (web and desktop). Each environment keeps its own setting.
+After a turn completes, the empty composer shows a predicted next message (tab complete). This works with Claude, Codex, OpenCode, Pi and ACP agents that offer suggestions. It is on by default. Turn it off in **Settings → Threads → Suggest next prompt** (web and desktop). Each environment keeps its own setting.
 
 - Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss.
-- Each suggestion uses one cached request against your plan's usage. Claude skips suggestions on the first turn and near usage limits.
-- Codex requires CLI version 0.165+ (update in **Settings → Providers**). Open Claude threads pick up the setting after restarting.
+- Each suggestion uses one request against your plan's usage. Claude and Codex requests reuse the turn's prompt cache. OpenCode and Pi predict in a temporary copy of the conversation with tools blocked, which can cost a full uncached request on long threads. Claude skips suggestions on the first turn and near usage limits.
+- Codex requires CLI version 0.165+ (update in **Settings → Providers**). Open Claude and ACP agent threads pick up the setting after restarting.
 
 ## Edit an earlier prompt
 

@@ -16,6 +16,7 @@ import { causeErrorTag } from "@t3tools/shared/observability";
 import {
   type AgentFeedbackMode,
   defaultInstanceIdForDriver,
+  isDelegatedAppThread,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
@@ -62,6 +63,10 @@ import * as Stream from "effect/Stream";
 
 import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  offerablePromptSuggestion,
+  PROMPT_SUGGESTION_INSTRUCTION,
+} from "@t3tools/provider-core/server/promptSuggestion";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -461,6 +466,11 @@ interface ActiveOpenCodeTurn {
   readonly isRoot: boolean;
   readonly threadId: ThreadId;
   readonly runId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"] | null;
+  /** The user's prompt, when completing this turn should predict their next one. */
+  readonly suggestionSource: Pick<
+    ProviderAdapter.ProviderAdapterV2TurnInput,
+    "message" | "inlineContextLength" | "appThread"
+  > | null;
   readonly rootNodeId: ProviderAdapter.ProviderAdapterV2TurnInput["rootNodeId"];
   readonly appThread: OrchestrationV2AppThread;
   readonly modelSelection: ModelSelection;
@@ -1291,6 +1301,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const scope = yield* Effect.scope;
         const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
+        const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        // Throwaway sessions that predict the next prompt; their tool requests are rejected.
+        const suggestionForkIds = new Set<string>();
         const connection = yield* runtime.connectToOpenCodeServer({
           binaryPath: options.settings.binaryPath,
           directory: cwd,
@@ -2588,6 +2601,83 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           );
         });
 
+        // OpenCode has no native prediction, so a throwaway fork answers one prompt. Ask rules
+        // keep the turn's tools, which free Zen models require, while every request is rejected.
+        const samplePromptSuggestion = Effect.fn("OpenCodeAdapterV2.samplePromptSuggestion")(
+          function* (state: OpenCodeThreadState, turn: ActiveOpenCodeTurn) {
+            const source = turn.suggestionSource;
+            const model = OpenCodeRuntime.parseOpenCodeModelSlug(turn.modelSelection.model);
+            if (source === null || model === null || !(yield* promptSuggestionsEnabled)) return;
+            const forkParams = { sessionID: state.nativeSessionId };
+            const fork = unwrapData(
+              "session.fork",
+              yield* sdkCall("session.fork", forkParams, (signal) =>
+                client.session.fork(forkParams, { signal }),
+              ),
+            );
+            suggestionForkIds.add(fork.id);
+            yield* Effect.addFinalizer(() => {
+              const deleteParams = { sessionID: fork.id };
+              return sdkCall("session.delete", deleteParams, (signal) =>
+                client.session.delete(deleteParams, { signal }),
+              ).pipe(
+                Effect.timeout("5 seconds"),
+                Effect.ignore({ log: "Warn" }),
+                Effect.ensuring(Effect.sync(() => suggestionForkIds.delete(fork.id))),
+              );
+            });
+            const askParams = {
+              sessionID: fork.id,
+              permission: [{ permission: "*", pattern: "*", action: "ask" as const }],
+            };
+            yield* sdkCall("session.update", askParams, (signal) =>
+              client.session.update(askParams, { signal }),
+            );
+            const { variant, ...options } = turnPromptOptions(turn);
+            const selectedVariant = yield* OpenCodeRuntime.resolveOpenCodeVariant(
+              client,
+              model,
+              variant,
+              undefined,
+              variantCache,
+            );
+            const promptParams = {
+              ...options,
+              sessionID: fork.id,
+              model,
+              ...(selectedVariant === undefined ? {} : { variant: selectedVariant }),
+              parts: [{ type: "text" as const, text: PROMPT_SUGGESTION_INSTRUCTION }],
+            };
+            const reply = unwrapData(
+              "session.prompt",
+              yield* sdkCall("session.prompt", promptParams, (signal) =>
+                client.session.prompt(promptParams, { signal }),
+              ),
+            );
+            const text = offerablePromptSuggestion(
+              source,
+              reply.parts
+                .flatMap((part) =>
+                  part.type === "text" && part.synthetic !== true ? [part.text] : [],
+                )
+                .join(""),
+            );
+            if (text === null || turn.runId === null) return;
+            yield* emitProviderEvent({
+              type: "prompt_suggestion.updated",
+              driver: OPENCODE_PROVIDER,
+              threadId: turn.threadId,
+              runId: turn.runId,
+              text,
+            });
+          },
+          Effect.scoped,
+          Effect.timeout("2 minutes"),
+          Effect.catchCause((cause) =>
+            Effect.logDebug("orchestration-v2.opencode-prompt-suggestion-failed", { cause }),
+          ),
+        );
+
         const finalizeTurn = Effect.fnUntraced(function* (
           state: OpenCodeThreadState,
           turn: ActiveOpenCodeTurn,
@@ -2716,6 +2806,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                       threadDisposition,
                     },
               );
+              if (status === "completed") {
+                yield* samplePromptSuggestion(state, turn).pipe(Effect.forkIn(scope));
+              }
             }),
           );
         });
@@ -2840,6 +2933,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           };
           const turn: ActiveOpenCodeTurn = {
             isRoot: false,
+            suggestionSource: null,
             threadId: state.appThread.id,
             runId: null,
             rootNodeId,
@@ -3400,12 +3494,26 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               return;
             }
             case "permission.asked":
+              if (suggestionForkIds.has(event.properties.sessionID)) {
+                const params = { requestID: event.properties.id, reply: "reject" as const };
+                yield* sdkCall("permission.reply", params, (signal) =>
+                  client.permission.reply(params, { signal }),
+                ).pipe(Effect.ignore({ log: "Warn" }));
+                return;
+              }
               yield* routeRuntimeRequest(event.properties.id, event.properties.sessionID, {
                 type: "permission",
                 value: event.properties,
               });
               return;
             case "question.asked":
+              if (suggestionForkIds.has(event.properties.sessionID)) {
+                const params = { requestID: event.properties.id };
+                yield* sdkCall("question.reject", params, (signal) =>
+                  client.question.reject(params, { signal }),
+                ).pipe(Effect.ignore({ log: "Warn" }));
+                return;
+              }
               yield* routeRuntimeRequest(event.properties.id, event.properties.sessionID, {
                 type: "question",
                 value: event.properties,
@@ -4781,6 +4889,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 isRoot: true,
                 threadId: turnInput.threadId,
                 runId: turnInput.runId,
+                suggestionSource:
+                  continuation || isCompaction || isDelegatedAppThread(turnInput.appThread)
+                    ? null
+                    : turnInput,
                 rootNodeId: turnInput.rootNodeId,
                 appThread: turnInput.appThread,
                 modelSelection: turnInput.modelSelection,
