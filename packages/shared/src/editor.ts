@@ -101,7 +101,9 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   // Prefer Zed's macOS bundle because OpenZFS also installs a zed executable.
   const preferBundle = platform === "darwin" && editor.id === "zed";
   const preferZeditor = platform === "linux" && editor.id === "zed";
-  const probeCursor = editor.id === "cursor" && platform !== "win32";
+  // In WSL, `cursor` is Windows Cursor's launcher, and running it installs Cursor Server.
+  const isWsl = env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined;
+  const probeCursor = editor.id === "cursor" && platform !== "win32" && !isWsl;
   if (platform === "win32" && editor.id === "zed") {
     const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
     let firstCommand: string | undefined;
