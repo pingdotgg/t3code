@@ -24,12 +24,21 @@ const PARKED_BROWSER_WEBVIEW_OPACITY = 0.01;
 export function resolveHostedBrowserWebviewWrapperStyle(input: {
   readonly active: boolean;
   readonly renderingActive: boolean;
+  readonly serverDriven?: boolean;
   readonly cornerRadius?: number;
   readonly zIndex?: number;
   readonly rect: BrowserSurfaceRect | null;
   readonly hiddenSize: HostedBrowserWebviewSize;
 }): HostedBrowserWebviewWrapperStyle {
-  const { active, cornerRadius = 0, hiddenSize, rect, renderingActive, zIndex = 30 } = input;
+  const {
+    active,
+    cornerRadius = 0,
+    hiddenSize,
+    rect,
+    renderingActive,
+    serverDriven = false,
+    zIndex = 30,
+  } = input;
   if (active && rect) {
     return {
       left: rect.x,
@@ -42,7 +51,7 @@ export function resolveHostedBrowserWebviewWrapperStyle(input: {
     };
   }
 
-  if (renderingActive) {
+  if (renderingActive || serverDriven) {
     // Electron stops compositing offscreen guests; keep capture-active guests inside the viewport behind the app.
     return {
       left: 0,

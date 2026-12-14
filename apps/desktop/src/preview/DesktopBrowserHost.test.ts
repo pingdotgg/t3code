@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { DesktopBrowserEvent } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -37,8 +38,13 @@ const decodeCdpMessage = Schema.decodeUnknownSync(
 );
 const key = { threadId: "thread-1", tabId: "tab-1" };
 
+// The lifecycle fixture models CDP replies; native routing has its own platform cases below.
+const makeCdpHost = DesktopBrowserHost.make.pipe(
+  Effect.provideService(HostProcess.Platform, "linux"),
+);
+
 /** A host whose client already draws `key` at full detail, so its screenshots go out at once. */
-const makeDrawnHost = Effect.tap(DesktopBrowserHost.make, (host) =>
+const makeDrawnHost = Effect.tap(makeCdpHost, (host) =>
   Effect.sync(() => host.setCaptureDrawn(key, true)),
 );
 /** Sends a page command whose id the fake debugger records as it receives it. */
@@ -262,6 +268,159 @@ const watchViewerSizes = (host: DesktopBrowserHost.DesktopBrowserHost["Service"]
   });
 
 describe("DesktopBrowserHost", () => {
+  it.effect.each(["darwin", "linux"] as const)(
+    "uses native viewport capture only on macOS (%s)",
+    (platform) =>
+      Effect.gen(function* () {
+        const host = yield* DesktopBrowserHost.make;
+        host.setCaptureDrawn(key, true);
+        let cdpCaptures = 0;
+        let nativeCaptures = 0;
+        const debuggee = makeDebuggee({
+          answer: (method) => {
+            if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+            if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+            if (method === "Runtime.evaluate") return { result: { value: true } };
+          },
+          refuse: (method) => {
+            if (method !== "Page.captureScreenshot") return false;
+            cdpCaptures += 1;
+            return true;
+          },
+        });
+        debuggee.tab.webContents.capturePage = async () => {
+          nativeCaptures += 1;
+          return { toPNG: () => Buffer.from("native png") } as Electron.NativeImage;
+        };
+        host.attach(key, debuggee.tab);
+        const replies = yield* watchReplies(host);
+        yield* host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({
+              id: 1,
+              method: "Page.captureScreenshot",
+              params: { format: "png" },
+              sessionId: "t3-preview-page",
+            }),
+          }),
+        );
+        expect(yield* Queue.take(replies)).toBe(1);
+        expect(nativeCaptures > 0).toBe(platform === "darwin");
+        expect(cdpCaptures).toBe(platform === "darwin" ? 0 : 1);
+      }).pipe(Effect.provideService(HostProcess.Platform, platform), Effect.scoped),
+  );
+
+  it.effect("does not nudge a guest with an unfinished native screenshot copy", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.make;
+      host.setCaptureDrawn(key, true);
+      const started = Promise.withResolvers<void>();
+      const captured = Promise.withResolvers<Electron.NativeImage>();
+      let copies = 0;
+      const debuggee = makeDebuggee({
+        answer: (method) => {
+          if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+          if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+          if (method === "Runtime.evaluate") return { result: { value: true } };
+        },
+      });
+      debuggee.tab.webContents.capturePage = () => {
+        copies += 1;
+        started.resolve();
+        return captured.promise;
+      };
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 1,
+            method: "Page.captureScreenshot",
+            params: { format: "png" },
+            sessionId: "t3-preview-page",
+          }),
+        }),
+      );
+      yield* Effect.promise(() => started.promise);
+      try {
+        yield* TestClock.adjust("5 seconds");
+        expect(copies).toBe(1);
+      } finally {
+        captured.resolve({ toPNG: () => Buffer.from("native png") } as Electron.NativeImage);
+      }
+      expect(yield* Queue.take(replies)).toBe(1);
+    }).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.scoped),
+  );
+
+  it.effect("does not start a screenshot while an earlier paint nudge is unresolved", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.make;
+      host.setCaptureDrawn(key, true);
+      const captured = Promise.withResolvers<Electron.NativeImage>();
+      let copies = 0;
+      let evaluations = 0;
+      const debuggee = makeDebuggee({
+        answer: (method) => {
+          if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+          if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+          if (method === "Runtime.evaluate" && ++evaluations > 1)
+            return { result: { value: true } };
+        },
+      });
+      debuggee.tab.webContents.capturePage = () => {
+        copies += 1;
+        return captured.promise;
+      };
+      host.attach(key, debuggee.tab);
+      const reader = yield* host.events.pipe(
+        Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+        Stream.filter((event) => event.type === "cdp"),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* Effect.yieldNow;
+      yield* command(host, 1, "Runtime.evaluate");
+      yield* settle;
+      yield* TestClock.adjust("250 millis");
+      expect(copies).toBe(1);
+      try {
+        yield* host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({
+              id: 2,
+              method: "Page.captureScreenshot",
+              params: { format: "png" },
+              sessionId: "t3-preview-page",
+            }),
+          }),
+        );
+        yield* settle;
+        expect(copies).toBe(1);
+        yield* TestClock.adjust("5 seconds");
+        expect(copies).toBe(1);
+      } finally {
+        captured.resolve({ toPNG: () => Buffer.from("native png") } as Electron.NativeImage);
+        debuggee.release();
+      }
+      const answered = (yield* Fiber.join(reader)).map(
+        (event) => (event as { message: string }).message,
+      );
+      expect(answered.map((message) => decodeCdpReply(message).id).toSorted()).toEqual([1, 2]);
+      const screenshot = answered.find((message) => decodeCdpReply(message).id === 2)!;
+      expect(decodeScreenshotReply(screenshot)).toEqual({
+        id: 2,
+        result: { data: Buffer.from("native png").toString("base64") },
+      });
+    }).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.scoped),
+  );
+
   it.effect("announces tabs already attached to a backend that starts later", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
@@ -436,7 +595,7 @@ describe("DesktopBrowserHost", () => {
     "sends a screenshot once the client draws the guest at full detail, or soon after",
     () =>
       Effect.gen(function* () {
-        const host = yield* DesktopBrowserHost.make;
+        const host = yield* makeCdpHost;
         const debuggee = makeDebuggee();
         host.attach(key, debuggee.tab);
         const replies = yield* watchReplies(host);
@@ -863,7 +1022,7 @@ describe("DesktopBrowserHost", () => {
 
   it.effect("stops a guest's screencast once its last streaming session detaches", () =>
     Effect.gen(function* () {
-      const host = yield* DesktopBrowserHost.make;
+      const host = yield* makeCdpHost;
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
@@ -1024,7 +1183,7 @@ describe("DesktopBrowserHost", () => {
 
   it.effect("relays no input to a guest while the person at its window annotates it", () =>
     Effect.gen(function* () {
-      const host = yield* DesktopBrowserHost.make;
+      const host = yield* makeCdpHost;
       const debuggee = makeDebuggee();
       let annotating = true;
       host.attach(key, { ...debuggee.tab, annotating: () => annotating });
