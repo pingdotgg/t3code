@@ -1398,7 +1398,7 @@ it.layer(
     ["x64", "arm64"].includes(HostProcess.Architecture.defaultValue());
 
   it.effect.skipIf(!nativeWindowsHost)(
-    "reads the Windows process table via Toolhelp32 FFI without spawning PowerShell",
+    "reads the Windows process table via FFI without spawning PowerShell",
     () =>
       Effect.gen(function* () {
         const processes = yield* WindowsProcessTable.readWindowsProcessTableNative();
@@ -1417,7 +1417,7 @@ it.layer(
             run: () =>
               Effect.sync(() => {
                 runnerCalls += 1;
-                throw new Error("native Toolhelp32 FFI is available; PowerShell must not run");
+                throw new Error("native FFI is available; PowerShell must not run");
               }),
           }),
           Effect.provide(layerWithHostPlatform("win32")),

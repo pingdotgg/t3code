@@ -161,7 +161,7 @@ class TerminalSubprocessCheckError extends Schema.TaggedError<TerminalSubprocess
   "TerminalSubprocessCheckError",
   {
     cause: Schema.optional(Schema.Defect()),
-    command: Schema.Literals(["powershell", "ps", "resource-monitor", "toolhelp32"]),
+    command: Schema.Literals(["powershell", "ps", "resource-monitor"]),
     exitCode: Schema.optional(Schema.NullOr(Schema.Number)),
     timedOut: Schema.optional(Schema.Boolean),
     stdoutTruncated: Schema.optional(Schema.Boolean),
@@ -1145,17 +1145,9 @@ const windowsProcessTableSnapshot = Effect.fn("terminal.windowsProcessTableSnaps
   TerminalSubprocessCheckError,
   ProcessRunner.ProcessRunner
 > {
-  const native = yield* WindowsProcessTable.readWindowsProcessTableNative().pipe(
-    Effect.timeoutOption(timeout),
-  );
-  if (Option.isNone(native)) {
-    return yield* new TerminalSubprocessCheckError({
-      command: "toolhelp32",
-      timedOut: true,
-    });
-  }
-  if (native.value !== null) {
-    return processTableSnapshotFromProcesses(native.value);
+  const native = yield* WindowsProcessTable.readWindowsProcessTableNative();
+  if (native !== null) {
+    return processTableSnapshotFromProcesses(native);
   }
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const powershell = windowsPowerShellPath(yield* HostProcess.Environment);
