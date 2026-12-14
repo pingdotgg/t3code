@@ -180,7 +180,8 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         {
           kind: "keybindings.invalid-entry",
           index: 2,
-          message: configState.issues[1]?.message ?? "",
+          message:
+            'Unknown command "invalid.command" in keybindings.json entry 3. This shortcut was skipped.',
         },
         {
           kind: "keybindings.invalid-entry",
