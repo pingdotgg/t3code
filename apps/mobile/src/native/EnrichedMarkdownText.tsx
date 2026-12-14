@@ -4,6 +4,7 @@ import {
   markdownWithFileEmbeds,
   markdownForNativeParsing,
   markdownWithInlineFileLinks,
+  markdownWithLiteralTildes,
   markdownWithTableBreaks,
   markdownWithTextDirection,
 } from "../lib/markdownDocument";
@@ -274,7 +275,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     if (!fileEmbedLabel) {
       return {
         markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+          markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX, mathEnabled),
           mathEnabled,
         ),
         fileHrefs: new Set<string>(),
@@ -287,7 +288,10 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
     return {
       ...files,
-      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
+      markdown: markdownWithTextDirection(
+        markdownWithLiteralTildes(markdownWithTableBreaks(files.markdown), mathEnabled),
+        mathEnabled,
+      ),
     };
   }, [props.markdown, fileEmbedLabel, mathEnabled]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
