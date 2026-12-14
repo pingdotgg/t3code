@@ -94,7 +94,7 @@ const layerScannerTest = (input: ScannerTestInput) =>
         Layer.provide(input.processRunner),
       )
   ).pipe(
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mergeAll(
         ServerSettings.layerTest({
           providerInstances: {
@@ -1307,6 +1307,58 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         expect(threads[0]?.providerInstanceId).toBe("codex-work");
       }),
+    );
+
+    it.effect.each(["disabled", "moved", "unchanged"] as const)(
+      "imports only from the Codex home settings select at import time after a scan (%s)",
+      (change) =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+          const firstHome = yield* makeTempDir("t3code-codex-first-");
+          const secondHome = yield* makeTempDir("t3code-codex-second-");
+          const workspace = yield* makeTempDir("t3code-workspace-");
+          yield* writeTranscript({
+            filePath: path.join(firstHome, "sessions", "2026", "08", "24", "rollout-demo.jsonl"),
+            contents: [
+              encodeTranscriptRecord({
+                type: "session_meta",
+                payload: { id: "00000000-0000-4000-8000-000000000001", cwd: workspace },
+              }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                payload: { type: "user_message", message: "Only in the first home" },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs,
+          });
+
+          const threads = yield* Effect.gen(function* () {
+            const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+            const settings = yield* ServerSettings.ServerSettingsService;
+            const scan = yield* scanner.scan;
+            expect(scan.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
+            if (change !== "unchanged") {
+              yield* settings.updateSettings({
+                providerInstances: {
+                  [ProviderInstanceId.make("codex")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    ...(change === "disabled" ? { enabled: false } : {}),
+                    config: { homePath: change === "moved" ? secondHome : firstHome },
+                  },
+                },
+              });
+            }
+            const outcomes = yield* scanner.recentThreads(workspace).pipe(Stream.runCollect);
+            return Array.from(outcomes).flatMap((outcome) =>
+              outcome._tag === "Importable" ? [outcome.thread.title] : [],
+            );
+          }).pipe(Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath: firstHome })));
+
+          expect(threads).toEqual(change === "unchanged" ? ["Only in the first home"] : []);
+        }),
     );
 
     it.effect("imports Codex chats moved from a scratch folder into a Codex project", () =>
