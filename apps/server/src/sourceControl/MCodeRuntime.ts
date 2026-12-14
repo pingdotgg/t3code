@@ -37,7 +37,11 @@ import(require("node:url").pathToFileURL(cli).href).catch((error) => {
 });
 `;
 
-// Keep refresh inside the installed CLI runtime so its SDK and encrypted token store stay aligned.
+const MCODE_OIDC_REFRESH_COOLDOWN_MS = 10 * 60_000;
+const MCODE_OIDC_JWT_EXPIRY_MARGIN_MS = 5 * 60_000;
+
+// Keep refresh inside the installed CLI runtime so its SDK and encrypted token store stay aligned,
+// while skipping network refresh when the stored access token is already fresh.
 const oidcRefreshBootstrap = `
 ${ssoReportSuppressSnippet}
 const { createRequire } = require("node:module");
@@ -50,16 +54,37 @@ const cliRequire = createRequire(cli);
     const storage = new TokenStorage("f32a546874");
     let saved = storage.loadFromMcode();
     if (saved?.refresh_token) {
-      const { SSOCliClient, SSOAccessEnvType } = cliRequire("@mtfe/sso-web-oidc-cli");
-      const sdk = new SSOCliClient({
-        clientId: "f32a546874",
-        accessEnv: SSOAccessEnvType.product,
-        tokenStorage: {
-          get: async () => saved,
-          set: async (token) => { saved = { ...saved, ...token }; storage.save(saved); },
-        },
-      });
-      await sdk.refresh();
+      const hasAccessToken = typeof saved.access_token === "string" && saved.access_token.trim().length > 0;
+      let needsRefresh = !hasAccessToken;
+      if (!needsRefresh) {
+        let checkedExp = false;
+        const parts = saved.access_token.split(".");
+        if (parts.length === 3) {
+          try {
+            const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+            if (typeof payload?.exp === "number") {
+              checkedExp = true;
+              needsRefresh = payload.exp * 1000 - Date.now() <= ${MCODE_OIDC_JWT_EXPIRY_MARGIN_MS};
+            }
+          } catch {}
+        }
+        if (!checkedExp) {
+          const freshAt = typeof saved.modified_at === "number" ? saved.modified_at : 0;
+          needsRefresh = !freshAt || Date.now() - freshAt >= ${MCODE_OIDC_REFRESH_COOLDOWN_MS};
+        }
+      }
+      if (needsRefresh) {
+        const { SSOCliClient, SSOAccessEnvType } = cliRequire("@mtfe/sso-web-oidc-cli");
+        const sdk = new SSOCliClient({
+          clientId: "f32a546874",
+          accessEnv: SSOAccessEnvType.product,
+          tokenStorage: {
+            get: async () => saved,
+            set: async (token) => { saved = { ...saved, ...token, modified_at: Date.now() }; storage.save(saved); },
+          },
+        });
+        await sdk.refresh();
+      }
     }
   } catch {}
   process.argv = [process.execPath, cli, ...process.argv.slice(2)];
@@ -112,12 +137,13 @@ export const makeResolveMCodeCommand = Effect.gen(function* () {
       if (!/^#![^\r\n]*\bnode(?:\s|$)/u.test(source)) return input;
       // The npm shebang otherwise picks an old shell Node without fetch and reports false offline auth.
       const node = yield* resolveNodeExecutable("Meituan Code", env);
+      const skipRefresh =
+        (input.args[0] === "auth" && input.args[1] === "logout") || input.args[0] === "--version";
+      const bootstrap = skipRefresh ? requirementCliBootstrap : oidcRefreshBootstrap;
       return {
         ...input,
         command: node,
-        args: !(input.args[0] === "auth" && input.args[1] === "logout")
-          ? ["-e", oidcRefreshBootstrap, script, ...input.args]
-          : ["-e", requirementCliBootstrap, script, ...input.args],
+        args: ["-e", bootstrap, script, ...input.args],
         env: { ...input.env, ELECTRON_RUN_AS_NODE: "1" },
       };
     },

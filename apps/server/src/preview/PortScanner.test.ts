@@ -193,6 +193,74 @@ effectIt.effect("skips scheduled scans while no client is in the foreground", ()
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
+effectIt.effect(
+  "backs off steady-state background polling up to 15s and resets on process or listener changes",
+  () => {
+    let lsofRuns = 0;
+    let stdout = `p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`;
+    const layer = layerLsofScanner({
+      pid: () => 1234,
+      fetch: (() => Promise.resolve(new Response("not found", { status: 404 }))) as typeof fetch,
+      stdout: () => {
+        lsofRuns += 1;
+        return stdout;
+      },
+    });
+
+    return Effect.gen(function* () {
+      const scanner = yield* ownedScanner([1234]);
+      yield* scanner.retain;
+      expect(lsofRuns).toBe(1);
+
+      // Unchanged polls back off: 3s -> 6s -> 12s -> 15s cap.
+      yield* TestClock.adjust(Duration.seconds(3));
+      expect(lsofRuns).toBe(2);
+
+      yield* TestClock.adjust(Duration.seconds(3));
+      expect(lsofRuns).toBe(2);
+      yield* TestClock.adjust(Duration.seconds(3));
+      expect(lsofRuns).toBe(3);
+
+      yield* TestClock.adjust(Duration.seconds(11));
+      expect(lsofRuns).toBe(3);
+      yield* TestClock.adjust(Duration.seconds(1));
+      expect(lsofRuns).toBe(4);
+
+      yield* TestClock.adjust(Duration.seconds(14));
+      expect(lsofRuns).toBe(4);
+      yield* TestClock.adjust(Duration.seconds(1));
+      expect(lsofRuns).toBe(5);
+
+      // Re-registering identical terminal PIDs keeps the idle backoff intact.
+      yield* scanner.registerTerminalProcesses({
+        threadId: "scanner-thread",
+        terminalId: "scanner-terminal",
+        processIds: [1234],
+      });
+      yield* TestClock.adjust(Duration.seconds(3));
+      expect(lsofRuns).toBe(5);
+
+      // A real terminal process change resets the idle sleep back to 3s without bursting immediately.
+      yield* scanner.registerTerminalProcesses({
+        threadId: "scanner-thread",
+        terminalId: "scanner-terminal",
+        processIds: [1234, 5678],
+      });
+      yield* Effect.yieldNow;
+      expect(lsofRuns).toBe(5);
+      yield* TestClock.adjust(Duration.seconds(3));
+      expect(lsofRuns).toBe(6);
+
+      // Back off to 6s again, then verify a listener change resets the next poll back to 3s.
+      stdout = `p1234\ncnode\nn*:${LSOF_TEST_PORT}\np5678\ncnode\nn*:${LSOF_TEST_PORT + 1}\n`;
+      yield* TestClock.adjust(Duration.seconds(6));
+      expect(lsofRuns).toBe(7);
+      yield* TestClock.adjust(Duration.seconds(3));
+      expect(lsofRuns).toBe(8);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
+
 effectIt.effect("discovers owned listeners without sending HTTP or TLS probes", () => {
   const owned = `p1234\ncnode\nn[::1]:${LSOF_TEST_PORT}\n`;
   const unowned = `p5678\ncrpc\nn127.0.0.1:${LSOF_TEST_PORT}\n`;

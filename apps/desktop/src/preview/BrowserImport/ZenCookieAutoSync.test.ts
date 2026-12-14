@@ -73,13 +73,16 @@ const insertCookies = (
     database.close();
   });
 
-const cookieSession = () => {
+const cookieSession = (options?: { readonly rejectCookieName?: string }) => {
   const written: Array<CookiesSetDetails> = [];
   let flushes = 0;
   const flushWaiters: Array<() => void> = [];
   const session = {
     cookies: {
       set: (details: CookiesSetDetails) => {
+        if (options?.rejectCookieName !== undefined && details.name === options.rejectCookieName) {
+          return Promise.reject(new Error(`Rejected cookie ${details.name}`));
+        }
         written.push(details);
         return Promise.resolve();
       },
@@ -119,6 +122,7 @@ const withService = <A, E>(
     readonly policy: ManagedPolicyDocument;
     readonly policyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>;
     readonly debounceMs?: number;
+    readonly onCopyFile?: (fromPath: string) => void;
   },
   use: (service: ZenCookieAutoSync.ZenCookieAutoSync["Service"]) => Effect.Effect<A, E>,
 ) =>
@@ -135,7 +139,20 @@ const withService = <A, E>(
         Layer.provide(input.policyLayer ?? DesktopManagedPolicy.layerTest(input.policy)),
         Layer.provide(Layer.succeed(HostProcess.Environment, { HOME: input.home })),
         Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-        Layer.provide(NodeServices.layer),
+        Layer.provide(
+          input.onCopyFile === undefined
+            ? NodeServices.layer
+            : Layer.effect(
+                FileSystem.FileSystem,
+                Effect.map(FileSystem.FileSystem, (fileSystem) => ({
+                  ...fileSystem,
+                  copyFile: (fromPath, toPath) =>
+                    Effect.sync(() => input.onCopyFile?.(fromPath)).pipe(
+                      Effect.andThen(fileSystem.copyFile(fromPath, toPath)),
+                    ),
+                })),
+              ).pipe(Layer.provideMerge(NodeServices.layer)),
+        ),
       ),
     ),
     Effect.scoped,
@@ -569,6 +586,56 @@ describe("ZenCookieAutoSync", () => {
               });
               assert.lengthOf(fake.written, 2);
               assert.equal(fake.flushes(), 1);
+            }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "avoids copying SQLite during profile lookup and settles unchanged permanently skipped cookies",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* zenFixture();
+        const fake = cookieSession({ rejectCookieName: "two" });
+        const copiedDatabases: Array<string> = [];
+        yield* withService(
+          {
+            home: fixture.home,
+            session: fake.session,
+            policy: allow(),
+            onCopyFile: (fromPath) => {
+              if (fromPath.endsWith("cookies.sqlite")) copiedDatabases.push(fromPath);
+            },
+          },
+          (service) =>
+            Effect.gen(function* () {
+              yield* service.configure({
+                environmentId: "env1",
+                enabled: true,
+                mappings: [mapping],
+              });
+              assert.lengthOf(copiedDatabases, 1);
+              assert.lengthOf(fake.written, 1);
+
+              // First unchanged navigation retries the skipped cookie once.
+              yield* service.syncBeforeNavigate("env1");
+              assert.lengthOf(copiedDatabases, 2);
+
+              // Subsequent unchanged navigations settle instead of re-copying SQLite on every call.
+              yield* service.syncBeforeNavigate("env1");
+              yield* service.syncBeforeNavigate("env1");
+              assert.lengthOf(copiedDatabases, 2);
+
+              // A real database change wakes syncBeforeNavigate again.
+              yield* insertCookies(fixture.database, [{ name: "three", value: "v3" }]);
+              yield* service.syncBeforeNavigate("env1");
+              assert.lengthOf(copiedDatabases, 3);
+              assert.deepEqual(fake.written.map((cookie) => cookie.name).sort(), ["one", "three"]);
+
+              // Explicit syncNow still forces a read.
+              const forced = yield* service.syncNow();
+              assert.equal(forced.skipped, 1);
+              assert.lengthOf(copiedDatabases, 4);
             }),
         );
       }).pipe(Effect.provide(NodeServices.layer)),

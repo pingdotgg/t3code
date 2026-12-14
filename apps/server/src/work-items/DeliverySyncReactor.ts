@@ -295,6 +295,7 @@ export const layer = Layer.effect(
     const SYNC_FAILURE_MAX_BACKOFF_MS = 15 * 60_000;
     const STEADY_SETTLED_POLL_INTERVAL_MS = 15 * 60_000;
     const STEADY_AWAITING_MERGE_POLL_INTERVAL_MS = 5 * 60_000;
+    const STEADY_AWAITING_RELEASE_POLL_INTERVAL_MS = 5 * 60_000;
     const failureBackoffByItemId = new Map<
       WorkItemId,
       {
@@ -308,7 +309,7 @@ export const layer = Layer.effect(
       WorkItemId,
       {
         readonly version: number;
-        readonly kind: "settled" | "awaiting_merge";
+        readonly kind: "settled" | "awaiting_merge" | "awaiting_release";
         readonly prKey: string;
         readonly nextPollAtMs: number;
       }
@@ -360,12 +361,19 @@ export const layer = Layer.effect(
       const allPullRequestsMerged = scope.requiredPullRequests.every((url) =>
         delivery.evidence.pullRequests.some((pr) => pr.url === url && pr.merged),
       );
-      if (delivery.syncedRevision === undefined && !allPullRequestsMerged) {
+      if (!allPullRequestsMerged) {
         steadyPollByItemId.set(latest.id, {
           version: latest.version,
           kind: "awaiting_merge",
           prKey: evidencePrKey(delivery),
           nextPollAtMs: now + STEADY_AWAITING_MERGE_POLL_INTERVAL_MS,
+        });
+      } else {
+        steadyPollByItemId.set(latest.id, {
+          version: latest.version,
+          kind: "awaiting_release",
+          prKey: "",
+          nextPollAtMs: now + STEADY_AWAITING_RELEASE_POLL_INTERVAL_MS,
         });
       }
     });
@@ -417,7 +425,8 @@ export const layer = Layer.effect(
                             steady.version === item.version &&
                             now < steady.nextPollAtMs
                           ) {
-                            if (steady.kind === "settled") return;
+                            if (steady.kind === "settled" || steady.kind === "awaiting_release")
+                              return;
                             const currentPrKey = yield* loadMergedPullRequestKey(item);
                             if (currentPrKey === steady.prKey) return;
                           }
