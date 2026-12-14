@@ -1,0 +1,41 @@
+name: Moorage checks
+
+# T3 Code's own workflows are disabled on this repository (see MOORAGE.md); this one runs its fast
+# checks for a pull request's changes on GitHub's standard machines, free for a public repository.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moorage-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks for the changed files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+      # A merge from upstream touches hundreds of test files.
+      CHECK_CHANGED_TIMEOUT: "3600"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: true
+
+      - name: Install the test browser
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+
+      - name: Check the changed files
+        run: vp run check:changed "origin/${{ github.base_ref }}" --concurrency 1

@@ -1235,7 +1235,7 @@ it.effect("keeps two hosts of one provider kind as two accounts", () =>
   }),
 );
 
-it.effect("stops new reads after a rate limit while leaving manual actions available", () =>
+it.effect("stops new reads only for shared rate limits and leaves manual actions available", () =>
   Effect.gen(function* () {
     let listCalls = 0;
     let actionCalls = 0;
@@ -1249,12 +1249,13 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
             Effect.sync(() => {
               listCalls += 1;
             }).pipe(
-              Effect.andThen(
+              Effect.andThen(() =>
                 Effect.fail(
                   new PullRequestProviderError({
                     provider: SourceControlProviderKind.make("github"),
                     operation: "listChangeRequests",
                     reason: "rate-limited",
+                    rateLimitResource: listCalls === 1 ? "graphql" : undefined,
                     detail: "GitHub API rate limit exceeded.",
                   }),
                 ),
@@ -1268,6 +1269,7 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
       ],
     });
 
+    const scoped = yield* service.list({ state: "closed", involvement: "all" });
     const first = yield* service.list({ state: "open", involvement: "all" });
     const paused = yield* service.list({ state: "open", involvement: "authored" });
     yield* service.runAction({
@@ -1277,7 +1279,8 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
       action: "close",
     });
 
-    assert.strictEqual(listCalls, 1);
+    assert.lengthOf(scoped.errors, 1);
+    assert.strictEqual(listCalls, 2);
     assert.strictEqual(actionCalls, 1);
     assert.lengthOf(first.errors, 1);
     assert.lengthOf(paused.errors, 1);
@@ -2338,7 +2341,7 @@ it.effect("keeps reading a host's thinned-out slices until a filtered page is fu
   }),
 );
 
-it.effect("hands a host's own resume position back on the next read", () =>
+it.effect("hands a host's resume position back, even after a slice it emptied", () =>
   Effect.gen(function* () {
     const resumed: Array<string | undefined> = [];
     const service = yield* makeService({
@@ -2356,7 +2359,9 @@ it.effect("hands a host's own resume position back on the next read", () =>
           listChangeRequests: (input) => {
             resumed.push(input.cursor?.resumeAfter);
             return Effect.succeed({
-              items: [changeRequest(resumed.length, "2026-07-02T00:00:00Z")],
+              // The first slice is one the host's own filter emptied.
+              items:
+                resumed.length === 1 ? [] : [changeRequest(resumed.length, "2026-07-02T00:00:00Z")],
               truncated: true,
               continues: true,
               resumeAfter: `2026-07-01T00:00:00.000Z~${resumed.length}`,
@@ -2367,8 +2372,13 @@ it.effect("hands a host's own resume position back on the next read", () =>
     });
 
     const first = yield* service.list({ state: "open", limit: 1 });
-    yield* service.list({ state: "open", limit: 1, cursors: first.nextCursors });
-    assert.deepStrictEqual(resumed, [undefined, "2026-07-01T00:00:00.000Z~1"]);
+    const second = yield* service.list({ state: "open", limit: 1, cursors: first.nextCursors });
+    yield* service.list({ state: "open", limit: 1, cursors: second.nextCursors });
+    assert.deepStrictEqual(resumed, [
+      undefined,
+      "2026-07-01T00:00:00.000Z~1",
+      "2026-07-01T00:00:00.000Z~2",
+    ]);
   }),
 );
 
