@@ -10834,14 +10834,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       // The prompt must start the turn the window is inside. A later turn start, such as a
       // wake's notification or another user turn, means the window belongs to a different turn,
       // including one that starts at the window's first row.
-      const rows = yield* sql<
-        PayloadRow & {
-          readonly has_earlier: number;
-          readonly crosses_turn: number;
-          readonly payload_length: number;
-        }
-      >`
-        SELECT item.payload_json, length(item.payload_json) AS payload_length, EXISTS (
+      const rows = yield* sql<{
+        // Null when the prompt is over the byte cap, so an oversized payload never leaves SQL.
+        readonly payload_json: string | null;
+        readonly has_earlier: number;
+        readonly crosses_turn: number;
+        readonly payload_length: number;
+      }>`
+        SELECT CASE
+            WHEN length(CAST(item.payload_json AS BLOB)) <= ${THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES}
+            THEN item.payload_json
+          END AS payload_json,
+          length(CAST(item.payload_json AS BLOB)) AS payload_length, EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items AS earlier
           LEFT JOIN orchestration_v2_projection_runs AS earlier_run
             ON earlier_run.run_id = earlier.run_id
@@ -10896,7 +10900,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ) {
         return undefined;
       }
-      const [item] = yield* decodeRows(decodeTurnItemPayload, threadId)([row]);
+      if (row.payload_json === null) return undefined;
+      const [item] = yield* decodeRows(
+        decodeTurnItemPayload,
+        threadId,
+      )([{ payload_json: row.payload_json }]);
       return item === undefined ? undefined : { item, hasEarlier: row.has_earlier === 1 };
     });
 

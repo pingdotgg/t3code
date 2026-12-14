@@ -1419,15 +1419,26 @@ export function buildBoundedThreadProjection(input: {
     maxEncodedBytes: Math.max(windowBudget - promptBytes, 0),
   };
 
-  const recent = selectRecentTimelineWindow({
-    items: controlProjection.visibleTurnItems,
-    snapshotSequence: input.snapshotSequence,
-    policy: windowPolicy,
-    rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
-  });
+  const rowEncodedBytes = (row: OrchestrationV2ProjectedTurnItem) =>
+    projectedRowBoundedSnapshotEncodedBytes(row, threadId);
+  const selectRecent = (maxEncodedBytes: number) =>
+    selectRecentTimelineWindow({
+      items: controlProjection.visibleTurnItems,
+      snapshotSequence: input.snapshotSequence,
+      policy: { ...windowPolicy, maxEncodedBytes },
+      rowEncodedBytes,
+    });
+  const withPrompt = selectRecent(windowPolicy.maxEncodedBytes);
+  // The selector always admits the newest row; when that row alone leaves no room, the prompt
+  // stays behind the top cursor and the window keeps the whole budget.
+  const promptFits =
+    promptRow !== undefined &&
+    withPrompt.items.reduce((total, row) => total + rowEncodedBytes(row), 0) + promptBytes <=
+      windowBudget;
+  const recent = promptFits || promptRow === undefined ? withPrompt : selectRecent(windowBudget);
   const window = withDetachedPrompt(
     recent,
-    input.detachedPrompt,
+    promptFits ? input.detachedPrompt : undefined,
     promptRow,
     threadId,
     input.snapshotSequence,
