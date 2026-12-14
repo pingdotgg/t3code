@@ -1,5 +1,9 @@
 import {
+  allWorkflowRunNodes,
+  groupWorkflowRuns,
+  listedWorkflowRuns,
   readWorkflowQuestion,
+  workflowRunLists,
   type WorkflowRunNode,
   workflowReferenceIssue,
   workflowReferenceLabel,
@@ -8,6 +12,7 @@ import {
   type WorkflowQuestionView,
 } from "@t3tools/client-runtime/workflows";
 import {
+  type EnvironmentId,
   workflowQuestionKey,
   type WorkflowQuestion,
   type WorkflowRun,
@@ -26,21 +31,27 @@ export interface WorkflowInboxAsk {
   readonly kind: string;
 }
 
+export interface WorkflowRunTarget {
+  readonly environmentId: EnvironmentId;
+  readonly runId: string;
+}
+
 /**
  * A row of the list, in either scope: an open question with its run under Needs you, a whole run
  * under All runs. Either way the same row, decided where it stands when it has an ask.
  */
-export interface WorkflowInboxRow {
+export interface WorkflowInboxRow extends WorkflowRunTarget {
   readonly key: string;
-  /** The run the row is: the one that asks under Needs you, the whole piece of work under All. */
-  readonly runId: string;
   readonly run: WorkflowRun | null;
   readonly ask: WorkflowInboxAsk | null;
   readonly item: "issue" | "pr" | "other";
 }
 
-const workflowInboxAsk = (question: WorkflowQuestion): WorkflowInboxAsk => ({
-  key: workflowQuestionKey(question),
+const workflowInboxAsk = (
+  environmentId: EnvironmentId,
+  question: WorkflowQuestion,
+): WorkflowInboxAsk => ({
+  key: JSON.stringify([environmentId, workflowQuestionKey(question)]),
   question,
   view: readWorkflowQuestion(question),
   kind: question.kind ?? "",
@@ -66,32 +77,75 @@ const itemOf = (run: WorkflowRun | null): WorkflowInboxRow["item"] => {
   return "other";
 };
 
-export function workflowInboxRows(snapshot: WorkflowRunsSnapshot): ReadonlyArray<WorkflowInboxRow> {
+export function workflowInboxRows(
+  environmentId: EnvironmentId,
+  snapshot: WorkflowRunsSnapshot,
+): ReadonlyArray<WorkflowInboxRow> {
   const runs = new Map(snapshot.runs.map((run) => [run.runId, run]));
   return snapshot.questions.map((question) => {
     const run = runs.get(question.runId) ?? null;
-    const ask = workflowInboxAsk(question);
-    return { key: ask.key, runId: question.runId, run, ask, item: itemOf(run) };
+    const ask = workflowInboxAsk(environmentId, question);
+    return { environmentId, key: ask.key, runId: question.runId, run, ask, item: itemOf(run) };
   });
 }
 
 const firstQuestion = (node: WorkflowRunNode): WorkflowQuestion | undefined =>
   node.questions[0] ?? node.children.map(firstQuestion).find((question) => question !== undefined);
 
-/** All runs as rows: one per piece of work, with the first question open in it, if any. */
-export function workflowInboxRunRows(
-  nodes: ReadonlyArray<WorkflowRunNode>,
-): ReadonlyArray<WorkflowInboxRow> {
-  return nodes.map((node) => {
-    const question = firstQuestion(node);
-    return {
-      key: `run:${node.run.runId}`,
-      runId: node.run.runId,
-      run: node.run,
-      ask: question === undefined ? null : workflowInboxAsk(question),
-      item: itemOf(node.run),
-    };
+export const workflowRunKey = ({ environmentId, runId }: WorkflowRunTarget) =>
+  `run:${JSON.stringify([environmentId, runId])}`;
+
+export function workflowInboxRunRow(
+  environmentId: EnvironmentId,
+  node: WorkflowRunNode,
+): WorkflowInboxRow {
+  const question = firstQuestion(node);
+  return {
+    environmentId,
+    key: workflowRunKey({ environmentId, runId: node.run.runId }),
+    runId: node.run.runId,
+    run: node.run,
+    ask: question === undefined ? null : workflowInboxAsk(environmentId, question),
+    item: itemOf(node.run),
+  };
+}
+
+// Parent ids and question names are local to a server. Build each tree before sorting the roots together.
+export function workflowInboxData(
+  sources: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly snapshot: WorkflowRunsSnapshot;
+  }>,
+) {
+  const owners = new Map<WorkflowRunNode, EnvironmentId>();
+  const nodes = new Map<string, WorkflowRunNode>();
+  const groups = sources.map(({ environmentId, snapshot }) => {
+    const group = groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions);
+    for (const node of allWorkflowRunNodes(group)) {
+      owners.set(node, environmentId);
+      nodes.set(workflowRunKey({ environmentId, runId: node.run.runId }), node);
+    }
+    return group;
   });
+  const workflows = groups.flatMap((group) => group.workflows);
+  const runs = workflowRunLists({
+    workflows,
+    needsYou: groups.flatMap((group) => group.needsYou),
+  }).all;
+  return {
+    nodes,
+    runs: runs.map((node) => workflowInboxRunRow(owners.get(node)!, node)),
+    open: sources.flatMap(({ environmentId, snapshot }) =>
+      workflowInboxRows(environmentId, snapshot),
+    ),
+    workflows: [
+      ...new Set(workflows.filter((section) => !section.neverRan).map((section) => section.name)),
+    ],
+    skipped: sources.reduce(
+      (sum, { snapshot }) => sum + listedWorkflowRuns(snapshot.runs, true).skipped,
+      0,
+    ),
+  };
 }
 
 const matchesText = (row: WorkflowInboxRow, text: string) => {

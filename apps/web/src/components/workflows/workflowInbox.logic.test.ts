@@ -1,4 +1,4 @@
-import type { WorkflowRunsSnapshot } from "@t3tools/contracts";
+import { EnvironmentId, type WorkflowRunsSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { workflowInboxNext, workflowInboxRows } from "./workflowInbox.logic";
@@ -42,7 +42,8 @@ const snapshot: WorkflowRunsSnapshot = {
     question("c", "2026-12-01T12:00:00.000Z", "bug"),
   ],
 };
-const rows = workflowInboxRows(snapshot);
+const laptop = EnvironmentId.make("laptop");
+const rows = workflowInboxRows(laptop, snapshot);
 const keys = (list: ReadonlyArray<{ readonly key: string }>) => list.map((row) => row.key);
 
 describe("workflow inbox queue", () => {
@@ -52,7 +53,7 @@ describe("workflow inbox queue", () => {
     const parse = URL.parse;
     Reflect.deleteProperty(URL, "parse");
     try {
-      const typed = workflowInboxRows({
+      const typed = workflowInboxRows(laptop, {
         workflows: [],
         runs: [
           {
