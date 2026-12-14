@@ -669,8 +669,14 @@ function markdown(
  * apps/web's collapsed thought: its Markdown as one inline line, formulas drawn; `text` shows
  * until the mount draws it.
  */
-const thoughtPreview = (h: H, markdown: string, fallback: string, text: string) =>
-  h.span.onMount(MountThoughtPreview({ markdown, fallback })).children(text);
+const thoughtPreview = (h: H, markdown: string, fallback: string, text: string, html?: "text") =>
+  h.span
+    .onMount(
+      MountThoughtPreview(
+        html === undefined ? { markdown, fallback } : { markdown, fallback, html },
+      ),
+    )
+    .children(text);
 
 /** The text a selection can cite, as apps/web's AssistantCitationSource marks it. */
 const citationSource = (h: H, messageId: string, content: ReturnType<typeof markdown>) =>
@@ -3042,6 +3048,7 @@ function renderLiveWorkGroup(
                       escapeAsterisksOutsideMath(thoughtLine),
                       m(msg("Thought")),
                       thoughtLine,
+                      "text",
                     ),
                   ),
               ),

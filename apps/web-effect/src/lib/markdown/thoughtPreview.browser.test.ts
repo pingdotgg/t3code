@@ -34,3 +34,8 @@ it("shows the fallback for a thought with no text, and cuts a long one", () => {
     2_048,
   );
 });
+
+it("keeps code in angle brackets in an already-flattened live thought, as apps/web", () => {
+  const line = "verify bold/path, <Button>, Promise<void> and (a+b)**2 = 4.";
+  expect(textOf(thoughtPreviewNodes(line, "Thought", "text"))).toBe(line);
+});

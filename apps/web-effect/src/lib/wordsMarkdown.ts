@@ -268,9 +268,9 @@ export function renderWordsHtml(
   userMessage = false,
   math = true,
   insights = false,
-  preview = false,
+  preview: boolean | "text" = false,
 ): string {
-  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math ? "" : "\u0002"}${insights ? "\u0003" : ""}${preview ? "\u0004" : ""}${markdown}`;
+  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math ? "" : "\u0002"}${insights ? "\u0003" : ""}${preview === "text" ? "\u0005" : preview ? "\u0004" : ""}${markdown}`;
   const cached = renderedHtmlCache.get(key);
   if (cached !== undefined) {
     renderedHtmlCache.delete(key);
@@ -335,7 +335,7 @@ function renderUncachedWordsHtml(
   userMessage: boolean,
   math: boolean,
   insights: boolean,
-  preview: boolean,
+  preview: boolean | "text",
 ): string {
   if (!ensureWordsInitialized()) {
     return `<p>${markdown
@@ -350,8 +350,15 @@ function renderUncachedWordsHtml(
     // Replies always carry positions, which read aloud matches its highlight to.
     const options = {
       ...wordsRenderOptions(sourcePositions || !userMessage || directives, userMessage, math),
-      // apps/web's thought preview: `\(…\)` math too, and raw HTML dropped.
-      ...(preview ? { texDelimiters: true, skipHtml: true, cjk: true } : {}),
+      // apps/web's thought preview: `\(…\)` math too, and raw HTML dropped. Already-flattened
+      // text passes "text", so a `<Button>` from its code spans shows as its source.
+      ...(preview
+        ? {
+            texDelimiters: true,
+            cjk: true,
+            ...(preview === "text" ? { escapeHtml: true } : { skipHtml: true }),
+          }
+        : {}),
     };
     const render = (source: string) => decoder.decode(wordsRenderToHtml(source, options));
     const insight = openInsights ? insightSource(markdown, render) : null;

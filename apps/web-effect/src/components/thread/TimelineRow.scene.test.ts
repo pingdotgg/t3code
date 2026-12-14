@@ -757,7 +757,11 @@ describe("TimelineRow", () => {
       const live = yield* HtmlScene.make(TimelineRow, { ...base, row: group(true) });
       live
         .expectMount(
-          MountThoughtPreview({ markdown: "Weigh $x^2$ against the cost.", fallback: "Thought" }),
+          MountThoughtPreview({
+            markdown: "Weigh $x^2$ against the cost.",
+            fallback: "Thought",
+            html: "text",
+          }),
         )
         .expectMount(ObserveVisibleAnimation({}));
       // Opened, each collapsed thought previews its whole text.
@@ -808,7 +812,11 @@ describe("TimelineRow", () => {
         }),
       });
       s.expectMount(
-        MountThoughtPreview({ markdown: "Check read_file before edit_file.", fallback: "Thought" }),
+        MountThoughtPreview({
+          markdown: "Check read_file before edit_file.",
+          fallback: "Thought",
+          html: "text",
+        }),
       ).expectMount(ObserveVisibleAnimation({}));
     }),
   );

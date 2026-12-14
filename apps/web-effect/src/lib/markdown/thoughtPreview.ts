@@ -34,9 +34,13 @@ const SEPARATED = new Set(["BLOCKQUOTE", "UL", "OL", "LI", "TABLE", "THEAD", "TB
 const FOOTNOTES = "[data-footnotes], [data-footnote-ref], .footnotes, .footnote-ref";
 
 /** The preview's nodes: text, and each formula as Words draws it, display formulas inline. */
-export function thoughtPreviewNodes(markdown: string, fallback: string): ReadonlyArray<Node> {
+export function thoughtPreviewNodes(
+  markdown: string,
+  fallback: string,
+  html?: "text",
+): ReadonlyArray<Node> {
   const template = document.createElement("template");
-  template.innerHTML = renderWordsHtml(markdown, false, false, true, false, true);
+  template.innerHTML = renderWordsHtml(markdown, false, false, true, false, html ?? true);
   const nodes: Array<Node> = [];
   let remaining = MAX_LENGTH;
   let fragments: Array<string> = [];
@@ -101,11 +105,18 @@ export function thoughtPreviewNodes(markdown: string, fallback: string): Readonl
 /** Draws a thought's preview into its element, as apps/web's inline ChatMarkdown preview. */
 export const MountThoughtPreview = Mount.make(
   "ThoughtPreview",
-  { args: { markdown: Schema.String, fallback: Schema.String } },
+  {
+    args: {
+      markdown: Schema.String,
+      fallback: Schema.String,
+      /** Already-flattened text: raw HTML shows as its source instead of dropping. */
+      html: Schema.optional(Schema.Literal("text")),
+    },
+  },
   (node: HTMLElement, initial, changes) => {
     const draw = (args: typeof initial) => {
       if (typeof window === "undefined" || !("replaceChildren" in node)) return;
-      node.replaceChildren(...thoughtPreviewNodes(args.markdown, args.fallback));
+      node.replaceChildren(...thoughtPreviewNodes(args.markdown, args.fallback, args.html));
     };
     // Drawn as the mount starts, before the browser paints, so the source never shows.
     draw(initial);
