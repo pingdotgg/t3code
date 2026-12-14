@@ -27,7 +27,7 @@ export interface ProviderMaintenanceCapabilities {
   readonly compareVersions?: (current: string, latest: string) => number;
   /** Resolved executable path for advisories when no update command is proven. */
   readonly installPath?: string;
-  /** The file the launched command runs, past links and PATH wrappers; names an installation across T3 servers. */
+  /** The launched command past PATH wrappers, in its folder's real path; names an installation across T3 servers. */
   readonly commandPath?: string;
   /** Displayed for manual updates; never executed by T3 Code. */
   readonly manualCommand?: string;

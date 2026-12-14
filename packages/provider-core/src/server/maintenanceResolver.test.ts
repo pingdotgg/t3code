@@ -487,8 +487,8 @@ it.layer(
             lockKey: `npm-global:${normalizeCommandPath(tempDir)}`,
             env: providerEnv,
           },
-          // The link's target, which a server launching the package's own script also names.
-          commandPath: normalizeCommandPath(NodeFS.realpathSync(link)),
+          // The link, not its target: an update can relink it to a new version folder.
+          commandPath: normalizeCommandPath(link),
         });
       }),
   );
@@ -524,7 +524,7 @@ it.layer(
 
         expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
         expect(capabilities.commandPath).toBe(
-          normalizeCommandPath(NodeFS.realpathSync(NodePath.join(tempDir, "bin", "package-tool"))),
+          normalizeCommandPath(NodePath.join(tempDir, "bin", "package-tool")),
         );
       }),
   );
@@ -1026,7 +1026,7 @@ it.layer(
           args: ["update"],
           lockKey: "nativePackageTool-native",
         },
-        commandPath: normalizeCommandPath(NodeFS.realpathSync(nativePath)),
+        commandPath: normalizeCommandPath(nativePath),
       });
     }),
   );
@@ -1072,7 +1072,7 @@ it.layer(
         expect(capabilities).toEqual({
           ...manualPackageTool,
           installPath: NodeFS.realpathSync(customPath),
-          commandPath: normalizeCommandPath(NodeFS.realpathSync(customPath)),
+          commandPath: normalizeCommandPath(customPath),
         });
       }),
   );
@@ -1168,6 +1168,12 @@ it.layer(
           args: ["upgrade", upgradeTool],
         });
         expect(spawned).toContainEqual([mise.misePath, "which", "package-tool"]);
+        // The shim and the `latest` link name one installation, whichever version is current.
+        expect(capabilities.commandPath).toBe(
+          normalizeCommandPath(
+            NodeFS.realpathSync(NodePath.resolve(mise.latestBinaryPath, "../../..")),
+          ),
+        );
         // Resolution proves ownership but never asks mise for releases.
         expect(spawned.some((args) => args[1] === "latest")).toBe(false);
       }),

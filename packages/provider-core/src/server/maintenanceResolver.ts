@@ -792,12 +792,12 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
       (candidate) => candidate.active === true && candidate.requested_version === "latest",
     );
     if (!install || mise.upgrade === false) return manual(binaryPath);
+    // Keep the path's case: `realPath` needs it on case-sensitive filesystems.
+    const toolDir = install.install_path
+      .replaceAll("\\", "/")
+      .replace(/\/+$/, "")
+      .replace(/\/[^/]+$/, "");
     if (!isShim) {
-      // Keep the path's case: `realPath` needs it on case-sensitive filesystems.
-      const toolDir = install.install_path
-        .replaceAll("\\", "/")
-        .replace(/\/+$/, "")
-        .replace(/\/[^/]+$/, "");
       const latestDirs = [toolDir, yield* realPath(toolDir)].map((dir) => `${dir}/latest`);
       const resolved = normalizeCommandPath(context.resolvedCommandPath);
       if (!latestDirs.some((dir) => isUnder(resolved, dir))) return manual(binaryPath);
@@ -837,6 +837,8 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
       latestVersionCacheKey: ["mise", misePath, miseTool, environmentCacheKey(context.env)].join(
         "\0",
       ),
+      // Shared by the shim and the `latest` link, and kept across the versions an upgrade swaps.
+      commandPath: normalizeCommandPath(yield* realPath(toolDir)),
     };
   },
 );
@@ -933,7 +935,25 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
     yield* followOmarchyAccountDispatcher(configuredContext),
   );
   const capabilities = yield* resolveFollowedPackageManagedProviderMaintenance(definition, context);
-  return { ...capabilities, commandPath: normalizeCommandPath(context.realCommandPath) };
+  return {
+    ...capabilities,
+    commandPath:
+      capabilities.commandPath ?? (yield* installationCommandPath(context.resolvedCommandPath)),
+  };
+});
+
+/**
+ * The command's name in its folder's real path. The file itself is not followed: an update relinks
+ * it to a new version folder (native Claude, Homebrew), and a mise shim links to mise itself.
+ */
+const installationCommandPath = Effect.fn("installationCommandPath")(function* (
+  commandPath: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const folder = path.dirname(commandPath);
+  const realFolder = yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+  return normalizeCommandPath(path.join(realFolder, path.basename(commandPath)));
 });
 
 const resolveFollowedPackageManagedProviderMaintenance = Effect.fn(
@@ -1510,7 +1530,8 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
     });
     return {
       ...capabilities,
-      commandPath: capabilities.commandPath ?? normalizeCommandPath(realCommandPath),
+      commandPath:
+        capabilities.commandPath ?? (yield* installationCommandPath(resolvedCommandPath)),
     };
   },
   (effect, _resolver, options) =>
