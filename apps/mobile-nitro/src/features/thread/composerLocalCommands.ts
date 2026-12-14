@@ -303,28 +303,31 @@ export function sendCodexFeedback(input: {
   readonly reason: { readonly reason?: string };
   readonly clearDraft: () => void;
 }) {
-  return submitCodexFeedback({
-    submission: {
-      id: MessageId.make(randomUUID()),
-      command: input.command,
-      createdAt: new Date().toISOString(),
+  return submitCodexFeedback(
+    {
+      submission: {
+        id: MessageId.make(randomUUID()),
+        command: input.command,
+        createdAt: new Date().toISOString(),
+      },
+      clearDraft: input.clearDraft,
+      onUpdate: (submission) =>
+        appAtomRegistry.update(feedbackFamily(input.key), (current) =>
+          current.some((entry) => entry.id === submission.id)
+            ? current.map((entry) => (entry.id === submission.id ? submission : entry))
+            : [...current, submission],
+        ),
+      upload: () =>
+        runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.uploadFeedback,
+          {
+            environmentId: input.threadRef.environmentId,
+            input: { threadId: input.threadRef.threadId, ...input.reason },
+          },
+          { reportFailure: false },
+        ),
     },
-    clearDraft: input.clearDraft,
-    onUpdate: (submission) =>
-      appAtomRegistry.update(feedbackFamily(input.key), (current) =>
-        current.some((entry) => entry.id === submission.id)
-          ? current.map((entry) => (entry.id === submission.id ? submission : entry))
-          : [...current, submission],
-      ),
-    upload: () =>
-      runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.uploadFeedback,
-        {
-          environmentId: input.threadRef.environmentId,
-          input: { threadId: input.threadRef.threadId, ...input.reason },
-        },
-        { reportFailure: false },
-      ),
-  });
+    mNow,
+  );
 }
