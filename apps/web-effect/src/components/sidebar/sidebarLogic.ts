@@ -814,7 +814,7 @@ export function folderPage(
 
 /**
  * apps/web's `resolveSidebarFolderDot`: the most urgent state among a folder's hidden rows.
- * Waiting threads stay quiet, like their rows.
+ * Working and waiting threads show before unread results.
  */
 export function resolveFolderDot(
   threads: ReadonlyArray<SidebarThread>,
@@ -829,11 +829,13 @@ export function resolveFolderDot(
     return "attention";
   }
   if (statuses.has("failed")) return "failed";
+  if (statuses.has("working") || statuses.has("preparing") || statuses.has("waiting")) {
+    return "working";
+  }
   // Rows show Done only for ready threads, so the dot follows the same rule.
   if (threads.some((thread) => resolveThreadStatus(thread) === "ready" && isUnreadThread(thread))) {
     return "unread";
   }
-  if (statuses.has("working") || statuses.has("preparing")) return "working";
   return null;
 }
 

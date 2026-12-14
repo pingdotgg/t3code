@@ -17,6 +17,7 @@ import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
   environmentConnectionOf,
   partitionThreads,
+  resolveFolderDot,
   resolveGroupHeadingStatus,
   resolveThreadStatus,
   resolveTopStatus,
@@ -60,6 +61,14 @@ describe("sidebar rows", () => {
     assert.strictEqual(statusOf(thread("idle", "a")), null);
     assert.strictEqual(statusOf(thread("idle", "a"), thread("running", "b")), "working");
     assert.strictEqual(statusOf(thread("running", "a"), thread("failed", "b")), "failed");
+  });
+
+  it("keep a collapsed group blue while a thread works or waits, as apps/web (#55414)", () => {
+    assert.strictEqual(resolveFolderDot([thread("waiting")]), "working");
+    assert.strictEqual(
+      resolveFolderDot([thread("running"), thread("failed", "thread-2")]),
+      "failed",
+    );
   });
 
   it("say a running thread's environment is down, as apps/web's rows do", () => {
