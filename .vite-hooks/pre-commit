@@ -20,9 +20,10 @@ vp staged || exit 1
 # The text the agent-context budget measures, the values it records and the test itself; catch growth and
 # repeated text here, not at push.
 budget_inputs='^(AGENTS\.md$|packages/contracts/src/.*Mcp.*\.ts|apps/server/src/mcp/|(packages/provider-core/src/server|apps/server/src/provider)/[A-Za-z]*Instructions\.ts$|apps/server/src/provider/(agentContextBudget\.json|mcpToolCatalogRevisions\.json|mcpToolInputContracts\.json|AgentContextBudget\.test\.ts)$)'
-if git diff --cached --name-only | grep -Eq "$budget_inputs"; then
+# Rename detection would list a file moved out of these paths only under its new name.
+if git diff --cached --name-only --no-renames | grep -Eq "$budget_inputs"; then
   # The test reads the working tree, so it would pass on edits this commit leaves out.
-  unstaged=$(git diff --name-only | grep -E "$budget_inputs")
+  unstaged=$(git diff --name-only --no-renames | grep -E "$budget_inputs")
   if [ -n "$unstaged" ]; then
     echo "pre-commit: AgentContextBudget.test.ts reads these files from disk, and this commit leaves out their edits:" >&2
     echo "$unstaged" | sed 's/^/  /' >&2

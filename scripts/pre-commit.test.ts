@@ -9,16 +9,24 @@ import { describe, expect, it, vi } from "vite-plus/test";
 const HOOK = NodePath.resolve(import.meta.dirname, "../.vite-hooks/pre-commit");
 const BUDGET_TEST = "apps/server/src/provider/AgentContextBudget.test.ts";
 const RUN_BUDGET_TEST = `vp test run ${BUDGET_TEST}`;
+const TOOL = "apps/server/src/mcp/toolkits/example.ts";
 
 /**
  * Commits through the real hook, which Git runs with its own shell on every OS. `staged` files are
  * staged; `unstaged` files then get edits left out of the index, after staging when in both.
+ * `moved` files are renamed with `git mv` when staged, else moved and added with `--intent-to-add`.
  */
 function commitThroughHook(input: {
   readonly staged: ReadonlyArray<string>;
   readonly unstaged?: ReadonlyArray<string>;
+  readonly moved?: ReadonlyArray<{
+    readonly from: string;
+    readonly to: string;
+    readonly staged: boolean;
+  }>;
 }) {
   const unstaged = input.unstaged ?? [];
+  const moved = input.moved ?? [];
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pre-commit-"));
   try {
     const repo = NodePath.join(root, "repo");
@@ -54,7 +62,7 @@ function commitThroughHook(input: {
     }
     write("node_modules/.bin/vp", '#!/bin/sh\necho "vp $*" >> .git/vp.log\n');
     NodeFS.chmodSync(NodePath.join(repo, "node_modules/.bin/vp"), 0o755);
-    const files = [...new Set([...input.staged, ...unstaged])];
+    const files = [...new Set([...input.staged, ...unstaged, ...moved.map(({ from }) => from)])];
     for (const file of files) write(file, "base\n");
     run("add", "--", ...files);
     run("commit", "-q", "--no-verify", "-m", "base");
@@ -63,6 +71,14 @@ function commitThroughHook(input: {
     for (const file of input.staged) write(file, "staged\n");
     run("add", "--", ...input.staged);
     for (const file of unstaged) write(file, "unstaged\n");
+    for (const { from, to, staged } of moved) {
+      if (staged) {
+        run("mv", from, to);
+      } else {
+        NodeFS.renameSync(NodePath.join(repo, from), NodePath.join(repo, to));
+        run("add", "--intent-to-add", "--", to);
+      }
+    }
     const commit = git("commit", "-q", "-m", "change");
 
     const log = NodePath.join(repo, ".git/vp.log");
@@ -114,7 +130,7 @@ describe("pre-commit hook", () => {
 
     it.each([
       "AGENTS.md",
-      "apps/server/src/mcp/toolkits/example.ts",
+      TOOL,
       "packages/provider-core/src/server/orchestrationInstructions.ts",
       "apps/server/src/provider/CodexDeveloperInstructions.ts",
       BUDGET_TEST,
@@ -127,6 +143,22 @@ describe("pre-commit hook", () => {
 
     it.each(["apps/web/AGENTS.md", "README.md"])("is not checked for %s", (file) => {
       expect(commitThroughHook({ staged: [file] })).toEqual(committedAfter("vp staged"));
+    });
+
+    it("is checked for a tool moved out of the budget's inputs", () => {
+      expect(
+        commitThroughHook({ staged: [], moved: [{ from: TOOL, to: "moved.ts", staged: true }] }),
+      ).toEqual(committedAfter("vp staged", RUN_BUDGET_TEST));
+    });
+
+    it("refuses a commit while a tool is moved out of the budget's inputs unstaged, and names it", () => {
+      const result = commitThroughHook({
+        staged: ["AGENTS.md"],
+        moved: [{ from: TOOL, to: "moved.ts", staged: false }],
+      });
+
+      expect(result.committed).toBe(false);
+      expect(result.output).toContain(`  ${TOOL}\n`);
     });
 
     // The test reads the working tree, so it would pass on edits the commit leaves out.
@@ -143,7 +175,7 @@ describe("pre-commit hook", () => {
       },
       {
         label: "a tool while its contract and recorded inputs have unstaged edits",
-        staged: ["apps/server/src/mcp/toolkits/example.ts"],
+        staged: [TOOL],
         unstaged: [
           "apps/server/src/provider/mcpToolInputContracts.json",
           "packages/contracts/src/orchestratorMcp.ts",
