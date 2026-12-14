@@ -114,6 +114,88 @@ const awaitNext = <T extends ProviderAdapter.ProviderAdapterV2Event["type"]>(
 ) => harness.awaitEventOf(type, (event) => !seen.has(event) && predicate(event));
 
 describe("MuseAdapterV2", () => {
+  it.effect("invokes only the first live skill with the unchanged request as arguments", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      fake.queueResponse("skill/list", {
+        skills: [{ selector: "architect" }, { selector: "ai-ugc:ugc-mode" }],
+      });
+      const { thread } = yield* openMuse(fake);
+      const text =
+        "\\[\\text{use $architect here}\\] Please $nope then $ai-ugc:ugc-mode tidy $architect $ai-ugc:ugc-mode";
+      const turn = yield* thread.startTurn(text);
+      const call = yield* fake.takeCall("turn/start");
+      const parts = call.params.input as Array<{
+        type: string;
+        selector?: string;
+        arguments?: string;
+      }>;
+      assert.strictEqual(parts.length, 1);
+      assert.strictEqual(parts[0]?.type, "skill");
+      assert.strictEqual(parts[0]?.selector, "ai-ugc:ugc-mode");
+      assert.isTrue(parts[0]?.arguments?.endsWith(text));
+      assert.include(parts[0]?.arguments ?? "", "<runtime_info>");
+      assert.include(parts[0]?.arguments ?? "", "Muse Code");
+      assert.include(parts[0]?.arguments ?? "", MODEL);
+      assert.strictEqual(call.params.displayText, text);
+      assert.strictEqual(fake.calls.filter((entry) => entry.method === "skill/list").length, 1);
+      // Muse 1.4.15+ reports the skill read as an item with no kind.
+      yield* fake.emit("item/completed", {
+        item: { itemId: "skill-read", turnId: call.commandId, revision: 1, status: "completed" },
+      });
+      yield* fake.emit("turn/completed", { turnId: call.commandId, terminal: "completed" });
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("keeps plain and unavailable skill requests as text", () =>
+    Effect.gen(function* () {
+      for (const [text, response] of [
+        ["Tidy the changes", { skills: [{ selector: "git" }] }],
+        ["$git tidy $nope", { skills: [{ selector: "architect" }] }],
+        ["$git tidy $nope", new Error("listing failed")],
+      ] as const) {
+        const fake = yield* makeMuse();
+        fake.queueResponse("skill/list", response);
+        const { thread } = yield* openMuse(fake);
+        yield* thread.startTurn(text);
+        const call = yield* fake.takeCall("turn/start");
+        const parts = call.params.input as Array<{ type: string; text?: string }>;
+        assert.isTrue(parts.every((part) => part.type === "text"));
+        assert.strictEqual(parts.at(-1)?.text, text);
+        assert.strictEqual(
+          fake.calls.filter((entry) => entry.method === "skill/list").length,
+          text.startsWith("$") ? 1 : 0,
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "fails turn start without resetting session error if the host dies during skill lookup",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const pendingSkills = pendingPromise<Record<string, unknown>>();
+        fake.queueResponse("skill/list", pendingSkills.promise);
+        const { harness, thread } = yield* openMuse(fake);
+        const starting = yield* thread.startTurn("$architect tidy").pipe(Effect.forkScoped);
+        yield* fake.takeCall("skill/list");
+        yield* fake.disconnect();
+        yield* harness.awaitEventOf(
+          "provider_session.updated",
+          (event) => event.providerSession.status === "error",
+        );
+        pendingSkills.reject(new Error("host disconnected"));
+        yield* assertFails(Fiber.join(starting));
+        assert.isFalse(fake.calls.some((call) => call.method === "turn/start"));
+        assert.strictEqual(
+          harness.eventsOf("provider_session.updated").at(-1)?.providerSession.status,
+          "error",
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("connects the thread's MCP credential on native start and resume", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -826,8 +908,13 @@ describe("MuseAdapterV2", () => {
       );
       assert.isFalse(fake.calls.some((call) => call.method === "turn/steer"));
 
-      yield* turn.steer("Focus on the parser");
-      assert.strictEqual((yield* fake.takeCall("turn/steer")).params.expectedTurnId, nativeId);
+      yield* turn.steer("$git focus on the parser");
+      const steer = yield* fake.takeCall("turn/steer");
+      assert.strictEqual(steer.params.expectedTurnId, nativeId);
+      assert.deepStrictEqual(steer.params.input, [
+        { type: "text", text: "$git focus on the parser" },
+      ]);
+      assert.isFalse(fake.calls.some((call) => call.method === "skill/list"));
       const interrupt = yield* turn.interrupt().pipe(Effect.forkScoped);
       assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, nativeId);
       yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
@@ -847,7 +934,13 @@ describe("MuseAdapterV2", () => {
         revision: 1,
         text: "Previous answer",
       };
-      fake.setHistory([nativeItem]);
+      const skillRead = {
+        itemId: "skill-read",
+        turnId: "prior-turn",
+        status: "completed",
+        revision: 1,
+      };
+      fake.setHistory([skillRead, nativeItem]);
       fake.queueResponse("session/resume", {
         session: { sessionId: "saved-session", modelId: MODEL, activeTurnId: null },
         viewCursor: "",
