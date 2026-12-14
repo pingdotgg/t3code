@@ -2809,13 +2809,39 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("leaving Plan keeps the permission mode the thread has now", () =>
+  it.effect("warns when Plan replaces native Auto and uses the current policy on exit", () =>
     Effect.gen(function* () {
-      const agy = yield* openAgyHarness({ runtimeMode: "full-access", interactionMode: "plan" });
+      const agy = yield* openAgyHarness({
+        runtimeMode: "auto",
+        interactionMode: "plan",
+        runtime: {
+          modes: {
+            currentModeId: "default",
+            availableModes: [
+              { id: "default", name: "Default" },
+              { id: "auto", name: "Auto" },
+              { id: "plan", name: "Plan" },
+            ],
+          },
+        },
+      });
+      const warnings = () =>
+        agy.harness
+          .eventsOf("turn_item.updated")
+          .filter(
+            ({ turnItem }) =>
+              turnItem.type === "system_notice" &&
+              turnItem.level === "warning" &&
+              turnItem.title?.includes("Auto"),
+          );
+      yield* agy.thread.turn("review");
+      assert.equal(agy.controller().modeWrites().at(-1), "plan");
+      assert.lengthOf(warnings(), 1);
       yield* agy.thread.turn("proceed", {
         runtimePolicy: { runtimeMode: "approval-required", interactionMode: "default" },
       });
-      assert.deepEqual(agy.controller().modeWrites().at(-1), "default");
+      assert.equal(agy.controller().modeWrites().at(-1), "default");
+      assert.lengthOf(warnings(), 1);
     }).pipe(Effect.provide(layerSession)),
   );
 });
