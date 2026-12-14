@@ -1,5 +1,4 @@
 import {
-  isOpenWork,
   type Milestone,
   type ProjectEntry,
   type WorkRow,
@@ -22,22 +21,5 @@ export function workOf(projects: ReadonlyArray<ProjectEntry>) {
   const milestones: ReadonlyArray<MilestoneView> = projects.flatMap((project) =>
     project.milestones.map((milestone) => ({ ...milestone, project })),
   );
-  // Those still to build, which is what a run or a Start can take.
-  return { rows: allRows.filter(isOpenWork), allRows, milestones };
-}
-
-export function stateVariant(state: WorkRow["state"]) {
-  switch (state) {
-    case "accepted":
-      return "info" as const;
-    case "in_progress":
-      return "warning" as const;
-    case "landed":
-    case "on_dev":
-    case "released":
-    case "done":
-      return "success" as const;
-    default:
-      return "outline" as const;
-  }
+  return { allRows, milestones };
 }
