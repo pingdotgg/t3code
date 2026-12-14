@@ -1307,11 +1307,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : projectGroups.find((group) => group.projectKey === draggedProjectKey);
   const dropProject = (target: SidebarProjectSnapshot) => {
     if (!draggedProject) return;
-    useUiStateStore.getState().reorderProjects(
-      projectGroups.map((group) => group.memberProjects.map((member) => member.physicalProjectKey)),
-      projectGroups.indexOf(draggedProject),
-      projectGroups.indexOf(target),
-    );
+    useUiStateStore
+      .getState()
+      .reorderProjects(
+        projectGroups,
+        projectGroups.indexOf(draggedProject),
+        projectGroups.indexOf(target),
+      );
     setDraggedProjectKey(null);
   };
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {

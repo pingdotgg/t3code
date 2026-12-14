@@ -316,21 +316,37 @@ function setProjectExpanded(
   };
 }
 
+type ProjectOrderGroup = {
+  readonly memberProjects: ReadonlyArray<{
+    readonly physicalProjectKey: string;
+    readonly workspaceRoot: string;
+  }>;
+};
+
 export function reorderProjects(
   state: UiState,
-  groups: ReadonlyArray<readonly string[]>,
+  groups: readonly ProjectOrderGroup[],
   from: number,
   to: number,
 ): UiState {
   const dragged = groups[from];
   if (from === to || !dragged || !groups[to]) return state;
-  const ordered = groups.toSpliced(from, 1).toSpliced(to, 0, dragged).flat();
-  // Leave slots for projects on machines that have not loaded or are disabled.
+  const members = groups
+    .toSpliced(from, 1)
+    .toSpliced(to, 0, dragged)
+    .flatMap((group) => group.memberProjects);
+  const ordered = members.map((member) => member.physicalProjectKey);
+  // Upgrade only paths we can resolve. Offline projects keep their saved slots.
+  const byPath = new Map(
+    members.map((member) => [
+      legacyProjectCwdPreferenceKey(member.workspaceRoot),
+      member.physicalProjectKey,
+    ]),
+  );
+  const saved = new Set(state.projectOrder.map((key) => byPath.get(key) ?? key));
   const loaded = new Set(ordered);
   let index = 0;
-  const projectOrder = state.projectOrder
-    .filter((key) => !key.startsWith(LEGACY_PROJECT_CWD_PREFERENCE_PREFIX))
-    .map((key) => (loaded.has(key) ? ordered[index++]! : key));
+  const projectOrder = Array.from(saved, (key) => (loaded.has(key) ? ordered[index++]! : key));
   return { ...state, projectOrder: projectOrder.concat(ordered.slice(index)) };
 }
 
@@ -341,7 +357,7 @@ interface UiStateStore extends UiState {
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
-  reorderProjects: (groups: ReadonlyArray<readonly string[]>, from: number, to: number) => void;
+  reorderProjects: (groups: readonly ProjectOrderGroup[], from: number, to: number) => void;
 }
 
 export const useUiStateStore = create<UiStateStore>((set) => ({

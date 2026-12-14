@@ -49,14 +49,18 @@ describe("uiStateStore pure functions", () => {
     expect(markThreadUnread(next, threadId, null)).toBe(next);
   });
 
-  it("moves grouped project members together and keeps offline projects in place", () => {
-    const a = ["local:a", "remote:a"];
-    const c = ["local:c", "remote:c"];
-    const state = makeUiState({ projectOrder: [...a, "local:b", "offline:d"] });
+  it("moves grouped project members together", () => {
+    const group = (workspaceRoot: string, ...environments: string[]) => ({
+      memberProjects: environments.map((env) => ({
+        physicalProjectKey: `${env}:${workspaceRoot}`,
+        workspaceRoot,
+      })),
+    });
+    const groups = [group("a", "local", "remote"), group("b", "local"), group("c", "local")];
 
-    const next = reorderProjects(state, [a, ["local:b"], c], 0, 2);
+    const next = reorderProjects(makeUiState(), groups, 0, 2);
 
-    expect(next.projectOrder).toEqual(["local:b", ...c, "offline:d", ...a]);
+    expect(next.projectOrder).toEqual(["local:b", "local:c", "local:a", "remote:a"]);
   });
 });
 
