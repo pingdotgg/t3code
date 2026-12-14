@@ -15,6 +15,12 @@ import {
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
+  createRecordingDictation,
+  observeDictationIdle,
+  type RecordingDictation,
+  recordingDictationAction,
+} from "~/screenRecording/recordingDictation";
+import {
   chooseRecordingSource,
   mergeRecordingSourceOrder,
   RECORDING_QUICK_PICKS,
@@ -59,8 +65,8 @@ type BoundDictation = { readonly stop: () => Promise<void>; readonly cancel: () 
 interface RecordingRun {
   readonly draftKey: string;
   active: ActiveScreenRecording | null;
-  /** Present only when this recording started the dictation; `settled` turns true once its start returns. */
-  dictation: { readonly bound: BoundDictation; settled: boolean } | null;
+  /** Present only when this recording started the dictation; `owner` says whether it still owns it. */
+  dictation: { readonly bound: BoundDictation; readonly owner: RecordingDictation } | null;
   transcription: AbortController | null;
   /** The destination, consent grant and options at the start; buffered audio never follows a later choice. */
   readonly systemTranscript: {
@@ -187,9 +193,11 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
   const current = sources?.get(ids[0] ?? "");
 
   const dictationIdleRef = useRef(props.dictation.idle);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture finishes asynchronously and must see whether dictation is idle now, not at the click
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture finishes asynchronously and must see whether dictation is idle now; the recording also stops owning its dictation once that goes idle
   useEffect(() => {
     dictationIdleRef.current = props.dictation.idle;
+    const owner = runRef.current?.dictation?.owner;
+    if (owner) observeDictationIdle(owner, props.dictation.idle);
   }, [props.dictation.idle]);
 
   const changePhase = (next: Phase) => {
@@ -206,9 +214,10 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
     const dictation = run.dictation;
     run.dictation = null;
     if (dictation) {
-      // A start still preparing would open the microphone later; invalidate it, then end the session.
-      if (!dictation.settled) props.dictation.cancelStart();
-      dictation.bound.cancel();
+      const action = recordingDictationAction(dictation.owner);
+      // A start still preparing would open the microphone later, so it is invalidated.
+      if (action === "cancel-start") props.dictation.cancelStart();
+      else if (action === "end-session") dictation.bound.cancel();
     }
     if (runRef.current === run) runRef.current = null;
     finishRef.current = null;
@@ -385,8 +394,9 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
     const dictation = run.dictation;
     run.dictation = null;
     // A dictation that has not started recording holds no words, so its start is cancelled instead.
-    if (dictation && !dictation.settled) props.dictation.cancelStart();
-    const dictationStopped = dictation?.settled ? dictation.bound.stop() : null;
+    const action = dictation ? recordingDictationAction(dictation.owner) : "none";
+    if (action === "cancel-start") props.dictation.cancelStart();
+    const dictationStopped = action === "end-session" && dictation ? dictation.bound.stop() : null;
     const abort = new AbortController();
     run.transcription = abort;
     void active
@@ -481,13 +491,13 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
         finishRef.current = finish;
         // Read at this moment: the user may have started dictation while capture was starting.
         if (microphone && props.dictation.available && dictationIdleRef.current) {
-          const dictation = { bound: props.dictation.bindRecording(), settled: false };
-          run.dictation = dictation;
+          const owner = createRecordingDictation();
+          run.dictation = { bound: props.dictation.bindRecording(), owner };
           void props.dictation
             .start()
             .catch(() => undefined)
             .then(() => {
-              dictation.settled = true;
+              owner.settled = true;
             });
         }
         setStartedAt(recording.startedAt);
