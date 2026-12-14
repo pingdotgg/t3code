@@ -238,6 +238,7 @@
   "apps/server/src/mcpApps/McpAppRequests.test.ts",
   "apps/server/src/mcpApps/McpSignIn.test.ts",
   "apps/server/src/milestones/MilestoneEvents.test.ts",
+  "apps/server/src/orchestration-v2/ThreadMessageIntake.placement.test.ts",
   "apps/server/src/os-jank.test.ts",
   "apps/server/src/peer/PeerForwarding.test.ts",
   "apps/server/src/peer/PeerLinkRequests.test.ts",

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import {
+  isPlacementPick,
   isProviderAvailable,
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
@@ -14,6 +15,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { TextGenerationError } from "@t3tools/contracts";
 
+import { launchSelection } from "../placement/placementLaunch.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -83,6 +85,52 @@ export const make = Effect.gen(function* () {
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
+    const readSettings = serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({
+            operation,
+            detail: "Could not read fallback model settings.",
+            cause,
+          }),
+      ),
+    );
+    const readProviders = registry.listInstances.pipe(
+      Effect.flatMap((instances) =>
+        Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot).pipe(
+          Effect.map((snapshots) => ({ instances, snapshots })),
+        ),
+      ),
+    );
+    const investigates = (instances: ReadonlyArray<ProviderInstance>, instanceId: string) =>
+      instances.some(
+        (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
+      );
+    let cachedSettings: Effect.Success<typeof readSettings> | undefined;
+    let cachedProviders: Effect.Success<typeof readProviders> | undefined;
+    // A profile runs on its highest-ranked eligible account; none left falls back below.
+    if (isPlacementPick(selection)) {
+      cachedSettings = yield* readSettings;
+      const { instances, snapshots } = (cachedProviders = yield* readProviders);
+      selection =
+        (yield* launchSelection({
+          profileId: selection.model,
+          settings: cachedSettings,
+          providers: snapshots,
+          projectId: projectId ?? null,
+          accepts: (candidate) => {
+            const provider = snapshots.find((item) => item.instanceId === candidate.instanceId);
+            return (
+              provider !== undefined &&
+              isProviderTextGenerationCapable(provider) &&
+              provider.models.find((model) => model.slug === candidate.model)
+                ?.supportsTextGeneration !== false &&
+              (operation !== "generateReviewGuide" || investigates(instances, provider.instanceId))
+            );
+          },
+        })) ?? selection;
+    }
+    const profileFull = isPlacementPick(selection);
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
@@ -91,12 +139,7 @@ export const make = Effect.gen(function* () {
         selection,
       );
     }
-    const instances = yield* registry.listInstances;
-    const snapshots = yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot);
-    const investigates = (instanceId: string) =>
-      instances.some(
-        (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
-      );
+    const { instances, snapshots } = cachedProviders ?? (yield* readProviders);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const selectedDisabled = selected?.enabled === false;
@@ -104,9 +147,10 @@ export const make = Effect.gen(function* () {
     const cannotInvestigate =
       operation === "generateReviewGuide" &&
       (textGenerator !== undefined ||
-        (selected !== undefined && !investigates(selected.instanceId)));
+        (selected !== undefined && !investigates(instances, selected.instanceId)));
     // Only a failed probe counts: a pending one is also not installed yet.
     const unusable =
+      profileFull ||
       cannotInvestigate ||
       selectedDisabled ||
       (selected?.enabled === true &&
@@ -116,16 +160,7 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
-      );
+      const settings = cachedSettings ?? (yield* readSettings);
       const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
@@ -143,7 +178,7 @@ export const make = Effect.gen(function* () {
               isProviderTextGenerationCapable(provider) &&
               provider.models.find((candidate) => candidate.slug === model)
                 ?.supportsTextGeneration !== false &&
-              (operation !== "generateReviewGuide" || investigates(instanceId)) &&
+              (operation !== "generateReviewGuide" || investigates(instances, instanceId)) &&
               !exhaustedUsageWindow(provider, now, model)
             );
           },
@@ -157,6 +192,15 @@ export const make = Effect.gen(function* () {
         operation,
         detail:
           "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex or Claude as the review guide model in Settings → Source control & issues.",
+      });
+    }
+    if (isPlacementPick(selection)) {
+      return yield* new TextGenerationError({
+        operation,
+        detail:
+          operation === "generateReviewGuide"
+            ? "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex or Claude as the review guide model in Settings → Source control & issues."
+            : "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
     if (selectedDisabled && selection.instanceId === selected.instanceId) {

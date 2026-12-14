@@ -1,6 +1,8 @@
 import {
+  type ChatAttachment,
   CommandId,
   EventId,
+  MessageId,
   threadMoveMessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -22,6 +24,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import type * as AttachmentClaims from "./AttachmentClaims.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
@@ -64,6 +67,14 @@ export type ThreadImportError =
   | ThreadImportOtherLinkError
   | ThreadImportProjectMismatchError;
 
+export interface QueuedAttachmentClaims {
+  readonly claim: (
+    threadId: ThreadId,
+    attachments: ReadonlyArray<ChatAttachment>,
+  ) => Effect.Effect<AttachmentClaims.ClaimedAttachments, AttachmentClaims.AttachmentClaimError>;
+  readonly release: (claimedPaths: ReadonlyArray<string>) => Effect.Effect<void>;
+}
+
 /** A checkout an import prepared for its thread. */
 export interface ImportedWorkspace {
   readonly worktreePath: string;
@@ -81,11 +92,15 @@ export class ThreadImportService extends Context.Service<
   {
     readonly importThread: <E = never>(
       input: OrchestratorMcpThreadImportInput & {
+        /** Resolved by the caller, a No project thread's included. */
+        readonly projectId: ProjectId;
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
+        /** Claims a queued message's uploads for the thread, and releases them if it is refused. */
+        readonly attachments?: QueuedAttachmentClaims;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
   }
@@ -124,6 +139,32 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  /**
+   * A move that lands idle starts no continuation, whose message clients draw as the move. This
+   * run-less entry takes its place, so the move still shows where the history from there ends.
+   */
+  const moveEntryEvents = (
+    threadId: ThreadId,
+    input: OrchestratorMcpThreadImportInput,
+    createdAt: string,
+  ) =>
+    ImportedHistory.importedMessageEvents({
+      prefix: IMPORT_EVENT_PREFIX,
+      threadId,
+      index: input.messages.length,
+      messageId: threadMoveMessageId(threadId),
+      message: {
+        role: "user",
+        text: "This thread was moved here from another machine.",
+        createdAt,
+        linkedSender: {
+          environmentId: input.source.environmentId,
+          threadId: input.source.threadId,
+          title: input.title,
+        },
+      },
+    });
+
   const importThread: ThreadImportService["Service"]["importThread"] = Effect.fn(
     "ThreadImportService.importThread",
   )(function* (input) {
@@ -160,6 +201,7 @@ const make = Effect.gen(function* () {
               ? { movedSubagentBranches: input.subagentBranches.map(({ branch }) => branch) }
               : {}),
             ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+            ...(input.autoPlaced === true ? { autoPlaced: true } : {}),
             lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
             forkedFrom: null,
             createdAt: now,
@@ -188,6 +230,9 @@ const make = Effect.gen(function* () {
                   payload: thread,
                 },
                 ...historyEvents(threadId, input.messages),
+                ...(input.continuationPrompt === undefined
+                  ? moveEntryEvents(threadId, input, DateTime.formatIso(now))
+                  : []),
               ],
             })
             .pipe(
@@ -232,9 +277,132 @@ const make = Effect.gen(function* () {
         return landed === null;
       }),
     );
+    yield* linkPullRequests(threadId, input);
+    yield* resumeWatches(threadId, input);
     const runId = yield* startContinuation(threadId, input);
+    yield* queueMessages(threadId, input, runId !== null);
     return { threadId, projectId: input.projectId, created, runId };
   });
+
+  /**
+   * Queues the messages still waiting there, in order: the first starts unless a continuation
+   * already runs or Stop held them there. Ids derive from their place, so a retry queues none twice.
+   */
+  const queueMessages = (
+    threadId: ThreadId,
+    input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
+    continuing: boolean,
+  ): Effect.Effect<void> =>
+    Effect.forEach(
+      input.queuedMessages ?? [],
+      (message, index) =>
+        Effect.gen(function* () {
+          const commandId = CommandId.make(`command:thread-import:${threadId}:queued:${index}`);
+          // A retry finds its uploads claimed already; the dispatch they went with stands.
+          if (message.attachments.length > 0 && (yield* threads.hasReceipt(commandId))) return;
+          const claimed =
+            message.attachments.length === 0 || input.attachments === undefined
+              ? { attachments: [], claimedPaths: [] }
+              : yield* input.attachments.claim(threadId, message.attachments);
+          yield* threads
+            .dispatch({
+              type: "message.dispatch",
+              commandId,
+              threadId,
+              messageId: MessageId.make(`${threadId}:queued:${index}`),
+              text: message.text,
+              attachments: claimed.attachments,
+              ...(index === 0 ? { modelSelection: input.modelSelection } : {}),
+              ...(input.queuedMessagesHeld === true ? { queueHeld: true as const } : {}),
+              dispatchMode:
+                index === 0 && !continuing && input.queuedMessagesHeld !== true
+                  ? { type: "start_immediately" }
+                  : { type: "queue_after_active" },
+              createdBy: "user",
+              creationSource: "mcp",
+            })
+            .pipe(
+              Effect.provideService(DispatchModeLimit, {
+                runtimeMode: input.runtimeMode,
+                interactionMode: input.interactionMode,
+              }),
+              Effect.tapError(
+                () => input.attachments?.release(claimed.claimedPaths) ?? Effect.void,
+              ),
+            );
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("thread-import.queued-message-failed", { threadId, index, cause }),
+          ),
+        ),
+      { discard: true },
+    );
+
+  /** Links the pull requests it had there. Ids derive from their place, so a retry links none twice. */
+  const linkPullRequests = (
+    threadId: ThreadId,
+    input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
+  ): Effect.Effect<void> =>
+    Effect.forEach(
+      input.pullRequests ?? [],
+      (link, index) =>
+        threads
+          .dispatch({
+            type: "thread.pull-request.link",
+            commandId: CommandId.make(`command:thread-import:${threadId}:pull-request:${index}`),
+            threadId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            url: link.url,
+            source: link.source,
+            ...(link.repositoryWebUrl === undefined
+              ? {}
+              : { repositoryWebUrl: link.repositoryWebUrl }),
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("thread-import.pull-request-link-failed", {
+                threadId,
+                index,
+                cause,
+              }),
+            ),
+          ),
+      { discard: true },
+    );
+
+  /**
+   * Watches its pull requests from where they were there, so news that came during the move still
+   * wakes it and news it already had does not. A retry finds them watched and changes nothing.
+   */
+  const resumeWatches = (
+    threadId: ThreadId,
+    input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
+  ): Effect.Effect<void> =>
+    Effect.forEach(
+      input.pullRequestWatches ?? [],
+      ({ watch, ...key }, index) =>
+        threads
+          .dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`command:thread-import:${threadId}:watch:${index}`),
+            threadId,
+            ...key,
+            watching: true,
+            resume: watch,
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("thread-import.pull-request-watch-failed", {
+                threadId,
+                index,
+                cause,
+              }),
+            ),
+          ),
+      { discard: true },
+    );
 
   /** Sends the continuation prompt once; a retry replays the same command. */
   const startContinuation = (

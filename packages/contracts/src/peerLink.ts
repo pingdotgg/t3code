@@ -305,6 +305,12 @@ export class ThreadHandoffError extends Schema.TaggedError<ThreadHandoffError>()
   {
     reason: Schema.Literals(["not_found", "refused", "failed", "project_required"]),
     message: Schema.String,
+    /**
+     * Why a move did not start, for a client that retries on its own: `busy` while a subagent
+     * still runs or an agent's request waits on a turn (it can go once they end), `moving` when a
+     * move is already under way.
+     */
+    refusal: Schema.optionalKey(Schema.Literals(["busy", "moving"])),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {}
