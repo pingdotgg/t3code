@@ -250,15 +250,12 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
   const resolvedConfigDir = path.resolve(configDirectory);
   const pluginsDirectory = path.join(resolvedConfigDir, "plugins");
   const configPath = path.join(resolvedConfigDir, "config.json");
-  const inherited = new Map(options?.inherited);
+  const inherited = options?.inherited;
   const plugins = new Map<string, AntigravityPluginEntry>();
+  const shadowed = new Set<string>();
   let preferences: ReadonlyMap<string, boolean> | undefined;
-  if (inherited.size > 0) {
+  if (inherited?.size) {
     preferences = yield* readAntigravityPluginPreferences(configPath);
-    // The profile linker carries a user's enabled override for a plugin that ships disabled.
-    for (const name of inherited.keys()) {
-      if (preferences.get(name) === false) inherited.delete(name);
-    }
   }
   const entries = options?.replacesLegacyLink
     ? undefined
@@ -273,9 +270,7 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
       continue;
     }
     // Like the profile linker, a profile entry shadows a user plugin whose name differs in case.
-    for (const key of inherited.keys()) {
-      if (normalizeName(key) === normalizeName(name)) inherited.delete(key);
-    }
+    shadowed.add(normalizeName(name));
     const entryType = yield* readIfPresent(
       resolveEntryType(fileSystem, directory, type),
       directory,
@@ -293,7 +288,13 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
       skillPaths: manifest.skillPaths,
     });
   }
-  return new Map([...inherited, ...plugins]);
+  // The profile linker carries a user's enabled override for a plugin that ships disabled.
+  for (const [name, plugin] of inherited ?? []) {
+    if (preferences?.get(name) !== false && !shadowed.has(normalizeName(name))) {
+      plugins.set(name, plugin);
+    }
+  }
+  return plugins;
 });
 
 /** Enabled plugins in the user's ~/.gemini, by name, that a profile links and agy then loads. */
