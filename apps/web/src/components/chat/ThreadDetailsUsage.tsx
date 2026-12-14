@@ -89,17 +89,11 @@ export function ThreadDetailsUsage({
   const gt = useGT();
   const m = useMessages();
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const [collapsed, setCollapsed] = useLocalStorage(
-    `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
-    [],
-    CollapsedLimitGroups,
-  );
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
-  if (!resolved && quotas.length === 0) return null;
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
@@ -115,9 +109,27 @@ export function ThreadDetailsUsage({
     })),
     ...quotas.map((quota) => ({ ...quota, driver: provider?.driver })),
   ];
-  const groups = groupBy(rows, ({ driver, accountLabel }) =>
-    JSON.stringify([driver, accountLabel]),
+  const groups = Object.entries(
+    groupBy(rows, ({ driver, accountLabel }) => JSON.stringify([driver, accountLabel])),
+  ).map(([key, group]) => {
+    const limits = group.map(({ key, window }) => ({
+      key,
+      reading: limitReading(window, now, showUsed),
+    }));
+    // Claude also reports model-specific windows as weekly.
+    const weekly = limits.find(
+      ({ reading }) =>
+        reading.weeklyMembers &&
+        (group[0].driver !== "claudeAgent" || reading.window.id === "seven_day"),
+    );
+    return { key, group, limits, weekly };
+  });
+  const [collapsed, setCollapsed] = useLocalStorage(
+    `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
+    groups.flatMap(({ key, weekly }) => (weekly ? [key] : [])),
+    CollapsedLimitGroups,
   );
+  if (!resolved && quotas.length === 0) return null;
 
   return (
     <ThreadDetailsSection
@@ -149,18 +161,14 @@ export function ThreadDetailsUsage({
             opensUsage
           />
         ) : null}
-        {Object.entries(groups).map(([key, group]) => {
+        {groups.map(({ key, group, limits, weekly }) => {
           const { driver, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;
           const label =
             (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
           const count = pool?.columns.length ?? 1;
-          const limits = group.map(({ key, window }) => ({
-            key,
-            reading: limitReading(window, now, showUsed),
-          }));
-          const summary = limits.length > 3 ? limits.slice(0, 2) : limits;
+          const summary = weekly ? [weekly] : limits.length > 3 ? limits.slice(0, 2) : limits;
           return (
             <Collapsible
               key={key}
@@ -201,15 +209,26 @@ export function ThreadDetailsUsage({
                     </span>
                   ) : null}
                 </span>
-                <span className="ms-auto flex shrink-0 items-center gap-2">
+                <span
+                  className={cn(
+                    "flex shrink-0 items-center gap-2",
+                    weekly ? "-ms-1.5 grow" : "ms-auto",
+                  )}
+                >
                   <span className="flex items-center gap-3 text-xs tabular-nums group-aria-expanded/limits:hidden">
                     {summary.map(({ key, reading: { window, displayed, tone } }) => (
                       <span key={key} className={limitValueColor(tone)}>
-                        <span className="sr-only">{window.label} </span>
+                        {weekly ? (
+                          <span className="font-normal text-muted-foreground">
+                            · {window.label} ·{" "}
+                          </span>
+                        ) : (
+                          <span className="sr-only">{window.label} </span>
+                        )}
                         {displayed}%
                       </span>
                     ))}
-                    {summary.length < limits.length ? (
+                    {!weekly && summary.length < limits.length ? (
                       <span className="text-muted-foreground">
                         +{limits.length - summary.length}
                       </span>
@@ -224,7 +243,7 @@ export function ThreadDetailsUsage({
                     aria-hidden
                     className={cn(
                       THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-                      "-rotate-90 transition-transform group-aria-expanded/limits:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/limits:rotate-90",
+                      "ms-auto -rotate-90 transition-transform group-aria-expanded/limits:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/limits:rotate-90",
                     )}
                   />
                 </span>
@@ -232,12 +251,12 @@ export function ThreadDetailsUsage({
               <CollapsiblePanel>
                 <div className="mx-1 flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
                   {limits.flatMap(({ key, reading }) => {
-                    const { pool } = reading;
+                    const { weeklyMembers } = reading;
                     const props = { anchor: limitsRef, now, showUsed, accountLabel };
-                    if (pool?.kind !== "weekly" || pool.columns.length === 1) {
+                    if (!weeklyMembers) {
                       return <LimitRow key={key} {...props} reading={reading} />;
                     }
-                    return pool.members.map((member) => (
+                    return weeklyMembers.map((member) => (
                       <LimitRow
                         key={JSON.stringify([key, member.account.key])}
                         {...props}
@@ -384,7 +403,16 @@ function limitReading(
   showUsed: boolean,
 ) {
   const pool = "members" in window ? window : null;
-  const left = pool ? pool.remainingPercent : remainingPercent(window);
+  const weeklyMembers =
+    pool?.kind === "weekly" && pool.columns.length > 1
+      ? pool.columns.filter((column) => column.window !== null)
+      : null;
+  let left = pool ? pool.remainingPercent : remainingPercent(window);
+  if (weeklyMembers) {
+    // The Usage page weights some plans by capacity. Here each reporting account counts once.
+    const used = weeklyMembers.reduce((sum, member) => sum + member.window.usedPercent, 0);
+    left = Math.round(100 - used / weeklyMembers.length);
+  }
   const displayed = usageLimitDisplayPercent(left, showUsed);
   const pace = pool ? pool.pace : paceOf(window, now);
   const timeLeft = pool ? pool.paceRemainingPercent : paceRemainingPercent(window, now);
@@ -394,7 +422,7 @@ function limitReading(
   const ahead =
     pace === "ahead" && left > 0 && untilReset !== null && left < untilReset && untilReset < 100;
   const tone = limitTone(left, ahead);
-  return { window, pool, left, displayed, pace, timeLeft, next, ahead, tone };
+  return { window, pool, weeklyMembers, left, displayed, pace, timeLeft, next, ahead, tone };
 }
 
 function limitValueColor(tone: UsageTone) {
