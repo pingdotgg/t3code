@@ -72,8 +72,17 @@ function matchRanges(text: string, matcher: RegExp | undefined): ReadonlyArray<S
 
 function MatchedLine(props: { readonly text: string; readonly matcher: RegExp | undefined }) {
   const ranges = matchRanges(props.text, props.matcher);
-  if (ranges.length === 0) return props.text;
-  return splitSearchText(props.text, ranges).map((part) =>
+  const trimmedStart = props.text.trimStart();
+  const text = trimmedStart.trimEnd();
+  if (ranges.length === 0) return text;
+
+  const offset = props.text.length - trimmedStart.length;
+  const visibleRanges = ranges.flatMap((range) => {
+    const start = Math.max(0, range.start - offset);
+    const end = Math.min(text.length, range.end - offset);
+    return start < end ? [{ start, end }] : [];
+  });
+  return splitSearchText(text, visibleRanges).map((part) =>
     part.highlighted ? (
       <mark key={part.start} className="rounded-xs bg-warning/20 text-foreground">
         {part.text}
@@ -107,9 +116,7 @@ export function FileSearchResults(props: {
 
   const matcher = patternMatcher(
     props.pattern,
-    props.results.flatMap((result) =>
-      result.line === undefined ? [] : [result.preview?.trim() ?? ""],
-    ),
+    props.results.flatMap((result) => (result.line === undefined ? [] : [result.preview ?? ""])),
   );
   return (
     <div
@@ -158,7 +165,7 @@ export function FileSearchResults(props: {
                       {result.line}
                     </span>
                     <span className="line-clamp-3 break-words whitespace-pre-wrap text-muted-foreground">
-                      <MatchedLine text={result.preview?.trim() ?? ""} matcher={matcher} />
+                      <MatchedLine text={result.preview ?? ""} matcher={matcher} />
                     </span>
                   </div>
                 ))}
