@@ -3,6 +3,23 @@
   "0af704cd65240054": "Cue couldn't start{reason}. Reinstall the latest version, and if that doesn't help, send us the log at {logDir}.\n\nStep: {stage}",
   "2ea77d179483642d": "Cue couldn't start{reason}. Reinstall the latest version, and if that doesn't help, send us the log.\n\nStep: {stage}",
   "166aaf06fd5021ce": "Dieses Cue-Home ist nicht verfügbar",
+  "a296e790f9a214aa": ["Zu ", ["requestedApp"], " wechseln?"],
+  "0ce4afa127b42905": [
+    "Beim Wechsel wird ",
+    ["runningApp"],
+    " geschlossen. Befehle in lokalen Terminals werden beendet, und laufende Agenten können unterbrochen werden."
+  ],
+  "ca6445ddae9080f7": ["Zu ", ["requestedApp"], " wechseln"],
+  "744985ab3a0d1e4e": "Abbrechen",
+  "a1f25b9eb19f653d": ["Wechsel zu ", ["requestedApp"], " nicht möglich"],
+  "e596d72661bcd5cc": "Prüfe, ob die App noch installiert ist und du sie öffnen darfst.",
+  "bc6141a0927f0417": [
+    "Nach dieser Meldung wird ",
+    ["runningApp"],
+    " geschlossen. Öffne ",
+    ["requestedApp"],
+    " selbst, um fortzufahren."
+  ],
   "0432a1d84a0b9b8a": "Enter the root URL of a running Cue development server on this device, your LAN or your tailnet.",
   "be9c862bf6362cf6": "Gib den vollständigen Pfad zu einem Build-Ordner mit index.html ein.",
   "2fcf62b16083c240": "Die Frontend-Einstellung konnte nicht gespeichert werden",
@@ -10,118 +27,69 @@
   "0d4569fb5cff90e0": "Nach einer neueren Version wird gesucht…",
   "be924a534cb8ecc5": [
     "Version ",
-    [
-      "version"
-    ],
+    ["version"],
     " ist verfügbar. Sie enthält möglicherweise eine Korrektur."
   ],
-  "72dea87608e4858d": [
-    "Auf ",
-    [
-      "version"
-    ],
-    " aktualisieren"
-  ],
+  "72dea87608e4858d": ["Auf ", ["version"], " aktualisieren"],
   "c8c46d877ff28657": [
-    [
-      "version"
-    ],
+    ["version"],
     " wird heruntergeladen. Cue startet neu, wenn der Download fertig ist."
   ],
   "323b3dd40a1998b3": [
-    [
-      "version"
-    ],
+    ["version"],
     " wird heruntergeladen (",
-    [
-      "percent"
-    ],
+    ["percent"],
     " %). Cue startet neu, wenn der Download fertig ist."
   ],
-  "bf2b26aeee1552f1": [
-    "Version ",
-    [
-      "version"
-    ],
-    " lief auf diesem Computer korrekt. Lade sie herunter und installiere sie, um zurückzuwechseln."
-  ],
-  "518893f91e445430": [
-    [
-      "version"
-    ],
-    " herunterladen"
-  ],
-  "60372d4553a730fd": "Hol dir eine andere Version von der Release-Seite.",
+  "542df728e6d87def": "Auf der Releases-Seite findest du Updates.",
   "c53bda742e62e95f": "Releases öffnen",
   "c4a4e3f32e7c865f": "Die verwaltete Richtlinie deiner Organisation hat den Start von Cue verhindert. Sende die folgenden Details an deinen IT-Administrator.",
+  "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
+  "466b8c158589c3b4": [
+    "Version ",
+    ["version"],
+    ". Cue versucht es im Hintergrund erneut. Logs: ",
+    ["logDir"]
+  ],
   "56da915de651d053": "Cue konnte nicht starten",
   "2a1bb6d6e945a5e9": "Details kopieren",
   "36376190a4b2e0fa": "Beenden",
   "8ac85f6f6b935f15": "Der Server hat keine Ausgabe geschrieben.",
-  "466b8c158589c3b4": [
-    "Version ",
-    [
-      "version"
-    ],
-    ". Cue versucht es im Hintergrund erneut. Logs: ",
-    [
-      "logDir"
-    ]
-  ],
+  "b0c97ba840743b16": "This version of Cue does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
   "b3b32bfa7854fcce": "WSL isn't available",
   "6c3c34f7555101f9": "Cue couldn't start in WSL ({reason}), so it's running on Windows for this launch. It tries WSL again the next time the app starts.",
   "1ac9ad9a0d7df214": "Cue couldn't start in WSL ({reason}), so it's running on Windows for now. Fix WSL, then turn it back on in Settings > Sharing & access.",
   "427c56f43d4d6f0c": "Another Cue server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `cue update`. If the older launcher cannot update, run `cue service uninstall` and optionally reinstall with `cue service install` from a current CLI. Get the current CLI from https://github.com/ImLukeF/cue/releases if `cue` is missing or outdated, and pass `--base-dir` with the service's Cue home to each command. Then reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server.",
   "24dddab337fe9d90": [
     "The Cue background service is using this Cue home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     ", version ",
-    [
-      "version"
-    ],
+    ["version"],
     "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "ac37d96bf35d0a7a": [
     "The Cue background service is using this Cue home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "7c0ca541577e6847": [
     "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     ", version ",
-    [
-      "version"
-    ],
+    ["version"],
     "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "c51f559c5d182039": [
     "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "90ccaf218f2b1927": "Bildschirmaufnahme einrichten",
@@ -133,209 +101,83 @@
   "8930286b4c6e67d8": "Keine vertrauenswürdige Stelle hat dieses Zertifikat ausgestellt.",
   "fafa28a9a0c86ad8": "Dieses Zertifikat gilt nicht für diese Adresse.",
   "534feb3050ddeb82": "Dieses Zertifikat ist abgelaufen oder noch nicht gültig.",
-  "b5c3a0e2519a5be0": [
-    [
-      "origin"
-    ],
-    " möchte deine Kamera und dein Mikrofon verwenden"
-  ],
-  "b1ae3d5ae4066f18": [
-    [
-      "origin"
-    ],
-    " möchte dein Mikrofon verwenden"
-  ],
-  "fae6dfa023d0a4a4": [
-    [
-      "origin"
-    ],
-    " möchte deine Kamera verwenden"
-  ],
+  "b5c3a0e2519a5be0": [["origin"], " möchte deine Kamera und dein Mikrofon verwenden"],
+  "b1ae3d5ae4066f18": [["origin"], " möchte dein Mikrofon verwenden"],
+  "fae6dfa023d0a4a4": [["origin"], " möchte deine Kamera verwenden"],
   "96d7b730a5816ed0": "macOS hat Cue den Zugriff auf deine Kamera und dein Mikrofon verweigert",
   "ef19d58254ba7fa0": "macOS hat Cue den Zugriff auf dein Mikrofon verweigert",
   "67ad4ef0750185b7": "macOS hat Cue den Zugriff auf deine Kamera verweigert",
   "c345d00924a92be1": "Öffnen",
-  "744985ab3a0d1e4e": "Abbrechen",
-  "7fbe6d61df6b59b8": [
-    "Diesen ",
-    [
-      "protocol"
-    ],
-    "-Link öffnen?"
-  ],
-  "e2bde7802b0fb8b2": [
-    "Eine Seite im Browser möchte eine andere Anwendung öffnen:\n\n",
-    [
-      "url"
-    ]
-  ],
+  "7fbe6d61df6b59b8": ["Diesen ", ["protocol"], "-Link öffnen?"],
+  "e2bde7802b0fb8b2": ["Eine Seite im Browser möchte eine andere Anwendung öffnen:\n\n", ["url"]],
   "c4e4ae0b8fe1b147": "Vertrauen und merken",
-  "1c99bdb4ea717497": [
-    [
-      "host"
-    ],
-    " hat ein nicht vertrauenswürdiges Zertifikat"
-  ],
-  "cf80c5ce72c27154": [
-    "Ausgestellt für: ",
-    [
-      "name"
-    ]
-  ],
-  "b6276c40af82225c": [
-    "Ausgestellt von: ",
-    [
-      "name"
-    ]
-  ],
-  "d6aea91e5a2a33c0": [
-    "Gültig: ",
-    [
-      "start"
-    ],
-    " – ",
-    [
-      "end"
-    ]
-  ],
-  "b6885e2f5a4dda1a": [
-    "Fingerabdruck: ",
-    [
-      "fingerprint"
-    ]
-  ],
+  "1c99bdb4ea717497": [["host"], " hat ein nicht vertrauenswürdiges Zertifikat"],
+  "cf80c5ce72c27154": ["Ausgestellt für: ", ["name"]],
+  "b6276c40af82225c": ["Ausgestellt von: ", ["name"]],
+  "d6aea91e5a2a33c0": ["Gültig: ", ["start"], " – ", ["end"]],
+  "b6885e2f5a4dda1a": ["Fingerabdruck: ", ["fingerprint"]],
   "adb80c5e0028772a": "Vertraue ihm nur, wenn du weißt, dass dieses Zertifikat zur Website gehört. Beim Löschen der Cookies dieses Browserprofils wird es vergessen.",
-  "08b5d738539b7463": [
-    "Dem Zertifikat für ",
-    [
-      "host"
-    ],
-    " konnte nicht vertraut werden"
-  ],
+  "08b5d738539b7463": ["Dem Zertifikat für ", ["host"], " konnte nicht vertraut werden"],
   "4dfc6791eca1272b": "Cue konnte diese Genehmigung nicht speichern, daher bleibt die Seite blockiert. Prüfe, ob die Festplatte voll ist und ob ihr Datenordner beschreibbar ist, und versuche es dann erneut.",
   "68efd8afc5acda41": "Erlauben",
   "b99b41c2bbd45a69": "Blockieren",
-  "50f30c68d9047924": [
-    [
-      "origin"
-    ],
-    " möchte deinen Standort erfahren"
-  ],
-  "d2531b5fc19c58b3": [
-    [
-      "origin"
-    ],
-    " möchte in die Zwischenablage kopierte Texte und Bilder sehen"
-  ],
+  "50f30c68d9047924": [["origin"], " möchte deinen Standort erfahren"],
+  "d2531b5fc19c58b3": [["origin"], " möchte in die Zwischenablage kopierte Texte und Bilder sehen"],
   "b413b6902ef39fb7": "Erlaube Cue unter Systemeinstellungen › Datenschutz & Sicherheit und starte Cue dann neu.",
   "3dc72d36f773ee32": "Verlassen",
   "21da1557b49dac2b": "Bleiben",
   "91e43e48467582a4": "Diese Seite verlassen?",
   "024cc23f99870bbd": "Deine Änderungen werden möglicherweise nicht gespeichert.",
-  "2605288cfd106cc8": [
-    "Vorschau · ",
-    [
-      "title"
-    ]
-  ],
+  "2605288cfd106cc8": ["Vorschau · ", ["title"]],
   "5fc83e63e028cfed": "Browservorschau",
   "9a977b37cce7d9ea": "Unbenannter Passkey",
   "8cfcc2b2943aae3e": "Passkey auswählen",
+  "1cf3eda3c00343a1": "Falls du ein AppImage entpackt hast, ändere das Ziel deiner Verknüpfung auf die ursprüngliche AppImage-Datei oder installiere unter Ubuntu oder Debian das .deb-Paket. Bei einer Installation über einen Paketmanager nutze diesen für Updates.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Du bist auf dem neuesten Stand!",
-  "1036cca19943d098": [
-    "Cue ",
-    [
-      "version"
-    ],
-    " ist derzeit die neueste verfügbare Version."
-  ],
+  "1036cca19943d098": ["Cue ", ["version"], " ist derzeit die neueste verfügbare Version."],
+  "c38ec1ad5100c82e": "Manuelles Update erforderlich",
+  "a95f264b06e5e3af": ["Cue ", ["version"], " ist verfügbar."],
+  "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
+  "9836bb67559ddebc": "Downloads öffnen",
+  "e821adbeb7085e2f": "Später",
   "bc180ba81f137d59": "Update verfügbar",
   "b425aa9e1230a06d": "Eine neue Version von Cue ist verfügbar.",
-  "a95f264b06e5e3af": [
-    "Cue ",
-    [
-      "version"
-    ],
-    " ist verfügbar."
-  ],
-  "6825ce1153db26bf": [
-    "Du verwendest Cue ",
-    [
-      "version"
-    ],
-    "."
-  ],
+  "6825ce1153db26bf": ["Du verwendest Cue ", ["version"], "."],
   "716c7a6c7bba40ad": "Herunterladen",
-  "e821adbeb7085e2f": "Später",
   "6b1b0f96f8c91702": "Update wird heruntergeladen",
   "7e234e0be400ae76": "Eine neue Version von Cue wird bereits heruntergeladen.",
-  "5adebb44c2a9d68c": [
-    "Cue ",
-    [
-      "version"
-    ],
-    " wird bereits heruntergeladen."
-  ],
+  "5adebb44c2a9d68c": ["Cue ", ["version"], " wird bereits heruntergeladen."],
   "e53efea34895f488": "Update bereit",
   "c1bb1e6f10aea253": "Eine neue Version von Cue ist bereit zur Installation.",
-  "8fb44b9a0c10b12f": [
-    "Cue ",
-    [
-      "version"
-    ],
-    " ist bereit zur Installation."
-  ],
+  "8fb44b9a0c10b12f": ["Cue ", ["version"], " ist bereit zur Installation."],
   "a62432225a27e5c5": "Cue startet zur Installation neu. Laufende Aufgaben werden unterbrochen.",
   "2a756fa33474e953": "Neu starten",
   "ff98238d55935e08": "Suche nach Updates fehlgeschlagen",
   "fd5639b545281ae6": "Es konnte nicht nach Updates gesucht werden.",
   "e370358afa225f8f": [
     "Dieser ",
-    [
-      "build"
-    ],
+    ["build"],
     "-Build kann sich über den Kanal ",
-    [
-      "saved"
-    ],
+    ["saved"],
     " nicht selbst aktualisieren. Stelle den Update-Kanal wieder auf ",
-    [
-      "build"
-    ],
+    ["build"],
     " um oder nutze Review neben Update-Kanal, um den Wechsel zu ",
-    [
-      "saved"
-    ],
+    ["saved"],
     " erneut zu versuchen."
   ],
   "1f5f812f6dfbddce": "Ein unbekannter Fehler ist aufgetreten. Bitte versuche es später erneut.",
   "21f3082feec7a4a3": "Updates nicht verfügbar",
   "f50c240922fc42a6": "Automatische Updates sind derzeit nicht verfügbar.",
-  "461d2709ee66419a": [
-    "Über ",
-    [
-      "appName"
-    ]
-  ],
+  "461d2709ee66419a": ["Über ", ["appName"]],
   "7899be6b2ab267c9": "Nach Updates suchen...",
   "87111169e6f002e4": "Einstellungen...",
   "4a68edd86ac8138e": "Dienste",
-  "ea5807311cde5ccb": [
-    [
-      "appName"
-    ],
-    " ausblenden"
-  ],
+  "ea5807311cde5ccb": [["appName"], " ausblenden"],
   "ed6261c81e85b1be": "Andere ausblenden",
   "683ee862a8f20cb3": "Alle einblenden",
-  "3b81d07d6c446645": [
-    [
-      "appName"
-    ],
-    " beenden"
-  ],
+  "3b81d07d6c446645": [["appName"], " beenden"],
   "0d91c5bf1f88e860": "Datei",
   "3d4f5cfdfbc1ee83": "Entwicklertools schließen",
   "2fc9e196cf9b50a6": "Fenster schließen",
@@ -394,196 +236,5 @@
   "699e785bd8e7ccee": "E-Mail-Adresse kopieren",
   "7b82ecc522028dbb": "Bild kopieren",
   "a99041bf11de0677": "Desktop-Konfiguration",
-  "4188ef53a7b02ef1": "Bilder",
-  "eb8939d7f18bd058": "T3 Code konnte nicht gestartet werden",
-  "eb7a98801da6a8d7": "Dieses T3-Home ist nicht verfügbar",
-  "a296e790f9a214aa": [
-    "Zu ",
-    [
-      "requestedApp"
-    ],
-    " wechseln?"
-  ],
-  "0ce4afa127b42905": [
-    "Beim Wechsel wird ",
-    [
-      "runningApp"
-    ],
-    " geschlossen. Befehle in lokalen Terminals werden beendet, und laufende Agenten können unterbrochen werden."
-  ],
-  "ca6445ddae9080f7": [
-    "Zu ",
-    [
-      "requestedApp"
-    ],
-    " wechseln"
-  ],
-  "a1f25b9eb19f653d": [
-    "Wechsel zu ",
-    [
-      "requestedApp"
-    ],
-    " nicht möglich"
-  ],
-  "e596d72661bcd5cc": "Prüfe, ob die App noch installiert ist und du sie öffnen darfst.",
-  "bc6141a0927f0417": [
-    "Nach dieser Meldung wird ",
-    [
-      "runningApp"
-    ],
-    " geschlossen. Öffne ",
-    [
-      "requestedApp"
-    ],
-    " selbst, um fortzufahren."
-  ],
-  "64e0499bb84f2dbc": "Gib die Basis-URL eines laufenden T3 Code-Entwicklungsservers auf diesem Gerät, im LAN oder im Tailnet ein.",
-  "f5d6ce2d99bfd656": [
-    [
-      "version"
-    ],
-    " wird heruntergeladen. T3 Code startet neu, wenn der Download fertig ist."
-  ],
-  "0bd4046617777107": [
-    [
-      "version"
-    ],
-    " wird heruntergeladen (",
-    [
-      "percent"
-    ],
-    " %). T3 Code startet neu, wenn der Download fertig ist."
-  ],
-  "542df728e6d87def": "Auf der Releases-Seite findest du Updates.",
-  "d9798df2bfdb7606": "Die verwaltete Richtlinie deiner Organisation hat den Start von T3 Code verhindert. Sende die folgenden Details an deinen IT-Administrator.",
-  "1b72f23fba113a64": "Diese Version von T3 Code unterstützt den Migrationsverlauf der Datenbank nicht. Verwende den Build, der zuletzt in die Datenbank geschrieben hat, oder installiere ein kompatibles Update.",
-  "c92718b6fe31d19d": "T3 Code konnte nicht starten",
-  "4b99117c06a10209": [
-    "Version ",
-    [
-      "version"
-    ],
-    ". Logs: ",
-    [
-      "logDir"
-    ]
-  ],
-  "c7854618856ecd2f": [
-    "Version ",
-    [
-      "version"
-    ],
-    ". T3 Code versucht es im Hintergrund erneut. Logs: ",
-    [
-      "logDir"
-    ]
-  ],
-  "4f12f349194f1c68": "Das WSL-Backend ist weiterhin nicht verfügbar",
-  "1f0546c43b56fda7": "T3 Code verwendet für diesen Start das Windows-Backend und versucht es beim nächsten App-Start erneut mit WSL.",
-  "1d2cdba7f33a334f": "Das WSL-Backend konnte nicht starten",
-  "c3833e8fb4e7d79b": "Es wird auf das Windows-Backend ausgewichen, damit T3 Code sich öffnen kann. Aktiviere das WSL-Backend unter Einstellungen > Freigabe & Zugriff wieder, sobald die WSL-Distribution repariert ist.",
-  "f2fcf18e12c0e62e": "Ein anderer T3-Code-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3 update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3 service uninstall` aus und installiere ihn optional mit `t3 service install` aus einer aktuellen CLI neu. Verwende `npx t3@latest`, wenn `t3` fehlt oder veraltet ist, und übergib jedem Befehl `--base-dir` mit dem T3-Home des Dienstes. Öffne T3 Code dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln.",
-  "f8a451b31416092a": [
-    "Der T3-Code-Hintergrunddienst verwendet dieses T3-Home (PID ",
-    [
-      "pid"
-    ],
-    ", Port ",
-    [
-      "port"
-    ],
-    ", Version ",
-    [
-      "version"
-    ],
-    "). Stoppe ihn mit `t3 service uninstall` und übergib dabei `--base-dir` mit diesem T3-Home, und öffne T3 Code dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
-  ],
-  "d330689bf4d09b3c": [
-    "Der T3-Code-Hintergrunddienst verwendet dieses T3-Home (PID ",
-    [
-      "pid"
-    ],
-    ", Port ",
-    [
-      "port"
-    ],
-    "). Stoppe ihn mit `t3 service uninstall` und übergib dabei `--base-dir` mit diesem T3-Home, und öffne T3 Code dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
-  ],
-  "57a607f86f2e172e": [
-    "Ein anderer T3-Code-Server (zum Beispiel `t3 serve` oder einer, der über SSH gestartet wurde) verwendet dieses T3-Home (PID ",
-    [
-      "pid"
-    ],
-    ", Port ",
-    [
-      "port"
-    ],
-    ", Version ",
-    [
-      "version"
-    ],
-    "). Wenn eine T3-Code-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne T3 Code erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
-  ],
-  "ced465c680b76749": [
-    "Ein anderer T3-Code-Server (zum Beispiel `t3 serve` oder einer, der über SSH gestartet wurde) verwendet dieses T3-Home (PID ",
-    [
-      "pid"
-    ],
-    ", Port ",
-    [
-      "port"
-    ],
-    "). Wenn eine T3-Code-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne T3 Code erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
-  ],
-  "66f4021184b218f3": "↑ Ziehe T3 Code in die Liste oben",
-  "0ba0dfc92fae4ea6": "Ziehe T3 Code in die Systemeinstellungen oder klicke, um es im Finder anzuzeigen",
-  "30a8ef3bc97aaaae": "macOS hat T3 Code den Zugriff auf deine Kamera und dein Mikrofon verweigert",
-  "124158efd50f261b": "macOS hat T3 Code den Zugriff auf dein Mikrofon verweigert",
-  "f000bce73720651f": "macOS hat T3 Code den Zugriff auf deine Kamera verweigert",
-  "ee00a5e4bf95c9bf": "T3 Code konnte diese Genehmigung nicht speichern, daher bleibt die Seite blockiert. Prüfe, ob die Festplatte voll ist und ob ihr Datenordner beschreibbar ist, und versuche es dann erneut.",
-  "3e5d36d1fd7f2bf4": "Erlaube T3 Code unter Systemeinstellungen › Datenschutz & Sicherheit und starte T3 Code dann neu.",
-  "1cf3eda3c00343a1": "Falls du ein AppImage entpackt hast, ändere das Ziel deiner Verknüpfung auf die ursprüngliche AppImage-Datei oder installiere unter Ubuntu oder Debian das .deb-Paket. Bei einer Installation über einen Paketmanager nutze diesen für Updates.",
-  "8fad8b3d58041567": [
-    "T3 Code ",
-    [
-      "version"
-    ],
-    " ist derzeit die neueste verfügbare Version."
-  ],
-  "a26766a65f6111e3": "Eine neue Version von T3 Code ist verfügbar.",
-  "e63b9fa18a099b0c": [
-    "T3 Code ",
-    [
-      "version"
-    ],
-    " ist verfügbar."
-  ],
-  "ea99dc48faea2f7d": [
-    "Du verwendest T3 Code ",
-    [
-      "version"
-    ],
-    "."
-  ],
-  "c9d7dc5db1cde9e3": "Eine neue Version von T3 Code wird bereits heruntergeladen.",
-  "5145d26d268fab9c": [
-    "T3 Code ",
-    [
-      "version"
-    ],
-    " wird bereits heruntergeladen."
-  ],
-  "5565c71b971fc3dd": "Eine neue Version von T3 Code ist bereit zur Installation.",
-  "302750b9666e25e9": [
-    "T3 Code ",
-    [
-      "version"
-    ],
-    " ist bereit zur Installation."
-  ],
-  "20e91b9d22c2f46f": "T3 Code startet zur Installation neu. Laufende Aufgaben werden unterbrochen.",
-  "a2177e063575e325": "T3 Code lädt dieses Frontend beim Start. Über „Ansicht“ kannst du jederzeit zurückwechseln.",
-  "c38ec1ad5100c82e": "Manuelles Update erforderlich",
-  "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
-  "9836bb67559ddebc": "Downloads öffnen"
+  "4188ef53a7b02ef1": "Bilder"
 }
