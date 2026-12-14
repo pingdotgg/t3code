@@ -20,11 +20,11 @@ import {
   decodeAcpReplayTranscript,
   makeAcpReplayCompletenessAssertion,
   makeAcpReplayRuntime,
-} from "./AcpAdapterV2.testkit.ts";
+} from "./AcpAdapter.testkit.ts";
 import {
   ACP_REGISTRY_DEFAULT_INSTANCE_ID,
   ACP_REGISTRY_PROVIDER,
-  makeAcpRegistryAdapterV2,
+  makeAcpRegistryAdapter,
 } from "@t3tools/provider-acp-registry/testing";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 
@@ -33,13 +33,15 @@ const REPLAY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
   authMethodId: "replay",
 });
 
+const unusedCatalogMethod = () => Effect.die("ACP registry catalog must not run during replay");
+
 export function layerAcpRegistryProviderAdapterRegistryReplay(
   transcript: AcpReplayTranscript,
   options: {
     readonly replayGate?: ProviderReplayGate;
     /** The server always supplies these; the adapter follows ACP v2 work state only with them. */
     readonly continuationRequests?: Parameters<
-      typeof makeAcpRegistryAdapterV2
+      typeof makeAcpRegistryAdapter
     >[0]["continuationRequests"];
   } = {},
 ) {
@@ -62,7 +64,7 @@ export function layerAcpRegistryProviderAdapterRegistryReplay(
       const scriptPath = yield* path
         .fromFileUrl(new URL("../../../scripts/acp-replay-agent.ts", import.meta.url))
         .pipe(Effect.orDie);
-      const adapter = yield* makeAcpRegistryAdapterV2({
+      const adapter = yield* makeAcpRegistryAdapter({
         instanceId: ACP_REGISTRY_DEFAULT_INSTANCE_ID,
         settings: REPLAY_SETTINGS,
         environment: {},
@@ -87,9 +89,18 @@ export function layerAcpRegistryProviderAdapterRegistryReplay(
       Layer.mergeAll(
         layerHost,
         IdAllocator.layer,
-        Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
-          resolve: () => Effect.die("ACP registry resolver must not run during replay"),
-        }),
+        Layer.succeed(
+          AcpRegistrySupport.AcpRegistryCatalog,
+          AcpRegistrySupport.AcpRegistryCatalog.of({
+            search: unusedCatalogMethod,
+            prepare: unusedCatalogMethod,
+            refreshIndex: unusedCatalogMethod,
+            invalidateIndex: unusedCatalogMethod,
+            inspect: unusedCatalogMethod,
+            resolve: () => Effect.die("ACP registry resolver must not run during replay"),
+            uninstallManagedBinary: unusedCatalogMethod,
+          }),
+        ),
       ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
     // Held inbound lines must not outlive the scenario and wedge teardown.

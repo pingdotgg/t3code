@@ -294,6 +294,7 @@ describe("composer rich text document model", () => {
     "1. ordered\n   - bullet child\n2. next",
     "- [ ] task\n- bullet after",
     "para\n- item\n\npara",
+    "para\n\n\n2. after an extra blank",
     "- item\n\n- after a blank",
     "- item one\n```ts\ncode\n```\n- item two",
   ])("round-trips the list %s through a real ProseMirror document", (value) => {
@@ -550,6 +551,11 @@ describe("pasting into a path query", () => {
       expect(serializeEditorDoc(doc).value).toBe(`Open @${path}`);
     },
   );
+
+  it("sends pasted double underscores as pasted", () => {
+    const pasted = "#if defined(__i386__) || defined(__x86_64__)";
+    expect(serializeEditorDoc(paste("", pasted, false)).value).toBe(pasted);
+  });
 });
 
 describe("caret stops at styled edges", () => {
