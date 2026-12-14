@@ -1,4 +1,4 @@
-import { scoreNativeCommandSkill } from "@t3tools/client-runtime/providerSkills";
+import { isExplicitSkillQuery } from "@t3tools/client-runtime/providerSkills";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -44,6 +44,13 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
     return "skill".startsWith(query) ? Number.MAX_SAFE_INTEGER : null;
   }
 
+  if (
+    item.type === "provider-slash-command" &&
+    item.command.menuSkill &&
+    isExplicitSkillQuery(query)
+  ) {
+    return null;
+  }
   const primaryValue =
     item.type === "slash-command"
       ? item.command.toLowerCase()
@@ -52,8 +59,8 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
   const commandQuery = query.normalize("NFC");
 
   const scores = [
-    item.type === "provider-slash-command"
-      ? scoreNativeCommandSkill(item.command, query, scoreProviderSkill)
+    item.type === "provider-slash-command" && item.command.menuSkill
+      ? scoreProviderSkill(item.command.menuSkill, query)
       : null,
     scoreQueryMatch({
       value: primaryValue,

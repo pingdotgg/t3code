@@ -60,16 +60,32 @@ export function getProviderSkillsForSlashMenu(
 
 export type ProviderSlashMenuCommand = ServerProviderSlashCommand & {
   readonly menuSkill?: ServerProviderSkill;
+  /** Display only. Searching this label as command text can shadow an explicit skill. */
+  readonly menuDescription?: string;
 };
 
-/** Only implicit searches can promote a skill match to its native command. */
-export function scoreNativeCommandSkill(
-  command: ProviderSlashMenuCommand,
+export function isExplicitSkillQuery(query: string): boolean {
+  return query === "skill" || query.startsWith("skill:");
+}
+
+/** Keep direct command matches in provider order, then rank matches found through skills. */
+export function matchingProviderSlashCommands(
+  commands: ReadonlyArray<ProviderSlashMenuCommand>,
   query: string,
   scoreSkill: (skill: ServerProviderSkill, query: string) => number | null,
-): number | null {
-  if (!command.menuSkill || query === "skill" || query.startsWith("skill:")) return null;
-  return scoreSkill(command.menuSkill, query);
+): ProviderSlashMenuCommand[] {
+  const direct: ProviderSlashMenuCommand[] = [];
+  const promoted: Array<{ command: ProviderSlashMenuCommand; score: number }> = [];
+  for (const command of commands) {
+    if (command.menuSkill && isExplicitSkillQuery(query)) continue;
+    if (command.name.toLowerCase().includes(query)) {
+      direct.push(command);
+    } else if (command.menuSkill) {
+      const score = scoreSkill(command.menuSkill, query);
+      if (score !== null) promoted.push({ command, score });
+    }
+  }
+  return direct.concat(promoted.sort((a, b) => a.score - b.score).map(({ command }) => command));
 }
 
 /**
@@ -102,7 +118,7 @@ export function getProviderSlashCommandsForSlashMenu(
       ...command,
       menuSkill,
       ...(label && label !== menuSkill.name && !detail?.includes(label)
-        ? { description: detail ? `${label} · ${detail}` : label }
+        ? { menuDescription: detail ? `${label} · ${detail}` : label }
         : {}),
     };
   });

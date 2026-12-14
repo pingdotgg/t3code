@@ -17,7 +17,7 @@ import {
   dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
-  scoreNativeCommandSkill,
+  matchingProviderSlashCommands,
   isProviderSkillUserInvocable,
   providerSkillSearchText,
   type ProviderSkillSourceKind,
@@ -305,13 +305,7 @@ function slashItems(input: {
       visibleSkills,
       input.provider.driver,
     );
-    for (const command of commands) {
-      if (
-        !command.name.toLowerCase().includes(query) &&
-        scoreNativeCommandSkill(command, query, scoreSlashSkillQuery) === null
-      ) {
-        continue;
-      }
+    for (const command of matchingProviderSlashCommands(commands, query, scoreSlashSkillQuery)) {
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -327,7 +321,7 @@ function slashItems(input: {
         type: "provider-slash-command",
         command,
         label: `/${command.name}`,
-        description: command.description ?? "",
+        description: command.menuDescription ?? command.description ?? "",
       });
     }
   }

@@ -52,7 +52,7 @@ import {
   dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
-  scoreNativeCommandSkill,
+  matchingProviderSlashCommands,
   type ProviderSlashMenuCommand,
   isProviderSkillUserInvocable,
   providerSkillSearchText,
@@ -177,13 +177,11 @@ export function buildComposerSlashCommandItems(
       description: resolve(msg("Start a fresh session")),
     });
   }
-  for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
-    if (
-      !command.name.toLowerCase().includes(query) &&
-      scoreNativeCommandSkill(command, query, scoreSlashSkillQuery) === null
-    ) {
-      continue;
-    }
+  for (const command of matchingProviderSlashCommands(
+    input.selectedProviderStatus?.slashCommands ?? [],
+    query,
+    scoreSlashSkillQuery,
+  )) {
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
@@ -201,7 +199,7 @@ export function buildComposerSlashCommandItems(
       type: "provider-slash-command",
       command,
       label: `/${command.name}`,
-      description: command.description ?? "",
+      description: command.menuDescription ?? command.description ?? "",
     });
   }
   return items;

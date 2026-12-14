@@ -3,7 +3,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-  type ServerProviderSkill,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -18,7 +17,7 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
-  scoreNativeCommandSkill,
+  matchingProviderSlashCommands,
 } from "./providerSkills.ts";
 
 const provider = {
@@ -94,13 +93,22 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
     const skillItem = { type: "skill", skill };
     const commandItem = { type: "provider-slash-command", command };
 
-    const [native] = getProviderSlashCommandsForSlashMenu([command], [skill], driver);
-    expect(native?.description).toBe("tools:review");
-    const score = (candidate: ServerProviderSkill, query: string) =>
-      candidate.displayName?.includes(query) ? 1 : null;
-    expect(scoreNativeCommandSkill(native!, "tool", score)).toBe(1);
-    expect(scoreNativeCommandSkill(native!, "skill:", () => 1)).toBeNull();
-    expect(scoreNativeCommandSkill(native!, "skill:tools:review", () => 1)).toBeNull();
+    const longer = { ...skill, name: "explain", displayName: "tools:explain" };
+    const commands = getProviderSlashCommandsForSlashMenu(
+      [{ name: "explain" }, command],
+      [longer, skill],
+      driver,
+    );
+    expect(commands[1]?.menuDescription).toBe("tools:review");
+    expect(commands[1]?.description).toBeUndefined();
+    const matches = (query: string) =>
+      matchingProviderSlashCommands(commands, query, (candidate) => candidate.name.length).map(
+        (match) => match.name,
+      );
+    expect(matches("tool")).toEqual(["Review", "explain"]);
+    expect(matches("")).toEqual(["explain", "Review"]);
+    expect(matches("skill:")).toEqual([]);
+    expect(matches("skill:tools:review")).toEqual([]);
     expect(dedupeSlashMenuItems([skillItem, commandItem])).toEqual([commandItem]);
     expect(dedupeSlashMenuItems([skillItem])).toEqual([skillItem]);
     expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver, false)).toEqual([]);
