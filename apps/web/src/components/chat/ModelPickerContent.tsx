@@ -1020,7 +1020,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           filteredItems={filteredItemKeys}
           filter={null}
           autoHighlight
-          open
+          // Closing clears the highlight, so a kept-mounted picker reopens on the selected model.
+          open={props.open}
           virtualized
           multiple={onToggleModel !== undefined}
           value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}

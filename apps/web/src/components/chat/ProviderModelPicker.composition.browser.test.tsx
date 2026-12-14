@@ -121,6 +121,25 @@ it("keeps a docked picker mounted between opens and resets it", async () => {
   await expect.element(search).toHaveValue("");
 });
 
+it("forgets the highlighted model when a docked picker closes", async () => {
+  await using screen = await render(<DockedPicker />);
+  const trigger = screen.getByRole("button", { name: "Choose model" });
+  await trigger.click();
+  await expect.element(page.getByPlaceholder("Search models...")).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect
+    .element(page.getByRole("option", { name: /Target model/ }))
+    .toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("{Escape}");
+
+  await trigger.click();
+  await expect.element(page.getByPlaceholder("Search models...")).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect
+    .element(page.getByRole("option", { name: /Original model/ }))
+    .toHaveAttribute("aria-selected", "true");
+});
+
 it("keeps composition keys out of model selection and dismissal", async () => {
   await using screen = await render(<Picker />);
   await page.getByRole("button", { name: "Choose model" }).click();
