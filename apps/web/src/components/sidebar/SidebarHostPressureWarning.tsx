@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
+import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
 import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
@@ -296,8 +296,10 @@ function HostPressureAgentRow(props: {
   const threadRef = threadId === null ? null : scopeThreadRef(props.environmentId, threadId);
   const thread = useThreadShell(threadRef);
   const forceStop = useForceStopThread(props.environmentId);
+  const reportsBlockers = hostReportsMoveBlockers(useServerConfigs().get(props.environmentId));
   const canMove =
     useAtomValue(canMoveThreadsAtom(props.environmentId)) &&
+    reportsBlockers &&
     thread !== null &&
     threadCanMoveNow(thread);
   const name =

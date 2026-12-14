@@ -8,7 +8,7 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
-import { threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
+import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
@@ -60,6 +60,7 @@ type Strained = {
   readonly pressure: HostPressure;
   readonly kinds: ReadonlyArray<HostPressureKind>;
   readonly canForceStop: boolean;
+  readonly canMove: boolean;
 };
 
 const NO_THREAD = Atom.make(null);
@@ -111,6 +112,7 @@ export function HostPressurePill(props: {
           pressure,
           kinds,
           canForceStop: config.environment.capabilities.threadForceStop === true,
+          canMove: hostReportsMoveBlockers(config),
         });
       }
     }
@@ -419,6 +421,7 @@ function AgentRows(props: { readonly entry: Strained; readonly onOpenThread: Ope
           agent={agent}
           rankedBy={rankedBy}
           canForceStop={props.entry.canForceStop}
+          canMove={props.entry.canMove}
           onOpenThread={props.onOpenThread}
         />
       ))}
@@ -431,6 +434,7 @@ function HostPressureAgentRow(props: {
   readonly agent: HostPressureAgent;
   readonly rankedBy: "memory" | "cpu";
   readonly canForceStop: boolean;
+  readonly canMove: boolean;
   readonly onOpenThread: OpenThread;
 }) {
   const theme = useTheme();
@@ -448,7 +452,10 @@ function HostPressureAgentRow(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const collapseWarning = use(CollapseWarning);
   const canMove =
-    useCanMoveThreads(props.environmentId) && thread !== null && threadCanMoveNow(thread);
+    useCanMoveThreads(props.environmentId) &&
+    props.canMove &&
+    thread !== null &&
+    threadCanMoveNow(thread);
   const name =
     thread?.title ??
     (threadId === null ? m(msg`${{ agent: props.agent.agent }} (shared)`) : props.agent.agent);

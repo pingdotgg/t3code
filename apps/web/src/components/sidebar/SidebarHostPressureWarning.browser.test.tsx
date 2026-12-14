@@ -7,7 +7,13 @@ import { render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
-type Machine = { readonly environment: { readonly label: string }; hostPressure: HostPressure };
+type Machine = {
+  readonly environment: {
+    readonly label: string;
+    readonly capabilities: { readonly threadHandoffBlocked?: boolean };
+  };
+  hostPressure: HostPressure;
+};
 const state = vi.hoisted(() => ({
   configs: new Map<string, Machine>(),
   disconnected: new Set<string>(),
@@ -63,7 +69,7 @@ function setup(machines: Record<string, Partial<HostPressure>>, disconnected: st
     Object.entries(machines).map(([label, pressure]) => [
       EnvironmentId.make(label),
       {
-        environment: { label },
+        environment: { label, capabilities: { threadHandoffBlocked: true } },
         hostPressure: {
           ...CALM_HOST_PRESSURE,
           heaviestAgents: [
@@ -137,15 +143,23 @@ describe("SidebarHostPressureWarning", () => {
   });
 
   it.each([
-    ["a follow-up is held after Stop", { source: { handoffBlocked: true } }],
+    ["a follow-up is held after Stop", { source: { handoffBlocked: true } }, true],
     [
       "a subagent still works after the turn",
       { source: {}, pendingBackgroundTasks: [{ kind: "subagent" }] },
+      true,
     ],
-  ])("does not offer Move while %s, which the server refuses", async (_, blocked) => {
+    // An older host hides a held follow-up and never sends `handoffBlocked`.
+    ["the host does not report what blocks a move", { source: {} }, false],
+  ])("does not offer Move while %s, which the server refuses", async (_, blocked, reports) => {
     using _shell = { [Symbol.dispose]: () => (state.shell = null) };
     state.shell = { ...idleShell, ...blocked };
     setup({ cups: { memory: "severe" } });
+    const machine = state.configs.get("cups")!;
+    state.configs.set("cups", {
+      ...machine,
+      environment: { ...machine.environment, capabilities: { threadHandoffBlocked: reports } },
+    });
     await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
     await screen.getByRole("button", { name: "cups is low on memory" }).click();
     await expect.element(page.getByText("Big build")).toBeVisible();
