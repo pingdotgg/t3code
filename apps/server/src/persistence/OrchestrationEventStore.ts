@@ -27,6 +27,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import type {
+  TranscriptKeys,
+  TranscriptRow,
+} from "../orchestration-v2/workflowTranscriptIdentity.ts";
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
 import { makeShellChangeLog, type ShellChanges } from "../orchestration-v2/ShellChangeLog.ts";
 
@@ -46,6 +50,11 @@ export type UnsequencedProjectEvent = ApplicationProjectEvent extends infer Even
     : never
   : never;
 
+export interface ProgressRow extends TranscriptRow {
+  readonly sequence: number;
+  readonly ordinal?: number;
+}
+
 export class OrchestrationEventStore extends Context.Service<
   OrchestrationEventStore,
   {
@@ -57,12 +66,10 @@ export class OrchestrationEventStore extends Context.Service<
       event: OrchestrationV2DomainEvent,
       ordinal?: Statement.Fragment,
       skipUnchangedNode?: boolean,
+      keys?: TranscriptKeys,
     ) => Effect.Effect<
       {
-        readonly statement: Statement.Statement<{
-          readonly sequence: number;
-          readonly ordinal?: number;
-        }>;
+        readonly statement: Statement.Statement<ProgressRow>;
         readonly payloadJson: string;
       },
       OrchestrationEventStoreError
@@ -487,6 +494,7 @@ const makeEventStore = Effect.gen(function* () {
     prompts: Set<string> | undefined,
     ordinal?: Statement.Fragment,
     skipUnchangedNode = false,
+    keys?: TranscriptKeys,
   ) {
     const subagent =
       event.type === "subagent.updated"
@@ -516,13 +524,23 @@ const makeEventStore = Effect.gen(function* () {
                 ) THEN json_set(${payloadJson}, '$.prompt', '', '$.promptSequence', CAST(${hint} AS INTEGER))
                 ELSE ${payloadJson} END`
         : sql`${payloadJson}`;
+    const metadata = yield* encodeJson(metadataForV2Event(event));
     const compareNode =
       skipUnchangedNode && event.type === "node.updated" ? event.payload.id : undefined;
-    const statement = sql<{
-      readonly sequence: number;
-      readonly stores_full_prompt?: number;
-      readonly ordinal?: number;
-    }>`
+    // Resolve under the writer lock. The projection uses this same payload and
+    // RETURNING carries any ID changes back to live subscribers.
+    const body = keys || compareNode !== undefined ? sql`incoming.payload` : storedPayload;
+    const source = keys
+      ? sql`FROM (
+          SELECT id, CASE WHEN id IS NULL THEN original ELSE ${keys.update} END AS payload,
+            CASE WHEN ${keys.nodeId} IS NULL THEN meta ELSE json_set(meta, '$.nodeId', ${keys.nodeId}) END AS metadata
+          FROM (SELECT ${storedPayload} AS original, ${metadata} AS meta) LEFT JOIN resolved ON TRUE
+        ) incoming`
+      : compareNode !== undefined
+        ? sql`FROM (SELECT ${storedPayload} AS payload, NULL AS id) incoming`
+        : sql``;
+    const statement = sql<ProgressRow & { readonly stores_full_prompt?: number }>`
+      ${keys ? sql`WITH resolved AS MATERIALIZED (${keys.changes})` : sql``}
       INSERT INTO orchestration_events (
         event_id,
         aggregate_kind,
@@ -556,19 +574,18 @@ const makeEventStore = Effect.gen(function* () {
         NULL,
         ${commandId ?? null},
         ${event.rawEventId === undefined ? "server" : "provider"},
-        ${compareNode !== undefined ? sql`incoming.payload` : ordinal ? sql`json_set(${storedPayload}, '$.ordinal', ${ordinal})` : storedPayload},
-        ${yield* encodeJson(metadataForV2Event(event))},
+        ${ordinal ? sql`json_set(${body}, '$.ordinal', ${ordinal})` : body},
+        ${keys ? sql`incoming.metadata` : metadata},
         2
+      ${source}
       ${
-        compareNode === undefined
-          ? sql``
-          : sql`
-        FROM (SELECT ${storedPayload} AS payload) incoming
-        WHERE NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes
-          WHERE node_id = ${compareNode} AND payload_json = incoming.payload)
-      `
+        compareNode !== undefined
+          ? sql`WHERE NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_nodes
+        WHERE node_id = COALESCE(incoming.id, ${compareNode}) AND payload_json = incoming.payload)`
+          : sql``
       }
-      RETURNING sequence${ordinal ? sql`, json_extract(payload_json, '$.ordinal') AS ordinal` : sql``}${
+      RETURNING sequence${keys ? sql`, ${keys.returning}` : sql``}${ordinal ? sql`, json_extract(payload_json, '$.ordinal') AS ordinal` : sql``}${
         hint === undefined
           ? sql``
           : sql`, json_type(payload_json, '$.promptSequence') IS NULL AS stores_full_prompt`
@@ -873,8 +890,15 @@ const makeEventStore = Effect.gen(function* () {
   return {
     appendProjectEvent,
     prepareProgressInsert: Effect.fnUntraced(
-      function* (event, ordinal, skipUnchangedNode) {
-        return (yield* prepareInsert(event, undefined, undefined, ordinal, skipUnchangedNode))!;
+      function* (event, ordinal, skipUnchangedNode, keys) {
+        return (yield* prepareInsert(
+          event,
+          undefined,
+          undefined,
+          ordinal,
+          skipUnchangedNode,
+          keys,
+        ))!;
       },
       Effect.mapError(toPersistenceDecodeError("OrchestrationEventStore.prepareProgressInsert")),
     ),

@@ -1,14 +1,12 @@
-import type {
+import {
   MessageId,
   NodeId,
-  OrchestrationV2DomainEvent,
-  RunId,
-  ThreadId,
+  type OrchestrationV2DomainEvent,
+  type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 // Claude can give multiple workflow members the same transcript, including tool IDs.
 export const workflowTranscriptPrefix = (threadId: ThreadId) => `workflow:${threadId}:`;
@@ -27,7 +25,9 @@ type TranscriptEvent = Extract<
 const isClaudeItemId = (id: string | null) =>
   id !== null && id.includes(":provider:claudeAgent:native-item:");
 
-function isClaudeTranscriptEvent(event: OrchestrationV2DomainEvent): event is TranscriptEvent {
+export function isClaudeTranscriptEvent(
+  event: OrchestrationV2DomainEvent,
+): event is TranscriptEvent {
   return (
     (event.type === "turn-item.updated" ||
       event.type === "message.updated" ||
@@ -38,126 +38,138 @@ function isClaudeTranscriptEvent(event: OrchestrationV2DomainEvent): event is Tr
   );
 }
 
-export const makeWorkflowTranscriptResolver = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const roots = new Map<string, { threadId: ThreadId; runId: RunId }>();
+// Only changes are returned. The left join for an unchanged snapshot yields nulls.
+export interface TranscriptRow {
+  readonly id?: string | null;
+  readonly nodeId?: NodeId | null;
+  readonly parentNodeId?: NodeId | null;
+  readonly rootNodeId?: NodeId | null;
+  readonly messageId?: MessageId | null;
+}
 
-  // Only committed root rows can skip the ownership lookup on the next streaming delta.
-  // A child cannot take those IDs, even from another process, while the triggers are in place.
-  const committed = (event: OrchestrationV2DomainEvent) => {
-    if (!isClaudeTranscriptEvent(event)) return;
-    const { id, threadId, runId } = event.payload;
-    if (runId === null || id.startsWith("workflow:")) return;
-    if (roots.size >= 256) roots.clear();
-    roots.set(id, { threadId, runId });
+export function withTranscriptIds(
+  event: OrchestrationV2DomainEvent,
+  row: TranscriptRow | undefined,
+) {
+  if (row?.id == null) return event;
+  if (event.type === "node.updated") {
+    const id = NodeId.make(row.id);
+    return {
+      ...event,
+      nodeId: id,
+      payload: {
+        ...event.payload,
+        id,
+        parentNodeId: row.parentNodeId ?? null,
+        rootNodeId: row.rootNodeId ?? event.payload.rootNodeId,
+      },
+    };
+  }
+  const { nodeId = null, messageId } = row;
+  if (event.type === "message.updated") {
+    return {
+      ...event,
+      ...(nodeId && { nodeId }),
+      payload: { ...event.payload, id: MessageId.make(row.id), nodeId },
+    };
+  }
+  if (event.type !== "turn-item.updated") return event;
+  return {
+    ...event,
+    ...(nodeId && { nodeId }),
+    payload: {
+      ...event.payload,
+      id: TurnItemId.make(row.id),
+      nodeId,
+      ...(messageId && { messageId }),
+    },
   };
+}
 
-  // Resolve inside the event write so subscribers, stored events and projections agree.
-  const resolveEvent = Effect.fnUntraced(function* (
-    event: TranscriptEvent,
-  ): Effect.fn.Return<TranscriptEvent, SqlError> {
-    const { threadId, runId } = event.payload;
-    const prefix = workflowTranscriptPrefix(threadId);
+export type TranscriptKeys = NonNullable<ReturnType<typeof prepareTranscriptKeys>>;
 
-    // A crash can leave a message or node without its item. Resolve each key independently.
-    // Keep unscoped root and standalone IDs unless they collide with a child transcript.
-    const resolve = (table: string, key: string, id: string | null) => {
-      if (id === null || !isClaudeItemId(id)) return sql`${id}`;
-      const legacy = legacyWorkflowTranscriptId(threadId, id);
-      if (legacy !== null) {
-        return sql`CASE WHEN EXISTS (
+// Resolve every key under the writer lock. Even a committed owner can disappear
+// if another connection purges and reimports a thread before this write.
+export function prepareTranscriptKeys(sql: SqlClient.SqlClient, event: OrchestrationV2DomainEvent) {
+  if (!isClaudeTranscriptEvent(event)) return undefined;
+  const { threadId, runId } = event.payload;
+  const prefix = workflowTranscriptPrefix(threadId);
+
+  // A crash can leave a message or node without its item. Resolve each key independently.
+  // Keep unscoped root and standalone IDs unless they collide with a child transcript.
+  const resolve = (table: string, key: string, id: string | null) => {
+    if (id === null || !isClaudeItemId(id)) return sql`${id}`;
+    const legacy = legacyWorkflowTranscriptId(threadId, id);
+    if (legacy !== null) {
+      return sql`CASE WHEN EXISTS (
           SELECT 1 FROM ${sql(table)} WHERE ${sql(key)} = ${legacy} AND thread_id = ${threadId}
         ) THEN ${legacy} ELSE ${id} END`;
-      }
-      const scoped = prefix + id;
-      return sql`CASE WHEN EXISTS (
+    }
+    const scoped = prefix + id;
+    return sql`CASE WHEN EXISTS (
         SELECT 1 FROM ${sql(table)} WHERE ${sql(key)} = ${scoped}
       ) OR EXISTS (
         SELECT 1 FROM ${sql(table)} WHERE ${sql(key)} = ${id} AND thread_id <> ${threadId}
           AND (run_id IS NULL OR ${runId} IS NULL)
       ) THEN ${scoped} ELSE ${id} END`;
-    };
-    const node = (id: string | null) => resolve("orchestration_v2_projection_nodes", "node_id", id);
-    const message = (id: string | null) =>
-      resolve("orchestration_v2_projection_messages", "message_id", id);
-    if (event.type === "node.updated") {
-      const { id, parentNodeId, rootNodeId } = event.payload;
-      const [row] = yield* sql<{ id: NodeId; parentNodeId: NodeId | null; rootNodeId: NodeId }>`
-        SELECT ${node(id)} AS id, ${node(parentNodeId)} AS parentNodeId, ${node(rootNodeId)} AS rootNodeId
-      `;
-      if (
-        !row ||
-        (row.id === id && row.parentNodeId === parentNodeId && row.rootNodeId === rootNodeId)
-      )
-        return event;
-      return { ...event, nodeId: row.id, payload: { ...event.payload, ...row } };
-    }
-    if (event.type === "message.updated") {
-      const item = event.payload;
-      const [row] = yield* sql<{ id: MessageId; nodeId: NodeId | null }>`
-        SELECT ${message(item.id)} AS id, ${node(item.nodeId)} AS nodeId
-      `;
-      if (!row || (row.id === item.id && row.nodeId === item.nodeId)) return event;
-      return {
-        ...event,
-        ...(row.nodeId === null ? {} : { nodeId: row.nodeId }),
-        payload: { ...event.payload, ...row },
-      };
-    }
-
-    const item = event.payload;
-    const messageId = "messageId" in item ? item.messageId : null;
-    const [row] = yield* sql<{
-      id: TurnItemId;
-      nodeId: NodeId | null;
-      messageId: MessageId | null;
-    }>`
-      SELECT ${resolve("orchestration_v2_projection_turn_items", "turn_item_id", item.id)} AS id,
-        ${node(item.nodeId)} AS nodeId, ${message(messageId)} AS messageId
-    `;
-    if (!row) return event;
-    const legacy = legacyWorkflowTranscriptId(threadId, row.id);
-    if (legacy !== null) {
-      // A previous writer may have moved the row but left this member's ordinal behind.
-      // Only a matching transcript line can reclaim that position.
-      yield* sql`
-        UPDATE orchestration_v2_turn_item_positions SET turn_item_id = ${row.id}
-        WHERE thread_id = ${threadId} AND turn_item_id = ${legacy}
-          AND NOT EXISTS (SELECT 1 FROM orchestration_v2_turn_item_positions WHERE thread_id = ${threadId} AND turn_item_id = ${row.id})
-      `;
-    }
-    if (row.id === item.id && row.nodeId === item.nodeId && row.messageId === messageId)
-      return event;
-    return {
-      ...event,
-      ...(row.nodeId === null ? {} : { nodeId: row.nodeId }),
-      payload: {
-        ...event.payload,
-        id: row.id,
-        nodeId: row.nodeId,
-        ...(row.messageId === null ? {} : { messageId: row.messageId }),
-      },
-    };
-  });
-
-  const normalize = (event: OrchestrationV2DomainEvent) => {
-    if (!isClaudeTranscriptEvent(event)) return undefined;
-    const { id, threadId, runId } = event.payload;
-    const known = (key: string | null) => {
-      if (key === null || !isClaudeItemId(key)) return true;
-      const owner = roots.get(key);
-      return owner?.runId === runId && owner.threadId === threadId;
-    };
-    if (
-      runId !== null &&
-      known(id) &&
-      (event.type === "node.updated"
-        ? known(event.payload.parentNodeId) && known(event.payload.rootNodeId)
-        : known(event.payload.nodeId) &&
-          (!("messageId" in event.payload) || known(event.payload.messageId)))
-    )
-      return undefined;
-    return resolveEvent(event);
   };
-  return { committed, normalize };
+  const node = (id: string | null) => resolve("orchestration_v2_projection_nodes", "node_id", id);
+  const message = (id: string | null) =>
+    resolve("orchestration_v2_projection_messages", "message_id", id);
+  const { id } = event.payload;
+  if (event.type === "node.updated") {
+    const { parentNodeId, rootNodeId } = event.payload;
+    return {
+      changes: sql<TranscriptRow>`
+        SELECT * FROM (SELECT ${node(id)} AS id, ${node(parentNodeId)} AS parentNodeId,
+          ${node(rootNodeId)} AS rootNodeId)
+        WHERE id IS NOT ${id} OR parentNodeId IS NOT ${parentNodeId} OR rootNodeId IS NOT ${rootNodeId}`,
+      update: sql`json_set(original, '$.id', id, '$.parentNodeId', parentNodeId, '$.rootNodeId', rootNodeId)`,
+      nodeId: sql`id`,
+      returning: sql`(SELECT id FROM resolved) AS id,
+        (SELECT parentNodeId FROM resolved) AS parentNodeId,
+        (SELECT rootNodeId FROM resolved) AS rootNodeId`,
+    };
+  }
+  const { nodeId } = event.payload;
+  const messageId = "messageId" in event.payload ? event.payload.messageId : null;
+  const key =
+    event.type === "message.updated"
+      ? message(id)
+      : resolve("orchestration_v2_projection_turn_items", "turn_item_id", id);
+  const legacy = legacyWorkflowTranscriptId(threadId, id) ?? id;
+  const scoped = prefix + legacy;
+  return {
+    changes: sql<TranscriptRow>`
+      SELECT * FROM (SELECT ${key} AS id, ${node(nodeId)} AS nodeId, ${message(messageId)} AS messageId)
+      WHERE id IS NOT ${id} OR nodeId IS NOT ${nodeId} OR messageId IS NOT ${messageId}`,
+    update:
+      messageId === null
+        ? sql`json_set(original, '$.id', id, '$.nodeId', nodeId)`
+        : sql`json_set(original, '$.id', id, '$.nodeId', nodeId, '$.messageId', messageId)`,
+    nodeId: sql`nodeId`,
+    returning: sql`(SELECT id FROM resolved) AS id,
+      (SELECT nodeId FROM resolved) AS nodeId,
+      (SELECT messageId FROM resolved) AS messageId`,
+    ...(event.type === "turn-item.updated" && {
+      turnItemId: key,
+      // A previous writer may have moved the row but left this thread's ordinal behind.
+      reclaim: sql`UPDATE orchestration_v2_turn_item_positions SET turn_item_id = ${scoped}
+          WHERE thread_id = ${threadId} AND turn_item_id = ${legacy} AND ${key} = ${scoped}
+            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_turn_item_positions WHERE thread_id = ${threadId} AND turn_item_id = ${scoped})`,
+    }),
+  };
+}
+
+// Multi-event and dependent writes resolve before applying the rest of the transaction.
+export const normalizeTranscript = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  event: OrchestrationV2DomainEvent,
+) {
+  const keys = prepareTranscriptKeys(sql, event);
+  if (!keys) return event;
+  const changes = keys.reclaim
+    ? (yield* sql.batch([keys.reclaim, keys.changes]))[1]
+    : yield* keys.changes;
+  return withTranscriptIds(event, changes[0]);
 });

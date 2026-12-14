@@ -1,3 +1,4 @@
+import type * as Statement from "effect/sql/Statement";
 import { OrchestrationV2TurnItem, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -52,7 +53,9 @@ export function preparePosition(
     placement,
     keepExisting,
     moveToEnd,
-  }: Parameters<TurnItemPositionStoreV2Shape["allocate"]>[0],
+  }: Omit<Parameters<TurnItemPositionStoreV2Shape["allocate"]>[0], "turnItemId"> & {
+    readonly turnItemId: TurnItemId | Statement.Fragment;
+  },
 ) {
   const run =
     runOrdinal !== undefined

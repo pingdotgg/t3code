@@ -361,6 +361,44 @@ function nodeComparisonEvent(thread: OrchestrationV2AppThread, now: DateTime.Utc
   } satisfies OrchestrationV2DomainEvent;
 }
 
+it.effect("rechecks a Claude parent node after another thread reclaims its ID", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("root");
+    const runId = RunId.make("run");
+    const node = (name: string, owner = threadId) => {
+      const base = nodeComparisonEvent(makeThread(owner, now), now);
+      const id = NodeId.make(`node:provider:claudeAgent:native-item:${name}`);
+      return {
+        ...base,
+        id: EventId.make(`${owner}:${name}`),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        payload: { ...base.payload, id, rootNodeId: id, runId: owner === threadId ? runId : null },
+      };
+    };
+    const parent = node("parent");
+    const tool = node("tool");
+    yield* sink.write({ events: [parent, tool] });
+    yield* sql`DELETE FROM orchestration_v2_projection_nodes WHERE node_id = ${parent.payload.id}`;
+    yield* sink.write({ events: [node("parent", ThreadId.make("child"))] });
+    yield* sink.write({
+      events: [
+        {
+          ...tool,
+          id: EventId.make("update"),
+          payload: { ...tool.payload, parentNodeId: parent.payload.id },
+        },
+      ],
+    });
+    assert.deepEqual(
+      yield* sql`SELECT parent_node_id FROM orchestration_v2_projection_nodes WHERE node_id = ${tool.payload.id}`,
+      [{ parent_node_id: workflowTranscriptPrefix(threadId) + parent.payload.id }],
+    );
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
 it.effect(
   "isolates a rejected progress write and skips repeated tool state without touching its thread",
   () =>

@@ -1,3 +1,4 @@
+import { isClaudeTranscriptEvent } from "./workflowTranscriptIdentity.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
@@ -2903,6 +2904,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
         function* (event, pending, ordinal, encoded) {
+          const resolved = encoded !== undefined && isClaudeTranscriptEvent(event);
           const writes = pending ?? [];
           for (const [key, cached] of timelineIndexes) {
             if (cached.index.threadIds.includes(event.threadId)) timelineIndexes.delete(key);
@@ -3204,11 +3206,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json
               )
               SELECT
-                ${event.payload.id},
+                ${resolved ? sql`json_extract(${insertedPayload}, '$.id')` : event.payload.id},
                 ${event.payload.threadId},
                 ${event.payload.runId},
-                ${event.payload.parentNodeId},
-                ${event.payload.rootNodeId},
+                ${resolved ? sql`json_extract(${insertedPayload}, '$.parentNodeId')` : event.payload.parentNodeId},
+                ${resolved ? sql`json_extract(${insertedPayload}, '$.rootNodeId')` : event.payload.rootNodeId},
                 ${event.payload.kind},
                 ${event.payload.status},
                 ${nullableStringField(payload, "startedAt")},
@@ -3229,7 +3231,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 completed_at = excluded.completed_at,
                 payload_json = excluded.payload_json
             `);
-              batch?.nodeReads.set(event.payload.id, payloadJson);
+              // A prepared write resolves the actual node ID in SQLite.
+              if (resolved) batch?.nodeReads.clear();
+              else batch?.nodeReads.set(event.payload.id, payloadJson);
               break;
             }
             case "subagent.updated": {
@@ -3582,10 +3586,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 search_text
               )
               VALUES (
-                ${event.payload.id},
+                ${resolved ? sql`json_extract(${insertedPayload}, '$.id')` : event.payload.id},
                 ${event.payload.threadId},
                 ${event.payload.runId},
-                ${event.payload.nodeId},
+                ${resolved ? sql`json_extract(${insertedPayload}, '$.nodeId')` : event.payload.nodeId},
                 ${event.payload.role},
                 ${booleanInt(event.payload.streaming)},
                 ${createdAt},
@@ -3659,14 +3663,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 inline_work_output
               )
               VALUES (
-                ${event.payload.id},
+                ${resolved ? sql`json_extract(${insertedPayload}, '$.id')` : event.payload.id},
                 ${event.payload.threadId},
                 ${event.payload.runId},
-                ${event.payload.nodeId},
+                ${resolved ? sql`json_extract(${insertedPayload}, '$.nodeId')` : event.payload.nodeId},
                 ${event.payload.providerThreadId},
                 ${event.payload.providerTurnId},
                 ${event.payload.parentItemId},
-                ${ordinal ?? event.payload.ordinal},
+                ${resolved ? sql`json_extract(${insertedPayload}, '$.ordinal')` : (ordinal ?? event.payload.ordinal)},
                 ${event.payload.type},
                 ${event.payload.status},
                 ${updatedAt},
