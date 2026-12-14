@@ -32,6 +32,14 @@ const mounted = (draftKey: string, value: string) => {
       controller.focusAt(null);
       await userEvent.keyboard(text);
     },
+    // Typing groups into undo steps by time, so a slow keystroke can split a word across steps.
+    undoAll: async () => {
+      controller.focusAt(null);
+      for (let previous = null as string | null; previous !== controller.current().value;) {
+        previous = controller.current().value;
+        await userEvent.keyboard(undoKeys);
+      }
+    },
     remove: () => {
       controller.destroy();
       host.remove();
@@ -46,11 +54,11 @@ it("undo survives switching to another thread's draft and back, as apps/web (#54
     editor.controller.update(stateFor("thread-b-54197", ""));
     await editor.type("other");
     editor.controller.update(stateFor("thread-a-54197", "first"));
-    await editor.type(undoKeys);
+    await editor.undoAll();
     assert.strictEqual(editor.controller.current().value, "");
     // The other thread's typing stayed in its own history.
     editor.controller.update(stateFor("thread-b-54197", "other"));
-    await editor.type(undoKeys);
+    await editor.undoAll();
     assert.strictEqual(editor.controller.current().value, "");
   } finally {
     editor.remove();
@@ -63,7 +71,7 @@ it("undo survives the composer remounting for the same draft, as apps/web (#5419
   first.remove();
   const second = mounted("thread-c-54197", "kept");
   try {
-    await second.type(undoKeys);
+    await second.undoAll();
     assert.strictEqual(second.controller.current().value, "");
   } finally {
     second.remove();
@@ -76,7 +84,7 @@ it("a draft changed while away starts a fresh history", async () => {
   first.remove();
   const second = mounted("thread-d-54197", "sent elsewhere");
   try {
-    await second.type(undoKeys);
+    await second.undoAll();
     assert.strictEqual(second.controller.current().value, "sent elsewhere");
   } finally {
     second.remove();
