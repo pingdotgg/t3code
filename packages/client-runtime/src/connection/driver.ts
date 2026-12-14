@@ -397,7 +397,28 @@ export const make = Effect.gen(function* () {
       sendsTokenInClear(connectionRoutes(entry), route)
         ? Effect.succeed("silent" as const)
         : checkRoute(entry, route),
-      resolver.prepare(routeEntry(entry, route)),
+      resolver.prepare(routeEntry(entry, route)).pipe(
+        Effect.tap((prepared) => {
+          if (
+            prepared.socketHeaders !== undefined &&
+            prepared.httpAuthorization?._tag === "Dpop" &&
+            remote.verifyDirectDpopCredential !== undefined
+          ) {
+            return remote.verifyDirectDpopCredential({
+              expectedEnvironmentId: prepared.environmentId,
+              httpBaseUrl: prepared.httpBaseUrl,
+              accessToken: prepared.httpAuthorization.accessToken,
+              connectionMethod:
+                prepared.target._tag === "RelayConnectionTarget" ? "relay" : "direct",
+              ...(prepared.httpAuthorization.directConnection
+                ? { directConnection: prepared.httpAuthorization.directConnection }
+                : {}),
+              timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+            });
+          }
+          return Effect.void;
+        }),
+      ),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
   return ConnectionDriver.of({ connect, preflight, checkHost });

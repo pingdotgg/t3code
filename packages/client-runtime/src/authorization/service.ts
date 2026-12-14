@@ -149,6 +149,18 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly timeoutMs: number;
       readonly transportError: ConnectionAttemptError;
     }) => Effect.Effect<never, ConnectionAttemptError>;
+    /**
+     * Verifies a direct-header DPoP credential against the host during route preflight
+     * so a revoked local credential never interrupts an already healthy relay connection.
+     */
+    readonly verifyDirectDpopCredential?: (input: {
+      readonly expectedEnvironmentId: EnvironmentId;
+      readonly httpBaseUrl: string;
+      readonly accessToken: string;
+      readonly connectionMethod: "relay" | "direct";
+      readonly directConnection?: DirectDpopConnection;
+      readonly timeoutMs: number;
+    }) => Effect.Effect<void, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
@@ -996,6 +1008,63 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       (mapped.reason === "authentication" || mapped.reason === "permission")
         ? mapped
         : input.transportError;
+    }),
+    verifyDirectDpopCredential: Effect.fn(
+      "clientRuntime.connection.remote.verifyDirectDpopCredential",
+    )(function* (input) {
+      const probeProof = yield* signer
+        .createProof({
+          method: "POST",
+          url: environmentEndpointUrl(input.httpBaseUrl, "/api/auth/websocket-ticket/rpc"),
+          accessToken: input.accessToken,
+        })
+        .pipe(
+          Effect.mapError(
+            () =>
+              new ConnectionBlockedError({
+                reason: "configuration",
+                ...translatableDetail(msg("Could not create the websocket authorization proof.")),
+              }),
+          ),
+        );
+      const probed = yield* issueRemoteDpopWebSocketTicket({
+        httpBaseUrl: input.httpBaseUrl,
+        accessToken: input.accessToken,
+        dpopProof: probeProof,
+        use: "rpc",
+        fallbackProof: signer.createProof({
+          method: "POST",
+          url: environmentEndpointUrl(input.httpBaseUrl, "/api/auth/websocket-ticket"),
+          accessToken: input.accessToken,
+        }),
+        timeoutMs: input.timeoutMs,
+      }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
+      if (Result.isSuccess(probed)) {
+        return;
+      }
+      const failure = probed.failure;
+      if (failure._tag === "ManagedRelayDpopProofCreationError") {
+        return yield* new ConnectionBlockedError({
+          reason: "configuration",
+          ...translatableDetail(msg("Could not create the websocket authorization proof.")),
+        });
+      }
+      if (failure._tag === "EnvironmentAuthInvalidError") {
+        const recoverableStaleToken =
+          failure.reason === "invalid_credential" &&
+          failure.credentialFailureReason !== "session_revoked" &&
+          failure.dpopFailureReason === undefined;
+        if (input.directConnection === undefined) {
+          yield* tokenLock.withPermits(1)(
+            removeRejectedToken(input.expectedEnvironmentId, input.accessToken),
+          );
+        } else if (recoverableStaleToken) {
+          // Renew once and propagate any blocked renewal error so preflight reports refused.
+          yield* directDpopToken(input.directConnection, input.accessToken);
+          return;
+        }
+      }
+      return yield* mapRemoteDpopEnvironmentError(failure, input.connectionMethod);
     }),
   });
 });
