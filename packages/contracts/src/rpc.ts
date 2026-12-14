@@ -556,6 +556,11 @@ import {
   BotWakeResult,
 } from "./bots.ts";
 import {
+  BotRoutineProposalDecideInput,
+  BotRoutineProposalsInput,
+  BotRoutineProposalsResult,
+} from "./botRoutineProposals.ts";
+import {
   RoutineImportApplyResult,
   RoutineImportError,
   RoutineImportInput,
@@ -789,6 +794,9 @@ export const WS_METHODS = {
   botsRoutinesOverview: "bots.routinesOverview",
   botsSetRoutineLimits: "bots.setRoutineLimits",
   botsSetRoutineCap: "bots.setRoutineCap",
+  botsRoutineProposals: "bots.routineProposals",
+  botsApproveRoutineProposal: "bots.approveRoutineProposal",
+  botsDiscardRoutineProposal: "bots.discardRoutineProposal",
   botsBrainFiles: "bots.brainFiles",
   botsBrainFileRead: "bots.brainFileRead",
   botsBrainFileWrite: "bots.brainFileWrite",
@@ -2967,6 +2975,26 @@ const WsBotsSetRoutineCapRpc = Rpc.make(WS_METHODS.botsSetRoutineCap, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+/** A bot's routine proposals waiting for its owner. */
+const WsBotsRoutineProposalsRpc = Rpc.make(WS_METHODS.botsRoutineProposals, {
+  payload: BotRoutineProposalsInput,
+  success: BotRoutineProposalsResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+/** Makes a proposal's routines exactly as proposed; repeating it makes none twice. */
+const WsBotsApproveRoutineProposalRpc = Rpc.make(WS_METHODS.botsApproveRoutineProposal, {
+  payload: BotRoutineProposalDecideInput,
+  success: BotRoutineProposalsResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsDiscardRoutineProposalRpc = Rpc.make(WS_METHODS.botsDiscardRoutineProposal, {
+  payload: BotRoutineProposalDecideInput,
+  success: BotRoutineProposalsResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsBrainFilesRpc = Rpc.make(WS_METHODS.botsBrainFiles, {
   payload: BotBrainFilesInput,
   success: BotBrainFilesResult,
@@ -3264,6 +3292,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsRoutinesOverviewRpc,
   WsBotsSetRoutineLimitsRpc,
   WsBotsSetRoutineCapRpc,
+  WsBotsRoutineProposalsRpc,
+  WsBotsApproveRoutineProposalRpc,
+  WsBotsDiscardRoutineProposalRpc,
   WsBotsBrainFilesRpc,
   WsBotsBrainFileReadRpc,
   WsBotsBrainFileWriteRpc,

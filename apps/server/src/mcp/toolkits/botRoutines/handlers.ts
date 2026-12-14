@@ -1,7 +1,15 @@
-import { type BotError, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  type BotError,
+  type BotRoutineProposal,
+  OrchestratorMcpFailure,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as BotRoutines from "../../../bots/BotRoutines.ts";
+import * as BotService from "../../../bots/BotService.ts";
+import * as BotThreads from "../../../bots/BotThreads.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { BotRoutinesToolkit } from "./tools.ts";
@@ -19,6 +27,34 @@ const toFailure = (error: BotError) =>
           : "invalid_request",
     message: error.message,
   });
+
+/** Who the calling thread's current turn acts for; a turn nobody asked is the owner's. */
+const currentAsker = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const botThreads = yield* BotThreads.BotThreads;
+  const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+  const runId = shell?.activeRunId ?? shell?.latestRunId ?? null;
+  if (runId === null) return BotThreads.T3_OWNER_ASKER;
+  const { runs } = yield* threads
+    .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
+    .pipe(Effect.orElseSucceed(() => ({ runs: [] as const })));
+  const run = runs.find((candidate) => candidate.id === runId);
+  if (run === undefined) return BotThreads.T3_OWNER_ASKER;
+  return yield* botThreads
+    .askerForMessage(threadId, run.userMessageId)
+    .pipe(Effect.orElseSucceed(() => BotThreads.T3_OWNER_ASKER));
+});
+
+const proposalText = (proposal: BotRoutineProposal) =>
+  [
+    `[Routine proposal from ${proposal.requestedBy}, waiting for your owner]:`,
+    ...(proposal.reason === null ? [] : [proposal.reason]),
+    ...proposal.routines.map(
+      (routine) =>
+        `- ${routine.taskId === undefined ? "New" : `Change ${routine.taskId}`}: ${routine.title}`,
+    ),
+    "Tell your owner in a sentence or two what this proposal would set up. They approve or discard it with the buttons above this chat. You can't approve it yourself, and don't ask them to type anything.",
+  ].join("\n");
 
 export const layer = McpToolAccess.toLayer(BotRoutinesToolkit, {
   // A bot changes only its own routines, which the service checks; its thread is the caller.
@@ -92,6 +128,35 @@ export const layer = McpToolAccess.toLayer(BotRoutinesToolkit, {
           return {
             memory: yield* routines.readMemory(botId, taskId).pipe(Effect.mapError(toFailure)),
           };
+        }
+        case "propose": {
+          if (params.routines === undefined) {
+            return yield* invalid("`propose` needs `routines`.");
+          }
+          const asker = yield* currentAsker(threadId!);
+          const proposal = yield* routines
+            .propose(botId, {
+              routines: params.routines,
+              reason: params.reason,
+              requestedBy: asker.displayName,
+              threadId: threadId!,
+            })
+            .pipe(Effect.mapError(toFailure));
+          // The owner gets it in their main chat; a proposal from that chat is already there.
+          const bots = yield* BotService.BotService;
+          const listed = yield* bots.list().pipe(Effect.mapError(toFailure));
+          const bot = listed.bots.find((candidate) => candidate.id === botId);
+          if (bot !== undefined && bot.latestThreadId !== threadId) {
+            yield* bots
+              .wakeOwnerThread({
+                asker,
+                botId,
+                text: proposalText(proposal),
+                wakeId: proposal.id,
+              })
+              .pipe(Effect.mapError(toFailure));
+          }
+          return { proposal };
         }
         case "write_memory": {
           const taskId = yield* needTask();

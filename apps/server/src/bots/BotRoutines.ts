@@ -1,6 +1,12 @@
 import {
   BOT_T3_CHANNEL,
+  BotAsker,
   BotError,
+  BotRoutineProposalItem,
+  type BotRoutineProposal,
+  type BotRoutineProposalDecideInput,
+  type BotRoutineProposalsInput,
+  type BotRoutineProposalsResult,
   type BotErrorReason,
   BotId,
   type BotRoutineAlert,
@@ -19,7 +25,7 @@ import {
   RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskError,
-  type ScheduledTaskId,
+  ScheduledTaskId,
   type ScheduledTaskUpsertInput,
   type ScheduledTaskUpsertSchedule,
   ThreadId,
@@ -33,6 +39,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -117,6 +124,24 @@ export class BotRoutines extends Context.Service<
       taskId: ScheduledTaskId,
       text: string,
     ) => Effect.Effect<void, BotError>;
+    /** Keeps routines a turn may not make for the owner to approve; nothing changes yet. */
+    readonly propose: (
+      botId: BotId,
+      input: BotRoutineProposeInput,
+    ) => Effect.Effect<BotRoutineProposal, BotError>;
+    readonly proposals: (
+      input: BotRoutineProposalsInput,
+    ) => Effect.Effect<BotRoutineProposalsResult, BotError>;
+    /**
+     * The owner's approval: makes every proposed routine exactly as proposed. Repeating it, or
+     * racing it, makes none twice.
+     */
+    readonly approveProposal: (
+      input: BotRoutineProposalDecideInput,
+    ) => Effect.Effect<BotRoutineProposalsResult, BotError>;
+    readonly discardProposal: (
+      input: BotRoutineProposalDecideInput,
+    ) => Effect.Effect<BotRoutineProposalsResult, BotError>;
     /** Stops a routine run whose estimated cost passed its cap. */
     readonly observe: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
@@ -170,11 +195,43 @@ const decodeModel = Schema.decodeUnknownEffect(Schema.fromJsonString(ModelSelect
 const decodeRuntimeMode = Schema.decodeUnknownEffect(RuntimeMode);
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const ROUTINE_ASKER = `${BotThreads.T3_OWNER_ASKER.channel}:${BotThreads.T3_OWNER_ASKER.id}`;
-const encodeAsker = Schema.encodeSync(
-  Schema.fromJsonString(
-    Schema.Struct({ channel: Schema.String, id: Schema.String, displayName: Schema.String }),
-  ),
+const encodeAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
+const decodeProposalItems = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(BotRoutineProposalItem)),
 );
+const encodeProposalItems = Schema.encodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(BotRoutineProposalItem)),
+);
+const decodeTaskIds = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(ScheduledTaskId)),
+);
+const encodeTaskIds = Schema.encodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(ScheduledTaskId)),
+);
+
+/** Pending proposals a bot may have waiting, so nobody can flood its owner's chat. */
+const MAX_PENDING_PROPOSALS = 5;
+
+interface ProposalRow {
+  readonly proposal_id: string;
+  readonly bot_id: string;
+  readonly status: string;
+  readonly requested_by: string;
+  readonly reason: string | null;
+  readonly routines_json: string;
+  readonly created_json: string;
+  readonly created_at: string;
+  readonly decided_at: string | null;
+}
+
+/** What a turn that may not change routines proposes for its owner. */
+export interface BotRoutineProposeInput {
+  readonly routines: ReadonlyArray<BotRoutineProposalItem>;
+  readonly reason?: string | undefined;
+  /** Who the proposing turn acts for, as its channel named them. */
+  readonly requestedBy: string;
+  readonly threadId?: ThreadId | undefined;
+}
 
 const toRun = (row: RunRow): RoutineRun => ({
   taskId: row.task_id as ScheduledTaskId,
@@ -474,7 +531,7 @@ const make = Effect.gen(function* () {
         // The thread is the bot's before it exists, so its first turn already runs fenced.
         const threadId = boundThreadId ?? ThreadId.make(`thread:routine:${yield* random.uuidV4()}`);
         const at = yield* nowIso;
-        const asker = encodeAsker(BotThreads.T3_OWNER_ASKER);
+        const asker = encodeAsker(BotThreads.AUTOMATED_OWNER_ASKER);
         yield* sql`
           INSERT OR IGNORE INTO bot_conversation
             (bot_id, channel, conversation_key, thread_id, asker_json, created_at)
@@ -945,6 +1002,157 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const toProposal = Effect.fnUntraced(function* (row: ProposalRow) {
+    return {
+      id: row.proposal_id,
+      botId: BotId.make(row.bot_id),
+      status: row.status as BotRoutineProposal["status"],
+      requestedBy: row.requested_by,
+      reason: row.reason,
+      routines: yield* decodeProposalItems(row.routines_json),
+      createdTaskIds: yield* decodeTaskIds(row.created_json),
+      createdAt: row.created_at,
+      decidedAt: row.decided_at,
+    } satisfies BotRoutineProposal;
+  });
+
+  const readProposal = (botId: BotId, proposalId: string) =>
+    sql<ProposalRow>`
+      SELECT * FROM bot_routine_proposal WHERE proposal_id = ${proposalId} AND bot_id = ${botId}
+    `.pipe(
+      Effect.flatMap((rows) => (rows[0] === undefined ? Effect.undefined : toProposal(rows[0]))),
+      Effect.mapError(failed("Could not read the proposal.", botId)),
+    );
+
+  const pendingProposals = (botId: BotId) =>
+    sql<ProposalRow>`
+      SELECT * FROM bot_routine_proposal WHERE bot_id = ${botId} AND status = 'pending'
+      ORDER BY created_at, rowid
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.flatMap((rows) => Effect.forEach(rows, toProposal)),
+      Effect.map((proposals) => ({ proposals })),
+      Effect.mapError(failed("Could not read the bot's proposals.", botId)),
+    );
+
+  const propose: BotRoutines["Service"]["propose"] = Effect.fn("BotRoutines.propose")(
+    function* (botId, input) {
+      yield* getBot(botId);
+      const pending = yield* pendingProposals(botId);
+      if (pending.proposals.length >= MAX_PENDING_PROPOSALS) {
+        return yield* fail(
+          "invalid",
+          `This bot already has ${pending.proposals.length} routine proposals waiting for its owner. Wait for them to decide before proposing more.`,
+          botId,
+        );
+      }
+      for (const item of input.routines) {
+        if (item.taskId !== undefined) yield* ownRoutine(botId, item.taskId);
+      }
+      const proposalId = `routine-proposal:${yield* random.uuidV4()}`;
+      const at = yield* nowIso;
+      const routinesJson = yield* encodeProposalItems(input.routines).pipe(
+        Effect.mapError((cause) => fail("invalid", "That proposal isn't valid.", botId, cause)),
+      );
+      yield* sql`
+        INSERT INTO bot_routine_proposal (proposal_id, bot_id, status, requested_by, reason,
+          routines_json, created_json, thread_id, created_at)
+        VALUES (${proposalId}, ${botId}, 'pending', ${input.requestedBy}, ${input.reason ?? null},
+          ${routinesJson}, '[]', ${input.threadId ?? null}, ${at})
+      `.pipe(Effect.mapError(failed("Could not keep the proposal.", botId)));
+      yield* audit({
+        botId,
+        subject: `routine-proposal:${proposalId}`,
+        outcome: "pending",
+        channel: "bot",
+      }).pipe(Effect.mapError(failed("Could not record the proposal.", botId)));
+      const saved = yield* readProposal(botId, proposalId);
+      if (saved === undefined) return yield* fail("failed", "Could not keep the proposal.", botId);
+      return saved;
+    },
+  );
+
+  const proposals: BotRoutines["Service"]["proposals"] = Effect.fn("BotRoutines.proposals")(
+    function* (input) {
+      yield* getBot(input.botId);
+      return yield* pendingProposals(input.botId);
+    },
+  );
+
+  // One decision at a time, so two approvals can't both make the same routine.
+  const decideLock = yield* Semaphore.make(1);
+
+  const decidable = Effect.fnUntraced(function* (botId: BotId, proposalId: string) {
+    const proposal = yield* readProposal(botId, proposalId);
+    if (proposal === undefined) {
+      return yield* fail("not-found", "That routine proposal was not found.", botId);
+    }
+    return proposal;
+  });
+
+  const approveProposal: BotRoutines["Service"]["approveProposal"] = Effect.fn(
+    "BotRoutines.approveProposal",
+  )(function* (input) {
+    const { botId, proposalId } = input;
+    yield* getBot(botId);
+    yield* Effect.gen(function* () {
+      const proposal = yield* decidable(botId, proposalId);
+      if (proposal.status === "approved") return;
+      if (proposal.status !== "pending") {
+        return yield* fail("invalid", "That routine proposal was discarded.", botId);
+      }
+      // Each routine is recorded as it's made, so an approval cut short resumes where it stopped.
+      const created = [...proposal.createdTaskIds];
+      for (const item of proposal.routines.slice(created.length)) {
+        const task = yield* botSave(botId, item);
+        created.push(task.id);
+        const createdJson = yield* encodeTaskIds(created).pipe(
+          Effect.mapError(failed("Could not record the approval.", botId)),
+        );
+        yield* sql`
+          UPDATE bot_routine_proposal SET created_json = ${createdJson}
+          WHERE proposal_id = ${proposalId}
+        `.pipe(Effect.mapError(failed("Could not record the approval.", botId)));
+      }
+      yield* sql`
+        UPDATE bot_routine_proposal SET status = 'approved', decided_at = ${yield* nowIso}
+        WHERE proposal_id = ${proposalId} AND status = 'pending'
+      `.pipe(Effect.mapError(failed("Could not record the approval.", botId)));
+      yield* audit({
+        botId,
+        subject: `routine-proposal:${proposalId}`,
+        outcome: "approved",
+        channel: "person",
+      }).pipe(Effect.mapError(failed("Could not record the approval.", botId)));
+    }).pipe(decideLock.withPermits(1));
+    return yield* pendingProposals(botId);
+  });
+
+  const discardProposal: BotRoutines["Service"]["discardProposal"] = Effect.fn(
+    "BotRoutines.discardProposal",
+  )(function* (input) {
+    const { botId, proposalId } = input;
+    yield* getBot(botId);
+    yield* Effect.gen(function* () {
+      const proposal = yield* decidable(botId, proposalId);
+      if (proposal.status === "discarded") return;
+      if (proposal.status !== "pending" || proposal.createdTaskIds.length > 0) {
+        return yield* fail("invalid", "That routine proposal was already approved.", botId);
+      }
+      yield* sql`
+        UPDATE bot_routine_proposal SET status = 'discarded', decided_at = ${yield* nowIso}
+        WHERE proposal_id = ${proposalId} AND status = 'pending'
+      `.pipe(Effect.mapError(failed("Could not record the decision.", botId)));
+      yield* audit({
+        botId,
+        subject: `routine-proposal:${proposalId}`,
+        outcome: "discarded",
+        channel: "person",
+      }).pipe(Effect.mapError(failed("Could not record the decision.", botId)));
+    }).pipe(decideLock.withPermits(1));
+    return yield* pendingProposals(botId);
+  });
+
   const install: BotRoutines["Service"]["install"] = (slot) => slot.install(hooks);
 
   const start: BotRoutines["Service"]["start"] = Effect.fn("BotRoutines.start")(function* () {
@@ -970,6 +1178,10 @@ const make = Effect.gen(function* () {
     botDelete,
     readMemory,
     writeMemory,
+    propose,
+    proposals,
+    approveProposal,
+    discardProposal,
     observe,
     start,
   });

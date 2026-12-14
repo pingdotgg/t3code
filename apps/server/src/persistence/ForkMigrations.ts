@@ -19,6 +19,7 @@ import Fork014 from "./Migrations/fork/014_TruSphereGatewayClient.ts";
 import Fork015 from "./Migrations/fork/015_BotMemory.ts";
 import Fork016 from "./Migrations/fork/016_BotAvatarColor.ts";
 import Fork017 from "./Migrations/fork/017_BotAvatarCharacter.ts";
+import Fork018 from "./Migrations/fork/018_BotRoutineProposals.ts";
 
 // Fork-only schema keeps its own ledger: upstream numbers its migrations sequentially and the
 // migrator skips every id up to the highest recorded, so sharing ids would drop upstream schema.
@@ -42,6 +43,7 @@ const forkMigrationEntries = [
   [15, "BotMemory", Fork015],
   [16, "BotAvatarColor", Fork016],
   [17, "BotAvatarCharacter", Fork017],
+  [18, "BotRoutineProposals", Fork018],
 ] as const;
 
 const latestForkMigrationId = Math.max(...forkMigrationEntries.map(([id]) => id));

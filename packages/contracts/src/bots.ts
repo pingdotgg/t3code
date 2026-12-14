@@ -91,6 +91,14 @@ export const BotAsker = Schema.Struct({
   id: TrimmedNonEmptyString,
   /** Set by Team Relay only after verifying the DM sender against the host's identity. */
   verifiedOwnerDm: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Set by the server on a bot-channel asker only: the sending bot is a personal bot of the same
+   * owner, and the turn it sent from was started by the owner, directly or through such bots.
+   * Never read from message text.
+   */
+  ownerRooted: Schema.optionalKey(Schema.Literal(true)),
+  /** Set by the server on a turn a routine or proactive check started rather than the owner. */
+  automated: Schema.optionalKey(Schema.Literal(true)),
   email: Schema.optionalKey(TrimmedNonEmptyString),
   displayName: TrimmedNonEmptyString,
 });

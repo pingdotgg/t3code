@@ -532,3 +532,102 @@ it.effect("installs its hooks into the scheduler's slot when it starts", () =>
     );
   }),
 );
+
+it.effect("routine runs act as the owner but are marked as started by a routine", () =>
+  withRoutines((routines, world) =>
+    Effect.gen(function* () {
+      yield* runOnce(routines, world, 1, { input: 0.001, output: 0.001 });
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql<{ asker_json: string }>`SELECT asker_json FROM bot_turn`;
+      expect(rows.map((row) => JSON.parse(row.asker_json))).toEqual([
+        { channel: "t3", id: "owner", displayName: "T3 Code user", automated: true },
+      ]);
+    }),
+  ),
+);
+
+it.effect("approving a proposal creates exactly the proposed routines, once", () =>
+  withRoutines((routines, world) =>
+    Effect.gen(function* () {
+      const weekdays = [1, 2, 3, 4, 5];
+      const proposed = [
+        {
+          title: "Morning scan",
+          prompt: "Full scan, digest to Chief of Staff.",
+          schedule: { type: "fixed_time" as const, timeOfDay: "07:30", weekdays },
+          timeZone: "America/Denver",
+        },
+        {
+          title: "Midday scan",
+          prompt: "Midday scan.",
+          schedule: { type: "fixed_time" as const, timeOfDay: "12:00", weekdays },
+          timeZone: "America/Denver",
+        },
+        {
+          title: "Afternoon scan",
+          prompt: "Afternoon scan, end-of-day deadlines.",
+          schedule: { type: "fixed_time" as const, timeOfDay: "16:00", weekdays },
+          timeZone: "America/Denver",
+        },
+      ];
+      const proposal = yield* routines.propose(botId, {
+        routines: proposed,
+        reason: "Chief of Staff asked for three weekday scans.",
+        requestedBy: "Chief of Staff",
+      });
+      expect(proposal.status).toBe("pending");
+      // Proposing changes nothing yet.
+      expect((yield* Ref.get(world.tasks)).size).toBe(1);
+      expect((yield* routines.proposals({ botId })).proposals.map((p) => p.id)).toEqual([
+        proposal.id,
+      ]);
+
+      // Two approvals racing, then a third: the routines are made once.
+      yield* Effect.all(
+        [
+          routines.approveProposal({ botId, proposalId: proposal.id }),
+          routines.approveProposal({ botId, proposalId: proposal.id }),
+        ],
+        { concurrency: 2 },
+      );
+      yield* routines.approveProposal({ botId, proposalId: proposal.id });
+
+      const made = [...(yield* Ref.get(world.tasks)).values()].filter((t) => t.id !== taskId);
+      expect(
+        made.map((t) => ({
+          title: t.title,
+          prompt: t.prompt,
+          timeZone: t.timeZone,
+          botId: t.botId,
+        })),
+      ).toEqual(
+        proposed.map((p) => ({ title: p.title, prompt: p.prompt, timeZone: p.timeZone, botId })),
+      );
+      expect((yield* routines.proposals({ botId })).proposals).toEqual([]);
+
+      const sql = yield* SqlClient.SqlClient;
+      const stored = yield* sql<{ status: string; created_json: string }>`
+        SELECT status, created_json FROM bot_routine_proposal WHERE proposal_id = ${proposal.id}`;
+      expect(stored[0]?.status).toBe("approved");
+      expect(JSON.parse(stored[0]!.created_json)).toEqual(made.map((t) => t.id));
+
+      // A decided proposal can't be discarded, and a discarded one can't be approved.
+      const late = yield* Effect.flip(routines.discardProposal({ botId, proposalId: proposal.id }));
+      expect(late.reason).toBe("invalid");
+      const other = yield* routines.propose(botId, {
+        routines: [proposed[0]!],
+        requestedBy: "Sam",
+      });
+      yield* routines.discardProposal({ botId, proposalId: other.id });
+      const refused = yield* Effect.flip(routines.approveProposal({ botId, proposalId: other.id }));
+      expect(refused.reason).toBe("invalid");
+      expect((yield* Ref.get(world.tasks)).size).toBe(4);
+
+      // Another bot's id never reaches this bot's proposal.
+      const foreign = yield* Effect.flip(
+        routines.approveProposal({ botId: BotId.make("bot:other"), proposalId: proposal.id }),
+      );
+      expect(foreign.reason).toBe("not-found");
+    }),
+  ),
+);

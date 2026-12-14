@@ -96,6 +96,7 @@ import {
   type BotSpriteState,
 } from "./botPresentation";
 import { BotHubDrawer } from "./BotHubDrawer";
+import { BotRoutineProposals } from "./BotRoutineProposals";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -613,6 +614,7 @@ function BotHubBody({
             bot={bot}
             botState={botState}
             activeThreadId={activeThreadId}
+            latestRunId={activeThreadShell?.latestRun?.runId ?? null}
             canOperate={canOperate}
             onStartedThread={(threadId) => setChatOverride({ mode: "thread", threadId })}
             onResumeLatest={
@@ -783,6 +785,7 @@ function BotChatCanvas({
   bot,
   botState,
   activeThreadId,
+  latestRunId,
   canOperate,
   onStartedThread,
   onResumeLatest,
@@ -791,6 +794,7 @@ function BotChatCanvas({
   readonly bot: Bot;
   readonly botState: BotSpriteState;
   readonly activeThreadId: ThreadId | null;
+  readonly latestRunId: string | null;
   readonly canOperate: boolean;
   readonly onStartedThread: (threadId: ThreadId) => void;
   readonly onResumeLatest?: (() => void) | undefined;
@@ -812,6 +816,9 @@ function BotChatCanvas({
     };
     return (
       <div className="flex min-h-0 flex-1 flex-col">
+        {activeThreadId === bot.latestThreadId ? (
+          <BotRoutineProposals environmentId={environmentId} bot={bot} refreshKey={latestRunId} />
+        ) : null}
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
             <ChatView

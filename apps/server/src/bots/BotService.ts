@@ -966,7 +966,7 @@ const make = Effect.gen(function* () {
       botId: bot.id,
       channel: BotThreads.BOT_PROACTIVE_CHANNEL,
       conversationKey: BotBehaviourRunner.PROACTIVE_CONVERSATION_KEY,
-      asker: BotThreads.T3_OWNER_ASKER,
+      asker: BotThreads.AUTOMATED_OWNER_ASKER,
       text: BotBehaviourRunner.proactiveWakeText(instruction, bot.name, now),
       wakeId: `behaviour:proactive:manual:${yield* uuid}`,
       origin: "behaviour",
@@ -1128,10 +1128,17 @@ const make = Effect.gen(function* () {
     const messageId = MessageId.make(`bot-reply:${botId}:${runId}`);
     yield* Effect.gen(function* () {
       if (replyBot !== undefined) {
+        // An answer from a turn the owner started, between two of their personal bots, keeps
+        // that standing in the caller's thread.
+        const ownerRooted =
+          replier.kind === "personal" &&
+          replyBot.kind === "personal" &&
+          BotThreads.ownerStarted(asker);
         const replyAsker: BotAsker = {
           channel: BotThreads.BOT_CHANNEL,
           id: BotThreads.formatBotAskerId(botId, hop + 1),
           displayName: replierName,
+          ...(ownerRooted ? { ownerRooted: true as const } : {}),
         };
         yield* sql`
           INSERT OR IGNORE INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
