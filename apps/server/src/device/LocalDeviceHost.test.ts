@@ -57,6 +57,8 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-agent-start-" });
   const hub = {
     running: true,
+    exit: yield* Deferred.make<ChildProcessSpawner.ExitCode>(),
+    events: [] as string[],
     spawnFails: false,
     cleanup: Effect.void,
     cameraHelp: "",
@@ -100,7 +102,10 @@ const agentFixture = Effect.fn("agentFixture")(function* (
           command._tag === "StandardCommand"
             ? { command: command.command, args: command.args }
             : null;
-        if (summary) spawns.push(summary);
+        if (summary) {
+          spawns.push(summary);
+          hub.events.push(summary.args.includes("nodaemon") ? "adb" : "hub");
+        }
         const hook = summary ? onSpawn?.(summary) : undefined;
         return Effect.andThen(
           hook ?? Effect.void,
@@ -134,7 +139,7 @@ const agentFixture = Effect.fn("agentFixture")(function* (
                     all: Stream.encodeText(
                       Stream.make("  Local:   http://localhost:1/?token=hub-token\n"),
                     ),
-                    exitCode: Effect.never,
+                    exitCode: Deferred.await(hub.exit),
                     exitStatus: Effect.never,
                     isRunning: Effect.sync(() => hub.running),
                     kill: () => Effect.void,
@@ -166,8 +171,14 @@ const agentFixture = Effect.fn("agentFixture")(function* (
     }),
     Effect.provideService(
       HttpClient.HttpClient,
-      HttpClient.make((request) =>
-        Ref.get(daemonHealthy).pipe(
+      HttpClient.make((request) => {
+        if (request.url.endsWith("/api/devices")) {
+          hub.events.push("list");
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, Response.json({ simulators: [], emulators: [] })),
+          );
+        }
+        return Ref.get(daemonHealthy).pipe(
           Effect.map((healthy) =>
             HttpClientResponse.fromWeb(
               request,
@@ -176,8 +187,8 @@ const agentFixture = Effect.fn("agentFixture")(function* (
               }),
             ),
           ),
-        ),
-      ),
+        );
+      }),
     ),
   );
   yield* host.ensureReady(() => Effect.void);
@@ -342,6 +353,8 @@ describe("adb server prewarm", () => {
   ) {
     const fs = yield* FileSystem.FileSystem;
     const canListen = yield* Ref.make(!portOccupied);
+    const restarted = yield* Deferred.make<void>();
+    let hubStarts = 0;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-adb-prewarm-" });
     for (const tool of ["platform-tools/adb", "emulator/emulator"]) {
       yield* fs.makeDirectory(`${home}/Android/Sdk/${tool.split("/")[0]}`, { recursive: true });
@@ -349,6 +362,8 @@ describe("adb server prewarm", () => {
     }
     return {
       home,
+      canListen,
+      restarted,
       ...(yield* agentFixture(
         () => Effect.die("Starting the hub must not start the agent daemon"),
         processOutput(0),
@@ -358,22 +373,59 @@ describe("adb server prewarm", () => {
         (spawned) =>
           spawned.args.includes("nodaemon")
             ? Effect.andThen(beforeAdbSpawn, Ref.set(canListen, false))
-            : Effect.void,
+            : ++hubStarts === 2
+              ? Deferred.succeed(restarted, undefined).pipe(Effect.asVoid)
+              : Effect.void,
         { ...NetService.make(), canListenOnHost: () => Ref.get(canListen) },
       )),
     };
   });
 
-  it.effect("starts the adb server before the hub on Linux", () =>
+  it.effect.each([{}, { ANDROID_ADB_SERVER_PORT: "5037" }])(
+    "starts the adb server before the hub on Linux with %j",
+    (environment) =>
+      Effect.gen(function* () {
+        const { home, host, spawns } = yield* withSdk("linux", false, environment);
+        const path = yield* Path.Path;
+        expect(spawns.length).toBeGreaterThan(1);
+        expect(spawns[0]).toMatchObject({
+          command: path.join(home, "Android", "Sdk", "platform-tools", "adb"),
+          args: ["nodaemon", "server"],
+        });
+        expect(yield* host.current).not.toBeNull();
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("restores adb before listing again on a live hub", () =>
     Effect.gen(function* () {
-      const { home, host, spawns } = yield* withSdk("linux");
-      const path = yield* Path.Path;
-      expect(spawns.length).toBeGreaterThan(1);
-      expect(spawns[0]).toMatchObject({
-        command: path.join(home, "Android", "Sdk", "platform-tools", "adb"),
-        args: ["nodaemon", "server"],
+      const { host, hub, spawns, canListen } = yield* withSdk("linux");
+      const ready = yield* host.ensureReady(() => Effect.void);
+      let closed = 0;
+      hub.cleanup = Effect.sync(() => {
+        closed++;
       });
-      expect(yield* host.current).not.toBeNull();
+      yield* Ref.set(canListen, true);
+      yield* Effect.all([ready.devices.list, ready.devices.list], { concurrency: "unbounded" });
+      expect(hub.events).toEqual(["adb", "hub", "adb", "list", "list"]);
+      expect(closed).toBe(1);
+      yield* host.stop;
+      expect(closed).toBe(3);
+      yield* Ref.set(canListen, true);
+      yield* ready.devices.list;
+      expect(spawns).toHaveLength(3);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("restores adb before the supervisor restarts the hub", () =>
+    Effect.gen(function* () {
+      const { hub, canListen, restarted } = yield* withSdk("linux", true);
+      yield* Ref.set(canListen, true);
+      const exited = hub.exit;
+      hub.exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1));
+      yield* TestClock.adjust(0);
+      yield* Deferred.await(restarted);
+      expect(hub.events).toEqual(["hub", "adb", "hub"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -410,7 +462,7 @@ describe("adb server prewarm", () => {
     ["darwin", {}],
     ["linux", { ADB_SERVER_SOCKET: "tcp:127.0.0.1:5038" }],
     ["linux", { ANDROID_ADB_SERVER_PORT: "5038" }],
-    ["linux", { ANDROID_ADB_SERVER_ADDRESS: "192.0.2.1" }],
+    ["linux", { ANDROID_ADB_SERVER_ADDRESS: "192.0.2.1", ANDROID_ADB_SERVER_PORT: "5037" }],
   ] as const)("skips prewarm on %s with endpoint overrides %j", ([platform, environment]) =>
     Effect.gen(function* () {
       const { spawns } = yield* withSdk(platform, false, environment);
