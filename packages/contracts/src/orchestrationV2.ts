@@ -1067,6 +1067,10 @@ export const OrchestrationV2WorkflowAgent = Schema.Struct({
   agentId: Schema.optional(TrimmedNonEmptyString),
   childThreadId: Schema.optional(ThreadId),
   state: Schema.Literals(["queued", "running", "completed", "failed"]),
+  /** With `failed`: the run's stop ended this member. A flag, not a state, so clients that predate it still decode the member. */
+  stopped: Schema.optional(Schema.Boolean),
+  /** A resumed run reused the answer this member recorded in an earlier run; it did not run again. */
+  cached: Schema.optional(Schema.Boolean),
   phaseIndex: Schema.optional(NonNegativeInt),
   phaseTitle: Schema.optional(TrimmedNonEmptyString),
   model: Schema.optional(TrimmedNonEmptyString),
@@ -2024,12 +2028,16 @@ export type OrchestrationV2SecretRequestStatus = typeof OrchestrationV2SecretReq
 /** `file`: the value goes to an owner-only file the agent's shell commands can read. */
 export const OrchestrationV2SecretRequestDelivery = Schema.Literal("file");
 
-/** One input of a multi-value card. `secret: false` shows what the user types, such as an email. */
+/**
+ * One input of a multi-value card. `secret: false` shows what the user types, such as an email.
+ * `optional: true` may be left empty; the answer then omits it.
+ */
 export const OrchestrationV2SecretRequestField = Schema.Struct({
   name: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   placeholder: Schema.optional(Schema.String),
   secret: Schema.optional(Schema.Boolean),
+  optional: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2SecretRequestField = typeof OrchestrationV2SecretRequestField.Type;
 
