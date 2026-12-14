@@ -66,7 +66,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { removeThreadDetailsExpanded } from "../threadDetailsExpandedStore";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
-import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
+import { getOrphanedWorktreePathForThread } from "../worktreeCleanup";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
@@ -77,6 +77,26 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { writeTextToClipboard } from "./useCopyToClipboard";
 
 const isGitCommandError = Schema.is(GitCommandError);
+
+function worktreeRemovalMessage(path: string, changes?: GitCommandError["worktreeChanges"]) {
+  const lines = [
+    changes
+      ? m(msg("Permanently delete the worktree, local changes and untracked files?"))
+      : m(msg("Delete the worktree too?")),
+    changes
+      ? m(msg("The thread is already deleted."))
+      : m(msg("The thread will be deleted either way.")),
+    m(msg("Cancel keeps the folder and lets you copy its path.")),
+    "",
+    path,
+  ];
+  if (changes) {
+    const { paths, count } = changes;
+    for (const file of paths) lines.push(`• ${file}`);
+    if (count > paths.length) lines.push(m(msg`…and ${{ count: count - paths.length }} more`));
+  }
+  return lines.join("\n");
+}
 
 export class ThreadArchiveBlockedError extends Schema.TaggedError<ThreadArchiveBlockedError>()(
   "ThreadArchiveBlockedError",
@@ -664,11 +684,8 @@ export function useThreadActions() {
       );
     };
     const orphanedWorktreePath = await findOrphanedWorktreePath(survivingThreads);
-    const displayWorktreePath = orphanedWorktreePath
-      ? formatWorktreePathForDisplay(orphanedWorktreePath)
-      : null;
     const localApi = readLocalApi();
-    let canDeleteWorktree = false;
+    let shouldDeleteWorktree: boolean | undefined;
     if (
       orphanedWorktreePath !== null &&
       threadProject !== null &&
@@ -678,31 +695,20 @@ export function useThreadActions() {
       const sessionResult = await loadSessionState(threadRef.environmentId);
       const permissionFailure = threadOperationFailure(threadRef);
       if (permissionFailure) return permissionFailure;
-      canDeleteWorktree =
+      const settings = environmentConfig?.settings;
+      if (
         sessionResult._tag === "Success" &&
-        sessionGrantsScope(sessionResult.value, AuthSourceControlWriteScope);
-    }
-    let shouldDeleteWorktree: boolean | undefined;
-    const environmentSettings = environmentConfig?.settings;
-    const automaticWorktreeCleanup = environmentSettings
-      ? resolveWorktreeCleanup(environmentSettings, thread.projectId).worktreeOnDelete
-      : false;
-    if (canDeleteWorktree && localApi && !automaticWorktreeCleanup) {
-      const confirmationResult = await settlePromise(() =>
-        localApi.dialogs.confirm(
-          [
-            m(msg("This thread is the only one linked to this worktree:")),
-            displayWorktreePath ?? orphanedWorktreePath,
-            "",
-            m(msg("Delete the worktree too?")),
-          ].join("\n"),
-          { variant: "destructive" },
-        ),
-      );
-      if (confirmationResult._tag === "Failure") {
-        return confirmationResult;
+        sessionGrantsScope(sessionResult.value, AuthSourceControlWriteScope) &&
+        !(settings && resolveWorktreeCleanup(settings, thread.projectId).worktreeOnDelete)
+      ) {
+        const confirmation = await settlePromise(() =>
+          localApi.dialogs.confirm(worktreeRemovalMessage(orphanedWorktreePath), {
+            variant: "destructive",
+          }),
+        );
+        if (confirmation._tag === "Failure") return confirmation;
+        shouldDeleteWorktree = confirmation.value;
       }
-      shouldDeleteWorktree = confirmationResult.value;
     }
 
     if (thread.runtime !== null) {
@@ -812,7 +818,7 @@ export function useThreadActions() {
       toastManager.add(
         stackedThreadToast({
           type: "info",
-          title: m(msg("Worktree kept")),
+          title: m(msg("Thread deleted. Worktree kept.")),
           description: orphanedWorktreePath,
           ...recovery,
         }),
@@ -854,25 +860,14 @@ export function useThreadActions() {
     if (removeResult._tag === "Failure") {
       const error = squashAtomCommandFailure(removeResult);
       if (isGitCommandError(error) && error.worktreeChanges) {
-        const { paths, count, digest } = error.worktreeChanges;
+        const changes = error.worktreeChanges;
         const confirmation = await settlePromise(() =>
-          localApi.dialogs.confirm(
-            [
-              m(msg("Delete the worktree and discard uncommitted changes?")),
-              m(
-                msg`You will permanently lose local changes and untracked files in ${{ path: displayWorktreePath ?? orphanedWorktreePath }}.`,
-              ),
-              "",
-              ...paths.map((file) => `• ${file}`),
-              ...(count > paths.length
-                ? [m(msg`…and ${{ count: count - paths.length }} more`)]
-                : []),
-            ].join("\n"),
-            { variant: "destructive" },
-          ),
+          localApi.dialogs.confirm(worktreeRemovalMessage(orphanedWorktreePath, changes), {
+            variant: "destructive",
+          }),
         );
         if (confirmation._tag === "Failure" || !confirmation.value) return keepWorktree();
-        removeResult = await requestRemoval(digest);
+        removeResult = await requestRemoval(changes.digest);
         if (removeResult === null) return keepWorktree();
       }
     }
