@@ -47,6 +47,15 @@ describe("buildThreadActionMenuItems", () => {
     expect(ids(baseState)).not.toContain("feature:test.bots:turn-into-bot");
     const denied = buildThreadActionMenuItems({ ...baseState, canOperate: false, featureActions });
     expect(denied.find((item) => item.id.startsWith("feature:"))?.disabled).toBe(true);
+    const sidebar = buildSidebarThreadMenuItems({
+      ...baseState,
+      featureActions,
+      confirmsDelete: false,
+    });
+    expect(sidebar.find((item) => item.id === "feature:test.bots:turn-into-bot")).toMatchObject({
+      label: "Turn into bot",
+      separatorBefore: true,
+    });
   });
 
   it.each([false, true])(

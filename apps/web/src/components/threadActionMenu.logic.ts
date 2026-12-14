@@ -520,6 +520,7 @@ export function buildSidebarThreadMenuItems(
         children: copyChildren(state.branch, resolve).map(({ icon: _icon, ...child }) => child),
       },
     ],
+    (state.featureActions ?? []).map(({ icon: _icon, ...action }) => action),
     [
       {
         id: "archive",
