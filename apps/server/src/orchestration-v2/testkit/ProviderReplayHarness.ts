@@ -392,13 +392,13 @@ export function layerWithRegistry<Error>(
     RuntimeLayer.layerEventSink,
     // The orchestrator's own instance: layers memoize by reference.
     RuntimeLayer.layerHostAdmission,
-    layerHostAdmissionSettings,
     EffectOutbox.layer,
     // The same memoized instances the orchestrator and run execution service use.
     PreviewAgentActivity.layer,
     ThreadCommandExecutor.layer,
     WorktreeSetupTracker.layer,
   ).pipe(
+    Layer.provideMerge(layerHostAdmissionSettings),
     Layer.provideMerge(layerLeaves),
     Layer.provide(
       CheckpointStore.layer.pipe(

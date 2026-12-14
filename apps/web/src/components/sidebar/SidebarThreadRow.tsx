@@ -851,54 +851,54 @@ export function resolveThreadStatusPresentation(
           className: "text-muted-foreground",
         }
       : input.status === "waiting"
-      ? {
-          label: gt({ context: "thread status" })`Waiting`,
-          icon: "waiting" as const,
-          className: "text-muted-foreground",
-        }
-      : input.status === "approval"
         ? {
-            label: gt({ context: "thread status: needs approval" })`Approval`,
-            icon: "approval" as const,
-            className: "text-warning-foreground",
+            label: gt({ context: "thread status" })`Waiting`,
+            icon: "waiting" as const,
+            className: "text-muted-foreground",
           }
-        : input.status === "input"
+        : input.status === "approval"
           ? {
-              label: gt({ context: "thread status: needs user input" })`Input`,
-              icon: "input" as const,
-              className: "text-indigo-600 dark:text-indigo-300",
+              label: gt({ context: "thread status: needs approval" })`Approval`,
+              icon: "approval" as const,
+              className: "text-warning-foreground",
             }
-          : input.status === "request"
+          : input.status === "input"
             ? {
-                label: gt({ context: "thread status: guest request" })`Request`,
-                icon: "request" as const,
-                className: "text-guest-foreground",
+                label: gt({ context: "thread status: needs user input" })`Input`,
+                icon: "input" as const,
+                className: "text-indigo-600 dark:text-indigo-300",
               }
-            : input.status === "limited"
+            : input.status === "request"
               ? {
-                  label: gt({ context: "thread status: usage limited" })`Limited`,
-                  icon: "failed" as const,
-                  className: "text-warning-foreground",
+                  label: gt({ context: "thread status: guest request" })`Request`,
+                  icon: "request" as const,
+                  className: "text-guest-foreground",
                 }
-              : input.status === "failed"
+              : input.status === "limited"
                 ? {
-                    label: gt({ context: "thread status" })`Failed`,
+                    label: gt({ context: "thread status: usage limited" })`Limited`,
                     icon: "failed" as const,
-                    className: "text-error-foreground",
+                    className: "text-warning-foreground",
                   }
-                : input.woke
+                : input.status === "failed"
                   ? {
-                      label: gt({ context: "thread status: woke from snooze" })`Woke`,
-                      icon: "woke" as const,
-                      className: "text-warning-foreground",
+                      label: gt({ context: "thread status" })`Failed`,
+                      icon: "failed" as const,
+                      className: "text-error-foreground",
                     }
-                  : input.unread
+                  : input.woke
                     ? {
-                        label: gt({ context: "thread status" })`Done`,
-                        icon: "done" as const,
-                        className: "text-success-foreground",
+                        label: gt({ context: "thread status: woke from snooze" })`Woke`,
+                        icon: "woke" as const,
+                        className: "text-warning-foreground",
                       }
-                    : null;
+                    : input.unread
+                      ? {
+                          label: gt({ context: "thread status" })`Done`,
+                          icon: "done" as const,
+                          className: "text-success-foreground",
+                        }
+                      : null;
 }
 
 type SidebarThreadRowProps = {
