@@ -8,11 +8,12 @@
     "build": "node scripts/build.mjs",
     "package:xpi": "node scripts/package-xpi.mjs",
     "sign:xpi": "node scripts/sign-xpi.mjs",
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "test": "vp test run"
   },
   "devDependencies": {
     "@types/node": "catalog:",
     "esbuild": "catalog:",
+    "jsdom": "^30.0.1",
     "vite-plus": "catalog:"
   }
 }
