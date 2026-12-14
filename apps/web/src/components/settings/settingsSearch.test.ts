@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { mFallback, type Msg } from "gt-react";
+import { mSource, type Msg } from "gt-react";
 
 import {
   filterAvailableSettingsSearchItems,
@@ -51,7 +51,7 @@ describe("searchSettings", () => {
     expect(searchSettings("claude", ITEMS).map((item) => item.id)).toEqual(["providers"]);
     expect(searchSettings("long lines", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
     const spanish = (message: string | Msg) =>
-      message === "Word wrap" ? "Ajuste de línea" : mFallback(message);
+      message === "Word wrap" ? "Ajuste de línea" : mSource(message);
     expect(searchSettings("ajuste", ITEMS, spanish).map((item) => item.id)).toEqual(["word-wrap"]);
     const sourceControlItems: ReadonlyArray<SettingsSearchItem> = [
       { id: "commit-style", title: "Commit style", to: "/settings/source-control" },
@@ -65,7 +65,7 @@ describe("searchSettings", () => {
           ? nav
           : message === SETTINGS_SECTION_LABELS["/settings/source-control"]
             ? section
-            : mFallback(message);
+            : mSource(message);
       for (const query of [section, nav]) {
         expect(
           searchSettings(query, sourceControlItems, translate).map((item) => item.id),
