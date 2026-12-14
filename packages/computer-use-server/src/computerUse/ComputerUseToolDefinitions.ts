@@ -272,6 +272,29 @@ export function sanitizeComputerUseArgs(args: Record<string, unknown>): Record<s
   return sanitized;
 }
 
+/** The scripted tool: one call runs model-written JavaScript over the computer_* tools. */
+export const COMPUTER_JS_TOOL = {
+  name: "computer_js",
+  label: "Run desktop script",
+  description: [
+    "Run JavaScript that drives desktop apps through a `computer` object, so one call can read, act and check several times. Prefer it to single computer_* calls for multi-step work.",
+    "API (all async; action arguments match the computer_* tools): computer.listApps(); computer.getState(app, { diff }) -> { text, elements: [{ index, depth, text }] }, with diff: true returning only lines changed since your last read; computer.find(app, stringOrRegExp) -> matching elements; computer.screenshot(app) attaches an image to this call's result; computer.click({ app, elementIndex | x, y, button, double }); computer.typeText({ app, text }); computer.pressKey({ app, key, modifiers }); computer.scroll({ app, elementIndex, direction, amount }); computer.setValue({ app, elementIndex, value }); computer.drag({ app, fromX, fromY, toX, toY }); computer.secondaryAction({ app, elementIndex, action }); sleep(ms).",
+    "Only print(...) output, the returned value and screenshots come back, so filter state in code instead of printing whole trees. A failed action throws. Element indexes change after actions: look them up again with find or getState before reusing one. Values on globalThis persist between calls in the same thread.",
+  ].join("\n\n"),
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      code: {
+        type: "string",
+        minLength: 1,
+        description: "The body of an async function; top-level await works.",
+      },
+    },
+    required: ["code"],
+  } as Record<string, unknown>,
+} as const;
+
 export function summarizeComputerUseArgs(toolName: string, args: Record<string, unknown>): string {
   const app = trimmedString(args.app);
   const windowId = trimmedString(args.windowId);

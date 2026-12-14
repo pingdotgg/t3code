@@ -23,7 +23,10 @@ import {
 } from "../../../../apps/server/src/extensionApi.ts";
 import { enumsGeminiRejects } from "../../../../apps/server/src/mcp/geminiToolSchema.testkit.ts";
 import { ComputerUseService, createComputerUseService } from "../computerUse/ComputerUseService.ts";
-import { COMPUTER_USE_TOOL_NAMES } from "../computerUse/ComputerUseToolDefinitions.ts";
+import {
+  COMPUTER_JS_TOOL,
+  COMPUTER_USE_TOOL_NAMES,
+} from "../computerUse/ComputerUseToolDefinitions.ts";
 import { computerUseSettingsPath } from "../settings/ComputerUseSettingsFile.ts";
 import { ComputerUseMcpToolsLive } from "./ComputerUseMcpTools.ts";
 
@@ -151,7 +154,10 @@ it.live("every provider session gets the computer-use tools under its thread's m
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const listed = new Map(server.tools.map(({ tool }) => [tool.name, tool]));
-    assert.deepStrictEqual([...listed.keys()].toSorted(), [...COMPUTER_USE_TOOL_NAMES].toSorted());
+    assert.deepStrictEqual(
+      [...listed.keys()].toSorted(),
+      [...COMPUTER_USE_TOOL_NAMES, COMPUTER_JS_TOOL.name].toSorted(),
+    );
     assert.strictEqual(listed.get("computer_click")?.annotations?.readOnlyHint, false);
     assert.strictEqual(listed.get("computer_list_apps")?.annotations?.readOnlyHint, true);
     assert.deepStrictEqual(
@@ -166,6 +172,13 @@ it.live("every provider session gets the computer-use tools under its thread's m
     const refused = yield* call("computer_click", { app: "Notes", elementIndex: 1 });
     assert.isTrue(refused.isError);
     assert.match(textOf(refused), /unavailable in Plan mode/u);
+    assert.deepStrictEqual(fixture.backendCalls(), ["get_app_state"]);
+    // A script's actions pass through the same policy.
+    const scripted = yield* call("computer_js", {
+      code: 'await computer.click({ app: "Notes", elementIndex: 1 });',
+    });
+    assert.isTrue(scripted.isError);
+    assert.match(textOf(scripted), /unavailable in Plan mode/u);
     assert.deepStrictEqual(fixture.backendCalls(), ["get_app_state"]);
 
     // Default may act, and actions need no approval by default. The mode is read on every call.

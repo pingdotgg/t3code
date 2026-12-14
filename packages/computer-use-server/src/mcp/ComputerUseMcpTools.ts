@@ -20,7 +20,9 @@ import {
   ComputerUseService,
   type ComputerUseToolResult,
 } from "../computerUse/ComputerUseService.ts";
+import { createComputerUseRepl } from "../computerUse/ComputerUseRepl.ts";
 import {
+  COMPUTER_JS_TOOL,
   COMPUTER_USE_TOOLS,
   type ComputerUseToolDefinition,
 } from "../computerUse/ComputerUseToolDefinitions.ts";
@@ -134,7 +136,33 @@ const computerUseTool = (tool: ComputerUseToolDefinition) =>
     .addDependency(McpInvocationContext)
     .addDependency(ThreadManagementService);
 
-const ComputerUseToolkit = Toolkit.make(...COMPUTER_USE_TOOLS.map(computerUseTool));
+const computerJsTool = Tool.dynamic(COMPUTER_JS_TOOL.name, {
+  description: COMPUTER_JS_TOOL.description,
+  parameters: COMPUTER_JS_TOOL.inputSchema as JsonSchema.JsonSchema,
+  success: McpSchema.CallToolResult,
+  failure: OrchestratorMcpFailure,
+})
+  .annotate(Tool.Title, COMPUTER_JS_TOOL.label)
+  .annotate(Tool.Readonly, false)
+  .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClients)
+  .addDependency(McpInvocationContext)
+  .addDependency(ThreadManagementService);
+
+const ComputerUseToolkit = Toolkit.make(...COMPUTER_USE_TOOLS.map(computerUseTool), computerJsTool);
+
+const toCallToolResult = (result: ComputerUseToolResult) =>
+  new McpSchema.CallToolResult({
+    isError: result.isError,
+    content: result.content.map((item) =>
+      item.type === "text"
+        ? { type: "text" as const, text: item.text }
+        : {
+            type: "image" as const,
+            data: new Uint8Array(Buffer.from(item.data, "base64")),
+            mimeType: item.mimeType,
+          },
+    ),
+  });
 
 /**
  * Observing reads the screen for the calling thread; controlling acts for it
@@ -144,6 +172,42 @@ const ComputerUseToolkitHandlersLive = McpToolAccess.toLayer(
   ComputerUseToolkit,
   Effect.gen(function* () {
     const computerUse = yield* ComputerUseService;
+    const repl = yield* Effect.acquireRelease(Effect.sync(createComputerUseRepl), (scripts) =>
+      Effect.sync(scripts.closeAll),
+    );
+    const runScript = Effect.fn("ComputerUseMcpTools.runScript")(function* (payload: unknown) {
+      const invocation = yield* McpInvocationContext;
+      const session = yield* resolveSession;
+      const denial = computerUseSessionDenial(session);
+      const code = (payload as { readonly code?: unknown } | null)?.code;
+      if (denial !== undefined || invocation.thread === undefined) {
+        return denied(denial ?? "Computer use is unavailable.");
+      }
+      if (typeof code !== "string" || code.trim().length === 0) {
+        return denied("Pass the script in code.");
+      }
+      const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+      const result = yield* Effect.promise(() =>
+        repl.run({
+          sessionKey: invocation.thread!.threadId,
+          code,
+          call: (toolName, args) =>
+            runPromise(
+              callComputerUseTool({ name: toolName }, args, session).pipe(
+                Effect.provideService(ComputerUseService, computerUse),
+              ),
+            ),
+        }),
+      );
+      return {
+        isError: result.isError,
+        content: [
+          { type: "text" as const, text: result.output || "(no output)" },
+          ...result.images.map((image) => ({ type: "image" as const, ...image })),
+        ],
+        details: {},
+      } satisfies ComputerUseToolResult;
+    });
     const handlers = COMPUTER_USE_TOOLS.map((tool) => {
       const declare =
         tool.mode === "observe" ? McpToolAccess.readsAsCaller : McpToolAccess.actsAsCaller;
@@ -154,27 +218,21 @@ const ComputerUseToolkitHandlersLive = McpToolAccess.toLayer(
             Effect.flatMap((session) =>
               callComputerUseTool(tool, (payload ?? {}) as Record<string, unknown>, session),
             ),
-            Effect.map(
-              (result) =>
-                new McpSchema.CallToolResult({
-                  isError: result.isError,
-                  content: result.content.map((item) =>
-                    item.type === "text"
-                      ? { type: "text" as const, text: item.text }
-                      : {
-                          type: "image" as const,
-                          data: new Uint8Array(Buffer.from(item.data, "base64")),
-                          mimeType: item.mimeType,
-                        },
-                  ),
-                }),
-            ),
+            Effect.map(toCallToolResult),
             Effect.provideService(ComputerUseService, computerUse),
           ),
         ),
       ] as const;
     });
-    return Object.fromEntries(handlers) as McpToolAccess.Handlers<typeof ComputerUseToolkit.tools>;
+    return Object.fromEntries([
+      ...handlers,
+      [
+        COMPUTER_JS_TOOL.name,
+        McpToolAccess.actsAsCaller((payload: unknown) =>
+          runScript(payload).pipe(Effect.map(toCallToolResult)),
+        ),
+      ],
+    ]) as unknown as McpToolAccess.Handlers<typeof ComputerUseToolkit.tools>;
   }),
 );
 
