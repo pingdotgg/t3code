@@ -235,6 +235,7 @@ describe("resolveTranscriptCommit", () => {
     ["Hello", "𝟚", "Hello 𝟚"],
     ["আগে", "কোড দেখো", "আগে কোড দেখো"],
     ["पहले", "कोड देखो", "पहले कोड देखो"],
+    ["मैं ठीक हूँ।", "आप कैसे हैं", "मैं ठीक हूँ। आप कैसे हैं"],
     ["你好", "世界", "你好世界"],
   ])(
     "preserves script boundaries with an autodetected language: %s + %s",
@@ -254,6 +255,7 @@ describe("resolveTranscriptCommit", () => {
     ["a non-ASCII word after the caret", "Änderungen", 0, "Weitere", "de_DE", "Weitere Änderungen"],
     ["Bangla after the caret", "কোডটা", 0, "আগে", "auto", "আগে কোডটা"],
     ["Hindi after the caret", "कोड देखो", 0, "पहले", "auto", "पहले कोड देखो"],
+    ["Hindi after a double danda", "श्लोक॥", 6, "अगला", "hi-IN", "श्लोक॥ अगला"],
     ["spaceless Japanese", "修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"],
     ["spaceless Thai", "โลก", 0, "สวัสดี", "th-TH", "สวัสดีโลก"],
     ["spaceless Mandarin after the caret", "你好", 2, "世界", "cmn-Hans-CN", "你好世界"],
