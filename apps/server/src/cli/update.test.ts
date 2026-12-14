@@ -201,8 +201,8 @@ it.layer(NodeServices.layer)("cue update under a managed policy", (it) => {
 
 it.layer(NodeServices.layer)("cue update launcher", (it) => {
   it.effect.each([
-    { home: "the physical T3 home", symlinked: false },
-    { home: "a symlink to the T3 home", symlinked: true },
+    { home: "the physical Cue home", symlinked: false },
+    { home: "a symlink to the Cue home", symlinked: true },
   ])("updates the version a legacy symlink runs using $home", ({ symlinked }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

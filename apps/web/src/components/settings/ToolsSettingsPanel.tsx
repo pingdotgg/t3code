@@ -825,7 +825,7 @@ function AgentMcpServerRows({
       <Button
         size="sm"
         variant="outline"
-        aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
+        aria-label={gt`Turn ${{ server: name }} back on for agents in Cue`}
         disabled={!canSwitch}
         onClick={() =>
           void writeAgentMcpServerOff(

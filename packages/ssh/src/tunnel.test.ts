@@ -1601,7 +1601,7 @@ describe("SSH launch during desktop update", () => {
         assert.equal(result.status, 1);
         assert.equal(result.now, expectedNow);
         assert.isTrue(result.breakLockExists);
-        assert.include(result.stderr, "A T3 server launch stopped while recovering");
+        assert.include(result.stderr, "A Cue server launch stopped while recovering");
         assert.include(result.stderr, ".launch.lock.break");
       }),
   );

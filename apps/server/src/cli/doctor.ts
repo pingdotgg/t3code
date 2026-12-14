@@ -61,7 +61,7 @@ const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* (
   const failure = yield* readServerSettingsFileFailure;
   if (Option.isNone(failure)) return;
   yield* Console.log(
-    `Settings file rejected: ${failure.value.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
+    `Settings file rejected: ${failure.value.settingsPath}\n  Cue is using default settings and cannot save changes until this file is fixed:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
   );
 });
 

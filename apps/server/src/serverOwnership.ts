@@ -71,7 +71,7 @@ export class BootServiceUpdatingError extends Schema.TaggedError<BootServiceUpda
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
-    return `The T3 Code background service for ${this.baseDir} is updating. Wait for the update to finish or roll back, then retry.`;
+    return `The Cue background service for ${this.baseDir} is updating. Wait for the update to finish or roll back, then retry.`;
   }
 }
 

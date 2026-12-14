@@ -113,7 +113,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
       label,
       message:
         code === "linked_environments_off"
-          ? `${label} has linked environments turned off. If it runs an older T3 Code version, update it or turn them on in its Settings → Labs.`
+          ? `${label} has linked environments turned off. If it runs an older Cue version, update it or turn them on in its Settings → Labs.`
           : `${label} refused the read. Its link may have been revoked there; link it again.`,
     });
   }

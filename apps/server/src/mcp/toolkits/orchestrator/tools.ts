@@ -337,7 +337,7 @@ const ThreadForceStopTool = Tool.make("t3_thread_force_stop", {
   failureMode: "return",
   dependencies,
 })
-  .annotate(Tool.Title, "Force stop a T3 thread")
+  .annotate(Tool.Title, "Force stop a Cue thread")
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 

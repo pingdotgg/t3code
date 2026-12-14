@@ -167,7 +167,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
             Buffer.byteLength(attached.message) <= 123
               ? attached.message
-              : "T3's headless browser is not available.",
+              : "Cue's headless browser is not available.",
           ),
         );
         return HttpServerResponse.empty();

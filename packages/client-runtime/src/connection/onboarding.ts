@@ -282,7 +282,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
       learned?._tag !== "BearerConnectionProfile"
     ) {
       return yield* directPairingError(
-        msg("Only an address T3 Connect found can be paired directly."),
+        msg("Only an address Cue Connect found can be paired directly."),
       );
     }
     const mintCode = Effect.gen(function* () {
@@ -299,12 +299,12 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
       );
       if (!signsInThroughConnect(active)) {
         return yield* directPairingError(
-          msg("Connect to this environment through T3 Connect before pairing directly."),
+          msg("Connect to this environment through Cue Connect before pairing directly."),
         );
       }
       if (!supportsDirectPairing(prepared.descriptor)) {
         return yield* directPairingError(
-          msg("Update T3 Code on this environment to pair directly."),
+          msg("Update Cue on this environment to pair directly."),
         );
       }
       return yield* executeConnectedEnvironmentHttpRequest({
@@ -365,7 +365,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
     });
     const directPairing = { generation, routeId: input.routeId };
     if (!(yield* registry.register(registration, { directPairing }))) {
-      return yield* directPairingError(msg("You signed out of T3 Connect while pairing."));
+      return yield* directPairingError(msg("You signed out of Cue Connect while pairing."));
     }
   },
 );

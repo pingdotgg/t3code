@@ -64,7 +64,7 @@ describe("isDirectRouteRequest", () => {
     },
     // cloudflared reaches the server on loopback, so only its headers show the tunnel.
     {
-      route: "a T3 Connect tunnel",
+      route: "a Cue Connect tunnel",
       peer: "127.0.0.1",
       headers: { "x-forwarded-for": "203.0.113.7", "cf-ray": "8f1-SJC" },
       direct: false,

@@ -332,7 +332,7 @@ function steps(
         return [
           relayPath
             ? resolve(
-                msg`This device's sign-in to ${{ host }} does not grant the required access. Retry, or sign out of T3 Connect and sign in again.`,
+                msg`This device's sign-in to ${{ host }} does not grant the required access. Retry, or sign out of Cue Connect and sign in again.`,
               )
             : resolve(
                 msg`This device's sign-in to ${{ host }} does not grant the required access. Pair it again with a pairing link from ${{ host }} that grants the needed permissions.`,
@@ -343,7 +343,7 @@ function steps(
         ? [
             relayPath
               ? resolve(
-                  msg`T3 Code on ${{ host }} did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again.`,
+                  msg`Cue on ${{ host }} did not accept this device's sign-in. Retry, or sign out of Cue Connect and sign in again.`,
                 )
               : resolve(
                   msg`This device's sign-in to ${{ host }} expired or was revoked. Pair it again with a new pairing link from ${{ host }}.`,

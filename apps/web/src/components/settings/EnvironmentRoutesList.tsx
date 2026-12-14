@@ -240,7 +240,7 @@ function SortableRouteRow({
                 {" · "}
                 <SharedTooltipTrigger
                   render={<span />}
-                  label={<T>Removed when you sign out of T3 Connect or switch accounts.</T>}
+                  label={<T>Removed when you sign out of Cue Connect or switch accounts.</T>}
                 >
                   {gt`paired directly`}
                 </SharedTooltipTrigger>
@@ -268,7 +268,7 @@ function SortableRouteRow({
           }
           label={
             <T>
-              Pair this address so it keeps working without T3 Connect. The host lists this device
+              Pair this address so it keeps working without Cue Connect. The host lists this device
               under Sharing & access.
             </T>
           }

@@ -791,7 +791,7 @@ describe("EnvironmentRegistry", () => {
   );
 
   it.effect(
-    "wakes a backed-off T3 Connect environment when discovery reports a fresh online check, and ignores offline or stale checks",
+    "wakes a backed-off Cue Connect environment when discovery reports a fresh online check, and ignores offline or stale checks",
     () =>
       Effect.gen(function* () {
         const environmentId = RELAY_TARGET.environmentId;

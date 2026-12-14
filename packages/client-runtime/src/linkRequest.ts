@@ -411,8 +411,8 @@ export function linkPairingNotice(
       };
     case "offline":
       return {
-        title: resolve(msg`${{ target }} is not online in T3 Code.`),
-        detail: resolve(msg("Start T3 Code there, then reconnect to link without a pairing code.")),
+        title: resolve(msg`${{ target }} is not online in Cue.`),
+        detail: resolve(msg("Start Cue there, then reconnect to link without a pairing code.")),
         reconnect: true,
       };
   }
