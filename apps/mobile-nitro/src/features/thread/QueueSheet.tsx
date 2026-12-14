@@ -7,6 +7,7 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type RunId,
+  type ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
@@ -30,7 +31,7 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
   removeQueuedRun,
@@ -55,6 +56,30 @@ type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: T
 type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
 const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
+
+function QueuedAutomationSender(props: {
+  readonly environmentId: EnvironmentId;
+  readonly scheduledTaskId: ScheduledTaskId | undefined;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const taskTitle = useScheduledTaskTitle(props.environmentId, props.scheduledTaskId);
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Icon name="calendar.badge.clock" size={11} color={theme.muted} />
+      <Text
+        fontSize={11}
+        fontWeight="medium"
+        color={theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flexShrink: 1 }}
+      >
+        {taskTitle ?? m(msg("Automation"))}
+      </Text>
+    </View>
+  );
+}
 
 /** apps/mobile's queue row text: references and citations as plain text, bootstrap prompts blank. */
 function queuedDisplayText(text: string): string {
@@ -216,11 +241,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
           !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
-        const displayText = queuedDisplayText(text);
+        const presentation = message ? resolveUserMessagePresentation(message) : null;
+        const attribution = presentation?.attribution ?? null;
+        const displayText = queuedDisplayText(presentation?.text ?? text);
         const title =
           displayText ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
-        const attribution = message ? resolveUserMessagePresentation(message).attribution : null;
         return (
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -237,7 +263,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "t3code" ? (
+                  {attribution === "automation" ? (
+                    <QueuedAutomationSender
+                      environmentId={target.environmentId}
+                      scheduledTaskId={presentation?.scheduledTaskId}
+                    />
+                  ) : attribution === "t3code" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
                       {m(msg("Sent by T3 Code"))}
                     </Text>
