@@ -86,7 +86,7 @@ export function decideRehandoff(input: {
  * Keys a handoff by step and commit plus a digest of the resolver's own
  * failure, so a new resolver failure at that commit is handed off again.
  * The digest skips ids and large counts, which vary nightly (hcn's byte
- * counts), and keeps small numbers such as exit codes.
+ * counts, always comma-grouped), and keeps exit codes and HTTP statuses.
  */
 export function handoffKey(
   step: string,
@@ -95,7 +95,7 @@ export function handoffKey(
 ): string {
   if (resolverCause === undefined) return `${step}:${commit}`;
   const wording = resolverCause.replace(
-    /[0-9a-f]+(?:-[0-9a-f]+){4}|[0-9a-f]{8,}|\d{1,3}(?:,\d{3})+|\d{3,}/gi,
+    /[0-9a-f]+(?:-[0-9a-f]+){4}|[0-9a-f]{8,}|\d{1,3}(?:,\d{3})+|\d{4,}/gi,
     "#",
   );
   const digest = NodeCrypto.createHash("sha256").update(wording).digest("hex").slice(0, 12);

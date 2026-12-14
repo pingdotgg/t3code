@@ -538,6 +538,9 @@ describe("handoffKey", () => {
     expect(handoffKey("merge", "abc", "resolver failed: native exit 1")).not.toBe(
       handoffKey("merge", "abc", "resolver failed: native exit 2"),
     );
+    expect(handoffKey("merge", "abc", "resolver failed: nonzero exit 126")).not.toBe(
+      handoffKey("merge", "abc", "resolver failed: nonzero exit 127"),
+    );
   });
 });
 
