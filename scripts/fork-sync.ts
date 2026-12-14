@@ -83,9 +83,9 @@ export function decideRehandoff(input: {
 }
 
 /**
- * Names a failure for the re-notification check and graybox's handoff: the
- * step and commit, plus a digest of the resolver's own failure when there is
- * one, so a new resolver failure at the same commit is handed off again.
+ * Keys a handoff by step and commit plus a digest of the resolver's own
+ * failure, so a new resolver failure at that commit is handed off again.
+ * The digest skips numbers and ids, which vary nightly (hcn's byte counts).
  */
 export function handoffKey(
   step: string,
@@ -93,7 +93,8 @@ export function handoffKey(
   resolverCause: string | undefined,
 ): string {
   if (resolverCause === undefined) return `${step}:${commit}`;
-  const digest = NodeCrypto.createHash("sha256").update(resolverCause).digest("hex").slice(0, 12);
+  const wording = resolverCause.replace(/[0-9a-f]+(?:-[0-9a-f]+){4}|[0-9a-f]{8,}|\d+/gi, "#");
+  const digest = NodeCrypto.createHash("sha256").update(wording).digest("hex").slice(0, 12);
   return `${step}:${commit}:${digest}`;
 }
 

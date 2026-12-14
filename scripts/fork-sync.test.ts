@@ -520,6 +520,18 @@ describe("handoffKey", () => {
       expired,
     );
   });
+
+  it("keeps one key for a failure whose counts and ids change from night to night", () => {
+    const overflow = (bytes: string, session: string) =>
+      handoffKey(
+        "merge",
+        "abc",
+        `resolver failed: output line overflow: stdout line of ${bytes} bytes exceeds the 1,048,576-character line limit (session ${session})`,
+      );
+    expect(overflow("1,100,000", "ba4b7378-234f-424e-bc1c-6be1b87a4ec0")).toBe(
+      overflow("1,200,000", "1c76165f-0d9e-4a5b-9f3e-2a7c1e0b9d44"),
+    );
+  });
 });
 
 describe("the handoff to graybox", () => {
