@@ -224,6 +224,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
+import { limitRecoveryRequestedBy, rekeyLimitRecoveryRequest } from "./LimitRecoveryRequest.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
@@ -5761,6 +5762,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     autoResume:
                       command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
+                    ...(thread.lineage.workflowStep === true
+                      ? {
+                          requestedBy: limitRecoveryRequestedBy(
+                            command.limitRecovery.autoResume === undefined &&
+                              previousRecovery != null
+                              ? previousRecovery
+                              : { requestId: command.commandId },
+                          ),
+                        }
+                      : {}),
                     requestId: command.commandId,
                   };
           return {
@@ -8180,6 +8191,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failure?.class !== "usage_limit" ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
         !recovery?.autoResume ||
+        (projection.thread.lineage.workflowStep === true &&
+          limitRecoveryRequestedBy(recovery) !== "explicit") ||
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
         recovery.runId !== run.id ||
         recovery.resetAt !== failure.resetAt ||
@@ -8209,7 +8222,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (projection.thread.snoozedUntil != null &&
                 DateTime.toEpochMillis(projection.thread.snoozedUntil) >
                   DateTime.toEpochMillis(now)))
-              ? { limitRecovery: { ...recovery, requestId: command.commandId } }
+              ? {
+                  limitRecovery: rekeyLimitRecoveryRequest(
+                    recovery,
+                    command.commandId,
+                    projection.thread.lineage.workflowStep,
+                  ),
+                }
               : {}),
           },
         });
@@ -19697,6 +19716,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
               ),
             );
+          if (thread.lineage.workflowStep === true) return;
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
           if (
             thread.limitRecovery?.runId === input.limitRecovery.runId &&
