@@ -367,13 +367,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       props.selectedThread.projectId,
     );
   const selectedProviderStatus =
-    placementCommandProvider(
-      workspaceConfig?.providers ?? [],
-      currentModelSelection,
-      workspaceConfig?.settings.placementProfiles,
-    ) ??
-    workspaceConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
-    null;
+    workspaceConfig === null
+      ? null
+      : (placementCommandProvider(
+          workspaceConfig.providers,
+          currentModelSelection,
+          workspaceConfig.settings.placementProfiles,
+        ) ??
+        workspaceConfig.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
+        null);
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {
