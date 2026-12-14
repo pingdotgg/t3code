@@ -71,7 +71,7 @@ import { msg, plural, part } from "gt-i18n";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { type ColorValue, Text, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -459,6 +459,16 @@ export function automationRowId(messageId: string): string {
   return `automation:${messageId}`;
 }
 
+export function isAutomationMessage(
+  message: Extract<ThreadFeedEntry, { type: "message" }>["message"],
+): boolean {
+  return (
+    message.role === "user" &&
+    !isThreadMoveMessage(message) &&
+    resolveUserMessagePresentation(message).attribution === "automation"
+  );
+}
+
 function UserMessageBubbleContent(props: {
   readonly threadRef: ScopedThreadRef;
   readonly citations: ReturnType<typeof collectAssistantCitations>;
@@ -629,12 +639,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             ) : props.expanded ? (
               <View layout={FLEX_ONE} />
             ) : null}
-            <Chevron
-              expanded={props.expanded}
-              collapsed="down"
-              size={11}
-              color={theme.userBubbleForegroundMuted}
-            />
+            <Chevron expanded={props.expanded} collapsed="down" size={11} />
           </Pressable>
           {props.expanded && hasBody ? (
             <View layout={AUTOMATION_BODY_LAYOUT}>
@@ -876,7 +881,6 @@ function Chevron(props: {
   readonly expanded: boolean;
   readonly collapsed: "right" | "down";
   readonly size: number;
-  readonly color?: ColorValue;
 }) {
   const theme = useTheme();
   return (
@@ -889,7 +893,7 @@ function Chevron(props: {
           : `chevron.${props.collapsed}`
       }
       size={props.size}
-      color={props.color ?? theme.iconSubtle}
+      color={theme.iconSubtle}
     />
   );
 }
@@ -1841,10 +1845,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       if (entry.message.role !== "user") {
         return <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />;
       }
-      if (
-        !isThreadMoveMessage(entry.message) &&
-        resolveUserMessagePresentation(entry.message).attribution === "automation"
-      ) {
+      if (isAutomationMessage(entry.message)) {
         return (
           <AutomationMessage
             entry={entry}

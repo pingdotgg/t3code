@@ -46,11 +46,9 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
   isProviderNativeSubagentThread,
-  isThreadMoveMessage,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
@@ -174,6 +172,7 @@ import {
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
   automationRowId,
+  isAutomationMessage,
   LoadEarlier,
   PendingGuestMessageRow,
   type TimelineActions,
@@ -213,10 +212,7 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
   switch (entry.type) {
     case "message":
       if (entry.message.role !== "user") return "assistant-message";
-      return !isThreadMoveMessage(entry.message) &&
-        resolveUserMessagePresentation(entry.message).attribution === "automation"
-        ? "automation-message"
-        : "user-message";
+      return isAutomationMessage(entry.message) ? "automation-message" : "user-message";
     case "run-fold":
     case "thinking":
     case "work-toggle":
