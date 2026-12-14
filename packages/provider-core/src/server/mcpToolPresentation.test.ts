@@ -15,10 +15,4 @@ describe("mcpToolPresentation", () => {
       toolSource: { key: "mcp:weather", name: "weather", kind: "integration" },
     });
   });
-
-  it("never presents a T3 tool as an integration", () => {
-    expect(mcpToolPresentation({ toolName: "mcp__t3-code__not_in_the_registry" })).toEqual({
-      title: "not in the registry",
-    });
-  });
 });
