@@ -539,7 +539,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
       size: 13,
       color: tone.status ?? entry.color(theme),
     })),
-    { name: "alarm", size: 13, color: attention },
+    { name: "alarm.fill", size: 13, color: tone.status ?? theme.working },
     { name: "alarm", size: 12, color: tone.status === null ? theme.working : tone.muted },
     { name: "exclamationmark.triangle", size: 11, color: attention },
     { name: "tray.and.arrow.up", size: 12, color: tone.muted },
@@ -826,8 +826,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const project = context.project;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const statusColor =
-    tone.status ??
-    (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
+    tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   return (
     <ThreadRowLines
       layout={outline?.differences.layout ?? context.rowLayout}
@@ -878,7 +877,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             layout={ROW_CENTER_LAYOUT}
           >
             <Icon
-              name={card.showsWoke ? "alarm" : card.entry!.icon}
+              name={card.showsWoke ? "alarm.fill" : card.entry!.icon}
               size={13}
               color={statusColor}
               opacity={fadeOpacity}
@@ -956,8 +955,7 @@ function renderStatusControl(input: {
   const { card, theme, tone, m } = input;
   const hasStatus = card.showsWoke || card.entry !== undefined;
   const color =
-    tone.status ??
-    (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
+    tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   return (
@@ -969,7 +967,7 @@ function renderStatusControl(input: {
       layout={ROW_CENTER_LAYOUT}
     >
       <Icon
-        name={card.showsWoke ? "alarm" : (card.entry?.icon ?? "")}
+        name={card.showsWoke ? "alarm.fill" : (card.entry?.icon ?? "")}
         size={hasStatus ? 13 : 0}
         color={color}
         opacity={fadeOpacity}

@@ -615,3 +615,30 @@ export const CircleCheckFilledIcon: Icon = (props) => (
 export const CircleAlertFilledIcon: Icon = (props) => (
   <FilledCircleGlyphIcon glyph="M12 7v5.5M12 16.5h.01" {...props} />
 );
+
+export const AlarmClockFilledIcon: Icon = (props) => {
+  const maskId = useId();
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
+      <mask id={maskId}>
+        <rect width="24" height="24" fill="white" />
+        <path
+          d="M12 9.5V13l2.25 2"
+          fill="none"
+          stroke="black"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </mask>
+      <circle cx="12" cy="13" r="9" mask={`url(#${maskId})`} />
+      <path
+        d="M5 3 2 6m20 0-3-3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+};

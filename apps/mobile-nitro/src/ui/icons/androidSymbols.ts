@@ -2,6 +2,7 @@
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import sym_alarm from "./android/alarm.svg";
+import sym_alarm_filled from "./android/alarm-filled.svg";
 import sym_archive from "./android/archive.svg";
 import sym_refresh from "./android/refresh.svg";
 import sym_arrow_down from "./android/arrow-down.svg";
@@ -156,6 +157,7 @@ import sym_circle_xfilled from "./android/circle-xfilled.svg";
 /** Android Tabler vector fallbacks for SF Symbol names used across mobile-nitro. */
 export const androidSymbolIcons: Record<string, ImageLoader> = {
   alarm: sym_alarm,
+  "alarm.fill": sym_alarm_filled,
   archivebox: sym_archive,
   "archivebox.fill": sym_archive,
   "arrow.clockwise": sym_refresh,
