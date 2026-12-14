@@ -5,6 +5,7 @@ import {
   MessageId,
   type MilestoneEvent,
   type OrchestrationMessageContext,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Notification,
   type OrchestrationV2Run,
@@ -16,6 +17,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
   botLaneTargetThreadId,
+  botLaneThreadIdFor,
   effectiveBotName,
   isBotLaneThreadId,
 } from "@t3tools/contracts";
@@ -57,7 +59,10 @@ import * as BotWatchdogService from "./BotWatchdogService.ts";
 const COALESCE_WINDOW = "2 seconds";
 const MAX_CONSECUTIVE_FAILURE_WAKES = 3;
 const ESCALATION_FAILURE_WAKE = MAX_CONSECUTIVE_FAILURE_WAKES + 1;
+const MAX_CONSECUTIVE_LANE_COMPLETION_WAKES = 4;
+const ESCALATION_LANE_COMPLETION_WAKE = MAX_CONSECUTIVE_LANE_COMPLETION_WAKES + 1;
 const MAX_TRACKED_MENTION_IDS = 500;
+const MAX_TRACKED_COMPLETED_WAKE_RECEIVERS = 500;
 const MAX_HELD_COMPLETED_RUN_MILESTONES = 500;
 const MENTION_EXCERPT_MAX_CHARS = 600;
 
@@ -78,11 +83,15 @@ const SUPERVISION_THREAD_INBOX_KINDS: ReadonlyArray<BotRouterInboxItemKind> = [
 ];
 
 type CompletedRunSettledMilestoneEvent = Extract<MilestoneEvent, { type: "thread.run_settled" }>;
+type MonitorCompletedRunStamp = NonNullable<
+  Extract<OrchestrationV2Notification["source"], { readonly kind: "monitor" }>["completedRuns"]
+>[number];
 
 interface PendingWakeItem {
   readonly event: MilestoneEvent;
   readonly thread: OrchestrationV2ThreadShell;
   readonly escalation: boolean;
+  readonly laneCycleLimit?: boolean | undefined;
 }
 
 interface PendingLaneItem {
@@ -147,6 +156,7 @@ function outcomeForItems(
     items.some(
       (item) =>
         item.escalation ||
+        item.laneCycleLimit === true ||
         (item.event.type === "thread.run_settled" && item.event.outcome === "failed") ||
         (item.event.type === "pr.watch_wake" && item.event.outcome === "failed"),
     )
@@ -162,6 +172,11 @@ function outcomeForItems(
 function summaryForItems(items: ReadonlyArray<PendingWakeItem>): typeof TrimmedNonEmptyString.Type {
   if (items.length === 1) {
     const item = items[0]!;
+    if (item.laneCycleLimit === true) {
+      return TrimmedNonEmptyString.make(
+        `Supervision lane cycle limit reached on "${item.thread.title}"`,
+      );
+    }
     if (item.escalation) {
       return TrimmedNonEmptyString.make(`Auto-remediation limit reached on "${item.thread.title}"`);
     }
@@ -187,6 +202,9 @@ function summaryForItems(items: ReadonlyArray<PendingWakeItem>): typeof TrimmedN
 
 function formatWakeItem(item: PendingWakeItem, threadLink: string, autoRemediate: boolean): string {
   const { event, thread } = item;
+  if (item.laneCycleLimit === true) {
+    return `- ${threadLink} (${thread.id}): Supervision lane cycle limit reached${event.type === "thread.run_settled" ? ` (runId: ${event.runId})` : ""}: the lane kept waking without human intervention. Stop automatic lane retries, summarize the pending work, and ask the user for direction.`;
+  }
   if (item.escalation) {
     return `- ${threadLink} (${thread.id}): Run failed repeatedly: auto-remediation retry limit reached; stop automatic retries, summarize the failure, and ask the user for direction.`;
   }
@@ -290,9 +308,12 @@ function isCompletedRunWakeStale(
 function laneSummaryForItem(item: PendingLaneItem): string {
   switch (item.event.type) {
     case "thread.run_settled":
-      return item.event.outcome === "failed"
-        ? `Run failed on "${item.thread.title}" (runId: ${item.event.runId})`
-        : `Run completed on "${item.thread.title}" with a watched pull request still open`;
+      if (item.event.outcome === "failed") {
+        return `Run failed on "${item.thread.title}" (runId: ${item.event.runId})`;
+      }
+      return hasUnresolvedPullRequestFollowUp(item.thread)
+        ? `Run completed on "${item.thread.title}" with a watched pull request still open`
+        : `Run completed on "${item.thread.title}"`;
     case "pr.watch_wake":
       return item.event.summary.trim() || `Watched pull request update on "${item.thread.title}"`;
     default:
@@ -325,13 +346,19 @@ function formatLaneItem(item: PendingLaneItem, threadLink: string, autoRemediate
   const { event, thread } = item;
   switch (event.type) {
     case "thread.run_settled":
-      return event.outcome === "failed"
-        ? `- ${threadLink} (${thread.id}): Run failed (runId: ${event.runId}). Read the latest run with \`t3_thread_read\`. ${
-            autoRemediate
-              ? "If the failure is actionable and unambiguous, drive the coding thread with `t3_thread_send` (or launch a worktree fix thread on its branch) to fix and push. Never edit application code directly in this coordination workspace."
-              : "Summarize the root cause and wait for the user's confirmation before any remediation; do not edit code or push."
-          }`
-        : `- ${threadLink} (${thread.id}): Run completed (runId: ${event.runId}) while a watched pull request is still open. Inspect the pull request and finish its CI/review follow-up.`;
+      if (event.outcome === "failed") {
+        return `- ${threadLink} (${thread.id}): Run failed (runId: ${event.runId}). Read the latest run with \`t3_thread_read\`. ${
+          autoRemediate
+            ? "If the failure is actionable and unambiguous, drive the coding thread with `t3_thread_send` (or launch a worktree fix thread on its branch) to fix and push. Never edit application code directly in this coordination workspace."
+            : "Summarize the root cause and wait for the user's confirmation before any remediation; do not edit code or push."
+        }`;
+      }
+      if (hasUnresolvedPullRequestFollowUp(thread)) {
+        return `- ${threadLink} (${thread.id}): Run completed (runId: ${event.runId}) while a watched pull request is still open. Inspect the pull request and finish its CI/review follow-up. Stay silent while checks or reviews are still in progress; call \`t3_bot_lane_escalate\` (sourceRunId: "${event.runId}") only when it is ready (\`kind: "milestone_ready"\`) or blocked (\`kind: "blocker"\`) to report to the main Router.`;
+      }
+      return autoRemediate
+        ? `- ${threadLink} (${thread.id}): Run completed (runId: ${event.runId}). Verify delivery gates with \`t3_thread_read\` (tests/checks, code review, PR creation, and \`watch_pull_request\` coverage). If required steps are missing or need fixes, drive the coding thread directly with \`t3_thread_send\` (or enable a PR watch) and end your turn silently without waking the main Router. Call \`t3_bot_lane_escalate\` once with \`kind: "milestone_ready"\` (sourceRunId: "${event.runId}") only after confirming the gates pass, or with \`kind: "blocker"\` when a human decision or confirmation is needed; otherwise end silently.`
+        : `- ${threadLink} (${thread.id}): Run completed (runId: ${event.runId}). Verify the outcome with \`t3_thread_read\` only; do not edit code, push, or drive remediation automatically. Call \`t3_bot_lane_escalate\` once with \`kind: "milestone_ready"\` (sourceRunId: "${event.runId}") for a verified ready milestone, or with \`kind: "blocker"\` for an issue that needs the user's confirmation; otherwise end silently.`;
     case "pr.watch_wake": {
       const prs = event.pullRequests.map((pr) => `${pr.repository}#${pr.number}`).join(", ");
       return `- ${threadLink} (${thread.id}): Watched pull request update (${prs || "PR"}, outcome: ${event.outcome}${event.watchEnded ? ", watch ended" : ""}): ${event.summary}. ${
@@ -361,6 +388,13 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
 
   const failureWakeCounts = new Map<ThreadId, number>();
+  const laneCompletionWakeCounts = new Map<ThreadId, number>();
+  const activeLaneCompletionTokens = new Map<ThreadId, Set<object>>();
+  const resetLaneCompletionWakeCount = (threadId: ThreadId) => {
+    laneCompletionWakeCounts.delete(threadId);
+    activeLaneCompletionTokens.delete(threadId);
+  };
+  const trackedCompletedWakeReceivers = new Map<ThreadId, Set<ThreadId>>();
   const notifiedMentionMessageIds = new Set<MessageId>();
   // Tracks leading mentions whose post-commit follow-up (attachment claiming and Bot wake) has
   // fully completed, so a retry after a committed receipt can still deliver a wake that failed.
@@ -389,6 +423,21 @@ const make = Effect.gen(function* () {
     if (notifiedMentionMessageIds.size > MAX_TRACKED_MENTION_IDS) {
       const oldest = notifiedMentionMessageIds.values().next().value;
       if (oldest !== undefined) notifiedMentionMessageIds.delete(oldest);
+    }
+  };
+
+  const rememberCompletedWakeReceiver = (targetThreadId: ThreadId, receiverThreadId: ThreadId) => {
+    const existing = trackedCompletedWakeReceivers.get(targetThreadId);
+    if (existing !== undefined) {
+      trackedCompletedWakeReceivers.delete(targetThreadId);
+      existing.add(receiverThreadId);
+      trackedCompletedWakeReceivers.set(targetThreadId, existing);
+      return;
+    }
+    trackedCompletedWakeReceivers.set(targetThreadId, new Set([receiverThreadId]));
+    if (trackedCompletedWakeReceivers.size > MAX_TRACKED_COMPLETED_WAKE_RECEIVERS) {
+      const oldest = trackedCompletedWakeReceivers.keys().next().value;
+      if (oldest !== undefined) trackedCompletedWakeReceivers.delete(oldest);
     }
   };
 
@@ -422,6 +471,15 @@ const make = Effect.gen(function* () {
       ),
     );
     const text = [`${botDisplayName} fleet supervision update:`, "", ...lines].join("\n");
+    const completedRuns = batch.flatMap<MonitorCompletedRunStamp>((item) =>
+      !item.escalation &&
+      item.laneCycleLimit !== true &&
+      item.event.type === "thread.run_settled" &&
+      item.event.outcome === "completed"
+        ? [{ threadId: item.thread.id, runId: item.event.runId }]
+        : [],
+    );
+    const marksCompletedRuns = batch.length > 0 && completedRuns.length === batch.length;
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     yield* engine
       .dispatch({
@@ -431,7 +489,10 @@ const make = Effect.gen(function* () {
         messageId: MessageId.make(`message:bot-wake:${botThreadId}:${uuid}`),
         text,
         notification: {
-          source: { kind: "monitor" },
+          source: {
+            kind: "monitor",
+            ...(marksCompletedRuns ? { completedRuns } : {}),
+          },
           outcome: outcomeForItems(batch),
           summary: summaryForItems(batch),
         },
@@ -450,6 +511,131 @@ const make = Effect.gen(function* () {
               }),
         ),
       );
+    if (marksCompletedRuns) {
+      for (const stamp of completedRuns) {
+        rememberCompletedWakeReceiver(stamp.threadId, botThreadId);
+      }
+    }
+  });
+
+  const completedRunStampsOf = (
+    message: OrchestrationV2ConversationMessage | undefined,
+  ): ReadonlyArray<MonitorCompletedRunStamp> => {
+    const source = message?.notification?.source;
+    return source?.kind === "monitor" ? (source.completedRuns ?? []) : [];
+  };
+
+  const cancelStaleQueuedCompletedWakes = Effect.fnUntraced(function* (input: {
+    readonly targetThreadId: ThreadId;
+    readonly keepRunId?: RunId | undefined;
+    readonly receiverThreadId?: ThreadId | undefined;
+  }) {
+    const tracked = trackedCompletedWakeReceivers.get(input.targetThreadId);
+    const receivers = new Set<ThreadId>(tracked ?? []);
+    if (input.receiverThreadId !== undefined) receivers.add(input.receiverThreadId);
+    if (receivers.size === 0) return;
+    if (typeof projections.getThreadRecords !== "function") return;
+    for (const receiverId of receivers) {
+      const runRecords = yield* projections
+        .getThreadRecords(receiverId, ["runs"], { runStatuses: ["queued"] })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+          ),
+        );
+      if (runRecords === null) continue;
+      if (runRecords.runs.length === 0) {
+        tracked?.delete(receiverId);
+        continue;
+      }
+      const messageRecords = yield* projections
+        .getThreadRecords(receiverId, ["messages"], {
+          messageIds: runRecords.runs.map((run) => run.userMessageId),
+          monitorNotificationsOnly: true,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+          ),
+        );
+      if (messageRecords === null) continue;
+      const messagesById = new Map(
+        messageRecords.messages.map((message) => [message.id, message] as const),
+      );
+      let keepReceiverTracked = false;
+      for (const run of runRecords.runs) {
+        if (run.status !== "queued") continue;
+        const stamps = completedRunStampsOf(messagesById.get(run.userMessageId));
+        if (stamps.length === 0) continue;
+        if (!stamps.some((stamp) => stamp.threadId === input.targetThreadId)) continue;
+        let allStale = true;
+        for (const stamp of stamps) {
+          if (stamp.threadId === input.targetThreadId) {
+            if (input.keepRunId !== undefined && stamp.runId === input.keepRunId) {
+              allStale = false;
+              break;
+            }
+            continue;
+          }
+          const shellRead = yield* projections.getThreadShell(stamp.threadId).pipe(
+            Effect.map((shell) => ({ ok: true as const, shell })),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.succeed({ ok: false as const }),
+            ),
+          );
+          if (!shellRead.ok) {
+            allStale = false;
+            break;
+          }
+          const shell = shellRead.shell;
+          const stale =
+            shell === null ||
+            shell.deletedAt !== null ||
+            shell.archivedAt !== null ||
+            shell.activeRunId !== null ||
+            (shell.latestRunId !== null && shell.latestRunId !== stamp.runId) ||
+            backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) ||
+            monitorHoldsWakeCompletion(shell) ||
+            (shell.runningSubagentCount ?? 0) > 0 ||
+            shell.blockedOnThreadWait === true;
+          if (!stale) {
+            allStale = false;
+            break;
+          }
+        }
+        if (!allStale) {
+          keepReceiverTracked = true;
+          continue;
+        }
+        const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+        yield* engine
+          .dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make(
+              `server:bot-stale-completed-wake:${receiverId}:${run.id}:${uuid}`,
+            ),
+            threadId: receiverId,
+            runId: run.id,
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("cancelling stale queued completed-run wake failed", {
+                    receiverId,
+                    runId: run.id,
+                    cause,
+                  }),
+            ),
+          );
+      }
+      if (!keepReceiverTracked) tracked?.delete(receiverId);
+    }
+    if (tracked !== undefined && tracked.size === 0) {
+      trackedCompletedWakeReceivers.delete(input.targetThreadId);
+    }
   });
 
   const flushWakes = Effect.fn("BotWatchReactor.flushWakes")(function* () {
@@ -462,10 +648,27 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!settings?.botEnabled || settings.botThreadId === null) return;
 
+    const lastCompletedIndexByThread = new Map<ThreadId, number>();
+    for (const [index, item] of batch.entries()) {
+      if (
+        item.event.type === "thread.run_settled" &&
+        item.event.outcome === "completed" &&
+        !item.escalation &&
+        item.laneCycleLimit !== true
+      ) {
+        lastCompletedIndexByThread.set(item.thread.id, index);
+      }
+    }
     const latestShells = new Map<ThreadId, OrchestrationV2ThreadShell | null>();
     const filteredBatch: Array<PendingWakeItem> = [];
-    for (const item of batch) {
-      if (item.event.type === "thread.run_settled" && item.event.outcome === "completed") {
+    for (const [index, item] of batch.entries()) {
+      if (
+        item.event.type === "thread.run_settled" &&
+        item.event.outcome === "completed" &&
+        !item.escalation &&
+        item.laneCycleLimit !== true
+      ) {
+        if (lastCompletedIndexByThread.get(item.thread.id) !== index) continue;
         let latest = latestShells.get(item.thread.id);
         if (latest === undefined) {
           latest = yield* projections
@@ -493,6 +696,15 @@ const make = Effect.gen(function* () {
     }
 
     if (filteredBatch.length === 0) return;
+    for (const item of filteredBatch) {
+      if (item.event.type === "thread.run_settled" && item.event.outcome === "completed") {
+        yield* cancelStaleQueuedCompletedWakes({
+          targetThreadId: item.thread.id,
+          keepRunId: item.event.runId,
+          receiverThreadId: settings.botThreadId,
+        });
+      }
+    }
     yield* dispatchRouterWake(filteredBatch, settings, settings.botThreadId);
   });
 
@@ -509,24 +721,108 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!settings?.botEnabled || settings.botThreadId === null) return;
 
-    const filteredBatch: Array<PendingLaneItem> = [];
-    let latestTargetShell: OrchestrationV2ThreadShell | null | undefined;
-    for (const item of batch) {
+    let lastCompletedIndex = -1;
+    for (const [index, item] of batch.entries()) {
       if (item.event.type === "thread.run_settled" && item.event.outcome === "completed") {
-        if (latestTargetShell === undefined) {
-          latestTargetShell = yield* projections
-            .getThreadShell(targetThreadId)
-            .pipe(Effect.orElseSucceed(() => item.thread));
+        lastCompletedIndex = index;
+      }
+    }
+    let latestTargetShell: OrchestrationV2ThreadShell | null | undefined;
+    let validCompletedIndex: number | null = null;
+    let validCompletedItem: PendingLaneItem | null = null;
+    if (lastCompletedIndex !== -1) {
+      const latestCompleted = batch[lastCompletedIndex]!;
+      latestTargetShell = yield* projections
+        .getThreadShell(targetThreadId)
+        .pipe(Effect.orElseSucceed(() => latestCompleted.thread));
+      if (
+        latestTargetShell !== null &&
+        latestCompleted.event.type === "thread.run_settled" &&
+        !isCompletedRunWakeStale(latestTargetShell, settings, latestCompleted.event.runId)
+      ) {
+        validCompletedIndex = lastCompletedIndex;
+        validCompletedItem = { ...latestCompleted, thread: latestTargetShell };
+      }
+    }
+    const filteredBatch: Array<PendingLaneItem> = [];
+    for (const [index, item] of batch.entries()) {
+      if (item.event.type === "thread.run_settled" && item.event.outcome === "completed") {
+        if (validCompletedItem !== null && index === validCompletedIndex) {
+          filteredBatch.push(validCompletedItem);
         }
-        if (isCompletedRunWakeStale(latestTargetShell, settings, item.event.runId)) {
-          continue;
-        }
-        filteredBatch.push({ ...item, thread: latestTargetShell! });
+        continue;
+      }
+      if (
+        validCompletedIndex !== null &&
+        index < validCompletedIndex &&
+        item.event.type === "thread.run_settled" &&
+        item.event.outcome === "failed"
+      ) {
         continue;
       }
       filteredBatch.push(item);
     }
     if (filteredBatch.length === 0) return;
+
+    const completedIndex = filteredBatch.findIndex(
+      (item) => item.event.type === "thread.run_settled" && item.event.outcome === "completed",
+    );
+    let completionWakeCount: number | null = null;
+    if (completedIndex !== -1) {
+      const completedItem = filteredBatch[completedIndex]!;
+      const completedEvent = completedItem.event as CompletedRunSettledMilestoneEvent;
+      const currentCount = laneCompletionWakeCounts.get(targetThreadId) ?? 0;
+      if (currentCount >= ESCALATION_LANE_COMPLETION_WAKE) {
+        filteredBatch.splice(completedIndex, 1);
+        if (filteredBatch.length === 0) return;
+      } else if (currentCount === MAX_CONSECUTIVE_LANE_COMPLETION_WAKES) {
+        laneCompletionWakeCounts.set(targetThreadId, ESCALATION_LANE_COMPLETION_WAKE);
+        filteredBatch.splice(completedIndex, 1);
+        yield* laneService.value
+          .recordEscalation({
+            kind: "watchdog_confirmation",
+            targetThreadId,
+            targetTitle: completedItem.thread.title,
+            summary: `Supervision lane cycle limit reached on "${completedItem.thread.title}"`,
+            detail: String(completedEvent.runId),
+            dedupeKey: `${String(targetThreadId)}\0lane_cycle_limit\0${String(completedEvent.runId)}`,
+          })
+          .pipe(Effect.ignore);
+        yield* dispatchRouterWake(
+          [{ ...completedItem, escalation: false, laneCycleLimit: true }],
+          settings,
+          settings.botThreadId,
+        );
+        if (filteredBatch.length === 0) return;
+      } else {
+        completionWakeCount = currentCount;
+      }
+    }
+
+    const completedLaneItem = filteredBatch.find(
+      (item) => item.event.type === "thread.run_settled" && item.event.outcome === "completed",
+    );
+    const completedLaneEvent =
+      completedLaneItem?.event.type === "thread.run_settled" &&
+      completedLaneItem.event.outcome === "completed"
+        ? completedLaneItem.event
+        : undefined;
+    const allCompleted =
+      filteredBatch.length > 0 &&
+      filteredBatch.every(
+        (item) => item.event.type === "thread.run_settled" && item.event.outcome === "completed",
+      );
+    const completedRun =
+      allCompleted && completedLaneEvent !== undefined
+        ? { threadId: targetThreadId, runId: completedLaneEvent.runId }
+        : undefined;
+    if (completedLaneEvent !== undefined) {
+      yield* cancelStaleQueuedCompletedWakes({
+        targetThreadId,
+        keepRunId: completedLaneEvent.runId,
+        receiverThreadId: botLaneThreadIdFor(targetThreadId),
+      });
+    }
 
     const environmentId = yield* environment.getEnvironmentId;
     const latest = filteredBatch[filteredBatch.length - 1]!;
@@ -541,14 +837,50 @@ const make = Effect.gen(function* () {
       filteredBatch.length === 1
         ? laneSummaryForItem(latest)
         : `${filteredBatch.length} updates for "${latest.thread.title}"`;
-    const delivered = yield* laneService.value.dispatchToLane({
-      targetThreadId,
-      text: lines.join("\n"),
-      summary,
-      outcome: laneOutcomeForItems(filteredBatch),
-      autoRemediate: settings.botAutoRemediate,
-    });
-    if (delivered) return;
+    const completionToken =
+      completedLaneEvent !== undefined && completionWakeCount !== null ? {} : null;
+    const releaseCompletionToken = () => {
+      if (completionToken === null) return;
+      const tokens = activeLaneCompletionTokens.get(targetThreadId);
+      if (tokens === undefined) return;
+      tokens.delete(completionToken);
+      if (tokens.size === 0) activeLaneCompletionTokens.delete(targetThreadId);
+    };
+    if (completionToken !== null) {
+      let tokens = activeLaneCompletionTokens.get(targetThreadId);
+      if (tokens === undefined) {
+        tokens = new Set<object>();
+        activeLaneCompletionTokens.set(targetThreadId, tokens);
+      }
+      tokens.add(completionToken);
+    }
+    const delivered = yield* Effect.gen(function* () {
+      const delivered = yield* laneService.value.dispatchToLane({
+        targetThreadId,
+        text: lines.join("\n"),
+        summary,
+        outcome: laneOutcomeForItems(filteredBatch),
+        autoRemediate: settings.botAutoRemediate,
+        ...(completedRun === undefined ? {} : { completedRun }),
+      });
+      if (
+        delivered &&
+        completionToken !== null &&
+        activeLaneCompletionTokens.get(targetThreadId)?.has(completionToken) === true
+      ) {
+        laneCompletionWakeCounts.set(
+          targetThreadId,
+          (laneCompletionWakeCounts.get(targetThreadId) ?? 0) + 1,
+        );
+      }
+      return delivered;
+    }).pipe(Effect.ensuring(Effect.sync(releaseCompletionToken)));
+    if (delivered) {
+      if (completedRun !== undefined) {
+        rememberCompletedWakeReceiver(completedRun.threadId, botLaneThreadIdFor(targetThreadId));
+      }
+      return;
+    }
 
     // The lane could not take the event: never drop a supervised failure or PR update. Record the
     // degraded delivery and forward the same events to the global router.
@@ -562,6 +894,29 @@ const make = Effect.gen(function* () {
         dedupeKey: `${String(targetThreadId)}\0lane_dispatch_failed\0${latest.event.id}`,
       })
       .pipe(Effect.ignore);
+    if (
+      completedLaneItem !== undefined &&
+      completedLaneEvent !== undefined &&
+      !hasUnresolvedPullRequestFollowUp(completedLaneItem.thread)
+    ) {
+      yield* laneService.value
+        .recordEscalation({
+          kind: "milestone_ready",
+          targetThreadId,
+          targetTitle: completedLaneItem.thread.title,
+          summary: `Run completed on "${completedLaneItem.thread.title}"`,
+          detail: String(completedLaneEvent.runId),
+          dedupeKey: runSettledMilestoneDedupeKey(targetThreadId),
+        })
+        .pipe(Effect.ignore);
+    }
+    if (completedLaneEvent !== undefined) {
+      yield* cancelStaleQueuedCompletedWakes({
+        targetThreadId,
+        keepRunId: completedLaneEvent.runId,
+        receiverThreadId: settings.botThreadId,
+      });
+    }
     yield* dispatchRouterWake(
       filteredBatch.map((item) => ({ ...item, escalation: false })),
       settings,
@@ -609,21 +964,26 @@ const make = Effect.gen(function* () {
     scope: Scope.Scope,
   ) {
     if (Option.isSome(laneService)) {
-      if (hasUnresolvedPullRequestFollowUp(thread)) {
-        yield* scheduleLaneWake({ event, thread }, scope);
+      const laneCircuitOpen =
+        Option.isSome(watchdog) &&
+        (yield* watchdog.value.isCircuitOpen(botLaneThreadIdFor(thread.id)));
+      if (laneCircuitOpen) {
+        if (!hasUnresolvedPullRequestFollowUp(thread)) {
+          yield* laneService.value
+            .recordEscalation({
+              kind: "milestone_ready",
+              targetThreadId: thread.id,
+              targetTitle: thread.title,
+              summary: `Run completed on "${thread.title}"`,
+              detail: String(event.runId),
+              dedupeKey: runSettledMilestoneDedupeKey(thread.id),
+            })
+            .pipe(Effect.ignore);
+        }
+        yield* queueRouterWake({ event, thread, escalation: false }, scope);
         return;
       }
-      yield* laneService.value
-        .recordEscalation({
-          kind: "milestone_ready",
-          targetThreadId: thread.id,
-          targetTitle: thread.title,
-          summary: `Run completed on "${thread.title}"`,
-          detail: String(event.runId),
-          dedupeKey: runSettledMilestoneDedupeKey(thread.id),
-        })
-        .pipe(Effect.ignore);
-      yield* queueRouterWake({ event, thread, escalation: false }, scope);
+      yield* scheduleLaneWake({ event, thread }, scope);
       return;
     }
     yield* queueRouterWake({ event, thread, escalation: false }, scope);
@@ -641,6 +1001,7 @@ const make = Effect.gen(function* () {
     }
     if (event.type === "thread.input_resolved") {
       failureWakeCounts.delete(event.threadId);
+      resetLaneCompletionWakeCount(event.threadId);
       if (Option.isSome(laneService)) {
         yield* laneService.value
           .resolveInboxItems({
@@ -940,10 +1301,30 @@ const make = Effect.gen(function* () {
     event: OrchestrationV2DomainEvent,
     scope: Scope.Scope,
   ) {
+    if (event.type === "message.updated" && event.payload.role === "user") {
+      const source = event.payload.notification?.source;
+      if (
+        source?.kind === "monitor" &&
+        source.completedRuns !== undefined &&
+        source.completedRuns.length > 0
+      ) {
+        for (const stamp of source.completedRuns) {
+          rememberCompletedWakeReceiver(stamp.threadId, event.threadId);
+        }
+        return;
+      }
+    }
     if (event.type === "run.created" || event.type === "run.updated") {
       if (!isBotLaneThreadId(event.threadId)) {
         if (event.type === "run.created" || ACTIVE_RUN_STATUSES.has(event.payload.status)) {
           heldCompletedRunMilestones.delete(event.threadId);
+          if (!isSilentIdleCompactionRun(event.payload)) {
+            const runId = typeof event.payload.id === "string" ? event.payload.id : undefined;
+            yield* cancelStaleQueuedCompletedWakes({
+              targetThreadId: event.threadId,
+              ...(runId === undefined ? {} : { keepRunId: runId }),
+            });
+          }
         }
         if (
           ACTIVE_RUN_STATUSES.has(event.payload.status) &&
@@ -993,7 +1374,9 @@ const make = Effect.gen(function* () {
     if (event.type === "thread.archived" || event.type === "thread.deleted") {
       if (!isBotLaneThreadId(event.threadId)) {
         failureWakeCounts.delete(event.threadId);
+        resetLaneCompletionWakeCount(event.threadId);
         heldCompletedRunMilestones.delete(event.threadId);
+        yield* cancelStaleQueuedCompletedWakes({ targetThreadId: event.threadId });
         if (Option.isSome(laneService)) {
           const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
           if (settings?.botThreadId !== event.threadId) {
@@ -1010,6 +1393,42 @@ const make = Effect.gen(function* () {
     }
 
     if (
+      event.type === "message.updated" &&
+      event.payload.role === "user" &&
+      event.payload.createdBy === "agent" &&
+      !event.payload.streaming &&
+      event.payload.notification === undefined &&
+      event.payload.senderThreadId !== undefined &&
+      !isBotLaneThreadId(event.payload.senderThreadId)
+    ) {
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      if (
+        settings?.botThreadId != null &&
+        event.payload.senderThreadId === settings.botThreadId &&
+        event.threadId !== settings.botThreadId
+      ) {
+        const targetThreadId = isBotLaneThreadId(event.threadId)
+          ? (botLaneTargetThreadId(event.threadId) ?? event.threadId)
+          : event.threadId;
+        failureWakeCounts.delete(targetThreadId);
+        resetLaneCompletionWakeCount(targetThreadId);
+        if (Option.isSome(laneService)) {
+          yield* laneService.value
+            .resolveInboxItems({
+              targetThreadId,
+              kinds: ["watchdog_confirmation"],
+              dedupeKeyPrefixes: [
+                `${String(targetThreadId)}\0lane_blocker\0`,
+                `${String(targetThreadId)}\0lane_cycle_limit\0`,
+              ],
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+      return;
+    }
+
+    if (
       event.type !== "message.updated" ||
       event.payload.role !== "user" ||
       event.payload.createdBy !== "user"
@@ -1018,6 +1437,12 @@ const make = Effect.gen(function* () {
     }
 
     failureWakeCounts.delete(event.threadId);
+    if (!event.payload.streaming && event.payload.notification === undefined) {
+      const targetThreadId = isBotLaneThreadId(event.threadId)
+        ? (botLaneTargetThreadId(event.threadId) ?? event.threadId)
+        : event.threadId;
+      resetLaneCompletionWakeCount(targetThreadId);
+    }
 
     // A human message in a supervision lane stays in that lane; the router is not woken.
     if (isBotLaneThreadId(event.threadId)) return;

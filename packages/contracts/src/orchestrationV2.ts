@@ -1664,6 +1664,10 @@ const MonitorPullRequestStamp = Schema.Struct({
   /** Set on a wake covering several pull requests. */
   section: Schema.optional(PullRequestWakeSection),
 });
+const MonitorCompletedRunStamp = Schema.Struct({
+  threadId: ThreadId,
+  runId: RunId,
+});
 
 /** Encode legacy background_command/background_task shapes first so older clients accept command/subagent sources. */
 export const OrchestrationV2NotificationSource = kindUnionWithFallback(
@@ -1699,6 +1703,7 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       pullRequest: Schema.optional(MonitorPullRequestStamp),
       /** The other pull requests one wake covers; outdated ones leave it before it starts. */
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
+      completedRuns: Schema.optional(Schema.Array(MonitorCompletedRunStamp)),
     }),
     Schema.Struct({ kind: Schema.Literal("background_task") }),
     Schema.Struct({ kind: Schema.Literal("system") }),

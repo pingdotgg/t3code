@@ -25,6 +25,7 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
+  botLaneThreadIdFor,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -5115,6 +5116,146 @@ describe("OrchestratorMcpService thread lookup", () => {
           }),
         ),
       );
+    }),
+  );
+
+  it.effect("rejects a supervision lane messaging the Router, another lane, or itself", () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:lane-send");
+      const botThreadId = ThreadId.make("bot:router-lane-send");
+      const targetThreadId = ThreadId.make("thread:lane-send-target");
+      const otherTargetThreadId = ThreadId.make("thread:lane-send-other");
+      const laneThreadId = botLaneThreadIdFor(targetThreadId);
+      const otherLaneThreadId = botLaneThreadIdFor(otherTargetThreadId);
+      const botShell: OrchestrationV2ThreadShell = {
+        ...liveThreadShell(botThreadId),
+        projectId,
+        title: "Router",
+      };
+      const targetShell: OrchestrationV2ThreadShell = {
+        ...liveThreadShell(targetThreadId),
+        projectId,
+        title: "Target",
+        status: "running",
+      };
+      const otherTargetShell: OrchestrationV2ThreadShell = {
+        ...liveThreadShell(otherTargetThreadId),
+        projectId,
+        title: "Other target",
+        status: "running",
+      };
+      const laneShell: OrchestrationV2ThreadShell = {
+        ...liveThreadShell(laneThreadId, { activeRunId: RunId.make("run:lane-send-active") }),
+        projectId,
+        title: "Lane: Target",
+        status: "running",
+      };
+      const otherLaneShell: OrchestrationV2ThreadShell = {
+        ...liveThreadShell(otherLaneThreadId),
+        projectId,
+        title: "Lane: Other",
+        status: "running",
+      };
+      const shells = [botShell, targetShell, otherTargetShell, laneShell, otherLaneShell];
+      const byId = new Map(shells.map((shell) => [shell.id, shell] as const));
+      const sends: Array<ThreadManagementService.ThreadManagementSendInput> = [];
+      const sent = yield* Ref.make(0);
+      const layer = service(shells, sent, {
+        getThreadRecords: (threadId) =>
+          Effect.succeed({
+            thread: byId.get(threadId)!,
+            runs: [],
+            messages: [],
+            turnItems: [],
+            subagents: [],
+            runtimeRequests: [],
+            providerThreads: [],
+            providerTurns: [],
+            nodes: [],
+          } as never),
+        getProjectThreadRecords: (input) =>
+          Effect.succeed({ thread: byId.get(input.threadId)! } as never),
+        sendToThread: (sendInput) =>
+          Effect.sync(() => {
+            sends.push(sendInput);
+            return {
+              dispatch: { sequence: 1, storedEvents: [] },
+              message: { id: sendInput.messageId, text: sendInput.text, runId: null },
+              run: {
+                id: RunId.make("run:lane-send-created"),
+                status: "queued",
+                ordinal: 1,
+                threadId: sendInput.threadId,
+              },
+              turnItem: null,
+              delivery: "queued",
+            } as never;
+          }),
+      });
+      const laneScope: McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:lane-send"),
+        requestNamespace: "client:lane-send",
+        thread: {
+          threadId: laneThreadId,
+          providerSessionId: "provider-session:lane-send",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+        botThreadId,
+      };
+
+      yield* Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const toRouter = yield* Effect.result(
+          mcp.sendToThread(laneScope, {
+            environmentId: EnvironmentId.make("environment:lane-send"),
+            threadId: botThreadId,
+            message: "Report directly",
+          }),
+        );
+        assert.isTrue(Result.isFailure(toRouter));
+        if (Result.isFailure(toRouter)) {
+          assert.equal(toRouter.failure.code, "invalid_request");
+          assert.include(toRouter.failure.message, "t3_bot_lane_escalate");
+        }
+        const toOtherLane = yield* Effect.result(
+          mcp.sendToThread(laneScope, {
+            environmentId: EnvironmentId.make("environment:lane-send"),
+            threadId: otherLaneThreadId,
+            message: "Cross-lane message",
+          }),
+        );
+        assert.isTrue(Result.isFailure(toOtherLane));
+        if (Result.isFailure(toOtherLane)) {
+          assert.equal(toOtherLane.failure.code, "invalid_request");
+          assert.include(toOtherLane.failure.message, "another supervision lane");
+        }
+        const toSelf = yield* Effect.result(
+          mcp.sendToThread(laneScope, {
+            environmentId: EnvironmentId.make("environment:lane-send"),
+            threadId: laneThreadId,
+            message: "Self message",
+          }),
+        );
+        assert.isTrue(Result.isFailure(toSelf));
+        if (Result.isFailure(toSelf)) {
+          assert.equal(toSelf.failure.code, "invalid_request");
+          assert.include(toSelf.failure.message, "another supervision lane or itself");
+        }
+        assert.lengthOf(sends, 0);
+
+        const toTarget = yield* mcp.sendToThread(laneScope, {
+          environmentId: EnvironmentId.make("environment:lane-send"),
+          threadId: targetThreadId,
+          message: "Drive the target thread",
+        });
+        assert.equal(toTarget.threadId, targetThreadId);
+        assert.lengthOf(sends, 1);
+        assert.equal(sends[0]?.threadId, targetThreadId);
+        assert.equal(sends[0]?.senderThreadId, laneThreadId);
+      }).pipe(Effect.provide(layer));
     }),
   );
 });

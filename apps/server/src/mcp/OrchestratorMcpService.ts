@@ -4466,6 +4466,20 @@ const make = Effect.gen(function* () {
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+      if (parent !== undefined && isBotLaneThreadId(parent.thread.id)) {
+        if (scope.botThreadId != null && target.thread.id === scope.botThreadId) {
+          return yield* failure(
+            "invalid_request",
+            "A supervision lane must report to the main Router with `t3_bot_lane_escalate`, not by messaging it directly with `t3_thread_send`.",
+          );
+        }
+        if (isBotLaneThreadId(target.thread.id)) {
+          return yield* failure(
+            "invalid_request",
+            "A supervision lane cannot message another supervision lane or itself.",
+          );
+        }
+      }
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);

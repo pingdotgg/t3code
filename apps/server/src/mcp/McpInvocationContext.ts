@@ -295,6 +295,15 @@ export const botCallersOnly = (): boolean => {
   );
 };
 
+/** `McpSchema.EnabledWhen` for tools only a supervision lane drives: offered only inside a lane thread while Bot is on. */
+export const botLaneCallersOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  if (scope === undefined) return true;
+  if (scope.botThreadId === null) return false;
+  return scope.thread !== undefined && isBotLaneThreadId(scope.thread.threadId);
+};
+
 /**
  * True when the caller is the Bot thread or one of its supervision lanes. The Bot coordinates
  * work in every project, so its task tools are not confined to one project; coding threads stay

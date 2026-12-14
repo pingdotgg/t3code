@@ -28,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -73,13 +74,6 @@ type MonitorNotificationSource = Extract<
   OrchestrationV2NotificationSource,
   { readonly kind: "monitor" }
 >;
-
-interface CharterFlags {
-  readonly botName: string;
-  readonly globalSupervision: boolean;
-  readonly autoRemediate: boolean;
-  readonly customInstructions: string;
-}
 
 interface SettingsSnapshot {
   readonly botEnabled: boolean;
@@ -204,15 +198,6 @@ function sameOptionalModelSelection(
   return left !== null && right !== null && modelSelectionsEqual(left, right);
 }
 
-function charterFlagsEqual(left: CharterFlags, right: CharterFlags): boolean {
-  return (
-    left.botName === right.botName &&
-    left.globalSupervision === right.globalSupervision &&
-    left.autoRemediate === right.autoRemediate &&
-    left.customInstructions === right.customInstructions
-  );
-}
-
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -235,7 +220,8 @@ const make = Effect.gen(function* () {
   const autoAttachedWatches = new Set<string>();
   const alertedStaleRuns = new Set<string>();
   const unlinkingPullRequests = new Set<string>();
-  let lastCharterFlags: CharterFlags | null = null;
+  const charterSyncMutex = yield* Semaphore.make(1);
+  let latestCharterSettings: ServerSettings | null = null;
   let lastSnapshot: SettingsSnapshot | null = null;
 
   const unlinkMergedBotPullRequests = Effect.fn("BotSweeper.unlinkMergedBotPullRequests")(
@@ -341,11 +327,64 @@ const make = Effect.gen(function* () {
     yield* unlinkMergedBotPullRequests(botThreadId, threadPullRequestsOf(botShell));
   });
 
-  const resolveBotWorkspaceDir = Effect.fnUntraced(function* () {
+  const resolveBotWorkspaceDir = Effect.fnUntraced(function* (
+    settings?: ServerSettings,
+    knownShell?: OrchestrationV2ThreadShell | null,
+  ) {
+    const botThreadId = settings?.botThreadId ?? null;
+    const botShell =
+      knownShell !== undefined
+        ? knownShell
+        : botThreadId !== null
+          ? yield* projections.getThreadShell(botThreadId).pipe(Effect.orElseSucceed(() => null))
+          : null;
+    if (botShell?.worktreePath != null && botShell.worktreePath.length > 0) {
+      return botShell.worktreePath;
+    }
     const scratchRoot = yield* managedFolders.scratchRoot;
     return Option.isSome(scratchRoot)
       ? path.join(scratchRoot.value, BOT_FOLDER)
       : path.resolve(config.baseDir, BOT_FOLDER);
+  });
+
+  const syncCharterIfNeeded = Effect.fn("BotSweeper.syncCharterIfNeeded")(function* () {
+    yield* charterSyncMutex.withPermit(
+      Effect.gen(function* () {
+        const settings = latestCharterSettings;
+        if (settings === null || !settings.botEnabled) return;
+        const botWorkspaceDir = yield* resolveBotWorkspaceDir(settings);
+        const agentsPath = path.join(botWorkspaceDir, "AGENTS.md");
+        const existing = yield* fileSystem.readFileString(agentsPath).pipe(
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Bot charter read failed", { agentsPath, cause }).pipe(
+                  Effect.as(undefined),
+                ),
+          ),
+        );
+        // The workspace owns AGENTS.md; never create it before BotService initializes the workspace.
+        if (existing === null || existing === undefined) return;
+        const expected = buildBotAgentsMd({
+          botName: settings.botName,
+          globalSupervision: settings.botGlobalSupervision,
+          autoRemediate: settings.botAutoRemediate,
+          customInstructions: settings.botCustomInstructions,
+        });
+        if (existing === expected) return;
+        if (latestCharterSettings !== settings) return;
+        yield* fileSystem
+          .writeFileString(agentsPath, expected)
+          .pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Bot live charter sync failed", { agentsPath, cause }),
+            ),
+          );
+      }),
+    );
   });
 
   const dispatchMonitorWake = Effect.fn("BotSweeper.dispatchMonitorWake")(function* (input: {
@@ -388,6 +427,7 @@ const make = Effect.gen(function* () {
 
   // Untraced: runs on every settings update; skips immediately when Bot settings are unchanged.
   const syncSettings = Effect.fnUntraced(function* (settings: ServerSettings) {
+    latestCharterSettings = settings;
     const prevSnapshot = lastSnapshot;
     const nextBotName = effectiveBotName(settings.botName);
     lastSnapshot = {
@@ -409,31 +449,7 @@ const make = Effect.gen(function* () {
     }
 
     if (settings.botEnabled) {
-      const nextFlags: CharterFlags = {
-        botName: nextBotName,
-        globalSupervision: settings.botGlobalSupervision,
-        autoRemediate: settings.botAutoRemediate,
-        customInstructions: settings.botCustomInstructions,
-      };
-      if (lastCharterFlags === null || !charterFlagsEqual(lastCharterFlags, nextFlags)) {
-        const botWorkspaceDir = yield* resolveBotWorkspaceDir();
-        const agentsPath = path.join(botWorkspaceDir, "AGENTS.md");
-        const exists = yield* fileSystem.exists(agentsPath).pipe(Effect.orElseSucceed(() => false));
-        if (exists) {
-          yield* fileSystem.writeFileString(agentsPath, buildBotAgentsMd(nextFlags)).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                lastCharterFlags = nextFlags;
-              }),
-            ),
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause)
-                ? Effect.interrupt
-                : Effect.logWarning("Bot live charter sync failed", { agentsPath, cause }),
-            ),
-          );
-        }
-      }
+      yield* syncCharterIfNeeded();
     }
 
     if (settings.botThreadId !== null) {
@@ -542,7 +558,7 @@ const make = Effect.gen(function* () {
     yield* pruneMergedBotPullRequests(botThreadId, botShell);
     if (!settings.botGlobalSupervision) return;
 
-    const botWorkspaceDir = path.resolve(yield* resolveBotWorkspaceDir());
+    const botWorkspaceDir = path.resolve(yield* resolveBotWorkspaceDir(settings, botShell));
     const projectShells = yield* projects.listShells().pipe(Effect.orElseSucceed(() => []));
     const candidateProjects = projectShells.filter(
       (project) =>
@@ -775,19 +791,17 @@ const make = Effect.gen(function* () {
   const start: BotSweeper["Service"]["start"] = Effect.fn("BotSweeper.start")(function* () {
     const initial = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (initial !== null) {
+      latestCharterSettings = initial;
       const initialName = effectiveBotName(initial.botName);
-      lastCharterFlags = {
-        botName: initialName,
-        globalSupervision: initial.botGlobalSupervision,
-        autoRemediate: initial.botAutoRemediate,
-        customInstructions: initial.botCustomInstructions,
-      };
       lastSnapshot = {
         botEnabled: initial.botEnabled,
         botThreadId: initial.botThreadId,
         botName: initialName,
         botModelSelection: initial.botModelSelection,
       };
+      if (initial.botEnabled) {
+        yield* forkParked(syncCharterIfNeeded());
+      }
       if (initial.botEnabled && initial.botThreadId === null) {
         yield* forkParked(botService.ensure({}).pipe(Effect.ignore));
       }

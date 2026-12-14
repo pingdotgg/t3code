@@ -188,7 +188,8 @@ it.effect("agent context matches the committed budget", () =>
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
                 enabledWhen !== McpInvocationContext.linkedCallersOnly &&
-                enabledWhen !== McpInvocationContext.botCallersOnly
+                enabledWhen !== McpInvocationContext.botCallersOnly &&
+                enabledWhen !== McpInvocationContext.botLaneCallersOnly
               );
             })
             .map(({ tool }) => ({

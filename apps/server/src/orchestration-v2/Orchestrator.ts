@@ -123,6 +123,7 @@ import {
   backgroundWorkNeedsUserAction,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
+  monitorHoldsWakeCompletion,
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
@@ -2784,6 +2785,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return true;
   });
 
+  const isStaleCompletedRunWake = Effect.fnUntraced(function* (
+    projection: Pick<OrchestrationV2ThreadProjection, "messages">,
+    run: OrchestrationV2Run,
+  ) {
+    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const source = message?.notification?.source;
+    if (source?.kind !== "monitor" || (source.completedRuns?.length ?? 0) === 0) return false;
+    for (const stamp of source.completedRuns ?? []) {
+      const target = yield* projectionStore
+        .getThreadShell(stamp.threadId)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (target === undefined) return false;
+      if (
+        target === null ||
+        target.deletedAt !== null ||
+        target.archivedAt !== null ||
+        target.activeRunId !== null ||
+        (target.latestRunId !== null && target.latestRunId !== stamp.runId) ||
+        backgroundWorkHoldsCompletion(target.pendingBackgroundTasks ?? []) ||
+        monitorHoldsWakeCompletion(target) ||
+        (target.runningSubagentCount ?? 0) > 0 ||
+        target.blockedOnThreadWait === true
+      ) {
+        continue;
+      }
+      return false;
+    }
+    return true;
+  });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -2825,7 +2856,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       while (
         storedQueuedRun !== undefined &&
-        isStalePullRequestWatchWake(projection, storedQueuedRun)
+        (isStalePullRequestWatchWake(projection, storedQueuedRun) ||
+          (yield* isStaleCompletedRunWake(projection, storedQueuedRun)))
       ) {
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
