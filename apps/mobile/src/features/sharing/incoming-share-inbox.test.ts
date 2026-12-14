@@ -174,5 +174,8 @@ describe("IncomingShareInbox", () => {
     await expect(inbox.reserve("share-stable", destination)).resolves.toEqual([
       { ...draft("share-stable"), destination },
     ]);
+    await expect(
+      inbox.reserve("share-stable", { ...destination, threadId: "thread-1" }),
+    ).rejects.toThrow();
   });
 });

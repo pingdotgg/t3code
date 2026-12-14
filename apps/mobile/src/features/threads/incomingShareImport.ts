@@ -134,6 +134,7 @@ function keyOf(target: ShareImportTarget): string {
     target.draftKey,
     target.destination.environmentId,
     target.destination.projectId,
+    target.destination.threadId ?? null,
     target.shareId,
   ]);
 }
@@ -377,6 +378,9 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
     /** Whether this route already moved the share into one of its drafts. */
     importedAtom(flowKey: string, shareId: string) {
       return isImportedAtom(JSON.stringify([flowKey, shareId]));
+    },
+    start(target: ShareImportTarget): ShareImportPhase {
+      return start(target).phase;
     },
     retry(target: ShareImportTarget): void {
       const key = keyOf(target);
