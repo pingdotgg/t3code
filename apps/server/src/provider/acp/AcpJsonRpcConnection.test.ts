@@ -12,7 +12,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
@@ -32,6 +34,7 @@ const mockRuntimeOptions = {
   clientInfo: { name: "t3-test", version: "0.0.0" },
   authMethodId: "test",
 } satisfies AcpSessionRuntime.AcpSessionRuntimeOptions;
+const decodeUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 // The spawner extends the real process environment, so the test must set it there.
 const setProcessEnv = (name: string, value: string) => {
@@ -523,6 +526,96 @@ describe("AcpSessionRuntime", () => {
         Effect.scoped,
         Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
+    },
+  );
+
+  it.effect(
+    "a launch whose scope names its MCP servers gets only those, listed on its session and over ACP",
+    () => {
+      const stdio = (name: string) => ({ name, command: "/bin/true", args: [], env: [] });
+      /** A session's MCP servers as session/new lists them, and what the agent gets asking for T3's own over ACP. */
+      const sessionOf = (scoped: ReadonlyArray<string> | undefined) =>
+        Effect.gen(function* () {
+          const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+          const frames: Array<{
+            readonly direction: "incoming" | "outgoing";
+            readonly message: Record<string, unknown>;
+          }> = [];
+          const runtime = yield* AcpSessionRuntime.make({
+            ...mockRuntimeOptions,
+            spawn: { ...mockRuntimeOptions.spawn, env: { T3_ACP_CONNECT_MCP_SERVER: "t3-code" } },
+            mcpServers: [stdio("t3-code"), stdio("local"), stdio("notes")],
+            requestLogger: (event) =>
+              Effect.sync(() => {
+                requestEvents.push(event);
+              }),
+            protocolLogging: {
+              logIncoming: true,
+              logOutgoing: true,
+              logger: (event) =>
+                Effect.sync(() => {
+                  if (event.stage !== "raw" || typeof event.payload !== "string") return;
+                  for (const line of event.payload.split("\n")) {
+                    const decoded = Option.getOrUndefined(decodeUnknownJson(line.trim()));
+                    if (typeof decoded === "object" && decoded !== null) {
+                      frames.push({
+                        direction: event.direction,
+                        message: decoded as Record<string, unknown>,
+                      });
+                    }
+                  }
+                }),
+            },
+          }).pipe(
+            Effect.provideService(AgentScope, {
+              ...AgentScope.defaultValue(),
+              wrap: ({ command, args }) =>
+                Effect.succeed({
+                  command,
+                  args,
+                  ...(scoped === undefined ? {} : { mcpServers: scoped }),
+                }),
+            }),
+          );
+          yield* runtime.handleMcpConnect(() => Effect.succeed({ connectionId: "connection-1" }));
+          yield* runtime.start();
+          const created = requestEvents.find(
+            (event) => event.method === "session/new" && event.status === "started",
+          );
+          const asked = frames.find(
+            (frame) => frame.direction === "incoming" && frame.message.method === "mcp/connect",
+          );
+          const answer = frames.find(
+            (frame) =>
+              frame.direction === "outgoing" &&
+              !("method" in frame.message) &&
+              frame.message.id === asked?.message.id,
+          )?.message;
+          return {
+            listed: (
+              (created?.payload as { mcpServers?: ReadonlyArray<{ name: string }> } | undefined)
+                ?.mcpServers ?? []
+            ).map((server) => server.name),
+            connect:
+              answer === undefined
+                ? "unanswered"
+                : "error" in answer
+                  ? String(Reflect.get(Object(answer.error), "message"))
+                  : "connected",
+          };
+        }).pipe(Effect.scoped);
+
+      return Effect.gen(function* () {
+        // A scope that names no servers: every one, T3's own included, as before.
+        expect(yield* sessionOf(undefined)).toEqual({
+          listed: ["t3-code", "local", "notes"],
+          connect: "connected",
+        });
+        // One that names `local` alone, as a project's microVM route does.
+        const scoped = yield* sessionOf(["local"]);
+        expect(scoped.listed).toEqual(["local"]);
+        expect(scoped.connect).toMatch(/MCP server "t3-code" isn't this session's/);
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
     },
   );
 

@@ -1247,9 +1247,8 @@ export const make = Effect.gen(function* () {
     },
     listChangeRequests: Effect.fn("GitHubSourceControlProvider.listChangeRequests")(
       function (input) {
-        return (
-          input.state === "open" ? Effect.succeed(true) : SourceControlRateLimit.Interactive
-        ).pipe(
+        // Background branch refreshes also look up open PRs. Only user actions may use the reserve.
+        return SourceControlRateLimit.Interactive.pipe(
           Effect.flatMap((allowReserve) =>
             listByHead({
               cwd: input.cwd,

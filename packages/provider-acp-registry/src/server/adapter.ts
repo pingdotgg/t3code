@@ -414,7 +414,10 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
                   includeCatalog: false,
                 });
             return runtimeCoordinator
-              .publishLiveConfiguration(options.instanceId, published)
+              .publishLiveConfiguration(options.instanceId, {
+                ...published,
+                supportsAudioInput: updateOptions?.supportsAudioInput === true,
+              })
               .pipe(Effect.as(catalogKey.length > 0 ? catalogKey : null));
           },
           onUrlElicitation: ({ elicitationId, url, message }) => {
