@@ -2837,13 +2837,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly detail: string;
     }
   >();
-  // Bumped when status sees a cwd's untracked roots change, so a listing that overlapped the change
-  // cannot store a failure for roots that are gone.
+  // Bumped when status sees a cwd's untracked roots change. `keptSince` is the generation since which
+  // no root was removed, so a listing that overlapped a removal cannot store a stale failure.
   const untrackedRootsGenerations = new Map<
     string,
-    { readonly roots: string; readonly generation: number }
+    { readonly roots: string; readonly generation: number; readonly keptSince: number }
   >();
   let untrackedRootsGeneration = 0;
+  // A failed scan keeps its backoff while every root it scanned is still untracked; a removed root
+  // scans again, and added roots alone do not make the scan cheaper.
+  const untrackedRootsKeyIncludes = (rootsKey: string, scannedRootsKey: string) => {
+    if (scannedRootsKey.length === 0) return true;
+    const roots = new Set(rootsKey.length === 0 ? [] : rootsKey.split("\0"));
+    return scannedRootsKey.split("\0").every((root) => roots.has(root));
+  };
   // Keyed by cwd: the HEAD and merge base whose totals diff failed, retried after a backoff.
   const branchTotalsDiffFailures = new Map<
     string,
@@ -3797,7 +3804,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const operation = "GitVcsDriver.readStatusInputs";
       const env = yield* HostProcess.Environment;
       if (env.GIT_REPLACE_REF_BASE || env.GIT_SHALLOW_FILE || env.GIT_GRAFT_FILE) return null;
-      const [layout, config, remoteNames] = yield* Effect.all(
+      // Only `git config` honors `GIT_CONFIG`; `git remote` reads the full config stack.
+      const configEnv: NodeJS.ProcessEnv =
+        hostPlatform === "win32"
+          ? Object.fromEntries(
+              [
+                ...Object.keys(env).filter((key) => key.toUpperCase() === "GIT_CONFIG"),
+                "GIT_CONFIG",
+              ].map((key) => [key, undefined]),
+            )
+          : { GIT_CONFIG: undefined };
+      const [layout, config] = yield* Effect.all(
         [
           executeGit(operation, cwd, [
             "rev-parse",
@@ -3811,8 +3828,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "info/grafts",
             ...(branch === null ? ["HEAD"] : []),
           ]),
-          executeGit(operation, cwd, ["config", "--list", "-z"]),
-          listRemoteNames(cwd),
+          executeGit(operation, cwd, ["config", "--includes", "--list", "-z"], { env: configEnv }),
         ],
         { concurrency: "unbounded" },
       );
@@ -3847,6 +3863,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? ([row, ""] as const)
           : ([row.slice(0, separator), row.slice(separator + 1)] as const);
       });
+      // `git remote` lists `remote.<name>.*` subsections in byte order, skipping names Git
+      // rejects for starting with "/".
+      const remoteNameSet = new Set<string>();
+      for (const [key] of configRows) {
+        if (!key.startsWith("remote.") || key.startsWith("remote./")) continue;
+        const lastDot = key.lastIndexOf(".");
+        if (lastDot > "remote.".length) {
+          remoteNameSet.add(key.slice("remote.".length, lastDot));
+        }
+      }
+      const remoteNames = [...remoteNameSet].toSorted((left, right) =>
+        Buffer.compare(Buffer.from(left), Buffer.from(right)),
+      );
       const branchConfig = new Map(configRows.filter(([key]) => isCurrentBranchKey(key)));
       const configValue = (key: string) => trimAsciiWhitespace(branchConfig.get(key) ?? "");
       const configuredBaseRef = configValue(`${branchPrefix}t3-merge-base-ref`);
@@ -4245,6 +4274,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     // Pin the parallel diff to the commit we may compare against the merge base.
     const pinHead = options?.includeBranchChanges === true;
+    const includeNumstat = pinHead || options?.includeNumstat !== false;
     const paths = yield* readPaths(
       "--path-format=absolute",
       "--git-path",
@@ -4362,7 +4392,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const [statusResult, numstatResult, [hasPrimaryRemote, defaultBranch]] = yield* Effect.all(
       [
         readStatus,
-        readWorkingTree(pinnedHead ?? "HEAD").pipe(Effect.result),
+        (includeNumstat ? readWorkingTree(pinnedHead ?? "HEAD") : Effect.succeed([])).pipe(
+          Effect.result,
+        ),
         (statusCacheKey
           ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
           : listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
@@ -4494,12 +4526,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Refreshes that skip totals still see the roots change, so a returning root is scanned again.
     const totalsCwd = repositoryPaths?.worktreeRoot ?? cwd;
     const untrackedRootsKey = untrackedRoots.join("\0");
-    if (untrackedTotalsFailures.get(totalsCwd)?.roots !== untrackedRootsKey) {
+    const failedTotals = untrackedTotalsFailures.get(totalsCwd);
+    // Keep the backoff when roots are only added; a removed root may now count.
+    if (
+      failedTotals !== undefined &&
+      !untrackedRootsKeyIncludes(untrackedRootsKey, failedTotals.roots)
+    ) {
       untrackedTotalsFailures.delete(totalsCwd);
     }
     let rootsGeneration = untrackedRootsGenerations.get(totalsCwd);
     if (rootsGeneration?.roots !== untrackedRootsKey) {
-      rootsGeneration = { roots: untrackedRootsKey, generation: ++untrackedRootsGeneration };
+      const generation = ++untrackedRootsGeneration;
+      rootsGeneration = {
+        roots: untrackedRootsKey,
+        generation,
+        keptSince:
+          rootsGeneration !== undefined &&
+          untrackedRootsKeyIncludes(untrackedRootsKey, rootsGeneration.roots)
+            ? rootsGeneration.keptSince
+            : generation,
+      };
       untrackedRootsGenerations.delete(totalsCwd);
       untrackedRootsGenerations.set(totalsCwd, rootsGeneration);
       if (untrackedRootsGenerations.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
@@ -6321,12 +6367,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       roots.length <= 128 && roots.reduce((length, root) => length + root.length + 16, 0) < 8_000
         ? roots.map((root) => `:(top,literal)${root}`)
         : [];
-    // Changed untracked roots skip the backoff and scan again.
+    // A failed scan keeps its backoff while every root it scanned is still untracked.
     const rootsKey = roots.join("\0");
     const remembered = untrackedTotalsFailures.get(cwd);
     if (
       remembered !== undefined &&
-      remembered.roots === rootsKey &&
+      untrackedRootsKeyIncludes(rootsKey, remembered.roots) &&
       (yield* Clock.currentTimeMillis) < remembered.retryAt
     ) {
       return yield* new GitCommandError({
@@ -6349,8 +6395,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
           );
     if ("unavailable" in untracked) {
-      if (untrackedRootsGenerations.get(cwd)?.generation === options?.untrackedRootsGeneration) {
-        const count = remembered?.roots === rootsKey ? remembered.count + 1 : 1;
+      const latestRoots = untrackedRootsGenerations.get(cwd);
+      // A listing that overlapped a removed root is stale, even if the root came back.
+      if (
+        latestRoots !== undefined &&
+        options !== undefined &&
+        latestRoots.keptSince <= options.untrackedRootsGeneration &&
+        untrackedRootsKeyIncludes(latestRoots.roots, rootsKey)
+      ) {
+        const count =
+          remembered !== undefined && untrackedRootsKeyIncludes(rootsKey, remembered.roots)
+            ? remembered.count + 1
+            : 1;
         untrackedTotalsFailures.delete(cwd);
         untrackedTotalsFailures.set(cwd, {
           roots: rootsKey,
@@ -9362,18 +9418,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "GitVcsDriver.fetchRefCommit",
   )(function* (input) {
     const remoteName = input.remoteName ?? (yield* resolvePrimaryRemoteName(input.cwd));
-    // No refspec destination: the ref lands in FETCH_HEAD (per worktree) instead of a branch,
-    // which is the only way to read it while that branch is checked out somewhere.
-    yield* executeGit(
-      "GitVcsDriver.fetchRefCommit",
+    // A private ref, not a branch (it may be checked out elsewhere) and not FETCH_HEAD (any
+    // other fetch in this worktree can replace it before it is read).
+    const fetchedRef = `refs/t3/fetch-ref/${yield* random.uuidV4()}`;
+    const dropFetchedRef = executeGit(
+      "GitVcsDriver.fetchRefCommit.dropRef",
       input.cwd,
-      ["fetch", "--quiet", "--no-tags", "--", remoteName, input.ref],
-      {
-        fallbackErrorDetail: "git fetch ref failed",
-      },
-    );
-
-    return yield* resolveCommit({ cwd: input.cwd, revision: "FETCH_HEAD" });
+      ["update-ref", "-d", fetchedRef],
+      { allowNonZeroExit: true },
+    ).pipe(Effect.ignore({ log: true }));
+    return yield* Effect.gen(function* () {
+      yield* executeGit(
+        "GitVcsDriver.fetchRefCommit",
+        input.cwd,
+        [
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          "--no-write-fetch-head",
+          "--",
+          remoteName,
+          `+${input.ref}:${fetchedRef}`,
+        ],
+        {
+          fallbackErrorDetail: "git fetch ref failed",
+        },
+      );
+      return yield* resolveCommit({ cwd: input.cwd, revision: fetchedRef });
+    }).pipe(Effect.ensuring(dropFetchedRef));
   });
 
   const refreshCheckedOutBranch: GitVcsDriver.GitVcsDriver["Service"]["refreshCheckedOutBranch"] =
@@ -9401,7 +9473,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const worktreeChanges = yield* runGitStdout(
         "GitVcsDriver.refreshCheckedOutBranch.status",
         input.cwd,
-        ["status", "--porcelain"],
+        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "status", "--porcelain"],
       );
       if (worktreeChanges.trim().length > 0) {
         return { headCommit, moved: false, onTarget: false };
