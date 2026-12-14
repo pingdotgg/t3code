@@ -873,4 +873,12 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
       ),
     },
   ],
+  [
+    "Search\nSearching\nSearched\nAgentVela tools",
+    {
+      detail: msg(
+        "{status, select, inProgress {Searching AgentVela tools} completed {Searched AgentVela tools} failed {Failed to search AgentVela tools} declined {Declined to search AgentVela tools} stopped {Stopped searching AgentVela tools} other {Searching AgentVela tools}}",
+      ),
+    },
+  ],
 ]);

@@ -881,6 +881,23 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "tool-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Searched AgentVela tools {count} time} other {Searched AgentVela tools {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to search AgentVela tools {count} time} other {Tried to search AgentVela tools {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "thread-list": {
       const count = selected.length;
       label = done
