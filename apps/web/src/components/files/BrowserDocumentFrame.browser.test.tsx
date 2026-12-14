@@ -483,8 +483,10 @@ describe("HtmlRenderDocument", () => {
       expect.objectContaining({ restored: expect.anything() }),
     );
 
-    // The reader's own edit back to an earlier state still saves.
+    // The reader's own edit back to an earlier state still saves, even when a debounced page
+    // reports it after the reader has left the frame.
     (screen.getByTitle("Inline").element() as HTMLIFrameElement).focus();
+    (screen.getByTitle("Inline").element() as HTMLIFrameElement).blur();
     inline?.postMessage({ edit: "Grace" }, "*");
     await vi.waitFor(() =>
       expect(reported).toHaveBeenCalledWith("fullscreen", { restored: '{"name":"Grace"}' }),

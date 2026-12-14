@@ -502,12 +502,17 @@ export function HtmlRenderDocument(props: {
     props.threadRef !== undefined && props.renderId !== undefined
       ? htmlRenderStateKey(props.threadRef, props.renderId)
       : null;
+  // Set while this page shows a state another view saved: its changes then are echoes, which could
+  // land after a newer edit and overwrite it. The reader focusing the page makes it a writer again.
+  const followsPeer = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes state saved by another view of this render (inline or fullscreen) into this page
   useEffect(() => {
     if (stateKey === null) return;
     return subscribeHtmlRenderState(stateKey, (state, source) => {
       const target = frameRef.current?.contentWindow;
-      if (target && target !== source) target.postMessage(htmlRenderStateMessage(state), "*");
+      if (!target || target === source) return;
+      followsPeer.current = true;
+      target.postMessage(htmlRenderStateMessage(state), "*");
     });
   }, [frameRef, stateKey]);
   // Links, keys and images require frame focus and recent reader activity: a page can take
@@ -522,9 +527,8 @@ export function HtmlRenderDocument(props: {
     }
     const state = readHtmlRenderStateChange(event.data);
     if (state !== undefined) {
-      // Only the view the reader is in saves: another view's change is its page echoing a state
-      // the host gave it, possibly after a newer edit, and must not overwrite that edit.
-      if (stateKey !== null && frame.ownerDocument.activeElement === frame) {
+      if (frame.ownerDocument.activeElement === frame) followsPeer.current = false;
+      if (stateKey !== null && !followsPeer.current) {
         writeHtmlRenderState(stateKey, state, frame.contentWindow);
       }
       return;
@@ -586,6 +590,9 @@ export function HtmlRenderDocument(props: {
         // Lets a page's video or image viewer take the screen.
         allow="fullscreen"
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
+        onFocus={() => {
+          followsPeer.current = false;
+        }}
         onLoad={(event) => {
           setLoaded(true);
           report("hasLoaded");
