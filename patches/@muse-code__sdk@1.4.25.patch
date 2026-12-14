@@ -1,30 +1,34 @@
 diff --git a/dist/src/connection/spawn.d.ts b/dist/src/connection/spawn.d.ts
-index 8367320..5d4f847 100644
+index 836732018913a16dd69030f6c0c749ba4df7350e..30440d6c222fa2b578e289523720febd600e02ac 100644
 --- a/dist/src/connection/spawn.d.ts
 +++ b/dist/src/connection/spawn.d.ts
-@@ -20,6 +20,8 @@ export interface SpawnMspConnectionOptions {
+@@ -20,6 +20,10 @@ export interface SpawnMspConnectionOptions {
      readonly onStderr?: (chunk: string) => void;
      /** See {@link MuseServeChildOptions.shutdownTimeoutMs}. */
      readonly shutdownTimeoutMs?: number;
 +    /** Raw process exit, before inherited stdio drains and `exited` settles. */
 +    readonly onProcessExit?: (exit: ProcessExit) => void;
++    /** The host's pid, as soon as it is spawned. */
++    readonly onProcessSpawn?: (pid: number) => void;
      /** See {@link MuseServeChildOptions.spawnFn}. */
      readonly spawnFn?: MuseServeChildOptions["spawnFn"];
      /**
-@@ -96,6 +98,8 @@ export interface MuseServeChildOptions {
+@@ -96,6 +100,10 @@ export interface MuseServeChildOptions {
       * `0..2147483647`; anything else throws `RangeError` at spawn.
       */
      readonly shutdownTimeoutMs?: number;
 +    /** Raw process exit, before inherited stdio drains and `exited` settles. */
 +    readonly onProcessExit?: (exit: ProcessExit) => void;
++    /** The host's pid, as soon as it is spawned. */
++    readonly onProcessSpawn?: (pid: number) => void;
      /**
       * Replaces `child_process.spawn`, e.g. with an in-memory fake host. It is
       * called once as `spawnFn(museBin, args, options)` with the exact options
 diff --git a/dist/src/connection/spawn.js b/dist/src/connection/spawn.js
-index fa9f5e0..b158b02 100644
+index fa9f5e0eedfde78a005f9e6228cb89a34244d65d..313cb9a32f7a2e45cada51ff19d8003915e1005e 100644
 --- a/dist/src/connection/spawn.js
 +++ b/dist/src/connection/spawn.js
-@@ -461,7 +461,10 @@ export class MuseServeChild {
+@@ -461,7 +461,12 @@ export class MuseServeChild {
              detached: ownsProcessGroup,
          });
          const spawnChild = options.spawnFn ?? spawn;
@@ -32,15 +36,18 @@ index fa9f5e0..b158b02 100644
 +        const child = spawnChild(options.museBin, [...(options.args ?? [])], spawnOptions);
 +        if (options.onProcessExit !== undefined)
 +            child.once("exit", (code, signal) => options.onProcessExit({ code, signal }));
++        if (options.onProcessSpawn !== undefined && child.pid !== undefined)
++            options.onProcessSpawn(child.pid);
 +        return new MuseServeChild(child, options.onStderr, options.shutdownTimeoutMs, ownsProcessGroup);
      }
      get stderrTail() {
          return this.#tail.lines();
-@@ -491,6 +494,7 @@ export class MspHandshake {
+@@ -491,6 +496,8 @@ export class MspHandshake {
              throw abortError(options.signal.reason);
          this.child = MuseServeChild.spawn({
              museBin: options.command,
 +            ...(options.onProcessExit === undefined ? {} : { onProcessExit: options.onProcessExit }),
++            ...(options.onProcessSpawn === undefined ? {} : { onProcessSpawn: options.onProcessSpawn }),
              ...(options.args === undefined ? {} : { args: options.args }),
              ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
              ...(options.env === undefined ? {} : { env: options.env }),

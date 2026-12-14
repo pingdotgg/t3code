@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Junction fixtures work without symlink privileges on Windows.
+// oxlint-disable effecttsgo/node-builtin-import -- Junction fixtures work without symlink privileges on Windows.
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -138,6 +138,171 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       listed.map((entry) => entry.threadId),
       ["root", "delegated"],
     );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
+it.effect("list shows that a thread is waiting for an answer, not only that it is running", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const projectId = ProjectId.make("project-1");
+    const asking = {
+      threadId: "asking",
+      projectId,
+      title: "Free disk space",
+      createdBy: "user",
+      creationSource: "mcp",
+      status: "running",
+      latestRunId: "run-1",
+      providerInstanceId: "claudeAgent",
+      model: "test",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      linkedPullRequest: null,
+      settled: false,
+      settledAt: null,
+      snoozed: false,
+      snoozedUntil: null,
+      parentThreadId: null,
+      relationshipToParent: null,
+      itemCount: 1,
+      waitingForInput: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool) => {
+          if (tool === "t3_project_list")
+            return Effect.succeed({
+              structuredContent: {
+                projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+                nextCursor: null,
+              },
+            });
+          if (tool === "t3_thread_list")
+            return Effect.succeed({
+              structuredContent: {
+                projectId,
+                currentThreadId: null,
+                threads: [asking],
+                nextCursor: null,
+                total: 1,
+              },
+            });
+          if (tool === "t3_thread_read")
+            return Effect.succeed({
+              structuredContent: { thread: { ...asking, pendingRequestCount: 1 } },
+            });
+          return Effect.die(`unexpected ${tool} call`);
+        },
+      }),
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "list",
+      "--project",
+      projectId,
+      "--base-dir",
+      baseDir,
+    ]);
+    const line = String(
+      (yield* TestConsole.logLines).find((entry) => String(entry).startsWith("asking")),
+    );
+    assert.match(line, /input|answer|question/i);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
+it.effect("send answers the question a thread waits on instead of queuing behind it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-send-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
+    let questions = [{ id: "color" }];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          calls.push({ tool, args });
+          if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
+          const action = (args as { readonly action: string }).action;
+          return Effect.succeed({
+            structuredContent:
+              action === "list"
+                ? { requestIds: ["request-1"] }
+                : action === "read"
+                  ? { requestId: "request-1", questions }
+                  : { sequence: 7 },
+          });
+        },
+      }),
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "send",
+      threadId,
+      "blue",
+      "--base-dir",
+      baseDir,
+    ]);
+    assert.deepStrictEqual(calls.at(-1), {
+      tool: "t3_pending_request",
+      args: { action: "respond", threadId, requestId: "request-1", answers: { color: "blue" } },
+    });
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
+
+    questions = [{ id: "color" }, { id: "size" }];
+    const error = yield* Effect.flip(
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "send",
+        threadId,
+        "blue",
+        "--base-dir",
+        baseDir,
+      ]),
+    );
+    assert.strictEqual(
+      error.message,
+      `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
+    );
+    assert.deepStrictEqual(calls.at(-1)?.args, {
+      action: "read",
+      threadId,
+      requestId: "request-1",
+    });
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -464,6 +629,78 @@ it.effect("start sends each --option as a typed model option", () =>
       ],
     });
   }),
+);
+
+it.effect("configure sets the model, then prints what the thread now uses", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-configure-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const calls: Array<unknown> = [];
+    let modelSelection: unknown = { instanceId: "codex", model: "gpt-5.4" };
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          if (tool !== "t3_thread_configure") return Effect.die(`unexpected ${tool} call`);
+          calls.push(args);
+          const input = args as { readonly modelSelection?: unknown };
+          if (input.modelSelection !== undefined) {
+            modelSelection = input.modelSelection;
+            return Effect.succeed({ structuredContent: { sequence: 3 } });
+          }
+          return Effect.succeed({
+            structuredContent: {
+              threadId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            },
+          });
+        },
+      }),
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "configure",
+      threadId,
+      "--provider",
+      "codex",
+      "--model",
+      "gpt-5.5",
+      "--option",
+      "reasoningEffort=high",
+      "--base-dir",
+      baseDir,
+    ]);
+    assert.deepStrictEqual(calls, [
+      {
+        threadId,
+        modelSelection: {
+          instanceId: "codex",
+          model: "gpt-5.5",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      },
+      { threadId },
+    ]);
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), "codex/gpt-5.5  reasoningEffort=high");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
 );
 
 /** Serves t3_thread_read pages the way the server does: positions count every item, and a cursorless read is the newest page. */

@@ -3,8 +3,6 @@
 export {
   /** @public */
   VoiceInputController,
-  /** @public */
-  VOICE_RECORDING_LIMIT_SECONDS,
   MICROPHONE_PERMISSION_ERROR,
   /** @public */
   voiceInputBlocksSubmission,
@@ -37,6 +35,7 @@ export {
   postProcessEnvironmentTranscript,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
+  prewarmEnvironmentSpeech,
   unloadEnvironmentSpeechModel,
   transcribeEnvironmentPcm,
   updateEnvironmentSpeechAcceleration,

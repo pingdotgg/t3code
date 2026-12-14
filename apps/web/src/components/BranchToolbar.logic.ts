@@ -10,7 +10,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
-import { foldRefSearchText, sanitizeNewRefName } from "@t3tools/shared/git";
+import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -236,6 +236,17 @@ export function resolveDraftEnvModeAfterBranchChange(input: {
   return "local";
 }
 
+/** A remote base, or the default base each machine fills in for itself, resolves on any machine,
+ * so it keeps Auto balance. Any other branch exists only on this machine and pins it. */
+export function resolveEnvironmentSelectionAfterBranchChange(input: {
+  automatic: boolean;
+  remoteBase: boolean;
+  current: "auto" | "manual" | undefined;
+}): "auto" | "manual" {
+  const { automatic, remoteBase, current } = input;
+  return automatic || remoteBase ? (current ?? "auto") : "manual";
+}
+
 export function resolveBranchToolbarValue(input: {
   envMode: EnvMode;
   activeWorktreePath: string | null;
@@ -413,8 +424,7 @@ export function shouldIncludeBranchPickerItem(input: {
   createBranchItemValue: string | null;
   checkoutPullRequestItemValue: string | null;
 }): boolean {
-  const { itemValue, createBranchItemValue, checkoutPullRequestItemValue } = input;
-  const normalizedQuery = foldRefSearchText(input.normalizedQuery);
+  const { itemValue, normalizedQuery, createBranchItemValue, checkoutPullRequestItemValue } = input;
 
   if (normalizedQuery.length === 0) {
     return true;
@@ -428,8 +438,7 @@ export function shouldIncludeBranchPickerItem(input: {
     return true;
   }
 
-  const lowerItemValue = foldRefSearchText(itemValue);
-  if (lowerItemValue.includes(normalizedQuery)) {
+  if (refSearchMatches(itemValue, normalizedQuery)) {
     return true;
   }
 
@@ -437,6 +446,6 @@ export function shouldIncludeBranchPickerItem(input: {
   return (
     sanitizedQuery.length > 0 &&
     sanitizedQuery !== normalizedQuery &&
-    lowerItemValue.includes(sanitizedQuery)
+    refSearchMatches(itemValue, sanitizedQuery)
   );
 }

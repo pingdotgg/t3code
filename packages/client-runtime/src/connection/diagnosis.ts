@@ -119,6 +119,16 @@ function headline(
         : resolve(msg("This device's clock is off"));
     case "key_mismatch":
       return resolve(msg`${{ host }} needs to reconnect to Cue Connect`);
+    case "session_expired":
+      return resolve(msg`This device's session on ${{ host }} expired`);
+    case "session_revoked":
+      return resolve(msg`This device's access to ${{ host }} was revoked`);
+    case "missing_credential":
+      return resolve(msg`Cue on ${{ host }} did not receive this device's sign-in`);
+    case "dpop_proof_rejected":
+      return located.hop === "relay"
+        ? resolve(msg("Cue Connect rejected this device's sign-in proof"))
+        : resolve(msg`Cue on ${{ host }} rejected this device's sign-in proof`);
     case "not_linked":
       return resolve(msg`${{ host }} is not linked to your Cue Connect account`);
     case "relay_error":
@@ -161,7 +171,10 @@ function headline(
         ? resolve(msg`This device can't reach ${{ host }}'s tunnel`)
         : resolve(msg`Cue Connect could not reach ${{ host }}'s tunnel`);
     case "server":
-      return failure?.reason === "authentication" || failure?.reason === "permission"
+      if (failure?.reason === "permission") {
+        return resolve(msg`This device does not have permission to access ${{ host }}`);
+      }
+      return failure?.reason === "authentication"
         ? resolve(msg`Cue on ${{ host }} did not accept this device`)
         : resolve(msg`Cue on ${{ host }} did not answer`);
   }
@@ -171,6 +184,7 @@ function steps(
   host: string,
   located: Located,
   failure: ConnectionAttemptError | null,
+  relayPath: boolean,
   resolve: M,
 ): string[] {
   const checkHost = resolve(
@@ -214,6 +228,42 @@ function steps(
         resolve(
           msg`If it still fails, open Settings > Sharing & access on ${{ host }} and turn Cue Connect off and on.`,
         ),
+      ];
+    case "session_expired":
+      return [
+        relayPath
+          ? resolve(
+              msg`This device's session on ${{ host }} expired. Retry, or sign out of Cue Connect and sign in again.`,
+            )
+          : resolve(
+              msg`This device's session on ${{ host }} expired. Pair it again with a new pairing link from ${{ host }}.`,
+            ),
+      ];
+    case "session_revoked":
+      return [
+        relayPath
+          ? resolve(
+              msg`This device's access to ${{ host }} was revoked. Retry, or approve this device again on ${{ host }}.`,
+            )
+          : resolve(
+              msg`This device's access to ${{ host }} was revoked. Pair it again with a new pairing link from ${{ host }}.`,
+            ),
+      ];
+    case "missing_credential":
+      return [
+        relayPath
+          ? resolve(msg("Retry. If it keeps failing, sign out of Cue Connect and sign in again."))
+          : resolve(
+              msg`Check whether a reverse proxy in front of ${{ host }} is stripping the Authorization header, or pair this device again with a new pairing link from ${{ host }}.`,
+            ),
+      ];
+    case "dpop_proof_rejected":
+      return [
+        relayPath
+          ? resolve(msg("Retry. If it keeps failing, sign out of Cue Connect and sign in again."))
+          : resolve(
+              msg`Retry. If it keeps failing, check any proxy between this device and ${{ host }}, or pair this device again.`,
+            ),
       ];
     case "not_linked":
       return [
@@ -278,11 +328,26 @@ function steps(
           ]
         : [resolve(msg`Make sure ${{ host }} is awake and online.`), checkHost];
     case "server":
+      if (failure?.reason === "permission") {
+        return [
+          relayPath
+            ? resolve(
+                msg`This device's sign-in to ${{ host }} does not grant the required access. Retry, or sign out of T3 Connect and sign in again.`,
+              )
+            : resolve(
+                msg`This device's sign-in to ${{ host }} does not grant the required access. Pair it again with a pairing link from ${{ host }} that grants the needed permissions.`,
+              ),
+        ];
+      }
       return failure?.reason === "authentication"
         ? [
-            resolve(
-              msg`This device's sign-in to ${{ host }} expired or was revoked. Pair it again with a new pairing link from ${{ host }}.`,
-            ),
+            relayPath
+              ? resolve(
+                  msg`T3 Code on ${{ host }} did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again.`,
+                )
+              : resolve(
+                  msg`This device's sign-in to ${{ host }} expired or was revoked. Pair it again with a new pairing link from ${{ host }}.`,
+                ),
           ]
         : [
             resolve(msg`Make sure Cue is running on ${{ host }}.`),
@@ -304,6 +369,10 @@ function helpSection(
       return "the-clock-is-off";
     case "session_pending":
     case "approval_pending":
+    case "session_expired":
+    case "session_revoked":
+    case "missing_credential":
+    case "dpop_proof_rejected":
     case "not_linked":
     case "key_mismatch":
     case "tunnel_not_enabled":
@@ -429,7 +498,7 @@ export function presentConnectionDiagnosis(
   return {
     headline: headline(host, located, failure, resolve),
     hops,
-    steps: steps(host, located, failure, resolve),
+    steps: steps(host, located, failure, relayPath, resolve),
     facts,
     moreInfoUrl:
       relayPath || located.cause === "session_pending"

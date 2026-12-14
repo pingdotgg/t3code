@@ -119,6 +119,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   tags: "keep",
   sidebarHidden: "keep",
   linkedProjectIds: "keep",
+  group: "keep",
   toolOverrides: "keep",
   lastVisitedAt: "null",
   opens: "null",

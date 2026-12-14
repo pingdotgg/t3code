@@ -41,6 +41,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     local?: { version: string; appServerFails?: boolean; versionFails?: boolean };
     platform?: NodeJS.Platform;
     spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    environment?: NodeJS.ProcessEnv;
     runtimeRenameFailures?: number;
     /** Served by URL instead of the pinned package. */
     responses?: Readonly<Record<string, () => Response>>;
@@ -106,6 +107,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     Effect.provideService(HostProcess.Environment, {
       PATH: input.local ? localDirectory : "",
       SystemRoot: "C:\\Windows",
+      ...input.environment,
     }),
     Effect.provideService(FileSystem.FileSystem, lockingFs),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -212,6 +214,29 @@ it.effect("publishes a local Codex found after startup", () =>
         Effect.map(Option.getOrThrow),
       ),
     ).toMatchObject({ phase: "succeeded", installedVersion: "0.156.1" });
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+it.effect("probes an installed Codex without the server's AppImage runtime", () =>
+  Effect.gen(function* () {
+    const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const probeEnvs: Array<ChildProcess.CommandOptions["env"]> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (command._tag === "StandardCommand") probeEnvs.push(command.options.env);
+      return nodeSpawner.spawn(command);
+    });
+    const appDir = "/tmp/.mount_T3-CodXXXX";
+    const h = yield* makeHarness({
+      local: { version: "0.156.1" },
+      spawner,
+      environment: { APPIMAGE: "/home/ada/T3-Code.AppImage", APPDIR: appDir },
+    });
+    expect((yield* h.installation.resolve()).source).toBe("local");
+    expect(probeEnvs).toHaveLength(2);
+    // The spawn extends process.env, so only an explicit undefined keeps these out of the child.
+    for (const env of probeEnvs) {
+      expect(env).toHaveProperty("APPIMAGE", undefined);
+      expect(env).toHaveProperty("APPDIR", undefined);
+    }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 it.effect.each([

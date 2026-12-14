@@ -23,12 +23,16 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as GitManager from "./git/GitManager.ts";
+import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
+import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
@@ -110,6 +114,7 @@ it.effect.each([
       Path.layer,
       yield* startupConfig(false),
       Layer.mock(Keybindings.Keybindings)({ start: Effect.void }),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
         pendingThreadCount: Effect.succeed(0),
         reconcileShells: Effect.succeed(imports),
@@ -215,6 +220,7 @@ it.effect.each([
         prepareTrial: () => Effect.undefined,
       }),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+      Layer.mock(GitWorkflowService.GitWorkflowService)({}),
       Layer.mock(AnalyticsService.AnalyticsService)({ enabled: false, sessionId: undefined }),
       // No provider logins or Connect link, so startup records no owners.
       FileSystem.layerNoop({}),
@@ -320,13 +326,14 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     const workingTreeReads: string[] = [];
     const facts = (cwd: string) => ({
       isRepo: true,
+      branch: cwd.startsWith("/feature") ? "feature" : "main",
       isDefaultBranch: !cwd.startsWith("/feature"),
       defaultBranch: "main",
       hasUpstream: true,
       aheadCount: cwd === "/ahead" ? 1 : 0,
       behindCount: cwd === "/current" ? 0 : 1,
     });
-    const git = {
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
       statusDetailsRemote: (cwd: string) =>
         Effect.gen(function* () {
           // Ahead/behind must come from the fetch this pass waits for, not old references.
@@ -337,7 +344,11 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
       statusDetailsLocal: (cwd: string) =>
         Effect.sync(() => {
           workingTreeReads.push(cwd);
-          return { ...facts(cwd), hasWorkingTreeChanges: cwd === "/dirty" } as never;
+          return {
+            ...facts(cwd),
+            ...(cwd === "/switched" ? { branch: "feature", isDefaultBranch: false } : {}),
+            hasWorkingTreeChanges: cwd === "/dirty",
+          } as never;
         }),
       // A root on another branch is never pulled; its default branch moves forward instead.
       fastForwardBranch: (input: { readonly cwd: string; readonly branch: string }) =>
@@ -345,16 +356,23 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
           forwarded.push(`${input.cwd}:${input.branch}`);
           return input.cwd === "/feature-held" ? ("checked-out" as const) : ("updated" as const);
         }),
-      pullCurrentBranch: (cwd: string) =>
+      pullCurrentBranch: (cwd) =>
         Effect.sync(() => {
           pulled.push(cwd);
-          return {
-            status: "pulled" as const,
-            refName: "main",
-            upstreamRef: "origin/main",
-          };
+          return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
         }),
-    } as unknown as GitVcsDriver.GitVcsDriver["Service"];
+    });
+    const workflow = GitWorkflowService.layer.pipe(
+      Layer.provide([
+        git,
+        Layer.mock(GitManager.GitManager)({}),
+        Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
+          resolve: ({ cwd }) =>
+            Effect.succeed({ repository: { rootPath: cwd } } as VcsDriverRegistry.VcsDriverHandle),
+        }),
+        FileSystem.layerNoop({ realPath: Effect.succeed }),
+      ]),
+    );
     const project = (workspaceRoot: string) =>
       ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never;
     const overrides = (entries: Record<string, boolean>) => ({
@@ -376,6 +394,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         project("/ahead"),
         project("/feature"),
         project("/feature-held"),
+        project("/switched"),
         project("/disabled"),
       ],
       overrides({
@@ -385,26 +404,28 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         "/ahead": true,
         "/feature": true,
         "/feature-held": true,
+        "/switched": true,
         "/disabled": false,
       }),
       skips,
-    ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
+    ).pipe(Effect.provide([git, workflow]));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
     assert.deepStrictEqual(forwarded.sort(), ["/feature-held:main", "/feature:main"]);
-    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty"]);
+    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty", "/switched"]);
     // Each root left alone keeps its reason; one that pulled drops the reason it had.
     assert.deepStrictEqual([...skips].sort(), [
       ["/ahead", "local-commits"],
       ["/dirty", "working-tree-changes"],
       ["/feature-held", "default-branch-checked-out"],
+      ["/switched", "checkout-changed"],
     ]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(
       [project("/inherited"), project("/opted-out"), project("/dirty")],
       { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
-    ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
+    ).pipe(Effect.provide([git, workflow]));
     assert.deepStrictEqual(pulled, ["/inherited"]);
   }),
 );

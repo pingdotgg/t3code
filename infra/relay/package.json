@@ -9,8 +9,7 @@
     "tunnels:census": "node scripts/tunnel-census.ts",
     "web-push:vapid-keys": "node scripts/generate-vapid-keys.ts",
     "destroy": "alchemy destroy",
-    "test": "vp test run --config ../../vite.config.ts --dir .",
-    "typecheck": "effect-tsgo tsrs --noEmit"
+    "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
     "@alchemy.run/axiom": "catalog:",

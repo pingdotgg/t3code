@@ -1,4 +1,5 @@
 import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
+import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
 import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -13,6 +14,8 @@ import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environ
 import { environmentThreadDetails } from "../../state/threads";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { MiddleTruncate } from "../ui/middle-truncate";
+import ChatMarkdown from "../ChatMarkdown";
+import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
 import {
@@ -43,12 +46,15 @@ import {
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   BotIcon,
+  CheckIcon,
   ChevronRightIcon,
+  CircleStopIcon,
   ArrowRightLeftIcon,
   ArrowRightIcon,
   EraserIcon,
   GitForkIcon,
   MessageSquareIcon,
+  XIcon,
 } from "lucide-react";
 
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
@@ -66,7 +72,7 @@ import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { RunInterruptResultDivider } from "./RunInterruptResultDivider";
+import { runInterruptResultPresentation } from "./RunInterruptResultDivider.logic";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { T3Wordmark } from "../T3Wordmark";
@@ -89,16 +95,11 @@ export function V2LifecycleRow(props: {
   const gt = useGT();
   if (item.type === "run_interrupt_result") {
     return (
-      <>
-        <RunInterruptResultDivider item={item} environmentId={props.environmentId} />
-        {props.onRetryWorkspacePreparation ? (
-          <div className="flex justify-center pb-2">
-            <Button size="xs" variant="outline" onClick={props.onRetryWorkspacePreparation}>
-              <T>Retry</T>
-            </Button>
-          </div>
-        ) : null}
-      </>
+      <RunInterruptResultRow
+        item={item}
+        environmentId={props.environmentId}
+        onRetryWorkspacePreparation={props.onRetryWorkspacePreparation}
+      />
     );
   }
   if (item.type === "handoff") {
@@ -374,6 +375,70 @@ const NOTIFICATION_OUTCOME_LABEL: Record<OrchestrationV2Notification["outcome"],
   unknown: msg({ context: "subagent task outcome" })`Finished`,
 };
 
+/** A task-agent run's end shows as that end, not as an interruption by the user. */
+function RunInterruptResultRow(props: {
+  readonly item: Extract<OrchestrationV2TurnItem, { readonly type: "run_interrupt_result" }>;
+  readonly environmentId: EnvironmentId;
+  readonly onRetryWorkspacePreparation?: (() => void) | undefined;
+}) {
+  const { item } = props;
+  const gt = useGT();
+  const m = useMessages();
+  // The timeline hides the request row, but the thread keeps it next to its result.
+  const requestMessage = useAtomValue(
+    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, item.threadId)),
+    (thread) => {
+      if (item.runId === null) return null;
+      for (const candidate of thread?.projection.turnItems ?? []) {
+        if (candidate.type === "run_interrupt_request" && candidate.runId === item.runId) {
+          return candidate.message;
+        }
+      }
+      return null;
+    },
+  );
+  const presentation = runInterruptResultPresentation(
+    { resultMessage: item.message, requestMessage },
+    gt,
+  );
+  const interrupted = presentation.kind === "interrupted";
+  const reason = interrupted ? runStopReasonLabel(item.message, m) : presentation.detail;
+  const Icon =
+    presentation.kind === "finished"
+      ? CheckIcon
+      : presentation.kind === "failed"
+        ? XIcon
+        : CircleStopIcon;
+  return (
+    <WorkLogRow
+      wrapLabel
+      icon={
+        <span
+          className={cn(
+            "flex size-4 items-center justify-center",
+            !interrupted && presentation.tone === "danger" ? "text-destructive" : "text-icon-muted",
+          )}
+        >
+          <Icon aria-hidden className="block size-4 shrink-0 stroke-2" />
+        </span>
+      }
+      label={
+        <span className="wrap-anywhere">
+          {presentation.label}
+          {reason ? <span className="whitespace-pre-wrap opacity-70"> {reason}</span> : null}
+        </span>
+      }
+      trailing={
+        props.onRetryWorkspacePreparation ? (
+          <Button size="xs" variant="outline" onClick={props.onRetryWorkspacePreparation}>
+            <T>Retry</T>
+          </Button>
+        ) : null
+      }
+    />
+  );
+}
+
 export function SubagentNotificationLink(props: {
   readonly parentRef: ScopedThreadRef;
   readonly childThreadId: ThreadId;
@@ -431,6 +496,8 @@ export function SubagentNotificationLink(props: {
     />
   );
 }
+
+const SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH = 2_048;
 
 function SubagentTimelineLink(props: {
   readonly parentRef: ScopedThreadRef;
@@ -522,7 +589,21 @@ function SubagentTimelineLink(props: {
           ) : detail.includes("/") && !detail.includes(" ") ? (
             <MiddleTruncate value={detail} showTitle={false} className="flex" />
           ) : (
-            <span className="block truncate">{detail}</span>
+            <span className="block truncate">
+              <ChatMarkdown
+                inline
+                text={sliceThoughtPreviewSource(rawDetail ?? detail)}
+                cwd={undefined}
+                parseRawHtml={false}
+                extensions={{
+                  preview: {
+                    fallback: detail,
+                    maxLength: SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH,
+                    html: "text",
+                  },
+                }}
+              />
+            </span>
           )}
         </span>
       </span>

@@ -1,7 +1,7 @@
 import { msg, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts";
 import {
   checkMachineTools,
   MACHINE_TOOL_LABELS,
@@ -213,33 +213,30 @@ export function useUpdateEverything(
         };
       }),
     );
+  // Cue: a machine's tool updates list as its providers do, by tool name.
   const providerMachineRows = new Map<
     (typeof environments)[number]["environmentId"],
     {
       environmentId: (typeof environments)[number]["environmentId"];
       label: string;
-      providers: Array<string>;
+      candidates: Array<{ readonly driver: ProviderDriverKind }>;
     }
   >();
   for (const machine of providers.machines) {
     providerMachineRows.set(machine.environmentId, {
       environmentId: machine.environmentId,
       label: machine.label,
-      providers: machine.candidates.map(
-        (candidate) => PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver,
-      ),
+      candidates: [...machine.candidates],
     });
   }
   for (const machine of toolMachines) {
     const row = providerMachineRows.get(machine.environmentId) ?? {
       environmentId: machine.environmentId,
       label: machine.label,
-      providers: [],
+      candidates: [],
     };
-    row.providers.push(
-      ...machine.tools.map((tool) =>
-        `${MACHINE_TOOL_LABELS[tool.name]} ${tool.latestVersion ?? ""}`.trim(),
-      ),
+    row.candidates.push(
+      ...machine.tools.map((tool) => ({ driver: ProviderDriverKind.make(tool.name) })),
     );
     providerMachineRows.set(machine.environmentId, row);
   }

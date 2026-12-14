@@ -73,6 +73,53 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
 );
 
 /**
+ * Cuts a T3 Connect environment's retry backoff short once a fresh discovery health check
+ * confirms the host is online again, such as when the user refocuses the app.
+ */
+export const wakeBackedOffDiscoveredEnvironments = Effect.fn(
+  "connection.wakeBackedOffDiscoveredEnvironments",
+)(function* () {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+  const seenOnlineChecks = new Map<string, string>();
+  yield* SubscriptionRef.changes(discovery.state).pipe(
+    Stream.runForEach((current) =>
+      Effect.gen(function* () {
+        if (!current.refreshing) {
+          for (const environmentId of seenOnlineChecks.keys()) {
+            if (!current.environments.has(environmentId)) seenOnlineChecks.delete(environmentId);
+          }
+        }
+        const registered = yield* SubscriptionRef.get(registry.entries);
+        for (const entry of current.environments.values()) {
+          const environmentId = entry.environment.environmentId;
+          const status = Option.getOrNull(entry.status);
+          if (entry.availability !== "online" || status === null) continue;
+          if (seenOnlineChecks.get(environmentId) === status.checkedAt) continue;
+          seenOnlineChecks.set(environmentId, status.checkedAt);
+          const saved = registered.get(environmentId);
+          if (saved === undefined || !saved.enabled || !hasRelayRoute(saved)) continue;
+          if (
+            status.descriptor !== undefined &&
+            orchestrationProtocolCompatibilityError(status.descriptor) !== null
+          ) {
+            continue;
+          }
+          const connectionState = yield* registry.state(environmentId).pipe(
+            Effect.catchTags({
+              EnvironmentNotRegisteredError: () => Effect.undefined,
+            }),
+          );
+          if (connectionState?.phase === "backoff") {
+            yield* registry.retryNow(environmentId);
+          }
+        }
+      }),
+    ),
+  );
+});
+
+/**
  * Saves every compatible environment the T3 Connect account lists, so a signed-in client
  * connects to all of them. A listing saves only in the relay generation it started in, so a
  * listing still in memory does not undo the sign-out cleanup.
@@ -171,6 +218,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
+      yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
       // Platform environments are applied first, or this machine's own environment, which the
       // account also lists, would be saved as a T3 Connect one. An empty scan is a local backend
       // that has not answered yet. The wait is bounded so a dead one does not block the rest.

@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts/relay";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -171,7 +171,7 @@ function layerFor(input: {
         Layer.succeed(AgentActivityRows.AgentActivityRows, {
           upsert: () => Effect.void,
           remove: () => Effect.void,
-          pruneTerminal: () => Effect.void,
+          prune: Effect.void,
           listForUser: () =>
             input.activityStates !== undefined
               ? Effect.succeed([...input.activityStates])
@@ -232,6 +232,7 @@ function layerFor(input: {
             Effect.sync(() => {
               input.invalidatedTokens?.push(invalidated);
             }),
+          clearExpiredAggregates: Effect.void,
         }),
         RelayConfiguration.layer(input.config ?? config),
         input.execute

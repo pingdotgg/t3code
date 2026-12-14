@@ -1,4 +1,8 @@
-import type { ClientConnectionMethod, EnvironmentId } from "@t3tools/contracts";
+import type {
+  ClientConnectionMethod,
+  EnvironmentAuthInvalidError,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import type { RelayProtectedError } from "@t3tools/contracts/relay";
 import type { ManagedRelayClientError } from "../relay/managedRelay.ts";
 import { msg } from "gt-i18n";
@@ -68,7 +72,11 @@ function relayProtectedError(error: RelayProtectedError): ConnectionAttemptError
         i18nMessage,
         traceId,
         hop: "relay",
-        ...(error.dpopFailureReason === "time_window" ? { failureCause: "clock_skew" } : {}),
+        ...(error.dpopFailureReason === "time_window"
+          ? { failureCause: "clock_skew" }
+          : error.dpopFailureReason !== undefined
+            ? { failureCause: "dpop_proof_rejected" }
+            : {}),
       });
     case "RelayEnvironmentLinkProofExpiredError":
     case "RelayAgentActivityPublishProofExpiredError":
@@ -249,6 +257,68 @@ export function mapManagedRelayError(error: ManagedRelayClientError): Connection
   }
 }
 
+function mapEnvironmentAuthInvalidError(
+  error: EnvironmentAuthInvalidError,
+  via: "relay" | "direct",
+  dpop: boolean,
+): ConnectionBlockedError {
+  if (error.reason === "missing_credential") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(msg("The environment did not receive credentials for this request.")),
+      traceId: error.traceId,
+      hop: "server",
+      via,
+      failureCause: "missing_credential",
+    });
+  }
+  if (error.credentialFailureReason === "session_expired") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(msg("The environment session has expired.")),
+      traceId: error.traceId,
+      hop: "server",
+      via,
+      failureCause: "session_expired",
+    });
+  }
+  if (error.credentialFailureReason === "session_revoked") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(msg("The environment session was revoked.")),
+      traceId: error.traceId,
+      hop: "server",
+      via,
+      failureCause: "session_revoked",
+    });
+  }
+  const failureCause =
+    error.dpopFailureReason === "time_window"
+      ? ("clock_skew" as const)
+      : error.dpopFailureReason !== undefined
+        ? ("dpop_proof_rejected" as const)
+        : undefined;
+  return new ConnectionBlockedError({
+    reason: "authentication",
+    ...translatableDetail(
+      ...(dpop || error.dpopFailureReason !== undefined
+        ? dpopFailureText(
+            msg("That computer didn't accept this device's sign-in."),
+            error.dpopFailureReason,
+          )
+        : [
+            msg(
+              "this device's access to it was removed or has expired. Pair this device again in Settings, Connections",
+            ),
+          ]),
+    ),
+    traceId: error.traceId,
+    hop: "server",
+    via,
+    ...(failureCause === undefined ? {} : { failureCause }),
+  });
+}
+
 export function mapRemoteEnvironmentError(
   error: RemoteEnvironmentAuthError,
   connectionMethod: ClientConnectionMethod = "direct",
@@ -266,17 +336,7 @@ export function mapRemoteEnvironmentError(
   const via = connectionMethod === "relay" ? "relay" : "direct";
   switch (error._tag) {
     case "EnvironmentAuthInvalidError":
-      return new ConnectionBlockedError({
-        reason: "authentication",
-        ...translatableDetail(
-          msg(
-            "this device's access to it was removed or has expired. Pair this device again in Settings, Connections",
-          ),
-        ),
-        traceId: error.traceId,
-        hop: "server",
-        via,
-      });
+      return mapEnvironmentAuthInvalidError(error, via, false);
     case "EnvironmentScopeRequiredError":
     case "EnvironmentOperationForbiddenError":
       return new ConnectionBlockedError({
@@ -365,20 +425,8 @@ export function mapRemoteDpopEnvironmentError(
   error: RemoteEnvironmentAuthError,
   connectionMethod: "relay" | "direct" = "relay",
 ): ConnectionAttemptError {
-  if (error._tag === "EnvironmentAuthInvalidError" && error.reason === "invalid_credential") {
-    return new ConnectionBlockedError({
-      reason: "authentication",
-      ...translatableDetail(
-        ...dpopFailureText(
-          msg("That computer didn't accept this device's sign-in."),
-          error.dpopFailureReason,
-        ),
-      ),
-      traceId: error.traceId,
-      hop: "server",
-      via: connectionMethod,
-      ...(error.dpopFailureReason === "time_window" ? { failureCause: "clock_skew" } : {}),
-    });
+  if (error._tag === "EnvironmentAuthInvalidError") {
+    return mapEnvironmentAuthInvalidError(error, connectionMethod, true);
   }
   return mapRemoteEnvironmentError(error, connectionMethod);
 }

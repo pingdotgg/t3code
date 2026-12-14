@@ -1,152 +1,211 @@
 {
-  "024fa02793c1b71e": "Cue couldn't start",
-  "0af704cd65240054": "Cue couldn't start{reason}. Reinstall the latest version, and if that doesn't help, send us the log at {logDir}.\n\nStep: {stage}",
-  "2ea77d179483642d": "Cue couldn't start{reason}. Reinstall the latest version, and if that doesn't help, send us the log.\n\nStep: {stage}",
-  "166aaf06fd5021ce": "Этот домашний каталог Cue недоступен",
+  "64e0499bb84f2dbc": "Введите корневой URL работающего сервера разработки T3 Code на этом устройстве, в локальной сети или в сети Tailscale.",
+  "be9c862bf6362cf6": "Укажите полный путь к папке сборки с файлом index.html.",
+  "2fcf62b16083c240": "Не удалось сохранить выбор интерфейса",
+  "e65bbe9fcd576a10": "OK",
   "0d4569fb5cff90e0": "Поиск новой версии…",
-  "be924a534cb8ecc5": ["Доступна версия ", ["version"], ". В ней может быть исправление."],
-  "72dea87608e4858d": ["Обновить до ", ["version"]],
-  "c8c46d877ff28657": ["Загрузка ", ["version"], ". Cue перезапустится после завершения загрузки."],
-  "323b3dd40a1998b3": [
-    "Загрузка ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). Cue перезапустится после завершения загрузки."
+  "be924a534cb8ecc5": [
+    "Доступна версия ",
+    [
+      "version"
+    ],
+    ". В ней может быть исправление."
+  ],
+  "72dea87608e4858d": [
+    "Обновить до ",
+    [
+      "version"
+    ]
   ],
   "bf2b26aeee1552f1": [
     "Версия ",
-    ["version"],
+    [
+      "version"
+    ],
     " корректно запускалась на этом компьютере. Скачайте и установите её, чтобы вернуться."
   ],
-  "518893f91e445430": ["Скачать ", ["version"]],
+  "518893f91e445430": [
+    "Скачать ",
+    [
+      "version"
+    ]
+  ],
   "60372d4553a730fd": "Скачайте другую версию со страницы релизов.",
   "c53bda742e62e95f": "Открыть релизы",
-  "c4a4e3f32e7c865f": "Управляемая политика вашей организации не дала запустить Cue. Отправьте сведения ниже вашему ИТ-администратору.",
-  "56da915de651d053": "Cue не удалось запустить",
   "2a1bb6d6e945a5e9": "Копировать подробности",
   "36376190a4b2e0fa": "Выйти",
   "8ac85f6f6b935f15": "Сервер ничего не вывел.",
-  "466b8c158589c3b4": ["Версия ", ["version"], ". Cue повторит попытку в фоне. Логи: ", ["logDir"]],
-  "b3b32bfa7854fcce": "WSL isn't available",
-  "6c3c34f7555101f9": "Cue couldn't start in WSL ({reason}), so it's running on Windows for this launch. It tries WSL again the next time the app starts.",
-  "1ac9ad9a0d7df214": "Cue couldn't start in WSL ({reason}), so it's running on Windows for now. Fix WSL, then turn it back on in Settings > Sharing & access.",
-  "427c56f43d4d6f0c": "Another Cue server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `cue update`. If the older launcher cannot update, run `cue service uninstall` and optionally reinstall with `cue service install` from a current CLI. Get the current CLI from https://github.com/ImLukeF/cue/releases if `cue` is missing or outdated, and pass `--base-dir` with the service's Cue home to each command. Then reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server.",
-  "24dddab337fe9d90": [
-    "The Cue background service is using this Cue home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
-  "ac37d96bf35d0a7a": [
-    "The Cue background service is using this Cue home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
-  "7c0ca541577e6847": [
-    "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
-  "c51f559c5d182039": [
-    "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
+  "8d0e24a49eef1cd1": "Проверьте сервер разработки и повторите попытку.",
+  "84da4a267b180590": "Соберите веб-приложение в эту папку. Окно перезагрузится, когда появится index.html.",
+  "248cca9d2ff58753": "Собственный фронтенд недоступен",
+  "54aa046892677e0e": "Повторить",
+  "986a47a9a75b3176": "Использовать встроенный фронтенд",
   "90ccaf218f2b1927": "Настроить запись экрана",
   "bec9cd92b8557fb9": "Настроить универсальный доступ",
   "b4083a48aa3b4572": "Настроить полный доступ к диску",
   "399c67c8d01fcfa7": "Закрыть помощник разрешений",
-  "85860d79b8948dff": "↑ Перетащите Cue в список выше",
-  "7924ec9f7968ddd1": "Перетащите Cue в Системные настройки или нажмите, чтобы показать в Finder",
   "8930286b4c6e67d8": "Этот сертификат выдан недоверенным центром.",
   "fafa28a9a0c86ad8": "Этот сертификат выдан не для этого адреса.",
   "534feb3050ddeb82": "Срок действия этого сертификата истёк или ещё не начался.",
-  "b5c3a0e2519a5be0": [["origin"], " хочет использовать камеру и микрофон"],
-  "b1ae3d5ae4066f18": [["origin"], " хочет использовать микрофон"],
-  "fae6dfa023d0a4a4": [["origin"], " хочет использовать камеру"],
-  "96d7b730a5816ed0": "macOS запретила Cue использовать камеру и микрофон",
-  "ef19d58254ba7fa0": "macOS запретила Cue использовать микрофон",
-  "67ad4ef0750185b7": "macOS запретила Cue использовать камеру",
+  "b5c3a0e2519a5be0": [
+    [
+      "origin"
+    ],
+    " хочет использовать камеру и микрофон"
+  ],
+  "b1ae3d5ae4066f18": [
+    [
+      "origin"
+    ],
+    " хочет использовать микрофон"
+  ],
+  "fae6dfa023d0a4a4": [
+    [
+      "origin"
+    ],
+    " хочет использовать камеру"
+  ],
   "c345d00924a92be1": "Открыть",
   "744985ab3a0d1e4e": "Отмена",
-  "7fbe6d61df6b59b8": ["Открыть эту ссылку ", ["protocol"], "?"],
-  "e2bde7802b0fb8b2": ["Страница в браузере хочет открыть другое приложение:\n\n", ["url"]],
+  "7fbe6d61df6b59b8": [
+    "Открыть эту ссылку ",
+    [
+      "protocol"
+    ],
+    "?"
+  ],
+  "e2bde7802b0fb8b2": [
+    "Страница в браузере хочет открыть другое приложение:\n\n",
+    [
+      "url"
+    ]
+  ],
   "c4e4ae0b8fe1b147": "Доверять и запомнить",
-  "1c99bdb4ea717497": ["У ", ["host"], " недоверенный сертификат"],
-  "cf80c5ce72c27154": ["Кому выдан: ", ["name"]],
-  "b6276c40af82225c": ["Кем выдан: ", ["name"]],
-  "d6aea91e5a2a33c0": ["Действителен: ", ["start"], " – ", ["end"]],
-  "b6885e2f5a4dda1a": ["Отпечаток: ", ["fingerprint"]],
+  "1c99bdb4ea717497": [
+    "У ",
+    [
+      "host"
+    ],
+    " недоверенный сертификат"
+  ],
+  "cf80c5ce72c27154": [
+    "Кому выдан: ",
+    [
+      "name"
+    ]
+  ],
+  "b6276c40af82225c": [
+    "Кем выдан: ",
+    [
+      "name"
+    ]
+  ],
+  "d6aea91e5a2a33c0": [
+    "Действителен: ",
+    [
+      "start"
+    ],
+    " – ",
+    [
+      "end"
+    ]
+  ],
+  "b6885e2f5a4dda1a": [
+    "Отпечаток: ",
+    [
+      "fingerprint"
+    ]
+  ],
   "adb80c5e0028772a": "Доверяйте, только если знаете, что этот сертификат принадлежит сайту. Очистка cookie этого профиля браузера сбросит доверие.",
-  "08b5d738539b7463": ["Не удалось доверять сертификату для ", ["host"]],
-  "4dfc6791eca1272b": "Cue не удалось сохранить это разрешение, поэтому страница остаётся заблокированной. Убедитесь, что диск не заполнен, а папка данных доступна для записи, и повторите попытку.",
+  "08b5d738539b7463": [
+    "Не удалось доверять сертификату для ",
+    [
+      "host"
+    ]
+  ],
   "68efd8afc5acda41": "Разрешить",
   "b99b41c2bbd45a69": "Блокировать",
-  "50f30c68d9047924": [["origin"], " запрашивает ваше местоположение"],
+  "50f30c68d9047924": [
+    [
+      "origin"
+    ],
+    " запрашивает ваше местоположение"
+  ],
   "d2531b5fc19c58b3": [
-    ["origin"],
+    [
+      "origin"
+    ],
     " хочет видеть текст и изображения, скопированные в буфер обмена"
   ],
-  "e65bbe9fcd576a10": "OK",
-  "b413b6902ef39fb7": "Разрешите доступ для Cue в разделе Системные настройки › Конфиденциальность и безопасность, затем перезапустите Cue.",
-  "2605288cfd106cc8": ["Предпросмотр · ", ["title"]],
+  "3dc72d36f773ee32": "Уйти",
+  "21da1557b49dac2b": "Остаться",
+  "91e43e48467582a4": "Покинуть эту страницу?",
+  "024cc23f99870bbd": "Внесённые изменения могут не сохраниться.",
+  "2605288cfd106cc8": [
+    "Предпросмотр · ",
+    [
+      "title"
+    ]
+  ],
   "5fc83e63e028cfed": "Предпросмотр в браузере",
   "9a977b37cce7d9ea": "Безымянный ключ доступа",
   "8cfcc2b2943aae3e": "Выберите ключ доступа",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Стабильный",
   "401d077e95c45668": "У вас последняя версия!",
-  "1036cca19943d098": ["Cue ", ["version"], " — новейшая доступная версия."],
   "bc180ba81f137d59": "Доступно обновление",
-  "b425aa9e1230a06d": "Доступна новая версия Cue.",
-  "a95f264b06e5e3af": ["Доступна версия Cue ", ["version"], "."],
-  "6825ce1153db26bf": ["У вас Cue ", ["version"], "."],
   "716c7a6c7bba40ad": "Скачать",
   "e821adbeb7085e2f": "Позже",
   "6b1b0f96f8c91702": "Загрузка обновления",
-  "7e234e0be400ae76": "Новая версия Cue уже загружается.",
-  "5adebb44c2a9d68c": ["Cue ", ["version"], " уже загружается."],
   "e53efea34895f488": "Обновление готово",
-  "c1bb1e6f10aea253": "Новая версия Cue готова к установке.",
-  "8fb44b9a0c10b12f": ["Cue ", ["version"], " готов к установке."],
-  "a62432225a27e5c5": "Cue перезапустится для установки. Все выполняющиеся задачи будут прерваны.",
   "2a756fa33474e953": "Перезапустить",
   "ff98238d55935e08": "Ошибка проверки обновлений",
   "fd5639b545281ae6": "Не удалось проверить обновления.",
   "e370358afa225f8f": [
     "Эта сборка ",
-    ["build"],
+    [
+      "build"
+    ],
     " не может сама обновиться с канала «",
-    ["saved"],
+    [
+      "saved"
+    ],
     "». Верните канал обновлений на «",
-    ["build"],
+    [
+      "build"
+    ],
     "» или нажмите «Ревью» рядом с «Канал обновлений», чтобы повторить переход на «",
-    ["saved"],
+    [
+      "saved"
+    ],
     "»."
   ],
   "1f5f812f6dfbddce": "Произошла неизвестная ошибка. Повторите попытку позже.",
   "21f3082feec7a4a3": "Обновления недоступны",
   "f50c240922fc42a6": "Автоматические обновления сейчас недоступны.",
-  "461d2709ee66419a": ["О приложении ", ["appName"]],
+  "461d2709ee66419a": [
+    "О приложении ",
+    [
+      "appName"
+    ]
+  ],
   "7899be6b2ab267c9": "Проверить обновления...",
   "87111169e6f002e4": "Настройки...",
   "4a68edd86ac8138e": "Службы",
-  "ea5807311cde5ccb": ["Скрыть ", ["appName"]],
+  "ea5807311cde5ccb": [
+    "Скрыть ",
+    [
+      "appName"
+    ]
+  ],
   "ed6261c81e85b1be": "Скрыть остальные",
   "683ee862a8f20cb3": "Показать все",
-  "3b81d07d6c446645": ["Выйти из ", ["appName"]],
+  "3b81d07d6c446645": [
+    "Выйти из ",
+    [
+      "appName"
+    ]
+  ],
   "0d91c5bf1f88e860": "Файл",
   "3d4f5cfdfbc1ee83": "Закрыть инструменты разработчика",
   "2fc9e196cf9b50a6": "Закрыть окно",
@@ -168,6 +227,10 @@
   "cc423ba542c74378": "Перезагрузить",
   "f3ff0e3448460f67": "Принудительная перезагрузка",
   "27887a295c8c4ffa": "Инструменты разработчика",
+  "dd0d11e600a7b1c0": "Использовать свой интерфейс…",
+  "2460235e5d97a094": "Сохранённый интерфейс недоступен",
+  "65b878f79a7dbd5a": "Вернуть интерфейс по умолчанию",
+  "0ab7f3c4b5dc0f32": "Вернуть встроенный интерфейс",
   "3f9808d216329e7f": "Фактический размер",
   "02adc8412a6aa3bf": "Увеличить",
   "5cba23e34a00dd4f": "Уменьшить",
@@ -177,10 +240,160 @@
   "e70c04e71faf3b55": "Масштаб",
   "212f81a832f97856": "Все окна на передний план",
   "b6cdad5a66a21f36": "Справка",
+  "cfbdf75fdb0c8102": "Свой интерфейс",
+  "a2177e063575e325": "T3 Code загрузит этот интерфейс при запуске. Вернуться к прежнему можно в меню «Вид».",
+  "8186594f19285dea": "URL сервера разработки или папка сборки",
+  "d0e24bc088b596e9": "Обзор…",
+  "823f1de841139edb": "Используйте только проверенный код.",
+  "bcc8af7701664bbc": "Этот интерфейс и его будущие версии могут обращаться к подключённым окружениям и выполнять команды с вашими правами.",
+  "913be9aaf7c9ef7c": "Вы действуете на свой риск. Ответственность T3 Tools ограничена.",
+  "5b9857a9cd0e7a6f": "Условия использования",
+  "da5fddb339325f89": "Руководство по своим интерфейсам",
+  "cb27bf7770f47446": "Доверять и использовать",
+  "0b5b18ce5695dd0c": "Ключ сервера интерфейса изменился",
+  "15966797423d9820": "Доверять этому серверу интерфейса?",
+  "b98a6454af6f04d4": "При использовании HTTP без шифрования посторонние могут видеть код и трафик горячей перезагрузки. В общих сетях используйте HTTPS или Tailscale.",
+  "4a406815f8830c75": "Сравните этот отпечаток с отпечатком в терминале сервера. Продолжайте, только если они совпадают и вы доверяете сети.",
   "45e4a6de6b15817b": "Нет вариантов",
   "65f3b974446a77d7": "Копировать ссылку",
   "699e785bd8e7ccee": "Копировать адрес электронной почты",
   "7b82ecc522028dbb": "Копировать изображение",
   "a99041bf11de0677": "Конфигурация десктопа",
-  "4188ef53a7b02ef1": "Изображения"
+  "4188ef53a7b02ef1": "Изображения",
+  "024fa02793c1b71e": "Cue couldn't start",
+  "0af704cd65240054": "Cue couldn't start{reason}. Reinstall the latest version, and if that doesn't help, send us the log at {logDir}.\n\nStep: {stage}",
+  "2ea77d179483642d": "Cue couldn't start{reason}. Reinstall the latest version, and if that doesn't help, send us the log.\n\nStep: {stage}",
+  "166aaf06fd5021ce": "Этот домашний каталог Cue недоступен",
+  "c8c46d877ff28657": [
+    "Загрузка ",
+    [
+      "version"
+    ],
+    ". Cue перезапустится после завершения загрузки."
+  ],
+  "323b3dd40a1998b3": [
+    "Загрузка ",
+    [
+      "version"
+    ],
+    " (",
+    [
+      "percent"
+    ],
+    "%). Cue перезапустится после завершения загрузки."
+  ],
+  "c4a4e3f32e7c865f": "Управляемая политика вашей организации не дала запустить Cue. Отправьте сведения ниже вашему ИТ-администратору.",
+  "56da915de651d053": "Cue не удалось запустить",
+  "466b8c158589c3b4": [
+    "Версия ",
+    [
+      "version"
+    ],
+    ". Cue повторит попытку в фоне. Логи: ",
+    [
+      "logDir"
+    ]
+  ],
+  "b3b32bfa7854fcce": "WSL isn't available",
+  "6c3c34f7555101f9": "Cue couldn't start in WSL ({reason}), so it's running on Windows for this launch. It tries WSL again the next time the app starts.",
+  "1ac9ad9a0d7df214": "Cue couldn't start in WSL ({reason}), so it's running on Windows for now. Fix WSL, then turn it back on in Settings > Sharing & access.",
+  "427c56f43d4d6f0c": "Another Cue server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `cue update`. If the older launcher cannot update, run `cue service uninstall` and optionally reinstall with `cue service install` from a current CLI. Get the current CLI from https://github.com/ImLukeF/cue/releases if `cue` is missing or outdated, and pass `--base-dir` with the service's Cue home to each command. Then reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server.",
+  "24dddab337fe9d90": [
+    "The Cue background service is using this Cue home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    ", version ",
+    [
+      "version"
+    ],
+    "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "ac37d96bf35d0a7a": [
+    "The Cue background service is using this Cue home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "7c0ca541577e6847": [
+    "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    ", version ",
+    [
+      "version"
+    ],
+    "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "c51f559c5d182039": [
+    "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "85860d79b8948dff": "↑ Перетащите Cue в список выше",
+  "7924ec9f7968ddd1": "Перетащите Cue в Системные настройки или нажмите, чтобы показать в Finder",
+  "96d7b730a5816ed0": "macOS запретила Cue использовать камеру и микрофон",
+  "ef19d58254ba7fa0": "macOS запретила Cue использовать микрофон",
+  "67ad4ef0750185b7": "macOS запретила Cue использовать камеру",
+  "4dfc6791eca1272b": "Cue не удалось сохранить это разрешение, поэтому страница остаётся заблокированной. Убедитесь, что диск не заполнен, а папка данных доступна для записи, и повторите попытку.",
+  "b413b6902ef39fb7": "Разрешите доступ для Cue в разделе Системные настройки › Конфиденциальность и безопасность, затем перезапустите Cue.",
+  "1036cca19943d098": [
+    "Cue ",
+    [
+      "version"
+    ],
+    " — новейшая доступная версия."
+  ],
+  "b425aa9e1230a06d": "Доступна новая версия Cue.",
+  "a95f264b06e5e3af": [
+    "Доступна версия Cue ",
+    [
+      "version"
+    ],
+    "."
+  ],
+  "6825ce1153db26bf": [
+    "У вас Cue ",
+    [
+      "version"
+    ],
+    "."
+  ],
+  "7e234e0be400ae76": "Новая версия Cue уже загружается.",
+  "5adebb44c2a9d68c": [
+    "Cue ",
+    [
+      "version"
+    ],
+    " уже загружается."
+  ],
+  "c1bb1e6f10aea253": "Новая версия Cue готова к установке.",
+  "8fb44b9a0c10b12f": [
+    "Cue ",
+    [
+      "version"
+    ],
+    " готов к установке."
+  ],
+  "a62432225a27e5c5": "Cue перезапустится для установки. Все выполняющиеся задачи будут прерваны."
 }

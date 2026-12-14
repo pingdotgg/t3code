@@ -2,7 +2,7 @@ import { getFormattingLocale } from "../i18n/runtime";
 
 const formats = new Map<string, Intl.NumberFormat>();
 
-function formatFixed(value: number, digits: number): string {
+export function formatFixed(value: number, digits: number): string {
   const locale = getFormattingLocale();
   const key = `${locale}:${digits}`;
   let format = formats.get(key);

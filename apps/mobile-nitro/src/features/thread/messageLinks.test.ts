@@ -19,6 +19,16 @@ const known = (...refs: ReadonlyArray<ScopedThreadRef>) => ({
 });
 
 describe("messageLinkTarget", () => {
+  it("opens a thread route on the environment's own server as a thread", () => {
+    const origins = ["https://t3.example.com:8443/"];
+    expect(
+      messageLinkTarget("https://t3.example.com:8443/env-there/thread-1", false, origins),
+    ).toMatchObject({ kind: "thread", link: { environmentId: there } });
+    expect(
+      messageLinkTarget("https://t3.example.com:8443/api/environment", false, origins).kind,
+    ).toBe("web");
+  });
+
   it("routes each kind of link a message can hold", () => {
     expect(
       [
@@ -32,15 +42,19 @@ describe("messageLinkTarget", () => {
         "/repo/src/http.ts:42",
         "src/http.ts",
         "t3-settings://general",
+        "/workflows?env=env-there&run=run-1",
+        "/workflows?env=%20&run=run-1",
       ].map((href) => {
         const target = messageLinkTarget(href);
         return target.kind === "thread"
           ? `thread ${target.link.environmentId} ${target.link.threadId}`
           : target.kind === "file"
             ? `file ${target.path} ${target.line}`
-            : target.kind === "none"
-              ? "none"
-              : `${target.kind} ${target.url}`;
+            : target.kind === "workflowRun"
+              ? `workflowRun ${target.run.environmentId} ${target.run.runId}`
+              : target.kind === "none"
+                ? "none"
+                : `${target.kind} ${target.url}`;
       }),
     ).toEqual([
       "thread env-there thread-1",
@@ -52,6 +66,8 @@ describe("messageLinkTarget", () => {
       "external mailto:hello@example.com",
       "file /repo/src/http.ts 42",
       "file src/http.ts undefined",
+      "none",
+      "workflowRun env-there run-1",
       "none",
     ]);
   });

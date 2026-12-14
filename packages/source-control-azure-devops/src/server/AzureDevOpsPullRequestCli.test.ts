@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds the zip Azure returns and stands in for az writing it.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds the zip Azure returns and stands in for az writing it.
 import * as NodeFS from "node:fs";
 import * as NodeZlib from "node:zlib";
 
