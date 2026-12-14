@@ -23597,5 +23597,15 @@
   "1b8cfc667adcf52e": "Réinitialiser l’ouverture des fils à votre dernier message",
   "e49e4b1059a2797c": "défilement position ancre sauter bas fin dernier message réponse début lire",
   "f2e105ed82b1ed6f": "Chargement des éléments ignorés…",
-  "6b499328e2821246": "Charger les éléments ignorés"
+  "6b499328e2821246": "Charger les éléments ignorés",
+  "425a54b69ff88fdf": "Tâche",
+  "d8f97831e41f21ec": ["Au moins ", ["cost"]],
+  "d51d7eacffa94b32": "Chargement de l’utilisation par tâche...",
+  "4564e9e5b4079c9a": "Aucune activité sur cette période.",
+  "29f58b1010eb245a": "Non attribué",
+  "e92b4f4d94d0df3b": "Tâche sans titre",
+  "d5fe373801f5ecc8": "Coût API estimé, pas le quota d’abonnement ni les frais réels. Les conversations déléguées ont leurs propres lignes ; les sessions partagées ou sans correspondance restent non attribuées.",
+  "2af0f9180e05db7b": "Mettez à jour les serveurs connectés pour inclure leur répartition par tâche.",
+  "7e2fb2bfb492a207": "Projet / tâche",
+  "32641800c2effc61": "Non attribué"
 }

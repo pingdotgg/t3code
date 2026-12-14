@@ -25172,5 +25172,15 @@
   "1b8cfc667adcf52e": "Przywróć domyślne otwieranie wątków od ostatniej wiadomości",
   "e49e4b1059a2797c": "przewijanie pozycja kotwica skok dół koniec ostatnia wiadomość odpowiedź początek czytanie",
   "f2e105ed82b1ed6f": "Wczytywanie pominiętych elementów…",
-  "6b499328e2821246": "Wczytaj pominięte elementy"
+  "6b499328e2821246": "Wczytaj pominięte elementy",
+  "425a54b69ff88fdf": "Zadanie",
+  "d8f97831e41f21ec": ["Co najmniej ", ["cost"]],
+  "d51d7eacffa94b32": "Wczytywanie zużycia zadań...",
+  "4564e9e5b4079c9a": "Brak aktywności w tym okresie.",
+  "29f58b1010eb245a": "Nieprzypisane",
+  "e92b4f4d94d0df3b": "Zadanie bez tytułu",
+  "d5fe373801f5ecc8": "Szacunkowy koszt API, nie limit subskrypcji ani rzeczywiste opłaty. Delegowane czaty mają osobne wiersze; sesje współdzielone lub niedopasowane pozostają nieprzypisane.",
+  "2af0f9180e05db7b": "Zaktualizuj połączone serwery, aby uwzględnić podział według zadań.",
+  "7e2fb2bfb492a207": "Projekt / zadanie",
+  "32641800c2effc61": "Nieprzypisane"
 }

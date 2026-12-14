@@ -5,12 +5,60 @@ import {
   type CategoryCost,
   type ModelTotals,
   type SpeedCost,
+  type TaskTotals,
 } from "@t3tools/shared/usageMerge";
 import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageFormat";
 
 import { msg } from "gt-react";
 
 import type { ShareSegment } from "./UsageShareBar";
+
+export function tasksByProject(tasks: readonly TaskTotals[], metric: "cost" | "tokens") {
+  const groups = new Map<
+    string,
+    {
+      key: string;
+      projectTitle: string | null;
+      environmentLabel: string;
+      costUsd: number;
+      totalTokens: number;
+      records: number;
+      unpricedRecords: number;
+      tasks: TaskTotals[];
+    }
+  >();
+  const value = (entry: { costUsd: number; totalTokens: number }) =>
+    metric === "cost" ? entry.costUsd : entry.totalTokens;
+  for (const task of tasks) {
+    const key = JSON.stringify([task.environmentId, task.task?.projectId ?? null]);
+    const group = groups.get(key) ?? {
+      key,
+      projectTitle: task.task?.projectTitle ?? null,
+      environmentLabel: task.environmentLabel,
+      costUsd: 0,
+      totalTokens: 0,
+      records: 0,
+      unpricedRecords: 0,
+      tasks: [],
+    };
+    group.costUsd += task.costUsd;
+    group.totalTokens += task.totalTokens;
+    group.records += task.records;
+    group.unpricedRecords += task.unpricedRecords;
+    group.tasks.push(task);
+    groups.set(key, group);
+  }
+  for (const group of groups.values())
+    group.tasks.sort((left, right) => {
+      const completedAt = (entry: TaskTotals) =>
+        entry.task?.lastTurnCompletedAt ? Date.parse(entry.task.lastTurnCompletedAt) : 0;
+      return (
+        completedAt(right) - completedAt(left) ||
+        (left.task?.threadId ?? "").localeCompare(right.task?.threadId ?? "")
+      );
+    });
+  return [...groups.values()].sort((left, right) => value(right) - value(left));
+}
 
 // A 24-hour window across spring-forward opens and closes on the same wall hour; date those two rows.
 export function breakdownHourLabel(

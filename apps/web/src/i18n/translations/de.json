@@ -23560,5 +23560,15 @@
   "1b8cfc667adcf52e": "Threads bei deiner letzten Nachricht öffnen auf Standard zurücksetzen",
   "e49e4b1059a2797c": "scrollen position anker springen unten ende letzte nachricht antwort anfang lesen",
   "f2e105ed82b1ed6f": "Übersprungene Einträge werden geladen…",
-  "6b499328e2821246": "Übersprungene Einträge laden"
+  "6b499328e2821246": "Übersprungene Einträge laden",
+  "425a54b69ff88fdf": "Aufgabe",
+  "d8f97831e41f21ec": ["Mindestens ", ["cost"]],
+  "d51d7eacffa94b32": "Aufgabenverbrauch wird geladen...",
+  "4564e9e5b4079c9a": "Keine Aktivität in diesem Zeitraum.",
+  "29f58b1010eb245a": "Nicht zugeordnet",
+  "e92b4f4d94d0df3b": "Unbenannte Aufgabe",
+  "d5fe373801f5ecc8": "Geschätzte API-Kosten, kein Abonnementkontingent oder tatsächliche Abbuchungen. Delegierte Chats haben eigene Zeilen; geteilte oder nicht zugeordnete Sitzungen bleiben ohne Zuordnung.",
+  "2af0f9180e05db7b": "Aktualisiere verbundene Server, um ihren Aufgabenverbrauch aufzuschlüsseln.",
+  "7e2fb2bfb492a207": "Projekt / Aufgabe",
+  "32641800c2effc61": "Nicht zugeordnet"
 }

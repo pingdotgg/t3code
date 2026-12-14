@@ -90,6 +90,7 @@ import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
+import { UsageTasks } from "./UsageTasks";
 import {
   breakdownHourLabel,
   costTypeSegments,
@@ -209,6 +210,7 @@ export function UsagePage() {
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [breakdown, setBreakdown] = useState<"model" | "time" | "task">("model");
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
@@ -218,6 +220,8 @@ export function UsagePage() {
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
+  const usageWindow =
+    breakdown === "task" && !showingLimits ? { ...window, includeTasks: true } : window;
   const {
     merged: answeredUsage,
     environments,
@@ -225,12 +229,12 @@ export function UsagePage() {
     shown,
     isPartial,
     refresh,
-  } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+  } = useUsage(usageWindow, selectedEnvironmentIds, hiddenProviders);
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
-  const showingKept = shown !== null && shown.window !== window;
+  const showingKept = shown !== null && shown.window !== usageWindow;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
@@ -574,6 +578,8 @@ export function UsagePage() {
               </div>
             ) : (
               <UsageOverview
+                breakdown={breakdown}
+                onBreakdownChange={setBreakdown}
                 merged={merged}
                 shownWindow={shownWindow}
                 hour12={hour12}
@@ -622,6 +628,8 @@ export function UsagePage() {
 }
 
 function UsageOverview({
+  breakdown,
+  onBreakdownChange,
   merged,
   shownWindow,
   hour12,
@@ -635,6 +643,8 @@ function UsageOverview({
   showChatGptSharing,
   onSelectModel,
 }: {
+  readonly breakdown: "model" | "time" | "task";
+  readonly onBreakdownChange: (value: "model" | "time" | "task") => void;
   readonly merged: MergedUsage;
   readonly shownWindow: UsageSummaryInput;
   readonly hour12: boolean;
@@ -651,7 +661,6 @@ function UsageOverview({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
@@ -924,13 +933,15 @@ function UsageOverview({
             value={[breakdown]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
+              if (value === "model" || value === "time" || value === "task")
+                onBreakdownChange(value);
             }}
           >
             {(
               [
                 { value: "model", label: gt`Model` },
                 { value: "time", label: shownHourly ? gt`Hour` : gt`Day` },
+                { value: "task", label: gt({ context: "usage breakdown by chat task" })`Task` },
               ] as const
             ).map((option) => (
               <Toggle key={option.value} value={option.value}>
@@ -940,7 +951,17 @@ function UsageOverview({
           </ToggleGroup>
         </div>
 
-        {breakdown === "model" ? (
+        {breakdown === "task" ? (
+          <UsageTasks
+            tasks={merged.tasks}
+            metric={metric}
+            pending={loadingPartial}
+            unsupported={selectedEnvironments.some(
+              (environment) =>
+                environment.summary !== null && environment.summary.includesTasks !== true,
+            )}
+          />
+        ) : breakdown === "model" ? (
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-right text-xs text-muted-foreground">

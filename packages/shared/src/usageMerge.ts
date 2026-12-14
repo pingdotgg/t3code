@@ -7,12 +7,23 @@ import {
   type UsageSourceFingerprint,
   type UsageSummary,
   type UsageTokenTotals,
+  type UsageTask,
 } from "@t3tools/contracts";
 
 export interface EnvironmentUsage {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly summary: UsageSummary;
+}
+
+export interface TaskTotals {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly task: UsageTask | null;
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly records: number;
+  readonly unpricedRecords: number;
 }
 
 export interface ProviderTotals {
@@ -105,6 +116,7 @@ export interface MergedUsage {
   readonly models: readonly ModelTotals[];
   readonly daily: readonly DailyTotals[];
   readonly hourly: readonly HourlyTotals[];
+  readonly tasks: readonly TaskTotals[];
   readonly costQuality: CostQuality;
   readonly categoryCost: CategoryCost;
   readonly speedCost: SpeedCost;
@@ -159,7 +171,13 @@ function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly 
 }
 
 function bucketKey(bucket: UsageBucket): string {
-  return JSON.stringify([bucket.day, bucket.hourStart ?? null, bucket.provider, bucket.model]);
+  return JSON.stringify([
+    bucket.day,
+    bucket.hourStart ?? null,
+    bucket.provider,
+    bucket.model,
+    bucket.task?.threadId ?? null,
+  ]);
 }
 
 function claimSources(
@@ -210,6 +228,7 @@ function claimSources(
       // A scan under another model filter counts different records, so its cells are not missing ones.
       if (
         owner?.source.status !== "ok" ||
+        environment.summary.includesTasks !== owner.environment.summary.includesTasks ||
         Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt) ||
         JSON.stringify(environment.summary.modelFilter) !==
           JSON.stringify(owner.environment.summary.modelFilter)
@@ -318,6 +337,7 @@ const EMPTY_MERGED: MergedUsage = {
   models: [],
   daily: [],
   hourly: [],
+  tasks: [],
   costQuality: {
     providerReportedShare: 0,
     modelPricedShare: 0,
@@ -386,6 +406,8 @@ export function mergeUsage(
     UsageProviderKind,
     { costUsd: number; totalTokens: number; records: number; sessions: number }
   >();
+  const taskAccumulator = new Map<string, TaskTotals>();
+  const includeTasks = current.some((environment) => environment.summary.includesTasks === true);
   const modelAccumulator = new Map<
     string,
     {
@@ -443,6 +465,25 @@ export function mergeUsage(
 
     for (const bucket of buckets) {
       const tokens = bucketTokens(bucket);
+      if (includeTasks) {
+        const key = JSON.stringify([environment.environmentId, bucket.task?.threadId ?? null]);
+        const task = taskAccumulator.get(key) ?? {
+          environmentId: environment.environmentId,
+          environmentLabel: environment.label,
+          task: bucket.task ?? null,
+          costUsd: 0,
+          totalTokens: 0,
+          records: 0,
+          unpricedRecords: 0,
+        };
+        taskAccumulator.set(key, {
+          ...task,
+          costUsd: task.costUsd + bucket.costUsd,
+          totalTokens: task.totalTokens + tokens,
+          records: task.records + bucket.records,
+          unpricedRecords: task.unpricedRecords + bucket.unpricedRecords,
+        });
+      }
 
       costUsd += bucket.costUsd;
       cacheSavingsUsd += bucket.cacheSavingsUsd;
@@ -600,6 +641,7 @@ export function mergeUsage(
     models,
     daily,
     hourly,
+    tasks: [...taskAccumulator.values()],
     costQuality: {
       providerReportedShare: records === 0 ? 0 : providerReportedRecords / records,
       unpricedShare: records === 0 ? 0 : unpricedRecords / records,

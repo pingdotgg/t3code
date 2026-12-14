@@ -23489,5 +23489,15 @@
   "1b8cfc667adcf52e": "Restablecer abrir los hilos en tu último mensaje",
   "e49e4b1059a2797c": "desplazamiento posición anclar saltar abajo final último mensaje respuesta inicio leer",
   "f2e105ed82b1ed6f": "Cargando elementos omitidos…",
-  "6b499328e2821246": "Cargar elementos omitidos"
+  "6b499328e2821246": "Cargar elementos omitidos",
+  "425a54b69ff88fdf": "Tarea",
+  "d8f97831e41f21ec": ["Al menos ", ["cost"]],
+  "d51d7eacffa94b32": "Cargando uso por tarea...",
+  "4564e9e5b4079c9a": "No hay actividad en este período.",
+  "29f58b1010eb245a": "Sin atribuir",
+  "e92b4f4d94d0df3b": "Tarea sin título",
+  "d5fe373801f5ecc8": "Coste estimado de API, no cuota de suscripción ni cargos reales. Los chats delegados tienen sus propias filas; las sesiones compartidas o sin coincidencia quedan sin atribuir.",
+  "2af0f9180e05db7b": "Actualiza los servidores conectados para incluir su desglose por tarea.",
+  "7e2fb2bfb492a207": "Proyecto / tarea",
+  "32641800c2effc61": "Sin atribuir"
 }

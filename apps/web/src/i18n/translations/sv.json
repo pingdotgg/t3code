@@ -23326,5 +23326,15 @@
   "1b8cfc667adcf52e": "Återställ öppna trådar vid ditt senaste meddelande",
   "e49e4b1059a2797c": "rulla position ankare hoppa botten slut senaste meddelande svar början läsa",
   "f2e105ed82b1ed6f": "Läser in överhoppade objekt…",
-  "6b499328e2821246": "Läs in överhoppade objekt"
+  "6b499328e2821246": "Läs in överhoppade objekt",
+  "425a54b69ff88fdf": "Uppgift",
+  "d8f97831e41f21ec": ["Minst ", ["cost"]],
+  "d51d7eacffa94b32": "Läser in användning per uppgift...",
+  "4564e9e5b4079c9a": "Ingen aktivitet under denna period.",
+  "29f58b1010eb245a": "Ej tilldelat",
+  "e92b4f4d94d0df3b": "Namnlös uppgift",
+  "d5fe373801f5ecc8": "Uppskattad API-kostnad, inte prenumerationskvot eller faktiska debiteringar. Delegerade chattar har egna rader; delade eller omatchade sessioner förblir otilldelade.",
+  "2af0f9180e05db7b": "Uppdatera anslutna servrar för att inkludera deras uppgiftsfördelning.",
+  "7e2fb2bfb492a207": "Projekt / uppgift",
+  "32641800c2effc61": "Ej tilldelat"
 }

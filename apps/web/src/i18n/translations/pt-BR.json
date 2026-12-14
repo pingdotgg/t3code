@@ -23498,5 +23498,15 @@
   "1b8cfc667adcf52e": "Redefinir abrir conversas na sua última mensagem para o padrão",
   "e49e4b1059a2797c": "rolagem posição âncora pular baixo fim última mensagem resposta início ler",
   "f2e105ed82b1ed6f": "Carregando itens ignorados…",
-  "6b499328e2821246": "Carregar itens ignorados"
+  "6b499328e2821246": "Carregar itens ignorados",
+  "425a54b69ff88fdf": "Tarefa",
+  "d8f97831e41f21ec": ["Pelo menos ", ["cost"]],
+  "d51d7eacffa94b32": "Carregando uso por tarefa...",
+  "4564e9e5b4079c9a": "Nenhuma atividade neste período.",
+  "29f58b1010eb245a": "Não atribuído",
+  "e92b4f4d94d0df3b": "Tarefa sem título",
+  "d5fe373801f5ecc8": "Custo estimado de API, não a cota da assinatura nem cobranças reais. Chats delegados têm suas próprias linhas; sessões compartilhadas ou sem correspondência permanecem sem atribuição.",
+  "2af0f9180e05db7b": "Atualize os servidores conectados para incluir a divisão por tarefa.",
+  "7e2fb2bfb492a207": "Projeto / tarefa",
+  "32641800c2effc61": "Não atribuído"
 }

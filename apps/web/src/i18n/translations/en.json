@@ -23185,5 +23185,15 @@
   "1b8cfc667adcf52e": "Reset open threads at your last message to default",
   "e49e4b1059a2797c": "scroll position anchor jump bottom end last message reply start reading",
   "f2e105ed82b1ed6f": "Loading skipped items…",
-  "6b499328e2821246": "Load skipped items"
+  "6b499328e2821246": "Load skipped items",
+  "425a54b69ff88fdf": "Task",
+  "d8f97831e41f21ec": ["At least ", ["cost"]],
+  "d51d7eacffa94b32": "Loading task usage...",
+  "4564e9e5b4079c9a": "No activity in this window.",
+  "29f58b1010eb245a": "Unattributed",
+  "e92b4f4d94d0df3b": "Untitled task",
+  "d5fe373801f5ecc8": "Estimated API cost, not subscription quota or actual charges. Separate delegated chats have their own rows; shared or unmatched sessions remain unattributed.",
+  "2af0f9180e05db7b": "Update connected servers to include their task breakdown.",
+  "7e2fb2bfb492a207": "Project / task",
+  "32641800c2effc61": "Unattributed"
 }
