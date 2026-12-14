@@ -1,0 +1,173 @@
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
+import { msg } from "gt-react";
+
+import { m, type MessageResolver } from "../i18n/messages";
+import { getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
+
+type FileChange = Extract<OrchestrationV2TurnItem, { type: "file_change" }>;
+
+function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes">) {
+  let patch = item.diffStr;
+  if (!patch) return patch;
+  const change = item.changes?.[0];
+  // Multi-file `Index:` (OpenCode) and `diff --git` (Codex) patches are never raw file contents.
+  const multiFilePatch =
+    (item.changes?.length ?? 0) > 1 &&
+    (patch.startsWith("Index: ") || patch.startsWith("diff --git "));
+  const rawFileOperation =
+    !multiFilePatch && (change?.operation === "add" || change?.operation === "delete");
+  if (patch.startsWith("diff --git ") || patch.startsWith("--- ")) {
+    if (!rawFileOperation) return patch;
+    const parsed = getRenderablePatch(patch, "tool-call-format");
+    if (
+      parsed?.kind === "files" &&
+      parsed.files.every((file) => {
+        const path = resolveFileDiffPath(file).replaceAll("\\", "/");
+        // A multi-file patch gives an empty added or deleted file a header and no hunk.
+        return (
+          (file.hunks.length > 0 || (item.changes?.length ?? 0) > 1) &&
+          item.changes?.some((recorded) => {
+            const recordedPath = recorded.path.replaceAll("\\", "/");
+            return (
+              (recorded.operation === "add"
+                ? file.deletionLines.length === 0
+                : recorded.operation === "delete"
+                  ? file.additionLines.length === 0
+                  : true) &&
+              (recordedPath === path || recordedPath.endsWith(`/${path}`))
+            );
+          })
+        );
+      })
+    )
+      return patch;
+  }
+  // Codex can record added/deleted file contents or bare hunks instead of a complete patch.
+  if (rawFileOperation || !patch.trimStart().startsWith("@@ ")) {
+    if (!rawFileOperation) return patch;
+    const lines = patch.split("\n");
+    const hasFinalNewline = patch.endsWith("\n");
+    if (hasFinalNewline) lines.pop();
+    const added = change.operation === "add";
+    const range = `1,${lines.length}`;
+    patch = `@@ -${added ? "0,0" : range} +${added ? range : "0,0"} @@\n${lines.map((line) => `${added ? "+" : "-"}${line}`).join("\n")}\n${hasFinalNewline ? "" : "\\ No newline at end of file\n"}`;
+  }
+  const oldPath = change?.oldPath ?? item.fileName;
+  const newPath = change?.path ?? item.fileName;
+  const before = change?.operation === "add" ? "/dev/null" : JSON.stringify(`a/${oldPath}`);
+  const after = change?.operation === "delete" ? "/dev/null" : JSON.stringify(`b/${newPath}`);
+  return `diff --git ${JSON.stringify(`a/${oldPath}`)} ${JSON.stringify(`b/${newPath}`)}\n--- ${before}\n+++ ${after}\n${patch.trimStart()}`;
+}
+
+// Claude records absolute paths; name files under the workspace relative to it, as other diffs do.
+// Only headers change: from the start, `diff --git`, `Index:`, or `---`/`+++` after an empty line.
+function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | undefined) {
+  const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(workspaceRoot ?? "");
+  const segments = workspaceRoot?.split(windows ? /[\\/]+/ : /\/+/);
+  while (segments?.at(-1) === "") segments.pop();
+  if (!patch || !segments?.some(Boolean)) return patch;
+  const separator = windows ? String.raw`[\\/]+` : "/+";
+  const headerPrefix = (quoted: boolean) => {
+    const root = segments
+      .map((segment) => (quoted ? JSON.stringify(segment).slice(1, -1) : segment))
+      .map((segment) => segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join(separator);
+    return new RegExp(`^(${quoted ? '"' : ""}(?:[ab]/)?)${root}${separator}`, windows ? "i" : "");
+  };
+  const rawPrefix = headerPrefix(false);
+  const quotedPrefix = headerPrefix(true);
+  const relative = (name: string) =>
+    name.replace(name.startsWith('"') ? quotedPrefix : rawPrefix, "$1");
+  let inHeader = true;
+  return patch
+    .split("\n")
+    .map((line, index, lines) => {
+      if (line.startsWith("diff --git ")) {
+        inHeader = true;
+        // Split the names as Pierre's parser does, so a name containing a space stays whole.
+        const names =
+          /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)$/.exec(line);
+        return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}` : line;
+      }
+      if (line.startsWith("Index: ")) {
+        inHeader = true;
+        return "Index: " + relative(line.slice("Index: ".length));
+      }
+      if (line.startsWith("@@")) inHeader = false;
+      else if (
+        lines[index - 1] === "" &&
+        line.startsWith("--- ") &&
+        lines[index + 1]?.startsWith("+++ ")
+      )
+        inHeader = true;
+      const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/.exec(line) : null;
+      return name ? `${name[1]}${name[2]}${relative(name[3]!)}` : line;
+    })
+    .join("\n");
+}
+
+function recordedText(value: string | undefined) {
+  const suffix = "\n… output truncated for transport";
+  const truncated = value !== undefined && value.endsWith(suffix);
+  return { text: truncated ? value.slice(0, -suffix.length) : value, truncated };
+}
+
+export function toolCallDiff(
+  item: Pick<FileChange, "diffStr" | "fileName" | "changes" | "oldStr" | "newStr"> &
+    Partial<Pick<FileChange, "status">>,
+  workspaceRoot?: string,
+  resolve: MessageResolver = m,
+) {
+  const diff = recordedText(item.diffStr);
+  const operation = item.changes?.[0]?.operation;
+  const emptyContent = diff.text === "" ? "" : undefined;
+  const before = recordedText(item.oldStr ?? (operation === "delete" ? emptyContent : undefined));
+  const after = recordedText(item.newStr ?? (operation === "add" ? emptyContent : undefined));
+  const truncated = diff.truncated || before.truncated || after.truncated;
+  const change = item.changes?.[0];
+  const recordedPatch =
+    !diff.text?.trim() &&
+    !truncated &&
+    item.status === "completed" &&
+    (item.changes?.length ?? 0) <= 1 &&
+    before.text !== undefined &&
+    after.text !== undefined &&
+    before.text !== after.text
+      ? structuredPatch(
+          change?.oldPath ?? item.fileName,
+          change?.path ?? item.fileName,
+          before.text,
+          after.text,
+          undefined,
+          undefined,
+          { context: 3, maxEditLength: 1_000 },
+        )
+      : undefined;
+  // A cut inside a later file's header leaves a section without a hunk, which parses as a nameless file.
+  const lastHeader = Math.max(
+    diff.text?.lastIndexOf("\ndiff --git ") ?? -1,
+    diff.text?.lastIndexOf("\nIndex: ") ?? -1,
+  );
+  const diffText =
+    diff.truncated &&
+    (item.changes?.length ?? 0) > 1 &&
+    lastHeader >= 0 &&
+    !diff.text?.includes("\n@@", lastHeader)
+      ? diff.text?.slice(0, lastHeader + 1)
+      : diff.text;
+  const patch =
+    recordedPatch && recordedPatch.hunks.length > 0
+      ? formatPatch(recordedPatch, FILE_HEADERS_ONLY)
+      : toolCallPatch({ ...item, ...(diffText === undefined ? {} : { diffStr: diffText }) });
+  return {
+    patch: relativeHeaderPaths(patch, workspaceRoot),
+    content: patch?.trim()
+      ? []
+      : [
+          { label: resolve(msg("Recorded content before")), text: before.text },
+          { label: resolve(msg("Recorded content after")), text: after.text },
+        ].filter((entry): entry is { label: string; text: string } => entry.text !== undefined),
+    truncated,
+  };
+}

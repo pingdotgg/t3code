@@ -1,92 +1,68 @@
-import { describe, expect, it } from "vite-plus/test";
-
+import { expect, it, vi } from "vite-plus/test";
 import {
-  resolveTerminalSelectionActionPosition,
-  shouldHandleTerminalExit,
-  shouldHandleTerminalSelectionMouseUp,
-  terminalSelectionActionDelayForClickCount,
-  terminalSelectionLineRange,
-} from "./ThreadTerminalDrawer";
+  applyTerminalAttachStreamEvent,
+  combineTerminalSessionState,
+  EMPTY_TERMINAL_BUFFER_STATE,
+  INITIAL_TERMINAL_OUTPUT_CURSOR,
+  nextTerminalAttachSeedState,
+} from "@t3tools/client-runtime/state/terminal";
 
-describe("resolveTerminalSelectionActionPosition", () => {
-  it("prefers the selection rect over the last pointer position", () => {
-    expect(
-      resolveTerminalSelectionActionPosition({
-        bounds: { left: 100, top: 50, width: 500, height: 220 },
-        selectionRect: { right: 260, bottom: 140 },
-        pointer: { x: 520, y: 200 },
-        viewport: { width: 1024, height: 768 },
-      }),
-    ).toEqual({
-      x: 260,
-      y: 144,
-    });
+import { synchronizeTerminalOutput } from "./ThreadTerminalDrawer";
+
+it("retains visible output and selection until a replacement subscription receives its snapshot", () => {
+  const terminal = {
+    resetAndWrite: vi.fn(),
+    write: vi.fn(),
+    getSelection: vi.fn(() => "selected"),
+    getSelectionCellCount: vi.fn(() => 8),
+    clearSelection: vi.fn(),
+  };
+  const snapshot = {
+    threadId: "thread",
+    terminalId: "term-1",
+    cwd: "/repo",
+    worktreePath: null,
+    status: "running" as const,
+    pid: 123,
+    history: "host output",
+    exitCode: null,
+    exitSignal: null,
+    label: "Terminal 1",
+    updatedAt: "2026-09-05T00:00:00.000Z",
+  };
+  const attached = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
+    type: "snapshot",
+    snapshot,
   });
+  const cursor = synchronizeTerminalOutput(terminal, attached, INITIAL_TERMINAL_OUTPUT_CURSOR);
+  expect(terminal.resetAndWrite).toHaveBeenLastCalledWith("host output");
+  terminal.resetAndWrite.mockClear();
+  terminal.clearSelection.mockClear();
 
-  it("falls back to the pointer position when no selection rect is available", () => {
-    expect(
-      resolveTerminalSelectionActionPosition({
-        bounds: { left: 100, top: 50, width: 500, height: 220 },
-        selectionRect: null,
-        pointer: { x: 180, y: 130 },
-        viewport: { width: 1024, height: 768 },
-      }),
-    ).toEqual({
-      x: 180,
-      y: 130,
-    });
+  const pending = combineTerminalSessionState(
+    { ...snapshot, hasRunningSubprocess: false },
+    EMPTY_TERMINAL_BUFFER_STATE,
+  );
+  expect(pending.status).toBe("running");
+  expect(synchronizeTerminalOutput(terminal, pending, cursor)).toBe(cursor);
+  expect(terminal.resetAndWrite).not.toHaveBeenCalled();
+  expect(terminal.write).not.toHaveBeenCalled();
+  expect(terminal.clearSelection).not.toHaveBeenCalled();
+
+  const observed = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
+    type: "snapshot",
+    snapshot: { ...snapshot, history: "host output\nobserved output" },
   });
+  const observedCursor = synchronizeTerminalOutput(terminal, observed, cursor);
+  expect(terminal.resetAndWrite).toHaveBeenLastCalledWith("host output\nobserved output");
 
-  it("clamps the pointer fallback into the terminal drawer bounds", () => {
-    expect(
-      resolveTerminalSelectionActionPosition({
-        bounds: { left: 100, top: 50, width: 500, height: 220 },
-        selectionRect: null,
-        pointer: { x: 720, y: 340 },
-        viewport: { width: 1024, height: 768 },
-      }),
-    ).toEqual({
-      x: 600,
-      y: 270,
-    });
-
-    expect(
-      resolveTerminalSelectionActionPosition({
-        bounds: { left: 100, top: 50, width: 500, height: 220 },
-        selectionRect: null,
-        pointer: { x: 40, y: 20 },
-        viewport: { width: 1024, height: 768 },
-      }),
-    ).toEqual({
-      x: 100,
-      y: 50,
-    });
+  const cleared = applyTerminalAttachStreamEvent(observed, {
+    type: "cleared",
+    threadId: "thread",
+    terminalId: "term-1",
   });
-
-  it("delays multi-click selection actions so triple-click selection can complete", () => {
-    expect(terminalSelectionActionDelayForClickCount(1)).toBe(0);
-    expect(terminalSelectionActionDelayForClickCount(2)).toBe(260);
-    expect(terminalSelectionActionDelayForClickCount(3)).toBe(260);
-  });
-
-  it("only handles mouseup when the selection gesture started in the terminal", () => {
-    expect(shouldHandleTerminalSelectionMouseUp(true, 0)).toBe(true);
-    expect(shouldHandleTerminalSelectionMouseUp(false, 0)).toBe(false);
-    expect(shouldHandleTerminalSelectionMouseUp(true, 1)).toBe(false);
-  });
-
-  it("uses Ghostty's physical screen range for visually wrapped selections", () => {
-    expect(
-      terminalSelectionLineRange({
-        start: { y: 4 },
-        end: { y: 6 },
-      }),
-    ).toEqual({ lineStart: 5, lineEnd: 7 });
-  });
-
-  it("handles an exit that lands while the terminal surface is still loading", () => {
-    expect(shouldHandleTerminalExit("exited", "running", false)).toBe(true);
-    expect(shouldHandleTerminalExit("exited", "exited", false)).toBe(false);
-    expect(shouldHandleTerminalExit("closed", "running", true)).toBe(false);
-  });
+  terminal.resetAndWrite.mockClear();
+  synchronizeTerminalOutput(terminal, cleared, observedCursor);
+  expect(terminal.resetAndWrite).not.toHaveBeenCalled();
+  expect(terminal.write).toHaveBeenLastCalledWith("\u001b[H\u001b[2J\u001b[3J");
 });

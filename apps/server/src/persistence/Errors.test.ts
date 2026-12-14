@@ -1,8 +1,10 @@
 import { assert, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
-import { PersistenceDecodeError, PersistenceSqlError } from "./Errors.ts";
+import { PersistenceDecodeError, toPersistenceSqlError } from "./Errors.ts";
 
 const decodeRuntimePayload = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -12,18 +14,23 @@ const decodeRuntimePayload = Schema.decodeUnknownEffect(
   }),
 );
 
-it("keeps SQL operation context without a tautological detail", () => {
-  const cause = new Error("database unavailable");
-  const error = new PersistenceSqlError({
-    operation: "AuthSessionRepository.list:query",
-    cause,
-  });
+it.effect("names a real SQLite condition without copying query data", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const payload = "sql-private-sentinel";
+    yield* sql`CREATE TABLE error_test (private_column TEXT PRIMARY KEY)`;
+    yield* sql`INSERT INTO error_test VALUES (${payload})`;
+    const cause = yield* Effect.flip(sql`INSERT INTO error_test VALUES (${payload})`);
+    const error = toPersistenceSqlError("OrchestrationCommandReceiptRepository.upsert:query")(
+      cause,
+    );
 
-  assert.equal(error.operation, "AuthSessionRepository.list:query");
-  assert.equal(error.detail, undefined);
-  assert.equal(error.cause, cause);
-  assert.equal(error.message, "SQL error in AuthSessionRepository.list:query");
-});
+    assert.equal(error.detail, "SQLITE(1555) constraint failed");
+    assert.equal(error.cause, cause);
+    assert.notInclude(error.message, payload);
+    assert.notInclude(error.message, "private_column");
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
 
 it.effect("maps schema errors without copying rejected payloads into diagnostics", () =>
   Effect.gen(function* () {

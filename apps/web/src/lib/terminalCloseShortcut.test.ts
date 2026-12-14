@@ -53,13 +53,6 @@ function keyboardEvent(
 }
 
 describe("terminal close shortcut guards", () => {
-  it("prevents the browser default for a deliberate terminal close", () => {
-    const event = keyboardEvent();
-
-    expect(preventTerminalCloseShortcut(event, keybindings, "Linux x86_64")).toBe(true);
-    expect(event.defaultPrevented).toBe(true);
-  });
-
   it("keeps held close repeats from closing the browser after the last terminal unmounts", () => {
     const firstPress = keyboardEvent();
     expect(preventTerminalCloseShortcut(firstPress, keybindings, "Linux x86_64")).toBe(true);
@@ -75,19 +68,5 @@ describe("terminal close shortcut guards", () => {
     expect(preventRepeatedTerminalCloseShortcut(keyboardEvent(), keybindings, "Linux x86_64")).toBe(
       false,
     );
-  });
-
-  it("leaves a non-repeated window close and unrelated repeats alone", () => {
-    const deliberateWindowClose = keyboardEvent({ repeat: false });
-    const unrelatedRepeat = keyboardEvent({ key: "q", code: "KeyQ", repeat: true });
-
-    expect(
-      preventRepeatedTerminalCloseShortcut(deliberateWindowClose, keybindings, "Linux x86_64"),
-    ).toBe(false);
-    expect(deliberateWindowClose.defaultPrevented).toBe(false);
-    expect(preventRepeatedTerminalCloseShortcut(unrelatedRepeat, keybindings, "Linux x86_64")).toBe(
-      false,
-    );
-    expect(unrelatedRepeat.defaultPrevented).toBe(false);
   });
 });

@@ -1,72 +1,104 @@
-/**
- * RemoteOpenTargets - resolves the SSH hostnames this environment advertises
- * for remote open-in-editor deep links (`vscode://vscode-remote/ssh-remote+…`).
- *
- * The server can only check itself: sshd listening locally, tailscaled
- * reporting a MagicDNS name, and the machine hostname for mDNS. Whether a
- * given name resolves from the viewer's machine is inherently client-side.
- * Targets are ordered most-reachable first (tailnet name works from anywhere
- * on the tailnet; `<hostname>.local` only on the same LAN).
- */
 import { type RemoteOpenTarget } from "@t3tools/contracts";
-import { HostProcessHostname } from "@t3tools/shared/hostProcess";
+import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
-import { readTailscaleStatus } from "@t3tools/tailscale";
+import { readTailscaleSshEnabled, readTailscaleStatus } from "@t3tools/tailscale";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
 const SSH_PORT = 22;
+const TARGETS_CACHE_TTL = "60 seconds";
 
 export class RemoteOpenTargets extends Context.Service<
   RemoteOpenTargets,
   {
     readonly resolveTargets: () => Effect.Effect<ReadonlyArray<RemoteOpenTarget>>;
+    /** Waits for an expired value's refresh instead of answering stale. */
+    readonly resolveSettledTargets: () => Effect.Effect<ReadonlyArray<RemoteOpenTarget>>;
   }
 >()("t3/environment/RemoteOpenTargets") {}
 
+/** @public */
 export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const net = yield* NetService.NetService;
 
-  const resolveTargets = Effect.gen(function* () {
-    // No local sshd means no name can work; advertise nothing so clients
-    // render a clear "no SSH route" state instead of links that hang.
-    // Check both loopback families: sshd can be bound IPv6-only.
-    const sshdListening = yield* Effect.zipWith(
-      net.hasListenerOnHost(SSH_PORT, "127.0.0.1"),
-      net.hasListenerOnHost(SSH_PORT, "::1"),
-      (ipv4, ipv6) => ipv4 || ipv6,
-    );
-    if (!sshdListening) {
-      return [];
-    }
+  const sshdListensOnAny = (addresses: Iterable<string>) =>
+    Effect.forEach(addresses, (address) => net.hasListenerOnHost(SSH_PORT, address), {
+      concurrency: "unbounded",
+    }).pipe(Effect.map((listening) => listening.includes(true)));
 
-    const targets: Array<RemoteOpenTarget> = [];
+  const discoverTargets = Effect.gen(function* () {
+    const username = yield* HostProcess.Username;
 
-    // Tailscale absent or down is the common case, not an error.
-    const magicDnsName = yield* readTailscaleStatus.pipe(
-      Effect.map((status) => status.magicDnsName),
+    const tailscaleStatus = yield* readTailscaleStatus.pipe(
       Effect.orElseSucceed(() => null),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+    const magicDnsName =
+      tailscaleStatus?.running === false ? null : (tailscaleStatus?.magicDnsName ?? null);
+    const hostAddresses = [...(yield* yield* HostProcess.Addresses)];
+    // Status lists only IPv4; take the tailnet IPv6 address from the interfaces.
+    const tailnetAddresses = new Set([
+      ...(tailscaleStatus?.tailnetIpv4Addresses ?? []),
+      ...hostAddresses.filter(isTailnetHost),
+    ]);
+
+    const targets: Array<RemoteOpenTarget> = [];
+
+    // Probe the addresses each peer dials: sshd may be bound (ListenAddress) to
+    // loopback, the LAN or the tailnet alone, and Tailscale SSH needs no sshd.
     if (magicDnsName !== null) {
-      targets.push({ kind: "tailscale", host: magicDnsName });
+      const sshRoute =
+        (yield* sshdListensOnAny(tailnetAddresses)) ||
+        (yield* readTailscaleSshEnabled.pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ));
+      if (sshRoute) {
+        targets.push({
+          kind: "tailscale",
+          host: magicDnsName,
+          ...(username === null ? {} : { username }),
+        });
+      }
     }
 
-    // os.hostname() may already be an FQDN (macOS often reports
-    // "Name.local"); mDNS names are always `<first-label>.local`.
-    const hostname = yield* HostProcessHostname;
+    const lanAddresses = hostAddresses.filter(
+      (address) => !isLocalLoopbackHost(address) && !tailnetAddresses.has(address),
+    );
+    if (!(yield* sshdListensOnAny(lanAddresses))) return targets;
+
+    // hostname() may be an FQDN; mDNS always uses <first-label>.local.
+    const hostname = yield* HostProcess.Hostname;
     const shortHostname = hostname.split(".")[0]?.trim();
     if (shortHostname !== undefined && shortHostname.length > 0) {
-      targets.push({ kind: "mdns", host: `${shortHostname}.local` });
+      targets.push({
+        kind: "mdns",
+        host: `${shortHostname}.local`,
+        ...(username === null ? {} : { username }),
+      });
     }
 
     return targets;
   });
 
-  return RemoteOpenTargets.of({ resolveTargets: () => resolveTargets });
+  // Advertised on every client connect; probing sshd and tailscaled is slow
+  // on a loaded host, so serve the last result while it refreshes.
+  const cachedTargets = yield* makeStaleWhileRevalidate(discoverTargets, TARGETS_CACHE_TTL);
+
+  return RemoteOpenTargets.of({
+    resolveTargets: Effect.fn("RemoteOpenTargets.resolveTargets")(function () {
+      return cachedTargets.read;
+    }),
+    resolveSettledTargets: Effect.fn("RemoteOpenTargets.resolveSettledTargets")(function () {
+      return cachedTargets.settled;
+    }),
+  });
 });
 
 export const layer = Layer.effect(RemoteOpenTargets, make);

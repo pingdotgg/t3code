@@ -1,0 +1,63 @@
+import type { EnvironmentTheme } from "@t3tools/contracts";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+const publishedThemes = vi.hoisted(() => ({
+  atom: null as unknown as import("effect/reactivity").Atom.Writable<ReadonlyArray<EnvironmentTheme> | null>,
+}));
+vi.mock(import("../state/server"), async () => {
+  const { Atom } = await import("effect/reactivity");
+  publishedThemes.atom = Atom.make<ReadonlyArray<EnvironmentTheme> | null>([]);
+  return { themeServerEnvironmentThemesAtom: publishedThemes.atom } as never;
+});
+const refreshTheme = vi.hoisted(() => vi.fn());
+vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
+
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { getThemeDefinition, publishedThemeDefinitions } from "../themePalette";
+
+const NIGHTFALL_THEME = {
+  id: "nightfall",
+  name: "Nightfall",
+  appearance: "dark",
+  canvas: "#1a1b26",
+  accent: "#7aa2f7",
+} as const;
+
+afterEach(() => {
+  appAtomRegistry.set(publishedThemes.atom, []);
+});
+
+describe("environment themes", () => {
+  it("keeps seeds, partial palettes, and usable alternate appearances", () => {
+    const theme = { name: "Shared", appearance: "dark" } as const;
+    const definitions = publishedThemeDefinitions([
+      NIGHTFALL_THEME,
+      {
+        ...theme,
+        id: "partial",
+        colors: { canvas: "not-a-color", text: "#ffffff", futureRole: "#ffffff" },
+      },
+      {
+        ...theme,
+        id: "light-variant",
+        colors: { canvas: "not-a-color" },
+        variants: { light: { canvas: "#eff1f5" } },
+      },
+    ]);
+
+    expect(definitions.map((definition) => definition.id)).toEqual([
+      "nightfall",
+      "partial",
+      "light-variant",
+    ]);
+  });
+
+  // Routes without the old root sync component (/connect, prompt-link landings) never saw them.
+  it("resolves published themes without a React subscriber mounted", () => {
+    appAtomRegistry.set(publishedThemes.atom, [NIGHTFALL_THEME]);
+    expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall");
+
+    appAtomRegistry.set(publishedThemes.atom, [{ ...NIGHTFALL_THEME, name: "Nightfall 2" }]);
+    expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall 2");
+  });
+});

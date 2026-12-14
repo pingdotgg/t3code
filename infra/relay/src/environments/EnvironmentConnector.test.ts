@@ -1,3 +1,4 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync or sign.
 import * as NodeCrypto from "node:crypto";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 
@@ -14,19 +15,15 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import { RELAY_HEALTH_RESPONSE_TYP, RELAY_MINT_RESPONSE_TYP } from "@t3tools/shared/relayJwt";
-import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as EnvironmentConnector from "./EnvironmentConnector.ts";
@@ -156,7 +153,7 @@ function signHealthResponse(
   };
 }
 
-function connectorTestLayer(
+function layerConnectorTest(
   execute: (
     request: HttpClientRequest.HttpClientRequest,
   ) => Effect.Effect<HttpClientResponse.HttpClientResponse>,
@@ -166,6 +163,7 @@ function connectorTestLayer(
   },
 ) {
   return EnvironmentConnector.layer.pipe(
+    Layer.provide(CloudMintSigner.layer),
     Layer.provide(NodeCryptoLayer.layer),
     Layer.provide(Layer.succeed(EnvironmentLinks.EnvironmentLinks, options?.links ?? makeLinks())),
     Layer.provide(
@@ -188,18 +186,24 @@ function makeAllocations(
     tunnelName: "tunnel-name",
     dnsRecordId: "dns-record-id",
     readyAt: "2026-05-25T00:00:00.000Z",
+    origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
     updatedAt: "2026-05-25T00:00:00.000Z",
+    generation: 1,
+    tunnelReleasedAt: null,
   },
 ): ManagedEndpointAllocations.ManagedEndpointAllocations["Service"] {
   return {
+    getByTunnelName: () => Effect.die("unused getByTunnelName"),
     get: () => Effect.succeed(allocation),
     reserve: () => Effect.die("unused"),
     recordTunnel: () => Effect.die("unused"),
     recordDns: () => Effect.die("unused"),
     markReady: () => Effect.die("unused"),
+    enableRecovery: () => Effect.die("unused"),
+    listByTunnelNames: () => Effect.die("unused"),
     claimRelease: () => Effect.die("unused"),
+    withClaimedTunnel: () => Effect.die("unused"),
     claimDeprovision: () => Effect.die("unused"),
-    remove: () => Effect.die("unused"),
     removeClaimed: () => Effect.die("unused"),
   };
 }
@@ -209,9 +213,7 @@ function makeLinks(
 ): EnvironmentLinks.EnvironmentLinks["Service"] {
   return {
     upsert: () => Effect.void,
-    listUsersForEnvironment: () => Effect.succeed([]),
     listDeliveryUsersForEnvironment: () => Effect.succeed([]),
-    listPublicKeysForEnvironment: () => Effect.succeed([environmentKeyPair.publicKey]),
     listForUser: () => Effect.succeed([]),
     getForUser: () =>
       Effect.succeed({
@@ -226,63 +228,15 @@ function makeLinks(
         environmentPublicKey: environmentKeyPair.publicKey,
         ...overrides,
       }),
+    findActiveManagedForEnvironment: () => Effect.succeed([]),
+    updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
+    setHoldWebhooksWhileOffline: () => Effect.void,
     revokeForUser: () => Effect.succeed(false),
+    pruneRevoked: Effect.succeed(0),
   };
 }
 
 describe("EnvironmentConnector", () => {
-  it.effect("loads the environment link and managed allocation concurrently", () =>
-    Effect.gen(function* () {
-      const started = yield* Ref.make(0);
-      const bothStarted = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const waitForPeer = Effect.gen(function* () {
-        const count = yield* Ref.updateAndGet(started, (value) => value + 1);
-        if (count === 2) {
-          yield* Deferred.succeed(bothStarted, undefined);
-        }
-        yield* Deferred.await(release);
-      });
-      const links = makeLinks();
-      const allocations = makeAllocations();
-      const execute = (request: HttpClientRequest.HttpClientRequest) =>
-        Effect.sync(() => {
-          const healthRequest = decodeHealthRequestBody(requestBodyText(request));
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json(signHealthResponse(healthRequest), { status: 200 }),
-          );
-        });
-      const status = Effect.gen(function* () {
-        const connector = yield* EnvironmentConnector.EnvironmentConnector;
-        return yield* connector.status({
-          userId: "user_123",
-          environmentId: "env-connector-test" as never,
-        });
-      }).pipe(
-        Effect.provide(
-          connectorTestLayer(execute, {
-            links: {
-              ...links,
-              getForUser: (input) => waitForPeer.pipe(Effect.andThen(links.getForUser(input))),
-            },
-            allocations: {
-              ...allocations,
-              get: (input) => waitForPeer.pipe(Effect.andThen(allocations.get(input))),
-            },
-          }),
-        ),
-      );
-
-      const fiber = yield* Effect.forkChild(status);
-      yield* Deferred.await(bothStarted);
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(fiber);
-
-      expect(yield* Ref.get(started)).toBe(2);
-    }),
-  );
-
   it.effect("checks linked environment health through the managed endpoint", () => {
     const seenUrls: Array<string> = [];
     const seenProofs: Array<RelayCloudEnvironmentHealthProofPayload> = [];
@@ -320,7 +274,7 @@ describe("EnvironmentConnector", () => {
           label: "Connector Test Environment",
         },
       });
-    }).pipe(Effect.provide(connectorTestLayer(execute)));
+    }).pipe(Effect.provide(layerConnectorTest(execute)));
   });
 
   it.effect("rejects manual endpoints before sending a health request", () => {
@@ -353,7 +307,7 @@ describe("EnvironmentConnector", () => {
       expect(requestCount).toBe(0);
     }).pipe(
       Effect.provide(
-        connectorTestLayer(execute, {
+        layerConnectorTest(execute, {
           links: makeLinks({
             endpoint: {
               httpBaseUrl: "https://127.0.0.1/",
@@ -418,7 +372,7 @@ describe("EnvironmentConnector", () => {
       expect(requestCount).toBe(0);
     }).pipe(
       Effect.provide(
-        connectorTestLayer(execute, {
+        layerConnectorTest(execute, {
           links: makeLinks({
             endpoint: {
               httpBaseUrl: "https://attacker.example.test/",
@@ -432,102 +386,24 @@ describe("EnvironmentConnector", () => {
     );
   });
 
-  it.effect("rejects unready managed endpoint allocations before sending a request", () => {
-    let requestCount = 0;
-    const execute = () =>
-      Effect.sync(() => {
-        requestCount += 1;
-        throw new Error("unexpected request");
-      });
-
-    return Effect.gen(function* () {
-      const connector = yield* EnvironmentConnector.EnvironmentConnector;
-      const result = yield* Effect.result(
-        connector.status({
-          userId: "user_123",
-          environmentId: "env-connector-test",
-        }),
-      );
-
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isFailure(result)) {
-        expect(isEnvironmentConnectNotAuthorized(result.failure)).toBe(true);
-        if (isEnvironmentConnectNotAuthorized(result.failure)) {
-          expect(result.failure).toMatchObject({
-            operation: "status",
-            reason: "managed_endpoint_allocation_not_ready",
-          });
-        }
-      }
-      expect(requestCount).toBe(0);
-    }).pipe(
-      Effect.provide(
-        connectorTestLayer(execute, {
-          allocations: makeAllocations({
-            userId: "user_123",
-            environmentId: "env-connector-test",
-            hostname: "env.example.test",
-            tunnelId: "tunnel-id",
-            tunnelName: "tunnel-name",
-            dnsRecordId: "dns-record-id",
-            readyAt: null,
-            updatedAt: "2026-05-25T00:00:00.000Z",
-          }),
-        }),
-      ),
-    );
-  });
-
-  it.effect("rejects signed health responses with stale checkedAt timestamps", () => {
-    const execute = (request: HttpClientRequest.HttpClientRequest) =>
-      Effect.sync(() => {
-        const healthRequest = decodeHealthRequestBody(requestBodyText(request));
-        return HttpClientResponse.fromWeb(
-          request,
-          Response.json(
-            signHealthResponse(
-              healthRequest,
-              environmentKeyPair.privateKey,
-              {},
-              {
-                checkedAt: "2026-05-24T00:00:00.000Z",
-              },
-            ),
-            { status: 200 },
-          ),
-        );
-      });
-
-    return Effect.gen(function* () {
-      const connector = yield* EnvironmentConnector.EnvironmentConnector;
-      const result = yield* Effect.exit(
-        connector.status({
-          userId: "user_123",
-          environmentId: "env-connector-test",
-        }),
-      );
-
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
-        expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
-      }
-    }).pipe(Effect.provide(connectorTestLayer(execute)));
-  });
-
-  it.effect("reports offline status when the managed endpoint health request fails", () => {
+  it.effect("reports a released tunnel as the reason an environment is offline", () => {
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.succeed(
-        HttpClientResponse.fromWeb(
-          request,
-          Response.json(
-            {
-              _tag: "EnvironmentHttpInternalServerError",
-              message: "Environment is unavailable.",
-            },
-            { status: 500 },
-          ),
-        ),
+        HttpClientResponse.fromWeb(request, new Response("tunnel not found", { status: 530 })),
       );
+    const allocations = makeAllocations({
+      userId: "user_123",
+      environmentId: "env-connector-test",
+      hostname: "env.example.test",
+      tunnelId: "tunnel-id",
+      tunnelName: "tunnel-name",
+      dnsRecordId: "dns-record-id",
+      readyAt: "2026-05-25T00:00:00.000Z",
+      origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+      updatedAt: "2026-05-25T00:00:00.000Z",
+      generation: 2,
+      tunnelReleasedAt: "2026-05-26T00:00:00.000Z",
+    });
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
@@ -536,44 +412,8 @@ describe("EnvironmentConnector", () => {
         environmentId: "env-connector-test",
       });
 
-      expect(result).toMatchObject({
-        environmentId: "env-connector-test",
-        status: "offline",
-        error: "Managed endpoint health request failed: Environment is unavailable.",
-        traceId: expect.any(String),
-      });
-    }).pipe(Effect.provide(connectorTestLayer(execute)));
-  });
-
-  it.effect("rejects health responses with a mismatched top-level environment id", () => {
-    const execute = (request: HttpClientRequest.HttpClientRequest) =>
-      Effect.sync(() => {
-        const healthRequest = decodeHealthRequestBody(requestBodyText(request));
-        return HttpClientResponse.fromWeb(
-          request,
-          Response.json(
-            signHealthResponse(healthRequest, environmentKeyPair.privateKey, {
-              environmentId: "other-env" as RelayEnvironmentHealthResponse["environmentId"],
-            }),
-            { status: 200 },
-          ),
-        );
-      });
-
-    return Effect.gen(function* () {
-      const connector = yield* EnvironmentConnector.EnvironmentConnector;
-      const result = yield* Effect.exit(
-        connector.status({
-          userId: "user_123",
-          environmentId: "env-connector-test",
-        }),
-      );
-
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
-        expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
-      }
-    }).pipe(Effect.provide(connectorTestLayer(execute)));
+      expect(result).toMatchObject({ status: "offline", offlineReason: "tunnel_released" });
+    }).pipe(Effect.provide(layerConnectorTest(execute, { allocations })));
   });
 
   it.effect("rejects health responses with an unsigned top-level descriptor mutation", () => {
@@ -609,41 +449,7 @@ describe("EnvironmentConnector", () => {
       if (result._tag === "Failure") {
         expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
       }
-    }).pipe(Effect.provide(connectorTestLayer(execute)));
-  });
-
-  it.effect("rejects health responses when the linked environment public key is malformed", () => {
-    const execute = (request: HttpClientRequest.HttpClientRequest) =>
-      Effect.sync(() => {
-        const healthRequest = decodeHealthRequestBody(requestBodyText(request));
-        return HttpClientResponse.fromWeb(
-          request,
-          Response.json(signHealthResponse(healthRequest), { status: 200 }),
-        );
-      });
-
-    return Effect.gen(function* () {
-      const connector = yield* EnvironmentConnector.EnvironmentConnector;
-      const result = yield* Effect.exit(
-        connector.status({
-          userId: "user_123",
-          environmentId: "env-connector-test",
-        }),
-      );
-
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
-        expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
-      }
-    }).pipe(
-      Effect.provide(
-        connectorTestLayer(execute, {
-          links: makeLinks({
-            environmentPublicKey: "not a pem public key",
-          }),
-        }),
-      ),
-    );
+    }).pipe(Effect.provide(layerConnectorTest(execute)));
   });
 
   it.effect("mints a one-time environment credential through the linked endpoint", () => {
@@ -688,7 +494,7 @@ describe("EnvironmentConnector", () => {
           wsBaseUrl: "wss://env.example.test/ws",
         },
       });
-    }).pipe(Effect.provide(connectorTestLayer(execute)));
+    }).pipe(Effect.provide(layerConnectorTest(execute)));
   });
 
   it.effect("only accepts mint responses signed by the user's linked environment key", () => {
@@ -717,108 +523,6 @@ describe("EnvironmentConnector", () => {
       if (result._tag === "Failure") {
         expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
       }
-    }).pipe(Effect.provide(connectorTestLayer(execute)));
-  });
-
-  it.effect("rejects mint responses when the linked environment public key is malformed", () => {
-    const execute = (request: HttpClientRequest.HttpClientRequest) =>
-      Effect.sync(() => {
-        const mintRequest = decodeMintRequestBody(requestBodyText(request));
-        return HttpClientResponse.fromWeb(
-          request,
-          Response.json(signMintResponse(mintRequest), { status: 200 }),
-        );
-      });
-
-    return Effect.gen(function* () {
-      const connector = yield* EnvironmentConnector.EnvironmentConnector;
-      const result = yield* Effect.exit(
-        connector.connect({
-          userId: "user_123",
-          environmentId: "env-connector-test",
-          clientProofKeyThumbprint: "client-proof-key-thumbprint",
-        }),
-      );
-
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
-        expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
-      }
-    }).pipe(
-      Effect.provide(
-        connectorTestLayer(execute, {
-          links: makeLinks({
-            environmentPublicKey: "not a pem public key",
-          }),
-        }),
-      ),
-    );
-  });
-
-  it.effect("rejects environment mint responses with an overlong credential window", () => {
-    const execute = (request: HttpClientRequest.HttpClientRequest) =>
-      Effect.sync(() => {
-        const mintRequest = decodeMintRequestBody(requestBodyText(request));
-        return HttpClientResponse.fromWeb(
-          request,
-          Response.json(
-            { ...signMintResponse(mintRequest), expiresAt: "2999-01-01T00:00:00.000Z" },
-            { status: 200 },
-          ),
-        );
-      });
-
-    return Effect.gen(function* () {
-      const connector = yield* EnvironmentConnector.EnvironmentConnector;
-      const result = yield* Effect.exit(
-        connector.connect({
-          userId: "user_123",
-          environmentId: "env-connector-test",
-          clientProofKeyThumbprint: "client-proof-key-thumbprint",
-        }),
-      );
-
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
-        expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
-      }
-    }).pipe(Effect.provide(connectorTestLayer(execute)));
-  });
-
-  it.effect("times out hung managed endpoint mint requests", () => {
-    let resolveRequestStarted: (() => void) | undefined;
-    const requestStarted = new Promise<void>((resolve) => {
-      resolveRequestStarted = () => resolve();
-    });
-    const execute = () =>
-      Effect.sync(() => {
-        resolveRequestStarted?.();
-      }).pipe(Effect.andThen(Effect.never as Effect.Effect<HttpClientResponse.HttpClientResponse>));
-
-    return Effect.gen(function* () {
-      const connector = yield* EnvironmentConnector.EnvironmentConnector;
-      const resultFiber = yield* connector
-        .connect({
-          userId: "user_123",
-          environmentId: "env-connector-test",
-          clientProofKeyThumbprint: "client-proof-key-thumbprint",
-        })
-        .pipe(Effect.result, Effect.forkScoped);
-
-      yield* Effect.promise(() => requestStarted);
-      yield* TestClock.adjust(
-        Duration.millis(EnvironmentConnector.ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS),
-      );
-      const result = yield* Fiber.join(resultFiber);
-
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isFailure(result)) {
-        expect(result.failure._tag).toBe("EnvironmentMintRequestTimedOut");
-        expect(result.failure).toMatchObject({
-          environmentId: "env-connector-test",
-          timeoutMs: EnvironmentConnector.ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS,
-        });
-      }
-    }).pipe(Effect.provide(Layer.merge(TestClock.layer(), connectorTestLayer(execute))));
+    }).pipe(Effect.provide(layerConnectorTest(execute)));
   });
 });

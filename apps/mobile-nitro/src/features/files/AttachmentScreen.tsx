@@ -1,0 +1,269 @@
+import { useAtomValue } from "@effect/atom-react";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import {
+  decodeFilePreviewText,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
+  filePreviewKind,
+} from "@t3tools/shared/filePreview";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
+import { useState } from "react";
+import { useRoute } from "nitro-ui-navigation";
+import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
+
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { copyText } from "../../platform/native.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { useAssetUrl } from "../../state/assets.ts";
+import { formatQueryError } from "../../state/forge.ts";
+import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
+import { useTheme } from "../../ui/theme.ts";
+import { ListMessage } from "../forge/ForgeUI.tsx";
+import { Markdown } from "../markdown/Markdown.tsx";
+import { AudioFilePreview } from "./AudioFilePreview.tsx";
+import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
+import { EpubFilePreview } from "./EpubFilePreview.tsx";
+import { ExternalFilePreview, FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { PdfFilePreview } from "./PdfFilePreview.tsx";
+import { SourceView } from "./SourceView.tsx";
+import { SvgFilePreview } from "./SvgFilePreview.tsx";
+import { VideoFilePreview } from "./VideoFilePreview.tsx";
+import { isZipFile, ZipArchiveView } from "./ZipArchiveView.tsx";
+
+class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("AttachmentTextError", {
+  message: Schema.String,
+  cause: Schema.Defect(),
+}) {}
+
+async function readAttachmentText(url: string, ranged: boolean, signal: AbortSignal) {
+  const response = await fetch(url, {
+    signal,
+    ...(ranged ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } } : {}),
+  });
+  if (!response.ok)
+    throw new Error(mNow(msg("The file could not be loaded. Reconnect and try again.")));
+  return decodeFilePreviewText(new Uint8Array(await response.arrayBuffer()));
+}
+
+const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ranged: boolean }) =>
+  Atom.make(
+    Effect.tryPromise({
+      try: (signal) => readAttachmentText(key.url, key.ranged, signal),
+      catch: (cause) =>
+        new AttachmentTextError({
+          message: cause instanceof Error ? cause.message : mNow(msg("Could not read this file.")),
+          cause,
+        }),
+    }),
+  ).pipe(Atom.withLabel("nitro:attachment-text")),
+);
+
+/**
+ * apps/mobile's AttachmentFileScreen: full rich in-app previews for attachments
+ * (text/source, Markdown, CSV/TSV, SVG, pinch-zoomable images, PDF, Video, Audio, EPUB, ZIP).
+ */
+export function ThreadAttachmentScreen() {
+  const theme = useTheme();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const params = useRoute().params as DetailRoutes["ThreadAttachment"];
+  const { attachment } = params;
+  const url = useAssetUrl(params.environmentId, {
+    _tag: "attachment",
+    attachmentId: attachment.id,
+    fileName: attachment.name,
+    mimeType: attachment.mimeType,
+    disposition: "inline",
+  });
+  const kind = filePreviewKind({ name: attachment.name, mimeType: attachment.mimeType });
+  const isSvg = /\.svg$/i.test(attachment.name) || attachment.mimeType === "image/svg+xml";
+  const isZip = isZipFile({ name: attachment.name, mimeType: attachment.mimeType });
+  const textual = kind === "text" || kind === "markdown" || isSvg;
+  const subtitle =
+    attachment.sizeBytes > 0
+      ? m(msg`Attachment · ${{ size: formatAttachmentSize(attachment.sizeBytes, m, locale) }}`)
+      : m(msg("Attachment"));
+
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      {textual ? (
+        url === null ? (
+          <>
+            <NavigationBar title={{ text: attachment.name, subtitle }} />
+            <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />
+          </>
+        ) : (
+          <AttachmentText
+            url={url}
+            name={attachment.name}
+            mimeType={attachment.mimeType}
+            subtitle={subtitle}
+            kind={isSvg ? "svg" : kind === "markdown" ? "markdown" : "text"}
+            ranged={attachment.sizeBytes > 0}
+          />
+        )
+      ) : (
+        <>
+          <NavigationBar
+            title={{ text: attachment.name, subtitle }}
+            menu={{
+              title: m(msg("File actions")),
+              items: urlMenuItems(url, m, {
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+              }),
+            }}
+          />
+          {isZip ? (
+            <ZipArchiveView name={attachment.name} url={url} sizeBytes={attachment.sizeBytes} />
+          ) : kind === "image" ? (
+            <FittedImage url={url} />
+          ) : kind === "pdf" || /\.pdf$/i.test(attachment.name) ? (
+            <PdfFilePreview url={url} />
+          ) : kind === "video" ? (
+            <VideoFilePreview
+              url={url}
+              media={{ name: attachment.name, mimeType: attachment.mimeType }}
+            />
+          ) : kind === "audio" ? (
+            <AudioFilePreview url={url} />
+          ) : kind === "epub" ? (
+            <EpubFilePreview url={url} name={attachment.name} />
+          ) : (
+            <ExternalFilePreview
+              url={url}
+              icon="doc"
+              title={m(msg("Preview not available here"))}
+              detail={m(msg("Open it in Safari or share it to another app."))}
+            />
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+
+function AttachmentText(props: {
+  readonly url: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly subtitle: string;
+  readonly kind: "text" | "markdown" | "svg";
+  readonly ranged: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const insets = useSafeArea("left", "right");
+  const [rendered, setRendered] = useState(true);
+  const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
+  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
+  const wordWrap = wordWrapOverride ?? defaultWordWrap;
+  const setWordWrap = (update: (current: boolean) => boolean) =>
+    setWordWrapOverride((current) => update(current ?? defaultWordWrap));
+  const result = useAtomValue(attachmentTextAtom({ url: props.url, ranged: props.ranged }));
+  const content = AsyncResult.getOrElse(result, () => null);
+  const delimiter = filePreviewDelimiter({ name: props.name, mimeType: props.mimeType });
+  const table =
+    content && delimiter
+      ? parseDelimitedPreview(content.text, delimiter, { inputComplete: !content.truncated })
+      : null;
+  const hasRenderedView = props.kind === "markdown" || props.kind === "svg" || table !== null;
+  const showsSource = !hasRenderedView || !rendered;
+
+  const menu: MenuItem[] = [
+    ...(hasRenderedView
+      ? [
+          {
+            id: "preview",
+            title: m(msg({ context: "file view mode" })`Preview`),
+            icon: "eye",
+            selected: rendered,
+            onPress: () => setRendered(true),
+          },
+          {
+            id: "source",
+            title: m(msg({ context: "file view mode, raw source text" })`Source`),
+            icon: "doc.text",
+            selected: !rendered,
+            onPress: () => setRendered(false),
+          },
+        ]
+      : []),
+    ...(showsSource
+      ? [
+          {
+            id: "word-wrap",
+            title: wordWrap ? m(msg("Disable word wrap")) : m(msg("Enable word wrap")),
+            icon: "text.alignleft",
+            onPress: () => setWordWrap((wrap) => !wrap),
+          },
+        ]
+      : []),
+    ...(content === null
+      ? []
+      : [
+          {
+            id: "copy",
+            title: content.truncated ? m(msg("Copy preview")) : m(msg("Copy contents")),
+            icon: "doc.on.doc",
+            onPress: () => copyText(content.text),
+          },
+        ]),
+    ...urlMenuItems(props.url, m),
+  ];
+
+  return (
+    <View
+      layout={{ flex: 1 }}
+      style={{ background: showsSource && content !== null ? theme.codeBackground : theme.screen }}
+    >
+      <NavigationBar
+        title={{ text: props.name, subtitle: props.subtitle }}
+        menu={{ title: m(msg("File actions")), items: menu }}
+      />
+      {content === null ? (
+        result._tag === "Failure" ? (
+          <ExternalFilePreview
+            url={props.url}
+            icon="exclamationmark.triangle"
+            title={m(msg("Couldn't show this file"))}
+            detail={formatQueryError(result.cause)}
+          />
+        ) : (
+          <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />
+        )
+      ) : props.kind === "svg" && rendered ? (
+        <SvgFilePreview svg={content.text} />
+      ) : table !== null && rendered ? (
+        <DelimitedFilePreview table={table} />
+      ) : props.kind === "markdown" && rendered ? (
+        <ScrollView>
+          <ScrollViewContent
+            layout={{
+              paddingTop: 12,
+              paddingBottom: 32,
+              paddingLeft: insets.left + 16,
+              paddingRight: insets.right + 16,
+            }}
+          >
+            <Markdown text={content.text} />
+          </ScrollViewContent>
+        </ScrollView>
+      ) : (
+        <SourceView
+          path={props.name}
+          contents={content.text}
+          wordWrap={wordWrap}
+          {...(content.truncated
+            ? { notice: m(msg("Preview limited to the first 1 MB of this file.")) }
+            : {})}
+        />
+      )}
+    </View>
+  );
+}

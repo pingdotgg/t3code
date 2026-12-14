@@ -1,143 +1,205 @@
-/** `id` is positional on purpose: the same attachment can be embedded twice in one body. */
-export type PullRequestBodySegment =
-  | { readonly id: string; readonly kind: "markdown"; readonly text: string }
-  | {
-      readonly id: string;
-      readonly kind: "attachment";
-      readonly url: string;
-      /**
-       * What the reader can be told the upload is. The uuid says nothing on its own — the type
-       * only appears in the signed redirect GitHub answers with — but the shape does: GitHub
-       * writes a dropped image into the body as an `<img>` tag, so a bare attachment link on its
-       * own line is what it does with a video. Anything else keeps the neutral name.
-       */
-      readonly media: "video" | "unknown";
-    };
+import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { Nodes } from "hast";
 
-const FENCE_PATTERN = /^\s{0,3}((?:`{3,})|(?:~{3,}))(.*)$/u;
-/**
- * How far a `<video>` tag may reach for its closing tag. Real embeds are one to three lines,
- * and the bound keeps an unclosed tag from making each one rescan the rest of the body.
- */
-const VIDEO_TAG_MAX_LINES = 8;
-/** Four spaces open an indented code block, so its contents stay verbatim markdown. */
-const INDENTED_CODE_PATTERN = /^(?: {4}|\t)/u;
-const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
-const VIDEO_EXTENSION_PATTERN = /\.(?:mp4|webm|mov|m4v|ogv)(?:$|[?#])/iu;
-/** A dropped video becomes a bare asset link; a dropped image becomes an `<img>` tag. */
-const GITHUB_ASSET_PATTERN = /^https:\/\/github\.com\/user-attachments\/assets\/[\w-]+$/iu;
-const VIDEO_TAG_SRC_PATTERN = /<(?:video|source)\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/iu;
-/** Only a tag that owns its line is an embed; inline, it is prose the renderer should keep. */
-const STANDALONE_VIDEO_TAG_PATTERN = /^\s*<video\b/iu;
-const VIDEO_TAG_END_PATTERN = /<\/video>\s*$/iu;
+import {
+  splitPullRequestBody as splitBody,
+  type PullRequestBodySegment as BodySegment,
+} from "@t3tools/client-runtime/pull-request-markdown";
+import {
+  markdownFootnoteCitations,
+  markdownFootnoteLabels,
+  markdownReferenceDefinitions,
+  wordsHast,
+  type MarkdownExtensions,
+} from "~/markdown/wordsHast";
 
-/** Anything else — `javascript:`, `data:`, a relative path — is not an upload to link out to. */
-function isWebUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
+type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;
 
-function attachmentFromLine(line: string): { url: string; media: "video" | "unknown" } | null {
-  const url = BARE_URL_PATTERN.exec(line.trim())?.[1];
-  if (url === undefined || !isWebUrl(url)) return null;
-  if (VIDEO_EXTENSION_PATTERN.test(url) || GITHUB_ASSET_PATTERN.test(url)) {
-    return { url, media: "video" };
-  }
-  return null;
-}
+/** `footnotes` is how a markdown segment renders the body's footnotes. */
+export type PullRequestBodySegment = BodySegment & { readonly footnotes?: FootnoteMode };
+
+/** How much text the footnote stubs and seeds may add across all segments. */
+const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
 
 /**
- * Splits a pull request body into markdown runs and the uploads embedded in it, which the
- * markdown renderer drops: `<video>` is not in its sanitizer's schema, and a bare attachment
- * link arrives as prose. Two shapes are recognised, both of which GitHub produces itself: a
- * `<video>` (or `<source>`) tag, and a bare link on its own line to a video file or an
- * uploaded attachment. Fenced code is copied through untouched so a snippet that happens to
- * contain a link is never lifted out of it.
+ * Lifted media renders each markdown segment as its own document. A segment that cites footnotes
+ * leads with one-line stubs and the citations before it, so numbers and ids match the whole body,
+ * and one trailing segment renders the body's notes.
  */
 export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
-  const segments: PullRequestBodySegment[] = [];
-  const markdown: string[] = [];
-  let openFence: string | null = null;
-
-  // Blank lines around a run are dropped, but never leading spaces: four of them open an
-  // indented code block, so trimming a run would silently turn code into prose.
-  const flushMarkdown = () => {
-    const text = markdown.join("\n").replace(/^\n+/u, "").replace(/\s+$/u, "");
-    markdown.length = 0;
-    if (text.trim().length > 0) {
-      segments.push({ id: `markdown:${segments.length}`, kind: "markdown", text });
-    }
-  };
-
-  const lines = body.split("\n");
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!;
-    const fenceMatch = FENCE_PATTERN.exec(line);
-    if (fenceMatch !== null) {
-      const fence = fenceMatch[1]!;
-      // A fence closes only on the same marker, at least as long as the one that opened it,
-      // and with nothing after it: `~~~` cannot end a ``` block, and ```` ```ts ```` is an
-      // info string opening a nested fence, not a close.
-      const closes =
-        openFence !== null &&
-        fence[0] === openFence[0] &&
-        fence.length >= openFence.length &&
-        fenceMatch[2]!.trim().length === 0;
-      if (openFence === null) {
-        openFence = fence;
-      } else if (closes) {
-        openFence = null;
-      }
-      markdown.push(line);
+  const segments = splitBody(body, markdownReferenceDefinitions);
+  if (segments.length < 2 || !body.includes("[^")) return segments;
+  const labels = markdownFootnoteLabels(body);
+  if (labels.length === 0) return segments;
+  const stubs = labels.map((label) => `[^${label}]: .`).join("\n");
+  const definitions = markdownReferenceDefinitions(body);
+  const leading = definitions.length > 0 ? definitions.join("\n").length + 2 : 0;
+  // GitHub reads a cell's text as Markdown only after a blank line; before one it is raw HTML.
+  const readAsMarkdown = (cell: BodySegment) =>
+    cell.kind !== "markdown" ||
+    /\n[ \t]*\r?\n[ \t]*$/u.test(body.slice(0, cell.sourceOffset + leading));
+  const inReadingOrder = (segment: BodySegment): ReadonlyArray<BodySegment> =>
+    segment.kind === "table"
+      ? segment.rows
+          .flat()
+          .flatMap((cell) => cell.segments.filter(readAsMarkdown).flatMap(inReadingOrder))
+      : [segment];
+  const cited: string[] = [];
+  const withStubs = new Map<BodySegment, PullRequestBodySegment>();
+  let added = 0;
+  for (const segment of segments.flatMap(inReadingOrder)) {
+    const bomLength =
+      segment.kind === "markdown" && segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF")
+        ? 1
+        : 0;
+    const citations =
+      segment.kind === "markdown"
+        ? markdownFootnoteCitations(segment.text.slice(bomLength), labels)
+        : [];
+    if (segment.kind !== "markdown" || citations.length === 0) {
       continue;
     }
-    if (openFence !== null || INDENTED_CODE_PATTERN.test(line)) {
-      markdown.push(line);
-      continue;
+    // The comment closes the last stub, so a segment opening with indented code stays code.
+    const seed = cited.map((label) => `[^${label}]`).join(" ") || "<!-- -->";
+    const prefix = `${stubs}\n\n${seed}\n\n`;
+    // Seeds grow with segments times citations; past the budget the body renders as one document.
+    added += prefix.length;
+    if (added > FOOTNOTE_PREFIX_MAX_ADDED_LENGTH) {
+      const text = body.replace(/^(?:\r|\n)+/u, "");
+      return [
+        {
+          id: "markdown:0",
+          kind: "markdown",
+          text: text.trimEnd(),
+          sourceOffset: body.length - text.length,
+        },
+      ];
     }
-
-    const bareAttachment = attachmentFromLine(line);
-    if (bareAttachment !== null) {
-      flushMarkdown();
-      segments.push({ id: `attachment:${segments.length}`, kind: "attachment", ...bareAttachment });
-      continue;
-    }
-
-    if (!STANDALONE_VIDEO_TAG_PATTERN.test(line)) {
-      markdown.push(line);
-      continue;
-    }
-    // A tag can span lines, so look ahead for its close — bounded, and without building the
-    // joined text until one is actually found.
-    const lastCandidate = Math.min(index + VIDEO_TAG_MAX_LINES, lines.length) - 1;
-    let cursor = index;
-    while (cursor < lastCandidate && !VIDEO_TAG_END_PATTERN.test(lines[cursor]!)) {
-      cursor += 1;
-    }
-    const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
-      ? VIDEO_TAG_SRC_PATTERN.exec(lines.slice(index, cursor + 1).join("\n"))?.[1]
-      : undefined;
-    if (source !== undefined && isWebUrl(source)) {
-      flushMarkdown();
-      segments.push({
-        id: `attachment:${segments.length}`,
-        kind: "attachment",
-        url: source,
-        // The author wrote the tag, so this one is a video whatever the URL looks like.
-        media: "video",
-      });
-      index = cursor;
-    } else {
-      // Unclosed, or nothing linkable in it: prose. Only this line is consumed, so the
-      // lines that were looked at are still parsed on their own terms.
-      markdown.push(line);
-    }
+    const footnotes = cited.length > 0 ? "omit-seeded" : "omit";
+    cited.push(...citations);
+    withStubs.set(segment, {
+      ...segment,
+      text: prefix + segment.text.slice(bomLength),
+      sourceOffset: segment.sourceOffset + bomLength - prefix.length,
+      footnotes,
+    });
   }
+  if (cited.length === 0) return segments;
+  const stubbed = (segment: BodySegment): PullRequestBodySegment =>
+    segment.kind === "table"
+      ? {
+          ...segment,
+          rows: segment.rows.map((cells) =>
+            cells.map((cell) => ({ ...cell, segments: cell.segments.map(stubbed) })),
+          ),
+        }
+      : (withStubs.get(segment) ?? segment);
+  return [
+    ...segments.map(stubbed),
+    { id: "footnotes", kind: "markdown", text: body, sourceOffset: 0, footnotes: "only" },
+  ];
+}
 
-  flushMarkdown();
-  return segments;
+const NO_EXTENSIONS: MarkdownExtensions = {};
+const footnoteExtensions = new WeakMap<MarkdownExtensions, Map<FootnoteMode, MarkdownExtensions>>();
+
+/** Kept per extension object, so a segment keeps sharing its renderer's parse cache. */
+export function pullRequestFootnoteExtensions(
+  extensions: MarkdownExtensions | undefined,
+  footnotes: FootnoteMode,
+): MarkdownExtensions {
+  const base = extensions ?? NO_EXTENSIONS;
+  let byMode = footnoteExtensions.get(base);
+  if (byMode === undefined) footnoteExtensions.set(base, (byMode = new Map()));
+  let withMode = byMode.get(footnotes);
+  if (withMode === undefined) byMode.set(footnotes, (withMode = { ...base, footnotes }));
+  return withMode;
+}
+const markdownExtensions = new Map<string, MarkdownExtensions>();
+
+/**
+ * One extension object per repository, so every comment of a pull request shares one markdown
+ * renderer and its parse cache instead of parsing again on each render.
+ */
+export function pullRequestMarkdownExtensions(
+  changeRequest: { readonly provider: string; readonly url: string } | null,
+): MarkdownExtensions {
+  if (changeRequest === null) return NO_EXTENSIONS;
+  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
+    .repositoryUrl;
+  if (repositoryUrl === undefined) return NO_EXTENSIONS;
+  const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
+  let extensions = markdownExtensions.get(key);
+  if (extensions === undefined) {
+    extensions = {
+      changeRequest: {
+        repositoryUrl,
+        autolinks: changeRequestReferenceAutolinker(changeRequest),
+      },
+      githubEmoji: changeRequest.provider === "github",
+    };
+    markdownExtensions.set(key, extensions);
+  }
+  return extensions;
+}
+
+const PREVIEW_MARKDOWN = {
+  math: false,
+  breaks: false,
+  escapeHtml: false,
+  insights: false,
+  extensions: NO_EXTENSIONS,
+};
+const GITHUB_PREVIEW_MARKDOWN = {
+  ...PREVIEW_MARKDOWN,
+  extensions: { githubEmoji: true },
+};
+
+const PREVIEW_BLOCK_TAGS = new Set([
+  "blockquote",
+  "br",
+  "dd",
+  "details",
+  "div",
+  "dl",
+  "dt",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "li",
+  "ol",
+  "p",
+  "pre",
+  "summary",
+  "table",
+  "td",
+  "th",
+  "tr",
+  "ul",
+]);
+
+function commentPreviewText(node: Nodes): string {
+  if (node.type === "text") return node.value;
+  if (node.type === "element" && node.tagName === "img") {
+    return typeof node.properties.alt === "string" ? node.properties.alt : "";
+  }
+  if (!("children" in node)) return "";
+  // Footnote markers and the footnote list are not part of the comment's prose.
+  if (
+    node.type === "element" &&
+    (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
+  )
+    return "";
+  const text = node.children.map(commentPreviewText).join("");
+  return node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
+}
+
+export function pullRequestCommentPreview(body: string, provider: string): string {
+  const options = provider === "github" ? GITHUB_PREVIEW_MARKDOWN : PREVIEW_MARKDOWN;
+  return commentPreviewText(wordsHast(body, options)).replace(/\s+/gu, " ").trim();
 }

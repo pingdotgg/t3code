@@ -1,114 +1,64 @@
+import { stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildCollapsedProposedPlanPreviewMarkdown,
-  buildPlanImplementationThreadTitle,
-  buildPlanImplementationPrompt,
   buildProposedPlanMarkdownFilename,
-  proposedPlanTitle,
-  resolvePlanFollowUpSubmission,
-  stripDisplayedPlanMarkdown,
 } from "./proposedPlan";
 
-describe("proposedPlanTitle", () => {
-  it("reads the first markdown heading as the plan title", () => {
-    expect(proposedPlanTitle("# Integrate RPC\n\nBody")).toBe("Integrate RPC");
-  });
-
-  it("returns null when the plan has no heading", () => {
-    expect(proposedPlanTitle("- step 1")).toBeNull();
-  });
-});
-
-describe("buildPlanImplementationPrompt", () => {
-  it("formats the plan exactly like the Codex follow-up handoff prompt", () => {
-    expect(buildPlanImplementationPrompt("## Ship it\n\n- step 1\n")).toBe(
-      "PLEASE IMPLEMENT THIS PLAN:\n## Ship it\n\n- step 1",
-    );
-  });
-});
-
 describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
-  it("drops the redundant title heading and preserves the following markdown lines", () => {
-    expect(
-      buildCollapsedProposedPlanPreviewMarkdown(
-        "# Integrate RPC\n\n## Summary\n\n- step 1\n- step 2",
-        {
-          maxLines: 4,
-        },
-      ),
-    ).toBe("- step 1\n- step 2");
-  });
+  it.each(["node smoke-check.mjs"])(
+    "keeps an exact-fit preview with %s in the code example",
+    (example) => {
+      const body = Array.from({ length: 7 }, (_, index) => `Step ${index + 1}`).join("\n");
+      const plan = ["```sh", example, "```", "", "# Release plan", "", body].join("\n");
+      const displayed = stripDisplayedPlanMarkdown(plan);
+      expect(buildCollapsedProposedPlanPreviewMarkdown(plan, { maxLines: 10 })).toBe(displayed);
+      expect(
+        buildCollapsedProposedPlanPreviewMarkdown(`${plan}\nAnother step`, { maxLines: 10 }),
+      ).toBe(`${displayed}\n\n...`);
+    },
+  );
 
-  it("appends an overflow marker when the preview truncates remaining content", () => {
-    expect(
-      buildCollapsedProposedPlanPreviewMarkdown("# Integrate RPC\n\n- step 1\n- step 2\n- step 3", {
-        maxLines: 2,
-      }),
-    ).toBe("- step 1\n- step 2\n\n...");
-  });
-});
-
-describe("stripDisplayedPlanMarkdown", () => {
-  it("drops the leading title heading from displayed plan markdown", () => {
-    expect(stripDisplayedPlanMarkdown("# Integrate RPC\n\n## Summary\n\n- step 1\n")).toBe(
-      "- step 1",
+  it("closes a code block the preview cuts through, so the ellipsis stays outside it", () => {
+    const plan = [
+      "- Step",
+      "  ```ts",
+      "  const a = 1;",
+      "  const b = 2;",
+      "  ```",
+      "",
+      "Done.",
+    ].join("\n");
+    expect(buildCollapsedProposedPlanPreviewMarkdown(plan, { maxLines: 3 })).toBe(
+      ["- Step", "  ```ts", "  const a = 1;", "  ```", "", "..."].join("\n"),
     );
   });
 
-  it("preserves non-summary headings after dropping the title heading", () => {
-    expect(stripDisplayedPlanMarkdown("# Integrate RPC\n\n## Scope\n\n- step 1\n")).toBe(
-      "## Scope\n\n- step 1",
-    );
-  });
-});
-
-describe("resolvePlanFollowUpSubmission", () => {
-  it("switches to default mode when implementing the ready plan without extra text", () => {
-    expect(
-      resolvePlanFollowUpSubmission({
-        draftText: "   ",
-        planMarkdown: "## Ship it\n\n- step 1\n",
-      }),
-    ).toEqual({
-      text: "PLEASE IMPLEMENT THIS PLAN:\n## Ship it\n\n- step 1",
-      interactionMode: "default",
-    });
-  });
-
-  it("stays in plan mode when the user adds a follow-up prompt", () => {
-    expect(
-      resolvePlanFollowUpSubmission({
-        draftText: "Refine step 2 first",
-        planMarkdown: "## Ship it\n\n- step 1\n",
-      }),
-    ).toEqual({
-      text: "Refine step 2 first",
-      interactionMode: "plan",
-    });
-  });
-});
-
-describe("buildPlanImplementationThreadTitle", () => {
-  it("uses the plan heading when building the implementation thread title", () => {
-    expect(buildPlanImplementationThreadTitle("# Integrate RPC\n\nBody")).toBe(
-      "Implement Integrate RPC",
-    );
-  });
-
-  it("falls back when the plan has no markdown heading", () => {
-    expect(buildPlanImplementationThreadTitle("- step 1")).toBe("Implement plan");
+  it("falls back to the title as authored, since the preview renders Markdown", () => {
+    expect(buildCollapsedProposedPlanPreviewMarkdown("# Fix \\*.ts\n")).toBe("Fix \\*.ts");
   });
 });
 
 describe("buildProposedPlanMarkdownFilename", () => {
-  it("derives a stable markdown filename from the plan heading", () => {
-    expect(buildProposedPlanMarkdownFilename("# Integrate Effect RPC Into Server App")).toBe(
-      "integrate-effect-rpc-into-server-app.md",
+  it.each([
+    ["# Café Résumé Plan\n", "cafe-resume-plan.md"],
+    ["# 修复登录问题\n", "修复登录问题.md"],
+    ["# Исправить вход\n", "исправить-вход.md"],
+  ])("keeps the readable title of %j", (markdown, filename) => {
+    expect(buildProposedPlanMarkdownFilename(markdown)).toBe(filename);
+  });
+
+  it("keeps long English titles whole", () => {
+    const title =
+      "Improve login security and account recovery with accessible screens and clear validation messages for everyone";
+    expect(buildProposedPlanMarkdownFilename(`# ${title}\n`)).toBe(
+      `${title.toLowerCase().replaceAll(" ", "-")}.md`,
     );
   });
 
-  it("falls back to a generic filename when the plan has no heading", () => {
-    expect(buildProposedPlanMarkdownFilename("- step 1")).toBe("plan.md");
+  it("caps long titles by UTF-8 bytes without splitting a character", () => {
+    const filename = buildProposedPlanMarkdownFilename(`# ${"a".repeat(237)}𠮷b\n`);
+    expect(filename).toBe(`${"a".repeat(237)}.md`);
   });
 });

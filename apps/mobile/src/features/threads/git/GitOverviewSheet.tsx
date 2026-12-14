@@ -1,62 +1,119 @@
+import * as Dialog from "../../../components/ui/Dialog";
+import { useOpenPullRequest } from "../../../native/useOpenPullRequest";
 import {
   type GitActionRequestInput,
   buildMenuItems,
   getGitActionDisabledReason,
   requiresDefaultBranchConfirmation,
 } from "@t3tools/client-runtime/state/vcs";
+import type { ThreadRepositorySection } from "@t3tools/client-runtime/state/thread-repositories";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { changeRequestTermKind } from "../../../lib/changeRequestTerm";
 import {
   CommonActions,
   StackActions,
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import { SymbolView } from "../../../components/AppSymbol";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Platform, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { useGT, useMessages, plural, part, select } from "gt-react-native";
+import { use, useEffect, useState } from "react";
+import { RefreshControl } from "../../../components/ui/RefreshControl";
+import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 
-import { Screen, ScreenStack, ScreenStackHeaderConfig } from "react-native-screens";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useThemeColor } from "../../../lib/useThemeColor";
-
-import { AndroidSheetHeader } from "../../../components/AndroidScreenHeader";
-import { AppText as Text } from "../../../components/AppText";
-import { nativeHeaderScrollEdgeEffects } from "../../../native/StackHeader";
-import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
+import { AppBar } from "../../../components/ui/AppBar";
+import { ListRow } from "../../../components/ui/ListRow";
+import { ListSection } from "../../../components/ui/ListSection";
+import { groupedListInsets } from "../../../components/ui/listMetrics";
+import { ScreenContent } from "../../../components/ui/ScreenContent";
+import { SheetPane } from "../../../components/ui/SheetPane";
+import { InspectorSheetContext } from "../../layout/workspace-inspector-sheet";
+import { AppText as Text } from "../../../components/ui/AppText";
+import { filesystemEnvironment } from "../../../state/filesystem";
 import { useEnvironmentQuery } from "../../../state/query";
+import {
+  gitRepositoryRouteParams,
+  gitRepositoryTargetFromRoute,
+  type GitRepositoryRouteParams,
+} from "../../../state/thread-git-target";
+import {
+  unpinRepositoryFromThread,
+  useThreadRepositoryPins,
+} from "../../../state/thread-repository-pins";
 import { useThreadSelection } from "../../../state/use-thread-selection";
 import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../../state/use-selected-thread-git-state";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
 import { vcsEnvironment } from "../../../state/vcs";
-import { resolveGitOverviewReviewNavigationAction } from "./git-overview-navigation";
-import { MetaCard, SheetListRow, menuItemIconName, statusSummary } from "./gitSheetComponents";
+import { menuItemIconName, statusSummary } from "./gitSheetComponents";
+import { ThreadRepositoryRows } from "./ThreadRepositoryRows";
+import {
+  LinkedPullRequestRow,
+  linkedPullRequestKey,
+  useLinkedPullRequestLines,
+} from "../LinkedPullRequestList";
+import { useLinkedPullRequestActions } from "../useLinkedPullRequestActions";
 
-const HEADER_SCROLL_EDGE_EFFECTS = nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version);
-
-type GitOverviewSheetProps = StaticScreenProps<{
-  readonly environmentId: string;
-  readonly threadId: string;
-}> & {
-  readonly headerInset?: number;
+type GitOverviewSheetProps = StaticScreenProps<
+  {
+    readonly environmentId: string;
+    readonly threadId: string;
+  } & GitRepositoryRouteParams
+> & {
   readonly presentation?: "sheet" | "inspector";
 };
 
 export function GitOverviewSheet(props: GitOverviewSheetProps) {
   const navigation = useNavigation();
+  const { environmentId, threadId } = props.route.params;
+  const isBlankLink = environmentId.trim().length === 0 || threadId.trim().length === 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator when the route link names a blank environment or thread
+  useEffect(() => {
+    if (isBlankLink) navigation.goBack();
+  }, [isBlankLink, navigation]);
+  if (isBlankLink) return null;
+  return <GitOverviewSheetContent {...props} />;
+}
+
+function GitOverviewSheetContent(props: GitOverviewSheetProps) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const presentation = props.presentation ?? "sheet";
   const isInspector = presentation === "inspector";
+  const closeInspectorSheet = use(InspectorSheetContext);
+  const presentRoute = (present: () => void) =>
+    closeInspectorSheet ? closeInspectorSheet(present) : present();
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
-  const { selectedThread } = useThreadSelection();
-  const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
-  const gitState = useSelectedThreadGitState();
-  const gitActions = useSelectedThreadGitActions();
-
-  const iconColor = useThemeColor("--color-icon");
-  const foregroundColor = String(useThemeColor("--color-foreground"));
-  const sheetColor = String(useThemeColor("--color-sheet"));
+  const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
+    useThreadSelection();
+  const openPullRequest = useOpenPullRequest({
+    replace: presentation === "sheet",
+    context: selectedThread ?? undefined,
+  });
+  // A tracked repository instead of the thread's own folder: thread-only rows stay off for it.
+  const repository = gitRepositoryTargetFromRoute(props.route.params);
+  const repositoryParams = gitRepositoryRouteParams(repository);
+  const threadWorktree = useSelectedThreadWorktree();
+  const { selectedThreadWorktreePath } = threadWorktree;
+  const selectedThreadCwd = repository?.cwd ?? threadWorktree.selectedThreadCwd;
+  const threadRef = { environmentId, threadId };
+  const pinnedRepositories = useThreadRepositoryPins(threadRef);
+  const isPinnedRepository =
+    repository !== undefined &&
+    pinnedRepositories.some((pin) => pin.repositoryPath === repository.key);
+  const linkedPrLines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime);
+  const linkedPrActions = useLinkedPullRequestActions({
+    thread: selectedThread,
+    project: selectedThreadProject,
+    runtime: selectedEnvironmentRuntime,
+  });
+  const gitState = useSelectedThreadGitState(repository);
+  const gitActions = useSelectedThreadGitActions(repository);
+  const { canWriteSourceControl, canChangeThreadBranch } = gitActions;
 
   const gitStatus = useEnvironmentQuery(
     selectedThread !== null && selectedThreadCwd !== null
@@ -67,354 +124,470 @@ export function GitOverviewSheet(props: GitOverviewSheetProps) {
       : null,
   );
 
-  const currentBranchLabel = gitStatus.data?.refName ?? selectedThread?.branch ?? "Detached HEAD";
-  const currentStatusSummary = statusSummary(gitStatus.data);
-  const currentWorktreePath = selectedThreadWorktreePath;
+  const isRepo = gitStatus.data?.isRepo ?? true;
+  // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
+  const projectRepositoryCount = selectedThreadProject?.trackedFolders?.length ?? 0;
+  const trackedRepositoryCount = isRepo || repository !== undefined ? 0 : projectRepositoryCount;
+  // A worktree thread reaches tracked repositories only through its own task folder.
+  const taskFolderQuery = useEnvironmentQuery(
+    selectedThread !== null && selectedThreadWorktreePath !== null && projectRepositoryCount > 0
+      ? filesystemEnvironment.taskFolder({
+          environmentId: selectedThread.environmentId,
+          input: { worktreePath: selectedThreadWorktreePath },
+        })
+      : null,
+  );
+  const taskFolder = taskFolderQuery.data?.taskFolder ?? null;
+  // Also for a project that tracks nothing: a thread can change a submodule.
+  const listsRepositories = repository === undefined && selectedThreadProject !== null;
+  const reachesTracked =
+    projectRepositoryCount > 0 && (selectedThreadWorktreePath === null || taskFolder !== null);
+  const currentBranchLabel =
+    repository !== undefined
+      ? repository.name
+      : trackedRepositoryCount > 0
+        ? // A task folder's plain project folder has no branch; its repositories are on the thread's.
+          ((taskFolder === null ? null : selectedThread?.branch) ??
+          selectedThreadProject?.title ??
+          gt`Repositories`)
+        : (gitStatus.data?.refName ?? selectedThread?.branch ?? gt`Detached HEAD`);
+  const currentStatusSummary =
+    repository !== undefined
+      ? gitStatus.data?.isRepo
+        ? `${gitStatus.data.refName ?? gt`Detached HEAD`} · ${statusSummary(gitStatus.data, m)}`
+        : statusSummary(gitStatus.data, m)
+      : taskFolder !== null && trackedRepositoryCount > 0
+        ? gt`${plural(
+            { count: taskFolder.repositories.length },
+            {
+              one: part`${{ count: taskFolder.repositories.length }} repository worktree`,
+              other: part`${{ count: taskFolder.repositories.length }} repository worktrees`,
+            },
+          )}`
+        : trackedRepositoryCount > 0
+          ? gt`${plural(
+              { count: trackedRepositoryCount },
+              {
+                one: part`${{ count: trackedRepositoryCount }} repository`,
+                other: part`${{ count: trackedRepositoryCount }} repositories`,
+              },
+            )}`
+          : statusSummary(gitStatus.data, m);
+  const currentWorktreePath = repository === undefined ? selectedThreadWorktreePath : null;
   const gitOperationLabel = gitState.gitOperationLabel;
   const busy = gitOperationLabel !== null;
-  const isRepo = gitStatus.data?.isRepo ?? true;
   const hasPrimaryRemote = gitStatus.data?.hasPrimaryRemote ?? false;
   const isDefaultRef = gitStatus.data?.isDefaultRef ?? false;
 
-  const menuItems = useMemo(
-    () => (isRepo ? buildMenuItems(gitStatus.data, busy, hasPrimaryRemote) : []),
-    [busy, gitStatus.data, hasPrimaryRemote, isRepo],
+  const menuItems = isRepo ? buildMenuItems(gitStatus.data, busy, hasPrimaryRemote, m) : [];
+
+  const sheetMenuItems = menuItems.map((item) => ({
+    item: {
+      ...item,
+      disabled: item.disabled || (!canWriteSourceControl && item.kind !== "open_pr"),
+    },
+    disabledReason:
+      !canWriteSourceControl && item.kind !== "open_pr"
+        ? gt`This connection cannot change source control.`
+        : getGitActionDisabledReason(
+            {
+              item,
+              gitStatus: gitStatus.data,
+              isBusy: busy,
+              hasOriginRemote: hasPrimaryRemote,
+            },
+            m,
+          ),
+  }));
+
+  const term = changeRequestTermKind(
+    sourceControlClients.get(gitStatus.data?.sourceControlProvider?.kind).changeRequest,
   );
 
-  const sheetMenuItems = useMemo(
-    () =>
-      menuItems.map((item) => ({
-        item,
-        disabledReason: getGitActionDisabledReason({
-          item,
-          gitStatus: gitStatus.data,
-          isBusy: busy,
-          hasOriginRemote: hasPrimaryRemote,
-        }),
-      })),
-    [busy, gitStatus.data, hasPrimaryRemote, menuItems],
-  );
-
-  useEffect(() => {
-    void gitActions.refreshSelectedThreadGitStatus({ quiet: true });
-  }, [gitActions]);
-
-  const openExistingPr = useCallback(async () => {
+  const openExistingPr = async () => {
     const prUrl = gitStatus.data?.pr?.state === "open" ? gitStatus.data.pr.url : null;
     if (!prUrl) {
-      Alert.alert("No open PR", "This branch does not have an open pull request.");
+      Dialog.alert(
+        gt`${select(
+          { term },
+          {
+            mr: "No open MR",
+            cr: "No open change request",
+            other: "No open PR",
+          },
+        )}`,
+        gt`${select(
+          { term },
+          {
+            mr: "This branch does not have an open merge request.",
+            cr: "This branch does not have an open change request.",
+            other: "This branch does not have an open pull request.",
+          },
+        )}`,
+      );
       return;
     }
-    if (!(await tryOpenExternalUrl(prUrl, "pull-request"))) {
-      Alert.alert("Unable to open PR", "The pull request could not be opened.");
+    if (!(await openPullRequest(prUrl))) {
+      Dialog.alert(
+        gt`${select(
+          { term },
+          {
+            mr: "Unable to open MR",
+            cr: "Unable to open change request",
+            other: "Unable to open PR",
+          },
+        )}`,
+        gt`${select(
+          { term },
+          {
+            mr: "The merge request could not be opened.",
+            cr: "The change request could not be opened.",
+            other: "The pull request could not be opened.",
+          },
+        )}`,
+      );
     }
-  }, [gitStatus.data]);
+  };
 
-  const runActionWithPrompt = useCallback(
-    async (input: GitActionRequestInput) => {
-      const confirmableAction =
-        input.action === "push" ||
-        input.action === "create_pr" ||
-        input.action === "commit_push" ||
-        input.action === "commit_push_pr"
-          ? input.action
-          : null;
-      const branchName = gitStatus.data?.refName;
-      if (
-        branchName &&
-        confirmableAction &&
-        !input.featureBranch &&
-        requiresDefaultBranchConfirmation(input.action, isDefaultRef)
-      ) {
+  const runActionWithPrompt = async (input: GitActionRequestInput) => {
+    if (!canWriteSourceControl) return;
+    const confirmableAction =
+      input.action === "push" ||
+      input.action === "create_pr" ||
+      input.action === "commit_push" ||
+      input.action === "commit_push_pr"
+        ? input.action
+        : null;
+    const branchName = gitStatus.data?.refName;
+    if (
+      branchName &&
+      confirmableAction &&
+      !input.featureBranch &&
+      requiresDefaultBranchConfirmation(input.action, isDefaultRef)
+    ) {
+      presentRoute(() =>
         navigation.navigate("GitConfirm", {
           environmentId: String(environmentId),
           threadId: String(threadId),
+          ...repositoryParams,
           confirmAction: confirmableAction,
-          branchName,
-          includesCommit: String(
-            input.action === "commit_push" || input.action === "commit_push_pr",
-          ),
-        });
-        return;
-      }
+        }),
+      );
+      return;
+    }
 
-      if (!isInspector) {
-        navigation.goBack();
-      }
-      await gitActions.onRunSelectedThreadGitAction(input);
-    },
-    [environmentId, gitActions, gitStatus.data, isDefaultRef, isInspector, navigation, threadId],
-  );
+    // Close a sheet so the thread shows the action's progress.
+    if (!isInspector) navigation.goBack();
+    else closeInspectorSheet?.();
+    await gitActions.onRunSelectedThreadGitAction(input);
+  };
 
-  const onPressMenuItem = useCallback(
-    async (item: (typeof menuItems)[number]) => {
-      if (item.disabled) return;
-      if (item.kind === "open_pr") {
-        await openExistingPr();
-        return;
-      }
-      if (item.dialogAction === "commit") {
+  const onPressMenuItem = async (item: (typeof menuItems)[number]) => {
+    if (item.disabled) return;
+    if (item.kind === "open_pr") {
+      await openExistingPr();
+      return;
+    }
+    if (!canWriteSourceControl) return;
+    if (item.dialogAction === "commit") {
+      presentRoute(() =>
         navigation.navigate("GitCommit", {
           environmentId: String(environmentId),
           threadId: String(threadId),
-        });
-        return;
-      }
-      if (item.dialogAction === "push") {
-        await runActionWithPrompt({ action: "push" });
-        return;
-      }
-      if (item.dialogAction === "create_pr") {
-        await runActionWithPrompt({ action: "create_pr" });
-      }
-    },
-    [environmentId, openExistingPr, navigation, runActionWithPrompt, threadId],
-  );
+          ...repositoryParams,
+        }),
+      );
+      return;
+    }
+    if (item.dialogAction === "push") {
+      await runActionWithPrompt({ action: "push" });
+      return;
+    }
+    if (item.dialogAction === "create_pr") {
+      await runActionWithPrompt({ action: "create_pr" });
+    }
+  };
 
-  // Status facts live on the relevant rows instead of crowding the header
-  // subtitle: files changed → Commit, ahead → Push, PR → View PR, behind → Pull.
-  const rowStatusDetail = useCallback(
-    (item: (typeof menuItems)[number]): string | undefined => {
-      const status = gitStatus.data;
-      if (status == null) {
-        return undefined;
-      }
-      if (item.dialogAction === "commit" && status.hasWorkingTreeChanges) {
-        const fileCount = status.workingTree?.files.length ?? 0;
-        return `${fileCount} file${fileCount === 1 ? "" : "s"} changed`;
-      }
-      if (item.dialogAction === "push" && (status.aheadCount ?? 0) > 0) {
-        const ahead = status.aheadCount ?? 0;
-        return `${ahead} commit${ahead === 1 ? "" : "s"} ahead`;
-      }
-      if (item.kind === "open_pr" && status.pr?.number != null) {
-        return `PR #${status.pr.number} ${status.pr.state ?? "open"}`;
-      }
+  const rowStatusDetail = (item: (typeof menuItems)[number]): string | undefined => {
+    const status = gitStatus.data;
+    if (status == null) {
       return undefined;
-    },
-    [gitStatus.data, menuItems],
-  );
+    }
+    if (item.dialogAction === "commit" && status.hasWorkingTreeChanges) {
+      const fileCount = status.workingTree?.fileCount ?? status.workingTree?.files.length ?? 0;
+      return gt`${plural(
+        { count: fileCount },
+        {
+          one: part`${{ count: fileCount }} file changed`,
+          other: part`${{ count: fileCount }} files changed`,
+        },
+      )}`;
+    }
+    if (item.dialogAction === "push" && (status.aheadCount ?? 0) > 0) {
+      const ahead = status.aheadCount ?? 0;
+      return gt`${plural(
+        { count: ahead },
+        {
+          one: part`${{ count: ahead }} commit ahead`,
+          other: part`${{ count: ahead }} commits ahead`,
+        },
+      )}`;
+    }
+    if (item.kind === "open_pr" && status.pr?.number != null) {
+      return gt`${select(
+        { term },
+        {
+          mr: part`MR #${{ number: status.pr.number }} ${select(
+            { state: status.pr.state ?? "open" },
+            {
+              open: "open",
+              closed: "closed",
+              merged: "merged",
+              other: part`${{ state: status.pr.state ?? "open" }}`,
+            },
+          )}`,
+          cr: part`change request #${{ number: status.pr.number }} ${select(
+            { state: status.pr.state ?? "open" },
+            {
+              open: "open",
+              closed: "closed",
+              merged: "merged",
+              other: part`${{ state: status.pr.state ?? "open" }}`,
+            },
+          )}`,
+          other: part`PR #${{ number: status.pr.number }} ${select(
+            { state: status.pr.state ?? "open" },
+            {
+              open: "open",
+              closed: "closed",
+              merged: "merged",
+              other: part`${{ state: status.pr.state ?? "open" }}`,
+            },
+          )}`,
+        },
+      )}`;
+    }
+    return undefined;
+  };
 
   const behindCount = gitStatus.data?.behindCount ?? 0;
 
-  // Deterministic pull-to-refresh state. Tying RefreshControl to the query's
-  // isPending flag left the spinner stuck (the status query reports pending
-  // during quiet background refreshes too).
-  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
-  const handlePullRefresh = useCallback(async () => {
-    setIsPullRefreshing(true);
-    try {
-      await gitActions.refreshSelectedThreadGitStatus();
-    } finally {
-      setIsPullRefreshing(false);
+  const openRepository = (section: ThreadRepositorySection) => {
+    const params = {
+      environmentId: String(environmentId),
+      threadId: String(threadId),
+      repositoryCwd: section.cwd,
+      repositoryName: section.name,
+    };
+    // A sheet swaps in place, so closing the repository or running an action lands on the thread.
+    if (presentation === "sheet") {
+      navigation.dispatch(StackActions.replace("GitOverview", params));
+    } else {
+      presentRoute(() => navigation.dispatch(StackActions.push("GitOverview", params)));
     }
-  }, [gitActions]);
+  };
+
+  // Background refreshes also report pending; using that query flag would stick the RefreshControl spinner.
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    await gitActions.refreshSelectedThreadGitStatus();
+    setIsRefreshing(false);
+  };
 
   const content = (
-    <ScrollView
+    <NativeScrollView
+      nestedScrollEnabled
+      alwaysBounceVertical
       className="flex-1 bg-screen"
-      contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
+      contentInsetAdjustmentBehavior="automatic"
       showsVerticalScrollIndicator={false}
-      contentInset={{ bottom: Math.max(insets.bottom, 18) + 18 }}
       contentContainerStyle={{
-        paddingHorizontal: isInspector ? 12 : 20,
+        ...groupedListInsets(isInspector),
         paddingTop: 8,
-        gap: 14,
+        paddingBottom: Math.max(insets.bottom, 18) + 18,
       }}
       refreshControl={
-        <RefreshControl refreshing={isPullRefreshing} onRefresh={() => void handlePullRefresh()} />
+        <RefreshControl refreshing={isRefreshing} onRefresh={() => void handleRefresh()} />
       }
     >
-      <View
-        className={
-          isInspector
-            ? "overflow-hidden rounded-2xl border border-border bg-card px-3 py-1"
-            : "overflow-hidden rounded-[22px] border border-border bg-card px-4 py-1"
-        }
-      >
-        {sheetMenuItems.map(({ item, disabledReason }, index) => (
-          <View key={`${item.id}-${item.label}`}>
-            {index > 0 ? <View className="ml-12 h-px bg-border" /> : null}
-            <SheetListRow
+      {repository === undefined && linkedPrLines.length > 0 ? (
+        <ListSection
+          title={gt`${select(
+            { term: changeRequestTermKind(linkedPrActions.terminology) },
+            {
+              mr: "Linked merge requests",
+              cr: "Linked change requests",
+              other: "Linked pull requests",
+            },
+          )}`}
+        >
+          {linkedPrLines.map((line, index) => (
+            <LinkedPullRequestRow
+              key={linkedPullRequestKey(line)}
+              line={line}
+              separator={index < linkedPrLines.length - 1}
+              surfaceClassName="text-grouped-card"
+              openPullRequest={openPullRequest}
+              actions={linkedPrActions}
+            />
+          ))}
+        </ListSection>
+      ) : null}
+
+      {sheetMenuItems.length > 0 || behindCount > 0 ? (
+        <ListSection>
+          {sheetMenuItems.map(({ item, disabledReason }) => (
+            <ListRow
+              key={`${item.id}-${item.label}`}
               icon={menuItemIconName(item.icon)}
-              title={item.label}
-              subtitle={disabledReason ?? rowStatusDetail(item)}
+              label={item.label}
+              description={disabledReason ?? rowStatusDetail(item)}
               disabled={item.disabled}
               onPress={() => void onPressMenuItem(item)}
             />
-          </View>
-        ))}
-        {behindCount > 0 ? (
-          <>
-            <View className="ml-12 h-px bg-border" />
-            <SheetListRow
+          ))}
+          {behindCount > 0 ? (
+            <ListRow
               icon="arrow.down.circle"
-              title="Pull latest"
-              subtitle={`${behindCount} commit${behindCount === 1 ? "" : "s"} behind upstream`}
-              disabled={busy || !isRepo}
+              label={gt`Pull latest`}
+              description={
+                canWriteSourceControl
+                  ? gt`${plural(
+                      { count: behindCount },
+                      {
+                        one: part`${{ count: behindCount }} commit behind upstream`,
+                        other: part`${{ count: behindCount }} commits behind upstream`,
+                      },
+                    )}`
+                  : gt`This connection cannot change source control.`
+              }
+              disabled={!canWriteSourceControl || busy || !isRepo}
               onPress={() => void gitActions.onPullSelectedThreadBranch()}
             />
-          </>
-        ) : null}
-        <View className="ml-12 h-px bg-border" />
-        <SheetListRow
-          icon="text.bubble"
-          title="Review changes"
-          subtitle="Inspect turn diffs, worktree changes, and base branch diff"
-          disabled={busy || !isRepo}
-          onPress={() => {
-            const params = { environmentId, threadId };
-            navigation.dispatch(
-              resolveGitOverviewReviewNavigationAction(presentation) === "replace"
-                ? StackActions.replace("ThreadReview", params)
-                : CommonActions.navigate("ThreadReview", params),
-            );
-          }}
-        />
-        <View className="ml-12 h-px bg-border" />
-        <SheetListRow
-          icon="point.topleft.down.curvedto.point.bottomright.up"
-          title="Branches & worktrees"
-          subtitle="Switch branch, create branch, or move to a worktree"
-          disabled={busy || !isRepo}
-          onPress={() =>
-            navigation.navigate("GitBranches", {
-              environmentId: String(environmentId),
-              threadId: String(threadId),
-            })
-          }
-        />
-      </View>
+          ) : null}
+        </ListSection>
+      ) : null}
 
-      {currentWorktreePath ? <MetaCard label="Worktree" value={currentWorktreePath} /> : null}
-    </ScrollView>
-  );
-
-  if (isInspector && Platform.OS === "ios") {
-    return (
-      <View collapsable={false} className="flex-1 border-l border-border bg-sheet">
-        <ScreenStack style={{ flex: 1 }}>
-          <Screen
-            activityState={2}
-            enabled
-            isNativeStack
-            screenId="thread-git-inspector-native"
-            scrollEdgeEffects={HEADER_SCROLL_EDGE_EFFECTS}
-            style={{ backgroundColor: sheetColor, flex: 1 }}
-          >
-            {content}
-            <ScreenStackHeaderConfig
-              backgroundColor="rgba(0,0,0,0)"
-              color={foregroundColor}
-              hideBackButton
-              hideShadow={false}
-              navigationItemStyle="editor"
-              title={currentBranchLabel}
-              titleColor={foregroundColor}
-              titleFontSize={17}
-              titleFontWeight="700"
-              translucent
-            />
-          </Screen>
-        </ScreenStack>
-      </View>
-    );
-  }
-
-  if (Platform.OS === "ios") {
-    // Compact form sheet: a plain screen presented as formSheet never renders a
-    // stack header, so — like the Settings sheet — the header must come from a
-    // nested native stack INSIDE the sheet. This reuses the exact structure of the
-    // inspector branch below: branch as the title, status summary as the native
-    // subtitle, refresh as a header button.
-    return (
-      <View collapsable={false} className="flex-1 bg-sheet">
-        <ScreenStack style={{ flex: 1 }}>
-          <Screen
-            activityState={2}
-            enabled
-            isNativeStack
-            screenId="thread-git-sheet-native"
-            scrollEdgeEffects={HEADER_SCROLL_EDGE_EFFECTS}
-            style={{ backgroundColor: sheetColor, flex: 1 }}
-          >
-            {content}
-            <ScreenStackHeaderConfig
-              backgroundColor="rgba(0,0,0,0)"
-              color={foregroundColor}
-              hideBackButton
-              hideShadow={false}
-              navigationItemStyle="editor"
-              title={currentBranchLabel}
-              titleColor={foregroundColor}
-              titleFontSize={18}
-              titleFontWeight="800"
-              translucent
-            />
-          </Screen>
-        </ScreenStack>
-      </View>
-    );
-  }
-
-  return (
-    <View
-      collapsable={false}
-      className={isInspector ? "flex-1 border-l border-border bg-sheet" : "flex-1 bg-sheet"}
-    >
-      {isInspector ? (
-        <View
-          style={{
-            minHeight: props.headerInset ?? 0,
-            paddingTop: props.headerInset ?? 0,
-          }}
+      {listsRepositories ? (
+        <ThreadRepositoryRows
+          threadRef={threadRef}
+          projectId={selectedThreadProject.id}
+          threadCwd={selectedThreadCwd}
+          taskFolder={taskFolder}
+          reachesTracked={reachesTracked}
+          onTaskFolderChange={taskFolderQuery.refresh}
+          explainsEmpty={!isRepo}
+          onOpen={openRepository}
         />
       ) : null}
 
-      {isInspector ? (
-        <View className="gap-1 border-b border-border px-4 pb-4 pt-3">
-          <Pressable
-            className={
-              busy
-                ? "absolute right-3 top-4 z-[1] h-9 w-9 items-center justify-center rounded-full bg-subtle opacity-[0.45]"
-                : "absolute right-3 top-4 z-[1] h-9 w-9 items-center justify-center rounded-full bg-subtle"
-            }
-            disabled={busy}
-            onPress={() => void gitActions.refreshSelectedThreadGitStatus()}
-          >
-            <SymbolView
-              name="arrow.clockwise"
-              size={16}
-              tintColor={iconColor}
-              type="monochrome"
-              weight="medium"
+      {repository === undefined || isPinnedRepository ? (
+        <ListSection>
+          {repository === undefined ? (
+            <>
+              <ListRow
+                icon="text.bubble"
+                label={gt`Review changes`}
+                description={
+                  trackedRepositoryCount > 0
+                    ? gt`Inspect turn diffs`
+                    : gt`Inspect changes, uncommitted edits, and turn diffs`
+                }
+                disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
+                onPress={() => {
+                  const params = { environmentId, threadId };
+                  if (presentation === "sheet") {
+                    navigation.dispatch(StackActions.replace("ThreadReview", params));
+                  } else {
+                    presentRoute(() =>
+                      navigation.dispatch(CommonActions.navigate("ThreadReview", params)),
+                    );
+                  }
+                }}
+              />
+              <ListRow
+                icon="point.topleft.down.curvedto.point.bottomright.up"
+                label={gt`Branches & worktrees`}
+                description={
+                  canChangeThreadBranch
+                    ? gt`Switch branch, create branch, or move to a worktree`
+                    : gt`View branches and worktrees`
+                }
+                disabled={busy || !isRepo}
+                onPress={() =>
+                  presentRoute(() =>
+                    navigation.navigate("GitBranches", {
+                      environmentId: String(environmentId),
+                      threadId: String(threadId),
+                    }),
+                  )
+                }
+              />
+              {linkedPrActions.canLink ? (
+                <ListRow
+                  icon="link"
+                  label={gt`${select(
+                    { term: changeRequestTermKind(linkedPrActions.terminology) },
+                    {
+                      mr: "Link merge request",
+                      cr: "Link change request",
+                      other: "Link pull request",
+                    },
+                  )}`}
+                  description={gt`${select(
+                    { term: changeRequestTermKind(linkedPrActions.terminology) },
+                    {
+                      mr: "Attach a merge request by URL or number",
+                      cr: "Attach a change request by URL or number",
+                      other: "Attach a pull request by URL or number",
+                    },
+                  )}`}
+                  onPress={linkedPrActions.promptLink}
+                />
+              ) : null}
+            </>
+          ) : isPinnedRepository ? (
+            <ListRow
+              icon="pin.slash"
+              label={gt`Remove from this thread`}
+              description={gt`The repository stays tracked by the project`}
+              disabled={busy}
+              onPress={() => {
+                unpinRepositoryFromThread(threadRef, repository.key);
+                navigation.goBack();
+              }}
             />
-          </Pressable>
-          <Text className="text-xs font-t3-bold tracking-[1px] uppercase text-foreground-muted">
-            Repository
-          </Text>
-          <Text className="pr-10 text-xl font-t3-bold">{currentBranchLabel}</Text>
-          <Text className="text-foreground-secondary text-sm font-medium leading-normal">
-            {currentStatusSummary}
-          </Text>
-        </View>
-      ) : (
-        <AndroidSheetHeader
-          title={currentBranchLabel}
-          subtitle={currentStatusSummary}
-          onBack={() => navigation.goBack()}
-          actions={[
-            {
-              accessibilityLabel: "Refresh repository status",
-              disabled: busy,
-              icon: "arrow.clockwise",
-              onPress: () => void gitActions.refreshSelectedThreadGitStatus(),
-            },
-          ]}
-        />
-      )}
+          ) : null}
+        </ListSection>
+      ) : null}
 
-      {content}
-    </View>
+      {currentWorktreePath ? (
+        <ListSection title={gt`Worktree`}>
+          <Text selectable textRole="footnote" className="p-4 text-foreground-muted">
+            {currentWorktreePath}
+          </Text>
+        </ListSection>
+      ) : null}
+    </NativeScrollView>
+  );
+
+  const refresh = {
+    accessibilityLabel: gt`Refresh repository status`,
+    disabled: busy || isRefreshing,
+    onPress: () => void handleRefresh(),
+  };
+
+  return (
+    <SheetPane surface={isInspector ? "screen" : "sheet"}>
+      <AppBar
+        title={currentBranchLabel}
+        subtitle={currentStatusSummary}
+        hideBottomBorder={!isInspector}
+        onClose={isInspector ? undefined : () => navigation.goBack()}
+        refresh={refresh}
+      />
+      <ScreenContent insetHorizontal={isInspector ? true : undefined}>{content}</ScreenContent>
+    </SheetPane>
   );
 }

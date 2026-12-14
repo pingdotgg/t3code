@@ -1,90 +1,57 @@
-import { describe, expect, it } from "vite-plus/test";
-
-import type { ResourceTelemetryProcess } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  resourceHistoryBarHeight,
-  resourceHistoryCpuScaleMax,
-  shouldShowResourceMonitorRetry,
-  visibleResourceTelemetryProcesses,
+  formatCpuPercent,
+  formatCpuTime,
+  formatDurationMicros,
+  formatDurationSeconds,
 } from "./ResourceTelemetryDiagnostics.logic";
 
-const process = (pid: number, ppid: number, depth: number): ResourceTelemetryProcess => ({
-  identity: { pid, startTimeMs: pid * 1_000 },
-  ppid,
-  childPids: [],
-  depth,
-  name: `process-${pid}`,
-  command: `process-${pid}`,
-  status: "Running",
-  category: pid === 1 ? "server" : "server-child",
-  cpuPercent: 0,
-  cpuTimeMs: 0,
-  residentBytes: 0,
-  peakResidentBytes: 0,
-  virtualBytes: 0,
-  ioReadBytes: 0,
-  ioWriteBytes: 0,
-  ioReadBytesPerSecond: 0,
-  ioWriteBytesPerSecond: 0,
-  ioSemantics: "storage",
-  runTimeMs: 0,
-  firstSeenAt: DateTime.makeUnsafe(0),
-  lastSeenAt: DateTime.makeUnsafe(0),
+const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
+vi.mock("../../i18n/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../i18n/runtime")>()),
+  getFormattingLocale: () => runtime.formattingLocale,
+}));
+
+afterEach(() => {
+  runtime.formattingLocale = "en";
 });
 
-describe("shouldShowResourceMonitorRetry", () => {
-  it("allows retry when the initial telemetry request fails before a snapshot", () => {
-    expect(
-      shouldShowResourceMonitorRetry({
-        nativeStatus: null,
-        error: "Resource monitor is unavailable.",
-      }),
-    ).toBe(true);
+describe("formatCpuPercent", () => {
+  it("uses the app language's decimal separator", () => {
+    runtime.formattingLocale = "de";
+    expect(formatCpuPercent(12.34)).toBe("12,3");
   });
 
-  it("does not show retry for an initial load without an error or a healthy snapshot", () => {
-    expect(shouldShowResourceMonitorRetry({ nativeStatus: null, error: null })).toBe(false);
-    expect(shouldShowResourceMonitorRetry({ nativeStatus: "healthy", error: null })).toBe(false);
+  it("keeps toFixed rounding and skips digit grouping", () => {
+    expect(formatCpuPercent(0.15)).toBe((0.15).toFixed(1));
+    expect(formatCpuPercent(1234.56)).toBe("1234.6");
   });
 });
 
-describe("resourceHistoryBarHeight", () => {
-  it("renders an exactly zero sample with no visible bar", () => {
-    expect(resourceHistoryBarHeight({ value: 0, max: 100, minimumVisiblePercent: 2 })).toBe(0);
+describe("formatCpuTime", () => {
+  it("uses the app language's decimal separator", () => {
+    runtime.formattingLocale = "de";
+    expect(formatCpuTime(1.5)).toBe("1,50s");
+    expect(formatCpuTime(150)).toBe("2,50m");
   });
 
-  it("keeps nonzero samples visible without changing proportional heights", () => {
-    expect(resourceHistoryBarHeight({ value: 0.5, max: 100, minimumVisiblePercent: 2 })).toBe(2);
-    expect(resourceHistoryBarHeight({ value: 50, max: 100, minimumVisiblePercent: 2 })).toBe(50);
-  });
-});
-
-describe("resourceHistoryCpuScaleMax", () => {
-  it("scales average bars independently of brief peak spikes", () => {
-    const buckets = [
-      { avgCpuPercent: 1, maxCpuPercent: 100 },
-      { avgCpuPercent: 8, maxCpuPercent: 8 },
-    ];
-    expect(resourceHistoryCpuScaleMax(buckets)).toBe(8);
+  it("drops whole-number decimals and picks the unit after rounding", () => {
+    expect(formatCpuTime(12)).toBe("12s");
+    expect(formatCpuTime(59.97)).toBe("1m");
+    expect(formatCpuTime(5_400)).toBe("1.50h");
   });
 });
 
-describe("visibleResourceTelemetryProcesses", () => {
-  it("hides descendants by parentage even when rows are not depth-first", () => {
-    const processes = [
-      process(1, 0, 0),
-      process(10, 0, 0),
-      process(2, 1, 1),
-      process(11, 10, 1),
-      process(3, 2, 2),
-    ];
+describe("duration formatters", () => {
+  it("uses the app language's decimal separator", () => {
+    runtime.formattingLocale = "de";
+    expect(formatDurationMicros(1_500)).toBe("1,50 ms");
+    expect(formatDurationSeconds(2.25)).toBe("2,25");
+  });
 
-    expect(visibleResourceTelemetryProcesses(processes, new Set(["1:1000"]))).toEqual([
-      processes[0],
-      processes[1],
-      processes[3],
-    ]);
+  it("drops whole-number decimals", () => {
+    expect(formatDurationMicros(2_000)).toBe("2 ms");
+    expect(formatDurationMicros(1_999_999)).toBe("2 s");
   });
 });

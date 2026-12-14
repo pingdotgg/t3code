@@ -1,146 +1,161 @@
+import type { Element, Root } from "hast";
 import { describe, expect, it } from "vite-plus/test";
 
-import { splitPullRequestBody } from "./pullRequestMarkdown.logic";
+import { wordsHast } from "~/markdown/wordsHast";
+import {
+  pullRequestCommentPreview,
+  pullRequestFootnoteExtensions,
+  pullRequestMarkdownExtensions,
+  splitPullRequestBody,
+  type PullRequestBodySegment,
+} from "./pullRequestMarkdown.logic";
 
-describe("pull request body segmentation", () => {
-  it("keeps a plain body as a single markdown run", () => {
-    expect(splitPullRequestBody("## What changed\n\nSome prose.")).toEqual([
-      { id: "markdown:0", kind: "markdown", text: "## What changed\n\nSome prose." },
+function links(markdown: string) {
+  const extensions = pullRequestMarkdownExtensions({
+    provider: "github",
+    url: "https://github.com/team/repo/pull/8",
+  });
+  const tree = wordsHast(markdown, {
+    math: false,
+    breaks: false,
+    escapeHtml: false,
+    insights: false,
+    extensions,
+  });
+  const found: Array<[string, unknown, unknown]> = [];
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName === "a") {
+        const label = child.children[0];
+        found.push([
+          label?.type === "text" ? label.value : "",
+          child.properties.href,
+          child.properties.dataPullRequestAutolink,
+        ]);
+      }
+      visit(child);
+    }
+  };
+  visit(tree);
+  return found;
+}
+
+function renderFootnotes(segment: PullRequestBodySegment) {
+  if (segment.kind !== "markdown") return { anchors: [], text: "" };
+  const tree = wordsHast(segment.text, {
+    math: false,
+    breaks: false,
+    escapeHtml: false,
+    insights: false,
+    extensions: pullRequestFootnoteExtensions(undefined, segment.footnotes!),
+  });
+  const anchors: Array<[unknown, unknown]> = [];
+  let text = "";
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type === "text") text += child.value;
+      if (child.type !== "element") continue;
+      if (child.tagName === "a") anchors.push([child.properties.id, child.properties.href]);
+      visit(child);
+    }
+  };
+  visit(tree);
+  return { anchors, text };
+}
+
+describe("splitPullRequestBody", () => {
+  it("numbers footnotes across lifted video once, from one trailing section", () => {
+    const body = [
+      "See[^a].",
+      "https://example.com/demo.mp4",
+      "    npm test",
+      "Also[^b] and[^a] [docs](https://example.com).",
+      "> [^a]: First note",
+      "- [^b]: Second note",
+    ].join("\n\n");
+    const segments = splitPullRequestBody(body);
+    expect(segments.map((segment) => [segment.kind, segment.footnotes])).toEqual([
+      ["markdown", "omit"],
+      ["attachment", undefined],
+      ["markdown", "omit-seeded"],
+      ["markdown", "only"],
     ]);
+    const rendered = segments.map(renderFootnotes);
+    expect(rendered[0]!.anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+    ]);
+    expect(rendered[2]!.anchors).toEqual([
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+      ["user-content-user-content-fnref-1-2", "#user-content-fn-1"],
+      [undefined, "https://example.com"],
+    ]);
+    expect(rendered[2]!.text).toContain("npm test");
+    expect(rendered[3]!.anchors.map(([, href]) => href)).toEqual([
+      "#user-content-fnref-1",
+      "#user-content-fnref-1-2",
+      "#user-content-fnref-2",
+    ]);
+    expect(rendered[3]!.text).toContain("First note");
+    expect(rendered[3]!.text).toContain("Second note");
+
+    const after = segments[2];
+    const offset =
+      after?.kind === "markdown" ? after.sourceOffset + after.text.indexOf("Also") : -1;
+    expect(offset).toBe(body.indexOf("Also"));
   });
 
-  // GitHub writes a dropped image into the body as an `<img>` tag, so a bare attachment link on
-  // its own line is the shape it uses for a video — every one sampled in the wild was one.
-  it("lifts a dropped video out and keeps the prose around it", () => {
-    expect(
-      splitPullRequestBody(
-        "Before\n\nhttps://github.com/user-attachments/assets/2f8c1a90-1b2c-4d5e-8f90-abcdef123456\n\nAfter",
-      ),
-    ).toEqual([
-      { id: "markdown:0", kind: "markdown", text: "Before" },
-      {
-        id: "attachment:1",
-        kind: "attachment",
-        url: "https://github.com/user-attachments/assets/2f8c1a90-1b2c-4d5e-8f90-abcdef123456",
-        media: "video",
-      },
-      { id: "markdown:2", kind: "markdown", text: "After" },
+  it("numbers a footnote cited in a media table cell where the cell sits", () => {
+    const table = ["<table>", "<tr><td>", "", "Before[^a]", "", "</td><td>", ""];
+    const video = ["https://example.com/after.mp4", "", "</td></tr>", "</table>", ""];
+    const body = [...table, ...video, "Then[^b].", "", "[^a]: First", "", "[^b]: Second"];
+    const segments = splitPullRequestBody(body.join("\n"));
+    const cell = segments[0]?.kind === "table" ? segments[0].rows[0]![0]!.segments[0]! : null;
+    expect(renderFootnotes(cell!).anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
     ]);
-  });
-
-  it("names a bare link to a video file a video", () => {
-    expect(splitPullRequestBody("https://example.com/demo.mp4?raw=1")).toEqual([
-      {
-        id: "attachment:0",
-        kind: "attachment",
-        url: "https://example.com/demo.mp4?raw=1",
-        media: "video",
-      },
+    expect(renderFootnotes(segments[1]!).anchors).toEqual([
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
     ]);
-  });
+    expect(renderFootnotes(segments[2]!).text).toMatch(/First.*Second/su);
 
-  it("reads the source out of a video tag, including a multi-line one", () => {
-    expect(
-      splitPullRequestBody(
-        '<video controls>\n  <source src="https://example.com/a.webm">\n</video>',
-      ),
-    ).toEqual([
-      {
-        id: "attachment:0",
-        kind: "attachment",
-        url: "https://example.com/a.webm",
-        media: "video",
-      },
-    ]);
-  });
+    const cellOnly = [...table, ...video, "[^a]: First"].join("\n");
+    expect(renderFootnotes(splitPullRequestBody(cellOnly).at(-1)!).text).toContain("First");
 
-  it("leaves a dropped image as markdown so it still renders as an image", () => {
-    const body = "![shot](https://github.com/user-attachments/assets/2f8c1a90-1b2c-4d5e-8f90-ab)";
-    expect(splitPullRequestBody(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body },
-    ]);
-  });
-
-  it("leaves the img tag GitHub writes for a dropped image as markdown", () => {
-    const body =
-      '<img width="1414" alt="image" src="https://github.com/user-attachments/assets/7195f963-51a9-4331-be74-3e06be760422" />';
-    expect(splitPullRequestBody(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body },
-    ]);
-  });
-
-  it("leaves an ordinary link alone, whether it is bare or written as markdown", () => {
-    const body = "https://example.com/page\n\n[the docs](https://example.com/docs)";
-    expect(splitPullRequestBody(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body },
-    ]);
-  });
-
-  it("never lifts a link inside fenced code out of it", () => {
-    const body = "```\nhttps://example.com/demo.mp4\n```";
-    expect(splitPullRequestBody(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body },
-    ]);
-  });
-
-  it("does not let a different fence marker close an open fence", () => {
-    const body = "```\n~~~\nhttps://example.com/demo.mp4\n```";
-    expect(splitPullRequestBody(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body },
-    ]);
-  });
-
-  it("keeps a video tag that shares its line with prose as markdown", () => {
-    const body = 'Before <video src="https://example.com/a.mp4"></video> after';
-    expect(splitPullRequestBody(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body },
-    ]);
-  });
-
-  it("keeps the indentation that opens a code block", () => {
-    const body = "    const answer = 42;";
-    expect(splitPullRequestBody(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body },
-    ]);
-  });
-
-  it("treats an info-string fence as a nested opener, not a close", () => {
-    const body = "```\n```javascript\nhttps://example.com/demo.mp4\n```";
-    expect(splitPullRequestBody(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body },
-    ]);
-  });
-
-  it("leaves an indented code line alone even when it is only a video link", () => {
-    const body = "    https://example.com/demo.mp4";
-    expect(splitPullRequestBody(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body },
-    ]);
-  });
-
-  it("leaves an unclosed video tag as prose without eating the rest of the body", () => {
-    const body = ['<video src="https://example.com/a.mp4">', "still prose", "more prose"].join(
-      "\n",
+    // GitHub reads a cell with no blank lines as raw HTML, so it cites nothing.
+    const raw = ["<table>", "<tr><td>Before[^a]</td><td>", "", ...video, "Then[^a] and[^b]."];
+    const rawCell = splitPullRequestBody(
+      [...raw, "", "[^a]: First", "", "[^b]: Second"].join("\n"),
     );
-    expect(splitPullRequestBody(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body },
+    expect(rawCell[0]?.kind === "table" && rawCell[0].rows[0]![0]!.segments[0]).toMatchObject({
+      text: "Before[^a]",
+    });
+    expect(renderFootnotes(rawCell[1]!).anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
     ]);
   });
+});
 
-  it("stays linear when the body is full of unclosed video tags", () => {
-    const body = Array.from(
-      { length: 4_000 },
-      () => '<video src="https://example.com/a.mp4">',
-    ).join("\n");
-    const startedAt = performance.now();
-    expect(splitPullRequestBody(body)).toHaveLength(1);
-    expect(performance.now() - startedAt).toBeLessThan(1_000);
-  });
-
-  it("refuses a non-http source rather than making a link out of it", () => {
-    const body = '<video src="javascript:alert(1)"></video>';
-    expect(splitPullRequestBody(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body },
+describe("pullRequestMarkdownExtensions", () => {
+  it("links the host's references in prose and leaves links and code alone", () => {
+    expect(links("Fixes #12 in **abcdef1**. [#13](https://example.com) `#14`")).toEqual([
+      ["#12", "https://github.com/team/repo/issues/12", "reference"],
+      ["abcdef1", "https://github.com/team/repo/commit/abcdef1", "commit"],
+      ["#13", "https://example.com", undefined],
     ]);
+  });
+});
+
+describe("pullRequestCommentPreview", () => {
+  it.each([
+    ["<!-- hidden -->\n> [!WARNING]\n**Guard** [this](https://example.com).", "Guard this."],
+    [
+      '<a href="https://example.com"><img src="badge.svg" /></a>\n<strong>Tasks keep the wrong computer</strong>',
+      "Tasks keep the wrong computer",
+    ],
+    ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
+  ])("extracts readable text from %s", (body, expected, provider = "github") => {
+    expect(pullRequestCommentPreview(body, provider)).toBe(expected);
   });
 });

@@ -1,21 +1,23 @@
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@t3tools/contracts";
-import { nextTerminalId, resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabels";
+import { fileBasename, isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
+import { nextTerminalId } from "@t3tools/shared/terminalLabels";
+import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
+import { msg } from "gt-react-native";
 
-export {
-  getTerminalLabel,
-  nextTerminalId,
-  resolveTerminalSessionLabel,
-} from "@t3tools/shared/terminalLabels";
+import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { m, type MessageResolver } from "../../i18n/messages";
+
+export { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 
 export interface TerminalMenuSession {
   readonly terminalId: string;
   readonly cwd: string | null;
   readonly status: "starting" | "running" | "exited" | "error" | "closed";
   readonly hasRunningSubprocess: boolean;
-  /** Server-authoritative title with the same fallback rules as web. */
   readonly displayLabel: string;
   readonly updatedAt: string | null;
 }
@@ -32,60 +34,63 @@ export function basename(input: string | null): string | null {
   if (!input) {
     return null;
   }
-
-  const normalized = input.replace(/\/+$/, "");
-  if (normalized.length === 0) {
-    return "/";
+  // A backslash is a legal character in POSIX folder names, so only Windows paths split on it.
+  if (isWindowsAbsolutePath(input)) {
+    return fileBasename(input);
   }
-
-  const segments = normalized.split("/");
-  return segments[segments.length - 1] ?? normalized;
+  const normalized = input.replace(/\/+$/, "");
+  return normalized.length === 0 ? "/" : normalized.slice(normalized.lastIndexOf("/") + 1);
 }
 
-export function getTerminalStatusLabel(input: {
-  readonly status: TerminalMenuSession["status"];
-  readonly hasRunningSubprocess?: boolean;
-}): string {
+export function getTerminalStatusLabel(
+  input: {
+    readonly status: TerminalMenuSession["status"];
+    readonly hasRunningSubprocess?: boolean;
+  },
+  resolve: MessageResolver = m,
+): string {
   if (input.status === "running") {
-    return input.hasRunningSubprocess ? "Task running" : "Ready";
+    return input.hasRunningSubprocess
+      ? resolve(msg({ context: "terminal status" })`Task running`)
+      : resolve(msg({ context: "terminal status" })`Ready`);
   }
   if (input.status === "starting") {
-    return "Starting";
+    return resolve(msg({ context: "terminal status" })`Starting`);
   }
   if (input.status === "exited") {
-    return "Exited";
+    return resolve(msg({ context: "terminal status" })`Exited`);
   }
   if (input.status === "error") {
-    return "Error";
+    return resolve(msg({ context: "terminal status" })`Error`);
   }
 
-  return "Not started";
+  return resolve(msg({ context: "terminal status" })`Not started`);
 }
 
-/**
- * Picks an id for "open another shell". Counts the terminal screen already mounted
- * (`activeRouteTerminalId`) as occupied so an empty session list on the primary route
- * still advances to `term-2` instead of `replace`-navigating to the same `default` tab.
- */
+/** Count the mounted terminal before sessions load, or new-terminal navigation may replace it with itself. */
 export function nextOpenTerminalId(input: {
   readonly listedTerminalIds: ReadonlyArray<string>;
   readonly activeRouteTerminalId?: string | null;
+  readonly uniqueSuffix?: string;
 }): string {
   const listed = input.listedTerminalIds.filter((id) => id.trim().length > 0);
   const routeId = input.activeRouteTerminalId?.trim() ? input.activeRouteTerminalId : null;
 
   if (!routeId || listed.includes(routeId)) {
-    return nextTerminalId(listed);
+    return nextTerminalId(listed, input.uniqueSuffix);
   }
 
-  return nextTerminalId([...listed, routeId]);
+  return nextTerminalId([...listed, routeId], input.uniqueSuffix);
 }
 
-export function buildTerminalMenuSessions(input: {
-  readonly knownSessions: ReadonlyArray<KnownTerminalSession>;
-  readonly workspaceRoot: string | null;
-  readonly currentSession?: TerminalMenuSession | null;
-}): ReadonlyArray<TerminalMenuSession> {
+export function buildTerminalMenuSessions(
+  input: {
+    readonly knownSessions: ReadonlyArray<KnownTerminalSession>;
+    readonly workspaceRoot: string | null;
+    readonly currentSession?: TerminalMenuSession | null;
+  },
+  resolve: MessageResolver = m,
+): ReadonlyArray<TerminalMenuSession> {
   const sessionsById = new Map<string, TerminalMenuSession>();
 
   for (const session of input.knownSessions) {
@@ -102,7 +107,11 @@ export function buildTerminalMenuSessions(input: {
       cwd: session.state.summary?.cwd ?? input.workspaceRoot,
       status: session.state.status,
       hasRunningSubprocess: session.state.hasRunningSubprocess,
-      displayLabel: resolveTerminalSessionLabel(session.target.terminalId, session.state.summary),
+      displayLabel: resolveTerminalSessionLabel(
+        session.target.terminalId,
+        session.state.summary,
+        resolve,
+      ),
       updatedAt: session.state.updatedAt,
     });
   }
@@ -114,12 +123,7 @@ export function buildTerminalMenuSessions(input: {
   return Arr.sort(sessionsById.values(), terminalMenuSessionOrder);
 }
 
-/**
- * Picks the session to show after a terminal exits: the nearest live session
- * below the exited id (terminal n-1), falling back to the nearest one above.
- * Returns null when no other live session remains and the terminal UI should
- * be dismissed instead.
- */
+/** Returns null when no other live session remains; dismiss the terminal UI. */
 export function previousLiveTerminalId(input: {
   readonly sessions: ReadonlyArray<TerminalMenuSession>;
   readonly exitedTerminalId: string;
@@ -146,16 +150,13 @@ export function previousLiveTerminalId(input: {
 export function resolveProjectScriptTerminalId(input: {
   readonly existingTerminalIds: ReadonlyArray<string>;
   readonly hasRunningTerminal: boolean;
+  readonly uniqueSuffix?: string;
 }): string {
-  if (!input.hasRunningTerminal) {
+  if (!input.hasRunningTerminal && input.uniqueSuffix === undefined) {
     return DEFAULT_TERMINAL_ID;
   }
 
-  return nextTerminalId(input.existingTerminalIds);
-}
-
-export function projectScriptMenuLabel(script: ProjectScript): string {
-  return script.runOnWorktreeCreate ? `${script.name} (setup)` : script.name;
+  return nextTerminalId(input.existingTerminalIds, input.uniqueSuffix);
 }
 
 export function projectScriptMenuIcon(icon: ProjectScript["icon"]) {
@@ -165,4 +166,86 @@ export function projectScriptMenuIcon(icon: ProjectScript["icon"]) {
   if (icon === "build") return "hammer";
   if (icon === "debug") return "ladybug";
   return "play";
+}
+
+export interface ThreadTerminalMenuInput {
+  readonly canOpenTerminal: boolean;
+  readonly canOperateTerminal: boolean;
+  readonly projectScripts: ReadonlyArray<ProjectScript>;
+  readonly terminalSessions: ReadonlyArray<TerminalMenuSession>;
+  readonly onOpenTerminal: (terminalId?: string | null) => void;
+  readonly onOpenNewTerminal: () => void;
+  readonly onRunProjectScript: (script: ProjectScript) => Promise<void>;
+}
+
+export function buildThreadTerminalMenu(
+  props: ThreadTerminalMenuInput,
+  resolve: MessageResolver = m,
+): AppBarMenu | null {
+  if (!props.canOpenTerminal) return null;
+  const terminalItems: AppBarMenuItem[] = [
+    ...props.terminalSessions.map((session) => ({
+      id: `terminal-${session.terminalId}`,
+      title: session.displayLabel,
+      icon: "terminal",
+      subtitle: [
+        getTerminalStatusLabel(
+          {
+            status: session.status,
+            hasRunningSubprocess: session.hasRunningSubprocess,
+          },
+          resolve,
+        ),
+        basename(session.cwd),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      onPress: () => props.onOpenTerminal(session.terminalId),
+    })),
+    {
+      id: "terminal-new",
+      title: resolve(msg("Open new terminal")),
+      icon: "plus",
+      subtitle: resolve(msg("Start another shell for this thread")),
+      disabled: !props.canOperateTerminal,
+      onPress: props.onOpenNewTerminal,
+    },
+  ];
+  const scriptItems: AppBarMenuItem[] =
+    props.projectScripts.length > 0
+      ? props.projectScripts.map((script) => ({
+          id: `script-${script.id}`,
+          title: projectScriptMenuLabel(script, resolve),
+          icon: projectScriptMenuIcon(script.icon),
+          subtitle: script.command,
+          disabled: !props.canOperateTerminal,
+          onPress: () => void props.onRunProjectScript(script),
+        }))
+      : [
+          {
+            id: "script-none",
+            title: resolve(msg("No project scripts")),
+            icon: "play",
+            subtitle: resolve(msg("This project has no saved scripts yet")),
+            disabled: true,
+            onPress: () => {},
+          },
+        ];
+  return {
+    title: resolve(msg("Terminal")),
+    icon: "terminal",
+    separateBackground: false,
+    items: [
+      {
+        id: "terminals",
+        inline: true,
+        items: terminalItems,
+      },
+      {
+        id: "scripts",
+        inline: true,
+        items: scriptItems,
+      },
+    ],
+  };
 }

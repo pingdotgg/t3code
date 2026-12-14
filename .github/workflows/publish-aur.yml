@@ -37,6 +37,7 @@ concurrency:
 jobs:
   publish:
     name: Validate and publish
+    if: github.repository == 'pingdotgg/t3code'
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 30
     container:
@@ -47,7 +48,18 @@ jobs:
         run: pacman -Syu --noconfirm --needed git github-cli jq namcap openssh sudo
 
       - name: Checkout packaging sources
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Check nightly order
+        if: contains(inputs.release_tag, '-nightly.')
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        with:
+          retries: 3
+          script: |
+            const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
+            await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
 
       - name: Create unprivileged build user
         run: |

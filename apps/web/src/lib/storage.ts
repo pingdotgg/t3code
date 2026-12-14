@@ -6,7 +6,10 @@ export interface StateStorage<R = unknown> {
   removeItem: (name: string) => R;
 }
 
-export interface DebouncedStorage<R = unknown> extends StateStorage<R> {
+export interface DeferredStorage<TValue> {
+  getItem: (name: string) => string | null | Promise<string | null>;
+  setItem: (name: string, value: TValue) => void;
+  removeItem: (name: string) => void;
   flush: () => void;
 }
 
@@ -23,7 +26,7 @@ export function createMemoryStorage(): StateStorage {
   };
 }
 
-export function isStateStorage(
+function isStateStorage(
   storage: Partial<StateStorage> | null | undefined,
 ): storage is StateStorage {
   return (
@@ -36,17 +39,53 @@ export function isStateStorage(
 }
 
 export function resolveStorage(storage: Partial<StateStorage> | null | undefined): StateStorage {
-  return isStateStorage(storage) ? storage : createMemoryStorage();
+  if (!isStateStorage(storage)) return createMemoryStorage();
+  const fallback = createMemoryStorage();
+  const shadowedNames = new Set<string>();
+  return {
+    getItem: (name) => {
+      if (shadowedNames.has(name)) return fallback.getItem(name);
+      try {
+        return storage.getItem(name);
+      } catch {
+        return fallback.getItem(name);
+      }
+    },
+    setItem: (name, value) => {
+      try {
+        const result = storage.setItem(name, value);
+        shadowedNames.delete(name);
+        fallback.removeItem(name);
+        return result;
+      } catch {
+        shadowedNames.add(name);
+        fallback.setItem(name, value);
+        return undefined;
+      }
+    },
+    removeItem: (name) => {
+      fallback.removeItem(name);
+      try {
+        const result = storage.removeItem(name);
+        shadowedNames.delete(name);
+        return result;
+      } catch {
+        shadowedNames.add(name);
+        return undefined;
+      }
+    },
+  };
 }
 
-export function createDebouncedStorage(
+export function createDeferredStorage<TValue>(
   baseStorage: Partial<StateStorage> | null | undefined,
+  serialize: (value: TValue) => string,
   debounceMs: number = 300,
-): DebouncedStorage {
+): DeferredStorage<TValue> {
   const resolvedStorage = resolveStorage(baseStorage);
   const debouncedSetItem = new Debouncer(
-    (name: string, value: string) => {
-      resolvedStorage.setItem(name, value);
+    (name: string, value: TValue) => {
+      resolvedStorage.setItem(name, serialize(value));
     },
     { wait: debounceMs },
   );
@@ -58,6 +97,8 @@ export function createDebouncedStorage(
     },
     removeItem: (name) => {
       debouncedSetItem.cancel();
+      // cancel() leaves the captured value in Pacer's lastArgs.
+      debouncedSetItem.reset();
       resolvedStorage.removeItem(name);
     },
     flush: () => {

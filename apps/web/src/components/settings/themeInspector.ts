@@ -14,7 +14,7 @@ const THEME_PAINT_KIND_ORDER: ReadonlyArray<ThemePaintKind> = [
   "foreground",
 ];
 
-export const THEME_INSPECTOR_MATCH_ATTRIBUTE = "data-theme-inspector-match";
+const THEME_INSPECTOR_MATCH_ATTRIBUTE = "data-theme-inspector-match";
 
 const THEME_TOKEN_PROBE_ATTRIBUTE = "data-theme-token-probe";
 const THEME_TOKEN_PROBE_COLOR = "#01fea7";
@@ -120,8 +120,6 @@ function spotlightRect(element: Element): {
   }
 
   const padding = 5;
-  // Keep the true bounds when an element is partially offscreen. Clamping its
-  // rectangle to the viewport would draw a fake glow edge along the crop.
   const x = bounds.left - padding;
   const y = bounds.top - padding;
   const elementRadius =
@@ -294,7 +292,7 @@ function getThemePaintSnapshot(
   };
 }
 
-export function changedThemePaintKinds(
+function changedThemePaintKinds(
   before: ThemePaintSnapshot,
   after: ThemePaintSnapshot,
 ): ReadonlyArray<ThemePaintKind> {
@@ -308,8 +306,7 @@ function withThemeTokenProbeSession<Result>(run: () => Result): Result {
   try {
     return run();
   } finally {
-    // Flush every restored token while transitions are still suppressed. The
-    // browser never gets a paint opportunity between the probe and restore.
+    // Flush restored tokens before re-enabling transitions; no paint may occur during probing.
     void window.getComputedStyle(root).color;
     if (!wasAlreadyProbing) root.removeAttribute(THEME_TOKEN_PROBE_ATTRIBUTE);
   }
@@ -351,26 +348,67 @@ function themeInspectorCandidates(): ReadonlyArray<Element> {
   );
 }
 
-export function themeRoleFromUtilityClass(
-  className: string,
-  kind: ThemePaintKind,
-): ThemeColorRole | null {
-  // Stateful variants such as hover: and disabled: may not be contributing to
-  // the current paint. The computed-style probe below handles those exactly.
-  if (className.includes(":")) return null;
-  for (const prefix of THEME_UTILITY_PREFIXES[kind]) {
-    if (!className.startsWith(prefix)) continue;
-    const colorName = className.slice(prefix.length).split("/", 1)[0] ?? "";
-    return THEME_UTILITY_ROLES[colorName] ?? null;
-  }
-  return null;
+// One leading dark:, light:, focus-visible: or data-* variant, optionally not-.
+const THEME_VARIANT_PREFIX =
+  /^(not-)?(dark|light|focus-visible|data-(?:([\w-]+)|\[([\w-]+)(?:=([\w-]+))?\])):/;
+// Ring and outline colors paint nothing without a non-zero width utility beside them.
+const THEME_PAINT_WIDTH_UTILITY = /^(ring|outline)(?:-[1-9]\d*|-\[\d[^\]]*\])?$/;
+// Palette, keyword and arbitrary colors; widths, sides and clips (ring-2, border-l, bg-clip-*) are not.
+const THEME_NON_ROLE_COLOR =
+  /^(?:transparent|current|inherit|black|white|[a-z]+-\d{2,3}|\[[^\d\]][^\]]*\]|\([^)]*\))(?:\/.*)?$/;
+
+function isColorUtility(className: string, prefix: string): boolean {
+  if (!className.startsWith(prefix)) return false;
+  const value = className.slice(prefix.length);
+  return (
+    THEME_UTILITY_ROLES[value.split("/", 1)[0] ?? ""] !== undefined ||
+    THEME_NON_ROLE_COLOR.test(value)
+  );
 }
 
-function themeRoleFromUtilities(element: Element): ThemeColorRole | null {
+function activeVariantUtilities(element: Element): ReadonlyArray<string> {
+  const isDark = element.closest(".dark") !== null;
+  const isActive = (variant: string, attribute: string, value: string | undefined) => {
+    if (variant === "dark" || variant === "light") return (variant === "dark") === isDark;
+    if (variant === "focus-visible") return element.matches(":focus-visible");
+    const attributeValue = element.getAttribute(`data-${attribute}`);
+    return attributeValue !== null && (value === undefined || attributeValue === value);
+  };
+  return [...element.classList].flatMap((className) => {
+    let utility = className;
+    let active = true;
+    for (let match; (match = THEME_VARIANT_PREFIX.exec(utility));) {
+      const [prefix, negated, variant = "", bareAttribute, attribute, value] = match;
+      utility = utility.slice(prefix.length);
+      active &&=
+        (negated !== undefined) !== isActive(variant, bareAttribute ?? attribute ?? "", value);
+    }
+    // Any variant left (hover:, in-data-*:, [&...]:) is one the inspector cannot evaluate.
+    return active && utility !== className && !utility.includes(":") ? [utility] : [];
+  });
+}
+
+function themeRoleFromUtilities(element: Element): ThemeColorRole | "unknown" | null {
+  const base = [...element.classList].filter((className) => !className.includes(":"));
+  const variants = activeVariantUtilities(element);
+  const paintedWidths = new Set(
+    [...variants, ...base].map((className) => THEME_PAINT_WIDTH_UTILITY.exec(className)?.[1]),
+  );
   for (const kind of THEME_PAINT_KIND_ORDER) {
-    for (const className of element.classList) {
-      const role = themeRoleFromUtilityClass(className, kind);
-      if (role) return role;
+    for (const prefix of THEME_UTILITY_PREFIXES[kind]) {
+      const utility = prefix.slice(0, -1);
+      if ((utility === "ring" || utility === "outline") && !paintedWidths.has(utility)) continue;
+      // Variant colors beat base ones; within a tier CSS order decides, so a disagreement must probe.
+      const variantColors = variants.filter((className) => isColorUtility(className, prefix));
+      const roles = new Set<ThemeColorRole | undefined>();
+      for (const className of variantColors.length > 0 ? variantColors : base) {
+        if (!isColorUtility(className, prefix)) continue;
+        const role = THEME_UTILITY_ROLES[className.slice(prefix.length).split("/", 1)[0] ?? ""];
+        roles.add(role);
+      }
+      if (roles.size > 1) return "unknown";
+      const [onlyRole] = roles;
+      if (onlyRole) return onlyRole;
     }
   }
   return null;
@@ -392,21 +430,15 @@ export function inspectThemeRoleFromUtilitiesAtElement(
   if (initialElement.closest("[data-theme-editor-panel]")) return null;
   for (const candidate of themeInspectionCandidates(initialElement)) {
     const role = themeRoleFromUtilities(candidate);
+    if (role === "unknown") return null;
     if (role) return { element: candidate, role };
   }
   return null;
 }
 
-/**
- * Finds actual dependency on a theme token instead of comparing final colors.
- * A token is synchronously replaced with a sentinel, computed paint is read,
- * and the original value is restored before the browser can render a frame.
- */
 export function highlightThemeRoleUsage(roles: ReadonlyArray<ThemeColorRole>): number {
-  const startedAt = performance.now();
   clearThemeInspectorAttribute(THEME_INSPECTOR_MATCH_ATTRIBUTE);
   const candidates = themeInspectorCandidates();
-  const probeStartedAt = performance.now();
   const matches = withThemeTokenProbeSession(() => {
     const baseline = new Map<Element, ThemePaintSnapshot>();
     for (const element of candidates) {
@@ -426,7 +458,6 @@ export function highlightThemeRoleUsage(roles: ReadonlyArray<ThemeColorRole>): n
     }
     return changed;
   });
-  const probeDuration = performance.now() - probeStartedAt;
 
   const highlightedElements = new Set<Element>();
   for (const element of matches) {
@@ -438,27 +469,16 @@ export function highlightThemeRoleUsage(roles: ReadonlyArray<ThemeColorRole>): n
     element.setAttribute(THEME_INSPECTOR_MATCH_ATTRIBUTE, "");
   }
   renderThemeInspectorSpotlight([...highlightedElements]);
-  if (import.meta.env.DEV) {
-    const spotlight = document.getElementById(THEME_SPOTLIGHT_ID);
-    if (spotlight) {
-      spotlight.dataset.themeInspectorCandidates = String(candidates.length);
-      spotlight.dataset.themeInspectorProbeMs = probeDuration.toFixed(2);
-      spotlight.dataset.themeInspectorTotalMs = (performance.now() - startedAt).toFixed(2);
-    }
-  }
   return highlightedElements.size;
 }
 
-/** Resolves the nearest painted token at a touched element. */
 export function inspectThemeRoleAtElement(initialElement: Element): ThemeElementInspection | null {
   if (initialElement.closest("[data-theme-editor-panel]")) return null;
 
   const candidates = themeInspectionCandidates(initialElement);
 
-  // Most app paint comes from Tailwind's semantic color utilities. Those class
-  // names express the token dependency directly and avoid dozens of forced
-  // style recalculations on every pointer-down. Custom CSS still falls through
-  // to the exact computed-style probe.
+  // Semantic Tailwind utilities reveal token dependencies without forced style recalculations per
+  // pointerdown.
   const utilityInspection = inspectThemeRoleFromUtilitiesAtElement(initialElement);
   if (utilityInspection) return utilityInspection;
 

@@ -1,0 +1,84 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  createOutdatedServerDescriptionCommand,
+  createOutdatedServerUpdateCommand,
+} from "@t3tools/client-runtime/state/outdatedServerUpdate";
+import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
+import {
+  createEnvironmentSessionAtoms,
+  sessionDeniesScope,
+} from "@t3tools/client-runtime/state/session";
+import {
+  type AuthEnvironmentScope,
+  type AuthSessionState,
+  type EnvironmentId,
+  sessionGrantsScope,
+} from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+
+import { connectionAtomRuntime, serverConfigOptions } from "../connection/runtime.ts";
+import { appAtomRegistry } from "./registry.ts";
+
+export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
+
+/**
+ * Each environment's live server config: providers with their model catalogs (on demand covers
+ * only slash commands and skills), usage limits and the shared settings such as model favorites.
+ */
+export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
+  initialConfigValueAtom: environmentSession.initialConfigValueAtom,
+  ...serverConfigOptions,
+  omitRefreshedProviders: true,
+});
+
+export const describeOutdatedServer = createOutdatedServerDescriptionCommand(connectionAtomRuntime);
+export const updateOutdatedServer = createOutdatedServerUpdateCommand(connectionAtomRuntime);
+
+/** Whether the host has answered and grants this session `scope`. */
+export function sessionHasScope(
+  result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
+  scope: AuthEnvironmentScope,
+): boolean {
+  const session = AsyncResult.getOrElse(result, () => null);
+  return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
+}
+
+export function readEnvironmentScope(
+  environmentId: EnvironmentId,
+  scope: AuthEnvironmentScope,
+): boolean {
+  return sessionHasScope(
+    appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId)),
+    scope,
+  );
+}
+
+const NO_SESSION_STATE_ATOM = Atom.make(AsyncResult.initial<AuthSessionState>()).pipe(
+  Atom.withLabel("nitro:session-state:none"),
+);
+
+/** Whether this session holds `scope` on the environment; false until the host answers. */
+export function useEnvironmentScope(
+  environmentId: EnvironmentId | null,
+  scope: AuthEnvironmentScope,
+): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? NO_SESSION_STATE_ATOM
+      : environmentSession.sessionStateAtom(environmentId),
+    (result) => sessionHasScope(result, scope),
+  );
+}
+
+/** Unlike `!useEnvironmentScope`, stays false until the host has answered without the scope. */
+export function useEnvironmentScopeDenied(
+  environmentId: EnvironmentId | null,
+  scope: AuthEnvironmentScope,
+): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? NO_SESSION_STATE_ATOM
+      : environmentSession.sessionStateAtom(environmentId),
+    (result) => sessionDeniesScope(result, scope),
+  );
+}

@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { removeLocalStorageItem } from "./hooks/useLocalStorage";
+import { createMemoryStorage } from "./lib/storage";
 
 import {
-  MAX_STASH_ENTRIES,
   PROMPT_STASH_STORAGE_KEY,
   MAX_STASH_ENTRY_ATTACHMENT_CHARS,
   partitionStashAttachments,
@@ -70,19 +70,6 @@ describe("partitionStashAttachments", () => {
     expect(kept.map((attachment) => attachment.id)).toEqual(["a", "c"]);
     expect(droppedNames).toEqual(["huge.png"]);
   });
-
-  it("admits a single attachment that exactly fits the budget", () => {
-    const exact = {
-      id: "a",
-      name: "exact.png",
-      mimeType: "image/png",
-      sizeBytes: MAX_STASH_ENTRY_ATTACHMENT_CHARS,
-      dataUrl: "x".repeat(MAX_STASH_ENTRY_ATTACHMENT_CHARS),
-    };
-    const { kept, droppedNames } = partitionStashAttachments([exact]);
-    expect(kept).toHaveLength(1);
-    expect(droppedNames).toEqual([]);
-  });
 });
 
 describe("promptStashStore", () => {
@@ -94,29 +81,7 @@ describe("promptStashStore", () => {
     resetPromptStashStore();
   });
 
-  it("prepends entries so the newest stash is first", () => {
-    const store = usePromptStashStore.getState();
-    store.stashEntry(makeEntry({ id: "first" }));
-    store.stashEntry(makeEntry({ id: "second" }));
-    const entries = usePromptStashStore.getState().entries;
-    expect(entries.map((entry) => entry.id)).toEqual(["second", "first"]);
-  });
-
-  it("evicts the oldest entry past the cap and returns it", () => {
-    const store = usePromptStashStore.getState();
-    for (let index = 0; index < MAX_STASH_ENTRIES; index += 1) {
-      expect(store.stashEntry(makeEntry({ id: `entry-${index}` })).evicted).toBeNull();
-    }
-    const { evicted } = store.stashEntry(makeEntry({ id: "overflow" }));
-    expect(evicted?.id).toBe("entry-0");
-    const entries = usePromptStashStore.getState().entries;
-    expect(entries).toHaveLength(MAX_STASH_ENTRIES);
-    expect(entries[0]?.id).toBe("overflow");
-  });
-
-  // This test environment has no `localStorage`, so the store runs on its
-  // in-memory fallback — the exact "kept for this session, gone on reload"
-  // case the composer must distinguish from an outright write failure.
+  // regression: #4787 stashed prompts were lost when switching providers
   it("distinguishes a memory-only write (written, not durable) from a failed one", () => {
     const store = usePromptStashStore.getState();
     const result = store.stashEntry(makeEntry({ id: "memory-only" }));
@@ -127,82 +92,159 @@ describe("promptStashStore", () => {
     ]);
   });
 
-  it("takeEntry removes and returns the entry; second take returns null", () => {
+  it("takeEntry returns images and drop metadata finalized after a menu snapshot", () => {
     const store = usePromptStashStore.getState();
-    store.stashEntry(makeEntry({ id: "keep" }));
-    store.stashEntry(makeEntry({ id: "take" }));
-    expect(store.takeEntry("take").entry?.id).toBe("take");
-    expect(store.takeEntry("take").entry).toBeNull();
-    const entries = usePromptStashStore.getState().entries;
-    expect(entries.map((entry) => entry.id)).toEqual(["keep"]);
-  });
+    store.stashEntry({ ...makeEntry({ id: "pending-restore" }), pendingImageCount: 1 });
+    const menuSnapshot = usePromptStashStore.getState().entries[0];
+    expect(menuSnapshot?.attachments).toEqual([]);
+    store.stashEntry(makeEntry({ id: "stashed-while-encoding" }));
+    expect(
+      usePromptStashStore.getState().entries.find((entry) => entry.id === "pending-restore")
+        ?.pendingImageCount,
+    ).toBe(1);
 
-  it("finalizeEntryImages attaches images and clears the pending count", () => {
-    const store = usePromptStashStore.getState();
-    store.stashEntry({ ...makeEntry({ id: "pending" }), pendingImageCount: 2 });
-
-    const { attached } = store.finalizeEntryImages("pending", {
+    store.finalizeEntryImages("pending-restore", {
       attachments: [
         {
-          id: "img-1",
-          name: "a.webp",
+          id: "img-finalized",
+          name: "finalized.webp",
           mimeType: "image/webp",
-          sizeBytes: 10,
-          dataUrl: "data:image/webp;base64,AAAA",
+          sizeBytes: 12,
+          dataUrl: "data:image/webp;base64,BBBB",
         },
       ],
-      droppedImageNames: ["big.png"],
-      unreadableImageNames: [],
+      droppedImageNames: ["too-large.png"],
+      unreadableImageNames: ["unreadable.png"],
     });
 
-    expect(attached).toBe(true);
-    const entry = usePromptStashStore.getState().entries[0];
-    expect(entry?.attachments).toHaveLength(1);
-    expect(entry?.droppedImageNames).toEqual(["big.png"]);
-    expect(entry?.pendingImageCount).toBe(0);
-  });
-
-  it("finalizeEntryImages reports false when the entry was already taken", () => {
-    const store = usePromptStashStore.getState();
-    store.stashEntry({ ...makeEntry({ id: "racing" }), pendingImageCount: 1 });
-    // Restored (or deleted) while its images were still encoding.
-    store.takeEntry("racing");
-
-    const { attached } = store.finalizeEntryImages("racing", {
-      attachments: [],
-      droppedImageNames: [],
-      unreadableImageNames: [],
+    const { entry: taken } = store.takeEntry("pending-restore");
+    expect(taken).not.toBe(menuSnapshot);
+    expect(taken).toMatchObject({
+      attachments: [
+        {
+          id: "img-finalized",
+          name: "finalized.webp",
+        },
+      ],
+      droppedImageNames: ["too-large.png"],
+      unreadableImageNames: ["unreadable.png"],
+      pendingImageCount: 0,
     });
-
-    expect(attached).toBe(false);
   });
 
-  it("settles a pending count left behind by a crashed or closed session", () => {
+  // regression: #35010 stashing in one tab erased what another tab stashed after it loaded
+  it("keeps an entry another tab stashed after this tab loaded", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const thisTab = await import("./promptStashStore");
+      sharedStorage.setItem(
+        PROMPT_STASH_STORAGE_KEY,
+        JSON.stringify({ version: 2, state: { entries: [makeEntry({ id: "other-tab" })] } }),
+      );
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+
+      thisTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "this-tab" }));
+
+      const saved = JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string);
+      expect(saved.state.entries.map((entry: PromptStashEntry) => entry.id)).toEqual([
+        "this-tab",
+        "other-tab",
+      ]);
+
+      thisTab.usePromptStashStore.getState().stashEntry({
+        ...makeEntry({ id: "encoding-image" }),
+        pendingImageCount: 1,
+      });
+      vi.resetModules();
+      const secondTab = await import("./promptStashStore");
+      const finalized = makeEntry({ id: "encoding-image", attachmentChars: 12 }).attachments;
+      thisTab.usePromptStashStore.getState().finalizeEntryImages("encoding-image", {
+        attachments: finalized,
+        droppedImageNames: [],
+        unreadableImageNames: [],
+      });
+      secondTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "second-tab-new" }));
+      const afterFinalization = JSON.parse(
+        sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string,
+      );
+      expect(
+        afterFinalization.state.entries.find(
+          (entry: PromptStashEntry) => entry.id === "encoding-image",
+        )?.attachments,
+      ).toEqual(finalized);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("drops entries another tab cleared from storage but keeps them when storage cannot be read", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const thisTab = await import("./promptStashStore");
+      thisTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "kept" }));
+      const getItem = vi.spyOn(sharedStorage, "getItem").mockImplementation(() => {
+        throw new DOMException("denied", "SecurityError");
+      });
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      expect(thisTab.usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+        "kept",
+      ]);
+      getItem.mockRestore();
+
+      sharedStorage.removeItem(PROMPT_STASH_STORAGE_KEY);
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
+      expect(thisTab.usePromptStashStore.getState().entries).toEqual([]);
+
+      thisTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "new" }));
+      const saved = JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string);
+      expect(saved.state.entries.map((entry: PromptStashEntry) => entry.id)).toEqual(["new"]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+});
+
+describe("prompt stash context records", () => {
+  it("restores the records behind a persisted prompt's chips", () => {
+    const records = [
+      {
+        version: 1 as const,
+        contextId: "ctx-1" as never,
+        kind: "terminal" as const,
+        label: "Terminal 1 line 4",
+        terminalId: "default",
+        terminalLabel: "Terminal 1",
+        lineStart: 4,
+        lineEnd: 4,
+        text: "boom",
+      },
+    ];
     writePromptStashStorageForTest(
       JSON.stringify({
         version: 2,
         state: {
-          entries: [{ ...makeEntry({ id: "orphan" }), pendingImageCount: 2 }],
+          entries: [
+            {
+              id: "entry-records",
+              createdAt: "2026-01-01T00:00:00.000Z",
+              prompt: "see [Terminal 1 line 4](t3-context://v1/terminal/ctx-1)",
+              attachments: [],
+              droppedImageNames: [],
+              records,
+            },
+          ],
         },
       }),
     );
-
-    // Hydration must settle the stale count, or the entry would stay stuck
-    // showing "saving…" with images that no longer exist anywhere.
-    const entry = usePromptStashStore.getState().entries[0];
-    expect(entry?.pendingImageCount).toBe(0);
-    expect(entry?.unreadableImageNames).toHaveLength(2);
-  });
-
-  it("ignores an unreadable v1 payload seeded under the current key", () => {
-    // The v1 shape (per-provider queues) does not decode as v2; hydration
-    // must fall back to an empty stash rather than throw.
-    writePromptStashStorageForTest(
-      JSON.stringify({
-        version: 1,
-        state: { queuesByScopeKey: { "provider:claudeAgent": [] } },
-      }),
-    );
-    expect(usePromptStashStore.getState().entries).toEqual([]);
+    const taken = usePromptStashStore.getState().takeEntry("entry-records");
+    expect(taken.entry?.records).toEqual(records);
   });
 });

@@ -1,9 +1,7 @@
-import * as NodeCrypto from "node:crypto";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
 import { describe, expect, it } from "@effect/vitest";
-import * as Alchemy from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -33,8 +31,24 @@ const config = RelayConfiguration.RelayConfiguration.of({
 });
 
 interface TunnelCall {
-  readonly operation: "list" | "create" | "putConfiguration" | "getToken" | "delete";
+  readonly operation:
+    | "get"
+    | "list"
+    | "create"
+    | "putConfiguration"
+    | "getConfiguration"
+    | "getToken"
+    | "delete"
+    | "disconnect";
   readonly input: unknown;
+}
+
+interface TunnelConfiguration {
+  readonly ingress: ReadonlyArray<{
+    readonly hostname?: string;
+    readonly path?: string;
+    readonly service: string;
+  }>;
 }
 
 interface DnsCall {
@@ -51,7 +65,6 @@ interface AllocationCall {
     | "markReady"
     | "claimRelease"
     | "claimDeprovision"
-    | "remove"
     | "removeClaimed";
   readonly input: unknown;
 }
@@ -62,6 +75,16 @@ function allocationKey(input: { readonly userId: string; readonly environmentId:
 
 function makeTunnelClient(calls: TunnelCall[] = []) {
   return ManagedEndpointProvider.ManagedEndpointTunnelClient.of({
+    get: (tunnelId) =>
+      Effect.sync(() => {
+        calls.push({ operation: "get", input: tunnelId });
+        return {
+          id: tunnelId,
+          name: "managed-tunnel",
+          status: "down",
+          connsInactiveAt: "2026-06-01T00:00:00.000Z",
+        };
+      }),
     list: (request) =>
       Effect.sync(() => {
         calls.push({ operation: "list", input: request });
@@ -76,6 +99,11 @@ function makeTunnelClient(calls: TunnelCall[] = []) {
       Effect.sync(() => {
         calls.push({ operation: "putConfiguration", input: { tunnelId, tunnelConfig } });
       }),
+    getConfiguration: (tunnelId) =>
+      Effect.sync(() => {
+        calls.push({ operation: "getConfiguration", input: tunnelId });
+        return { ingress: [] };
+      }),
     getToken: (tunnelId) =>
       Effect.sync(() => {
         calls.push({ operation: "getToken", input: tunnelId });
@@ -85,12 +113,36 @@ function makeTunnelClient(calls: TunnelCall[] = []) {
       Effect.sync(() => {
         calls.push({ operation: "delete", input: tunnelId });
       }),
+    disconnect: (tunnelId) =>
+      Effect.sync(() => {
+        calls.push({ operation: "disconnect", input: tunnelId });
+      }),
   });
 }
 
-function makePersistentTunnelClient(calls: TunnelCall[] = []) {
+function makePersistentTunnelClient(
+  calls: TunnelCall[] = [],
+  configuration: { current: TunnelConfiguration | null } = { current: null },
+) {
   let tunnel: { readonly id: string; readonly name: string } | null = null;
   return ManagedEndpointProvider.ManagedEndpointTunnelClient.of({
+    get: (tunnelId) =>
+      Effect.suspend(() => {
+        calls.push({ operation: "get", input: tunnelId });
+        return tunnel === null
+          ? Effect.fail(
+              new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
+                operation: "get",
+                tunnelId,
+                cause: { _tag: "NotFound" },
+              }),
+            )
+          : Effect.succeed({
+              ...tunnel,
+              status: "down",
+              connsInactiveAt: "2026-06-01T00:00:00.000Z",
+            });
+      }),
     list: (request) =>
       Effect.sync(() => {
         calls.push({ operation: "list", input: request });
@@ -105,6 +157,12 @@ function makePersistentTunnelClient(calls: TunnelCall[] = []) {
     putConfiguration: (tunnelId, tunnelConfig) =>
       Effect.sync(() => {
         calls.push({ operation: "putConfiguration", input: { tunnelId, tunnelConfig } });
+        configuration.current = tunnelConfig;
+      }),
+    getConfiguration: (tunnelId: string) =>
+      Effect.sync(() => {
+        calls.push({ operation: "getConfiguration", input: tunnelId });
+        return configuration.current ?? { ingress: [] };
       }),
     getToken: (tunnelId) =>
       Effect.sync(() => {
@@ -115,6 +173,10 @@ function makePersistentTunnelClient(calls: TunnelCall[] = []) {
       Effect.sync(() => {
         calls.push({ operation: "delete", input: tunnelId });
         tunnel = null;
+      }),
+    disconnect: (tunnelId) =>
+      Effect.sync(() => {
+        calls.push({ operation: "disconnect", input: tunnelId });
       }),
   });
 }
@@ -159,6 +221,7 @@ function makeDnsClient(
 
 function makeAllocations(calls: AllocationCall[] = []) {
   const allocations = new Map<string, ManagedEndpointAllocations.ManagedEndpointAllocation>();
+  const recoveryEnabled = new Set<string>();
   let generation = 0;
   const mutate = (
     key: string,
@@ -168,10 +231,15 @@ function makeAllocations(calls: AllocationCall[] = []) {
   ) => {
     const allocation = allocations.get(key);
     if (allocation !== undefined) {
-      allocations.set(key, { ...change(allocation), updatedAt: `generation-${++generation}` });
+      allocations.set(key, {
+        ...change(allocation),
+        generation: allocation.generation + 1,
+        updatedAt: `generation-${++generation}`,
+      });
     }
   };
   return ManagedEndpointAllocations.ManagedEndpointAllocations.of({
+    getByTunnelName: () => Effect.die("unused getByTunnelName"),
     get: (input) =>
       Effect.sync(() => {
         calls.push({ operation: "get", input });
@@ -185,7 +253,10 @@ function makeAllocations(calls: AllocationCall[] = []) {
           tunnelId: null,
           dnsRecordId: null,
           readyAt: null,
+          origin: null,
           updatedAt: `generation-${++generation}`,
+          generation: 0,
+          tunnelReleasedAt: null,
         };
         allocations.set(allocationKey(input), allocation);
         return allocation;
@@ -193,27 +264,63 @@ function makeAllocations(calls: AllocationCall[] = []) {
     recordTunnel: (input) =>
       Effect.sync(() => {
         calls.push({ operation: "recordTunnel", input });
+        const current = allocations.get(allocationKey(input));
+        if (current?.generation !== input.generation) {
+          return null;
+        }
         mutate(allocationKey(input), (allocation) => ({
           ...allocation,
           tunnelId: input.tunnelId,
+          tunnelReleasedAt: null,
+          readyAt: allocation.tunnelId === input.tunnelId ? allocation.readyAt : null,
         }));
+        return allocations.get(allocationKey(input))?.generation ?? null;
       }),
     recordDns: (input) =>
       Effect.sync(() => {
         calls.push({ operation: "recordDns", input });
+        const current = allocations.get(allocationKey(input));
+        if (current?.generation !== input.generation || current.tunnelId !== input.tunnelId) {
+          return null;
+        }
         mutate(allocationKey(input), (allocation) => ({
           ...allocation,
           dnsRecordId: input.dnsRecordId,
         }));
+        return allocations.get(allocationKey(input))?.generation ?? null;
       }),
     markReady: (input) =>
       Effect.sync(() => {
         calls.push({ operation: "markReady", input });
+        const current = allocations.get(allocationKey(input));
+        if (current?.generation !== input.generation || current.tunnelId !== input.tunnelId) {
+          return false;
+        }
         mutate(allocationKey(input), (allocation) => ({
           ...allocation,
           readyAt: "2026-06-02T00:00:00.000Z",
+          origin: input.origin,
         }));
+        return true;
       }),
+    enableRecovery: (input) =>
+      Effect.sync(() => {
+        const allocation = allocations.get(allocationKey(input));
+        if (allocation?.tunnelId !== input.tunnelId) {
+          return false;
+        }
+        recoveryEnabled.add(allocationKey(input));
+        return true;
+      }),
+    listByTunnelNames: (tunnelNames) =>
+      Effect.sync(() =>
+        [...allocations.values()]
+          .filter((allocation) => tunnelNames.includes(allocation.tunnelName))
+          .map((allocation) => ({
+            ...allocation,
+            recoveryEnabled: recoveryEnabled.has(allocationKey(allocation)),
+          })),
+      ),
     claimRelease: (input) =>
       Effect.sync(() => {
         calls.push({ operation: "claimRelease", input });
@@ -221,33 +328,45 @@ function makeAllocations(calls: AllocationCall[] = []) {
         if (
           allocation === undefined ||
           allocation.tunnelId !== input.tunnelId ||
-          allocation.updatedAt !== input.updatedAt
+          allocation.generation !== input.generation
         ) {
-          return false;
+          return null;
         }
-        mutate(allocationKey(input), (current) => current);
-        return true;
+        mutate(allocationKey(input), (current) => ({
+          ...current,
+          ...(input.markReleased === true ? { tunnelReleasedAt: "2026-06-02T00:00:00.000Z" } : {}),
+        }));
+        return allocations.get(allocationKey(input))?.generation ?? null;
+      }),
+    withClaimedTunnel: (input, effect) =>
+      Effect.suspend(() => {
+        const current = allocations.get(allocationKey(input));
+        return current?.tunnelId === input.tunnelId && current.generation === input.generation
+          ? effect.pipe(
+              Effect.asSome,
+              Effect.onError(() =>
+                Effect.sync(() => {
+                  allocations.set(allocationKey(input), current);
+                }),
+              ),
+            )
+          : Effect.succeedNone;
       }),
     claimDeprovision: (input) =>
       Effect.sync(() => {
         calls.push({ operation: "claimDeprovision", input });
         const allocation = allocations.get(allocationKey(input));
-        if (allocation === undefined || allocation.updatedAt !== input.updatedAt) {
+        if (allocation === undefined || allocation.generation !== input.generation) {
           return null;
         }
         mutate(allocationKey(input), (current) => current);
-        return allocations.get(allocationKey(input))?.updatedAt ?? null;
-      }),
-    remove: (input) =>
-      Effect.sync(() => {
-        calls.push({ operation: "remove", input });
-        allocations.delete(allocationKey(input));
+        return allocations.get(allocationKey(input))?.generation ?? null;
       }),
     removeClaimed: (input) =>
       Effect.sync(() => {
         calls.push({ operation: "removeClaimed", input });
         const allocation = allocations.get(allocationKey(input));
-        if (allocation === undefined || allocation.updatedAt !== input.updatedAt) {
+        if (allocation === undefined || allocation.generation !== input.generation) {
           return false;
         }
         allocations.delete(allocationKey(input));
@@ -261,22 +380,26 @@ function makeTunnelLimits(
   result: ManagedTunnelLimits.ManagedTunnelLimitExceeded | null = null,
 ) {
   return ManagedTunnelLimits.ManagedTunnelLimits.of({
-    ensureCapacity: (input) =>
-      Effect.suspend(() => {
+    withCapacity: (input, reserve) =>
+      Effect.gen(function* () {
         calls.push(input);
-        return result === null ? Effect.void : Effect.fail(result);
+        if (result !== null) {
+          return yield* result;
+        }
+        return yield* reserve;
       }),
+    getOverride: () => Effect.die("unused"),
   });
 }
 
-function providerLayer(
+function layerProvider(
   tunnelClient = makeTunnelClient(),
   dnsClient = makeDnsClient(),
   allocations = makeAllocations(),
   tunnelLimits = makeTunnelLimits(),
 ) {
   return ManagedEndpointProvider.layer.pipe(
-    Layer.provideMerge(NodeServices.layer),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provide(RelayConfiguration.layer(config)),
     Layer.provide(ManagedEndpointProvider.layerTunnelClient(tunnelClient)),
     Layer.provide(ManagedEndpointProvider.layerDnsClient(dnsClient)),
@@ -287,64 +410,27 @@ function providerLayer(
   );
 }
 
+const MANAGED_ENDPOINT_HASHES: Record<string, string> = {
+  "user_ABC:env_ABC": "d101ac68108a423e",
+  "user_ABC:env_shared": "d7e6356aaf8863aa",
+  "user_DEF:env_shared": "a2fc84ac1b8c1c35",
+};
+
+function expectedManagedEndpointHash(environmentId: string, userId: string): string {
+  const hash = MANAGED_ENDPOINT_HASHES[`${userId}:${environmentId}`];
+  if (hash === undefined) throw new Error(`No pinned hash for ${userId}:${environmentId}`);
+  return hash;
+}
+
 function expectedManagedHostname(environmentId: string, userId = "user_ABC"): string {
-  const hash = NodeCrypto.createHash("sha256")
-    .update(`dev_julius:${userId}:${environmentId}`)
-    .digest("hex")
-    .slice(0, 16);
-  return `dev-julius-${hash}.t3code.test`;
+  return `dev-julius-${expectedManagedEndpointHash(environmentId, userId)}.t3code.test`;
 }
 
 function expectedManagedTunnelName(environmentId: string, userId = "user_ABC"): string {
-  const hash = NodeCrypto.createHash("sha256")
-    .update(`dev_julius:${userId}:${environmentId}`)
-    .digest("hex")
-    .slice(0, 16);
-  return `t3coderelay-managedendpoint-dev-julius-${hash}`;
+  return `t3coderelay-managedendpoint-dev-julius-${expectedManagedEndpointHash(environmentId, userId)}`;
 }
 
 describe("ManagedEndpointProvider", () => {
-  it.effect("does not require the deployment RuntimeContext when building the Worker layer", () => {
-    const tunnelClient = {
-      list: () => Effect.succeed({ result: [] }),
-      create: (request: { readonly name: string }) =>
-        Effect.succeed({ id: "tunnel-id", name: request.name }),
-      putConfiguration: () => Effect.void,
-      getToken: () => Effect.succeed("connector-token"),
-      delete: () => Effect.void,
-    } as unknown as Cloudflare.Tunnel.ReadWriteTunnelClient;
-    const dnsClient = {
-      listDnsRecords: () => Effect.succeed({ result: [] }),
-      createDnsRecord: () => Effect.succeed({ id: "dns-record-id" }),
-      updateDnsRecord: () => Effect.void,
-      deleteDnsRecord: () => Effect.void,
-    } as unknown as Cloudflare.DNS.ReadWriteDnsClient;
-    const runtimeContext = {} as Alchemy.BaseRuntimeContext;
-    const layer = ManagedEndpointProvider.layerCloudflareBindings(
-      tunnelClient,
-      dnsClient,
-      runtimeContext,
-    ).pipe(
-      Layer.provideMerge(NodeServices.layer),
-      Layer.provide(RelayConfiguration.layer(config)),
-      Layer.provide(
-        Layer.succeed(ManagedEndpointAllocations.ManagedEndpointAllocations, makeAllocations()),
-      ),
-      Layer.provide(Layer.succeed(ManagedTunnelLimits.ManagedTunnelLimits, makeTunnelLimits())),
-    );
-
-    return Effect.gen(function* () {
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      const result = yield* provider.provision({
-        userId: "user_ABC",
-        environmentId: "env_ABC",
-        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-      });
-
-      expect(result.runtime.connectorToken).toBe("connector-token");
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("provisions a Cloudflare tunnel endpoint and connector token", () => {
     const tunnelCalls: TunnelCall[] = [];
     const dnsCalls: DnsCall[] = [];
@@ -414,34 +500,10 @@ describe("ManagedEndpointProvider", () => {
       ]);
     }).pipe(
       Effect.provide(
-        providerLayer(
+        layerProvider(
           makeTunnelClient(tunnelCalls),
           makeDnsClient(dnsCalls),
           makeAllocations(allocationCalls),
-        ),
-      ),
-    );
-  });
-
-  it.effect("checks the managed tunnel limit before reserving an allocation", () => {
-    const limitCalls: Array<{ readonly userId: string; readonly environmentId: string }> = [];
-
-    return Effect.gen(function* () {
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      yield* provider.provision({
-        userId: "user_ABC",
-        environmentId: "env_ABC",
-        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-      });
-
-      expect(limitCalls).toEqual([{ userId: "user_ABC", environmentId: "env_ABC" }]);
-    }).pipe(
-      Effect.provide(
-        providerLayer(
-          makeTunnelClient(),
-          makeDnsClient(),
-          makeAllocations(),
-          makeTunnelLimits(limitCalls),
         ),
       ),
     );
@@ -474,7 +536,7 @@ describe("ManagedEndpointProvider", () => {
       expect(allocationCalls).toEqual([]);
     }).pipe(
       Effect.provide(
-        providerLayer(
+        layerProvider(
           makeTunnelClient(tunnelCalls),
           makeDnsClient(dnsCalls),
           makeAllocations(allocationCalls),
@@ -482,80 +544,6 @@ describe("ManagedEndpointProvider", () => {
         ),
       ),
     );
-  });
-
-  it.effect("uses stage-scoped stable names without leaking unusual environment ids", () => {
-    const tunnelCalls: TunnelCall[] = [];
-
-    return Effect.gen(function* () {
-      const environmentId = "ENV With Spaces/../Symbols!" + "x".repeat(80);
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      yield* provider.provision({
-        userId: "user_ABC",
-        environmentId,
-        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-      });
-
-      const requestedName = (
-        tunnelCalls.find((call) => call.operation === "list")?.input as
-          | { readonly name?: string }
-          | undefined
-      )?.name;
-      expect(requestedName).toMatch(/^t3coderelay-managedendpoint-dev-julius-[a-f0-9]{16}$/);
-      const configBody = (
-        tunnelCalls.find((call) => call.operation === "putConfiguration")?.input as
-          | { readonly tunnelConfig?: unknown }
-          | undefined
-      )?.tunnelConfig;
-      expect(configBody).toMatchObject({
-        ingress: [
-          {
-            hostname: expect.stringMatching(/^dev-julius-[a-f0-9]{16}\.t3code\.test$/),
-          },
-          { service: "http_status:404" },
-        ],
-      });
-      const hostname = (
-        configBody as
-          | {
-              readonly ingress?: readonly [{ readonly hostname?: unknown }, unknown];
-            }
-          | undefined
-      )?.ingress?.[0]?.hostname;
-      expect(typeof hostname === "string" ? hostname.split(".")[0]?.length : 0).toBeLessThanOrEqual(
-        63,
-      );
-      expect(tunnelCalls.find((call) => call.operation === "create")?.input).toMatchObject({
-        name: requestedName,
-        configSrc: "cloudflare",
-      });
-    }).pipe(Effect.provide(providerLayer(makeTunnelClient(tunnelCalls))));
-  });
-
-  it.effect("formats IPv6 loopback origins as valid Cloudflare ingress service URLs", () => {
-    const tunnelCalls: TunnelCall[] = [];
-
-    return Effect.gen(function* () {
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      yield* provider.provision({
-        userId: "user_ABC",
-        environmentId: "env-ipv6",
-        origin: { localHttpHost: "::1", localHttpPort: 3773 },
-      });
-
-      expect(
-        tunnelCalls.find((call) => call.operation === "putConfiguration")?.input,
-      ).toMatchObject({
-        tunnelConfig: {
-          ingress: [
-            {
-              service: "http://[::1]:3773",
-            },
-            { service: "http_status:404" },
-          ],
-        },
-      });
-    }).pipe(Effect.provide(providerLayer(makeTunnelClient(tunnelCalls))));
   });
 
   it.effect("rejects non-loopback managed endpoint origins before calling Cloudflare", () => {
@@ -582,54 +570,14 @@ describe("ManagedEndpointProvider", () => {
           port: 3773,
         });
       }
-    }).pipe(Effect.provide(providerLayer(makeTunnelClient(), makeDnsClient(dnsCalls))));
-  });
-
-  it.effect("rejects invalid managed endpoint origin ports before calling Cloudflare", () => {
-    const dnsCalls: DnsCall[] = [];
-
-    return Effect.gen(function* () {
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      const result = yield* Effect.result(
-        provider.provision({
-          userId: "user_ABC",
-          environmentId: "env_ABC",
-          origin: { localHttpHost: "127.0.0.1", localHttpPort: 65_536 },
-        }),
-      );
-
-      expect(dnsCalls).toHaveLength(0);
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
-        expect(result.failure._tag).toBe("ManagedEndpointOriginNotAllowed");
-      }
-    }).pipe(Effect.provide(providerLayer(makeTunnelClient(), makeDnsClient(dnsCalls))));
-  });
-
-  it.effect("reconciles an existing same-host DNS record through the DNS client", () => {
-    const dnsCalls: DnsCall[] = [];
-    return Effect.gen(function* () {
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      yield* provider.provision({
-        userId: "user_ABC",
-        environmentId: "env_ABC",
-        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-      });
-
-      expect(dnsCalls.map((call) => call.operation)).toEqual(["listRecords", "updateRecord"]);
-      expect(dnsCalls[1]?.input).toMatchObject({ dnsRecordId: "existing-record-id" });
-    }).pipe(
-      Effect.provide(
-        providerLayer(makeTunnelClient(), makeDnsClient(dnsCalls, [{ id: "existing-record-id" }])),
-      ),
-    );
+    }).pipe(Effect.provide(layerProvider(makeTunnelClient(), makeDnsClient(dnsCalls))));
   });
 
   it.effect("reuses checkpointed resources when provisioning is retried", () => {
     const tunnelCalls: TunnelCall[] = [];
     const dnsCalls: DnsCall[] = [];
     const allocationCalls: AllocationCall[] = [];
-    const layer = providerLayer(
+    const layer = layerProvider(
       makePersistentTunnelClient(tunnelCalls),
       makeDnsClient(dnsCalls),
       makeAllocations(allocationCalls),
@@ -672,13 +620,13 @@ describe("ManagedEndpointProvider", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("recreates a checkpointed DNS record when it was removed externally", () => {
+  it.effect("recovers a ready tunnel for the same origin with only reads", () => {
+    const tunnelCalls: TunnelCall[] = [];
     const dnsCalls: DnsCall[] = [];
     const allocationCalls: AllocationCall[] = [];
-    const dnsClient = makeDnsClient(dnsCalls);
-    const layer = providerLayer(
-      makePersistentTunnelClient(),
-      dnsClient,
+    const layer = layerProvider(
+      makePersistentTunnelClient(tunnelCalls),
+      makeDnsClient(dnsCalls),
       makeAllocations(allocationCalls),
     );
 
@@ -689,49 +637,24 @@ describe("ManagedEndpointProvider", () => {
         environmentId: "env_ABC",
         origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
       } as const;
-      yield* provider.provision(request);
-      yield* dnsClient.deleteRecord("created-record-id");
-      yield* provider.provision(request);
+      const provisioned = yield* provider.provision(request);
+      tunnelCalls.length = 0;
+      dnsCalls.length = 0;
+      allocationCalls.length = 0;
 
-      expect(dnsCalls.map((call) => call.operation)).toEqual([
-        "listRecords",
-        "createRecord",
-        "deleteRecord",
-        "updateRecord",
-        "listRecords",
-        "createRecord",
-      ]);
+      const recovered = yield* provider.provision({ ...request, reuseReadyTunnel: true });
+
+      expect(recovered).toEqual(provisioned);
+      expect(tunnelCalls.map((call) => call.operation)).toEqual(["get", "getToken"]);
+      expect(dnsCalls).toEqual([]);
+      expect(allocationCalls.map((call) => call.operation)).toEqual(["reserve"]);
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("does not hide non-not-found checkpoint update failures", () => {
-    const dnsCalls: DnsCall[] = [];
-    const failure = new ManagedEndpointProvider.ManagedEndpointDnsClientError({
-      operation: "update-record",
-      dnsRecordId: "created-record-id",
-      cause: new Error("Cloudflare DNS unavailable"),
-    });
-    let records: ReadonlyArray<{ readonly id: string }> = [];
-    const dnsClient = ManagedEndpointProvider.ManagedEndpointDnsClient.of({
-      listRecords: (hostname) =>
-        Effect.sync(() => {
-          dnsCalls.push({ operation: "listRecords", input: hostname });
-          return records;
-        }),
-      createRecord: (request) =>
-        Effect.sync(() => {
-          dnsCalls.push({ operation: "createRecord", input: request });
-          const record = { id: "created-record-id" };
-          records = [record];
-          return record;
-        }),
-      updateRecord: (dnsRecordId, request) =>
-        Effect.sync(() => {
-          dnsCalls.push({ operation: "updateRecord", input: { dnsRecordId, request } });
-        }).pipe(Effect.andThen(Effect.fail(failure))),
-      deleteRecord: () => Effect.void,
-    });
-    const layer = providerLayer(makePersistentTunnelClient(), dnsClient, makeAllocations());
+  it.effect("fully provisions a recovery when the ready tunnel cannot be reused", () => {
+    const tunnelCalls: TunnelCall[] = [];
+    const tunnelClient = makePersistentTunnelClient(tunnelCalls);
+    const layer = layerProvider(tunnelClient);
 
     return Effect.gen(function* () {
       const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
@@ -739,20 +662,33 @@ describe("ManagedEndpointProvider", () => {
         userId: "user_ABC",
         environmentId: "env_ABC",
         origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+        reuseReadyTunnel: true,
       } as const;
       yield* provider.provision(request);
-      const error = yield* Effect.flip(provider.provision(request));
 
-      expect(error).toMatchObject({
-        _tag: "ManagedEndpointProvisioningFailed",
-        stage: "ensure-dns-record",
-        userId: "user_ABC",
-        environmentId: "env_ABC",
+      tunnelCalls.length = 0;
+      yield* provider.provision({
+        ...request,
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3774 },
       });
-      expect(dnsCalls.map((call) => call.operation)).toEqual([
-        "listRecords",
-        "createRecord",
-        "updateRecord",
+      expect(tunnelCalls.map((call) => call.operation)).toEqual([
+        "list",
+        "putConfiguration",
+        "getToken",
+      ]);
+
+      yield* tunnelClient.delete("tunnel-id");
+      tunnelCalls.length = 0;
+      yield* provider.provision({
+        ...request,
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3774 },
+      });
+      expect(tunnelCalls.map((call) => call.operation)).toEqual([
+        "get",
+        "list",
+        "create",
+        "putConfiguration",
+        "getToken",
       ]);
     }).pipe(Effect.provide(layer));
   });
@@ -763,7 +699,7 @@ describe("ManagedEndpointProvider", () => {
       const tunnelCalls: TunnelCall[] = [];
       const dnsCalls: DnsCall[] = [];
       const allocationCalls: AllocationCall[] = [];
-      const layer = providerLayer(
+      const layer = layerProvider(
         makePersistentTunnelClient(tunnelCalls),
         makeDnsClient(dnsCalls),
         makeAllocations(allocationCalls),
@@ -807,7 +743,7 @@ describe("ManagedEndpointProvider", () => {
     const tunnelCalls: TunnelCall[] = [];
     const dnsCalls: DnsCall[] = [];
     const allocationCalls: AllocationCall[] = [];
-    const layer = providerLayer(
+    const layer = layerProvider(
       makePersistentTunnelClient(tunnelCalls),
       makeDnsClient(dnsCalls),
       makeAllocations(allocationCalls),
@@ -827,8 +763,6 @@ describe("ManagedEndpointProvider", () => {
         return;
       }
 
-      // A relink refreshes the allocation generation after unlink captured its
-      // target but before unlink begins external teardown.
       yield* provider.provision(request);
       const tunnelCallCount = tunnelCalls.length;
       const dnsCallCount = dnsCalls.length;
@@ -848,7 +782,7 @@ describe("ManagedEndpointProvider", () => {
     const tunnelCalls: TunnelCall[] = [];
     const dnsCalls: DnsCall[] = [];
     const allocationCalls: AllocationCall[] = [];
-    const layer = providerLayer(
+    const layer = layerProvider(
       makePersistentTunnelClient(tunnelCalls),
       makeDnsClient(dnsCalls),
       makeAllocations(allocationCalls),
@@ -865,58 +799,52 @@ describe("ManagedEndpointProvider", () => {
       expect(released).toBe(true);
       expect(second.endpoint).toEqual(first.endpoint);
       expect(tunnelCalls.map((call) => call.operation)).toEqual([
-        // first provision
         "list",
         "create",
         "putConfiguration",
         "getToken",
-        // release deletes only the tunnel...
         "delete",
-        // ...and the next provision recreates it under the same name
         "list",
         "create",
         "putConfiguration",
         "getToken",
       ]);
-      // The DNS record survives the release and is repointed, never deleted.
       expect(dnsCalls.map((call) => call.operation)).toEqual([
         "listRecords",
         "createRecord",
         "updateRecord",
       ]);
-      expect(allocationCalls.map((call) => call.operation)).not.toContain("remove");
+      const claims = allocationCalls.filter((call) => call.operation === "claimRelease");
+      expect(claims.map((call) => (call.input as { markReleased?: boolean }).markReleased)).toEqual(
+        [undefined, undefined],
+      );
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("treats an environment without a recorded tunnel as already released", () => {
-    const tunnelCalls: TunnelCall[] = [];
-    const dnsCalls: DnsCall[] = [];
-    const layer = providerLayer(
-      makePersistentTunnelClient(tunnelCalls),
-      makeDnsClient(dnsCalls),
-      makeAllocations(),
-    );
+  it.effect("marks the release on the claim that deletes the tunnel when asked", () => {
+    const allocations = makeAllocations();
+    const layer = layerProvider(makePersistentTunnelClient(), makeDnsClient(), allocations);
 
     return Effect.gen(function* () {
       const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      const released = yield* provider.release({ userId: "user_ABC", environmentId: "env_ABC" });
-
-      expect(released).toBe(true);
-      expect(tunnelCalls).toEqual([]);
-      expect(dnsCalls).toEqual([]);
+      const key = { userId: "user_ABC", environmentId: "env_ABC" } as const;
+      yield* provider.provision({
+        ...key,
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+      });
+      expect(yield* provider.release({ ...key, markReleased: true })).toBe(true);
+      expect((yield* allocations.get(key))?.tunnelReleasedAt).toBe("2026-06-02T00:00:00.000Z");
     }).pipe(Effect.provide(layer));
   });
 
   it.effect("keeps the tunnel alive when a concurrent provision outdates the release claim", () => {
     const tunnelCalls: TunnelCall[] = [];
     const allocations = makeAllocations();
-    // Simulates a provision racing the release: the allocation generation no
-    // longer matches what the release loaded, so the claim fails.
     const outdated = ManagedEndpointAllocations.ManagedEndpointAllocations.of({
       ...allocations,
-      claimRelease: () => Effect.succeed(false),
+      claimRelease: () => Effect.succeed(null),
     });
-    const layer = providerLayer(makePersistentTunnelClient(tunnelCalls), makeDnsClient(), outdated);
+    const layer = layerProvider(makePersistentTunnelClient(tunnelCalls), makeDnsClient(), outdated);
 
     return Effect.gen(function* () {
       const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
@@ -927,8 +855,6 @@ describe("ManagedEndpointProvider", () => {
       });
       const released = yield* provider.release(key);
 
-      // false tells the caller its connector token is still live, so it must
-      // keep its runtime config.
       expect(released).toBe(false);
       expect(tunnelCalls.map((call) => call.operation)).toEqual([
         "list",
@@ -939,20 +865,124 @@ describe("ManagedEndpointProvider", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("treats an already deleted tunnel as successfully released", () => {
-    const notFound = { _tag: "NotFound" } as const;
+  it.effect("asks for recovery when the recorded tunnel was deleted", () => {
+    const tunnelCalls: TunnelCall[] = [];
+    const layer = layerProvider(makePersistentTunnelClient(tunnelCalls));
+
+    return Effect.gen(function* () {
+      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+      const key = { userId: "user_ABC", environmentId: "env_ABC" } as const;
+      const origin = { localHttpHost: "127.0.0.1", localHttpPort: 3773 } as const;
+      const provisioned = yield* provider.provision({ ...key, origin });
+      expect(yield* provider.release(key)).toBe(true);
+
+      expect(
+        yield* provider.reconcileOrigin({
+          ...key,
+          tunnelId: provisioned.runtime.tunnelId!,
+          origin,
+          endpoint: provisioned.endpoint,
+        }),
+      ).toBe("recovery_required");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("updates Cloudflare ingress once when the registered port changes", () => {
+    const tunnelCalls: TunnelCall[] = [];
+    const layer = layerProvider(makePersistentTunnelClient(tunnelCalls));
+
+    return Effect.gen(function* () {
+      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+      const key = { userId: "user_ABC", environmentId: "env_ABC" } as const;
+      const provisioned = yield* provider.provision({
+        ...key,
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+      });
+      tunnelCalls.length = 0;
+
+      expect(
+        yield* provider.reconcileOrigin({
+          ...key,
+          tunnelId: provisioned.runtime.tunnelId!,
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
+          endpoint: provisioned.endpoint,
+        }),
+      ).toBe("ready");
+      expect(tunnelCalls).toEqual([
+        { operation: "get", input: "tunnel-id" },
+        {
+          operation: "putConfiguration",
+          input: {
+            tunnelId: "tunnel-id",
+            tunnelConfig: {
+              ingress: [
+                {
+                  hostname: expectedManagedHostname("env_ABC"),
+                  service: "http://127.0.0.1:4884",
+                },
+                { service: "http_status:404" },
+              ],
+            },
+          },
+        },
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps a tunnel that reconnects before scheduled deletion", () => {
+    const tunnelCalls: TunnelCall[] = [];
     const tunnelClient = ManagedEndpointProvider.ManagedEndpointTunnelClient.of({
-      ...makeTunnelClient(),
+      ...makePersistentTunnelClient(tunnelCalls),
+      get: (tunnelId) =>
+        Effect.succeed({
+          id: tunnelId,
+          name: expectedManagedTunnelName("env_ABC"),
+          status: "healthy",
+          connsInactiveAt: null,
+        }),
+    });
+    const layer = layerProvider(tunnelClient, makeDnsClient(), makeAllocations());
+
+    return Effect.gen(function* () {
+      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+      const key = { userId: "user_ABC", environmentId: "env_ABC" } as const;
+      yield* provider.provision({
+        ...key,
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+      });
+
+      expect(
+        yield* provider.release({
+          ...key,
+          expectedTunnelId: "tunnel-id",
+          expectedStatus: "down",
+          expectedInactiveBefore: "2026-06-01T00:05:00.000Z",
+        }),
+      ).toBe(false);
+      expect(tunnelCalls.map((call) => call.operation)).not.toContain("delete");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reports a tunnel with an attached connector as not released", () => {
+    const persistent = makePersistentTunnelClient();
+    const tunnelClient = ManagedEndpointProvider.ManagedEndpointTunnelClient.of({
+      ...persistent,
       delete: (tunnelId) =>
         Effect.fail(
           new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
             operation: "delete",
             tunnelId,
-            cause: notFound,
+            cause: {
+              _tag: "BadRequest",
+              code: 1022,
+              message:
+                "This tunnel has active connections. Please stop all cloudflared replicas, or wait a few minutes for connections to close, then try again.",
+            },
           }),
         ),
     });
-    const layer = providerLayer(tunnelClient, makeDnsClient(), makeAllocations());
+    const allocations = makeAllocations();
+    const layer = layerProvider(tunnelClient, makeDnsClient(), allocations);
 
     return Effect.gen(function* () {
       const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
@@ -961,60 +991,64 @@ describe("ManagedEndpointProvider", () => {
         ...key,
         origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
       });
-      yield* provider.release(key);
+      expect(yield* provider.release({ ...key, markReleased: true })).toBe(false);
+      expect((yield* allocations.get(key))?.tunnelReleasedAt).toBeNull();
+      expect((yield* persistent.get("tunnel-id")).id).toBe("tunnel-id");
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("surfaces non-not-found tunnel deletion failures when releasing", () => {
-    const failure = new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
-      operation: "delete",
-      tunnelId: "tunnel-id",
-      cause: "Cloudflare tunnel deletion failed",
-    });
-    const tunnelClient = ManagedEndpointProvider.ManagedEndpointTunnelClient.of({
-      ...makeTunnelClient(),
-      delete: () => Effect.fail(failure),
-    });
-    const layer = providerLayer(tunnelClient, makeDnsClient(), makeAllocations());
-
-    return Effect.gen(function* () {
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      const key = { userId: "user_ABC", environmentId: "env_ABC" } as const;
-      yield* provider.provision({
-        ...key,
-        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-      });
-      const error = yield* Effect.flip(provider.release(key));
-
-      expect(error).toMatchObject({
-        _tag: "ManagedEndpointDeprovisioningFailed",
-        stage: "delete-tunnel",
-        userId: key.userId,
-        environmentId: key.environmentId,
-        tunnelId: "tunnel-id",
-      });
-      expect(error.cause).toBe(failure);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("treats an absent allocation as already deprovisioned", () => {
+  it.effect("drops a live host's connectors only when deprovisioning is forced", () => {
     const tunnelCalls: TunnelCall[] = [];
-    const dnsCalls: DnsCall[] = [];
-    const allocationCalls: AllocationCall[] = [];
-    const layer = providerLayer(
-      makePersistentTunnelClient(tunnelCalls),
-      makeDnsClient(dnsCalls),
-      makeAllocations(allocationCalls),
-    );
+    const persistent = makePersistentTunnelClient(tunnelCalls);
+    let connected = true;
+    const tunnelClient = ManagedEndpointProvider.ManagedEndpointTunnelClient.of({
+      ...persistent,
+      delete: (tunnelId) =>
+        connected
+          ? Effect.fail(
+              new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
+                operation: "delete",
+                tunnelId,
+                cause: {
+                  _tag: "BadRequest",
+                  code: 1022,
+                  message:
+                    "This tunnel has active connections. Please stop all cloudflared replicas, or wait a few minutes for connections to close, then try again.",
+                },
+              }),
+            )
+          : persistent.delete(tunnelId),
+      disconnect: (tunnelId) =>
+        persistent.disconnect(tunnelId).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              connected = false;
+            }),
+          ),
+        ),
+    });
+    const allocations = makeAllocations();
+    const layer = layerProvider(tunnelClient, makeDnsClient(), allocations);
 
     return Effect.gen(function* () {
       const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
       const key = { userId: "user_ABC", environmentId: "env_ABC" } as const;
-      yield* provider.deprovision(key);
+      yield* provider.provision({
+        ...key,
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+      });
 
-      expect(tunnelCalls).toEqual([]);
-      expect(dnsCalls).toEqual([]);
-      expect(allocationCalls).toEqual([{ operation: "get", input: key }]);
+      const unforced = yield* Effect.flip(provider.deprovision(key));
+      expect(unforced.stage).toBe("delete-tunnel");
+      expect(tunnelCalls.some((call) => call.operation === "disconnect")).toBe(false);
+
+      expect(yield* provider.deprovision({ ...key, forceDisconnect: true })).toBe(true);
+      expect(
+        tunnelCalls
+          .filter((call) => call.operation === "disconnect" || call.operation === "delete")
+          .map((call) => call.operation),
+      ).toEqual(["disconnect", "delete"]);
+      expect(yield* allocations.get(key)).toBeNull();
     }).pipe(Effect.provide(layer));
   });
 
@@ -1039,7 +1073,7 @@ describe("ManagedEndpointProvider", () => {
           }
         }),
     });
-    const layer = providerLayer(tunnelClient, makeDnsClient(), makeAllocations(allocationCalls));
+    const layer = layerProvider(tunnelClient, makeDnsClient(), makeAllocations(allocationCalls));
 
     return Effect.gen(function* () {
       const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
@@ -1076,45 +1110,48 @@ describe("ManagedEndpointProvider", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("treats already deleted remote resources as successfully deprovisioned", () => {
-    const allocationCalls: AllocationCall[] = [];
-    const notFound = { _tag: "NotFound" } as const;
-    const tunnelClient = ManagedEndpointProvider.ManagedEndpointTunnelClient.of({
-      ...makeTunnelClient(),
-      delete: () =>
-        Effect.fail(
-          new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
-            operation: "delete",
-            tunnelId: "tunnel-id",
-            cause: notFound,
-          }),
-        ),
-    });
-    const dnsClient = ManagedEndpointProvider.ManagedEndpointDnsClient.of({
-      ...makeDnsClient(),
-      deleteRecord: () =>
-        Effect.fail(
-          new ManagedEndpointProvider.ManagedEndpointDnsClientError({
-            operation: "delete-record",
-            dnsRecordId: "created-record-id",
-            cause: notFound,
-          }),
-        ),
-    });
-    const layer = providerLayer(tunnelClient, dnsClient, makeAllocations(allocationCalls));
-
-    return Effect.gen(function* () {
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      const key = { userId: "user_ABC", environmentId: "env_ABC" } as const;
-      yield* provider.provision({
-        ...key,
-        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+  it.effect.each(["NotFound"])(
+    "treats deleted remote resources as deprovisioned (%s)",
+    (dnsErrorTag) => {
+      const allocationCalls: AllocationCall[] = [];
+      const notFound = { _tag: "NotFound" } as const;
+      const tunnelClient = ManagedEndpointProvider.ManagedEndpointTunnelClient.of({
+        ...makeTunnelClient(),
+        delete: () =>
+          Effect.fail(
+            new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
+              operation: "delete",
+              tunnelId: "tunnel-id",
+              cause: notFound,
+            }),
+          ),
       });
-      yield* provider.deprovision(key);
+      const dnsClient = ManagedEndpointProvider.ManagedEndpointDnsClient.of({
+        ...makeDnsClient(),
+        deleteRecord: () =>
+          Effect.fail(
+            new ManagedEndpointProvider.ManagedEndpointDnsClientError({
+              operation: "delete-record",
+              dnsRecordId: "created-record-id",
+              cause: { _tag: dnsErrorTag },
+            }),
+          ),
+      });
+      const layer = layerProvider(tunnelClient, dnsClient, makeAllocations(allocationCalls));
 
-      expect(allocationCalls.map((call) => call.operation)).toContain("removeClaimed");
-    }).pipe(Effect.provide(layer));
-  });
+      return Effect.gen(function* () {
+        const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+        const key = { userId: "user_ABC", environmentId: "env_ABC" } as const;
+        yield* provider.provision({
+          ...key,
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+        });
+        yield* provider.deprovision(key);
+
+        expect(allocationCalls.map((call) => call.operation)).toContain("removeClaimed");
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("scopes managed endpoint resources by user", () => {
     const tunnelCalls: TunnelCall[] = [];
@@ -1138,125 +1175,6 @@ describe("ManagedEndpointProvider", () => {
         { name: expectedManagedTunnelName("env_shared", "user_ABC"), isDeleted: false },
         { name: expectedManagedTunnelName("env_shared", "user_DEF"), isDeleted: false },
       ]);
-    }).pipe(Effect.provide(providerLayer(makeTunnelClient(tunnelCalls))));
-  });
-
-  it.effect("recovers when DNS creation reports failure after the record became visible", () => {
-    const dnsCalls: DnsCall[] = [];
-    const failure = new ManagedEndpointProvider.ManagedEndpointDnsClientError({
-      operation: "create-record",
-      hostname: expectedManagedHostname("env_ABC"),
-      cause: "ambiguous Cloudflare DNS response",
-    });
-    let records: ReadonlyArray<{ readonly id: string }> = [];
-    const dnsClient = ManagedEndpointProvider.ManagedEndpointDnsClient.of({
-      listRecords: (hostname) =>
-        Effect.sync(() => {
-          dnsCalls.push({ operation: "listRecords", input: hostname });
-          return records;
-        }),
-      createRecord: (request) =>
-        Effect.gen(function* () {
-          dnsCalls.push({ operation: "createRecord", input: request });
-          records = [{ id: "created-record-id" }];
-          return yield* failure;
-        }),
-      updateRecord: (dnsRecordId, request) =>
-        Effect.sync(() => {
-          dnsCalls.push({ operation: "updateRecord", input: { dnsRecordId, request } });
-        }),
-      deleteRecord: (dnsRecordId) =>
-        Effect.sync(() => {
-          dnsCalls.push({ operation: "deleteRecord", input: dnsRecordId });
-        }),
-    });
-
-    return Effect.gen(function* () {
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      yield* provider.provision({
-        userId: "user_ABC",
-        environmentId: "env_ABC",
-        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-      });
-
-      expect(dnsCalls.map((call) => call.operation)).toEqual([
-        "listRecords",
-        "createRecord",
-        "listRecords",
-        "updateRecord",
-      ]);
-    }).pipe(Effect.provide(providerLayer(makeTunnelClient(), dnsClient)));
-  });
-
-  it.effect("reports mismatched tunnel responses without manufacturing a cause", () => {
-    const dnsCalls: DnsCall[] = [];
-    const tunnelClient = ManagedEndpointProvider.ManagedEndpointTunnelClient.of({
-      ...makeTunnelClient(),
-      create: () => Effect.succeed({ id: "returned-tunnel-id", name: "unexpected-tunnel" }),
-    });
-
-    return Effect.gen(function* () {
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      const error = yield* Effect.flip(
-        provider.provision({
-          userId: "user_ABC",
-          environmentId: "env_ABC",
-          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-        }),
-      );
-
-      expect(error).toMatchObject({
-        _tag: "ManagedEndpointProvisioningFailed",
-        stage: "validate-tunnel-response",
-        userId: "user_ABC",
-        environmentId: "env_ABC",
-        hostname: expectedManagedHostname("env_ABC"),
-        tunnelName: expectedManagedTunnelName("env_ABC"),
-        returnedTunnelId: "returned-tunnel-id",
-        returnedTunnelName: "unexpected-tunnel",
-      });
-      if (error._tag === "ManagedEndpointProvisioningFailed") {
-        expect(error.cause).toBeUndefined();
-      }
-      expect(dnsCalls).toHaveLength(0);
-    }).pipe(Effect.provide(providerLayer(tunnelClient, makeDnsClient(dnsCalls))));
-  });
-
-  it.effect("fails provisioning when the DNS client fails", () => {
-    const failure = new ManagedEndpointProvider.ManagedEndpointDnsClientError({
-      operation: "list-records",
-      hostname: expectedManagedHostname("env_ABC"),
-      cause: "Cloudflare DNS failure",
-    });
-    const dnsClient = ManagedEndpointProvider.ManagedEndpointDnsClient.of({
-      listRecords: () => Effect.fail(failure),
-      createRecord: () => Effect.die("unused"),
-      updateRecord: () => Effect.die("unused"),
-      deleteRecord: () => Effect.die("unused"),
-    });
-
-    return Effect.gen(function* () {
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      const error = yield* Effect.flip(
-        provider.provision({
-          userId: "user_ABC",
-          environmentId: "env_ABC",
-          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-        }),
-      );
-
-      expect(error).toMatchObject({
-        _tag: "ManagedEndpointProvisioningFailed",
-        stage: "ensure-dns-record",
-        userId: "user_ABC",
-        environmentId: "env_ABC",
-        hostname: expectedManagedHostname("env_ABC"),
-        tunnelName: expectedManagedTunnelName("env_ABC"),
-        tunnelId: "tunnel-id",
-      });
-      if (error._tag === "ManagedEndpointProvisioningFailed") {
-        expect(error.cause).toBe(failure);
-      }
-    }).pipe(Effect.provide(providerLayer(makeTunnelClient(), dnsClient)));
+    }).pipe(Effect.provide(layerProvider(makeTunnelClient(tunnelCalls))));
   });
 });

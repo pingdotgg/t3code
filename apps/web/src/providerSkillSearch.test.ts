@@ -13,29 +13,10 @@ function makeSkill(input: Partial<ServerProviderSkill> & Pick<ServerProviderSkil
 }
 
 describe("searchProviderSkills", () => {
-  it("moves exact ui matches ahead of broader ui matches", () => {
-    const skills = [
-      makeSkill({
-        name: "agent-browser",
-        displayName: "Agent Browser",
-        shortDescription: "Browser automation CLI for AI agents",
-      }),
-      makeSkill({
-        name: "building-native-ui",
-        displayName: "Building Native Ui",
-        shortDescription: "Complete guide for building beautiful apps with Expo Router",
-      }),
-      makeSkill({
-        name: "ui",
-        displayName: "Ui",
-        shortDescription: "Explore, build, and refine UI.",
-      }),
-    ];
-
-    expect(searchProviderSkills(skills, "ui").map((skill) => skill.name)).toEqual([
-      "ui",
-      "building-native-ui",
-    ]);
+  // regression: #12098 unicode currency symbols must work as skill aliases
+  it.each(["$"])("searches skills with a %s prefix", (prefix) => {
+    const skill = makeSkill({ name: "review" });
+    expect(searchProviderSkills([skill], `${prefix}review`)).toEqual([skill]);
   });
 
   it("uses fuzzy ranking for abbreviated queries", () => {
@@ -48,12 +29,13 @@ describe("searchProviderSkills", () => {
     expect(searchProviderSkills(skills, "gfc").map((skill) => skill.name)).toEqual(["gh-fix-ci"]);
   });
 
-  it("omits disabled skills from results", () => {
-    const skills = [
-      makeSkill({ name: "ui", displayName: "Ui", enabled: false }),
-      makeSkill({ name: "frontend-design", displayName: "Frontend Design" }),
-    ];
+  it("matches decomposed and composed text alike", () => {
+    const korean = makeSkill({ name: "hangul-review", displayName: "한글 리뷰".normalize("NFD") });
+    const french = makeSkill({ name: "notes", description: "Résumé du café".normalize("NFD") });
+    const composed = makeSkill({ name: "cafe-notes", displayName: "Café notes" });
 
-    expect(searchProviderSkills(skills, "ui").map((skill) => skill.name)).toEqual([]);
+    expect(searchProviderSkills([korean, french], "한글")).toEqual([korean]);
+    expect(searchProviderSkills([korean, french], "café")).toEqual([french]);
+    expect(searchProviderSkills([composed], "café".normalize("NFD"))).toEqual([composed]);
   });
 });

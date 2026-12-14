@@ -10,8 +10,24 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
-const MAX_DELTA_INTERVAL_MS = 30_000;
+export const MAX_DELTA_INTERVAL_MS = 30_000;
 const ELECTRON_IDENTITY_TOLERANCE_MS = 2_000;
+const SCRIPT_RUNTIME = /^(?:node|bun|deno)(?:\.exe)?$/;
+const PROVIDER_GROUPS = [
+  [/codex/, "codex"],
+  [/claude/, "claude"],
+  [/cursor/, "cursor"],
+  [/opencode/, "opencode"],
+  [/grok/, "grok"],
+  [/antigravity|gemini/, "antigravity"],
+] as const;
+
+export function providerProcessGroup(name: string, command: string) {
+  const lowerName = name.toLowerCase();
+  // A script provider has a runtime name. For other processes the name alone determines the group.
+  const label = SCRIPT_RUNTIME.test(lowerName) ? command.toLowerCase() : lowerName;
+  return PROVIDER_GROUPS.find(([pattern]) => pattern.test(label))?.[1];
+}
 
 export interface ProcessState {
   readonly process: ResourceTelemetryProcess;
@@ -52,6 +68,7 @@ export interface MergeProcessesInput {
   readonly previous: ReadonlyMap<string, ProcessState>;
   readonly counters: TelemetryCounters;
   readonly updatePrevious: boolean;
+  readonly accumulateCounters?: boolean;
 }
 
 export interface MergeProcessesResult {
@@ -68,7 +85,7 @@ export interface MergeProcessesResult {
   readonly deltas: ReadonlyArray<ProcessDelta>;
 }
 
-export const emptyGroupCounters = (): GroupCounters => ({
+const emptyGroupCounters = (): GroupCounters => ({
   cpuTimeMs: 0,
   ioReadBytes: 0,
   ioWriteBytes: 0,
@@ -115,6 +132,8 @@ function electronCategory(metric: DesktopElectronProcessMetric): ResourceTelemet
 function inferredElectronCategory(
   process: ResourceMonitorProcessSample,
 ): ResourceTelemetryProcessCategory {
+  if (process.electronRole === "renderer") return "electron-renderer";
+  if (process.electronRole === "gpu") return "electron-gpu";
   const command = process.command.toLowerCase();
   if (command.includes("--type=renderer")) return "electron-renderer";
   if (command.includes("--type=gpu-process")) return "electron-gpu";
@@ -190,11 +209,14 @@ function isElectronDescendant(
   pid: number,
   processesByPid: ReadonlyMap<number, ResourceMonitorProcessSample>,
   electronPids: ReadonlySet<number>,
+  serverPid: number,
 ): boolean {
   const visited = new Set<number>();
   let currentPid = pid;
   while (!visited.has(currentPid)) {
     visited.add(currentPid);
+    // The backend's children belong to the backend even when Electron launched it.
+    if (currentPid === serverPid) return false;
     if (electronPids.has(currentPid)) return true;
     const current = processesByPid.get(currentPid);
     if (!current || current.ppid <= 0 || current.ppid === currentPid) return false;
@@ -506,7 +528,7 @@ export function mergeProcesses(input: MergeProcessesInput): MergeProcessesResult
             ? "electron-main"
             : electronMetric
               ? electronCategory(electronMetric)
-              : isElectronDescendant(process.pid, processesByPid, electronPids)
+              : isElectronDescendant(process.pid, processesByPid, electronPids, input.serverPid)
                 ? inferredElectronCategory(process)
                 : "server-child";
     const firstSeenAt = previous?.process.firstSeenAt ?? DateTime.makeUnsafe(sampledAtMs);
@@ -527,7 +549,10 @@ export function mergeProcesses(input: MergeProcessesInput): MergeProcessesResult
       ),
       depth: depths.get(process.pid) ?? 0,
       name: process.name,
-      command: process.command,
+      // Older monitors include arguments in command. Expose only names and fixed provider labels.
+      command: SCRIPT_RUNTIME.test(process.name.toLowerCase())
+        ? (providerProcessGroup(process.name, process.command) ?? process.name)
+        : process.name,
       status: process.status,
       category,
       ...(electronMetric ? { electronType: electronMetric.type } : {}),
@@ -574,14 +599,15 @@ export function mergeProcesses(input: MergeProcessesInput): MergeProcessesResult
   });
   const ordered = orderProcessTree(normalized, rootPids);
 
-  const counters = input.updatePrevious
-    ? applyLifecycleCounters({
-        counters: input.counters,
-        deltas: processDeltas,
-        current: nextPrevious,
-        previous: input.previous,
-      })
-    : input.counters;
+  const counters =
+    input.updatePrevious && input.accumulateCounters !== false
+      ? applyLifecycleCounters({
+          counters: input.counters,
+          deltas: processDeltas,
+          current: nextPrevious,
+          previous: input.previous,
+        })
+      : input.counters;
   const backendProcesses = ordered.filter(
     (process) => categoryGroup(process.category) === "backend",
   );

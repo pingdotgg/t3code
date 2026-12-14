@@ -1,0 +1,865 @@
+import { assert, it, describe } from "@effect/vitest";
+import {
+  EventId,
+  MessageId,
+  PlanId,
+  RunId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadHistoryPage,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as Layer from "effect/Layer";
+import * as Statement from "effect/sql/Statement";
+import * as Tracer from "effect/Tracer";
+import { vi } from "vite-plus/test";
+
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as EventStore from "./EventStore.ts";
+import {
+  encodeThreadHistoryCursor,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
+  selectHistoryPageFromCursor,
+  THREAD_HISTORY_PAGE_POLICY,
+} from "./threadHistoryPaging.ts";
+import { projectTurnItemForWire } from "./WireProjection.ts";
+
+vi.mock("@t3tools/shared/threadFindText", { spy: true });
+
+const layerTest = Layer.mergeAll(
+  EventStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+  ProjectStore.layer,
+).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+
+const providerInstanceId = ProviderInstanceId.make("codex");
+const at = (minute: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, 27, 0, minute));
+
+const createProject = (projectId: ProjectId) =>
+  Effect.flatMap(ProjectStore.ProjectStoreV2, (projects) =>
+    projects.apply({
+      sequence: 0,
+      eventId: EventId.make(`created:${projectId}`),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      occurredAt: DateTime.formatIso(at(0)),
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId,
+        title: projectId,
+        workspaceRoot: `/work/${projectId}`,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: DateTime.formatIso(at(0)),
+        updatedAt: DateTime.formatIso(at(0)),
+      },
+    }),
+  );
+
+const thread = (
+  threadId: ThreadId,
+  projectId: ProjectId,
+  overrides: { readonly archivedAt?: DateTime.Utc; readonly deletedAt?: DateTime.Utc } = {},
+): OrchestrationV2DomainEvent => ({
+  id: EventId.make(`created:${threadId}`),
+  type: "thread.created",
+  threadId,
+  providerInstanceId,
+  occurredAt: at(0),
+  payload: {
+    createdBy: "user",
+    creationSource: "web",
+    id: threadId,
+    projectId,
+    title: threadId,
+    providerInstanceId,
+    modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+    forkedFrom: null,
+    createdAt: at(0),
+    updatedAt: at(0),
+    archivedAt: overrides.archivedAt ?? null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: overrides.deletedAt ?? null,
+  },
+});
+
+const threadId = ThreadId.make("thread:find");
+const projectId = ProjectId.make("project:find");
+const runId = RunId.make("run:find");
+
+function item(
+  id: string,
+  ordinal: number,
+  text: string,
+  kind: "user_message" | "assistant_message" | "proposed_plan" = "assistant_message",
+  owner = threadId,
+): Extract<
+  OrchestrationV2TurnItem,
+  { type: "user_message" | "assistant_message" | "proposed_plan" }
+> {
+  const base = {
+    id: TurnItemId.make(id),
+    threadId: owner,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal,
+    status: "completed" as const,
+    title: null,
+    startedAt: at(100 - ordinal),
+    completedAt: at(100 - ordinal),
+    updatedAt: at(1),
+  };
+  if (kind === "proposed_plan")
+    return { ...base, type: kind, planId: PlanId.make(id), markdown: text, streaming: false };
+  if (kind === "user_message")
+    return {
+      ...base,
+      type: kind,
+      messageId: MessageId.make(id),
+      text,
+      inputIntent: "turn_start",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+    };
+  return { ...base, type: kind, messageId: MessageId.make(id), text, streaming: false };
+}
+
+function run(
+  owner = threadId,
+  id = runId,
+  ordinal = 1,
+  status: OrchestrationV2Run["status"] = "completed",
+): Extract<OrchestrationV2DomainEvent, { type: "run.created" }> {
+  return {
+    id: EventId.make(`run:${owner}:${id}:${status}`),
+    threadId: owner,
+    occurredAt: at(1),
+    type: "run.created",
+    payload: {
+      id,
+      threadId: owner,
+      ordinal,
+      providerInstanceId,
+      modelSelection: { instanceId: providerInstanceId, model: "gpt-6" },
+      providerThreadId: null,
+      userMessageId: MessageId.make("prompt"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status,
+      requestedAt: at(1),
+      startedAt: at(1),
+      completedAt: at(2),
+      checkpointId: null,
+      contextHandoffId: null,
+    },
+  };
+}
+
+const commit = Effect.fn("ThreadFindTest.commit")(function* (
+  events: readonly OrchestrationV2DomainEvent[],
+) {
+  const store = yield* EventStore.EventStoreV2;
+  const projection = yield* ProjectionStore.ProjectionStoreV2;
+  yield* store.append({ events });
+  yield* Effect.forEach(events, projection.apply, { discard: true });
+});
+const putItems = (items: readonly OrchestrationV2TurnItem[], version = "initial") =>
+  commit(
+    items.map((payload) => ({
+      id: EventId.make(`${payload.threadId}:${payload.id}:${version}`),
+      threadId: payload.threadId,
+      occurredAt: at(1),
+      type: "turn-item.updated" as const,
+      payload,
+    })),
+  );
+const setup = Effect.gen(function* () {
+  yield* createProject(projectId);
+  yield* commit([thread(threadId, projectId), run()]);
+  return yield* ProjectionStore.ProjectionStoreV2;
+});
+
+const tracePayloadLoads = () => {
+  let batches = 0;
+  const tracer = Tracer.make({
+    span(options) {
+      if (options.name === "ThreadFind.load") batches++;
+      return new Tracer.NativeSpan(options);
+    },
+  });
+  return { tracer, batches: () => batches };
+};
+
+describe("V2 thread find", () => {
+  it.effect("returns bounded navigation counts around the selection, including wraparound", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems(
+        Array.from({ length: 30 }, (_, i) =>
+          item(`message:${i}`, i, "needle ".repeat((i % 3) + 1)),
+        ),
+      );
+      const current = yield* projection.searchThread({
+        threadId,
+        query: "needle",
+        start: { entryId: "message:14", occurrence: 1 },
+      });
+      assert.equal(current.totalMatches, 60);
+      assert.equal(current.activeIndex, 28);
+      assert.equal(current.navigation?.length, 17);
+      assert.deepEqual(
+        current.navigation?.map((entry) => entry.entryId),
+        Array.from({ length: 17 }, (_, i) => `message:${i + 6}`),
+      );
+      assert.deepEqual(
+        current.navigation?.find((entry) => entry.entryId === "message:14"),
+        {
+          entryId: "message:14",
+          runId,
+          startIndex: 27,
+          count: 3,
+        },
+      );
+      const first = yield* projection.searchThread({ threadId, query: "needle" });
+      assert.equal(first.navigation?.length, 17);
+      assert.include(first.navigation?.map((entry) => entry.entryId) ?? [], "message:29");
+      const empty = yield* projection.searchThread({ threadId, query: "absent" });
+      assert.deepEqual(empty.navigation, []);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("cycles relative to the current match when new matches are inserted", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("first", 10, "needle"),
+        item("current", 20, "needle"),
+        item("last", 30, "needle"),
+      ]);
+      const initial = yield* projection.searchThread({ threadId, query: "needle", index: 1 });
+      assert.equal(initial.match?.entryId, "current");
+      yield* putItems([
+        item("new-before", 15, "needle"),
+        item("new-after", 25, "needle"),
+        item("new-last", 40, "needle"),
+      ]);
+      const start = { entryId: "current", occurrence: 0 };
+      const refreshed = yield* projection.searchThread({ threadId, query: "needle", start });
+      assert.equal(refreshed.totalMatches, 6);
+      assert.equal(refreshed.activeIndex, 2);
+      assert.equal(refreshed.match?.entryId, "current");
+      const next = yield* projection.searchThread({ threadId, query: "needle", start, offset: 1 });
+      assert.equal(next.match?.entryId, "new-after");
+      const previous = yield* projection.searchThread({
+        threadId,
+        query: "needle",
+        start,
+        offset: -1,
+      });
+      assert.equal(previous.match?.entryId, "new-before");
+      const end = yield* projection.searchThread({
+        threadId,
+        query: "needle",
+        start: { entryId: "last", occurrence: 0 },
+        offset: 1,
+      });
+      assert.equal(end.match?.entryId, "new-last");
+      const wrapped = yield* projection.searchThread({
+        threadId,
+        query: "needle",
+        start: { entryId: "new-last", occurrence: 0 },
+        offset: 1,
+      });
+      assert.equal(wrapped.match?.entryId, "first");
+      const backwards = yield* projection.searchThread({
+        threadId,
+        query: "needle",
+        start: { entryId: "first", occurrence: 0 },
+        offset: -1,
+      });
+      assert.equal(backwards.match?.entryId, "new-last");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("searches visible rendered messages and plans in canonical item order", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("user", 1, "Check **the build**", "user_message"),
+        item("assistant", 2, "check the build twice: check the build"),
+        item("plan-item", 3, "# Check the build\nShip it", "proposed_plan"),
+        item("url", 4, "[documentation](https://hidden.example/needle)"),
+      ]);
+      const matches = [];
+      for (let index = 0; index < 4; index++) {
+        const result = yield* projection.searchThread({
+          threadId,
+          query: "CHECK THE BUILD",
+          index,
+        });
+        assert.equal(result.totalMatches, 4);
+        matches.push(result.match);
+      }
+      assert.deepEqual(matches, [
+        { entryId: "user", runId, occurrence: 0 },
+        { entryId: "assistant", runId, occurrence: 0 },
+        { entryId: "assistant", runId, occurrence: 1 },
+        { entryId: "plan-item", runId, occurrence: 0 },
+      ]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "hidden.example" })).totalMatches,
+        0,
+      );
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "check", index: 99 })).activeIndex,
+        3,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("starts at the reading position and wraps when no later match exists", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("first", 1, "needle"),
+        item("reading", 2, "needle above, needle below"),
+        item("between", 3, "nothing"),
+        item("last", 4, "needle"),
+        item("end", 5, "nothing"),
+      ]);
+      const from = (entryId: string, occurrence = 0) =>
+        projection.searchThread({ threadId, query: "needle", start: { entryId, occurrence } });
+      assert.equal((yield* from("reading")).activeIndex, 1);
+      const below = yield* from("reading", 1);
+      assert.equal(below.activeIndex, 2);
+      assert.equal(below.match?.occurrence, 1);
+      assert.equal((yield* from("between")).match?.entryId, "last");
+      assert.equal((yield* from("reading", 2)).activeIndex, 3);
+      assert.equal((yield* from("end")).match?.entryId, "first");
+      assert.equal((yield* from("missing")).activeIndex, 0);
+      const explicit = yield* projection.searchThread({
+        threadId,
+        query: "needle",
+        start: { entryId: "last", occurrence: 0 },
+        index: 1,
+      });
+      assert.equal(explicit.match?.entryId, "reading");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("starts at the hit a search snippet shows, not the entry's first", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("cafe", 1, "We offer décafé, then café with dessert."),
+        item(
+          "auth",
+          2,
+          "Check the authentication middleware in `apps/userauth/login.ts`\n\nbefore we touch **anything** else in the auth flow.",
+        ),
+      ]);
+      const near = (entryId: string, query: string, before: string, after: string) =>
+        projection.searchThread({
+          threadId,
+          query,
+          start: { entryId, occurrence: 0, near: { before, after } },
+        });
+      const cafe = () => near("cafe", "café", "We offer décafé, then ", " with dessert.");
+      assert.deepEqual((yield* cafe()).match, { entryId: "cafe", runId, occurrence: 1 });
+      // A completed scan of the same query keeps counts only, and still finds the hit.
+      assert.equal((yield* cafe()).match?.occurrence, 1);
+      // The snippet drops markdown marks and collapses whitespace; the render shows the path as a label.
+      const auth = yield* near("auth", "auth", "…before we touch anything else in the ", " flow.");
+      assert.deepEqual(auth.match, { entryId: "auth", runId, occurrence: 1 });
+      // A paragraph or heading of its own has its surrounding text in other rendered blocks.
+      yield* putItems([
+        item("blocks", 3, "décafé\n\ncafé"),
+        item("heading", 4, "authentication\n\n# auth\n\nlater"),
+      ]);
+      assert.equal((yield* near("blocks", "café", "décafé ", "")).match?.occurrence, 1);
+      assert.equal(
+        (yield* near("heading", "auth", "authentication # ", " later")).match?.occurrence,
+        1,
+      );
+      // Text that is nowhere in the message starts at its first hit, as without it.
+      assert.equal((yield* near("auth", "auth", "≠", "≠")).match?.occurrence, 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finds matches beyond the recent history window", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const items = Array.from({ length: 520 }, (_, i) =>
+        item(`message:${i}`, i + 1, i === 8 || i === 510 ? "sentinel" : "other message"),
+      );
+      yield* putItems(items);
+      const loads = tracePayloadLoads();
+      const first = yield* projection
+        .searchThread({ threadId, query: "sentinel" })
+        .pipe(Effect.withTracer(loads.tracer));
+      assert.equal(loads.batches(), 5);
+      const changed = yield* projection
+        .searchThread({ threadId, query: "other message" })
+        .pipe(Effect.withTracer(loads.tracer));
+      assert.equal(changed.totalMatches, 518);
+      assert.equal(changed.match?.entryId, "message:0");
+      assert.equal(loads.batches(), 5);
+      const last = yield* projection.searchThread({ threadId, query: "sentinel", index: 1 });
+      assert.equal(first.totalMatches, 2);
+      assert.equal(first.match?.entryId, "message:8");
+      assert.equal(last.match?.entryId, "message:510");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("invalidates cached counts when streamed text changes or a run rolls back", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const original = item("streaming", 1, "needle");
+      yield* putItems([original]);
+      assert.equal((yield* projection.searchThread({ threadId, query: "needle" })).totalMatches, 1);
+      if (original.type !== "assistant_message") return;
+      yield* putItems([{ ...original, text: "needle needle", streaming: true }], "streaming");
+      assert.equal((yield* projection.searchThread({ threadId, query: "needle" })).totalMatches, 2);
+      assert.equal((yield* projection.searchThread({ threadId, query: "need" })).totalMatches, 2);
+      const updated = run(threadId, runId, 1, "rolled_back");
+      yield* commit([{ ...updated, type: "run.updated" }]);
+      assert.equal((yield* projection.searchThread({ threadId, query: "needle" })).totalMatches, 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "searches inherited fork history through the fork boundary, using source item identities",
+    () =>
+      Effect.gen(function* () {
+        const projection = yield* setup;
+        const parent = ThreadId.make("thread:parent");
+        const laterRun = RunId.make("run:later");
+        const parentRun = RunId.make("run:parent");
+        yield* commit([
+          thread(parent, projectId),
+          run(parent, parentRun),
+          run(parent, laterRun, 2),
+        ]);
+        yield* putItems([
+          { ...item("inherited", 1, "needle", "assistant_message", parent), runId: parentRun },
+          { ...item("after-fork", 2, "needle", "assistant_message", parent), runId: laterRun },
+        ]);
+        const child = thread(threadId, projectId);
+        if (child.type !== "thread.created") return;
+        yield* commit([
+          {
+            ...child,
+            id: EventId.make("child:fork"),
+            type: "thread.metadata-updated",
+            payload: {
+              ...child.payload,
+              forkedFrom: { type: "run", threadId: parent, runId: parentRun },
+            },
+          },
+        ]);
+        yield* putItems([item("local", 1, "needle")]);
+        const inherited = yield* projection.searchThread({ threadId, query: "needle" });
+        assert.equal(inherited.totalMatches, 2);
+        assert.equal(inherited.match?.entryId, "inherited");
+        assert.equal(
+          (yield* projection.searchThread({ threadId, query: "needle", index: 1 })).match?.entryId,
+          "local",
+        );
+        assert.equal((yield* projection.searchThread({ threadId, query: "need" })).totalMatches, 2);
+        const snapshot = yield* projection.getThreadSnapshot(threadId);
+        const history = yield* projection.getThreadHistoryPage(
+          threadId,
+          encodeThreadHistoryCursor({
+            snapshotSequence: snapshot.snapshotSequence,
+            sourceThreadId: threadId,
+            sourceItemId: "local",
+            position: 2,
+          }),
+        );
+        assert.deepEqual(
+          history.items,
+          snapshot.projection.visibleTurnItems
+            .slice(0, -1)
+            .map((row) => ({ ...row, item: projectTurnItemForWire(row.item) })),
+        );
+        assert.equal(history.items[0]?.sourceThreadId, parent);
+        assert.equal(history.items.at(-1)?.item.type, "fork");
+        yield* putItems(
+          [{ ...item("inherited", 1, "gone", "assistant_message", parent), runId: parentRun }],
+          "parent-update",
+        );
+        assert.equal(
+          (yield* projection.searchThread({ threadId, query: "needle" })).totalMatches,
+          1,
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects deleted threads and keeps results scoped to their thread", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const other = ThreadId.make("thread:other");
+      yield* commit([thread(other, projectId), run(other, RunId.make("run:other"))]);
+      yield* putItems([
+        item("shared-id", 1, "needle"),
+        item("other-id", 1, "other text", "assistant_message", other),
+      ]);
+      assert.equal((yield* projection.searchThread({ threadId, query: "needle" })).totalMatches, 1);
+      assert.equal(
+        (yield* projection.searchThread({ threadId: other, query: "needle" })).totalMatches,
+        0,
+      );
+      const deleted = thread(threadId, projectId, { deletedAt: at(3) });
+      if (deleted.type !== "thread.created") return;
+      yield* commit([{ ...deleted, id: EventId.make("deleted"), type: "thread.deleted" }]);
+      const error = yield* Effect.flip(projection.searchThread({ threadId, query: "needle" }));
+      assert.equal(error._tag, "ProjectionStoreThreadNotFoundError");
+      const historyError = yield* Effect.flip(
+        projection.getThreadHistoryPage(
+          threadId,
+          encodeThreadHistoryCursor({
+            snapshotSequence: 0,
+            sourceThreadId: threadId,
+            sourceItemId: "shared-id",
+            position: 0,
+          }),
+        ),
+      );
+      assert.equal(historyError._tag, "ProjectionStoreThreadNotFoundError");
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("V2 history materialization", () => {
+  it.effect(
+    "combines history pages through a match's message identity without skipping intervening turns",
+    () =>
+      Effect.gen(function* () {
+        const projection = yield* setup;
+        const items = Array.from({ length: 65 }, (_, turn) => [
+          item(`user:${turn}`, turn * 3, `turn ${turn}`, "user_message"),
+          {
+            ...item(`answer:${turn}`, turn * 3 + 1, `answer ${turn}`),
+            messageId: MessageId.make(`message:${turn}`),
+          },
+          {
+            ...item(`tool:${turn}`, turn * 3 + 2, ""),
+            type: "command_execution" as const,
+            input: "pwd",
+            output: "huge output".repeat(1000),
+            exitCode: 0,
+          },
+        ]).flat();
+        yield* putItems(items);
+        const snapshot = yield* projection.getThreadSnapshot(threadId);
+        const cursor = encodeThreadHistoryCursor({
+          snapshotSequence: snapshot.snapshotSequence,
+          sourceThreadId: threadId,
+          sourceItemId: "absent",
+          position: items.length,
+        });
+        const ordinary = yield* projection.getThreadHistoryPage(threadId, cursor);
+        assert.equal(ordinary.items[0]?.sourceItemId, "user:25");
+        const targeted = yield* projection.getThreadHistoryPage(threadId, cursor, "message:10");
+        assert.equal(targeted.items[0]?.sourceItemId, "user:10");
+        assert.deepEqual(
+          targeted.items.map((row) => row.sourceItemId),
+          items.slice(30).map((entry) => entry.id),
+        );
+        const conversation = yield* projection.getThreadHistoryPage(
+          threadId,
+          cursor,
+          "message:10",
+          true,
+        );
+        assert.equal(conversation.nextCursor, targeted.nextCursor);
+        assert.equal(conversation.hasMoreHistory, targeted.hasMoreHistory);
+        assert.deepEqual(
+          conversation.items.map((row) => row.sourceItemId),
+          targeted.items
+            .filter((row) => row.item.type !== "command_execution")
+            .map((row) => row.sourceItemId),
+        );
+        assert.equal(conversation.items.length, 110);
+        assert.equal(targeted.items.length, 165);
+        assert.isTrue(targeted.hasMoreHistory);
+        const earlier = yield* projection.getThreadHistoryPage(threadId, targeted.nextCursor!);
+        assert.deepEqual(
+          earlier.items.map((row) => row.sourceItemId),
+          items.slice(0, 30).map((entry) => entry.id),
+        );
+        assert.isFalse(earlier.hasMoreHistory);
+        // A client that can hold a gap gets the same rows for a target this near.
+        const near = yield* projection.getThreadHistoryPage(
+          threadId,
+          cursor,
+          "message:10",
+          false,
+          "detached",
+        );
+        assert.isUndefined(near.detached);
+        assert.equal(near.items[0]?.sourceItemId, "user:10");
+        // However far back the target is, one page reaches it.
+        const farthest = yield* projection.getThreadHistoryPage(threadId, cursor, "message:0");
+        assert.equal(farthest.items[0]?.sourceItemId, "user:0");
+        assert.isFalse(farthest.hasMoreHistory);
+        const absent = yield* projection.getThreadHistoryPage(
+          threadId,
+          cursor,
+          "another-thread-message",
+        );
+        assert.deepEqual(absent, ordinary);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("takes the page around a match far back without reading the whole thread", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const items = Array.from({ length: 600 }, (_, turn) => [
+        item(`user:${turn}`, turn * 3, `turn ${turn}`, "user_message"),
+        {
+          ...item(`answer:${turn}`, turn * 3 + 1, `answer ${turn}`),
+          messageId: MessageId.make(`message:${turn}`),
+        },
+        {
+          ...item(`note:${turn}`, turn * 3 + 2, `note ${turn}`),
+          type: "command_execution" as const,
+          input: "echo note",
+          output: "note",
+          exitCode: 0,
+        },
+      ]).flat();
+      yield* putItems(items);
+      const cursor = encodeThreadHistoryCursor({
+        snapshotSequence: 0,
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("note:599"),
+        position: 0,
+      });
+      const spans: Array<string> = [];
+      const around = yield* projection
+        .getThreadHistoryPage(threadId, cursor, "message:100", false, "detached")
+        .pipe(
+          Effect.withTracer(
+            Tracer.make({
+              span: (options) => {
+                spans.push(options.name);
+                return new Tracer.NativeSpan(options);
+              },
+            }),
+          ),
+        );
+      assert.isTrue(around.detached);
+      // It runs seventeen turns past the match and keeps three before it.
+      assert.deepEqual(
+        [around.items[0]?.sourceItemId, around.items.at(-1)?.sourceItemId],
+        ["user:97", "note:116"],
+      );
+      assert.isTrue(around.hasMoreHistory);
+      assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
+      const conversation = yield* projection.getThreadHistoryPage(
+        threadId,
+        cursor,
+        "message:100",
+        true,
+        "detached",
+      );
+      assert.isTrue(conversation.detached);
+      assert.deepEqual(
+        conversation.items.map((row) => row.sourceItemId),
+        around.items
+          .filter((row) => row.item.type !== "command_execution")
+          .map((row) => row.sourceItemId),
+      );
+      // The rows above it page on from its cursor.
+      const above = yield* projection.getThreadHistoryPage(threadId, around.nextCursor!);
+      assert.equal(above.items.at(-1)?.sourceItemId, "note:96");
+
+      // A match near the cursor, or an entry the thread lacks, loads as a jump always has.
+      const near = yield* projection.getThreadHistoryPage(
+        threadId,
+        cursor,
+        "message:590",
+        false,
+        "detached",
+      );
+      assert.isUndefined(near.detached);
+      assert.deepEqual(
+        [near.items[0]?.sourceItemId, near.items.at(-1)?.sourceItemId],
+        ["user:590", "answer:599"],
+      );
+      const absent = yield* projection.getThreadHistoryPage(
+        threadId,
+        cursor,
+        "nothing",
+        false,
+        "detached",
+      );
+      assert.isUndefined(absent.detached);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("bounds a targeted history page by projected UTF-8 bytes", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const text = "漢".repeat(1_000_000);
+      const items = Array.from({ length: 4 }, (_, ordinal) =>
+        item(`wide:${ordinal}`, ordinal, text),
+      );
+      yield* putItems(items);
+      const snapshot = yield* projection.getThreadSnapshot(threadId);
+      const cursor = encodeThreadHistoryCursor({
+        snapshotSequence: snapshot.snapshotSequence,
+        sourceThreadId: threadId,
+        sourceItemId: "absent",
+        position: items.length,
+      });
+      const fullPayloadReads: number[] = [];
+      const page = yield* projection.getThreadHistoryPage(threadId, cursor, "wide:0").pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query, params] = statement.compile();
+          if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+            fullPayloadReads.push((JSON.parse(String(params[0])) as unknown[]).length);
+          }
+          return Effect.succeed(statement);
+        }),
+      );
+      assert.deepEqual(
+        page.items.map((row) => row.sourceItemId),
+        ["wide:2", "wide:3"],
+      );
+      assert.deepEqual(fullPayloadReads, [2, 1]);
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(page.items)), 8 * 1_048_576);
+      assert.isTrue(page.hasMoreHistory);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([false])(
+    "bounds detached payload reads even if the page anchor rolled back (%s)",
+    (rollback) =>
+      Effect.gen(function* () {
+        const projection = yield* setup;
+        const cutoffRun = RunId.make("run:detached-cutoffs");
+        const text = "漢".repeat(200_000);
+        const items = Array.from({ length: 1_500 }, (_, ordinal) => {
+          const entry = item(`jump:${ordinal}`, ordinal, ordinal < 4 ? text : `Answer ${ordinal}`);
+          return ordinal === 35 || ordinal === 355 ? { ...entry, runId: cutoffRun } : entry;
+        });
+        yield* commit([run(threadId, cutoffRun, 2)]);
+        yield* putItems(items);
+        if (rollback)
+          yield* commit([{ ...run(threadId, cutoffRun, 2, "rolled_back"), type: "run.updated" }]);
+
+        const cursor = encodeThreadHistoryCursor({
+          snapshotSequence: 0,
+          sourceThreadId: threadId,
+          sourceItemId: "jump:1499",
+          position: 1499,
+        });
+        const payloadIds = new Set<string>();
+        const page = yield* projection
+          .getThreadHistoryPage(threadId, cursor, "jump:4", false, "detached")
+          .pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              const [query, params] = statement.compile();
+              if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+                for (const source of JSON.parse(String(params[0])) as Array<{ id: string }>)
+                  payloadIds.add(source.id);
+              }
+              return Effect.succeed(statement);
+            }),
+          );
+        assert.isTrue(page.detached);
+        assert.isTrue(page.items.some((row) => row.sourceItemId === "jump:4"));
+        assert.isTrue(payloadIds.has("jump:3"));
+        assert.isFalse(payloadIds.has("jump:0"));
+        assert.isAtMost(
+          Buffer.byteLength(JSON.stringify(page.items)),
+          THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("pages long turns without duplicating or skipping messages", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const items = Array.from({ length: 45 }, (_, turn) => [
+        item(`user:${turn}`, turn * 3, `turn ${turn}`, "user_message"),
+        {
+          ...item(`steer:${turn}`, turn * 3 + 1, "steer", "user_message"),
+          inputIntent: "steer" as const,
+        },
+        item(
+          `answer:${turn}`,
+          turn * 3 + 2,
+          turn === 40 ? "large ".repeat(400_000) : `answer ${turn}`,
+        ),
+      ]).flat();
+      yield* putItems(items);
+      const snapshot = yield* projection.getThreadSnapshot(threadId);
+      const rows = snapshot.projection.visibleTurnItems.map((row) => ({
+        ...row,
+        item: projectTurnItemForWire(row.item),
+      }));
+      let cursor: string | null = encodeThreadHistoryCursor({
+        snapshotSequence: snapshot.snapshotSequence,
+        sourceThreadId: threadId,
+        sourceItemId: "absent",
+        position: rows.length,
+      });
+      const collected: string[] = [];
+      while (cursor !== null) {
+        const page: OrchestrationV2ThreadHistoryPage = yield* projection.getThreadHistoryPage(
+          threadId,
+          cursor,
+        );
+        assert.deepEqual(page, {
+          snapshotSequence: snapshot.snapshotSequence,
+          ...selectHistoryPageFromCursor({
+            items: rows,
+            cursor,
+            snapshotSequence: snapshot.snapshotSequence,
+          }),
+        });
+        // A turn larger than the byte budget is split, but only a lone oversized item may exceed it.
+        assert.isTrue(
+          page.items.length === 1 ||
+            Buffer.byteLength(JSON.stringify(page.items), "utf8") <=
+              OLDER_THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+        );
+        collected.unshift(...page.items.map((row) => String(row.sourceItemId)));
+        cursor = page.nextCursor;
+      }
+      assert.deepEqual(
+        collected,
+        items.map((entry) => String(entry.id)),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+});

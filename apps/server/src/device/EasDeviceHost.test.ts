@@ -1,0 +1,535 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { type EasDeviceHostConfig, SecretProviderId, ThreadId } from "@t3tools/contracts";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
+import * as ServerConfig from "../config.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as DeviceService from "./DeviceService.ts";
+import { AGENT_DEVICE_VERSION } from "./DeviceToolchain.ts";
+import * as EasDeviceHost from "./EasDeviceHost.ts";
+
+const APP_ID = "d763fcb8-d37c-41ea-a773-b54a0ab4a454";
+
+const config = (overrides: Partial<EasDeviceHostConfig> = {}): EasDeviceHostConfig => ({
+  kind: "eas",
+  id: "eas",
+  label: "Expo Simulators",
+  appId: APP_ID,
+  accessToken: "expo-token",
+  maxSessionMinutes: 25,
+  idleMinutes: 5,
+  maxConcurrentSessions: 2,
+  ...overrides,
+});
+
+interface Gate {
+  readonly requested: Deferred.Deferred<void>;
+  readonly release: Deferred.Deferred<void>;
+}
+
+/** Expo's API and one session's preview host, recording what was asked of them. */
+const fakeExpo = (
+  options: {
+    readonly status?: () => string;
+    readonly failCreate?: boolean;
+    /** Expo answers the create with GraphQL errors: a refusal. */
+    readonly rejectCreate?: boolean;
+    readonly failStop?: () => boolean;
+    readonly failList?: () => boolean;
+    readonly active?: ReadonlyArray<{ id: string; status: string; name: string }>;
+    readonly previewGate?: Gate;
+    readonly createGate?: Gate;
+    /** Holds the first session read it answers with a gate. */
+    readonly sessionGate?: () => Gate | undefined;
+    readonly activeIncludesCreated?: boolean;
+    readonly failPreview?: boolean;
+    readonly omitCreatedFromActive?: boolean;
+    /** The session's agent-device daemon answers with a server error. */
+    readonly failAgent?: () => boolean;
+  } = {},
+) => {
+  const calls: Array<{ operation: string; variables: Record<string, unknown> }> = [];
+  const releases: Array<unknown> = [];
+  let created = 0;
+  let createdName = "";
+  const previews: string[] = [];
+  let previewFails = options.failPreview ?? false;
+  let createFails = options.failCreate ?? false;
+  let sessionGated = false;
+  const http = HttpClient.make((request) =>
+    Effect.gen(function* () {
+      const url = new URL(request.url);
+      if (url.origin === "https://preview.test") {
+        previews.push(`${url.pathname}${url.search}`);
+        expect(request.headers.authorization).toBe("Bearer preview-token");
+        if (options.previewGate) {
+          yield* Deferred.succeed(options.previewGate.requested, undefined);
+          yield* Deferred.await(options.previewGate.release);
+        }
+        if (previewFails) {
+          return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
+        }
+        if (url.pathname.endsWith("/api/screenshot")) {
+          return HttpClientResponse.fromWeb(request, new Response(Uint8Array.of(137, 80, 78, 71)));
+        }
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json(
+            url.pathname === "/vendor/serve-emu/api"
+              ? { serial: "emulator-5554" }
+              : { device: "UDID-1" },
+          ),
+        );
+      }
+      if (url.origin === "https://agent.test") {
+        expect(request.headers.authorization).toBe("Bearer agent-token");
+        if (request.body._tag === "Uint8Array") {
+          const rpc = JSON.parse(new TextDecoder().decode(request.body.body)) as {
+            params: { command: string; session: string };
+          };
+          if (rpc.params.command === "close") releases.push(rpc.params.session);
+        }
+        if (options.failAgent?.())
+          return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
+        return HttpClientResponse.fromWeb(request, Response.json({ result: { ok: true } }));
+      }
+      const body =
+        request.body._tag === "Uint8Array"
+          ? (JSON.parse(new TextDecoder().decode(request.body.body)) as {
+              query: string;
+              variables: Record<string, { name?: string } & Record<string, unknown>>;
+            })
+          : { query: "", variables: {} };
+      expect(request.headers.authorization).toBe("Bearer expo-token");
+      const operation = /(?:query|mutation) (\w+)/.exec(body.query)?.[1] ?? "unknown";
+      calls.push({ operation, variables: body.variables });
+      if (operation === "T3CreateEasSimulatorSession") {
+        createdName = body.variables.input?.name ?? "";
+        if (options.createGate) {
+          yield* Deferred.succeed(options.createGate.requested, undefined);
+          yield* Deferred.await(options.createGate.release);
+        }
+        if (createFails)
+          return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
+        if (options.rejectCreate)
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              errors: [
+                {
+                  message: "Device run sessions are not enabled for this account.",
+                  extensions: { errorType: "USER" },
+                },
+              ],
+              data: null,
+            }),
+          );
+      }
+      if (operation === "T3StopEasSimulatorSession" && options.failStop?.()) {
+        return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
+      }
+      if (operation === "T3ActiveEasSimulatorSessions" && options.failList?.()) {
+        return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
+      }
+      // The account's feature gate is off, as for an Expo admin whom the create still admits.
+      if (body.query.includes("accountFeatureGates")) {
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            data: {
+              app: {
+                byId: {
+                  ownerAccount: {
+                    name: "pingdotgg",
+                    accountFeatureGates: { "device-run-sessions": false },
+                  },
+                },
+              },
+            },
+          }),
+        );
+      }
+      const sessionGate =
+        operation === "T3EasSimulatorSession" ? options.sessionGate?.() : undefined;
+      if (sessionGate && !sessionGated) {
+        sessionGated = true;
+        yield* Deferred.succeed(sessionGate.requested, undefined);
+        yield* Deferred.await(sessionGate.release);
+      }
+      const data =
+        operation === "T3CreateEasSimulatorSession"
+          ? { deviceRunSession: { createDeviceRunSession: { id: `session-${++created}` } } }
+          : operation === "T3ActiveEasSimulatorSessions"
+            ? {
+                app: {
+                  byId: {
+                    deviceRunSessionsPaginated: {
+                      edges: [
+                        ...(options.omitCreatedFromActive
+                          ? []
+                          : [{ node: { id: "orphan", status: "NEW", name: createdName } }]),
+                        {
+                          node: {
+                            id: "someone-else",
+                            status: "IN_PROGRESS",
+                            name: "T3 Code · Expo Simulators · 000000",
+                          },
+                        },
+                        ...(options.active ?? []).map((node) => ({ node })),
+                        ...(options.activeIncludesCreated && created > 0
+                          ? [
+                              {
+                                node: {
+                                  id: `session-${created}`,
+                                  status: "STARTING",
+                                  name: createdName,
+                                },
+                              },
+                            ]
+                          : []),
+                      ],
+                    },
+                  },
+                },
+              }
+            : operation === "T3EasSimulatorSession"
+              ? {
+                  deviceRunSessions: {
+                    byId: {
+                      id: body.variables.id,
+                      status: options.status?.() ?? "IN_PROGRESS",
+                      remoteConfig: {
+                        __typename: "AgentDeviceRunSessionRemoteConfig",
+                        agentDeviceRemoteSessionUrl: "https://agent.test",
+                        agentDeviceRemoteSessionToken: "agent-token",
+                        webPreviewToken: "preview-token",
+                        previewApiUrl: "https://preview.test?token=preview-token",
+                      },
+                    },
+                  },
+                }
+              : {
+                  deviceRunSession: {
+                    ensureDeviceRunSessionStopped: { id: body.variables.id, status: "STOPPED" },
+                  },
+                };
+      return HttpClientResponse.fromWeb(request, Response.json({ data }));
+    }),
+  );
+  const named = (operation: string) => calls.filter((call) => call.operation === operation);
+  const stopped = () => named("T3StopEasSimulatorSession").map((call) => call.variables.id);
+  const allowPreview = () => {
+    previewFails = false;
+  };
+  const allowCreate = () => {
+    createFails = false;
+  };
+  return { http, named, stopped, allowPreview, allowCreate, releases, previews };
+};
+
+const makeSecretResolver = (values: Record<string, string> = {}) =>
+  Layer.succeed(SecretResolver.SecretResolver, {
+    label: (provider) => Effect.succeed(provider),
+    read: (references) =>
+      Effect.succeed(references.map((reference) => values[reference.reference])),
+    invalidate: () => Effect.void,
+  });
+
+const layerWith = (secrets: Layer.Layer<SecretResolver.SecretResolver>) =>
+  Layer.mergeAll(
+    ProcessRunner.layer,
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-eas-host-" }),
+    secrets,
+  ).pipe(Layer.provideMerge(NodeServices.layer));
+
+const layer = Layer.mergeAll(
+  ProcessRunner.layer,
+  ServerConfig.layerTest(process.cwd(), { prefix: "t3-eas-host-" }),
+  makeSecretResolver(),
+).pipe(Layer.provideMerge(NodeServices.layer));
+
+const makeHost = (
+  expo: ReturnType<typeof fakeExpo>,
+  hostConfig: EasDeviceHostConfig,
+  scope: Scope.Scope,
+) =>
+  EasDeviceHost.make(hostConfig).pipe(
+    Effect.provideService(HttpClient.HttpClient, expo.http),
+    Effect.provideService(Scope.Scope, scope),
+  );
+
+describe("Expo Simulators host", () => {
+  it.effect("starts a bounded session and routes its stream and agent to that session", () =>
+    Effect.gen(function* () {
+      const expo = fakeExpo();
+      const scope = yield* Scope.make();
+      const host = yield* makeHost(expo, config(), scope);
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const catalog = (yield* ready.devices.list).devices;
+      expect(catalog.map((device) => [device.id, device.booted])).toEqual([
+        ["eas-ios", false],
+        ["eas-android", false],
+      ]);
+
+      expect(yield* ready.devices.boot(catalog[0]!)).toBe("session-1");
+      expect(expo.named("T3CreateEasSimulatorSession")[0]?.variables.input).toMatchObject({
+        appId: APP_ID,
+        platform: "IOS",
+        type: "AGENT_DEVICE",
+        packageVersion: AGENT_DEVICE_VERSION,
+        maxRunTimeMinutes: 25,
+        maxIdleTimeMinutes: 5,
+      });
+      const listed = (yield* ready.devices.list).devices;
+      expect(listed.find((device) => device.id === "session-1")?.booted).toBe(true);
+      expect(yield* ready.devices.agentEndpoint!("session-1")).toEqual({
+        baseUrl: "https://agent.test",
+        token: "agent-token",
+        agentDeviceId: "UDID-1",
+      });
+
+      const routed = yield* ready.upstream!(
+        "/vendor/serve-sim/helper/session-1/webrtc/offer",
+        new URLSearchParams("hostId=eas"),
+      );
+      expect(routed).toEqual({
+        url: "https://preview.test/helper/UDID-1/webrtc/offer?hostId=eas",
+        headers: { authorization: "Bearer preview-token" },
+        protocols: ["serve-sim.token.preview-token"],
+      });
+      expect(
+        yield* ready.upstream!(
+          "/vendor/serve-sim/helper/ws",
+          new URLSearchParams("device=session-1"),
+        ),
+      ).toMatchObject({ url: "https://preview.test/helper/ws?device=UDID-1" });
+      expect(yield* ready.upstream!("/vendor/serve-emu/ws", new URLSearchParams())).toBeNull();
+      expect(
+        yield* ready.upstream!("/vendor/serve-sim/helper/%E0/config", new URLSearchParams()),
+      ).toBeNull();
+
+      yield* Scope.close(scope, Exit.void);
+      expect(expo.named("T3StopEasSimulatorSession").map((call) => call.variables.id)).toEqual([
+        "session-1",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("reads its token from the secret provider the setting names", () =>
+    Effect.gen(function* () {
+      const expo = fakeExpo();
+      const source = { provider: SecretProviderId.make("homelab"), reference: "expo#token" };
+      const host = yield* makeHost(expo, config({ accessToken: source }), yield* Scope.make());
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [catalogDevice] = (yield* ready.devices.list).devices;
+      expect(yield* ready.devices.boot(catalogDevice!)).toBe("session-1");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerWith(makeSecretResolver({ "expo#token": "expo-token" }))),
+    ),
+  );
+
+  it.effect("fails instead of using another Expo login when its secret cannot be read", () =>
+    Effect.gen(function* () {
+      const expo = fakeExpo();
+      const source = { provider: SecretProviderId.make("homelab"), reference: "expo#token" };
+      const host = yield* makeHost(expo, config({ accessToken: source }), yield* Scope.make()).pipe(
+        Effect.provideService(HostProcess.Environment, { EXPO_TOKEN: "expo-token" }),
+      );
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [catalogDevice] = (yield* ready.devices.list).devices;
+      const failure = yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
+      expect(failure.message).toContain('secret provider "homelab"');
+      expect(expo.named("T3CreateEasSimulatorSession")).toHaveLength(0);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("runs an Android session through serve-emu beside an iOS one", () =>
+    Effect.gen(function* () {
+      const expo = fakeExpo();
+      const scope = yield* Scope.make();
+      const host = yield* makeHost(expo, config(), scope);
+      expect(yield* host.platformAvailability("android")).toEqual({
+        platform: "android",
+        available: true,
+      });
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [ios, android] = (yield* ready.devices.list).devices;
+      expect(yield* ready.devices.boot(ios!)).toBe("session-1");
+      expect(yield* ready.devices.boot(android!)).toBe("session-2");
+      expect(expo.named("T3CreateEasSimulatorSession")[1]?.variables.input).toMatchObject({
+        platform: "ANDROID",
+      });
+      const running = (yield* ready.devices.list).devices.find(
+        (device) => device.id === "session-2",
+      );
+      expect(running).toMatchObject({ platform: "android", booted: true });
+
+      expect(yield* ready.devices.agentEndpoint!("session-2")).toMatchObject({
+        agentDeviceId: "emulator-5554",
+      });
+      expect(Array.from(yield* ready.devices.screenshot(running!))).toEqual([137, 80, 78, 71]);
+      expect(expo.previews.slice(-2)).toEqual([
+        "/vendor/serve-emu/api",
+        "/vendor/serve-emu/api/screenshot?device=emulator-5554",
+      ]);
+      expect(
+        yield* ready.upstream!(
+          "/vendor/serve-emu/webrtc/offer",
+          new URLSearchParams("device=session-2&hostId=eas"),
+        ),
+      ).toEqual({
+        url: "https://preview.test/vendor/serve-emu/webrtc/offer?device=emulator-5554&hostId=eas",
+        headers: { authorization: "Bearer preview-token" },
+        protocols: ["serve-emu.token.preview-token"],
+      });
+      // Each session answers only on its own platform's stream.
+      expect(
+        yield* ready.upstream!("/vendor/serve-emu/api", new URLSearchParams("device=session-1")),
+      ).toBeNull();
+      expect(
+        yield* ready.upstream!("/vendor/serve-sim/api", new URLSearchParams("device=session-2")),
+      ).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("refuses to start past its session limit", () =>
+    Effect.gen(function* () {
+      const expo = fakeExpo();
+      const host = yield* makeHost(expo, config({ maxConcurrentSessions: 1 }), yield* Scope.make());
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [catalogDevice] = (yield* ready.devices.list).devices;
+      yield* ready.devices.boot(catalogDevice!);
+      const refused = yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
+      expect(refused.message).toBe(
+        "Expo Simulators is unavailable: Expo Simulators is limited to 1 running session. Close one in the Device panel first.",
+      );
+      expect(expo.named("T3CreateEasSimulatorSession")).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("tells concurrent sessions apart although Expo gives each the same UDID", () =>
+    Effect.gen(function* () {
+      const expo = fakeExpo();
+      const scope = yield* Scope.make();
+      const host = yield* makeHost(expo, config({ maxConcurrentSessions: 2 }), scope);
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [catalogDevice] = (yield* ready.devices.list).devices;
+      expect(yield* ready.devices.boot(catalogDevice!)).toBe("session-1");
+      expect(yield* ready.devices.boot(catalogDevice!)).toBe("session-2");
+      expect((yield* ready.devices.list).devices.map((device) => device.id)).toEqual([
+        "eas-ios",
+        "eas-android",
+        "session-1",
+        "session-2",
+      ]);
+      expect(
+        yield* ready.upstream!(
+          "/vendor/serve-sim/api",
+          new URLSearchParams("device=session-2&hostId=eas"),
+        ),
+      ).toMatchObject({ url: "https://preview.test/api?device=UDID-1&hostId=eas" });
+
+      yield* ready.devices.shutdown({ id: "session-1", platform: "ios" });
+      expect(expo.stopped()).toEqual(["session-1"]);
+      expect((yield* ready.devices.list).devices.map((device) => device.id)).toEqual([
+        "eas-ios",
+        "eas-android",
+        "session-2",
+      ]);
+      yield* Scope.close(scope, Exit.void);
+      expect(expo.stopped()).toEqual(["session-1", "session-2"]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("keeps a session it could not stop counted, listed, and retried", () =>
+    Effect.gen(function* () {
+      let stopFails = true;
+      const expo = fakeExpo({ failStop: () => stopFails });
+      const host = yield* makeHost(expo, config({ maxConcurrentSessions: 1 }), yield* Scope.make());
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [catalogDevice] = (yield* ready.devices.list).devices;
+      yield* ready.devices.boot(catalogDevice!);
+      yield* ready.devices.shutdown({ id: "session-1", platform: "ios" }).pipe(Effect.flip);
+      expect((yield* ready.devices.list).devices.map((device) => device.id)).toContain("session-1");
+      const refused = yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
+      expect(refused.message).toContain("limited to 1 running session");
+      stopFails = false;
+      yield* ready.devices.list;
+      expect((yield* ready.devices.list).devices.map((device) => device.id)).toEqual([
+        "eas-ios",
+        "eas-android",
+      ]);
+      expect(expo.stopped().filter((id) => id === "session-1").length).toBeGreaterThanOrEqual(2);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("releases each thread's agent session on close and keeps the session running", () =>
+    Effect.gen(function* () {
+      let agentFails = false;
+      const expo = fakeExpo({ failAgent: () => agentFails });
+      const host = yield* makeHost(expo, config(), yield* Scope.make());
+      const service = yield* DeviceService.makeWithHosts(new Map([["eas", host]]), undefined, () =>
+        Effect.succeed("/eas-agent.json"),
+      );
+      const first = ThreadId.make("first");
+      const second = ThreadId.make("second");
+      const opened = yield* service.open({
+        threadId: first,
+        hostId: "eas",
+        deviceId: "eas-ios",
+        platform: "ios",
+      });
+      expect(opened.deviceId).toBe("session-1");
+      yield* service.open({
+        threadId: second,
+        hostId: "eas",
+        deviceId: opened.deviceId,
+        platform: "ios",
+      });
+      const sessionOf = (threadId: ThreadId) =>
+        service
+          .agentTarget({ threadId, hostId: "eas", deviceId: opened.deviceId })
+          .pipe(Effect.map((target) => target.args[3]));
+      const firstSession = yield* sessionOf(first);
+      const secondSession = yield* sessionOf(second);
+
+      yield* service.close({ threadId: first });
+      expect(expo.releases).toEqual([firstSession]);
+      expect((yield* service.state).sessions.map((entry) => entry.threadId)).toEqual([second]);
+
+      agentFails = true;
+      const failed = yield* Effect.exit(service.close({ threadId: second, shutdown: false }));
+      expect(Exit.isFailure(failed)).toBe(true);
+      expect((yield* service.state).sessions.map((entry) => entry.threadId)).toEqual([second]);
+
+      agentFails = false;
+      yield* service.close({ threadId: second, shutdown: false });
+      expect(expo.releases).toEqual([firstSession, secondSession, secondSession]);
+      expect((yield* service.state).sessions).toEqual([]);
+      expect(expo.stopped()).not.toContain("session-1");
+      expect(
+        (yield* service.state).devices.find((device) => device.id === "session-1")?.booted,
+      ).toBe(true);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          NodeCrypto.layer,
+          ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+        ),
+      ),
+    ),
+  );
+});

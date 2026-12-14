@@ -1,17 +1,37 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  isBrowserPreviewFile,
-  isImagePreviewFile,
-  isSvgImagePreviewFile,
+  fileRoutePathSegments,
+  resolveFileLinkPath,
+  resolveMarkdownFileLinkPath,
   resolveWorkspaceRelativeFilePath,
 } from "./filePath";
 
-describe("resolveWorkspaceRelativeFilePath", () => {
-  it("keeps normalized workspace-relative paths", () => {
-    expect(resolveWorkspaceRelativeFilePath("/repo", "./src/../src/main.ts")).toBe("src/main.ts");
+describe("resolveFileLinkPath", () => {
+  it.each([
+    ["/home/maria/project", "~/.agents/AGENTS.md", "/home/maria/.agents/AGENTS.md"],
+    ["C:\\Users\\maria\\project", "~\\.agents\\AGENTS.md", "C:\\Users\\maria\\.agents\\AGENTS.md"],
+  ])("expands a home link from %s", (cwd, path, expected) => {
+    expect(resolveFileLinkPath(cwd, path)).toBe(expected);
+    expect(fileRoutePathSegments(expected).join("/")).toBe(expected);
+  });
+});
+
+describe("resolveMarkdownFileLinkPath", () => {
+  it("collapses ../ in a link relative to the markdown file's folder", () => {
+    expect(resolveMarkdownFileLinkPath("/repo", "/repo/docs/internals", "../operations/a.md")).toBe(
+      "/repo/docs/operations/a.md",
+    );
   });
 
+  it("keeps an absolute link's ../ for the filesystem to resolve", () => {
+    expect(
+      resolveMarkdownFileLinkPath("/repo", "/repo/docs", "/tmp/artifacts/link/../only.txt"),
+    ).toBe("/tmp/artifacts/link/../only.txt");
+  });
+});
+
+describe("resolveWorkspaceRelativeFilePath", () => {
   it("converts absolute paths inside the workspace", () => {
     expect(
       resolveWorkspaceRelativeFilePath("/Users/julius/repo", "/Users/julius/repo/src/main.ts"),
@@ -24,20 +44,7 @@ describe("resolveWorkspaceRelativeFilePath", () => {
   it("rejects paths outside the workspace", () => {
     expect(resolveWorkspaceRelativeFilePath("/repo", "/other/main.ts")).toBeNull();
     expect(resolveWorkspaceRelativeFilePath("/repo", "../other/main.ts")).toBeNull();
+    expect(resolveWorkspaceRelativeFilePath("/repo", "/repo/../outside.txt")).toBeNull();
     expect(resolveWorkspaceRelativeFilePath(null, "/repo/main.ts")).toBeNull();
-  });
-});
-
-describe("file preview types", () => {
-  it("recognizes browser and image previews", () => {
-    expect(isBrowserPreviewFile("reports/summary.html")).toBe(true);
-    expect(isImagePreviewFile("assets/icon.png")).toBe(true);
-    expect(isImagePreviewFile("assets/diagram.SVG?raw=1")).toBe(true);
-    expect(isImagePreviewFile("src/image.ts")).toBe(false);
-  });
-
-  it("identifies SVG images that need web rendering", () => {
-    expect(isSvgImagePreviewFile("assets/diagram.svg#icon")).toBe(true);
-    expect(isSvgImagePreviewFile("assets/photo.png")).toBe(false);
   });
 });

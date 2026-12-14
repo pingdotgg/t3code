@@ -1,0 +1,14 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { parseDesktopSnapShotShortcut, snapShotShortcutKeyLabels } from "./snapShotShortcut";
+
+describe("desktop-approved window capture shortcut labels", () => {
+  it.each([
+    ["Press <Shift><Control>2", ["Ctrl", "⇧", "2"]],
+    ["Ctrl+Shift+8", ["Ctrl", "⇧", "8"]],
+  ])("formats %s using the shared keycap labels", (label, expected) => {
+    const shortcut = parseDesktopSnapShotShortcut(label);
+    expect(shortcut).not.toBeNull();
+    expect(snapShotShortcutKeyLabels(shortcut!, "Linux")).toEqual(expected);
+  });
+});

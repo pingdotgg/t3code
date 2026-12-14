@@ -5,8 +5,11 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
 
-export const PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE = "Invalid keybinding.";
+import { m } from "../i18n/messages";
+
+const PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE = msg("Invalid keybinding.");
 
 const decodeKeybindingRule = Schema.decodeUnknownOption(KeybindingRuleSchema);
 
@@ -19,28 +22,33 @@ function normalizeProjectScriptKeybindingInput(
 
 export function decodeProjectScriptKeybindingRule(input: {
   keybinding: string | null | undefined;
-  command: KeybindingCommand;
+  command: KeybindingCommand | null;
 }): KeybindingRule | null {
   const normalizedKey = normalizeProjectScriptKeybindingInput(input.keybinding);
   if (!normalizedKey) return null;
+
+  if (input.command === null) {
+    throw new Error(m(PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE));
+  }
 
   const decoded = decodeKeybindingRule({
     key: normalizedKey,
     command: input.command,
   });
   if (decoded._tag === "None") {
-    throw new Error(PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE);
+    throw new Error(m(PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE));
   }
   return decoded.value;
 }
 
 export function keybindingValueForCommand(
   keybindings: ResolvedKeybindingsConfig,
-  command: KeybindingCommand,
+  command: KeybindingCommand | null,
 ): string | null {
+  if (command === null) return null;
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
-    if (!binding || binding.command !== command) continue;
+    if (!binding || binding.command !== command || binding.whenAst) continue;
 
     const parts: string[] = [];
     if (binding.shortcut.modKey) parts.push("mod");

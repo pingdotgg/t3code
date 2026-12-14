@@ -1,104 +1,101 @@
-import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
+import { ComposerContextId } from "@t3tools/contracts";
+import type {
+  ComposerContextClipboardFragment,
+  ComposerContextRecord,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import {
-  $createLineBreakNode,
-  $createTextNode,
-  $getRoot,
-  $getSelection,
-  $isRangeSelection,
-  COMMAND_PRIORITY_HIGH,
-  PASTE_COMMAND,
-  type LexicalEditor,
-  type LexicalNode,
-} from "lexical";
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  decodeComposerContextFragment,
+  decodeComposerContextClipboardHtml,
+} from "@t3tools/shared/composerContextClipboard";
+import {
+  collectComposerContextReferences,
+  formatComposerContextReference,
+  replaceComposerContextReferences,
+  threadLinkContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 
-interface ComposerInlineTokenPasteOptions {
-  createMentionNode: (path: string) => LexicalNode;
-  getExpandedAbsoluteOffsetForPoint: (node: LexicalNode, pointOffset: number) => number;
+import { restorePastedMarkdownLinks } from "~/markdown-clipboard";
+import { readThreadShell } from "~/state/entities";
+
+const threadTitle = (ref: ScopedThreadRef) => readThreadShell(ref)?.title;
+
+// Matches ProseMirror's default clipboard parser, which a custom handlePaste bypasses. A leading
+// BOM is not content, and kept it would stop a first-line fence from opening a code block.
+export function readPastedPlainText(clipboardData: Pick<DataTransfer, "getData">): string {
+  return clipboardData
+    .getData("text/plain")
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n");
 }
 
-export function registerComposerInlineTokenPaste(
-  editor: LexicalEditor,
-  options: ComposerInlineTokenPasteOptions,
-): () => void {
-  return editor.registerCommand(
-    PASTE_COMMAND,
-    (event) => {
-      if (!(event instanceof ClipboardEvent) || event.clipboardData === null) {
-        return false;
-      }
-      if (event.clipboardData.files.length > 0) {
-        return false;
-      }
-      const text = event.clipboardData.getData("text/plain");
-      if (text.length === 0) {
-        return false;
-      }
-      // Token grammar requires trailing whitespace; a virtual newline lets a
-      // mention at the very end of the pasted text still parse.
-      const mentions = collectComposerInlineTokens(`${text}\n`).filter(
-        (token) => token.type === "mention" && token.end <= text.length,
-      );
-      if (mentions.length === 0) {
-        return false;
-      }
-
-      // Lexical command listeners already run inside an editor update. Starting
-      // a nested update here queues the mention insertion until after this
-      // listener returns, which lets the plain-text paste handler run as well.
-      const selection = $getSelection();
-      if (!$isRangeSelection(selection)) {
-        return false;
-      }
-      const nodes: LexicalNode[] = [];
-      const appendText = (value: string) => {
-        const lines = value.split("\n");
-        for (let index = 0; index < lines.length; index += 1) {
-          const line = lines[index] ?? "";
-          if (line.length > 0) {
-            nodes.push($createTextNode(line));
-          }
-          if (index < lines.length - 1) {
-            nodes.push($createLineBreakNode());
-          }
-        }
-      };
-      const firstMention = mentions[0];
-      if (firstMention && firstMention.start === 0) {
-        const startPoint = selection.isBackward() ? selection.focus : selection.anchor;
-        const insertionOffset = options.getExpandedAbsoluteOffsetForPoint(
-          startPoint.getNode(),
-          startPoint.offset,
-        );
-        const precedingChar = $getRoot()
-          .getTextContent()
-          .slice(insertionOffset - 1, insertionOffset);
-        if (precedingChar.length > 0 && !/\s/.test(precedingChar)) {
-          nodes.push($createTextNode(" "));
-        }
-      }
-      let cursor = 0;
-      for (const mention of mentions) {
-        if (mention.start < cursor) {
-          continue;
-        }
-        if (mention.start > cursor) {
-          appendText(text.slice(cursor, mention.start));
-        }
-        nodes.push(options.createMentionNode(mention.value));
-        cursor = mention.end;
-      }
-      if (cursor < text.length) {
-        appendText(text.slice(cursor));
-      } else {
-        // Keep the serialized prompt valid: mention tokens need trailing
-        // whitespace, so a paste ending in a mention gets the same
-        // trailing space the autocomplete inserts.
-        nodes.push($createTextNode(" "));
-      }
-      selection.insertNodes(nodes);
-      event.preventDefault();
-      return true;
-    },
-    COMMAND_PRIORITY_HIGH,
+export function readPastedComposerClipboard(
+  clipboardData: Pick<DataTransfer, "getData">,
+  plainTextOnly = false,
+) {
+  const plain = readPastedPlainText(clipboardData);
+  if (plainTextOnly || !plain) return { text: plain, context: null };
+  const html = clipboardData.getData("text/html");
+  const text = restorePastedMarkdownLinks(plain, html);
+  const copied =
+    decodeComposerContextFragment(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)) ??
+    decodeComposerContextClipboardHtml(html);
+  const threads = threadLinkContextReferences(text, copied?.records ?? [], threadTitle);
+  const source =
+    copied?.source ??
+    (threads.records[0] ? { environmentId: threads.records[0].environmentId } : null);
+  if (source === null) return { text, context: null };
+  const pastedIds = new Set<string>(
+    collectComposerContextReferences(threads.text).map((occurrence) => occurrence.contextId),
   );
+  const records = new Map<string, ComposerContextRecord>();
+  for (const record of [...(copied?.records ?? []), ...threads.records]) {
+    if (
+      record.kind === "preview-annotation" &&
+      !("payload" in record) &&
+      pastedIds.has(record.contextId) &&
+      record.screenshotContextId
+    ) {
+      pastedIds.add(record.screenshotContextId);
+    }
+    records.set(record.contextId, record);
+  }
+  const context: ComposerContextClipboardFragment = {
+    version: 1,
+    source,
+    records: [...records.values()].filter((record) => pastedIds.has(record.contextId)),
+  };
+  return { text, context };
+}
+
+export type PastedComposerClipboard = ReturnType<typeof readPastedComposerClipboard>;
+
+export function importPastedComposerText(
+  { text: pastedText, context: fragment }: PastedComposerClipboard,
+  importContextFragment?: (
+    fragment: ComposerContextClipboardFragment,
+  ) => ReadonlyMap<string, string>,
+): string {
+  const rewrittenIds =
+    fragment && fragment.records.length > 0 ? importContextFragment?.(fragment) : null;
+  if (!rewrittenIds || rewrittenIds.size === 0) return pastedText;
+  const nextId = (contextId: string) => {
+    const id = rewrittenIds.get(contextId);
+    return id ? ComposerContextId.make(id) : undefined;
+  };
+  const text = replaceComposerContextReferences(pastedText, (occurrence) => {
+    const contextId = nextId(occurrence.contextId);
+    return contextId
+      ? formatComposerContextReference({
+          ...occurrence,
+          contextId,
+          kind: occurrence.kind === "element" ? "preview-annotation" : occurrence.kind,
+        })
+      : occurrence.source;
+  });
+  // A thread the import refused, on a machine this agent cannot read, stays the link it was.
+  return threadLinkContextReferences(text, fragment?.records ?? [], threadTitle, (record) =>
+    nextId(record.contextId),
+  ).text;
 }

@@ -1,129 +1,112 @@
+import { useAtomCommand } from "~/state/use-atom-command";
 import type {
   EnvironmentId,
   PullRequestReaction,
   PullRequestReactionContent,
   PullRequestRef,
 } from "@t3tools/contracts";
+import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { SmilePlusIcon } from "lucide-react";
 import { useState } from "react";
 
+import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
-import { useAtomCommand } from "~/state/use-atom-command";
 
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   applyPendingPullRequestReactions,
+  type PendingPullRequestReaction,
   PULL_REQUEST_REACTION_ORDER,
   pullRequestReactionEmoji,
   pullRequestReactionName,
   pullRequestReactionTooltip,
-} from "./pullRequestReactions.logic";
+  pullRequestReactionsSignature,
+  retainPendingPullRequestReactions,
+} from "@t3tools/client-runtime/pull-request-reactions";
 
 const PILL_CLASS =
-  "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring";
+  "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, boolean> = new Map();
+const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> =
+  new Map();
 
-/** What the host last said, so a press in flight is forgotten the moment the real counts land. */
-function reactionsSignature(reactions: ReadonlyArray<PullRequestReaction>): string {
-  return reactions
-    .map((reaction) => `${reaction.content}:${reaction.count}:${reaction.viewerHasReacted ? 1 : 0}`)
-    .join(" ");
-}
-
-/**
- * The reaction pills under a remark, and the picker that adds one. The same bar serves the
- * description, a conversation comment and a review thread's comments: what differs between them
- * is only which subject the host is told about.
- *
- * The add button is revealed by hovering the remark it belongs to, the way GitHub's is, so the
- * parent must carry `group`. It stays put once there is something to press it beside, while the
- * picker is open, and whenever it is focused — a control only a mouse can find is no control.
- */
-export function PullRequestReactionBar({
+/** Reaction pills with a picker. `onReact` resolves to whether the host saved the change. */
+export function ReactionBar({
   reactions,
   canReact,
-  subjectId,
-  environmentId,
-  reference,
-  onRefresh,
+  onReact,
   className,
 }: {
   readonly reactions: ReadonlyArray<PullRequestReaction>;
   readonly canReact: boolean;
-  /** Absent reacts to the change request itself, which is where its description's reactions live. */
-  readonly subjectId?: string | undefined;
-  readonly environmentId: EnvironmentId;
-  readonly reference: PullRequestRef;
-  readonly onRefresh: () => void;
+  readonly onReact: (content: PullRequestReactionContent, reacted: boolean) => Promise<boolean>;
   readonly className?: string | undefined;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const locale = useLocale();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, setPending] = useState<{
     readonly signature: string;
-    readonly values: ReadonlyMap<PullRequestReactionContent, boolean>;
+    readonly values: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>;
   }>({ signature: "", values: EMPTY_PENDING });
-  const setReaction = useAtomCommand(pullRequestEnvironment.setReaction, { reportFailure: false });
 
-  const signature = reactionsSignature(reactions);
-  const values = pending.signature === signature ? pending.values : EMPTY_PENDING;
+  const signature = pullRequestReactionsSignature(reactions);
+  let values = pending.values;
+  if (pending.signature !== signature && values.size > 0) {
+    values = retainPendingPullRequestReactions(reactions, values);
+    setPending({ signature, values });
+  }
   const shown = applyPendingPullRequestReactions(reactions, values);
 
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
-    setPending({ signature, values: new Map([...values, [content, reacted]]) });
-    const result = await setReaction({
-      environmentId,
-      input: {
-        ...reference,
-        ...(subjectId === undefined ? {} : { subjectId }),
-        content,
-        reacted,
-      },
+    const entry: PendingPullRequestReaction = { reacted };
+    setPending({ signature, values: new Map([...values, [content, entry]]) });
+    const saved = await onReact(content, reacted);
+    setPending((current) => {
+      if (current.values.get(content) !== entry) return current;
+      const next = new Map(current.values);
+      if (saved) next.set(content, { ...entry, saved });
+      else next.delete(content);
+      return { signature: current.signature, values: next };
     });
-    if (result._tag === "Failure") {
-      setPending((current) => {
-        const next = new Map(current.values);
-        next.delete(content);
-        return { signature: current.signature, values: next };
-      });
-      toastManager.add({ type: "error", title: "The reaction could not be saved" });
-      return;
-    }
-    onRefresh();
+    if (saved) return;
+    toastManager.add({ type: "error", title: m(msg("The reaction could not be saved")) });
   };
 
   if (shown.length === 0 && !canReact) return null;
 
   return (
-    <div className={cn("flex flex-wrap items-center gap-1", className)}>
+    <div className={cn("flex min-w-0 max-w-full flex-wrap items-center gap-1", className)}>
       {shown.map((reaction) => (
-        <Tooltip key={reaction.content}>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                aria-pressed={reaction.viewerHasReacted}
-                aria-label={`${pullRequestReactionName(reaction.content)}, ${reaction.count}`}
-                disabled={!canReact}
-                className={cn(
-                  PILL_CLASS,
-                  reaction.viewerHasReacted
-                    ? "border-primary/60 bg-primary/10 text-foreground"
-                    : "border-border/70 bg-muted/40 text-muted-foreground",
-                  canReact ? "hover:border-primary/60" : "cursor-default",
-                )}
-                onClick={() => void toggle(reaction.content, !reaction.viewerHasReacted)}
-              />
-            }
-          >
-            <span aria-hidden>{pullRequestReactionEmoji(reaction.content)}</span>
-            <span className="tabular-nums">{reaction.count}</span>
-          </TooltipTrigger>
-          <TooltipPopup side="top">{pullRequestReactionTooltip(reaction)}</TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          key={reaction.content}
+          render={
+            <button
+              type="button"
+              aria-pressed={reaction.viewerHasReacted}
+              aria-label={gt({
+                context: "reaction button: reaction name and how many people used it",
+              })`${{ reaction: pullRequestReactionName(reaction.content, messages) }}, ${{ count: reaction.count }}`}
+              disabled={!canReact}
+              className={cn(
+                PILL_CLASS,
+                reaction.viewerHasReacted
+                  ? "border-primary/60 bg-primary/10 text-foreground"
+                  : "border-border/70 bg-muted/40 text-muted-foreground",
+                canReact ? "hover:border-primary/60" : "cursor-default",
+              )}
+              onClick={() => void toggle(reaction.content, !reaction.viewerHasReacted)}
+            />
+          }
+          label={pullRequestReactionTooltip(reaction, messages, locale)}
+        >
+          <span aria-hidden>{pullRequestReactionEmoji(reaction.content)}</span>
+          <span className="tabular-nums">{reaction.count}</span>
+        </SharedTooltipTrigger>
       ))}
 
       {canReact ? (
@@ -132,20 +115,17 @@ export function PullRequestReactionBar({
             render={
               <button
                 type="button"
-                aria-label="Add a reaction"
+                aria-label={gt`Add a reaction`}
                 className={cn(
                   PILL_CLASS,
                   "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
-                  shown.length === 0 &&
-                    !pickerOpen &&
-                    "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100",
                 )}
               />
             }
           >
             <SmilePlusIcon aria-hidden className="size-3.5" />
           </PopoverTrigger>
-          <PopoverPopup align="start" className="w-auto" side="top" viewportClassName="py-2">
+          <PopoverPopup align="start" side="top" padding="compact">
             <div className="flex items-center gap-0.5">
               {PULL_REQUEST_REACTION_ORDER.map((content) => {
                 const reacted =
@@ -155,9 +135,9 @@ export function PullRequestReactionBar({
                     key={content}
                     type="button"
                     aria-pressed={reacted}
-                    aria-label={pullRequestReactionName(content)}
+                    aria-label={pullRequestReactionName(content, messages)}
                     className={cn(
-                      "flex size-7 items-center justify-center rounded-md text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+                      "flex size-7 items-center justify-center rounded-md text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       reacted && "bg-primary/10",
                     )}
                     onClick={() => {
@@ -174,5 +154,49 @@ export function PullRequestReactionBar({
         </Popover>
       ) : null}
     </div>
+  );
+}
+
+export function PullRequestReactionBar({
+  reactions,
+  canReact,
+  subjectId,
+  environmentId,
+  reference,
+  onRefresh,
+  className,
+}: {
+  readonly reactions: ReadonlyArray<PullRequestReaction>;
+  readonly canReact: boolean;
+  /** Omit to react to the pull request description. */
+  readonly subjectId?: string | undefined;
+  readonly environmentId: EnvironmentId;
+  readonly reference: PullRequestRef;
+  readonly onRefresh: () => void;
+  readonly className?: string | undefined;
+}) {
+  const setReaction = useAtomCommand(pullRequestEnvironment.setReaction, {
+    reportFailure: false,
+  });
+  return (
+    <ReactionBar
+      reactions={reactions}
+      canReact={canReact}
+      className={className}
+      onReact={async (content, reacted) => {
+        const result = await setReaction({
+          environmentId,
+          input: {
+            ...reference,
+            ...(subjectId === undefined ? {} : { subjectId }),
+            content,
+            reacted,
+          },
+        });
+        if (result._tag === "Failure") return false;
+        onRefresh();
+        return true;
+      }}
+    />
   );
 }

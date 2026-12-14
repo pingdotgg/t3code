@@ -1,20 +1,12 @@
-import { splitPathAndPosition } from "./terminal-links";
+import {
+  stripSlashPrefixedWindowsDrive,
+  isHostPath,
+  isWindowsAbsolutePath,
+} from "@t3tools/shared/path";
+import { formatFilePathPosition, splitFilePathPosition } from "@t3tools/shared/fileLinks";
 
 function normalizePathSeparators(path: string): string {
   return path.replaceAll("\\", "/");
-}
-
-function canonicalizeWindowsDrivePath(path: string): string {
-  return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path;
-}
-
-function trimTrailingPathSeparators(path: string): string {
-  return path.replace(/[\\/]+$/, "");
-}
-
-function basenameOfPath(path: string): string {
-  const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
 
 function stripRelativePrefixes(path: string): string {
@@ -25,26 +17,33 @@ export function formatWorkspaceRelativePath(
   pathWithPosition: string,
   workspaceRoot: string | undefined,
 ): string {
-  const { path, line, column } = splitPathAndPosition(pathWithPosition);
-  const normalizedPath = canonicalizeWindowsDrivePath(normalizePathSeparators(path));
+  const position = splitFilePathPosition(pathWithPosition);
+  // A POSIX file name may contain `\`, so only Windows roots fold it into a separator.
+  const windows =
+    !workspaceRoot ||
+    isWindowsAbsolutePath(stripSlashPrefixedWindowsDrive(workspaceRoot)) ||
+    workspaceRoot.startsWith("//");
+  const normalize = (path: string) =>
+    windows ? stripSlashPrefixedWindowsDrive(normalizePathSeparators(path)) : path;
+  const normalizedPath = normalize(position.path);
 
   let displayPath = normalizedPath;
   if (workspaceRoot) {
-    const normalizedWorkspaceRoot = canonicalizeWindowsDrivePath(
-      normalizePathSeparators(trimTrailingPathSeparators(workspaceRoot)),
-    );
-    const workspaceLabel = basenameOfPath(normalizedWorkspaceRoot);
-    const pathForCompare = normalizedPath.toLowerCase();
-    const workspaceForCompare = normalizedWorkspaceRoot.toLowerCase();
+    const normalizedWorkspaceRoot = normalize(workspaceRoot).replace(/\/+$/, "");
+    const workspaceLabel = normalizedWorkspaceRoot.split("/").pop() ?? "";
+    const pathForCompare = windows ? normalizedPath.toLowerCase() : normalizedPath;
+    const workspaceForCompare = windows
+      ? normalizedWorkspaceRoot.toLowerCase()
+      : normalizedWorkspaceRoot;
     const workspaceWithSeparator = `${workspaceForCompare}/`;
-    const workspaceLabelWithSeparator = `${workspaceLabel.toLowerCase()}/`;
+    const workspaceLabelWithSeparator = `${windows ? workspaceLabel.toLowerCase() : workspaceLabel}/`;
 
     if (pathForCompare === workspaceForCompare) {
       displayPath = workspaceLabel;
     } else if (pathForCompare.startsWith(workspaceWithSeparator)) {
       const relativeSuffix = normalizedPath.slice(normalizedWorkspaceRoot.length + 1);
       displayPath = `${workspaceLabel}/${relativeSuffix}`;
-    } else if (!normalizedPath.startsWith("/")) {
+    } else if (!isHostPath(normalizedPath)) {
       const relativePath = stripRelativePrefixes(normalizedPath);
       displayPath = pathForCompare.startsWith(workspaceLabelWithSeparator)
         ? normalizedPath
@@ -52,6 +51,5 @@ export function formatWorkspaceRelativePath(
     }
   }
 
-  if (!line) return displayPath;
-  return `${displayPath}:${line}${column ? `:${column}` : ""}`;
+  return formatFilePathPosition({ ...position, path: displayPath });
 }

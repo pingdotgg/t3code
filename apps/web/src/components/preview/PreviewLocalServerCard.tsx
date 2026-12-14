@@ -1,4 +1,8 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { msg, useMessages } from "gt-react";
+
+import type { MessageResolver } from "../../i18n/messages";
+import { DiscoveryListRow } from "../ui/discovery-list";
 
 import { PreviewFaviconIcon } from "./PreviewFaviconIcon";
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
@@ -10,25 +14,19 @@ interface Props {
 }
 
 export function PreviewLocalServerCard({ threadRef, server, onOpen }: Props) {
-  const subtitle = describeServer(server);
+  const m = useMessages();
+  const subtitle = describeServer(server, m);
   return (
-    <button
-      type="button"
+    <DiscoveryListRow
       onClick={onOpen}
-      className="group flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-    >
-      <PreviewFaviconIcon threadRef={threadRef} url={server.requestedUrl} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium text-foreground">{subtitle}</span>
-        <span className="truncate text-xs text-muted-foreground">
-          {server.host}:{server.port}
-        </span>
-      </div>
-    </button>
+      icon={<PreviewFaviconIcon threadRef={threadRef} url={server.requestedUrl} />}
+      title={subtitle}
+      description={`${server.host}:${server.port}`}
+    />
   );
 }
 
-function describeServer(server: PreviewableServer): string {
+function describeServer(server: PreviewableServer, resolve: MessageResolver): string {
   if (server.processName) return server.processName;
-  return "Listening";
+  return resolve(msg({ context: "a local server is listening on a port" })`Listening`);
 }

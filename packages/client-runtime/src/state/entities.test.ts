@@ -1,372 +1,403 @@
 import {
   EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type OrchestrationShellSnapshot,
-  type OrchestrationThread,
+  MessageId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderThreadId,
+  RunId,
+  RuntimeRequestId,
+  TurnItemId,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
-import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/unstable/reactivity";
+import * as DateTime from "effect/DateTime";
+import { describe, expect, it } from "vite-plus/test";
 
-import { PrimaryConnectionTarget } from "../connection/model.ts";
 import {
-  InvalidScopedProjectKeyError,
-  InvalidScopedProjectRefCollectionKeyError,
-  InvalidScopedThreadKeyError,
-  parseProjectKey,
-  parseProjectRefCollectionKey,
-  parseThreadKey,
-} from "./entities.ts";
-import type { EnvironmentShellState } from "./shell.ts";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threads.ts";
-import { createEnvironmentProjectAtoms } from "./projectEntities.ts";
-import { createEnvironmentSnapshotAtom } from "./snapshots.ts";
-import { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
-import { mergeEnvironmentThread } from "./threadDetail.ts";
-import { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
+  formatWorkingDurationLabel,
+  presentThreadShell,
+  resolveThreadWorkingStartedAt,
+  workingDurationShownMs,
+} from "./models.ts";
+import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
+import { isThreadWorking } from "./threadInbox.ts";
+import { derivePendingThreadRequests } from "./threadRequests.ts";
 
-const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
-const PROJECT_ID = ProjectId.make("project-1");
-const OTHER_PROJECT_ID = ProjectId.make("project-2");
-const THREAD_ID = ThreadId.make("thread-1");
-const OTHER_THREAD_ID = ThreadId.make("thread-2");
+const environmentId = EnvironmentId.make("environment-v2");
 
-describe("scoped entity keys", () => {
-  it("preserves an invalid project key as structured error data", () => {
-    const key = "missing-project-key-separator";
-    let error: unknown;
-
-    try {
-      parseProjectKey(key);
-    } catch (cause) {
-      error = cause;
+describe("V2 client presentation", () => {
+  it("changes the shown working duration exactly when its label changes", () => {
+    let changes = 0;
+    for (let ms = -1_000; ms <= 2 * 60 * 60 * 1_000; ms += 250) {
+      const shown = workingDurationShownMs(ms);
+      expect(formatWorkingDurationLabel(shown)).toBe(formatWorkingDurationLabel(ms));
+      const labelChanged = formatWorkingDurationLabel(ms) !== formatWorkingDurationLabel(ms - 250);
+      expect(shown !== workingDurationShownMs(ms - 250)).toBe(labelChanged);
+      if (labelChanged) changes++;
     }
-
-    expect(error).toEqual(new InvalidScopedProjectKeyError({ key }));
+    // Each second up to 59s, then each minute up to 2h 0m.
+    expect(changes).toBe(59 + 120);
   });
 
-  it("preserves an invalid thread key as structured error data", () => {
-    const key = "missing-thread-key-separator";
-    let error: unknown;
-
-    try {
-      parseThreadKey(key);
-    } catch (cause) {
-      error = cause;
+  it("moves a running thread with any question out of Working", () => {
+    for (const capability of [{ blocking: false }, { blocking: true }, {}]) {
+      const shell = presentThreadShell(environmentId, {
+        ...v2ThreadShell,
+        latestRunId: RunId.make("run-blocking-question"),
+        activeRunId: RunId.make("run-blocking-question"),
+        status: "running",
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("request-blocking-question"),
+          kind: "user_input",
+          createdAt: v2ThreadShell.updatedAt,
+          ...capability,
+        },
+      });
+      expect(shell.hasPendingUserInput).toBe(true);
+      expect(isThreadWorking(shell)).toBe(false);
     }
-
-    expect(error).toEqual(new InvalidScopedThreadKeyError({ key }));
   });
 
-  it("preserves malformed project reference collection input and its cause", () => {
-    const key = "not-json";
-    let error: unknown;
+  it.each([
+    { kinds: ["command"], expected: "completed" },
+    { kinds: ["command", "subagent"], expected: "idle" },
+  ] as const)("presents a completed shell with $kinds as $expected", ({ kinds, expected }) => {
+    const pendingBackgroundTasks = kinds.map((kind, index) => ({
+      taskId: `bg-${index}`,
+      kind,
+    }));
+    const shell = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      latestRunId: RunId.make("run-completed"),
+      activeRunId: null,
+      status: "completed",
+      pendingBackgroundTasks,
+    });
 
-    try {
-      parseProjectRefCollectionKey(key);
-    } catch (cause) {
-      error = cause;
-    }
-
-    expect(error).toBeInstanceOf(InvalidScopedProjectRefCollectionKeyError);
-    expect(error).toMatchObject({ key, cause: expect.anything() });
+    expect(shell.latestRun?.status).toBe("completed");
+    expect(shell.runtime).toMatchObject({ status: expected, activeRunId: null });
+    expect(shell.pendingBackgroundTasks).toEqual(pendingBackgroundTasks);
   });
 
-  it("rejects invalid project reference collection shapes", () => {
-    const key = JSON.stringify([["environment-1"]]);
+  it("keeps a failed latest run failed while background tasks are still pending", () => {
+    const shell = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      latestRunId: RunId.make("run-failed"),
+      activeRunId: null,
+      status: "failed",
+      lastError: "Provider turn failed",
+      pendingBackgroundTasks: [
+        { taskId: "bg-1", description: "Watch build", kind: "monitor", awaited: true },
+      ],
+    });
 
-    expect(() => parseProjectRefCollectionKey(key)).toThrowError(
-      InvalidScopedProjectRefCollectionKeyError,
-    );
+    expect(shell.runtime).toMatchObject({ status: "failed", lastError: "Provider turn failed" });
+    expect(shell.pendingBackgroundTasks).toHaveLength(1);
   });
-});
 
-const THREAD_SHELL = {
-  id: THREAD_ID,
-  projectId: PROJECT_ID,
-  title: "Thread",
-  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  branch: null,
-  worktreePath: null,
-  latestTurn: null,
-  createdAt: "2026-06-01T00:00:00.000Z",
-  updatedAt: "2026-06-01T00:00:00.000Z",
-  archivedAt: null,
-  settledOverride: null,
-  settledAt: null,
-  session: null,
-  latestUserMessageAt: null,
-  hasPendingApprovals: false,
-  hasPendingUserInput: false,
-  hasActionableProposedPlan: false,
-} as const;
+  it("keeps an older active run visible over a newer cancelled run", () => {
+    const activeRunId = RunId.make("run-active");
+    const cancelledRunId = RunId.make("run-cancelled");
+    const shell = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      latestRunId: cancelledRunId,
+      latestRunStartedAt: null,
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-06-20T01:05:00.000Z"),
+      activeRunId,
+      activityRunStatus: "running",
+      status: "cancelled",
+      pendingBackgroundTasks: [],
+    });
 
-const SNAPSHOT: OrchestrationShellSnapshot = {
-  snapshotSequence: 1,
-  updatedAt: "2026-06-01T00:00:00.000Z",
-  projects: [
-    {
-      id: PROJECT_ID,
-      title: "Project",
-      workspaceRoot: "/repo",
-      repositoryIdentity: null,
-      defaultModelSelection: null,
-      scripts: [],
-      createdAt: "2026-06-01T00:00:00.000Z",
-      updatedAt: "2026-06-01T00:00:00.000Z",
-    },
-    {
-      id: OTHER_PROJECT_ID,
-      title: "Other project",
-      workspaceRoot: "/other-repo",
-      repositoryIdentity: null,
-      defaultModelSelection: null,
-      scripts: [],
-      createdAt: "2026-06-01T00:00:00.000Z",
-      updatedAt: "2026-06-01T00:00:00.000Z",
-    },
-  ],
-  threads: [
-    THREAD_SHELL,
-    {
-      ...THREAD_SHELL,
-      id: OTHER_THREAD_ID,
-      projectId: OTHER_PROJECT_ID,
-      title: "Other thread",
-    },
-  ],
-};
+    expect(shell.latestRun).toMatchObject({ runId: cancelledRunId, status: "cancelled" });
+    expect(shell.runtime).toMatchObject({
+      status: "running",
+      activeRunId,
+    });
+  });
 
-function shellState(snapshot: OrchestrationShellSnapshot): EnvironmentShellState {
-  return {
-    snapshot: Option.some(snapshot),
-    status: "live",
-    error: Option.none(),
-  };
-}
-
-function makeHarness() {
-  const shellStateAtoms = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make(AsyncResult.success(shellState(SNAPSHOT))),
-  );
-  const threadStateAtoms = Atom.family((_key: string) =>
-    Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)),
-  );
-  const catalogValueAtom = Atom.make({
-    isReady: true,
-    entries: new Map([
-      [
-        ENVIRONMENT_ID,
+  it("derives execution summaries without wrapping or copying the projection", () => {
+    const runId = RunId.make("run-1");
+    const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
+    const projection = {
+      ...v2Projection,
+      runs: [
         {
-          target: new PrimaryConnectionTarget({
-            environmentId: ENVIRONMENT_ID,
-            label: "Environment",
-            httpBaseUrl: "https://example.test",
-            wsBaseUrl: "wss://example.test",
-          }),
-          profile: Option.none(),
+          id: runId,
+          threadId: v2Projection.thread.id,
+          ordinal: 1,
+          providerInstanceId: v2Projection.thread.providerInstanceId,
+          modelSelection: v2Projection.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message-user"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running" as const,
+          requestedAt: now,
+          startedAt: now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
         },
       ],
-    ]),
-  });
-  const snapshotAtom = createEnvironmentSnapshotAtom(shellStateAtoms);
-  const projects = createEnvironmentProjectAtoms({
-    catalogValueAtom,
-    snapshotAtom,
-  });
-  const threadShells = createEnvironmentThreadShellAtoms({
-    catalogValueAtom,
-    snapshotAtom,
-  });
-  const threadDetails = createEnvironmentThreadDetailAtoms((environmentId, threadId) =>
-    threadStateAtoms(`${environmentId}\u0000${threadId}`),
-  );
-
-  return {
-    registry: AtomRegistry.make(),
-    shellStateAtom: shellStateAtoms(ENVIRONMENT_ID),
-    threadStateAtom: (threadId: ThreadId) => threadStateAtoms(`${ENVIRONMENT_ID}\u0000${threadId}`),
-    projects,
-    threadShells,
-    threadDetails,
-  };
-}
-
-describe("environment entity projections", () => {
-  it("composes detail collections with authoritative shell workspace metadata", () => {
-    const messages: OrchestrationThread["messages"] = [];
-    const detail = {
-      ...THREAD_SHELL,
-      environmentId: ENVIRONMENT_ID,
-      title: "Cached thread",
-      branch: "stale-branch",
-      worktreePath: "/repo/stale-worktree",
-      deletedAt: null,
-      messages,
-      proposedPlans: [],
-      activities: [],
-      checkpoints: [],
-    } satisfies OrchestrationThread & { readonly environmentId: EnvironmentId };
-    const shell = {
-      ...THREAD_SHELL,
-      environmentId: ENVIRONMENT_ID,
-      title: "Current thread",
-      branch: "current-branch",
-      worktreePath: "/repo/current-worktree",
+      messages: [
+        {
+          id: MessageId.make("message-user"),
+          threadId: v2Projection.thread.id,
+          runId,
+          nodeId: null,
+          role: "user" as const,
+          text: "Hello",
+          attachments: [],
+          streaming: false,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      updatedAt: now,
     };
 
-    const merged = mergeEnvironmentThread(detail, shell);
-
-    expect(merged).toMatchObject({
-      title: "Current thread",
-      branch: "current-branch",
-      worktreePath: "/repo/current-worktree",
+    expect(deriveLatestThreadRun(projection)).toMatchObject({
+      runId,
+      status: "running",
+      requestedAt: "2026-06-20T01:00:00.000Z",
+      assistantMessageId: null,
     });
-    expect(merged?.messages).toBe(messages);
-  });
-
-  it("preserves untouched project and thread identities across unrelated shell updates", () => {
-    const harness = makeHarness();
-    const projectRefsAtom = harness.projects.environmentProjectRefsAtom(ENVIRONMENT_ID);
-    const threadRefsAtom = harness.threadShells.environmentThreadRefsAtom(ENVIRONMENT_ID);
-    const projectsAtom = harness.projects.projectsAtom;
-    const projectAtom = harness.projects.projectAtom({
-      environmentId: ENVIRONMENT_ID,
-      projectId: PROJECT_ID,
+    expect(deriveThreadRuntime(projection)).toMatchObject({
+      status: "running",
+      activeRunId: runId,
+      providerInstanceId: projection.thread.providerInstanceId,
     });
-    const threadAtom = harness.threadShells.threadShellAtom({
-      environmentId: ENVIRONMENT_ID,
-      threadId: THREAD_ID,
-    });
-    const projectRefs = harness.registry.get(projectRefsAtom);
-    const threadRefs = harness.registry.get(threadRefsAtom);
-    const projects = harness.registry.get(projectsAtom);
-    const project = harness.registry.get(projectAtom);
-    const thread = harness.registry.get(threadAtom);
-
-    harness.registry.set(
-      harness.shellStateAtom,
-      AsyncResult.success(
-        shellState({
-          ...SNAPSHOT,
-          snapshotSequence: 2,
-          threads: SNAPSHOT.threads.map((candidate) =>
-            candidate.id === OTHER_THREAD_ID
-              ? { ...candidate, title: "Renamed other thread" }
-              : candidate,
-          ),
+    for (const status of ["queued", "cancelled"] as const) {
+      const later = DateTime.add(now, { hours: 1 });
+      const latest = {
+        ...projection.runs[0]!,
+        id: RunId.make("newer-run"),
+        ordinal: 2,
+        status,
+        requestedAt: later,
+        startedAt: null,
+        completedAt: status === "cancelled" ? later : null,
+      };
+      const detail = { ...projection, runs: [...projection.runs, latest], updatedAt: later };
+      const shell = presentThreadShell(environmentId, {
+        ...v2ThreadShell,
+        latestRunId: latest.id,
+        latestRunStartedAt: null,
+        latestRunRequestedAt: later,
+        latestRunCompletedAt: latest.completedAt,
+        status,
+        activeRunId: runId,
+        activityRunStatus: "running",
+        activityRunStartedAt: now,
+        updatedAt: later,
+      });
+      expect(resolveThreadWorkingStartedAt(shell)).toBe(DateTime.formatIso(now));
+      expect(
+        resolveThreadWorkingStartedAt({
+          latestRun: deriveLatestThreadRun(detail),
+          runtime: deriveThreadRuntime(detail),
         }),
-      ),
-    );
-
-    expect(harness.registry.get(projectRefsAtom)).toBe(projectRefs);
-    expect(harness.registry.get(threadRefsAtom)).toBe(threadRefs);
-    expect(harness.registry.get(projectsAtom)).toBe(projects);
-    expect(harness.registry.get(projectAtom)).toBe(project);
-    expect(harness.registry.get(threadAtom)).toBe(thread);
-  });
-
-  it("preserves project-scoped thread collections across unrelated project updates", () => {
-    const harness = makeHarness();
-    const projectRef = {
-      environmentId: ENVIRONMENT_ID,
-      projectId: PROJECT_ID,
-    };
-    const refsByProjectAtom =
-      harness.threadShells.environmentThreadRefsByProjectAtom(ENVIRONMENT_ID);
-    const threadsAtom = harness.threadShells.threadShellsForProjectRefsAtom([projectRef]);
-    const refs = harness.registry.get(refsByProjectAtom).get(PROJECT_ID);
-    const threads = harness.registry.get(threadsAtom);
-
-    expect(threads).toHaveLength(1);
-    expect(threads[0]?.id).toBe(THREAD_ID);
-
-    harness.registry.set(
-      harness.shellStateAtom,
-      AsyncResult.success(
-        shellState({
-          ...SNAPSHOT,
-          snapshotSequence: 2,
-          threads: SNAPSHOT.threads.map((thread) =>
-            thread.id === OTHER_THREAD_ID ? { ...thread, title: "Updated elsewhere" } : thread,
-          ),
+      ).toBe(resolveThreadWorkingStartedAt(shell));
+      const stopped = {
+        ...detail,
+        runs: detail.runs.map((run) => ({
+          ...run,
+          status: "completed" as const,
+          completedAt: later,
+        })),
+      };
+      expect(
+        resolveThreadWorkingStartedAt({
+          latestRun: deriveLatestThreadRun(stopped),
+          runtime: deriveThreadRuntime(stopped),
         }),
-      ),
-    );
-
-    expect(harness.registry.get(refsByProjectAtom).get(PROJECT_ID)).toBe(refs);
-    expect(harness.registry.get(threadsAtom)).toBe(threads);
+      ).toBeNull();
+    }
   });
 
-  it("updates only the requested thread detail and preserves untouched field identities", () => {
-    const harness = makeHarness();
-    const threadRef = {
-      environmentId: ENVIRONMENT_ID,
-      threadId: THREAD_ID,
+  it("parks waiting runtime for a post-settlement roster without hiding active running work", () => {
+    const runId = RunId.make("run-background-presentation");
+    const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
+    const run = {
+      id: runId,
+      threadId: v2Projection.thread.id,
+      ordinal: 1,
+      providerInstanceId: v2Projection.thread.providerInstanceId,
+      modelSelection: v2Projection.thread.modelSelection,
+      providerThreadId: null,
+      userMessageId: MessageId.make("message-background-presentation"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "waiting" as const,
+      requestedAt: now,
+      startedAt: now,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
     };
-    const otherThreadRef = {
-      environmentId: ENVIRONMENT_ID,
-      threadId: OTHER_THREAD_ID,
+    const backgroundItem = {
+      id: TurnItemId.make("item-background-subagent"),
+      threadId: v2Projection.thread.id,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "running" as const,
+      title: "Background review",
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "subagent" as const,
+      subagentId: NodeId.make("subagent-review"),
+      origin: "provider_native" as const,
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: v2Projection.thread.providerInstanceId,
+      childThreadId: null,
+      prompt: "Review the changes",
+      result: null,
     };
-    const threadDetailAtom = harness.threadDetails.detailAtom(threadRef);
-    const messagesAtom = harness.threadDetails.messagesAtom(threadRef);
-    const activitiesAtom = harness.threadDetails.activitiesAtom(threadRef);
-    const statusAtom = harness.threadDetails.statusAtom(threadRef);
-    const otherThreadDetailAtom = harness.threadDetails.detailAtom(otherThreadRef);
-    const otherValue = harness.registry.get(otherThreadDetailAtom);
-    const detail = {
-      ...THREAD_SHELL,
-      deletedAt: null,
-      messages: [],
-      proposedPlans: [],
-      activities: [],
-      checkpoints: [],
-    } satisfies OrchestrationThread;
 
-    harness.registry.set(
-      harness.threadStateAtom(THREAD_ID),
-      AsyncResult.success<EnvironmentThreadState>({
-        data: Option.some(detail),
-        status: "live",
-        error: Option.none(),
-        page: Option.none(),
+    expect(
+      deriveThreadRuntime({
+        ...v2Projection,
+        runs: [run],
+        turnItems: [backgroundItem],
       }),
-    );
+    ).toMatchObject({
+      status: "idle",
+      activeRunId: null,
+    });
+    expect(
+      deriveThreadRuntime({
+        ...v2Projection,
+        runs: [{ ...run, status: "running" as const }],
+        turnItems: [backgroundItem],
+      }),
+    ).toMatchObject({
+      status: "running",
+      activeRunId: runId,
+    });
+    expect(
+      deriveThreadRuntime({
+        ...v2Projection,
+        runs: [{ ...run, status: "failed" as const, completedAt: now }],
+        turnItems: [backgroundItem],
+      }),
+    ).toMatchObject({ status: "failed", activeRunId: null });
+    const commandItem = {
+      ...backgroundItem,
+      id: TurnItemId.make("item-background-command"),
+      type: "command_execution" as const,
+      input: "npm run dev",
+    };
+    expect(
+      deriveThreadRuntime({ ...v2Projection, runs: [run], turnItems: [commandItem] }),
+    ).toMatchObject({ status: "waiting", activeRunId: null });
 
-    const scopedDetail = harness.registry.get(threadDetailAtom);
-    const messages = harness.registry.get(messagesAtom);
-    const activities = harness.registry.get(activitiesAtom);
+    for (const [turnItems, status] of [
+      [[commandItem], "completed"],
+      [[backgroundItem], "idle"],
+      [[commandItem, backgroundItem], "idle"],
+    ] as const) {
+      expect(
+        deriveThreadRuntime({
+          ...v2Projection,
+          runs: [{ ...run, status: "completed", completedAt: now }],
+          turnItems,
+        }),
+      ).toMatchObject({ status, activeRunId: null });
+    }
 
-    expect(scopedDetail).toEqual({ ...detail, environmentId: ENVIRONMENT_ID });
-    expect(harness.registry.get(statusAtom)).toBe("live");
-    expect(harness.registry.get(otherThreadDetailAtom)).toBe(otherValue);
+    for (const held of [{ kind: "monitor", awaited: true }, { kind: "background_task" }] as const) {
+      const providerThread = {
+        id: ProviderThreadId.make("provider-thread-background"),
+        driver: ProviderDriverKind.make("claudeCode"),
+        providerInstanceId: v2Projection.thread.providerInstanceId,
+        providerSessionId: null,
+        appThreadId: v2Projection.thread.id,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "idle" as const,
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        pendingBackgroundTasks: [{ taskId: "background-task", ...held }],
+        createdAt: now,
+        updatedAt: now,
+      };
+      for (const status of ["completed", "failed"] as const) {
+        expect(
+          deriveThreadRuntime({
+            ...v2Projection,
+            runs: [{ ...run, status, completedAt: now }],
+            providerThreads: [providerThread],
+          }),
+        ).toMatchObject({ status: status === "failed" ? "failed" : "idle", activeRunId: null });
+      }
+    }
+  });
 
-    harness.registry.set(
-      harness.threadStateAtom(THREAD_ID),
-      AsyncResult.success<EnvironmentThreadState>({
-        data: Option.some({
-          ...detail,
-          session: {
-            threadId: THREAD_ID,
-            status: "ready",
-            providerName: "codex",
-            runtimeMode: "full-access",
-            activeTurnId: null,
-            lastError: null,
-            updatedAt: "2026-06-01T00:01:00.000Z",
+  it("joins pending request entities to their native turn-item display data", () => {
+    const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
+    const requestId = RuntimeRequestId.make("request-approval");
+    const item = {
+      id: TurnItemId.make("item-approval"),
+      threadId: v2Projection.thread.id,
+      runId: null,
+      nodeId: NodeId.make("node-root"),
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "approval_request" as const,
+      requestId,
+      requestKind: "command" as const,
+      prompt: "Allow command?",
+    };
+    const projection = {
+      ...v2Projection,
+      runtimeRequests: [
+        {
+          id: requestId,
+          nodeId: NodeId.make("node-root"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command" as const,
+          status: "pending" as const,
+          responseCapability: {
+            type: "not_resumable" as const,
+            reason: "provider disconnected",
           },
-        }),
-        status: "live",
-        error: Option.none(),
-        page: Option.none(),
-      }),
-    );
+          createdAt: now,
+          resolvedAt: null,
+        },
+      ],
+      turnItems: [item],
+      updatedAt: now,
+    };
 
-    expect(harness.registry.get(messagesAtom)).toBe(messages);
-    expect(harness.registry.get(activitiesAtom)).toBe(activities);
+    expect(derivePendingThreadRequests(projection).approvals).toEqual([
+      {
+        requestId,
+        requestKind: "command",
+        createdAt: "2026-06-20T01:00:00.000Z",
+        detail: "Allow command?",
+        responseCapability: "not_resumable",
+      },
+    ]);
+    expect(derivePendingThreadRequests(projection).userInputs).toEqual([]);
   });
 });

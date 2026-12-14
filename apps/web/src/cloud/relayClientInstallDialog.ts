@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-export class RelayClientInstallConfirmationConflictError extends Schema.TaggedErrorClass<RelayClientInstallConfirmationConflictError>()(
+export class RelayClientInstallConfirmationConflictError extends Schema.TaggedError<RelayClientInstallConfirmationConflictError>()(
   "RelayClientInstallConfirmationConflictError",
   {
     requestedVersion: Schema.String,
@@ -116,11 +116,4 @@ export function completeRelayClientInstallDialogClose(): void {
   if (state.status === "closing") {
     publish(idleState);
   }
-}
-
-export function resetRelayClientInstallDialogForTests(): void {
-  resolveConfirmation?.(false);
-  resolveConfirmation = null;
-  publish(idleState);
-  listeners.clear();
 }

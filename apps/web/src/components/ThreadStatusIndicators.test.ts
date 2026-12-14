@@ -1,19 +1,10 @@
-import { effectiveSettled } from "@t3tools/client-runtime/state/thread-settled";
-import type { OrchestrationThreadShell } from "@t3tools/contracts";
-import { ProjectId, ProviderInstanceId, ThreadId, type VcsStatusResult } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts";
+import { ProjectId, type VcsStatusResult } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/unstable/reactivity";
 
 import {
-  nextThreadChangeRequestSnapshot,
-  prStatusIndicator,
   resolveDisplayedThreadPr,
   resolveDisplayedThreadPrProvider,
-  resolveThreadPr,
-  settledPrHoverColorClass,
-  threadChangeRequestSnapshotsAtom,
-  type ThreadChangeRequestSnapshot,
 } from "./ThreadStatusIndicators";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
@@ -50,132 +41,68 @@ function mergedFeaturePr(): NonNullable<VcsStatusResult["pr"]> {
   };
 }
 
-function snapshotFor(
-  branch: string,
-  pr: NonNullable<VcsStatusResult["pr"]>,
-  sourceControlProvider?: VcsStatusResult["sourceControlProvider"],
-): ThreadChangeRequestSnapshot {
-  return { branch, pr, sourceControlProvider };
-}
-
-describe("resolveThreadPr", () => {
-  it("keeps local-checkout PR indicators scoped to the stored thread branch", () => {
-    expect(
-      resolveThreadPr({
-        threadBranch: "feature/other",
-        gitStatus: status(),
-      }),
-    ).toBeNull();
-  });
-
-  it("hides PR indicators when a dedicated worktree has switched away from the thread branch", () => {
-    expect(
-      resolveThreadPr({
-        threadBranch: "stack/base",
-        gitStatus: status(),
-      }),
-    ).toBeNull();
-  });
-
-  it("hides PR indicators when thread branch metadata is missing", () => {
-    expect(
-      resolveThreadPr({
-        threadBranch: null,
-        gitStatus: status(),
-      }),
-    ).toBeNull();
-  });
-
-  it("shows the PR when the live checkout matches the stored thread branch", () => {
-    const gitStatus = status();
-
-    expect(
-      resolveThreadPr({
-        threadBranch: "feature/current",
-        gitStatus,
-      }),
-    ).toBe(gitStatus.pr);
-  });
-});
-
-describe("resolveDisplayedThreadPr + nextThreadChangeRequestSnapshot", () => {
+describe("resolveDisplayedThreadPr", () => {
   const featureBranch = "feature/current";
   const mergedPr = mergedFeaturePr();
+  const linkedPullRequest = {
+    projectId: ProjectId.make("project-1"),
+    repository: "pingdotgg/t3code",
+    number: 42,
+    url: "https://github.com/pingdotgg/t3code/pull/42",
+  };
   const provider = {
-    kind: "github" as const,
+    kind: SourceControlProviderKind.make("github"),
     name: "GitHub",
     baseUrl: "https://github.com",
   };
 
-  it("returns the live merged PR when the checkout matches the feature branch", () => {
-    const gitStatus = status({
-      refName: featureBranch,
-      pr: mergedPr,
-      sourceControlProvider: provider,
-    });
+  it("shows a linked pull request when the checkout has a different branch", () => {
+    const input = {
+      threadBranch: "feature/other",
+      gitStatus: status({ refName: "feature/other", pr: null }),
+      linkedPullRequest,
+      linkedPullRequestStatus: { pr: mergedPr, sourceControlProvider: provider },
+    };
 
-    expect(
-      resolveDisplayedThreadPr({
-        threadBranch: featureBranch,
-        gitStatus,
-        snapshot: undefined,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toBe(mergedPr);
-    expect(
-      resolveDisplayedThreadPrProvider({
-        threadBranch: featureBranch,
-        gitStatus,
-        snapshot: undefined,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toEqual(provider);
+    expect(resolveDisplayedThreadPr(input)).toEqual(mergedPr);
+    expect(resolveDisplayedThreadPrProvider(input)).toEqual(provider);
   });
 
-  it("after caching a merged PR, resolves main status back to the cached feature PR", () => {
-    const matchingStatus = status({
-      refName: featureBranch,
-      pr: mergedPr,
-      sourceControlProvider: provider,
-    });
-    const cached = nextThreadChangeRequestSnapshot({
-      threadBranch: featureBranch,
-      gitStatus: matchingStatus,
-      snapshot: undefined,
-      retainTerminalOnBranchMismatch: true,
-    });
-    expect(cached).toEqual(snapshotFor(featureBranch, mergedPr, provider));
+  it.each(["open", "merged"] as const)(
+    "only shows an unlinked branch PR while open (state=%s)",
+    (state) => {
+      const branchPr = { ...mergedPr, state };
+      const input = {
+        threadBranch: featureBranch,
+        gitStatus: status({ pr: branchPr, sourceControlProvider: provider }),
+      };
 
-    const mainStatus = status({
-      refName: "main",
-      isDefaultRef: true,
-      pr: {
-        number: 99,
-        title: "Unrelated main PR",
-        url: "https://github.com/pingdotgg/t3code/pull/99",
-        baseRef: "main",
-        headRef: "main",
-        state: "open",
-      },
-      sourceControlProvider: provider,
-    });
+      expect(resolveDisplayedThreadPr(input)).toEqual(state === "open" ? branchPr : null);
+      expect(resolveDisplayedThreadPrProvider(input)).toEqual(
+        state === "open" ? provider : undefined,
+      );
+    },
+  );
 
+  it("hides the open branch PR once it is unlinked from the thread", () => {
+    const branchPr = { ...mergedPr, state: "open" as const };
+    const dismissed = {
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number: branchPr.number,
+      url: branchPr.url,
+      source: "stack-dismissed" as const,
+      linkedAt: "2026-09-03T00:00:00.000Z",
+      snapshot: null,
+      stack: null,
+    };
     expect(
       resolveDisplayedThreadPr({
         threadBranch: featureBranch,
-        gitStatus: mainStatus,
-        snapshot: cached as ThreadChangeRequestSnapshot,
-        retainTerminalOnBranchMismatch: true,
+        gitStatus: status({ pr: branchPr }),
+        pullRequests: [dismissed],
       }),
-    ).toEqual(mergedPr);
-    expect(
-      resolveDisplayedThreadPrProvider({
-        threadBranch: featureBranch,
-        gitStatus: mainStatus,
-        snapshot: cached as ThreadChangeRequestSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toEqual(provider);
+    ).toBeNull();
   });
 
   it("never attaches a PR reported by main to the feature thread", () => {
@@ -191,294 +118,7 @@ describe("resolveDisplayedThreadPr + nextThreadChangeRequestSnapshot", () => {
       resolveDisplayedThreadPr({
         threadBranch: featureBranch,
         gitStatus: status({ refName: "main", pr: mainPr }),
-        snapshot: undefined,
-        retainTerminalOnBranchMismatch: true,
       }),
     ).toBeNull();
-    expect(
-      nextThreadChangeRequestSnapshot({
-        threadBranch: featureBranch,
-        gitStatus: status({ refName: "main", pr: mainPr }),
-        snapshot: undefined,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toBeNull();
-  });
-
-  it("does not show a cached open PR across a branch mismatch", () => {
-    const openSnapshot = snapshotFor(featureBranch, {
-      ...mergedPr,
-      state: "open",
-      title: "Still open",
-    });
-
-    expect(
-      resolveDisplayedThreadPr({
-        threadBranch: featureBranch,
-        gitStatus: status({ refName: "main", pr: null }),
-        snapshot: openSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toBeNull();
-  });
-
-  it("retains a cached closed PR across a branch mismatch", () => {
-    const closedPr = { ...mergedPr, state: "closed" as const, title: "Closed feature" };
-    const closedSnapshot = snapshotFor(featureBranch, closedPr, provider);
-
-    expect(
-      resolveDisplayedThreadPr({
-        threadBranch: featureBranch,
-        gitStatus: status({ refName: "main", pr: null }),
-        snapshot: closedSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toEqual(closedPr);
-  });
-
-  it("does not retain or display a terminal PR when a worktree switches branches", () => {
-    const terminalSnapshot = snapshotFor(featureBranch, mergedPr, provider);
-    const mismatchedStatus = status({ refName: "feature/other", pr: null });
-
-    expect(
-      resolveDisplayedThreadPr({
-        threadBranch: featureBranch,
-        gitStatus: mismatchedStatus,
-        snapshot: terminalSnapshot,
-        retainTerminalOnBranchMismatch: false,
-      }),
-    ).toBeNull();
-    expect(
-      resolveDisplayedThreadPrProvider({
-        threadBranch: featureBranch,
-        gitStatus: mismatchedStatus,
-        snapshot: terminalSnapshot,
-        retainTerminalOnBranchMismatch: false,
-      }),
-    ).toBeUndefined();
-    expect(
-      nextThreadChangeRequestSnapshot({
-        threadBranch: featureBranch,
-        gitStatus: mismatchedStatus,
-        snapshot: terminalSnapshot,
-        retainTerminalOnBranchMismatch: false,
-      }),
-    ).toBeNull();
-  });
-
-  it("retains a local terminal snapshot when thread metadata follows the new branch", () => {
-    const otherBranchSnapshot = snapshotFor("feature/other", mergedPr, provider);
-
-    expect(
-      resolveDisplayedThreadPr({
-        threadBranch: featureBranch,
-        gitStatus: status({ refName: "main", pr: null }),
-        snapshot: otherBranchSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toEqual(mergedPr);
-  });
-
-  it("retains a terminal snapshot when a local thread and status move to a branch with no PR", () => {
-    const terminalSnapshot = snapshotFor(featureBranch, mergedPr, provider);
-
-    expect(
-      nextThreadChangeRequestSnapshot({
-        threadBranch: "main",
-        gitStatus: status({ refName: "main", pr: null }),
-        snapshot: terminalSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toBeUndefined();
-    expect(
-      resolveDisplayedThreadPr({
-        threadBranch: "main",
-        gitStatus: status({ refName: "main", pr: null }),
-        snapshot: terminalSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toEqual(mergedPr);
-  });
-
-  it("clears an open snapshot when a local thread moves to a branch with no PR", () => {
-    const openSnapshot = snapshotFor(featureBranch, { ...mergedPr, state: "open" });
-
-    expect(
-      nextThreadChangeRequestSnapshot({
-        threadBranch: "main",
-        gitStatus: status({ refName: "main", pr: null }),
-        snapshot: openSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toBeNull();
-  });
-
-  it("clears an open snapshot when a local checkout moves to a different branch", () => {
-    const openSnapshot = snapshotFor(featureBranch, { ...mergedPr, state: "open" });
-
-    expect(
-      nextThreadChangeRequestSnapshot({
-        threadBranch: featureBranch,
-        gitStatus: status({ refName: "main", pr: null }),
-        snapshot: openSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toBeNull();
-  });
-
-  it("clears a retained snapshot when the thread branch is cleared", () => {
-    const terminalSnapshot = snapshotFor(featureBranch, mergedPr, provider);
-
-    expect(
-      nextThreadChangeRequestSnapshot({
-        threadBranch: null,
-        gitStatus: status({ refName: "main", pr: null }),
-        snapshot: terminalSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toBeNull();
-    expect(
-      resolveDisplayedThreadPr({
-        threadBranch: null,
-        gitStatus: status({ refName: "main", pr: null }),
-        snapshot: terminalSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toBeNull();
-    expect(
-      resolveDisplayedThreadPrProvider({
-        threadBranch: null,
-        gitStatus: status({ refName: "main", pr: null }),
-        snapshot: terminalSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toBeUndefined();
-  });
-
-  it("does not erase a terminal snapshot when VCS data is missing", () => {
-    const terminalSnapshot = snapshotFor(featureBranch, mergedPr, provider);
-
-    expect(
-      nextThreadChangeRequestSnapshot({
-        threadBranch: featureBranch,
-        gitStatus: null,
-        snapshot: terminalSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toBeUndefined();
-    expect(
-      resolveDisplayedThreadPr({
-        threadBranch: featureBranch,
-        gitStatus: null,
-        snapshot: terminalSnapshot,
-        retainTerminalOnBranchMismatch: true,
-      }),
-    ).toEqual(mergedPr);
-  });
-
-  it("keeps effectiveSettled true for a retained merged PR after a main checkout", () => {
-    const matchingStatus = status({
-      refName: featureBranch,
-      pr: mergedPr,
-      sourceControlProvider: provider,
-    });
-    const cached = nextThreadChangeRequestSnapshot({
-      threadBranch: featureBranch,
-      gitStatus: matchingStatus,
-      snapshot: undefined,
-      retainTerminalOnBranchMismatch: true,
-    });
-    expect(cached).not.toBeNull();
-    expect(cached).not.toBeUndefined();
-
-    const mainStatus = status({ refName: "main", pr: null, isDefaultRef: true });
-    const displayed = resolveDisplayedThreadPr({
-      threadBranch: "main",
-      gitStatus: mainStatus,
-      snapshot: cached as ThreadChangeRequestSnapshot,
-      retainTerminalOnBranchMismatch: true,
-    });
-    expect(displayed?.state).toBe("merged");
-
-    const shell = {
-      id: ThreadId.make("thread-1"),
-      projectId: ProjectId.make("project-1"),
-      title: "Feature thread",
-      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: "main",
-      worktreePath: null,
-      latestTurn: null,
-      session: null,
-      createdAt: "2026-04-09T00:00:00.000Z",
-      updatedAt: "2026-04-09T00:00:00.000Z",
-      archivedAt: null,
-      settledAt: null,
-      settledOverride: null,
-      latestUserMessageAt: "2026-04-09T00:00:00.000Z",
-      hasPendingApprovals: false,
-      hasPendingUserInput: false,
-      hasActionableProposedPlan: false,
-    } as OrchestrationThreadShell;
-
-    expect(
-      effectiveSettled(shell, {
-        now: "2026-04-10T00:00:00.000Z",
-        autoSettleAfterDays: null,
-        changeRequestState: displayed?.state ?? null,
-      }),
-    ).toBe(true);
-  });
-});
-
-describe("threadChangeRequestSnapshotsAtom", () => {
-  it.effect("retains snapshots while sidebar and chat consumers are unmounted", () =>
-    Effect.gen(function* () {
-      const registry = AtomRegistry.make();
-      const threadKey = "environment-1:thread-1";
-      const snapshot = snapshotFor("feature/current", mergedFeaturePr());
-
-      const unmount = registry.mount(threadChangeRequestSnapshotsAtom);
-      registry.set(threadChangeRequestSnapshotsAtom, new Map([[threadKey, snapshot]]));
-      unmount();
-
-      yield* Effect.yieldNow;
-
-      const remount = registry.mount(threadChangeRequestSnapshotsAtom);
-      expect(registry.get(threadChangeRequestSnapshotsAtom).get(threadKey)).toEqual(snapshot);
-
-      remount();
-      registry.dispose();
-    }),
-  );
-});
-
-describe("prStatusIndicator", () => {
-  it("formats PR tooltips with number, uppercase status, and title", () => {
-    expect(prStatusIndicator(status().pr, undefined)).toMatchObject({
-      tooltip: "PR #42 - Open: PR branch",
-      tooltipLead: "PR #42 - Open",
-      tooltipTitle: "PR branch",
-    });
-  });
-
-  it("uses red for closed pull requests", () => {
-    const closedPr = status().pr;
-    if (!closedPr) throw new Error("Expected pull request fixture");
-
-    expect(prStatusIndicator({ ...closedPr, state: "closed" }, undefined)?.colorClass).toContain(
-      "text-red-600",
-    );
-  });
-});
-
-describe("settledPrHoverColorClass", () => {
-  it.each([
-    ["open", "text-emerald-600"],
-    ["merged", "text-violet-600"],
-    ["closed", "text-red-600"],
-  ] as const)("restores the %s pull request color on row hover", (state, colorClass) => {
-    expect(settledPrHoverColorClass(state)).toContain(`group-hover/v2-row:${colorClass}`);
   });
 });

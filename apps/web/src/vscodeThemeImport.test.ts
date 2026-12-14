@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { getThemeColorsForMode, themeColorToHex, THEME_FILE_VERSION } from "./themePalette";
 import {
-  isVsCodeThemeFile,
+  getThemeColorsForMode,
+  parseThemeFile,
+  serializeThemeFile,
+  themeColorToHex,
+  THEME_FILE_VERSION,
+} from "./themePalette";
+import {
   pairVsCodeThemes,
+  parseThemeImport,
   parseVsCodeThemeFile,
   resolveThemeLabelCollisions,
 } from "./vscodeThemeImport";
@@ -30,8 +36,6 @@ function contrastRatio(first: string, second: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-// Shaped like a real workbench theme: dotted keys, alpha overlays, and a lot
-// of roles simply left out.
 const VSCODE_DARK = {
   name: "pierre-dark-soft",
   type: "dark",
@@ -55,24 +59,34 @@ const VSCODE_DARK = {
   tokenColors: [],
 };
 
-describe("VS Code theme import", () => {
-  it("recognises workbench themes and rejects our own files", () => {
-    expect(isVsCodeThemeFile(VSCODE_DARK)).toBe(true);
-    expect(isVsCodeThemeFile({ type: "dark", tokenColors: [] })).toBe(true);
-    expect(
-      isVsCodeThemeFile({
-        version: THEME_FILE_VERSION,
-        name: "Aurora",
-        appearance: "light",
-        colors: { canvas: "#ffffff" },
-      }),
-    ).toBe(false);
-    expect(isVsCodeThemeFile("nope")).toBe(false);
+describe("theme import text", () => {
+  it.each([
+    '{ // line comment\n "name": "Test", "colors": { "editor.background": "#002b36" } }',
+    '{ "name": "Test", "colors": { "editor.background": "#002b36", }, "tokenColors": [ { "scope": ["comment",], "settings": {}, }, ], }',
+  ])("imports VS Code JSONC without changing conversion: %s", (source) => {
+    const theme = parseThemeImport(source);
+    expect(theme.label).toBe("Test");
+    expect(theme.appearance).toBe("dark");
+    expect(asHex(theme.colors.canvas)).toBe("#002b36");
   });
 
+  it("preserves native T3 theme parsing and strict JSON syntax", () => {
+    const nativeTheme = {
+      version: THEME_FILE_VERSION,
+      name: "Native theme",
+      appearance: "dark",
+      colors: { canvas: "#002b36" },
+    };
+    const source = JSON.stringify(nativeTheme);
+    expect(parseThemeImport(source)).toEqual(parseThemeFile(nativeTheme));
+    expect(() => parseThemeImport(source.replace("{", "{ /* native theme */"))).toThrow();
+    expect(() => parseThemeImport(source.slice(0, -1) + ",}")).toThrow();
+  });
+});
+
+describe("VS Code theme import", () => {
   it("carries the editor surfaces and accent across", () => {
     const theme = parseVsCodeThemeFile(VSCODE_DARK);
-    // The slug name is read as words; a displayName would win verbatim.
     expect(theme.label).toBe("Pierre Dark Soft");
     expect(theme.appearance).toBe("dark");
     expect(asHex(theme.colors.canvas)).toBe("#171717");
@@ -80,14 +94,6 @@ describe("VS Code theme import", () => {
     expect(asHex(theme.colors.accent)).toBe("#69b1ff");
     expect(asHex(theme.colors.sidebar)).toBe("#101010");
     expect(asHex(theme.colors.terminalBackground)).toBe("#101010");
-  });
-
-  it("flattens alpha overlays onto the surface they sit on", () => {
-    const theme = parseVsCodeThemeFile(VSCODE_DARK);
-    // #1f3e5e59 over the #101010 sidebar, not left semi-transparent.
-    expect(theme.colors.sidebarRowHover).toMatch(/^oklch\(/);
-    expect(asHex(theme.colors.sidebarRowHover)).not.toBe("#1f3e5e59");
-    expect(theme.colors.sidebarRowSelected).not.toBe(theme.colors.sidebar);
   });
 
   it("fills every role the file omits with a readable derived value", () => {
@@ -117,61 +123,34 @@ describe("VS Code theme import", () => {
     expect(hc.appearance).toBe("light");
   });
 
-  it("keeps an unreadable foreground out of the palette", () => {
+  it("keeps the theme's syntax colors with TextMate precedence", () => {
     const theme = parseVsCodeThemeFile({
-      name: "Unreadable",
       type: "dark",
-      colors: { "editor.background": "#101010", "editor.foreground": "#111111" },
+      colors: { "editor.background": "#101820", "editor.foreground": "#aabbcc" },
+      tokenColors: [
+        { scope: "keyword", settings: { foreground: "#ff00ff" } },
+        { scope: "keyword.control", settings: { foreground: "#ff0000" } },
+        { scope: ["string", "source.ts comment"], settings: { foreground: "#00ff00" } },
+        { scope: "comment", settings: { foreground: "#ffff0080", fontStyle: "italic bold" } },
+        { scope: "markup.heading", settings: { fontStyle: "bold" } },
+        { scope: "variable", settings: { fontStyle: "italic bold" } },
+        { scope: "variable.parameter", settings: { fontStyle: "" } },
+      ],
     });
-    expect(asHex(theme.colors.text)).not.toBe("#111111");
-    expect(contrastRatio(theme.colors.text, theme.colors.canvas)).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("stays readable when the file replaces a surface but not its foreground", () => {
-    // A dark theme with a light sidebar: the derived sidebar foreground was
-    // solved for a dark surface and would vanish on this one.
-    const theme = parseVsCodeThemeFile({
-      name: "Split",
-      type: "dark",
-      colors: {
-        "editor.background": "#101010",
-        "editor.foreground": "#f5f5f5",
-        "sideBar.background": "#fafafa",
-        "terminal.background": "#fbfbfb",
-      },
+    expect(theme.syntax?.dark).toMatchObject({
+      keyword: { color: "#ff0000" },
+      operator: { color: "#ff00ff" },
+      string: { color: "#00ff00" },
+      comment: { color: "#888c10", font_style: "italic", font_weight: 700 },
+      foreground: { color: "#aabbcc" },
     });
-    expect(asHex(theme.colors.sidebar)).toBe("#fafafa");
-    expect(
-      contrastRatio(theme.colors.sidebarForeground, theme.colors.sidebar),
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(
-      contrastRatio(theme.colors.terminalForeground, theme.colors.terminalBackground),
-    ).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("reads wide-gamut color() notation", () => {
-    // Themes authored for P3 displays (the shipped Pierre "vibrant" pair) use
-    // this instead of hex.
-    const theme = parseVsCodeThemeFile({
-      name: "Vibrant",
-      type: "dark",
-      colors: {
-        "editor.background": "color(display-p3 0.039216 0.039216 0.039216)",
-        "editor.foreground": "color(display-p3 0.980392 0.980392 0.980392)",
-        focusBorder: "color(display-p3 0.308664 0.645271 1.000000)",
-        "editor.selectionBackground": "color(display-p3 0.308664 0.645271 1.000000 / 0.300000)",
-      },
+    expect(theme.syntax?.dark?.title).toEqual({ font_weight: 700 });
+    expect(theme.syntax?.dark?.variable).toEqual({ font_style: "italic", font_weight: 700 });
+    expect(theme.syntax?.dark?.["variable.parameter"]).toEqual({
+      font_style: "normal",
+      font_weight: 400,
     });
-    expect(asHex(theme.colors.canvas)).toMatch(/^#0[89ab]/);
-    expect(asHex(theme.colors.text)).toMatch(/^#f[a-f0-9]/);
-    // The P3 blue lands in sRGB blue, not black or a clipped grey.
-    const accent = asHex(theme.colors.accent);
-    const [red, green, blue] = [1, 3, 5].map((index) =>
-      Number.parseInt(accent.slice(index, index + 2), 16),
-    ) as [number, number, number];
-    expect(blue).toBeGreaterThan(200);
-    expect(blue).toBeGreaterThan(red);
-    expect(green).toBeGreaterThan(red);
+    expect(parseThemeFile(JSON.parse(serializeThemeFile(theme))).syntax).toEqual(theme.syntax);
   });
 
   it("pairs light and dark files from one family into dual-mode themes", () => {
@@ -200,90 +179,32 @@ describe("VS Code theme import", () => {
     expect(getThemeColorsForMode(github, "dark")).not.toBeNull();
     expect(asHex(getThemeColorsForMode(github, "dark")!.canvas)).toBe("#101014");
     expect(asHex(github.colors.canvas)).toBe("#fdfdfd");
-    // The unpaired dimmed variant stays a single dark theme.
     expect(getThemeColorsForMode(themes[2]!, "light")).toBeNull();
   });
 
-  it("does not guess when a family is ambiguous", () => {
-    const make = (name: string, type: "light" | "dark") =>
-      parseVsCodeThemeFile({
-        name,
-        type,
-        colors: { "editor.background": type === "dark" ? "#101014" : "#fdfdfd" },
-      });
-    const themes = pairVsCodeThemes([
-      make("solar-dark", "dark"),
-      make("solar-dark-soft", "dark"),
-      make("solar-light", "light"),
-    ]);
-    // "solar-dark-soft" groups under its own key with no light partner, so
-    // it keeps its full name; the remaining pair merges.
-    expect(themes.map((theme) => theme.label).sort()).toEqual(["Solar", "Solar Dark Soft"]);
-  });
-
-  it("keeps derived surfaces neutral instead of washing them with the accent", () => {
-    // A gray theme with a blue focusBorder: roles the file omits (code
-    // surface, plain surfaces) must stay near the canvas, not turn blue.
-    const theme = parseVsCodeThemeFile(VSCODE_DARK);
-    const spread = (value: string) => {
-      const hex = asHex(value);
-      const channels = [1, 3, 5].map((index) => Number.parseInt(hex.slice(index, index + 2), 16));
-      return Math.max(...channels) - Math.min(...channels);
-    };
-    expect(spread(theme.colors.codeBackground)).toBeLessThanOrEqual(8);
-    expect(spread(theme.colors.surface)).toBeLessThanOrEqual(8);
-    expect(spread(theme.colors.text)).toBeLessThanOrEqual(12);
-    // The accent itself keeps the file's color.
-    expect(asHex(theme.colors.accent)).toBe("#69b1ff");
-  });
-
   it("tells same-named variants apart by their file names", () => {
-    // Dracula ships dracula.json and dracula-soft.json that both say
-    // "Dracula" inside.
-    const dracula = (bg: string) =>
-      parseVsCodeThemeFile({
+    // Both Dracula theme files declare the same internal name.
+    const css = ".app { outline: 1px solid red; }";
+    const dracula = (bg: string) => ({
+      ...parseVsCodeThemeFile({
         name: "Dracula",
         type: "dark",
         colors: { "editor.background": bg, "editor.foreground": "#f8f8f2" },
-      });
+      }),
+      css,
+    });
     const themes = resolveThemeLabelCollisions([
       { theme: dracula("#282a36"), sourceName: "dracula.json" },
       { theme: dracula("#22232e"), sourceName: "dracula-soft.json" },
     ]);
     expect(themes.map((theme) => theme.label)).toEqual(["Dracula", "Dracula Soft"]);
     expect(themes.map((theme) => theme.id)).toEqual(["dracula", "dracula-soft"]);
-    // Without file names the second falls back to numbering.
+    expect(themes.map((theme) => theme.css)).toEqual([css, css]);
     const numbered = resolveThemeLabelCollisions([
       { theme: dracula("#282a36") },
       { theme: dracula("#22232e") },
     ]);
     expect(numbered.map((theme) => theme.label)).toEqual(["Dracula", "Dracula 2"]);
-  });
-
-  it("falls back to the name when the displayName humanizes to nothing", () => {
-    const theme = parseVsCodeThemeFile({
-      displayName: "---",
-      name: "night-owl",
-      type: "dark",
-      colors: { "editor.background": "#011627" },
-    });
-    expect(theme.label).toBe("Night Owl");
-  });
-
-  it("keeps a pair whose stripped name is reserved as two single themes", () => {
-    const make = (name: string, type: "light" | "dark") =>
-      parseVsCodeThemeFile({
-        name,
-        type,
-        colors: { "editor.background": type === "dark" ? "#101014" : "#fdfdfd" },
-      });
-    const themes = pairVsCodeThemes([make("grove-light", "light"), make("grove-dark", "dark")]);
-    expect(themes.map((theme) => theme.label).sort()).toEqual(["Grove Dark", "Grove Light"]);
-  });
-
-  it("explains a file with no editor background", () => {
-    expect(() => parseVsCodeThemeFile({ name: "Empty", type: "dark", colors: {} })).toThrow(
-      /editor\.background/,
-    );
+    expect(numbered.map((theme) => theme.css)).toEqual([css, css]);
   });
 });

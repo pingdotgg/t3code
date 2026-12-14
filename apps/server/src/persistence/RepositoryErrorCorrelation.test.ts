@@ -1,109 +1,27 @@
-import { AuthSessionId, ThreadId, type AuthEnvironmentScope } from "@t3tools/contracts";
+import { ThreadId, type AuthEnvironmentScope } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as AuthPairingLinks from "./AuthPairingLinks.ts";
-import * as AuthSessions from "./AuthSessions.ts";
 import * as PersistenceErrors from "./Errors.ts";
-import { SqlitePersistenceMemory } from "./Layers/Sqlite.ts";
+import * as SqlitePersistence from "./Sqlite.ts";
 import * as ProviderSessionRuntime from "./ProviderSessionRuntime.ts";
 
 const issuedAt = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const expiresAt = DateTime.makeUnsafe("2027-06-20T00:00:00.000Z");
 const now = DateTime.makeUnsafe("2026-06-21T00:00:00.000Z");
 const scopes: ReadonlyArray<AuthEnvironmentScope> = ["access:read"];
-
-const authSessionLayer = AuthSessions.layer.pipe(Layer.provideMerge(SqlitePersistenceMemory));
-const authPairingLinkLayer = AuthPairingLinks.layer.pipe(
-  Layer.provideMerge(SqlitePersistenceMemory),
+const layerAuthPairingLink = AuthPairingLinks.layer.pipe(
+  Layer.provideMerge(SqlitePersistence.layerMemory),
 );
-const providerSessionRuntimeLayer = ProviderSessionRuntime.layer.pipe(
-  Layer.provideMerge(SqlitePersistenceMemory),
+const layerProviderSessionRuntime = ProviderSessionRuntime.layer.pipe(
+  Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
 describe("persistence error correlation", () => {
-  it.effect("correlates auth session SQL and row-decode failures without sensitive fields", () =>
-    Effect.gen(function* () {
-      const sessions = yield* AuthSessions.AuthSessionRepository;
-      const sql = yield* SqlClient.SqlClient;
-      const sessionId = AuthSessionId.make("session-correlation");
-      const currentSessionId = AuthSessionId.make("current-session-correlation");
-      const subject = "session-subject-secret-sentinel";
-
-      yield* sessions.create({
-        sessionId,
-        subject,
-        scopes,
-        method: "browser-session-cookie",
-        client: {
-          label: null,
-          ipAddress: null,
-          userAgent: null,
-          deviceType: "desktop",
-          os: null,
-          browser: null,
-        },
-        issuedAt,
-        expiresAt,
-      });
-      yield* sql`
-        UPDATE auth_sessions
-        SET scopes = ${"session-scopes-secret-sentinel"}
-        WHERE session_id = ${sessionId}
-      `;
-
-      const decodeError = yield* Effect.flip(sessions.listActive({ now }));
-      assert.instanceOf(decodeError, PersistenceErrors.PersistenceDecodeError);
-      assert.deepStrictEqual(decodeError.correlation, { sessionId });
-      assert.equal(
-        decodeError.message,
-        `Decode error in AuthSessionRepository.listActive:decodeRows: ${decodeError.issue}`,
-      );
-      assert.notInclude(decodeError.issue, subject);
-      assert.notInclude(decodeError.issue, "session-scopes-secret-sentinel");
-      assert.notInclude(decodeError.message, subject);
-
-      yield* sql`DROP TABLE auth_sessions`;
-      const createError = yield* Effect.flip(
-        sessions.create({
-          sessionId,
-          subject,
-          scopes,
-          method: "browser-session-cookie",
-          client: {
-            label: null,
-            ipAddress: null,
-            userAgent: null,
-            deviceType: "desktop",
-            os: null,
-            browser: null,
-          },
-          issuedAt,
-          expiresAt,
-        }),
-      );
-      assert.instanceOf(createError, PersistenceErrors.PersistenceSqlError);
-      assert.deepStrictEqual(createError.correlation, { sessionId });
-      assert.equal(createError.message, "SQL error in AuthSessionRepository.create:query");
-      assert.notInclude(createError.message, subject);
-      assert.notInclude(createError.message, DateTime.formatIso(issuedAt));
-
-      const revokeOtherError = yield* Effect.flip(
-        sessions.revokeAllExcept({ currentSessionId, revokedAt: now }),
-      );
-      assert.instanceOf(revokeOtherError, PersistenceErrors.PersistenceSqlError);
-      assert.deepStrictEqual(revokeOtherError.correlation, { currentSessionId });
-      assert.equal(
-        revokeOtherError.message,
-        "SQL error in AuthSessionRepository.revokeAllExcept:query",
-      );
-      assert.notInclude(revokeOtherError.message, DateTime.formatIso(now));
-    }).pipe(Effect.provide(authSessionLayer)),
-  );
-
   it.effect("correlates pairing-link create and revoke failures by id only", () =>
     Effect.gen(function* () {
       const pairingLinks = yield* AuthPairingLinks.AuthPairingLinkRepository;
@@ -179,7 +97,7 @@ describe("persistence error correlation", () => {
       assert.deepStrictEqual(revokeError.correlation, { pairingLinkId: id });
       assert.notInclude(revokeError.message, credential);
       assert.notInclude(revokeError.message, DateTime.formatIso(now));
-    }).pipe(Effect.provide(authPairingLinkLayer)),
+    }).pipe(Effect.provide(layerAuthPairingLink)),
   );
 
   it.effect("skips undecodable provider runtime rows and correlates SQL failures by thread", () =>
@@ -256,6 +174,6 @@ describe("persistence error correlation", () => {
       );
       assert.notInclude(sqlFailure.message, runtimePayload);
       assert.notInclude(sqlFailure.message, lastSeenAt);
-    }).pipe(Effect.provide(providerSessionRuntimeLayer)),
+    }).pipe(Effect.provide(layerProviderSessionRuntime)),
   );
 });

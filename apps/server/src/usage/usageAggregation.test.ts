@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { UsageAggregator } from "./usageAggregation.ts";
+import { resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
-import type { UsageRecord } from "./usageTranscripts.ts";
+import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
 const rates: RateTable = new Map([
   [
@@ -12,6 +12,16 @@ const rates: RateTable = new Map([
       outputCostPerToken: 5e-5,
       cacheReadCostPerToken: 1e-6,
       cacheCreationCostPerToken: 1.25e-5,
+      cacheCreation1hCostPerToken: 2e-5,
+      fast: {
+        inputCostPerToken: 2e-5,
+        outputCostPerToken: 1e-4,
+        cacheReadCostPerToken: 2e-6,
+        cacheCreationCostPerToken: 2.5e-5,
+        cacheCreation1hCostPerToken: 4e-5,
+      },
+      ultrafast: null,
+      contextTiers: [],
     },
   ],
 ]);
@@ -19,7 +29,6 @@ const rates: RateTable = new Map([
 function record(overrides: Partial<UsageRecord> = {}): UsageRecord {
   return {
     provider: "claude",
-    // 2026-08-07T04:05Z is still Aug 6 in Los Angeles.
     timestampMs: Date.parse("2026-08-07T04:05:13.944Z"),
     model: "claude-fable-5",
     sessionId: "session-a",
@@ -31,6 +40,7 @@ function record(overrides: Partial<UsageRecord> = {}): UsageRecord {
       reasoningTokens: 0,
     },
     reportedCostUsd: null,
+    speed: "standard",
     dedupeKey: null,
     ...overrides,
   };
@@ -61,37 +71,74 @@ function aggregate(
 }
 
 describe("UsageAggregator", () => {
-  it("requires exact bounds for hourly aggregation", () => {
-    expect(
-      () =>
-        new UsageAggregator({
-          timeZone: "UTC",
-          sinceDay: "2026-08-01",
-          untilDay: "2026-08-31",
-          resolution: "hour",
-          rates,
-        }),
-    ).toThrow("requires exact time bounds");
+  it("splits a bucket's cost by category and speed", () => {
+    const [bucket] = aggregate([record(), record({ speed: "fast" })]).buckets;
+
+    expect(bucket).toMatchObject({
+      costUsd: expect.closeTo(0.016875),
+      categoryCostUsd: {
+        input: expect.closeTo(0.003),
+        cacheRead: expect.closeTo(0.003),
+        cacheWrite: expect.closeTo(0.000375),
+        output: expect.closeTo(0.0075),
+      },
+      fastCostUsd: expect.closeTo(0.01125),
+      speedPremiumUsd: expect.closeTo(0.005625),
+    });
+    expect(bucket).not.toHaveProperty("ultrafastCostUsd");
   });
 
-  it("keeps only the first record for a repeated dedupe key", () => {
-    const result = aggregate([
-      record({ dedupeKey: "msg_1:" }),
-      record({ dedupeKey: "msg_1:" }),
-      record({ dedupeKey: "msg_1:" }),
-    ]);
+  it("merges partial copies of a key by channel maximum in the first copy's bucket", () => {
+    const zeroTotals = {
+      uncachedInputTokens: 0,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+    };
+    const partial = record({
+      dedupeKey: "msg_1:",
+      speed: "fast",
+      reportedCostUsd: 1,
+      totals: { ...record().totals, cachedInputTokens: 1200, outputTokens: 3, reasoningTokens: 5 },
+    });
+    const complete = record({
+      dedupeKey: "msg_1:",
+      model: "claude-fable-5[1m]",
+      timestampMs: Date.parse("2026-08-08T12:00:00Z"),
+      sessionId: "session-fork",
+      reportedCostUsd: 2,
+      totals: {
+        uncachedInputTokens: 2,
+        cachedInputTokens: 1000,
+        cacheCreationTokens: 40,
+        outputTokens: 264,
+        reasoningTokens: 135,
+      },
+    });
+    const zero = { ...partial, totals: zeroTotals, reportedCostUsd: null };
+    const merged = {
+      reportedCostUsd: 2,
+      totals: { ...complete.totals, uncachedInputTokens: 100, cachedInputTokens: 1200 },
+    };
 
-    expect(result.duplicatesDropped).toBe(2);
-    expect(result.buckets).toHaveLength(1);
-    expect(result.buckets[0]?.records).toBe(1);
-    expect(result.buckets[0]?.totals.outputTokens).toBe(50);
-  });
+    for (const copies of [
+      [zero, partial, complete, complete],
+      [complete, partial, zero, zero],
+    ]) {
+      const aggregator = new UsageAggregator({
+        timeZone: "UTC",
+        sinceDay: "2026-08-01",
+        untilDay: "2026-08-31",
+        rates,
+      });
+      copies.forEach((copy, index) => aggregator.add(copy, `${index}.jsonl`));
+      const result = aggregator.finish();
+      const expected = aggregate([{ ...copies[0]!, ...merged }]).buckets[0];
 
-  it("still sums records that carry no dedupe key", () => {
-    const result = aggregate([record(), record()]);
-
-    expect(result.duplicatesDropped).toBe(0);
-    expect(result.buckets[0]?.totals.outputTokens).toBe(100);
+      expect(result.duplicatesDropped).toBe(3);
+      expect(result.buckets).toEqual([{ ...expected, sourcePath: "0.jsonl" }]);
+    }
   });
 
   it("buckets by the day in the requested time zone", () => {
@@ -118,44 +165,6 @@ describe("UsageAggregator", () => {
     ]);
   });
 
-  it("uses an inclusive start and exclusive end for rolling windows", () => {
-    const result = aggregate(
-      [
-        record({ timestampMs: Date.parse("2026-08-06T04:36:59.999Z") }),
-        record({ timestampMs: Date.parse("2026-08-06T04:37:00.000Z") }),
-        record({ timestampMs: Date.parse("2026-08-07T04:36:59.999Z") }),
-        record({ timestampMs: Date.parse("2026-08-07T04:37:00.000Z") }),
-      ],
-      "UTC",
-      "hour",
-    );
-
-    expect(result.outOfWindow).toBe(2);
-    expect(result.buckets.map((bucket) => bucket.hourStart)).toEqual([
-      "2026-08-06T04:37:00.000Z",
-      "2026-08-07T03:37:00.000Z",
-    ]);
-  });
-
-  it("keeps daily payloads collapsed when hourly resolution is not requested", () => {
-    const result = aggregate([
-      record({ timestampMs: Date.parse("2026-08-07T04:05:13.944Z") }),
-      record({ timestampMs: Date.parse("2026-08-07T05:05:13.944Z") }),
-    ]);
-
-    expect(result.buckets).toHaveLength(1);
-    expect(result.buckets[0]?.hourStart).toBeUndefined();
-    expect(result.buckets[0]?.records).toBe(2);
-  });
-
-  it("prices against the rate table", () => {
-    const result = aggregate([record()]);
-
-    // 100*1e-5 + 1000*1e-6 + 10*1.25e-5 + 50*5e-5
-    expect(result.buckets[0]?.costUsd).toBeCloseTo(0.004625, 9);
-    expect(result.buckets[0]?.costSource).toBe("modelPriced");
-  });
-
   it("counts tokens but not cost for a model with no rate", () => {
     const result = aggregate([record({ model: "kimi-k3" })]);
 
@@ -165,40 +174,23 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.totals.outputTokens).toBe(50);
   });
 
-  it("prefers a reported cost over the rate table", () => {
-    const result = aggregate([record({ reportedCostUsd: 1.25 })]);
-
-    expect(result.buckets[0]?.costUsd).toBe(1.25);
-    expect(result.buckets[0]?.costSource).toBe("providerReported");
-  });
-
-  it("drops records outside the window", () => {
-    const result = aggregate([record({ timestampMs: Date.parse("2026-07-01T12:00:00Z") })]);
-
-    expect(result.outOfWindow).toBe(1);
-    expect(result.buckets).toHaveLength(0);
-  });
-
-  it("reports whether a record contributed", () => {
+  it("folds a mapped model into its target and prices it there", () => {
     const aggregator = new UsageAggregator({
       timeZone: "UTC",
       sinceDay: "2026-08-01",
       untilDay: "2026-08-31",
       rates,
+      modelAliases: resolveModelAliases({ "example-preview": "claude-fable-5" }),
+      rateModel: () => "claude-fable",
     });
+    aggregator.add(record());
+    aggregator.add(record({ model: "example-preview", rateModel: "example-preview-high" }));
+    const result = aggregator.finish();
 
-    expect(aggregator.add(record({ dedupeKey: "msg_1:" }))).toBe(true);
-    expect(aggregator.add(record({ dedupeKey: "msg_1:" }))).toBe(false);
-    expect(aggregator.add(record({ timestampMs: Date.parse("2026-07-01T12:00:00Z") }))).toBe(false);
-  });
-
-  it("separates providers and models into their own buckets", () => {
-    const result = aggregate([
-      record(),
-      record({ provider: "codex", model: "gpt-5.6-sol" }),
-      record({ model: "claude-opus-5" }),
-    ]);
-
-    expect(result.buckets).toHaveLength(3);
+    expect(result.buckets).toHaveLength(1);
+    expect(result.buckets[0]?.model).toBe("claude-fable-5");
+    expect(result.buckets[0]?.records).toBe(2);
+    expect(result.buckets[0]?.costUsd).toBeCloseTo(0.00925, 9);
+    expect(result.buckets[0]?.unpricedRecords).toBe(0);
   });
 });

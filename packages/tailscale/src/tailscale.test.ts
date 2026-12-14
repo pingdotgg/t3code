@@ -1,40 +1,31 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as PlatformError from "effect/PlatformError";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/unstable/process";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import { ChildProcessSpawner } from "effect/process";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
 
 import {
-  buildTailscaleHttpsBaseUrl,
-  disableTailscaleServe,
   ensureTailscaleServe,
-  isTailscaleIpv4Address,
-  parseTailscaleMagicDnsName,
+  manageTailscaleServe,
+  parseTailscaleServeRootHolders,
+  parseTailscaleServeRoutesTo,
   parseTailscaleStatus,
+  probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
-  TAILSCALE_STATUS_TIMEOUT,
   TailscaleCommandExitError,
-  TailscaleCommandSpawnError,
-  TailscaleCommandTimeoutError,
-  TailscaleStatusParseError,
 } from "./tailscale.ts";
 
 const encoder = new TextEncoder();
 
-/**
- * Asserts nothing reachable from `error` contains `secret`. Recurses through
- * nested objects, arrays, and `cause` chains rather than checking only
- * top-level strings: a leak one level down (say, a wrapped cause carrying raw
- * stderr) is just as visible in a log, and a shallow check would pass it.
- *
- * Walks values instead of serializing so it holds for fields added later, and
- * tracks visited objects so a cyclic cause chain terminates.
- */
 function assertCarriesNoSecret(error: object, secret: string): void {
   const seen = new WeakSet<object>();
 
@@ -64,12 +55,15 @@ function assertCarriesNoSecret(error: object, secret: string): void {
   walk(error, "error");
 }
 const tailscaleStatusJson = `{"Self":{"DNSName":"desktop.tail.ts.net.","TailscaleIPs":["100.100.100.100","fd7a:115c:a1e0::1","192.168.1.20"]}}`;
-const tailscaleStatusWithSingleIpJson = `{"Self":{"DNSName":"desktop.tail.ts.net.","TailscaleIPs":["100.90.1.2"]}}`;
 
 function mockHandle(result: { stdout?: string; stderr?: string; code?: number }) {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.code ?? 0)),
+    exitStatus: Effect.succeed({
+      _tag: "Exited",
+      code: ChildProcessSpawner.ExitCode(result.code ?? 0),
+    }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -82,30 +76,22 @@ function mockHandle(result: { stdout?: string; stderr?: string; code?: number })
   });
 }
 
-function neverFinishingMockHandle() {
-  return ChildProcessSpawner.makeHandle({
-    pid: ChildProcessSpawner.ProcessId(1),
-    exitCode: Effect.never,
-    isRunning: Effect.succeed(true),
-    kill: () => Effect.void,
-    unref: Effect.succeed(Effect.void),
-    stdin: Sink.drain,
-    stdout: Stream.empty,
-    stderr: Stream.empty,
-    all: Stream.empty,
-    getInputFd: () => Sink.drain,
-    getOutputFd: () => Stream.empty,
-  });
+// The executable name depends on the host platform (`tailscale.exe` on
+// Windows), so pin it: these tests assert the posix spelling.
+function layerSpawner(spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) {
+  return Layer.merge(
+    Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Layer.succeed(HostProcess.Platform, "linux"),
+  );
 }
 
-function mockSpawnerLayer(
+function layerMockSpawner(
   handler: (
     command: string,
     args: ReadonlyArray<string>,
   ) => { stdout?: string; stderr?: string; code?: number },
 ) {
-  return Layer.succeed(
-    ChildProcessSpawner.ChildProcessSpawner,
+  return layerSpawner(
     ChildProcessSpawner.make((command) => {
       const childProcess = command as unknown as {
         readonly command: string;
@@ -117,103 +103,188 @@ function mockSpawnerLayer(
 }
 
 describe("tailscale", () => {
-  it.effect("detects Tailnet IPv4 addresses", () =>
-    Effect.sync(() => {
-      assert.equal(isTailscaleIpv4Address("100.64.0.1"), true);
-      assert.equal(isTailscaleIpv4Address("100.127.255.254"), true);
-      assert.equal(isTailscaleIpv4Address("100.128.0.1"), false);
-      assert.equal(isTailscaleIpv4Address("192.168.1.44"), false);
+  it.effect("does not treat another T3 server behind the Serve URL as this server", () =>
+    Effect.gen(function* () {
+      const answer = (environmentId: string) =>
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                environmentId,
+                label: "T3 server",
+                platform: { os: "linux", arch: "x64" },
+                serverVersion: "0.1.9",
+                capabilities: { repositoryIdentity: true },
+              }),
+            ),
+          ),
+        );
+      const probe = (served: string) =>
+        probeTailscaleHttpsEndpoint({
+          baseUrl: "https://desktop.example.ts.net",
+          environmentId: "this-environment",
+        }).pipe(Effect.provideService(HttpClient.HttpClient, answer(served)));
+
+      assert.isTrue(yield* probe("this-environment"));
+      assert.isFalse(yield* probe("another-environment"));
     }),
   );
 
-  it.effect("parses MagicDNS names from tailscale status", () =>
-    Effect.gen(function* () {
-      const dnsName = yield* parseTailscaleMagicDnsName(tailscaleStatusJson);
-      assert.equal(dnsName, "desktop.tail.ts.net");
-      assert.equal(yield* parseTailscaleMagicDnsName("{}"), null);
-    }),
-  );
+  it("finds the Serve routes that forward to the bound address, and only those", () => {
+    const status = JSON.stringify({
+      TCP: {
+        "443": { HTTPS: true },
+        "7000": { TCPForward: "127.0.0.1:3773" },
+        "7001": { TCPForward: "127.0.0.2:3773" },
+        "80": { TCPForward: "unix:/run/app.sock" },
+      },
+      Web: {
+        "box.tailnet.ts.net:443": {
+          Handlers: {
+            "/t3": { Proxy: "http://127.0.0.1:3773" },
+            "/dashboard": { Proxy: "http://127.0.0.1:9000" },
+          },
+        },
+        "box.tailnet.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:5173" } } },
+        "box.tailnet.ts.net:10000": {
+          Handlers: {
+            // Another service on another loopback address, and one on the other family.
+            "/a": { Proxy: "http://127.0.0.2:3773" },
+            "/b": { Proxy: "http://[::1]:3773" },
+            "/c": { Proxy: "http://192.168.1.5:3773" },
+            "/d": { Proxy: "http://0.0.0.0:3773" },
+            "/e": { Proxy: "http://[::ffff:127.0.0.1]:3773" },
+            "/f": { Proxy: "http://localhost:3773" },
+            // Shorthand Tailscale expands when it proxies.
+            "/g": { Proxy: "3773" },
+            "/h": { Proxy: "localhost:3773" },
+            "/i": { Proxy: "http://[::]:3773" },
+            // A name can resolve to any address, the bound one included.
+            "/j": { Proxy: "http://ip6-localhost:3773" },
+            // Go resolves these as names; a WHATWG URL rejects the first and rewrites the second.
+            "/k": { Proxy: "http://box.1:3773" },
+            "/l": { Proxy: "http://127.1:3773" },
+            "/m": { Proxy: "unix:/run/app.sock" },
+            // Credentials before the host, and IPv6 written out in full, still dial here.
+            "/n": { Proxy: "http://user:pass@127.0.0.1:3773" },
+            "/o": { Proxy: "http://[0:0:0:0:0:ffff:7f00:1]:3773" },
+            "/p": { Proxy: "http://127.0.0.1:03773" },
+          },
+        },
+      },
+      Services: {
+        "svc:t3": {
+          Web: {
+            "t3.tailnet.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+          },
+        },
+      },
+      Foreground: {
+        session1: { TCP: { "9000": { TCPForward: "localhost:3773" } } },
+      },
+    });
+    assert.deepEqual(parseTailscaleServeRoutesTo(status, { host: "127.0.0.1", port: 3773 }), [
+      { servePort: 7000 },
+      { servePort: 443, mount: "/t3", host: "box.tailnet.ts.net" },
+      // `localhost` and `[::]` can dial either loopback, so they might be another service's.
+      ...(
+        [
+          ["/d", undefined],
+          ["/e", undefined],
+          ["/f", "localhost"],
+          ["/g", undefined],
+          ["/h", "localhost"],
+          ["/i", "[::]"],
+          ["/j", "ip6-localhost"],
+          ["/k", "box.1"],
+          ["/l", "127.1"],
+          ["/n", undefined],
+          ["/o", undefined],
+          ["/p", undefined],
+        ] as const
+      ).map(([mount, ambiguous]) => ({
+        servePort: 10000,
+        mount,
+        host: "box.tailnet.ts.net",
+        ...(ambiguous === undefined ? {} : { ambiguous }),
+      })),
+      { servePort: 443, mount: "/", host: "t3.tailnet.ts.net", owner: "svc:t3" },
+      { servePort: 9000, ambiguous: "localhost", owner: "foreground" },
+    ]);
+    assert.deepEqual(
+      parseTailscaleServeRoutesTo(
+        JSON.stringify({
+          Web: { "box:443": { Handlers: { "/": { Proxy: "http://127.0.0.1" } } } },
+        }),
+        { host: "127.0.0.1", port: 80 },
+      ),
+      [{ servePort: 443, mount: "/", host: "box" }],
+    );
+    assert.deepEqual(parseTailscaleServeRoutesTo("{}", { host: "127.0.0.1", port: 3773 }), []);
+    assert.deepEqual(parseTailscaleServeRoutesTo("null", { host: "127.0.0.1", port: 3773 }), []);
+    assert.isUndefined(parseTailscaleServeRoutesTo("not json", { host: "127.0.0.1", port: 3773 }));
+  });
+
+  it("finds what holds a Serve port's root", () => {
+    const target = { host: "127.0.0.1", port: 3773 };
+    const status = JSON.stringify({
+      TCP: { "8443": { TCPForward: "127.0.0.1:22" } },
+      Web: {
+        "box.tailnet.ts.net:443": {
+          Handlers: { "/": { Proxy: "http://127.0.0.1:3773" }, "/x": { Proxy: "9000" } },
+        },
+        "old.tailnet.ts.net:443": { Handlers: { "/": { Proxy: "http://[::1]:4000" } } },
+        "box.tailnet.ts.net:10000": { Handlers: { "/": { Proxy: "http://127.0.0.1:4001" } } },
+        "box.tailnet.ts.net:10001": { Handlers: { "/": { Proxy: "http://10.0.0.5:4002" } } },
+        "box.tailnet.ts.net:10002": { Handlers: { "/": { Text: "hi" } } },
+      },
+      Services: {
+        "svc:t3": {
+          Web: { "t3.tailnet.ts.net:10000": { Handlers: { "/": { Proxy: "4003" } } } },
+        },
+      },
+    });
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 443, target), [
+      { ours: true },
+      { ours: false, loopback: { host: "::1", port: 4000 } },
+    ]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10000, target), [
+      { ours: false, loopback: { host: "127.0.0.1", port: 4001 } },
+    ]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10001, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10002, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 8443, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders("null", 443, target), []);
+    assert.isUndefined(parseTailscaleServeRootHolders("not json", 443, target));
+  });
 
   it.effect("parses status facts", () =>
     Effect.gen(function* () {
       const status = yield* parseTailscaleStatus(tailscaleStatusJson);
       assert.deepEqual(status, {
+        running: null,
         magicDnsName: "desktop.tail.ts.net",
         tailnetIpv4Addresses: ["100.100.100.100"],
+        httpsServeEnabled: null,
       });
     }),
   );
 
-  it.effect("preserves status decoding failures without exposing cause text", () =>
+  it.effect("reads the HTTPS serve capability from the status capability map", () =>
     Effect.gen(function* () {
-      const error = yield* parseTailscaleStatus("{not-json").pipe(Effect.flip);
+      const enabled = yield* parseTailscaleStatus(
+        `{"Self":{"CapMap":{"https":null,"funnel":null}}}`,
+      );
+      assert.equal(enabled.httpsServeEnabled, true);
 
-      assert.instanceOf(error, TailscaleStatusParseError);
-      assert.equal(error.message, "Failed to decode tailscale status JSON.");
-      assert.isDefined(error.cause);
-      assert.notInclude(error.message, String(error.cause));
+      const disabled = yield* parseTailscaleStatus(`{"Self":{"CapMap":{"funnel":null}}}`);
+      assert.equal(disabled.httpsServeEnabled, false);
     }),
   );
-
-  it.effect("builds clean HTTPS base URLs", () =>
-    Effect.sync(() => {
-      assert.equal(
-        buildTailscaleHttpsBaseUrl({ magicDnsName: "desktop.tail.ts.net" }),
-        "https://desktop.tail.ts.net/",
-      );
-      assert.equal(
-        buildTailscaleHttpsBaseUrl({ magicDnsName: "desktop.tail.ts.net", servePort: 8443 }),
-        "https://desktop.tail.ts.net:8443/",
-      );
-    }),
-  );
-
-  it.effect("reads tailscale status through the process spawner service", () => {
-    const layer = mockSpawnerLayer((command, args) => {
-      assert.equal(command, "tailscale");
-      assert.deepEqual(args, ["status", "--json"]);
-      return {
-        stdout: tailscaleStatusWithSingleIpJson,
-      };
-    });
-
-    return Effect.gen(function* () {
-      const status = yield* readTailscaleStatus.pipe(Effect.provide(layer));
-      assert.deepEqual(status, {
-        magicDnsName: "desktop.tail.ts.net",
-        tailnetIpv4Addresses: ["100.90.1.2"],
-      });
-    });
-  });
-
-  it.effect("preserves tailscale spawn failures as causes", () => {
-    const systemCause = new Error("private executable lookup detail");
-    const cause = PlatformError.systemError({
-      _tag: "NotFound",
-      module: "ChildProcess",
-      method: "spawn",
-      cause: systemCause,
-    });
-    const layer = Layer.succeed(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make(() => Effect.fail(cause)),
-    );
-
-    return Effect.gen(function* () {
-      const error = yield* readTailscaleStatus.pipe(Effect.flip, Effect.provide(layer));
-
-      assert.instanceOf(error, TailscaleCommandSpawnError);
-      assert.equal(error.executable, "tailscale");
-      assert.equal(error.subcommand, "status");
-      assert.equal(error.argumentCount, 2);
-      assert.strictEqual(error.cause, cause);
-      assert.equal(error.message, "Failed to spawn tailscale status.");
-      assert.notInclude(error.message, systemCause.message);
-    });
-  });
 
   it.effect("keeps nonzero exit diagnostics structured", () => {
-    const layer = mockSpawnerLayer(() => ({
+    const layer = layerMockSpawner(() => ({
       code: 7,
       stderr: "not logged in tskey-auth-secret-token-value",
     }));
@@ -237,104 +308,184 @@ describe("tailscale", () => {
     });
   });
 
-  it.effect("classifies unrecognized stderr without quoting it", () => {
-    const layer = mockSpawnerLayer(() => ({
-      code: 3,
-      stderr: "something novel went wrong for node fluffy-badger tskey-auth-secret-token-value",
-    }));
+  // regression: #35510 - without the https capability `tailscale serve` prints an
+  // enablement notice, writes no Serve config, and still exits 0.
+  it.effect("fails serve when the tailnet has not enabled HTTPS", () => {
+    const layer = layerMockSpawner((_command, args) => {
+      if (args[0] === "status") {
+        return {
+          stdout:
+            '{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","CapMap":{}}}',
+        };
+      }
+      if (args[1] === "status") return { stdout: "{}\n" };
+      return { stdout: "\nYou don't have permission to enable this feature.\n" };
+    });
 
     return Effect.gen(function* () {
-      const error = yield* readTailscaleStatus.pipe(Effect.flip, Effect.provide(layer));
-
-      assert.instanceOf(error, TailscaleCommandExitError);
-      // Unmatched stderr degrades to "unknown" rather than passing text
-      // through — that fallback is what keeps novel output from leaking.
-      assert.equal(error.stderrDiagnostic, "unknown");
-      assertCarriesNoSecret(error, "tskey-auth-secret-token-value");
-      assertCarriesNoSecret(error, "fluffy-badger");
+      const exit = yield* ensureTailscaleServe({ localPort: 3773 }).pipe(
+        Effect.provide(layer),
+        Effect.exit,
+      );
+      assert.isTrue(Exit.isFailure(exit), "no Serve route was configured");
     });
   });
 
-  it.effect("times out tailscale status through TestClock", () => {
-    const layer = Layer.merge(
-      TestClock.layer(),
-      Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() => Effect.succeed(neverFinishingMockHandle())),
+  it.effect(
+    "manageTailscaleServe preserves a live third-party route and takes over once that listener dies",
+    () =>
+      Effect.gen(function* () {
+        let otherLive = true;
+        let currentRoot: string | null = "http://127.0.0.1:9000";
+        const calls: Array<ReadonlyArray<string>> = [];
+        const layer = Layer.mergeAll(
+          layerMockSpawner((_command, args) => {
+            calls.push(args);
+            if (args[0] === "status") return { stdout: tailscaleStatusJson };
+            if (args[1] === "status") {
+              return {
+                stdout:
+                  currentRoot === null
+                    ? "{}"
+                    : JSON.stringify({
+                        TCP: { "8443": { HTTPS: true } },
+                        Web: {
+                          "desktop.tail.ts.net:8443": {
+                            Handlers: { "/": { Proxy: currentRoot } },
+                          },
+                        },
+                      }),
+              };
+            }
+            if (args[args.length - 1] === "off") {
+              currentRoot = null;
+            } else {
+              currentRoot = "http://127.0.0.1:3773";
+            }
+            return { stdout: "" };
+          }),
+          Layer.mock(NetService.NetService, {
+            hasListenerOnHost: (port) => Effect.succeed(port === 9000 ? otherLive : port === 3773),
+          }),
+        );
+
+        const scope = yield* Scope.make("sequential");
+        yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+          Scope.provide(scope),
+          Effect.provide(layer),
+        );
+        assert.equal(currentRoot, "http://127.0.0.1:9000");
+        assert.isFalse(calls.some((args) => args.includes("--bg")));
+
+        otherLive = false;
+        yield* TestClock.adjust(Duration.seconds(30));
+        assert.equal(currentRoot, "http://127.0.0.1:3773");
+
+        yield* Scope.close(scope, Exit.void);
+        assert.isNull(currentRoot);
+      }),
+  );
+
+  // regression: #51110 - a clean restart leaves the Serve port empty, so a failed
+  // startup read or configure must not leave it off for good.
+  const layerEmptyServePort = (input: {
+    readonly failServeStatus?: (call: number) => boolean;
+    readonly failServeBg?: (call: number) => boolean;
+    readonly serveStatusDelay?: Duration.Input;
+  }) => {
+    const state = { currentRoot: null as string | null, serveStatusCalls: 0, serveBgCalls: 0 };
+    const layer = Layer.mergeAll(
+      layerSpawner(
+        ChildProcessSpawner.make((command) => {
+          const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+          if (args[0] === "status") {
+            return Effect.succeed(mockHandle({ stdout: tailscaleStatusJson }));
+          }
+          if (args[1] === "status") {
+            state.serveStatusCalls += 1;
+            const handle = input.failServeStatus?.(state.serveStatusCalls)
+              ? mockHandle({ code: 1 })
+              : mockHandle({
+                  stdout:
+                    state.currentRoot === null
+                      ? "{}"
+                      : JSON.stringify({
+                          TCP: { "8443": { HTTPS: true } },
+                          Web: {
+                            "desktop.tail.ts.net:8443": {
+                              Handlers: { "/": { Proxy: state.currentRoot } },
+                            },
+                          },
+                        }),
+                });
+            return state.serveStatusCalls === 1 && input.serveStatusDelay !== undefined
+              ? Effect.succeed(handle).pipe(Effect.delay(input.serveStatusDelay))
+              : Effect.succeed(handle);
+          }
+          if (args.includes("--bg")) {
+            state.serveBgCalls += 1;
+            if (input.failServeBg?.(state.serveBgCalls)) {
+              return Effect.succeed(mockHandle({ code: 1, stderr: "connection refused" }));
+            }
+            state.currentRoot = "http://127.0.0.1:3773";
+          }
+          if (args[args.length - 1] === "off") state.currentRoot = null;
+          return Effect.succeed(mockHandle({ stdout: "" }));
+        }),
       ),
+      Layer.mock(NetService.NetService, {
+        hasListenerOnHost: (port) => Effect.succeed(port === 3773),
+      }),
     );
+    return { state, layer };
+  };
 
-    return Effect.gen(function* () {
-      const fiber = yield* readTailscaleStatus.pipe(Effect.flip, Effect.forkScoped);
-      yield* Effect.yieldNow;
-      yield* TestClock.adjust(TAILSCALE_STATUS_TIMEOUT);
-      const error = yield* Fiber.join(fiber);
-
-      assert.instanceOf(error, TailscaleCommandTimeoutError);
-      assert.equal(error.executable, "tailscale");
-      assert.equal(error.subcommand, "status");
-      assert.equal(error.argumentCount, 2);
-      assert.equal(error.timeoutMs, 1_500);
-      assert.isTrue(Cause.isTimeoutError(error.cause));
-      assert.equal(error.message, "tailscale status timed out after 1500ms.");
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("configures tailscale serve through the process spawner service", () => {
-    const layer = mockSpawnerLayer((command, args) => {
-      assert.equal(command, "tailscale");
-      assert.deepEqual(args, ["serve", "--bg", "--https=8443", "http://127.0.0.1:13773"]);
-      return {};
-    });
-
-    return ensureTailscaleServe({ localPort: 13773, servePort: 8443 }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("retains tailscale serve exit diagnostics", () => {
-    const layer = mockSpawnerLayer(() => ({
-      code: 1,
-      stderr: "serve permission denied tskey-auth-secret-token-value",
-    }));
-
-    return Effect.gen(function* () {
-      const error = yield* ensureTailscaleServe({ localPort: 13773, servePort: 8443 }).pipe(
-        Effect.flip,
+  it.effect("manageTailscaleServe claims an empty Serve port after a failed startup read", () =>
+    Effect.gen(function* () {
+      const { state, layer } = layerEmptyServePort({ failServeStatus: (call) => call === 1 });
+      const scope = yield* Scope.make("sequential");
+      yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
         Effect.provide(layer),
       );
+      assert.isNull(state.currentRoot);
 
-      assert.instanceOf(error, TailscaleCommandExitError);
-      assert.equal(error.executable, "tailscale");
-      assert.equal(error.subcommand, "serve");
-      assert.equal(error.argumentCount, 4);
-      assert.equal(error.exitCode, 1);
-      assert.equal(error.stderrLength, 53);
-      assert.notProperty(error, "command");
-      assert.notProperty(error, "stderr");
-      assert.notInclude(error.message, "tskey-auth-secret-token-value");
-      // The diagnostic classifies the failure without quoting stderr, so the
-      // key cannot reach a log through it either.
-      assert.equal(error.stderrDiagnostic, "permission-denied");
-      assertCarriesNoSecret(error, "tskey-auth-secret-token-value");
-    });
-  });
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
 
-  it.effect("disables tailscale serve through the process spawner service", () => {
-    const commands: {
-      readonly command: string;
-      readonly args: ReadonlyArray<string>;
-    }[] = [];
-    const layer = mockSpawnerLayer((command, args) => {
-      commands.push({ command, args });
-      assert.equal(command, "tailscale");
-      assert.deepEqual(args, ["serve", "--https=8443", "off"]);
-      return {};
-    });
+  it.effect("manageTailscaleServe retries after a transient startup configure failure", () =>
+    Effect.gen(function* () {
+      const { state, layer } = layerEmptyServePort({ failServeBg: (call) => call === 1 });
+      const scope = yield* Scope.make("sequential");
+      const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+      );
+      assert.isFalse(published);
+      assert.isNull(state.currentRoot);
 
-    return Effect.gen(function* () {
-      yield* disableTailscaleServe({ servePort: 8443 }).pipe(Effect.provide(layer));
-      assert.deepEqual(commands, [
-        { command: "tailscale", args: ["serve", "--https=8443", "off"] },
-      ]);
-    });
-  });
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("manageTailscaleServe waits out a slow startup Serve status read", () =>
+    Effect.gen(function* () {
+      const { state, layer } = layerEmptyServePort({ serveStatusDelay: Duration.seconds(5) });
+      const scope = yield* Scope.make("sequential");
+      const fiber = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust(Duration.seconds(5));
+      assert.isTrue(yield* Fiber.join(fiber));
+      assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
 });

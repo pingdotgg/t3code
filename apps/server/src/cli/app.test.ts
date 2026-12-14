@@ -1,0 +1,230 @@
+// oxlint-disable effecttsgo/node-builtin-import -- The integration fixture binds the same platform socket or named pipe as the CLI.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import type { DesktopAppActivationRequest } from "@t3tools/contracts";
+import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { Command } from "effect/cli";
+import { describe, expect } from "vite-plus/test";
+
+import { makeCli } from "../binCli.ts";
+
+// Node reads this variable itself, so the test must set the real process environment.
+const setProcessEnv = (name: string, value: string) => {
+  const previous = process.env[name];
+  process.env[name] = value;
+  return () => {
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  };
+};
+
+const runCli = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
+  Command.runWith(makeCli(), { version: "0.0.0" })(args).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+      ),
+    ),
+  );
+
+const pathExists = (path: string) =>
+  Effect.promise(() =>
+    NodeFSP.stat(path).then(
+      () => true,
+      () => false,
+    ),
+  );
+
+async function startFakeDesktop(input: {
+  readonly baseDir: string;
+  readonly stateSubdirectory?: "userdata" | "dev";
+  readonly platform: NodeJS.Platform;
+  readonly userId: number | undefined;
+  readonly reply?: (request: DesktopAppActivationRequest) => unknown;
+}) {
+  const target = resolveDesktopAppControlAddress({
+    stateDir: NodePath.join(input.baseDir, input.stateSubdirectory ?? "userdata"),
+    platform: input.platform,
+    tempDir: NodeOS.tmpdir(),
+    userId: input.userId,
+    joinPath: NodePath.join,
+  });
+  if (target.directory !== null) {
+    await NodeFSP.mkdir(target.directory, { recursive: true, mode: 0o700 });
+    await NodeFSP.unlink(target.address).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+  }
+
+  const received: DesktopAppActivationRequest[] = [];
+  const server = NodeNet.createServer((socket) => {
+    socket.setEncoding("utf8");
+    let buffer = "";
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      const newline = buffer.indexOf("\n");
+      if (newline === -1) return;
+      const request = JSON.parse(buffer.slice(0, newline)) as DesktopAppActivationRequest;
+      received.push(request);
+      const response = input.reply
+        ? input.reply(request)
+        : {
+            version: 1,
+            requestId: request.requestId,
+            ok: true,
+            projectId: "project-1",
+            threadId: `thread-${received.length}`,
+          };
+      socket.end(`${JSON.stringify(response)}\n`);
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(target.address, resolve);
+  });
+
+  return {
+    directory: target.directory,
+    received,
+    close: async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (target.directory !== null) {
+        await NodeFSP.unlink(target.address).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+      }
+    },
+  };
+}
+
+const fakeDesktop = Effect.fn(function* (
+  input: Omit<Parameters<typeof startFakeDesktop>[0], "platform" | "userId">,
+) {
+  const platform = yield* HostProcess.Platform;
+  const userId = yield* HostProcess.UserId;
+  return yield* Effect.acquireRelease(
+    Effect.promise(() => startFakeDesktop({ ...input, platform, userId })),
+    (server) => Effect.promise(() => server.close()),
+  );
+});
+
+const withTempDirectory = <A, E, R>(
+  prefix: string,
+  use: (root: string) => Effect.Effect<A, E, R>,
+  tempDir = NodeOS.tmpdir(),
+) =>
+  Effect.acquireUseRelease(
+    Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(tempDir, prefix))),
+    use,
+    (root) => Effect.promise(() => NodeFSP.rm(root, { recursive: true, force: true })),
+  );
+
+describe("t3 server command safety", () => {
+  it.effect("rejects unknown command words without creating a home or project", () =>
+    withTempDirectory("t3-cli-unknown-", (root) =>
+      Effect.gen(function* () {
+        const baseDir = NodePath.join(root, "home");
+        for (const word of [
+          "account",
+          "login",
+          "clients",
+          "conenct",
+          "package.json",
+          "C:new-project",
+        ]) {
+          const error = yield* runCli([word, "--base-dir", baseDir]).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.flip,
+          );
+          expect(String(error)).toContain(`Unknown command "${word}"`);
+          expect(yield* pathExists(word)).toBe(word === "package.json");
+          expect(yield* pathExists(baseDir)).toBe(false);
+        }
+      }),
+    ),
+  );
+});
+
+describe("t3 app", () => {
+  it.live.each(["permissions", "owner", "symlink", "missing owner"] as const)(
+    "rejects unsafe %s on the socket directory before sending",
+    (unsafe) =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        if (platform === "win32") return;
+        yield* withTempDirectory(
+          "t3-app-unsafe-",
+          (root) =>
+            Effect.gen(function* () {
+              yield* Effect.acquireRelease(
+                Effect.sync(() => setProcessEnv("TMPDIR", root)),
+                (restore) => Effect.sync(restore),
+              );
+              const baseDir = NodePath.join(root, ".t3");
+              const userId = yield* HostProcess.UserId;
+              assert(userId !== undefined);
+              const expectedUserId =
+                unsafe === "missing owner" ? undefined : unsafe === "owner" ? userId + 1 : userId;
+              const desktop = yield* fakeDesktop({ baseDir }).pipe(
+                Effect.provideService(HostProcess.UserId, expectedUserId),
+              );
+              const directory = desktop.directory;
+              assert(directory !== null);
+              if (unsafe === "permissions") {
+                yield* Effect.promise(() => NodeFSP.chmod(directory, 0o755));
+              } else if (unsafe === "symlink") {
+                const moved = NodePath.join(root, "moved");
+                yield* Effect.promise(() => NodeFSP.rename(directory, moved));
+                yield* Effect.promise(() => NodeFSP.symlink(moved, directory));
+              }
+              const result = yield* runCli(["app"]).pipe(
+                Effect.provideService(HostProcess.HomeDirectory, root),
+                Effect.provideService(HostProcess.UserId, expectedUserId),
+                Effect.result,
+              );
+              expect(desktop.received).toEqual([]);
+              expect(result).toMatchObject({
+                _tag: "Failure",
+                failure: { _tag: "DesktopAppUnreachableError" },
+              });
+            }).pipe(Effect.scoped),
+          "/tmp",
+        );
+      }),
+  );
+
+  it.effect("uses T3CODE_HOME or --base-dir and sends the default or explicit path", () =>
+    withTempDirectory("t3-app-command-test-", (root) =>
+      Effect.gen(function* () {
+        const baseDir = NodePath.join(root, "t3-home");
+        const explicitPath = NodePath.join(root, "project");
+        const platform = yield* HostProcess.Platform;
+        const workingDirectory = yield* HostProcess.WorkingDirectory;
+        const desktop = yield* fakeDesktop({ baseDir });
+
+        yield* runCli(["app"], { T3CODE_HOME: baseDir });
+        yield* runCli(["app", explicitPath, "--base-dir", baseDir]);
+
+        expect(desktop.received.map((request) => request.workspaceRoot)).toEqual([
+          workingDirectory,
+          explicitPath,
+        ]);
+        expect(desktop.received.every((request) => request.platform === platform)).toBe(true);
+      }).pipe(Effect.scoped),
+    ),
+  );
+});

@@ -3,65 +3,92 @@ import { describe, expect, it } from "vite-plus/test";
 import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
 
 describe("normalizeDesktopUpdateReleaseNotes", () => {
-  it("splits a plain string note into items under the fallback version", () => {
-    const notes = normalizeDesktopUpdateReleaseNotes(
-      "## What's changed\n- First fix\n- Second fix",
-      "1.2.3",
+  it("shows the newest changes and counts all real changes", () => {
+    const result = normalizeDesktopUpdateReleaseNotes(
+      [
+        "- feat: first change",
+        "- fix: second change",
+        "- fix: third change",
+        "- fix: fourth change",
+        "- fix: fifth change",
+        "- fix: sixth change",
+        "- fix: seventh change",
+        "- fix: eighth change",
+        "- fix(web): keep long task drawers usable on small screens by @human in #8313",
+        "- fix(opencode): handle child approvals, stops, and model catalogs by @human in #8480",
+        "## New Contributors",
+        "- @human made their first contribution in #8435",
+        "**Full Changelog**: https://github.com/pingdotgg/t3code/compare/old...new",
+      ].join("\n"),
+      "0.0.36-nightly.20260828.1213",
+      "nightly",
     );
-    expect(notes).toEqual([{ version: "1.2.3", items: ["First fix", "Second fix"] }]);
+
+    expect(result).toEqual({
+      releaseNotes: [
+        {
+          version: "0.0.36-nightly.20260828.1213",
+          releasedAt: "2026-08-28",
+          items: [
+            "fix(opencode): handle child approvals, stops, and model catalogs by @human in #8480",
+            "fix(web): keep long task drawers usable on small screens by @human in #8313",
+            "fix: eighth change",
+            "fix: seventh change",
+            "fix: sixth change",
+            "fix: fifth change",
+            "fix: fourth change",
+            "fix: third change",
+          ],
+          totalItems: 10,
+        },
+      ],
+      omittedReleaseCount: 0,
+    });
   });
 
-  it("keeps per-version groups and drops empty ones", () => {
-    const notes = normalizeDesktopUpdateReleaseNotes(
-      [
-        { version: "1.2.3", note: "- Newer change" },
-        { version: "1.2.2", note: "Full changelog: https://example.com/compare/x...y" },
-        { version: "1.2.1", note: "- Older change" },
-      ],
+  it("excludes a GitHub HTML contributor section", () => {
+    const result = normalizeDesktopUpdateReleaseNotes(
+      "<h2>What's Changed</h2><ul><li>Older fix</li><li>Newer fix</li></ul>" +
+        "<h2>New Contributors</h2><ul><li>@human made their first contribution</li></ul>" +
+        "<h2>Full Changelog</h2>",
       "1.2.3",
+      "latest",
     );
-    expect(notes).toEqual([
-      { version: "1.2.3", items: ["Newer change"] },
-      { version: "1.2.1", items: ["Older change"] },
+
+    expect(result).toEqual({
+      releaseNotes: [{ version: "1.2.3", items: ["Newer fix", "Older fix"], totalItems: 2 }],
+      omittedReleaseCount: 0,
+    });
+  });
+
+  it("reads a generated summary as a note and skips the folded full list", () => {
+    const fixes = Array.from({ length: 9 }, (_, index) => `- Fix ${index + 1} (#${index + 1})`);
+    const result = normalizeDesktopUpdateReleaseNotes(
+      [
+        "**v1.2.4** · 12 changes from 3 contributors",
+        "## Highlights",
+        "Link machines (beta).",
+        "## Fixes",
+        ...fixes,
+        "<details>",
+        "<summary>Full changelog</summary>",
+        "* fix: raw entry by @human in https://github.com/pingdotgg/t3code/pull/1",
+        "</details>",
+      ].join("\n"),
+      "1.2.4",
+      "latest",
+      "2026-10-29T10:00:00.000Z",
+    );
+
+    expect(result.releaseNotes).toEqual([
+      {
+        version: "1.2.4",
+        releasedAt: "2026-10-29T10:00:00.000Z",
+        stats: "12 changes from 3 contributors",
+        intro: "Link machines (beta).",
+        items: fixes.map((_, index) => `Fix ${index + 1}`),
+        totalItems: 10,
+      },
     ]);
-  });
-
-  it("decodes valid HTML entities", () => {
-    const notes = normalizeDesktopUpdateReleaseNotes("- Fix &amp; polish &#128512;", "1.0.0");
-    expect(notes).toEqual([{ version: "1.0.0", items: ["Fix & polish 😀"] }]);
-  });
-
-  it("ignores malformed entries instead of throwing", () => {
-    const notes = normalizeDesktopUpdateReleaseNotes(
-      [
-        { version: "1.2.3", note: "- Valid change" },
-        { version: 42, note: "- Bad version type" },
-        { version: "1.2.1", note: { html: "<p>object note</p>" } },
-        "not an object",
-        null,
-      ],
-      "1.2.3",
-    );
-    expect(notes).toEqual([{ version: "1.2.3", items: ["Valid change"] }]);
-  });
-
-  it("returns non-empty groups even when preceded by many boilerplate-only groups", () => {
-    const boilerplate = Array.from({ length: 7 }, (_, index) => ({
-      version: `1.3.${9 - index}`,
-      note: "Full changelog: https://example.com/compare/x...y",
-    }));
-    const notes = normalizeDesktopUpdateReleaseNotes(
-      [...boilerplate, { version: "1.3.2", note: "- Older but real change" }],
-      "1.3.9",
-    );
-    expect(notes).toEqual([{ version: "1.3.2", items: ["Older but real change"] }]);
-  });
-
-  it("does not throw on out-of-range numeric entities and keeps the literal", () => {
-    expect(() =>
-      normalizeDesktopUpdateReleaseNotes("- Broken entity &#9999999999;", "1.0.0"),
-    ).not.toThrow();
-    const notes = normalizeDesktopUpdateReleaseNotes("- Broken entity &#9999999999;", "1.0.0");
-    expect(notes).toEqual([{ version: "1.0.0", items: ["Broken entity &#9999999999;"] }]);
   });
 });

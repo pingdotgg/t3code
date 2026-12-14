@@ -4,22 +4,7 @@ import * as Option from "effect/Option";
 import { getPropertyName, isIdentifier, unwrapExpression } from "../utils.ts";
 
 const RUNTIME_PROPERTIES = new Set(["platform", "arch"]);
-const HOST_PROCESS_REFERENCE_FILE = "packages/shared/src/hostProcess.ts";
 const NODE_OS_MODULES = new Set(["node:os", "os"]);
-
-const normalizePath = (path: string) => path.replaceAll("\\", "/");
-
-const toRepoPath = (filename: string, cwd: string) => {
-  const normalizedFilename = normalizePath(filename);
-  const normalizedCwd = normalizePath(cwd).replace(/\/+$/u, "");
-  const prefix = `${normalizedCwd}/`;
-  return normalizedFilename.startsWith(prefix)
-    ? normalizedFilename.slice(prefix.length)
-    : normalizedFilename;
-};
-
-const isHostProcessReferenceFile = (filename: string, cwd: string) =>
-  toRepoPath(filename, cwd) === HOST_PROCESS_REFERENCE_FILE;
 
 const isGlobalProcessObject = (node: unknown): boolean => {
   const expression = unwrapExpression(node);
@@ -34,7 +19,7 @@ const isGlobalProcessObject = (node: unknown): boolean => {
 };
 
 const message = (property: string) =>
-  `Use HostProcess${property === "arch" ? "Architecture" : "Platform"} instead of process.${property}; inject the runtime reference in Effect code and provide it explicitly in tests.`;
+  `Use HostProcess.${property === "arch" ? "Architecture" : "Platform"} instead of process.${property}; inject the runtime reference in Effect code and provide it explicitly in tests.`;
 
 const getLiteralStringValue = (node: unknown): Option.Option<string> => {
   if (typeof node !== "object" || node === null) return Option.none();
@@ -48,7 +33,7 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Disallow direct host runtime platform/architecture reads outside the shared host process references.",
+        "Disallow direct host runtime platform/architecture reads; the shared host process references are exempted in the lint config.",
     },
   },
   createOnce(context) {
@@ -117,8 +102,6 @@ export default defineRule({
       before: resetBindings,
       ImportDeclaration: trackImportDeclaration,
       MemberExpression(node) {
-        if (isHostProcessReferenceFile(context.filename, context.cwd)) return;
-
         const property = getPropertyName(node.property);
         if (Option.isNone(property) || !RUNTIME_PROPERTIES.has(property.value)) return;
         if (!isGlobalProcessObject(node.object)) return;
@@ -128,9 +111,23 @@ export default defineRule({
           message: message(property.value),
         });
       },
-      CallExpression(node) {
-        if (isHostProcessReferenceFile(context.filename, context.cwd)) return;
+      ObjectPattern(node) {
+        if (node.parent.type !== "VariableDeclarator" || !isGlobalProcessObject(node.parent.init))
+          return;
 
+        for (const property of node.properties) {
+          if (property.type !== "Property") continue;
+          if (property.computed && property.key.type !== "Literal") continue;
+          const name = getPropertyName(property.key);
+          if (Option.isNone(name) || !RUNTIME_PROPERTIES.has(name.value)) continue;
+
+          context.report({
+            node: property,
+            message: message(name.value),
+          });
+        }
+      },
+      CallExpression(node) {
         const property = getNodeOsRuntimeCall(node.callee);
         if (Option.isNone(property)) return;
 

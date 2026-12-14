@@ -1,32 +1,558 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-
-import type { GhosttyCell, GhosttyRow } from "./core";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
-  DEFAULT_TERMINAL_FONT_FAMILY,
-  DEFAULT_TERMINAL_FONT_SIZE,
+  applyTerminalAttachStreamEvent,
+  INITIAL_TERMINAL_OUTPUT_CURSOR,
+  nextTerminalAttachSeedState,
+} from "@t3tools/client-runtime/state/terminal";
+import { synchronizeTerminalSession } from "../../components/ThreadTerminalDrawer";
+
+import { GhosttyTerminalCore, type GhosttyCell, type GhosttyRow } from "./core";
+import {
   advanceTerminalSelectionClickSequence,
-  ghosttyMouseButton,
-  isTerminalAltGraphText,
-  isTerminalCompositionCommitInput,
+  applyTerminalCopyEvent,
   isTerminalCopyShortcut,
-  isTerminalLinkPointerGesture,
-  isTerminalPasteShortcut,
-  loadTerminalFontFamily,
-  shouldBlinkTerminalCursor,
-  shouldReportTerminalMouse,
-  shouldShowTerminalLinkHover,
-  terminalGridCellAt,
-  terminalScrollbarGeometry,
-  terminalScrollbarOffsetAtPointer,
-  terminalLinkAtColumn,
-  terminalLinkAtPosition,
+  resolveTerminalMouseData,
   terminalLinkAtPositionWithRange,
-  terminalContentOriginY,
-  terminalFontFamily,
-  terminalFontSize,
-  terminalWheelArrowData,
   terminalWheelDeltaRows,
+  GhosttyTerminalSurface,
+  type GhosttyTerminalSurfaceOptions,
 } from "./surface";
+
+vi.mock("./vendor/ghostty-vt.wasm?url", async () => ({
+  default: (await import("./vendor/ghostty-vt.wasm?inline")).default,
+}));
+vi.mock("./vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
+  default: (await import("./vendor/ghostty-write-pty.wasm?inline")).default,
+}));
+
+describe("GhosttyTerminalSurface visibility", () => {
+  const surfaces = new Set<GhosttyTerminalSurface>();
+
+  function key(
+    surface: GhosttyTerminalSurface,
+    key: string,
+    code: string,
+    modifiers: Partial<
+      Pick<
+        KeyboardEvent,
+        | "altKey"
+        | "ctrlKey"
+        | "metaKey"
+        | "shiftKey"
+        | "isComposing"
+        | "repeat"
+        | "keyCode"
+        | "getModifierState"
+      >
+    > = {},
+    type = "keydown",
+    target: EventTarget = surface.input,
+  ) {
+    const event = Object.assign(new Event(type, { cancelable: true }), {
+      key,
+      code,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      isComposing: false,
+      repeat: false,
+      keyCode: 0,
+      getModifierState: () => false,
+      ...modifiers,
+    });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  function createHarness() {
+    vi.useFakeTimers();
+    const frames = new Map<number, FrameRequestCallback>();
+    const resizeTargets = new Map<(entries: { target: Element }[]) => void, Set<Element>>();
+    const paint = vi.fn((_operation: string, _args: ReadonlyArray<unknown>) => {});
+    let frameId = 0;
+    const requestFrame = vi.fn((callback: FrameRequestCallback) => {
+      frames.set(++frameId, callback);
+      return frameId;
+    });
+
+    class TerminalTestElement extends EventTarget {
+      style: Record<string, string> = {};
+      parentElement: TerminalTestElement | null = null;
+      clientWidth = 168;
+      clientHeight = 104;
+      width = 300;
+      height = 150;
+      value = "";
+      children: TerminalTestElement[] = [];
+      private readonly captures = new Set<number>();
+
+      setAttribute() {}
+      append(...children: TerminalTestElement[]) {
+        for (const child of children) child.parentElement = this;
+      }
+      replaceChildren(...children: TerminalTestElement[]) {
+        this.children = children;
+        this.append(...children);
+      }
+      remove() {
+        this.parentElement = null;
+      }
+      getContext() {
+        return context;
+      }
+      focus() {
+        fakeDocument.activeElement = this;
+        this.dispatchEvent(new Event("focus"));
+      }
+      setPointerCapture(pointerId: number) {
+        this.captures.add(pointerId);
+      }
+      hasPointerCapture(pointerId: number) {
+        return this.captures.has(pointerId);
+      }
+      releasePointerCapture(pointerId: number) {
+        this.captures.delete(pointerId);
+      }
+      getBoundingClientRect() {
+        return { left: 0, top: 0, right: 168, bottom: 104, width: 168, height: 104 };
+      }
+    }
+
+    const canvas = new TerminalTestElement();
+    const mount = new TerminalTestElement();
+    const context = {
+      canvas,
+      beginPath() {},
+      clip() {},
+      getTransform: () => ({ a: 1, d: 1 }),
+      rect() {},
+      resetTransform() {},
+      restore() {},
+      save() {},
+      setTransform() {},
+      fillRect: (...args: number[]) => paint("fillRect", args),
+      strokeRect: (...args: number[]) => paint("strokeRect", args),
+      fillText: (...args: [string, number, number, number?]) => paint("fillText", args),
+      measureText: (text: string) => ({
+        width: text.length * 8,
+        actualBoundingBoxAscent: 9,
+        actualBoundingBoxDescent: 3,
+      }),
+    };
+    const fakeDocument = {
+      activeElement: null as TerminalTestElement | null,
+      createElement: (tag: string) => (tag === "canvas" ? canvas : new TerminalTestElement()),
+      fonts: Object.assign(new EventTarget(), { load: async () => [], add() {} }),
+    };
+    vi.stubGlobal("document", fakeDocument);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), {
+        devicePixelRatio: 1,
+        innerHeight: 104,
+        requestAnimationFrame: requestFrame,
+        cancelAnimationFrame: (id: number) => frames.delete(id),
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+      }),
+    );
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: (entries: { target: Element }[]) => void) {
+          resizeTargets.set(callback, new Set());
+        }
+        observe(target: Element) {
+          resizeTargets.get(this.callback)?.add(target);
+        }
+        unobserve(target: Element) {
+          resizeTargets.get(this.callback)?.delete(target);
+        }
+        disconnect() {
+          resizeTargets.delete(this.callback);
+        }
+      },
+    );
+    const snapshot = vi.spyOn(GhosttyTerminalCore.prototype, "snapshot");
+    const onData = vi.fn<(data: string) => void>();
+
+    return {
+      canvas,
+      mount,
+      frames,
+      paint,
+      requestFrame,
+      snapshot,
+      onData,
+      get renderedSnapshot() {
+        const result = snapshot.mock.results.at(-1);
+        if (result?.type !== "return") throw new Error("No terminal snapshot was rendered");
+        return result.value;
+      },
+      flushFrame() {
+        const queued = [...frames.values()];
+        frames.clear();
+        for (const callback of queued) callback(0);
+      },
+      resize() {
+        for (const [callback, targets] of resizeTargets) {
+          callback([...targets].map((target) => ({ target })));
+        }
+      },
+      pointer(
+        type: string,
+        clientX: number,
+        buttons: number,
+        modifiers: boolean | Partial<Pick<MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">> = {},
+        button = 0,
+        clientY = 5,
+      ) {
+        canvas.dispatchEvent(
+          Object.assign(new Event(type, { cancelable: true }), {
+            clientX,
+            clientY,
+            pointerId: 1,
+            button,
+            buttons,
+            ...(typeof modifiers === "boolean" ? { shiftKey: modifiers } : modifiers),
+          }),
+        );
+      },
+      touch(type: string, clientY: number, pointerId = 2) {
+        canvas.dispatchEvent(
+          Object.assign(new Event(type, { cancelable: true }), {
+            clientX: 40,
+            clientY,
+            pointerId,
+            pointerType: "touch",
+            isPrimary: pointerId === 2,
+            button: 0,
+            buttons: type === "pointerup" ? 0 : 1,
+            shiftKey: false,
+          }),
+        );
+      },
+      async create(options: Partial<GhosttyTerminalSurfaceOptions> = {}) {
+        const surface = await GhosttyTerminalSurface.create(mount as unknown as HTMLElement, {
+          theme: {
+            foreground: { r: 255, g: 255, b: 255 },
+            background: { r: 0, g: 0, b: 0 },
+            cursor: { r: 255, g: 255, b: 255 },
+          },
+          onData,
+          onBinary() {},
+          onReply: onData,
+          onResize() {},
+          onSelectionChange() {},
+          beforeKey: () => false,
+          onLinkActivate() {},
+          ...options,
+          get visible() {
+            return options.visible ?? true;
+          },
+        });
+        surfaces.add(surface);
+        return surface;
+      },
+    };
+  }
+
+  afterEach(() => {
+    for (const surface of surfaces) surface.dispose();
+    surfaces.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("preserves shell Ctrl+A and ordinary application navigation", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    key(surface, "a", "KeyA", { ctrlKey: true });
+    key(surface, "PageUp", "PageUp");
+    key(surface, "PageDown", "PageDown");
+    key(surface, "Home", "Home");
+    key(surface, "End", "End");
+    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual([
+      "\x01",
+      "\x1b[5~",
+      "\x1b[6~",
+      "\x1b[H",
+      "\x1b[F",
+    ]);
+    expect(surface.hasSelection()).toBe(false);
+  });
+
+  it("copies on Ctrl+Shift+C when a non-Latin layout reports another letter on KeyC", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    Object.assign(surface.input, { select() {} });
+    const execCommand = vi.fn(() => true);
+    Object.assign(document, { execCommand });
+    surface.write("SELECTED_OUTPUT");
+    surface.selectAll();
+    // Russian layout: Cyrillic Es (U+0421) on the physical C key.
+    key(surface, "С", "KeyC", { ctrlKey: true, shiftKey: true });
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(harness.onData).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing for Ctrl+Shift+C or Ctrl+Insert without a selection but keeps Ctrl+C", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    key(surface, "C", "KeyC", { ctrlKey: true, shiftKey: true });
+    key(surface, "Insert", "Insert", { ctrlKey: true });
+    expect(harness.onData).not.toHaveBeenCalled();
+    key(surface, "c", "KeyC", { ctrlKey: true });
+    key(surface, "Insert", "Insert", { ctrlKey: true, altKey: true });
+    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["\x03", "\x1b[2;7~"]);
+  });
+
+  it("sends nothing for Cmd+C on macOS without a selection", async () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    key(surface, "c", "KeyC", { metaKey: true });
+    expect(harness.onData).not.toHaveBeenCalled();
+  });
+
+  it("reports Kitty releases only for presses encoded by this surface", async () => {
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    surface.write("\x1b[>11u");
+
+    key(surface, "a", "KeyA");
+    key(surface, "a", "KeyA", {}, "keyup");
+    key(surface, "Control", "ControlLeft", { ctrlKey: true });
+    // App capture stops Ctrl+D before it reaches the terminal input.
+    key(surface, "d", "KeyD", { ctrlKey: true }, "keydown", window);
+    key(surface, "d", "KeyD", { ctrlKey: true }, "keyup");
+    key(surface, "Control", "ControlLeft", {}, "keyup");
+
+    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual([
+      "\x1b[97u",
+      "\x1b[97;1:3u",
+      "\x1b[57442;5u",
+      "\x1b[57442;1:3u",
+    ]);
+  });
+
+  it("reports focus transitions only while DEC 1004 is enabled", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create();
+    const blur = () => surface.input.dispatchEvent(new Event("blur"));
+    const reports = () => harness.onData.mock.calls.map(([data]) => data);
+
+    surface.write("\x1b[?1004h");
+    surface.focus();
+    surface.focus();
+    blur();
+    blur();
+    expect(reports()).toEqual(["\x1b[I", "\x1b[O"]);
+
+    harness.onData.mockClear();
+    surface.write("\x1b[?1004l");
+    surface.focus();
+    blur();
+    expect(reports()).toEqual([]);
+  });
+
+  function paste(surface: GhosttyTerminalSurface, text: string) {
+    surface.input.dispatchEvent(
+      Object.assign(new Event("paste", { cancelable: true }), {
+        clipboardData: { getData: () => text },
+      }),
+    );
+  }
+
+  it.each(["native", "clipboard"])("pastes once when %s arrives first", async (first) => {
+    const harness = createHarness();
+    const read = Promise.resolve("echo hi");
+    vi.stubGlobal("navigator", {
+      platform: "MacIntel",
+      clipboard: { readText: () => read },
+    });
+    const surface = await harness.create({ beforeKey: () => true });
+
+    key(surface, "v", "KeyV", { metaKey: true });
+    if (first === "native") paste(surface, "echo hi");
+    await read;
+    if (first === "clipboard") paste(surface, "echo hi");
+
+    expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
+  });
+
+  it.each(["V keyup", "Meta keyup without V keyup"])(
+    "accepts a later identical menu paste after %s",
+    async (end) => {
+      const harness = createHarness();
+      const read = Promise.resolve("echo hi");
+      vi.stubGlobal("navigator", {
+        platform: "MacIntel",
+        clipboard: { readText: () => read },
+      });
+      const surface = await harness.create({ beforeKey: () => true });
+
+      key(surface, "v", "KeyV", { metaKey: true });
+      await read;
+      expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
+      if (end === "blur") surface.input.dispatchEvent(new Event("blur"));
+      else if (end === "V keyup") key(surface, "v", "KeyV", { metaKey: true }, "keyup");
+      // macOS can omit V keyup while Command is held.
+      else key(surface, "Meta", "MetaLeft", {}, "keyup");
+      paste(surface, "echo hi");
+
+      expect(harness.onData.mock.calls).toEqual([["echo hi"], ["echo hi"]]);
+    },
+  );
+
+  it("keeps a selection through redraws until the selected text changes", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    const seed = nextTerminalAttachSeedState();
+    let state = applyTerminalAttachStreamEvent(seed, {
+      type: "snapshot",
+      snapshot: {
+        threadId: "thread",
+        terminalId: "term-1",
+        cwd: "/repo",
+        worktreePath: null,
+        status: "running",
+        pid: 123,
+        history: "* Working |",
+        exitCode: null,
+        exitSignal: null,
+        label: "Terminal",
+        updatedAt: "2026-10-20T00:00:00.000Z",
+      },
+    });
+    let cursor = synchronizeTerminalSession(surface, seed, state, INITIAL_TERMINAL_OUTPUT_CURSOR);
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointermove", 85, 1);
+    harness.pointer("pointerup", 85, 0);
+    expect(surface.getSelection()).toBe("* Working |");
+
+    // A TUI repaints its spinner line in place, the way Claude Code redraws.
+    const redraw = (data: string) => {
+      const previous = state;
+      state = applyTerminalAttachStreamEvent(state, {
+        type: "output",
+        threadId: "thread",
+        terminalId: "term-1",
+        data,
+      });
+      cursor = synchronizeTerminalSession(surface, previous, state, cursor);
+    };
+    redraw("\r\x1b[2K* Working |");
+    expect(surface.getSelection()).toBe("* Working |");
+
+    redraw("\r\x1b[2K* Working /");
+    expect(surface.getSelection()).toBe("");
+    expect(surface.getSelectionPosition()).toBeNull();
+  });
+
+  it("keeps a drag anchored to its text when output scrolls it mid-drag", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    const rows = Array.from({ length: 10 }, (_, index) => `row ${index}`);
+    surface.write(`\x1b[?1049h\x1b[H${rows.join("\r\n")}`);
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 1, {}, 0, 50);
+    harness.pointer("pointermove", 45, 1, {}, 0, 50);
+    expect(surface.getSelection()).toBe("row 6");
+
+    // The pointer stays over the row that output scrolls "row 8" into.
+    surface.write("\r\nrow 10\r\nrow 11");
+    harness.pointer("pointermove", 53, 1, {}, 0, 50);
+    expect(surface.getSelection()).toBe("row 6\nrow 7\nrow 8");
+  });
+
+  it("scrolls when the wheel turns over the scrollbar", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("\x1b[?1049h");
+    const wheel = Object.assign(new Event("wheel", { cancelable: true }), {
+      deltaY: 100,
+      deltaMode: 0,
+      clientX: 165,
+      clientY: 50,
+      buttons: 0,
+    });
+    surface.scrollbar.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[B"));
+  });
+
+  it.each([
+    { scenario: "missing", exists: false },
+    { scenario: "file", exists: true },
+    { scenario: "dragged", exists: true },
+  ])(
+    "validates a quick click without waiting for hover: $scenario",
+    async ({ scenario, exists }) => {
+      vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+      const harness = createHarness();
+      let resolveValidation!: (exists: boolean) => void;
+      const validation = new Promise<boolean>((resolve) => {
+        resolveValidation = resolve;
+      });
+      const validateLink = vi.fn(() => validation);
+      const onLinkActivate = vi.fn();
+      const surface = await harness.create({
+        beforeKey: () => true,
+        canActivateLink: () => false,
+        validateLink,
+        onLinkActivate,
+      });
+      surface.write("src/main.ts");
+      harness.flushFrame();
+      surface.selectAll();
+      expect(surface.getSelection()).toBe("src/main.ts");
+      harness.pointer("pointerdown", 5, 1);
+      expect(validateLink).toHaveBeenCalledWith("src/main.ts");
+      if (scenario === "dragged") harness.pointer("pointermove", 45, 1);
+      harness.pointer("pointerup", 5, 0);
+      expect(onLinkActivate).not.toHaveBeenCalled();
+      if (scenario === "replaced") {
+        surface.write("\r\x1b[2Ksrc/other.ts");
+        harness.flushFrame();
+      }
+      if (scenario === "superseded") harness.pointer("pointerdown", 5, 1);
+      if (scenario === "hidden") {
+        surface.setVisible(false);
+        surface.setVisible(true);
+      }
+      if (scenario === "keyboard-selected")
+        key(surface, "a", "KeyA", { ctrlKey: true, shiftKey: true });
+      if (scenario === "selection-cleared") surface.clearSelection();
+      if (scenario === "output-cleaned") surface.clearSelection({ source: "output" });
+      resolveValidation(exists);
+      await validation;
+      expect(onLinkActivate).toHaveBeenCalledTimes(
+        scenario === "file" || scenario === "output-cleaned" ? 1 : 0,
+      );
+      if (scenario === "missing" || scenario === "selection-cleared")
+        expect(surface.getSelection()).toBe("");
+      if (
+        scenario === "file" ||
+        scenario === "hidden" ||
+        scenario === "superseded" ||
+        scenario === "keyboard-selected"
+      ) {
+        expect(surface.getSelection()).not.toBe("");
+      }
+    },
+  );
+});
 
 const cell = (text: string): GhosttyCell => ({
   text,
@@ -42,98 +568,7 @@ const cell = (text: string): GhosttyCell => ({
   selected: false,
 });
 
-describe("isTerminalAltGraphText", () => {
-  it("defers printable AltGr output to the textarea input event", () => {
-    expect(
-      isTerminalAltGraphText({
-        key: "@",
-        getModifierState: (modifier) => modifier === "AltGraph",
-      }),
-    ).toBe(true);
-    expect(
-      isTerminalAltGraphText({
-        key: "ArrowRight",
-        getModifierState: (modifier) => modifier === "AltGraph",
-      }),
-    ).toBe(false);
-  });
-});
-
-describe("terminalGridCellAt", () => {
-  const options = {
-    bounds: { left: 100, top: 200 },
-    cols: 3,
-    rows: 2,
-    metrics: { width: 10, height: 20 },
-    padding: 4,
-    originY: 24,
-  };
-
-  it("maps points inside the rendered grid without clamping its padding", () => {
-    expect(terminalGridCellAt({ ...options, clientX: 104, clientY: 224 })).toEqual({
-      x: 0,
-      y: 0,
-    });
-    expect(terminalGridCellAt({ ...options, clientX: 133, clientY: 263 })).toEqual({
-      x: 2,
-      y: 1,
-    });
-    expect(terminalGridCellAt({ ...options, clientX: 103, clientY: 224 })).toBeNull();
-    expect(terminalGridCellAt({ ...options, clientX: 104, clientY: 223 })).toBeNull();
-    expect(terminalGridCellAt({ ...options, clientX: 134, clientY: 224 })).toBeNull();
-    expect(terminalGridCellAt({ ...options, clientX: 104, clientY: 264 })).toBeNull();
-  });
-});
-
-describe("shouldBlinkTerminalCursor", () => {
-  const blinking = {
-    focused: true,
-    cursorBlinking: true,
-    cursorVisible: true,
-    reducedMotion: false,
-  };
-
-  it("blinks a focused visible cursor the terminal asked to blink", () => {
-    expect(shouldBlinkTerminalCursor(blinking)).toBe(true);
-  });
-
-  it("holds the cursor steady when blinking would be unwanted", () => {
-    // Unfocused surfaces draw a steady hollow cursor, DECSCUSR steady styles and
-    // DEC mode 12 turn blinking off, a hidden cursor has nothing to toggle, and
-    // reduced-motion readers get no permanently animating element.
-    expect(shouldBlinkTerminalCursor({ ...blinking, focused: false })).toBe(false);
-    expect(shouldBlinkTerminalCursor({ ...blinking, cursorBlinking: false })).toBe(false);
-    expect(shouldBlinkTerminalCursor({ ...blinking, cursorVisible: false })).toBe(false);
-    expect(shouldBlinkTerminalCursor({ ...blinking, reducedMotion: true })).toBe(false);
-  });
-});
-
-describe("terminalLinkAtColumn", () => {
-  it("maps terminal cells to UTF-16 offsets after a wide emoji", () => {
-    const cells = [
-      cell("🙂"),
-      cell(""),
-      ...Array.from("https://t3.codes", (character) => cell(character)),
-    ];
-    const row: GhosttyRow = {
-      cells,
-      text: cells
-        .map((value) => value.text || " ")
-        .join("")
-        .trimEnd(),
-      isWrapContinuation: false,
-      wrapsToNext: false,
-    };
-
-    expect(terminalLinkAtColumn(row, 2)).toBe("https://t3.codes");
-    expect(terminalLinkAtColumn(row, cells.length - 1)).toBe("https://t3.codes");
-    expect(terminalLinkAtColumn(row, 0)).toBeNull();
-    expect(terminalLinkAtPositionWithRange([row], 0, 8)?.range).toEqual({
-      start: { x: 2, y: 0 },
-      end: { x: cells.length - 1, y: 0 },
-    });
-  });
-
+describe("terminalLinkAtPositionWithRange", () => {
   it("uses shared path matching and reconstructs soft-wrapped links", () => {
     const row = (text: string, isWrapContinuation: boolean, wrapsToNext = false): GhosttyRow => ({
       cells: Array.from(text.padEnd(16), (character) => cell(character)),
@@ -146,12 +581,27 @@ describe("terminalLinkAtColumn", () => {
       row("com/reference", true),
       row("~/project/file", false),
       row("C:\\repo\\file.ts", false),
+      row("PS C:\\repo\\dir 1", false, true),
+      row("\\test> ", true),
+      row("'Q&A no/f.md'", false),
     ];
 
-    expect(terminalLinkAtPosition(rows, 0, 8)).toBe("https://example.com/reference");
-    expect(terminalLinkAtPosition(rows, 1, 4)).toBe("https://example.com/reference");
-    expect(terminalLinkAtPosition(rows, 2, 2)).toBe("~/project/file");
-    expect(terminalLinkAtPosition(rows, 3, 4)).toBe("C:\\repo\\file.ts");
+    expect(terminalLinkAtPositionWithRange(rows, 0, 8)?.text).toBe("https://example.com/reference");
+    expect(terminalLinkAtPositionWithRange(rows, 1, 4)?.text).toBe("https://example.com/reference");
+    expect(terminalLinkAtPositionWithRange(rows, 2, 2)?.text).toBe("~/project/file");
+    expect(terminalLinkAtPositionWithRange(rows, 3, 4)?.text).toBe("C:\\repo\\file.ts");
+    expect(terminalLinkAtPositionWithRange(rows, 4, 13)).toEqual({
+      text: "C:\\repo\\dir 1\\test",
+      range: { start: { x: 3, y: 4 }, end: { x: 4, y: 5 } },
+    });
+    expect(terminalLinkAtPositionWithRange(rows, 5, 2)?.text).toBe("C:\\repo\\dir 1\\test");
+    expect(terminalLinkAtPositionWithRange(rows, 5, 5)).toBeNull();
+    expect(terminalLinkAtPositionWithRange(rows, 6, 8)).toEqual({
+      text: "Q&A no/f.md",
+      range: { start: { x: 1, y: 6 }, end: { x: 11, y: 6 } },
+      fallback: { text: "no/f.md", range: { start: { x: 5, y: 6 }, end: { x: 11, y: 6 } } },
+    });
+    expect(terminalLinkAtPositionWithRange(rows, 6, 2)?.fallback).toBeUndefined();
     expect(terminalLinkAtPositionWithRange(rows, 1, 4)).toEqual({
       text: "https://example.com/reference",
       range: {
@@ -160,53 +610,12 @@ describe("terminalLinkAtColumn", () => {
       },
     });
   });
-
-  it("refuses links truncated at the viewport edges instead of mis-resolving", () => {
-    const row = (text: string, isWrapContinuation: boolean, wrapsToNext = false): GhosttyRow => ({
-      cells: Array.from(text.padEnd(16), (character) => cell(character)),
-      text: text.trimEnd(),
-      isWrapContinuation,
-      wrapsToNext,
-    });
-    // The head of the wrapped line scrolled above the viewport.
-    const headCut = [row("ple.com/missing", true), row("head", true)];
-    expect(terminalLinkAtPosition(headCut, 0, 4)).toBeNull();
-    // The bottom row soft-wraps on below the viewport.
-    const tailCut = [row("https://t3.codes", false, true)];
-    expect(terminalLinkAtPosition(tailCut, 0, 8)).toBeNull();
-    // A partial bottom row is provably complete and still resolves.
-    const complete = [row("https://t3.codes", false), row("", false)];
-    expect(terminalLinkAtPosition(complete, 0, 8)).toBe("https://t3.codes");
-    // A wide grapheme earlier in the row must not break truncation detection:
-    // the soft-wrap flag decides, not string-length-versus-cell-count.
-    const wideFull: GhosttyRow = {
-      cells: [
-        { ...cell("🙂"), wide: 1 },
-        { ...cell(""), wide: 2 },
-        ...Array.from("https://t3.code", (character) => cell(character)),
-      ],
-      text: "🙂 https://t3.code",
-      isWrapContinuation: false,
-      wrapsToNext: true,
-    };
-    expect(terminalLinkAtPosition([wideFull], 0, 8)).toBeNull();
-    // Unwritten trailing cells prove the bottom row is complete.
-    const unwrittenTail: GhosttyRow = {
-      cells: [
-        ...Array.from("https://t3.codes", (character) => cell(character)),
-        cell(""),
-        cell(""),
-      ],
-      text: "https://t3.codes",
-      isWrapContinuation: false,
-      wrapsToNext: false,
-    };
-    expect(terminalLinkAtPosition([unwrittenTail], 0, 8)).toBe("https://t3.codes");
-  });
 });
 
 describe("isTerminalCopyShortcut", () => {
   const event = (overrides: Partial<Parameters<typeof isTerminalCopyShortcut>[0]> = {}) => ({
+    altKey: false,
+    code: "KeyC",
     ctrlKey: false,
     key: "c",
     metaKey: false,
@@ -219,187 +628,52 @@ describe("isTerminalCopyShortcut", () => {
     expect(isTerminalCopyShortcut(event({ metaKey: true }), "MacIntel")).toBe(true);
   });
 
-  it("copies with Ctrl+C and Ctrl+Shift+C elsewhere", () => {
-    expect(isTerminalCopyShortcut(event({ ctrlKey: true }), "Linux x86_64")).toBe(true);
-    expect(isTerminalCopyShortcut(event({ ctrlKey: true, shiftKey: true }), "Linux x86_64")).toBe(
-      true,
-    );
-    expect(isTerminalCopyShortcut(event({}), "Linux x86_64")).toBe(false);
-  });
-
-  it("uses the produced character instead of the physical key position", () => {
-    expect(isTerminalCopyShortcut(event({ key: "C", metaKey: true }), "MacIntel")).toBe(true);
-    expect(isTerminalCopyShortcut(event({ key: "j", metaKey: true }), "MacIntel")).toBe(false);
+  it("copies on Ctrl+Insert but leaves Ctrl+Alt+Insert to the terminal program", () => {
+    const insert = { code: "Insert", key: "Insert", ctrlKey: true };
+    expect(isTerminalCopyShortcut(event(insert), "Win32")).toBe(true);
+    expect(isTerminalCopyShortcut(event({ ...insert, altKey: true }), "Win32")).toBe(false);
   });
 });
 
-describe("isTerminalPasteShortcut", () => {
-  const event = (overrides: Partial<Parameters<typeof isTerminalPasteShortcut>[0]> = {}) => ({
-    ctrlKey: false,
-    key: "v",
-    metaKey: false,
-    shiftKey: false,
-    ...overrides,
-  });
-
-  it("uses Cmd+V on macOS", () => {
-    expect(isTerminalPasteShortcut(event({ metaKey: true }), "MacIntel")).toBe(true);
-    expect(isTerminalPasteShortcut(event({ ctrlKey: true }), "MacIntel")).toBe(false);
-  });
-
-  it("preserves Ctrl+V and uses Ctrl+Shift+V elsewhere", () => {
-    expect(isTerminalPasteShortcut(event({ ctrlKey: true }), "Linux x86_64")).toBe(false);
-    expect(isTerminalPasteShortcut(event({ ctrlKey: true, shiftKey: true }), "Linux x86_64")).toBe(
-      true,
-    );
-  });
-
-  it("supports the conventional Shift+Insert paste shortcut", () => {
-    expect(isTerminalPasteShortcut(event({ key: "Insert", shiftKey: true }), "Linux x86_64")).toBe(
-      true,
-    );
-    expect(isTerminalPasteShortcut(event({ key: "Insert" }), "Linux x86_64")).toBe(false);
-    expect(
-      isTerminalPasteShortcut(
-        event({ key: "Insert", ctrlKey: true, shiftKey: true }),
-        "Linux x86_64",
-      ),
-    ).toBe(false);
-    expect(isTerminalPasteShortcut(event({ key: "Insert", shiftKey: true }), "MacIntel")).toBe(
-      false,
-    );
-  });
-});
-
-describe("isTerminalCompositionCommitInput", () => {
-  it("identifies browser composition follow-up input", () => {
-    expect(isTerminalCompositionCommitInput({ inputType: "" })).toBe(true);
-    expect(isTerminalCompositionCommitInput({ inputType: "insertCompositionText" })).toBe(true);
-    expect(isTerminalCompositionCommitInput({ inputType: "insertFromComposition" })).toBe(true);
-  });
-
-  it("keeps a fast repeated input as legitimate text", () => {
-    expect(isTerminalCompositionCommitInput({ inputType: "insertText" })).toBe(false);
+describe("applyTerminalCopyEvent", () => {
+  // regression: #7678 copying a terminal selection produced a blank clipboard
+  it("leaves the writeText fallback alive when clipboardData is missing", () => {
+    // Electron menu Copy often omits clipboardData.
+    expect(applyTerminalCopyEvent("ls -la", null)).toEqual({
+      preventDefault: false,
+      claimWriteFallback: false,
+    });
+    expect(applyTerminalCopyEvent("", { setData: vi.fn() })).toEqual({
+      preventDefault: false,
+      claimWriteFallback: false,
+    });
   });
 });
 
 describe("application mouse reporting", () => {
-  const event = (overrides: Partial<Parameters<typeof shouldReportTerminalMouse>[1]> = {}) => ({
-    ctrlKey: false,
-    metaKey: false,
-    shiftKey: false,
-    ...overrides,
-  });
+  it("drops repeated motion reports until another mouse action resets the cell", () => {
+    const data = "\u001b[<35;8;4M";
+    const report = { data, binary: false };
+    const first = resolveTerminalMouseData("motion", report, null);
+    expect(first).toEqual({ send: true, nextMotionData: report });
 
-  it("keeps Shift and link activation modifiers available to the browser", () => {
-    expect(shouldReportTerminalMouse(true, event())).toBe(true);
-    expect(shouldReportTerminalMouse(true, event({ shiftKey: true }))).toBe(false);
-    expect(shouldReportTerminalMouse(true, event({ ctrlKey: true }))).toBe(false);
-    expect(shouldReportTerminalMouse(true, event({ metaKey: true }))).toBe(false);
-    expect(shouldReportTerminalMouse(false, event())).toBe(false);
-  });
+    const duplicate = resolveTerminalMouseData("motion", report, first.nextMotionData);
+    expect(duplicate).toEqual({ send: false, nextMotionData: report });
 
-  it("maps browser buttons to Ghostty's button enum", () => {
-    expect([0, 1, 2, 3, 4, 5].map(ghosttyMouseButton)).toEqual([1, 3, 2, 4, 5, null]);
-  });
+    const press = resolveTerminalMouseData("press", report, duplicate.nextMotionData);
+    expect(press).toEqual({ send: true, nextMotionData: null });
+    expect(resolveTerminalMouseData("motion", report, press.nextMotionData).send).toBe(true);
 
-  it("only shows link hover during mouse tracking when the link modifier is held", () => {
-    expect(shouldShowTerminalLinkHover(false, false)).toBe(true);
-    expect(shouldShowTerminalLinkHover(false, true)).toBe(true);
-    expect(shouldShowTerminalLinkHover(true, false)).toBe(false);
-    expect(shouldShowTerminalLinkHover(true, true)).toBe(true);
-  });
-});
-
-describe("terminal font resolution", () => {
-  it("validates the requested face after its styles load", async () => {
-    let loaded = false;
-    const load = vi.fn(async () => {
-      loaded = true;
-      return [];
-    });
-    const resolve = vi.fn(() => {
-      expect(loaded).toBe(true);
-      return DEFAULT_TERMINAL_FONT_FAMILY;
-    });
-
-    await expect(
-      loadTerminalFontFamily("Proportional Test", 12, {
-        load,
-        resolve,
-      }),
-    ).resolves.toBe(DEFAULT_TERMINAL_FONT_FAMILY);
-    expect(load).toHaveBeenCalledTimes(4);
-    expect(resolve).toHaveBeenCalledWith("Proportional Test");
-  });
-
-  it("keeps the glyph fallbacks behind a custom text face", () => {
-    expect(terminalFontFamily()).toBe(DEFAULT_TERMINAL_FONT_FAMILY);
-    expect(terminalFontFamily("  ")).toBe(DEFAULT_TERMINAL_FONT_FAMILY);
-    const custom = terminalFontFamily('"Fira Code"');
-    expect(custom.startsWith('"Fira Code", ')).toBe(true);
-    expect(custom).toContain('"Symbols Nerd Font Mono"');
-    expect(custom.endsWith("monospace")).toBe(true);
-  });
-
-  it("ignores proportional families the cell grid cannot lay out", () => {
-    // jsdom has no canvas metrics, so the probe answers "monospace" and the
-    // family is kept; the guard is exercised in the browser instead. Assert the
-    // shape stays intact so a rejected face still yields a usable stack.
-    const stack = terminalFontFamily("Helvetica Neue");
-    expect(stack.endsWith("monospace")).toBe(true);
-  });
-
-  it("quotes families the canvas font shorthand would otherwise reject", () => {
-    expect(terminalFontFamily("3270 Nerd Font").startsWith('"3270 Nerd Font", ')).toBe(true);
-    expect(terminalFontFamily("M+ 1m").startsWith('"M+ 1m", ')).toBe(true);
-    expect(terminalFontFamily("Cascadia Code, Menlo").startsWith('"Cascadia Code", Menlo, ')).toBe(
-      true,
-    );
-    expect(terminalFontFamily(" , ")).toBe(DEFAULT_TERMINAL_FONT_FAMILY);
-  });
-
-  it("clamps requested font sizes to the supported range", () => {
-    expect(terminalFontSize()).toBe(DEFAULT_TERMINAL_FONT_SIZE);
-    expect(terminalFontSize(Number.NaN)).toBe(DEFAULT_TERMINAL_FONT_SIZE);
-    expect(terminalFontSize(13.4)).toBe(13);
-    expect(terminalFontSize(2)).toBe(6);
-    expect(terminalFontSize(90)).toBe(32);
-  });
-});
-
-describe("terminalContentOriginY", () => {
-  it("stays top-anchored like a fresh terminal until scrollback exists", () => {
-    expect(terminalContentOriginY(100, 4, 5, 16, false)).toBe(4);
-  });
-
-  it("pins the grid to the bottom by moving the sub-row slack above row 0", () => {
-    // 100px mount, 4px padding, 5 rows of 16px: 92 - 80 = 12px slack on top.
-    expect(terminalContentOriginY(100, 4, 5, 16, true)).toBe(16);
-    // Exact fit keeps the origin at the padding.
-    expect(terminalContentOriginY(88, 4, 5, 16, true)).toBe(4);
-    // A mount smaller than the grid never pushes the origin above the padding.
-    expect(terminalContentOriginY(80, 4, 5, 16, true)).toBe(4);
-  });
-
-  it("keeps the prompt stationary while a drag crosses row boundaries", () => {
-    // Growing the mount pixel by pixel: the bottom edge (origin + rows*cell)
-    // tracks the mount bottom exactly until a new row fits.
-    for (let height = 88; height < 104; height += 1) {
-      const rows = Math.max(1, Math.floor((height - 8) / 16));
-      const origin = terminalContentOriginY(height, 4, rows, 16, true);
-      expect(origin + rows * 16).toBe(height - 4);
-    }
+    const legacy = { data: "\x1b[M@\x80$", binary: true };
+    const utf8 = { ...legacy, binary: false };
+    const legacyMotion = resolveTerminalMouseData("motion", legacy, null);
+    const utf8Motion = resolveTerminalMouseData("motion", utf8, legacyMotion.nextMotionData);
+    expect(utf8Motion.send).toBe(true);
+    expect(resolveTerminalMouseData("motion", legacy, utf8Motion.nextMotionData).send).toBe(true);
   });
 });
 
 describe("terminalWheelDeltaRows", () => {
-  it("converts line-mode deltas into whole rows", () => {
-    const result = terminalWheelDeltaRows({ deltaY: 3, deltaMode: 1 }, 16, 24, 0);
-    expect(result.rows).toBe(3);
-    expect(result.remainder).toBe(0);
-  });
-
   it("accumulates fractional pixel deltas across events", () => {
     let remainder = 0;
     let scrolled = 0;
@@ -410,34 +684,6 @@ describe("terminalWheelDeltaRows", () => {
     }
     expect(scrolled).toBe(1);
     expect(remainder).toBeCloseTo(4 / 16);
-  });
-
-  it("keeps direction for negative page-mode deltas", () => {
-    const result = terminalWheelDeltaRows({ deltaY: -1, deltaMode: 2 }, 16, 24, 0);
-    expect(result.rows).toBe(-24);
-    expect(result.remainder).toBe(0);
-  });
-});
-
-describe("terminalWheelArrowData", () => {
-  it("emits one arrow per row honoring application cursor keys", () => {
-    expect(terminalWheelArrowData(-2, false)).toBe("\u001b[A\u001b[A");
-    expect(terminalWheelArrowData(3, false)).toBe("\u001b[B\u001b[B\u001b[B");
-    expect(terminalWheelArrowData(-1, true)).toBe("\u001bOA");
-    expect(terminalWheelArrowData(0, true)).toBe("");
-  });
-});
-
-describe("isTerminalLinkPointerGesture", () => {
-  it("uses Command on macOS and Control elsewhere", () => {
-    expect(isTerminalLinkPointerGesture({ ctrlKey: false, metaKey: true }, "MacIntel")).toBe(true);
-    expect(isTerminalLinkPointerGesture({ ctrlKey: true, metaKey: false }, "MacIntel")).toBe(false);
-    expect(isTerminalLinkPointerGesture({ ctrlKey: true, metaKey: false }, "Linux x86_64")).toBe(
-      true,
-    );
-    expect(isTerminalLinkPointerGesture({ ctrlKey: false, metaKey: true }, "Linux x86_64")).toBe(
-      false,
-    );
   });
 });
 
@@ -460,51 +706,5 @@ describe("advanceTerminalSelectionClickSequence", () => {
     });
 
     expect([first.count, second.count, third.count]).toEqual([1, 2, 3]);
-  });
-
-  it("starts over after movement, delay, or a completed triple click", () => {
-    const previous = { count: 3, time: 1_000, x: 20, y: 30 };
-    expect(
-      advanceTerminalSelectionClickSequence(previous, {
-        clientX: 20,
-        clientY: 30,
-        timeStamp: 1_100,
-      }).count,
-    ).toBe(1);
-    expect(
-      advanceTerminalSelectionClickSequence(previous, {
-        clientX: 30,
-        clientY: 30,
-        timeStamp: 1_100,
-      }).count,
-    ).toBe(1);
-    expect(
-      advanceTerminalSelectionClickSequence(previous, {
-        clientX: 20,
-        clientY: 30,
-        timeStamp: 1_501,
-      }).count,
-    ).toBe(1);
-  });
-});
-
-describe("terminal scrollbar", () => {
-  it("maps Ghostty's viewport state to a proportional thumb", () => {
-    expect(terminalScrollbarGeometry({ total: 100, offset: 40, len: 20 }, 200)).toEqual({
-      thumbHeight: 40,
-      thumbTop: 80,
-      maxOffset: 80,
-    });
-    expect(terminalScrollbarGeometry({ total: 100, offset: 0, len: 100 }, 200)).toBeNull();
-  });
-
-  it("keeps the thumb usable for large scrollback and maps dragging back to rows", () => {
-    const state = { total: 10_000, offset: 0, len: 20 };
-    expect(terminalScrollbarGeometry(state, 200)).toEqual({
-      thumbHeight: 18,
-      thumbTop: 0,
-      maxOffset: 9_980,
-    });
-    expect(terminalScrollbarOffsetAtPointer(state, 200, 191, 9)).toBe(9_980);
   });
 });

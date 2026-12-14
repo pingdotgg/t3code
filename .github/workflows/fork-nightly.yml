@@ -103,5 +103,5 @@ jobs:
             --target "$GITHUB_SHA" \
             --prerelease \
             --title "${{ steps.release_meta.outputs.name }}" \
-            --notes "Fork nightly with Devin providers. Unsigned macOS arm64 build from $GITHUB_SHA." \
+            --notes "Fork nightly. Unsigned macOS arm64 build from $GITHUB_SHA." \
             "${assets[@]}"

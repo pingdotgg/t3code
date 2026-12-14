@@ -1,110 +1,62 @@
-import { EnvironmentId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { APP_VERSION } from "./branding";
-import {
-  appendVersionMismatchHint,
-  buildVersionMismatchDismissalKey,
-  dismissVersionMismatch,
-  isVersionMismatchDismissed,
-  resolveServerConfigVersionMismatch,
-  resolveServerSelfUpdateCapability,
-  resolveVersionMismatch,
-  serverUpdateGuidance,
-} from "./versionSkew";
+const branding = vi.hoisted(() => ({ APP_VERSION: "0.0.34" }));
+vi.mock("./branding", () => branding);
+import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
+
+const MISMATCH_HINT =
+  "Version mismatch. Try syncing the client and server to the same T3 Code version.";
 
 describe("versionSkew", () => {
-  it("does not warn when versions match", () => {
-    expect(resolveVersionMismatch(APP_VERSION)).toBeNull();
-  });
-
-  it("returns a mismatch when the server version differs from the client", () => {
-    expect(resolveVersionMismatch("9.9.9")).toEqual({
-      clientVersion: APP_VERSION,
-      serverVersion: "9.9.9",
-      hint: "Version mismatch. Try syncing the client and server to the same T3 Code version.",
-    });
-  });
-
-  it("reads the server version from config descriptors", () => {
+  it("updates only the proven install and safely quotes its paths", () => {
+    expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" })).toBe(
+      "npm install --global --prefix '/opt/node' t3@0.0.45",
+    );
     expect(
-      resolveServerConfigVersionMismatch({
-        environment: {
-          environmentId: EnvironmentId.make("environment-1"),
-          label: "Remote",
-          platform: {
-            os: "darwin",
-            arch: "arm64",
-          },
-          serverVersion: "9.9.9",
-          capabilities: {
-            repositoryIdentity: true,
-          },
-        },
+      manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
+    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t3@0.0.45");
+    expect(
+      manualServerUpdateCommand("0.0.45", {
+        kind: "t3-launcher",
+        launcher: "t3",
+        baseDir: "/home/u/.t3",
       }),
-    ).toMatchObject({
-      serverVersion: "9.9.9",
-    });
-  });
-
-  it("keys dismissals by environment, client version, and server version", () => {
-    const environmentId = EnvironmentId.make("environment-dismissal");
-    const key = buildVersionMismatchDismissalKey(environmentId, {
-      clientVersion: APP_VERSION,
-      serverVersion: "9.9.9",
-    });
-
-    expect(key).toBe(`${environmentId}:${APP_VERSION}:9.9.9`);
-    expect(isVersionMismatchDismissed(key)).toBe(false);
-
-    dismissVersionMismatch(key);
-
-    expect(isVersionMismatchDismissed(key)).toBe(true);
+    ).toBe("'t3' update --base-dir '/home/u/.t3' 0.0.45");
     expect(
-      isVersionMismatchDismissed(
-        buildVersionMismatchDismissalKey(environmentId, {
-          clientVersion: APP_VERSION,
-          serverVersion: "9.9.10",
-        }),
-      ),
-    ).toBe(false);
-  });
-
-  it("appends a hint to connection errors when versions differ", () => {
-    const mismatch = resolveVersionMismatch("9.9.9");
-
-    expect(appendVersionMismatchHint("Socket closed.", mismatch)).toBe(
-      "Socket closed. Hint: Version mismatch. Try syncing the client and server to the same T3 Code version.",
-    );
-  });
-
-  it("reads desktop-managed update capabilities from config descriptors", () => {
-    expect(
-      resolveServerSelfUpdateCapability({
-        environment: {
-          environmentId: EnvironmentId.make("environment-desktop"),
-          label: "Desktop",
-          platform: { os: "darwin", arch: "arm64" },
-          serverVersion: "9.9.9",
-          capabilities: {
-            repositoryIdentity: true,
-            serverSelfUpdate: "desktop-managed",
-          },
-        },
+      manualServerUpdateCommand("0.0.45", {
+        kind: "t3-launcher",
+        launcher: "/opt/maria's bin/t3",
+        baseDir: "/data/t3 home",
       }),
-    ).toBe("desktop-managed");
-    expect(resolveServerSelfUpdateCapability(null)).toBeNull();
+    ).toBe("'/opt/maria'\\''s bin/t3' update --base-dir '/data/t3 home' 0.0.45");
+  });
+  beforeEach(() => {
+    branding.APP_VERSION = "0.0.34";
   });
 
-  it("matches version-drift guidance to the advertised update path", () => {
-    expect(serverUpdateGuidance("respawn", "Remote server")).toBe(
-      "Update the Remote server so they stay in sync.",
-    );
-    expect(serverUpdateGuidance("desktop-managed", "Desktop server")).toBe(
-      "Update the desktop app that runs the Desktop server.",
-    );
-    expect(serverUpdateGuidance(null, "Local server")).toBe(
-      "Relaunch the Local server with the copied command to sync them.",
-    );
+  it("returns a mismatch when the server is behind the client", () => {
+    expect(resolveVersionMismatch("0.0.33")).toEqual({
+      clientVersion: "0.0.34",
+      serverVersion: "0.0.33",
+      hint: MISMATCH_HINT,
+    });
   });
+
+  it("does not warn when the server is ahead of the client", () => {
+    expect(resolveVersionMismatch("0.0.35")).toBeNull();
+    expect(resolveVersionMismatch("9.9.9")).toBeNull();
+  });
+
+  it.each(["0.0.34-nightly.20260823.1124"])(
+    "warns when nightly server %s is behind a nightly client on the same release",
+    (serverVersion) => {
+      branding.APP_VERSION = "0.0.34-nightly.20260824.1125";
+
+      expect(resolveVersionMismatch(serverVersion)).toEqual({
+        clientVersion: "0.0.34-nightly.20260824.1125",
+        serverVersion,
+        hint: MISMATCH_HINT,
+      });
+    },
+  );
 });

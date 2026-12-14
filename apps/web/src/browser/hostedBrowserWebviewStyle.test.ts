@@ -1,60 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  HIDDEN_BROWSER_WEBVIEW_OFFSET,
-  resolveHostedBrowserWebviewWrapperStyle,
-} from "./hostedBrowserWebviewStyle";
+import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewStyle";
+
+const hiddenSize = { width: 1280, height: 800 };
 
 describe("resolveHostedBrowserWebviewWrapperStyle", () => {
-  it("places an active webview on its presented surface", () => {
-    expect(
-      resolveHostedBrowserWebviewWrapperStyle({
-        active: true,
-        rect: { x: 12, y: 34, width: 800, height: 600 },
-        hiddenSize: { width: 1280, height: 800 },
-      }),
-    ).toEqual({
-      left: 12,
-      top: 34,
-      width: 800,
-      height: 600,
-      zIndex: 30,
-      pointerEvents: "auto",
-    });
-  });
-
-  it("clips a floating webview to the mini-player frame", () => {
-    expect(
-      resolveHostedBrowserWebviewWrapperStyle({
-        active: true,
-        cornerRadius: 12,
-        rect: { x: 12, y: 34, width: 360, height: 203 },
-        hiddenSize: { width: 1280, height: 800 },
-      }),
-    ).toMatchObject({
-      left: 12,
-      top: 34,
-      width: 360,
-      height: 203,
-      borderRadius: 12,
-    });
-  });
-
-  it("keeps an inactive webview paintable while moving it offscreen", () => {
+  it("keeps a capture-active guest drawn but unseen behind translucent themes", () => {
     const style = resolveHostedBrowserWebviewWrapperStyle({
       active: false,
-      rect: { x: 12, y: 34, width: 800, height: 600 },
-      hiddenSize: { width: 393, height: 852 },
+      renderingActive: true,
+      rect: null,
+      hiddenSize,
     });
-
-    expect(style).toEqual({
-      left: HIDDEN_BROWSER_WEBVIEW_OFFSET,
-      top: HIDDEN_BROWSER_WEBVIEW_OFFSET,
-      width: 393,
-      height: 852,
-      zIndex: -1,
-      pointerEvents: "none",
-      visibility: "visible",
-    });
+    expect(style).toMatchObject({ left: 0, top: 0, zIndex: -1, visibility: "visible" });
+    expect(style.opacity).toBeGreaterThan(0);
+    expect(style.opacity).toBeLessThan(0.05);
   });
 });

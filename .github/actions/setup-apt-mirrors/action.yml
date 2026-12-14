@@ -1,0 +1,38 @@
+name: Setup APT mirrors
+description: Configure Ubuntu package downloads with automatic mirror failover.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        mirrors=(
+          https://archive.ubuntu.com/ubuntu
+          https://mirrors.edge.kernel.org/ubuntu
+          https://mirror.math.princeton.edu/pub/ubuntu
+        )
+        # apt tries every file on a stalled server before the next one, so each dead mirror adds
+        # 5s per file. Ask each mirror once and list only those that answer (all if none do).
+        codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+        live=()
+        for mirror in "${mirrors[@]}"; do
+          if curl -fsI --max-time 4 "$mirror/dists/$codename/InRelease" > /dev/null; then
+            live+=("$mirror")
+          else
+            echo "::warning::APT mirror $mirror did not answer in 4s; skipping it"
+          fi
+        done
+        (( ${#live[@]} )) || live=("${mirrors[@]}")
+
+        # Replace the existing Blacksmith mirror list as well as direct sources.
+        for i in "${!live[@]}"; do printf '%s\tpriority:%s\n' "${live[i]}" "$((i + 1))"; done \
+          | sudo tee /etc/apt/blacksmith-ubuntu-mirrors.txt > /dev/null
+
+        # APT's mirror transport retries each file against the next server.
+        sudo find /etc/apt -maxdepth 2 -type f \( -name '*.list' -o -name '*.sources' \) \
+          -exec sed -i -E \
+          's#https?://(([^/]+\.)?archive|security)\.ubuntu\.com/ubuntu/?#mirror+file:/etc/apt/blacksmith-ubuntu-mirrors.txt#g' {} +
+
+        # Move on to a fallback before an unreachable server exhausts the job. apt tries every
+        # file on a stalled server first and waits this long for each one.
+        printf '%s\n' 'Acquire::http::Timeout "5";' 'Acquire::https::Timeout "5";' \
+          | sudo tee /etc/apt/apt.conf.d/80-mirror-timeouts > /dev/null
