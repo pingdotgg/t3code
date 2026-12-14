@@ -9,6 +9,7 @@ import { useSidebarModeStore } from "../../sidebarModeStore";
 import { AppSidebarLayout } from "../AppSidebarLayout";
 import { CommsLayout } from "../comms/CommsPage";
 import { TeamRelayChat } from "../teamRelay/TeamRelayChatPage";
+import { THREAD_SIDEBAR_WIDTH_STORAGE_KEY } from "../threadSidebarWidth";
 import { SidebarProvider } from "../ui/sidebar";
 import { SidebarMessagingNav } from "./SidebarMessagingNav";
 import {
@@ -376,5 +377,137 @@ describe("SidebarAnatomy (Stream S1)", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Messaging", level: 1 }).elements()).toHaveLength(0);
+  });
+
+  it("renders equal-width centered mode switcher tabs aligned to the search row inset across sidebar widths and collapsed state", async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 800);
+    await using _restoreViewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+
+    const overviewWithUnreads: TeamRelayChatOverview = {
+      ...makeOverview(),
+      channels: makeOverview().channels.map((channel, index) =>
+        index === 0 ? { ...channel, unreadCount: 3, mentionCount: 1 } : channel,
+      ),
+    };
+
+    for (const width of [208, 256, 420]) {
+      using env = setup({
+        overview: overviewWithUnreads,
+        relayBots: [makeTestRelayBot()],
+      });
+      localStorage.setItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, String(width));
+
+      await using screen = await render(
+        <RegistryContext value={env.registry}>
+          <AppSidebarLayout>
+            <div className="flex-1">Main workspace</div>
+          </AppSidebarLayout>
+        </RegistryContext>,
+        { router: `/${TEST_ENV_ID}/${ThreadId.make("thread-1")}` },
+      );
+
+      const sidebar = screen.container.querySelector<HTMLElement>(
+        '[data-slot="sidebar-container"]',
+      );
+      const toggleGroup = screen.container.querySelector<HTMLElement>(
+        '[data-sidebar-zone="switcher"] [data-slot="toggle-group"]',
+      );
+      const searchZone = screen.container.querySelector<HTMLElement>(
+        '[data-sidebar-zone="search"]',
+      );
+      expect(sidebar).not.toBeNull();
+      expect(toggleGroup).not.toBeNull();
+      expect(searchZone).not.toBeNull();
+
+      const sidebarRect = sidebar!.getBoundingClientRect();
+      const sidebarBorderRight =
+        Number.parseFloat(getComputedStyle(sidebar!).borderRightWidth) || 0;
+      const toggleRect = toggleGroup!.getBoundingClientRect();
+      const searchRect = searchZone!.getBoundingClientRect();
+      const searchIcon = searchZone!.querySelector<SVGElement>("svg");
+      const lastActionIcon = Array.from(searchZone!.querySelectorAll<HTMLButtonElement>("button"))
+        .at(-1)
+        ?.querySelector<SVGElement>("svg");
+      expect(searchIcon).not.toBeNull();
+      expect(lastActionIcon).not.toBeNull();
+
+      const searchIconRect = searchIcon!.getBoundingClientRect();
+      const lastActionIconRect = lastActionIcon!.getBoundingClientRect();
+
+      // Switcher sits inset inside the sidebar symmetrically and lines up with the search row's content inset.
+      const leftInset = toggleRect.left - sidebarRect.left;
+      const rightInset = sidebarRect.right - sidebarBorderRight - toggleRect.right;
+      expect(Math.abs(leftInset - rightInset)).toBeLessThanOrEqual(1);
+      expect(toggleRect.left).toBeGreaterThan(searchRect.left);
+      expect(toggleRect.right).toBeLessThan(searchRect.right);
+      expect(Math.abs(toggleRect.left - searchIconRect.left)).toBeLessThanOrEqual(2);
+      expect(Math.abs(toggleRect.right - lastActionIconRect.right)).toBeLessThanOrEqual(4);
+
+      // No horizontal overflow at any width.
+      expect(toggleGroup!.scrollWidth).toBeLessThanOrEqual(toggleGroup!.clientWidth + 1);
+
+      const tabs = Array.from(toggleGroup!.querySelectorAll<HTMLElement>('[data-slot="toggle"]'));
+      expect(tabs).toHaveLength(3);
+      const firstWidth = tabs[0]!.getBoundingClientRect().width;
+      for (const tab of tabs) {
+        const tabRect = tab.getBoundingClientRect();
+        expect(Math.abs(tabRect.width - firstWidth)).toBeLessThanOrEqual(1);
+        expect(tabRect.left).toBeGreaterThanOrEqual(toggleRect.left - 0.5);
+        expect(tabRect.right).toBeLessThanOrEqual(toggleRect.right + 0.5);
+      }
+
+      // Code label is centered inside its tab.
+      const codeTab = tabs[0]!;
+      const codeLabel = codeTab.querySelector<HTMLElement>("span")!;
+      const codeTabCenter =
+        codeTab.getBoundingClientRect().left + codeTab.getBoundingClientRect().width / 2;
+      const codeLabelCenter =
+        codeLabel.getBoundingClientRect().left + codeLabel.getBoundingClientRect().width / 2;
+      expect(Math.abs(codeLabelCenter - codeTabCenter)).toBeLessThanOrEqual(2);
+
+      // Bots attention dot stays inline next to the Bots label, centered as a group rather than pushed to the edge.
+      const botsTab = tabs[2]!;
+      const botsLabel = botsTab.querySelector<HTMLElement>("span")!;
+      const botsDot = botsTab.querySelector<HTMLElement>('[data-switcher-badge="bots"]');
+      expect(botsDot).not.toBeNull();
+      const botsTabRect = botsTab.getBoundingClientRect();
+      const botsLabelRect = botsLabel.getBoundingClientRect();
+      const botsDotRect = botsDot!.getBoundingClientRect();
+      expect(botsDotRect.left - botsLabelRect.right).toBeGreaterThanOrEqual(0);
+      expect(botsDotRect.left - botsLabelRect.right).toBeLessThanOrEqual(8);
+      const botsGroupCenter = (botsLabelRect.left + botsDotRect.right) / 2;
+      const botsTabCenter = botsTabRect.left + botsTabRect.width / 2;
+      expect(Math.abs(botsGroupCenter - botsTabCenter)).toBeLessThanOrEqual(2);
+      if (width >= 420) {
+        expect(botsTabRect.right - botsDotRect.right).toBeGreaterThan(20);
+      }
+    }
+
+    // Collapsed sidebar keeps the switcher offscreen without leaking into the viewport.
+    using collapsedEnv = setup({
+      overview: overviewWithUnreads,
+      relayBots: [makeTestRelayBot()],
+    });
+    localStorage.setItem("chat_thread_sidebar_open", "false");
+    await using collapsedScreen = await render(
+      <RegistryContext value={collapsedEnv.registry}>
+        <AppSidebarLayout>
+          <div className="flex-1">Main workspace</div>
+        </AppSidebarLayout>
+      </RegistryContext>,
+      { router: `/${TEST_ENV_ID}/${ThreadId.make("thread-1")}` },
+    );
+    const collapsedWrapper = collapsedScreen.container.querySelector<HTMLElement>(
+      '[data-slot="sidebar-wrapper"]',
+    );
+    const collapsedSwitcher = collapsedScreen.container.querySelector<HTMLElement>(
+      '[data-sidebar-zone="switcher"] [data-slot="toggle-group"]',
+    );
+    expect(collapsedWrapper?.getAttribute("data-sidebar-state")).toBe("collapsed");
+    expect(collapsedSwitcher).not.toBeNull();
+    expect(collapsedSwitcher!.getBoundingClientRect().right).toBeLessThanOrEqual(1);
   });
 });
