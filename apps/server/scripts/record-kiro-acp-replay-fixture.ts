@@ -437,6 +437,7 @@ const recordScenario = Effect.fn("recordKiroScenario")(function* (fixtureName: s
     fixtureInput,
     driver: KIRO_PROVIDER,
     modelSelection: variant.modelSelection,
+    workspace: realWorkspace,
   }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
   const scenario = {
     name: `${fixtureName}/kiro-record`,

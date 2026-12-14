@@ -354,6 +354,7 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
     fixtureInput,
     driver: FX_DRIVER_KIND,
     modelSelection: variant.modelSelection,
+    workspace: realWorkspace,
   }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
   const scenario = {
     name: `${fixtureName}/fx-record`,

@@ -232,16 +232,19 @@ const record = Effect.gen(function* () {
     ),
   ).pipe(Layer.provide(NodeServices.layer));
 
-  const materializeInput = materializeFixtureInput({
-    scenario: fixture.name,
-    fixtureInput,
-    driver: variant.driver,
-    modelSelection: variant.modelSelection,
-  }).pipe(Effect.provide(IdAllocator.layer));
+  // Rollback steps name the checkpoint scope of the folder the thread runs in.
+  const materializeInput = (cwd: string) =>
+    materializeFixtureInput({
+      scenario: fixture.name,
+      fixtureInput,
+      driver: variant.driver,
+      modelSelection: variant.modelSelection,
+      workspace: cwd,
+    }).pipe(Effect.provide(IdAllocator.layer));
 
   yield* Effect.gen(function* () {
     yield* followWallClock.pipe(Effect.forkScoped);
-    const materialized = yield* materializeInput;
+    const materialized = yield* materializeInput(workspace);
     yield* runOrchestratorV2ProviderReplayScenario(
       {
         name: `${fixture.name}/pi:record`,
@@ -289,7 +292,7 @@ const record = Effect.gen(function* () {
   // Assert on normalized replay; the live projection has raw paths. Failed assertions preserve the fixture.
   yield* Effect.gen(function* () {
     const replayWorkspace = yield* checkpointWorkspace(fixture.name, fixtureInput.workspaceFiles);
-    const materialized = yield* materializeInput;
+    const materialized = yield* materializeInput(replayWorkspace);
     const replayResult = yield* runOrchestratorV2ProviderReplayScenario(
       {
         name: `${fixture.name}/pi:verify`,

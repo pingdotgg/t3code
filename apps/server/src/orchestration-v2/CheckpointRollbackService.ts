@@ -634,19 +634,39 @@ export const layer: Layer.Layer<
       );
 
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
-      // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
-      // is taken after them.
-      const staleScopeCheckpoints = staleCheckpoints.filter((stale) => stale.scopeId === scope.id);
-      if (staleScopeCheckpoints.length > 0) {
-        yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Edit from here kept stale checkpoint refs", {
-              threadId: input.threadId,
-              cause,
-            }),
-          ),
-        );
-      }
+      // hold until its Git timeout; still before this effect ends, so the next turn's baseline is
+      // taken after them. A moved thread has a root scope per folder, and the next turn's
+      // baseline in any of them must not be a discarded turn's snapshot.
+      const rootScopes = staleCheckpoints.some((stale) => stale.scopeId !== scope.id)
+        ? [
+            scope,
+            ...(yield* projections.getCheckpointContext(input.threadId).pipe(
+              Effect.map((recorded) =>
+                recorded.checkpointScopes.filter(
+                  (candidate) => candidate.kind === "root_run" && candidate.id !== scope.id,
+                ),
+              ),
+              Effect.orElseSucceed(() => []),
+            )),
+          ]
+        : [scope];
+      yield* Effect.forEach(
+        rootScopes,
+        (rootScope) => {
+          const stale = staleCheckpoints.filter((candidate) => candidate.scopeId === rootScope.id);
+          return stale.length === 0
+            ? Effect.void
+            : checkpoints.deleteStaleRefs({ scope: rootScope, checkpoints: stale }).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Edit from here kept stale checkpoint refs", {
+                    threadId: input.threadId,
+                    cause,
+                  }),
+                ),
+              );
+        },
+        { discard: true },
+      );
       yield* checkpoints.discardRepositorySnapshots({
         rootScope: scope,
         thread: context.thread,

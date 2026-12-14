@@ -267,7 +267,7 @@ export interface CheckpointServiceV2Shape {
     readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly deleteStaleRefs: (input: {
-    readonly scope: OrchestrationV2CheckpointScope;
+    readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
     readonly checkpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   /**

@@ -328,7 +328,11 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
   yield* apply({ type: "checkpoint-scope.created", payload: rootScope });
 
   /** One turn: baseline, the turn's edits, then the capture. Returns the files each folder recorded. */
-  const turn = Effect.fnUntraced(function* (ordinal: number, edits: Effect.Effect<void>) {
+  const turn = Effect.fnUntraced(function* (
+    ordinal: number,
+    edits: Effect.Effect<void>,
+    turnScope = rootScope,
+  ) {
     const key = String(ordinal);
     const runId = RunId.make(`run:rewind:${key}`);
     const nodeId = NodeId.make(`node:rewind:${key}`);
@@ -369,7 +373,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
         providerTurnId: turnId,
         nativeItemRef: null,
         runtimeRequestId: null,
-        checkpointScopeId: rootScope.id,
+        checkpointScopeId: turnScope.id,
         startedAt: now,
         completedAt: null,
       },
@@ -407,13 +411,13 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     });
     yield* checkpoints
       .captureBaseline({
-        scope: rootScope,
+        scope: turnScope,
         ordinalWithinScope: ordinal - 1,
         thread: { projectId, worktreePath },
       })
       .pipe(Effect.orDie);
     yield* edits;
-    yield* capture.execute({ threadId, runId, scopeId: rootScope.id }).pipe(Effect.orDie);
+    yield* capture.execute({ threadId, runId, scopeId: turnScope.id }).pipe(Effect.orDie);
     const scopes = yield* recordedScopes;
     return Object.fromEntries(
       committed.flatMap((event) =>
@@ -442,15 +446,19 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     ),
   );
   /** Rewinds to the end of run `ordinal`, restoring files. */
-  const rewind = Effect.fnUntraced(function* (ordinal: number, requestId?: CommandId) {
+  const rewind = Effect.fnUntraced(function* (
+    ordinal: number,
+    requestId?: CommandId,
+    targetScope = rootScope,
+  ) {
     const checkpointId = yield* ids.allocate
-      .checkpoint({ checkpointScopeId: rootScope.id, name: String(ordinal) })
+      .checkpoint({ checkpointScopeId: targetScope.id, name: String(ordinal) })
       .pipe(Effect.orDie);
     yield* rollbacks.execute({
       threadId,
       providerThreadId,
       checkpointId,
-      scopeId: rootScope.id,
+      scopeId: targetScope.id,
       ...(requestId === undefined ? {} : { requestId }),
     });
   });
@@ -481,6 +489,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     recorded,
     records,
     apply,
+    rootScope,
   };
 });
 
@@ -706,6 +715,31 @@ it.live.each([{ projectIsRepository: true }])(
           ["rules\n", "1", "1"],
         );
         assert.equal(yield* thread.run(folders.web, "rev-parse", "--abbrev-ref", "HEAD"), branch);
+      }),
+    ),
+);
+
+it.live(
+  "a turn after rewinding past a turn in another root scope starts from the restored files",
+  () =>
+    withThread({ projectIsRepository: true }, (thread) =>
+      Effect.gen(function* () {
+        const { path, folders, write, read, rootScope } = thread;
+        const ids = yield* IdAllocator.IdAllocatorV2;
+        // Turn 1 ran before root scopes were named by folder: the same folder, the thread's old scope.
+        const legacyScope = {
+          ...rootScope,
+          id: yield* ids.allocate.checkpointScope({ threadId, name: "root" }),
+        };
+        yield* thread.apply({ type: "checkpoint-scope.created", payload: legacyScope });
+        yield* thread.turn(1, write(path.join(folders.shop, "a.txt"), "1"), legacyScope);
+        yield* thread.turn(2, write(path.join(folders.shop, "b.txt"), "2"));
+
+        yield* thread.rewind(1, undefined, legacyScope);
+
+        assert.isNull(yield* read(path.join(folders.shop, "b.txt")));
+        // Compared with the discarded turn's snapshot, b.txt would show as deleted.
+        assert.deepEqual(yield* thread.turn(3, Effect.void), { shop: [] });
       }),
     ),
 );
