@@ -43,7 +43,7 @@ stop_app() {
   local pid
   pid=$(app_pid)
   [[ -n $pid ]] && kill -TERM "$pid"
-  for _ in $(seq 60); do
+  for _ in $(seq 150); do
     [[ -z $(app_pid) ]] && ! port_open && return 0
     sleep 2
   done
@@ -52,7 +52,7 @@ stop_app() {
 start_app() {
   "$lsregister" -f "$app"
   /usr/bin/open -a "$app"
-  for _ in $(seq 60); do
+  for _ in $(seq 150); do
     local pid exe
     pid=$(app_pid)
     if [[ -n $pid ]] && port_open; then
@@ -66,7 +66,11 @@ start_app() {
   return 1
 }
 
-stop_app || { echo "result: failed, the running app did not quit"; exit 1; }
+if ! stop_app; then
+  [[ -z $(app_pid) ]] && /usr/bin/open -a "$app"
+  echo "result: failed, the running app did not quit"
+  exit 1
+fi
 mkdir -p "$dir/db"
 for f in statev2.sqlite statev2.sqlite-wal statev2.sqlite-shm; do
   [[ -f ~/.t3/userdata/$f ]] && cp -c ~/.t3/userdata/$f "$dir/db/"
@@ -80,7 +84,12 @@ if start_app; then
   exit 0
 fi
 echo "new app did not start serving, restoring $old"
-stop_app
+stop_app || { echo "result: failed, the new app did not quit; $old is in $dir"; exit 1; }
+# The new build may already have migrated the database, which the old build cannot open.
+for f in statev2.sqlite statev2.sqlite-wal statev2.sqlite-shm; do
+  rm -f ~/.t3/userdata/$f
+  [[ -f $dir/db/$f ]] && cp -c "$dir/db/$f" ~/.t3/userdata/
+done
 mv "$app" "$dir/failed.app"
 "$lsregister" -u "$dir/failed.app"
 mv "$dir/old-$old.app" "$app"
@@ -109,7 +118,7 @@ if [[ $delay != 0 ]]; then
   echo "swap starts in ${delay}s; log: $dir/swap.log"
   exit 0
 fi
-for _ in $(seq 300); do
+for _ in $(seq 600); do
   grep -q '^result:' swap.log 2>/dev/null && break
   sleep 2
 done
