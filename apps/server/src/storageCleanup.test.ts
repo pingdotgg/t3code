@@ -3049,12 +3049,17 @@ describe("storage cleanup reports and local file policies", () => {
         yield* fs.writeFileString(`${worktree}/tracked.txt`, "unpushed\n");
         yield* command(worktree, ["commit", "-am", "unpushed"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
+        const local = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
         yield* command(worktree, ["checkout", "--detach", "main"]);
-        yield* command(worktree, ["-c", "sequence.editor=echo break >>", "rebase", "-i", "--root"]);
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: expect.stringContaining(local),
+        });
+        yield* command(worktree, ["branch", "topic", "HEAD@{1}"]);
+        yield* command(worktree, ["checkout", "--detach", "topic"]);
+        yield* command(worktree, ["-c", "sequence.editor=echo break >>", "rebase", "-i", "main"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["rebase", "--abort"]);
-        yield* command(worktree, ["checkout", "-b", "topic", "main"]);
-        yield* command(worktree, ["commit", "--allow-empty", "-m", "topic"]);
         yield* command(worktree, ["checkout", "--detach", "main"]);
         yield* fs.writeFileString(`${worktree}/tracked.txt`, "autostashed\n");
         yield* command(worktree, ["merge", "--autostash", "--no-ff", "--no-commit", "topic"]);
