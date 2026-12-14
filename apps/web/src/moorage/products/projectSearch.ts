@@ -2,7 +2,9 @@ import { readWorkFilter, type WorkFilter } from "../shared/workFilter";
 
 /** What the address of a Work, Goals or Milestones page says beyond its Project, all by number. */
 export interface ProjectSearch {
-  readonly view?: "goals" | "milestones" | undefined;
+  readonly view?: "goals" | "milestones" | "artifacts" | undefined;
+  readonly show?: string | undefined;
+  readonly artifact?: number | undefined;
   readonly goal?: number | undefined;
   readonly milestone?: number | undefined;
   /** The Work list's filter. Absent shows everything open. */
@@ -15,6 +17,12 @@ const number = (raw: unknown) => (typeof raw === "number" ? raw : undefined);
 
 export function readProjectSearch(raw: Record<string, unknown>): ProjectSearch {
   const item = number(raw.item);
+  if (raw.view === "artifacts")
+    return {
+      view: "artifacts",
+      show: typeof raw.show === "string" ? raw.show : undefined,
+      artifact: number(raw.artifact),
+    };
   if (raw.view === "goals") return { view: "goals", goal: number(raw.goal), item };
   if (raw.view === "milestones")
     return { view: "milestones", milestone: number(raw.milestone), item };

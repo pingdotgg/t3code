@@ -1,3 +1,4 @@
+import { MadeHere } from "../../moorage/artifacts/Artifacts";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -90,6 +91,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               onImageExpand={ctx.onImageExpand}
             />
           </AssistantCitationSource>
+          <MadeHere threadRef={ctx.threadRef ?? undefined} />
         </div>
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&

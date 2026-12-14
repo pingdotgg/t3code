@@ -1,3 +1,4 @@
+import { ARTIFACTS, KINDS } from "../../moorage/artifacts/sample";
 import { msg, useGT, useMessages } from "gt-react";
 import {
   legacyThreadPullRequestKey,
@@ -246,6 +247,17 @@ export function useComposerMenuItems({
               messages,
             )
           : []),
+        ...ARTIFACTS.filter(
+          (entry) =>
+            composerTrigger.query.length > 1 &&
+            entry.title.toLowerCase().includes(composerTrigger.query.toLowerCase()),
+        ).map((entry) => ({
+          id: `artifact:${entry.number}`,
+          type: "artifact" as const,
+          artifact: entry,
+          label: entry.title,
+          description: `${KINDS[entry.kind].label} ${entry.number}`,
+        })),
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,

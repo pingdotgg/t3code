@@ -17,7 +17,7 @@ export function PageTopBar({
   onNewThread,
 }: {
   readonly scope: WorkScope;
-  readonly view: "work" | "goals" | "milestones";
+  readonly view: "work" | "goals" | "milestones" | "artifacts";
   readonly onNewThread: () => void;
 }) {
   const nav = useScopeNavigation(view);

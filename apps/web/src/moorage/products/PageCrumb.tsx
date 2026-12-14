@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,
   CircleDotIcon,
+  LibraryIcon,
   MessageSquareIcon,
   SquareKanbanIcon,
   WorkflowIcon,
@@ -38,6 +39,7 @@ export type MooragePage =
   | "work"
   | "goals"
   | "milestones"
+  | "artifacts"
   | "pull-requests"
   | "issues"
   | "workflows";
@@ -54,6 +56,7 @@ const PAGES: ReadonlyArray<{
   { key: "work", label: "Work", icon: SquareKanbanIcon },
   { key: "goals", label: "Goals", icon: KIND_ICON.goal },
   { key: "milestones", label: "Milestones", icon: KIND_ICON.milestone },
+  { key: "artifacts", label: "Artifacts", icon: LibraryIcon },
   { key: "pull-requests", label: "Pull requests", icon: PullRequestGlyph.pullRequest },
   { key: "issues", label: "Issues", icon: CircleDotIcon },
   { key: "workflows", label: "Workflows", icon: WorkflowIcon },
@@ -140,6 +143,7 @@ export function useScopeNavigation(page: MooragePage, openIn: OpenIn | null = nu
       case "work":
       case "goals":
       case "milestones":
+      case "artifacts":
         return void navigate({
           to: "/products/$projectSlug",
           params: { projectSlug: slug },

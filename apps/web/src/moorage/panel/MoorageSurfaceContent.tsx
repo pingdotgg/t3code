@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { FlagIcon, SquareKanbanIcon } from "lucide-react";
+import { FlagIcon, LibraryIcon, SquareKanbanIcon } from "lucide-react";
 import { lazy, Suspense, type ReactNode } from "react";
 
 import { Dialog, DialogPopup } from "~/components/ui/dialog";
@@ -16,6 +16,8 @@ import {
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
+import { ArtifactView, openArtifactBeside, ThreadArtifacts } from "../artifacts/Artifacts";
+import { ARTIFACTS, inThread } from "../artifacts/sample";
 import { goalAddress, type GoalView } from "../goals/goal";
 import { productScope } from "../products/data";
 import type { WorkRowView } from "../products/model";
@@ -39,8 +41,13 @@ export const WorkItemView = lazy(() =>
 
 export function MoorageSurfaceIcon({ surface }: { readonly surface: MoorageSurface }) {
   const row = findItem(useProducts(), surface.view === "work-item" ? surface.key : "");
-  const Icon =
-    surface.view === "milestone" ? FlagIcon : row ? KIND_ICON[row.kind] : SquareKanbanIcon;
+  const Icon = surface.view.startsWith("artifact")
+    ? LibraryIcon
+    : surface.view === "milestone"
+      ? FlagIcon
+      : row
+        ? KIND_ICON[row.kind]
+        : SquareKanbanIcon;
   return <Icon className="size-3 shrink-0" />;
 }
 
@@ -255,6 +262,16 @@ export function MoorageSurfaceContent({
   readonly surface: MoorageSurface;
   readonly threadRef: ScopedThreadRef;
 }) {
+  if (surface.view === "artifacts") return <ThreadArtifacts threadRef={threadRef} />;
+  if (surface.view === "artifact")
+    return (
+      <ArtifactView
+        artifact={ARTIFACTS.find((entry) => String(entry.number) === surface.key)!}
+        list={inThread}
+        onMove={(next) => openArtifactBeside(threadRef, next)}
+        onClose={() => useRightPanelStore.getState().closeSurface(threadRef, surface.id)}
+      />
+    );
   if (surface.view === "work-item")
     return <WorkItemSurface surface={surface} threadRef={threadRef} />;
   if (surface.view === "milestone")

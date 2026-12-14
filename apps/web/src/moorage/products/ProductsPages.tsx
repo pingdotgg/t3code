@@ -15,6 +15,9 @@ import { useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { goalAddress, goalRows, goalsOf } from "../goals/goal";
 import { GoalsSidebar } from "../goals/GoalsSidebar";
+import { ArtifactsMain, ArtifactsSidebar, ArtifactView } from "../artifacts/Artifacts";
+import { ARTIFACTS, showing, type Show } from "../artifacts/sample";
+import { PreviewPanelShell } from "~/components/preview/PreviewPanelShell";
 import { GoalsMain } from "../pages/GoalsPage";
 import { MilestonesMain, MilestonesSidebar } from "../pages/MilestonesPage";
 import { PageTopBar } from "../pages/PageTopBar";
@@ -177,6 +180,7 @@ function ProjectPageFor({
     ) ?? null;
   /** What the arrows of an open item walk: the list beside it. */
   const listed = {
+    artifacts: () => [],
     work: () => shown,
     goals: () => (goal ? goalRows(goal, scope) : []),
     milestones: () =>
@@ -219,7 +223,14 @@ function ProjectPageFor({
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <PageSidebar>
-        {view === "work" ? (
+        {view === "artifacts" ? (
+          <ArtifactsSidebar
+            show={(address.show ?? "all") as Show}
+            query={query}
+            onQuery={setQuery}
+            onShow={(next) => show({ view: "artifacts", show: next === "all" ? undefined : next })}
+          />
+        ) : view === "work" ? (
           <WorkSidebar {...choices} />
         ) : view === "goals" ? (
           <GoalsSidebar
@@ -245,11 +256,22 @@ function ProjectPageFor({
           {...workspaceAreaProps("products", 1, "List")}
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col outline-none",
-            place?.covers && "invisible absolute inset-0",
+            (place?.covers ||
+              (view === "artifacts" &&
+                address.artifact !== undefined &&
+                window.innerWidth < 1024)) &&
+              "invisible absolute inset-0",
           )}
         >
           {projects.length === 0 ? (
             <NoProjects />
+          ) : view === "artifacts" ? (
+            <ArtifactsMain
+              show={(address.show ?? "all") as Show}
+              query={query}
+              selected={address.artifact}
+              onOpen={(next) => show({ ...address, artifact: next.number })}
+            />
           ) : view === "work" ? (
             <WorkMain {...choices} shown={shown} selected={openKey} onOpen={item.choose} />
           ) : view === "goals" &&
@@ -273,6 +295,23 @@ function ProjectPageFor({
             />
           )}
         </div>
+        {view === "artifacts" && address.artifact !== undefined ? (
+          <PreviewPanelShell
+            mode="inline"
+            workspaceArea
+            workspaceLabel="Open artifact"
+            widthStorageKey="moorage:products-panel-width"
+            defaultWidth={Math.floor(window.innerWidth * 0.45)}
+            maximized={window.innerWidth < 1024}
+          >
+            <ArtifactView
+              artifact={ARTIFACTS.find((entry) => entry.number === address.artifact)!}
+              list={showing((address.show ?? "all") as Show, query)}
+              onMove={(next) => show({ ...address, artifact: next.number })}
+              onClose={() => show({ ...address, artifact: undefined })}
+            />
+          </PreviewPanelShell>
+        ) : null}
         {openKey !== null && place !== null ? (
           <PageItemPanel
             openKey={openKey}
