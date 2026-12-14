@@ -103,7 +103,7 @@ t3 doctor --fix    # Non-interactive recommended repairs
 
 ### Pack older history
 
-History packing is experimental and off by default. It compresses eligible work at least 24 hours after the run ends and the last update. You can still open old tool results. Ordinary repair and **Reclaim** do not turn it on.
+History packing is experimental and off by default. It compresses eligible work at least 24 hours after the run ends and the last update. You can still open old tool results. Background batches can briefly delay writes. Ordinary repair and **Reclaim** do not turn packing on.
 
 Use a build that supports packed history. Stop the desktop app, server and background service first. Keep a verified backup. Run one command at a time on the host that stores the database.
 
