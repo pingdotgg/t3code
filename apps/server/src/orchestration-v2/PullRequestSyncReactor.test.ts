@@ -205,19 +205,19 @@ const seedThreads = Effect.fn("seedPullRequestSyncThreads")(function* (
   }
 });
 
-const unsettleThread = Effect.fn("unsettlePullRequestSyncThread")(function* (
-  thread: PullRequestTestThread,
-) {
+const unsettleThread = Effect.fn("unsettlePullRequestSyncThread")(function* (threadId: ThreadId) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
+  const current = yield* projections.getThread(threadId);
   const at = DateTime.makeUnsafe(NOW);
   yield* eventSink.write({
     events: [
       {
-        id: EventId.make(`seed:${thread.id}:unsettled`),
+        id: EventId.make(`seed:${threadId}:unsettled`),
         type: "thread.unsettled",
-        threadId: thread.id,
+        threadId,
         occurredAt: at,
-        payload: toStoredThread({ ...thread, settledOverride: null, settledAt: null }),
+        payload: { ...current, settledOverride: null, settledAt: null },
       },
     ],
   });
@@ -784,7 +784,7 @@ describe("PullRequestSyncReactor", () => {
         for (let index = 0; index < 15; index += 1) yield* sweepAgain(fixture, reactor);
         assert.deepStrictEqual(yield* Ref.get(fixture.summaryCalls), []);
 
-        yield* unsettleThread(settledThread);
+        yield* unsettleThread(settledThread.id);
         yield* sweepAgain(fixture, reactor);
         assert.deepStrictEqual(
           (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number).toSorted(),

@@ -1806,6 +1806,7 @@ function withoutClaudeCanUseToolShadowedWarning<A>(run: () => A): A {
 export interface ClaudeAgentSdkBindings {
   readonly query?: typeof query;
   readonly forkSession?: typeof forkClaudeSession;
+  readonly getSessionMessages?: typeof getSessionMessages;
 }
 
 export const makeLayerQueryRunner = (
@@ -1822,6 +1823,7 @@ export const makeLayerQueryRunner = (
 > => {
   const sdkQuery = sdk.query ?? query;
   const sdkForkSession = sdk.forkSession ?? forkClaudeSession;
+  const sdkGetSessionMessages = sdk.getSessionMessages ?? getSessionMessages;
   return Layer.effect(
     ClaudeAgentSdkQueryRunner,
     Effect.gen(function* () {
@@ -2590,7 +2592,7 @@ export const makeLayerQueryRunner = (
           const headMessageId = usesHostConfig
             ? yield* Effect.tryPromise({
                 try: () =>
-                  getSessionMessages(
+                  sdkGetSessionMessages(
                     result.sessionId,
                     input.options.dir === undefined ? {} : { dir: input.options.dir },
                   ),
