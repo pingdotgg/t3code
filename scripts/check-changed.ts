@@ -73,7 +73,7 @@ import { GIT_CALL_TIMEOUT_MS, REAL_HISTORY_ENV } from "../.github/scripts/git-hi
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { checkNodeRuntime } from "../.github/scripts/check-node-runtime.cjs";
 import { FAILURE_MARKER, parseTestFailures } from "../.github/scripts/check-test-failures.cjs";
-import { macAwakeMs } from "../.github/scripts/landing-turn.cjs";
+import { awakeNow } from "../.github/scripts/awake-clock.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
 import {
   isRepositoryCommandManifest,
@@ -2004,7 +2004,7 @@ export const runTestGroups = Effect.fn("checkChanged.runTestGroups")(function* (
     if (retryAfterSleep) {
       sleepRetried = true;
       output +=
-        "\ncheck:changed: the Mac slept during the tests; retrying unfinished or failed groups.\n";
+        "\ncheck:changed: the machine slept during the tests; retrying unfinished or failed groups.\n";
     } else {
       ok = false;
       if (failFast) {
@@ -3016,24 +3016,25 @@ const checkChangedRun = Effect.fn("checkChanged.run")(function* (
             },
             concurrencyLimit,
             platform,
-            (limit) => {
-              const run = spawnVp(
-                spawner,
-                platform,
-                [
-                  "run",
-                  "--remote-cache",
-                  "off",
-                  "--concurrency-limit",
-                  String(limit),
-                  "test-cache",
-                ],
-                root,
-                env,
-                collect,
-              );
-              return platform === "darwin" ? noticingSleep(run, macAwakeMs) : run;
-            },
+            (limit) =>
+              noticingSleep(
+                spawnVp(
+                  spawner,
+                  platform,
+                  [
+                    "run",
+                    "--remote-cache",
+                    "off",
+                    "--concurrency-limit",
+                    String(limit),
+                    "test-cache",
+                  ],
+                  root,
+                  env,
+                  collect,
+                ),
+                awakeNow,
+              ),
             { landing, failFast },
           );
           const changed = yield* finish;

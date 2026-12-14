@@ -59,6 +59,7 @@ const fixture = (root) => {
     ".github/scripts/git-history.cjs",
     ".github/scripts/check-changed-receipt.cjs",
     ".github/scripts/landing-turn.cjs",
+    ".github/scripts/awake-clock.cjs",
     ".github/scripts/landing-record.cjs",
     ".github/scripts/check-test-failures.cjs",
     ".github/scripts/windows-check.cjs",

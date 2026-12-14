@@ -6,7 +6,6 @@ const path = require("node:path");
 const {
   LEASE_REF,
   LEASE_TTL_MS,
-  macAwakeMs,
   land,
   main,
   testing: { acquire, release, tryAcquire },
@@ -16,40 +15,6 @@ const { QUEUE_PREFIX, ZERO } = require("./landing-turn.env.testkit.cjs");
 const { setup } = require("./landing-turn.repo.testkit.cjs");
 const { loseNextAnswer } = require("./landing-turn.records.testkit.cjs");
 const { running } = require("./landing-turn.signals.testkit.cjs");
-
-test("a Mac's awake clock is read again when the Mac slept through a read, and a reader that fails again throws", () => {
-  const timedOut = {
-    status: null,
-    stdout: "",
-    stderr: "",
-    error: Object.assign(new Error("spawnSync /usr/bin/osascript ETIMEDOUT"), {
-      code: "ETIMEDOUT",
-    }),
-  };
-  const reads =
-    (...results) =>
-    () =>
-      results.shift() ?? assert.fail("read the clock once more than expected");
-  assert.equal(
-    macAwakeMs(reads(timedOut, { status: 0, stdout: "153885715\n", stderr: "" })),
-    153885715,
-  );
-  // A child can still print and exit 0 when the timeout kills it: the timeout decides.
-  const killedLate = { ...timedOut, status: 0, stdout: "153885715\n" };
-  assert.throws(() => macAwakeMs(reads(timedOut, killedLate)), /systemUptime failed: .*ETIMEDOUT/);
-  assert.throws(
-    () => macAwakeMs(reads({ status: 1, stdout: "", stderr: "execution error: -2700" })),
-    /systemUptime failed: execution error: -2700/,
-  );
-  assert.throws(
-    () => macAwakeMs(reads({ status: 1, signal: null, stdout: "", stderr: "" })),
-    /systemUptime failed: exit status 1$/,
-  );
-  assert.throws(
-    () => macAwakeMs(reads({ status: null, signal: "SIGKILL", stdout: "", stderr: "" })),
-    /systemUptime failed: signal SIGKILL$/,
-  );
-});
 
 test("a waiting lander that cannot fetch the holder's lease leaves it in place", () => {
   const { root, origin, git, clone } = setup();

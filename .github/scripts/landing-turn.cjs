@@ -25,6 +25,7 @@ const {
   machineBudgetSlots,
   readMachineCheckPolicy,
 } = require("../../packages/shared/src/machineCheckPolicy.ts");
+const { awakeNow } = require("./awake-clock.cjs");
 const { TIMED_OUT_STATUS } = require("./bounded-git.cjs");
 const { GIT_OUTPUT_MAX_BYTES, REAL_HISTORY_ENV, markedFiles } = require("./git-history.cjs");
 const {
@@ -316,8 +317,8 @@ async function gitAsync(
 }
 
 /**
- * A fetch from origin's main, given `timeoutMs` of `awakeClock`. A call's limit counts a Mac's sleep, so a fetch that
- * ran out of it with less time awake runs again.
+ * A fetch from origin's main, given `timeoutMs` of `awakeClock`. A call's limit counts the machine's sleep, so a fetch
+ * that ran out of it with less time awake runs again.
  */
 async function fetchAwake(cwd, args, { timeoutMs, awakeClock, after }) {
   const started = awakeClock();
@@ -568,14 +569,14 @@ function leaseLive(holder, { now, runId, machine, watched }) {
   ) {
     return Date.parse(holder.expires_at) > now();
   }
-  if (watched(ttl) >= ttl) return false;
+  if (watched() >= ttl) return false;
   return holder.host === machine || renewedAt + 2 * ttl > now();
 }
 
 /**
  * Origin's lease commit (null: none), its turn, the run id and payload of a live one; a lease that lapsed, or whose
- * lander `localHolder` finds gone, has no live holder. `watched(sha, ttl)` answers how long the wait has been awake
- * since it first read the lease commit `sha`, and needs to be exact only from `ttl` on.
+ * lander `localHolder` finds gone, has no live holder. `watched(sha)` answers how long the wait has been awake
+ * since it first read the lease commit `sha`.
  */
 function readLease(
   { readLeaseHolder = readHolder, ...lease },
@@ -588,7 +589,7 @@ function readLease(
   // A lease nobody can read is one nobody can release, so it lapses like any other.
   const live =
     holder !== null &&
-    leaseLive(holder, { now, runId, machine, watched: (ttl) => watched(held, ttl) }) &&
+    leaseLive(holder, { now, runId, machine, watched: () => watched(held) }) &&
     localHolder(lease.cwd, turn)?.gone !== true;
   return { held, turn, liveRunId: live ? holder.run_id : null, holder: live ? holder : null };
 }
@@ -720,40 +721,6 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-const UPTIME_SCRIPT = `ObjC.import("Foundation"); String(Math.floor($.NSProcessInfo.processInfo.systemUptime * 1000))`;
-
-/**
- * NSProcessInfo.systemUptime in milliseconds: the time a Mac has been awake since boot. The read's timeout counts sleep,
- * so a read the Mac slept through times out when it wakes. One such read is read again; a second timeout ends the wait.
- */
-function macAwakeMs(spawn = spawnSync) {
-  const read = () =>
-    spawn("/usr/bin/osascript", ["-l", "JavaScript", "-e", UPTIME_SCRIPT], {
-      encoding: "utf8",
-      timeout: 5000,
-      windowsHide: true,
-    });
-  let result = read();
-  if (result.error?.code === "ETIMEDOUT") result = read();
-  const match = /^(\d+)\s*$/.exec(result.stdout ?? "");
-  if (result.error || result.status !== 0 || !match) {
-    const exit = result.signal ? `signal ${result.signal}` : `exit status ${result.status}`;
-    const detail = result.error?.message ?? (result.stderr.trim() || result.stdout.trim() || exit);
-    throw new Error(`osascript NSProcessInfo.systemUptime failed: ${detail}`);
-  }
-  return Number(match[1]);
-}
-
-/**
- * Milliseconds the machine has been awake, for a span inside one process. On macOS performance.now() counts sleep, and a
- * Mac asleep with its lid closed wakes for seconds without a network. Linux's monotonic clock stops while it sleeps;
- * Windows' performance counter does not, so a Windows host that sleeps still counts its sleep.
- */
-function awakeNow() {
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node tooling has no Effect runtime; tests pass awakeClock.
-  return process.platform === "darwin" ? macAwakeMs() : performance.now();
-}
-
 class WaitAbortedError extends Error {
   constructor(result) {
     super(`landing turn: wait aborted (${result?.status ?? "unknown"})`);
@@ -813,13 +780,12 @@ function createAcquireSession({
     movedAt = clock();
   };
   // The lease commit the wait read last, and when it first did: each renewal is a new commit. A sleep is no time the
-  // wait watched. Less than `ttl` on the monotonic clock is less awake, so the awake clock, which on a Mac costs an
-  // osascript call, is read again only past that.
-  let watch = { sha: null, since: 0, awakeSince: 0 };
-  const watched = (sha, ttl) => {
-    if (sha !== watch.sha) watch = { sha, since: clock(), awakeSince: awakeClock() };
-    const span = clock() - watch.since;
-    return span < ttl ? span : awakeClock() - watch.awakeSince;
+  // wait watched.
+  let watch = { sha: null, since: 0 };
+  const watched = (sha) => {
+    const checkedAt = awakeClock();
+    if (sha !== watch.sha) watch = { sha, since: checkedAt };
+    return checkedAt - watch.since;
   };
   // A take that failed partway may have reached origin, and the queue can put another entry first meanwhile.
   let tookMaybe = false;
@@ -1164,7 +1130,7 @@ async function runWithTurn(
     // Main moves only in the push that gives back the exact lease commit the turn holds, so origin refuses the push of a
     // holder whose lease another lander took, however late the holder would learn of it. No renewal may move the lease
     // under the push, so the push starts on a fresh lease and is stopped before that lease runs out. A call's limit counts
-    // a Mac's sleep, so a push that ran out of it with less time awake runs again, on a renewed lease.
+    // the machine's sleep, so a push that ran out of it with less time awake runs again, on a renewed lease.
     const pushMain = async (branch, commit) => {
       cancel();
       let sent = false;
@@ -6923,7 +6889,6 @@ module.exports = {
   checkBudgetSeconds,
   resolveTestStepMaxSeconds,
   keepAwake,
-  macAwakeMs,
   withTurn,
   pushChecked,
   verifyPush,

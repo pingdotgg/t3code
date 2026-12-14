@@ -120,10 +120,9 @@ test("a waiter on its holder's machine leaves the lease alone through a sleep th
       },
       async (_turn, signal) => {
         const [renew] = renewals;
-        // On a Mac the monotonic clock counts sleep, as the wall clock does; the awake clock does not.
+        // On a Mac or a Windows PC the monotonic clock counts sleep, as the wall clock does; the awake clock does not.
         let time = 0;
         let awake = 0;
-        let awakeReads = 0;
         let renewedAt = null;
         const pass = (ms, asleepMs = 0) => {
           time += asleepMs + ms;
@@ -144,10 +143,7 @@ test("a waiter on its holder's machine leaves the lease alone through a sleep th
           cwd: waiter,
           remote: origin,
           clock: () => time,
-          awakeClock: () => {
-            awakeReads += 1;
-            return awake;
-          },
+          awakeClock: () => awake,
           now: () => wall,
           pollMs: LEASE_RENEW_MS,
           random: () => 0.5,
@@ -161,9 +157,6 @@ test("a waiter on its holder's machine leaves the lease alone through a sleep th
         });
         assert.equal(steps.length, 0, "took the lease of a holder that slept with it");
         assert.equal(awake - renewedAt, LEASE_TTL_MS, "took the lease before it ran out awake");
-        // A Mac reads its awake clock through osascript: as each lease commit first shows, and once a lease of the
-        // monotonic clock passed since, not at every poll.
-        assert.equal(awakeReads, 4);
         const { written } = stderrOf(renew);
         comeBack = { aborted: signal.aborted, written: written.join("") };
       },
