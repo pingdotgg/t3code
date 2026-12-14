@@ -14,7 +14,7 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
+import { absoluteFilePathMatches, escapeFileLinkDollars } from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -414,11 +414,14 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
  * HTML escaped, and a range claimed more often than that is trusted for none of its claimants.
  */
 function parse(markdown: string, options: RenderOptions): Root {
-  const offsetOf = utf16Offsets(markdown);
+  const escaped = options.math && escapeFileLinkDollars(markdown);
+  const source = escaped ? escaped.source : markdown;
+  const utf16 = utf16Offsets(source);
+  const offsetOf = escaped ? (byte: number) => escaped.toOriginal(utf16(byte)) : utf16;
   const render = (escapeHtml?: true) =>
     tokenize(
       decoder.decode(
-        renderToHtml(markdown, {
+        renderToHtml(source, {
           ...options,
           ...(escapeHtml ? { escapeHtml } : {}),
           sourcePositions: true,

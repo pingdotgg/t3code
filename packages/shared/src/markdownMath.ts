@@ -5,14 +5,31 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { unified } from "unified";
 
+import { escapeFileLinkDollars } from "./markdownLinks.ts";
+
 const mathParser = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkMath, { singleDollarTextMath: true })
   .freeze();
 
-export function parseMarkdownWithMath(source: string) {
-  return mathParser.parse(source);
+export function parseMarkdownWithMath(source: string, parser = mathParser) {
+  const escaped = escapeFileLinkDollars(source);
+  if (!escaped) return parser.parse(source);
+  const tree = parser.parse(escaped.source);
+  const restore = (node: Root | Root["children"][number]) => {
+    if (node.position) {
+      for (const point of [node.position.start, node.position.end]) {
+        if (point.offset === undefined) continue;
+        const start = point.offset - point.column + 1;
+        point.offset = escaped.toOriginal(point.offset);
+        point.column = point.offset - escaped.toOriginal(start) + 1;
+      }
+    }
+    if ("children" in node) node.children.forEach(restore);
+  };
+  restore(tree);
+  return tree;
 }
 
 /** Closed, parser-owned formulas with authored source for editors. */
