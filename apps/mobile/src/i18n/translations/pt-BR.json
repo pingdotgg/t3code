@@ -13560,7 +13560,14 @@
   "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -14091,5 +14098,19 @@
   ],
   "21b356f469c39669": "Não lida",
   "32f0cde520fa2f89": "Abrir automação",
-  "280f5129804c69ed": [["label"], " (opcional)"]
+  "280f5129804c69ed": [["label"], " (opcional)"],
+  "500f1a4e69bb3c98": "Usado por último",
+  "0bf62ec4a057e34d": "Não foi possível entrar",
+  "857c613f1c7bb186": ["Continuar com ", ["provider"]],
+  "5cc8a72654d365e9": "Continuar com e-mail",
+  "daa1b999ef958e7c": [
+    "Entre",
+    " ",
+    {
+      "t": "Text",
+      "i": 1,
+      "c": "com a conta do seu computador."
+    }
+  ],
+  "4bc83d5eb5fc22c3": "Tente novamente ou conecte-se localmente."
 }

@@ -13617,7 +13617,14 @@
   "9f93cd2411723c4a": "Halte einen Thread gedrückt. Wähle „Mehr“ → „Zu Gruppe hinzufügen“ oder bei gruppierten Threads „Mehr“ → „Gruppe“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "3842b7c563d94e76": "Halte einen Thread gedrückt. Wähle unter „Mehr“ (ggf. „Organisieren“) „Zu Gruppe hinzufügen“ oder „In Gruppe verschieben“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " Thread"], "other": [["shown"], " Threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " Thread"],
+        "other": [["shown"], " Threads"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -14152,5 +14159,19 @@
   "2e7e31ce49484ffa": ["Öffnet den Thread. Nach links wischen für ", ["actions"], "."],
   "21b356f469c39669": "Ungelesen",
   "32f0cde520fa2f89": "Automatisierung öffnen",
-  "280f5129804c69ed": [["label"], " (optional)"]
+  "280f5129804c69ed": [["label"], " (optional)"],
+  "500f1a4e69bb3c98": "Zuletzt verwendet",
+  "0bf62ec4a057e34d": "Anmeldung fehlgeschlagen",
+  "857c613f1c7bb186": ["Weiter mit ", ["provider"]],
+  "5cc8a72654d365e9": "Weiter mit E-Mail",
+  "daa1b999ef958e7c": [
+    "Melde dich an",
+    " ",
+    {
+      "t": "Text",
+      "i": 1,
+      "c": "mit dem Konto von deinem Computer."
+    }
+  ],
+  "4bc83d5eb5fc22c3": "Versuche es erneut oder verbinde dich stattdessen lokal."
 }

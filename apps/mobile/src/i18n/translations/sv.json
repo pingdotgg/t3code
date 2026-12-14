@@ -13453,7 +13453,14 @@
   "9f93cd2411723c4a": "Tryck länge på en tråd. Välj ”Mer” → ”Lägg till i grupp” eller ”Mer” → ”Grupp” om tråden redan ingår i en grupp. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "3842b7c563d94e76": "Tryck länge på en tråd. Öppna ”Mer” och sedan ”Organisera” om det visas. Välj ”Lägg till i grupp” eller ”Flytta till grupp”. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " tråd"], "other": [["shown"], " trådar"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd"],
+        "other": [["shown"], " trådar"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -13972,5 +13979,19 @@
   "2e7e31ce49484ffa": ["Öppnar tråden. Svep åt vänster för att visa ", ["actions"], "."],
   "21b356f469c39669": "Oläst",
   "32f0cde520fa2f89": "Öppna automatisering",
-  "280f5129804c69ed": [["label"], " (valfritt)"]
+  "280f5129804c69ed": [["label"], " (valfritt)"],
+  "500f1a4e69bb3c98": "Senast använd",
+  "0bf62ec4a057e34d": "Kunde inte logga in",
+  "857c613f1c7bb186": ["Fortsätt med ", ["provider"]],
+  "5cc8a72654d365e9": "Fortsätt med e-post",
+  "daa1b999ef958e7c": [
+    "Logga in",
+    " ",
+    {
+      "t": "Text",
+      "i": 1,
+      "c": "med kontot på din dator."
+    }
+  ],
+  "4bc83d5eb5fc22c3": "Försök igen eller anslut lokalt istället."
 }
