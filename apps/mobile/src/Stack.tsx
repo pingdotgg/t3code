@@ -15,6 +15,7 @@ import { createNativeStackScreen } from "@react-navigation/native-stack";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
+import { initialWindowMetrics } from "react-native-safe-area-context";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
@@ -232,14 +233,18 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   ConnectionsNew: msg("Add Environment"),
 };
 
-// Thread settings keep the Duo's vertical bar so cancel, search, filter and confirm sit in the
-// rail. The picker stack spans the sheet so its header reaches the rail, and insets its content.
-const THREAD_SETTINGS_ROUTE = sheetRoute({
-  detent: "full",
-  header: "none",
-  android: "card",
-  spansRail: true,
-});
+// Native stack takes a fraction of the safe height. Nitro keeps at least 620pt for the list and options.
+function modelPickerDetent() {
+  if (Platform.OS !== "ios" || Platform.isPad || !initialWindowMetrics) return 0.8;
+  const { frame, insets } = initialWindowMetrics;
+  const height = frame.height - insets.top - insets.bottom;
+  return height <= 620 ? "full" : Math.max(0.8, 620 / height);
+}
+
+const THREAD_SETTINGS_ROUTE = {
+  ...sheetRoute({ detent: modelPickerDetent(), header: "none", android: "card", spansRail: true }),
+  sheetExpandsWhenScrolledToEdge: false,
+};
 
 // Search sheets push on Android like the branch picker; a formSheet there leaves the list's
 // header peeking above it once the keyboard opens.
@@ -888,7 +893,6 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: {
         ...immersiveRoute({ fullWidth: true }),
         animation: "none",
-        statusBarStyle: "light",
       },
     }),
     ConnectOnboarding: createNativeStackScreen({
