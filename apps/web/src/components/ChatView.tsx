@@ -4703,8 +4703,10 @@ export default function ChatView(props: ChatViewProps) {
                     contextWindow: activeContextWindow,
                   }}
                   taskList={detailsTaskList}
-                  hasSubagents={subagentsSurfaceAvailable}
-                  hasActiveSubagents={hasActiveSubagents}
+                  subagentsWorking={hasActiveSubagents}
+                  {...(subagentsSurfaceAvailable
+                    ? { onShowSubagents: addSubagentsSurfaceStable }
+                    : {})}
                 />
 
                 <PullRequestThreadDialogHost
@@ -4794,11 +4796,6 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
-          onAddTodos={
-            isServerThread && activeThreadRef
-              ? () => useRightPanelStore.getState().open(activeThreadRef, "todos")
-              : undefined
-          }
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}

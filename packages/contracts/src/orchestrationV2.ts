@@ -1743,25 +1743,6 @@ export const OrchestrationV2PlanStep = Schema.Struct({
 });
 export type OrchestrationV2PlanStep = typeof OrchestrationV2PlanStep.Type;
 
-const TODO_LIVE_STATUSES = new Set<OrchestrationV2RunStatus>([
-  "preparing",
-  "queued",
-  "starting",
-  "running",
-  "waiting",
-]);
-export const isLiveTodoReporter = (status: OrchestrationV2RunStatus) =>
-  TODO_LIVE_STATUSES.has(status);
-
-/** An interrupted agent's unfinished step is open again, not still running. */
-export function effectiveTodoSteps(steps: ReadonlyArray<OrchestrationV2PlanStep>, live: boolean) {
-  return live
-    ? steps
-    : steps.map((step) =>
-        step.status === "running" ? { ...step, status: "pending" as const } : step,
-      );
-}
-
 export const OrchestrationV2UserInputQuestion = Schema.Struct({
   id: TrimmedNonEmptyString,
   header: TrimmedNonEmptyString,
@@ -4418,7 +4399,6 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   searchThreadStream: "orchestration.searchThreadStream",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getThreadFamily: "orchestration.getThreadFamily",
-  getThreadTodos: "orchestration.getThreadTodos",
   getThreadTitles: "orchestration.getThreadTitles",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
@@ -4639,13 +4619,6 @@ export const OrchestrationV2GetThreadTitlesInput = Schema.Struct({
 
 /** Titles of the requested threads that exist, archived ones included. Deleted and unknown ids are absent. */
 export const OrchestrationV2ThreadTitles = Schema.Record(ThreadId, Schema.String);
-
-/** Includes an empty list for a visible thread without a plan. Deleted threads are absent. */
-export const OrchestrationV2ThreadTodos = Schema.Record(
-  ThreadId,
-  Schema.Array(OrchestrationV2PlanStep),
-);
-export type OrchestrationV2ThreadTodos = typeof OrchestrationV2ThreadTodos.Type;
 
 export const OrchestrationV2ThreadLinkMetadata = Schema.Struct({
   title: Schema.String,
@@ -5265,10 +5238,6 @@ export const OrchestrationV2RpcSchemas = {
   getThreadFamily: {
     input: OrchestrationV2GetThreadFamilyInput,
     output: OrchestrationV2ThreadFamily,
-  },
-  getThreadTodos: {
-    input: OrchestrationV2GetThreadTitlesInput,
-    output: OrchestrationV2ThreadTodos,
   },
   getThreadTitles: {
     input: OrchestrationV2GetThreadTitlesInput,

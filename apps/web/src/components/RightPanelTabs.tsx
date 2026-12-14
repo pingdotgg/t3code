@@ -41,7 +41,6 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  ListChecks,
   Bot,
   CircleDotIcon,
   Smartphone,
@@ -182,7 +181,6 @@ export interface RightPanelTabsProps {
   onAddPullRequests: () => void;
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
-  onAddTodos?: (() => void) | undefined;
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
@@ -377,7 +375,6 @@ function RightPanelEmptyState(props: {
   onAddPullRequests: () => void;
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
-  onAddTodos?: (() => void) | undefined;
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
@@ -456,19 +453,6 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
-    ...(props.onAddTodos
-      ? [
-          {
-            label: msg("Todos"),
-            description: msg("See the lead and subagent task lists together."),
-            icon: ListChecks,
-            shortcut: "O",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddTodos,
-          },
-        ]
-      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -692,8 +676,6 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
-    case "todos":
-      return resolve(msg("Todos"));
     case "subagents":
       return resolve(msg("Subagents"));
     case "issue":
@@ -798,8 +780,6 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
-    case "todos":
-      return <ListChecks className="size-3 shrink-0" />;
     case "subagents":
       return (
         <>
@@ -1418,19 +1398,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
-    ...(props.onAddTodos
-      ? [
-          {
-            label: msg("Todos"),
-            description: msg("See the lead and subagent task lists together."),
-            icon: ListChecks,
-            shortcut: "O",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddTodos,
-          },
-        ]
-      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -2000,7 +1967,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
-            onAddTodos={props.onAddTodos}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}

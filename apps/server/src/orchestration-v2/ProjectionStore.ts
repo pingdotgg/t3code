@@ -1,7 +1,5 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
-  effectiveTodoSteps,
-  isLiveTodoReporter,
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
@@ -18,8 +16,6 @@ import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import type {
-  OrchestrationV2ThreadTodos,
-  OrchestrationV2RunStatus,
   OrchestrationV2ThreadLinkMetadata,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -900,9 +896,6 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, ProjectionStoreV2Error>;
-  readonly getThreadTodos: (
-    threadIds: ReadonlyArray<ThreadId>,
-  ) => Effect.Effect<OrchestrationV2ThreadTodos, ProjectionStoreV2Error>;
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
@@ -12901,67 +12894,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
     }, Effect.mapError(shellSnapshotReadError));
 
-    // Only the open Todos panel requests these rows. Keep task text out of every sidebar snapshot.
-    const getThreadTodos = Effect.fn("ProjectionStore.getThreadTodos")(function* (
-      threadIds: ReadonlyArray<ThreadId>,
-    ) {
-      if (!threadIds.length) return {};
-      const rows = yield* sql<{
-        readonly thread_id: ThreadId;
-        readonly payload_json: string | null;
-        readonly reporter_status: OrchestrationV2RunStatus | null;
-        readonly live_legacy: number;
-      }>`
-        WITH requested AS MATERIALIZED (
-          SELECT thread_id FROM orchestration_v2_projection_threads
-          WHERE deleted_at IS NULL AND thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
-        ), owners AS MATERIALIZED (
-          SELECT t.thread_id, (
-            SELECT p.run_id
-            FROM orchestration_v2_projection_plans p
-            JOIN orchestration_v2_projection_runs r ON r.run_id = p.run_id AND r.thread_id = p.thread_id
-            WHERE p.thread_id = t.thread_id AND p.kind = 'todo_list' AND p.status <> 'superseded'
-              AND r.status <> 'rolled_back'
-            ORDER BY r.ordinal DESC LIMIT 1
-          ) AS run_id
-          FROM requested t
-        ), chosen AS MATERIALIZED (
-          SELECT o.thread_id, (
-            SELECT p.plan_id FROM orchestration_v2_projection_plans p
-            WHERE p.thread_id = o.thread_id AND p.run_id = o.run_id
-              AND p.kind = 'todo_list' AND p.status <> 'superseded'
-            ORDER BY (SELECT i.ordinal FROM orchestration_v2_projection_turn_items i
-                      WHERE i.run_id = o.run_id AND i.thread_id = o.thread_id AND i.type = 'todo_list'
-                        AND json_extract(i.payload_json, '$.planId') = p.plan_id
-                      ORDER BY i.ordinal DESC LIMIT 1) DESC, p.plan_id DESC
-            LIMIT 1
-          ) AS plan_id FROM owners o
-        )
-        SELECT c.thread_id, p.payload_json, reporter.status AS reporter_status,
-          CASE WHEN p.plan_id IS NOT NULL AND json_extract(p.payload_json, '$.reportedByRunId') IS NULL
-            THEN EXISTS(SELECT 1 FROM orchestration_v2_projection_runs live
-                        WHERE live.thread_id = c.thread_id AND live.status IN ('preparing','queued','starting','running','waiting'))
-            ELSE 0 END AS live_legacy
-        FROM chosen c LEFT JOIN orchestration_v2_projection_plans p ON p.plan_id = c.plan_id
-        LEFT JOIN orchestration_v2_projection_runs reporter ON reporter.thread_id = c.thread_id
-          AND reporter.run_id = COALESCE(json_extract(p.payload_json, '$.reportedByRunId'), p.run_id)
-      `;
-      const entries = yield* Effect.forEach(rows, (row) =>
-        Effect.gen(function* () {
-          const plan = row.payload_json === null ? null : yield* decodePlanJson(row.payload_json);
-          const live =
-            row.reporter_status === null ||
-            isLiveTodoReporter(row.reporter_status) ||
-            row.live_legacy === 1;
-          return [
-            row.thread_id,
-            plan?.kind === "todo_list" ? effectiveTodoSteps(plan.steps, live) : [],
-          ] as const;
-        }),
-      );
-      return Object.fromEntries(entries);
-    }, Effect.mapError(shellSnapshotReadError));
-
     const getThreadTitles = Effect.fn("ProjectionStore.getThreadTitles")(function* (
       threadIds: ReadonlyArray<ThreadId>,
     ) {
@@ -13103,7 +13035,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
-      getThreadTodos: readOnReader(getThreadTodos),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),

@@ -19,46 +19,33 @@ const STATUS_LABEL = {
 export function ThreadDetailsTasks({
   plan,
   compact,
-  activeChildren,
-  openTodos,
+  subagentsWorking,
+  onShowSubagents,
 }: {
-  readonly plan: Pick<TaskListPlan, "steps"> | null;
-  readonly activeChildren: boolean;
-  readonly openTodos: (() => void) | undefined;
+  readonly plan: TaskListPlan;
   readonly compact: boolean;
+  readonly subagentsWorking: boolean;
+  readonly onShowSubagents: (() => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
-  const groupAction = openTodos ? (
-    <Button
-      type="button"
-      variant="ghost-muted"
-      size="micro"
-      onClick={openTodos}
-      aria-label={gt`Show todos`}
-    >
-      {activeChildren ? gt`Subagents working` : gt`Show todos`}
-    </Button>
-  ) : null;
-  if (!plan)
-    return (
-      <ThreadDetailsSection
-        title={gt`Tasks`}
-        headingId="thread-details-tasks-heading"
-        showHeading={false}
-      >
-        <div className="flex items-center justify-between gap-2 px-2.5 py-1 text-xs">
-          {gt`Tasks`}
-          {groupAction}
-        </div>
-      </ThreadDetailsSection>
-    );
-  const title = openTodos ? gt`Lead tasks` : gt`Tasks`;
   const done = plan.steps.filter((step) => step.status === "completed").length;
   const current =
     plan.steps.find((step) => step.status === "running") ??
     plan.steps.find((step) => step.status === "pending");
+  // The list is the lead's alone, so a finished list says nothing about delegated work.
+  const settled = subagentsWorking ? (
+    onShowSubagents ? (
+      <Button variant="ghost-muted" size="micro" onClick={onShowSubagents}>
+        {gt`Subagents working`}
+      </Button>
+    ) : (
+      gt`Subagents working`
+    )
+  ) : (
+    gt`All done`
+  );
   const count = (
     <span
       className={cn(
@@ -74,17 +61,16 @@ export function ThreadDetailsTasks({
     return (
       <ThreadDetailsSection
         headingId="thread-details-tasks-heading"
-        title={title}
+        title={gt`Tasks`}
         showHeading={false}
         data-thread-details-compact-rows
       >
         <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs">
-          <span className="shrink-0 text-muted-foreground">{title}</span>
+          <span className="shrink-0 text-muted-foreground">{gt`Tasks`}</span>
           <span className="min-w-0 flex-1 truncate text-foreground/80">
-            {current?.text ?? (openTodos ? null : gt`All done`)}
+            {current?.text ?? settled}
           </span>
           {count}
-          {groupAction}
         </div>
       </ThreadDetailsSection>
     );
@@ -93,33 +79,30 @@ export function ThreadDetailsTasks({
   return (
     <ThreadDetailsSection
       headingId="thread-details-tasks-heading"
-      title={title}
+      title={gt`Tasks`}
       actions={
-        <>
-          {groupAction}
-          <Button
-            variant="ghost-muted"
-            size="micro"
-            aria-expanded={expanded}
-            aria-label={
-              expanded
-                ? gt`Collapse tasks, ${{ done }} of ${{ total: plan.steps.length }} completed`
-                : gt`Expand tasks, ${{ done }} of ${{ total: plan.steps.length }} completed`
-            }
-            onClick={() => setExpanded((value) => !value)}
-          >
-            {count}
-            <ChevronDownIcon
-              aria-hidden
-              className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
-            />
-          </Button>
-        </>
+        <Button
+          variant="ghost-muted"
+          size="micro"
+          aria-expanded={expanded}
+          aria-label={
+            expanded
+              ? gt`Collapse tasks, ${{ done }} of ${{ total: plan.steps.length }} completed`
+              : gt`Expand tasks, ${{ done }} of ${{ total: plan.steps.length }} completed`
+          }
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {count}
+          <ChevronDownIcon
+            aria-hidden
+            className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
+          />
+        </Button>
       }
     >
       <ul data-thread-details-task-list className="flex max-h-48 flex-col overflow-y-auto text-xs">
-        {!expanded && !current && !openTodos ? (
-          <li className="px-2.5 py-1 text-muted-foreground/60">{gt`All done`}</li>
+        {!expanded && !current ? (
+          <li className="px-2.5 py-1 text-muted-foreground/60">{settled}</li>
         ) : null}
         {(expanded ? plan.steps : current ? [current] : []).map((step) => (
           <li key={step.id} className="flex min-w-0 items-start gap-2 px-2.5 py-1">

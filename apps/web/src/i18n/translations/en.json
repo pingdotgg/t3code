@@ -23202,18 +23202,5 @@
   "f98a3eced4876b0c": "Fun and life",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monogram",
-  "1a36fb4f3465d585": "Show todos",
-  "a278889413d35ff3": "Todos",
-  "4fcc73ff2a847cb9": "See the lead and subagent task lists together.",
-  "5865c71145f66728": "Subagents working",
-  "9451e53b38776032": "Lead tasks",
-  "eef559e1fd1b2b7a": "Lead",
-  "351544b0ecb20f05": "Reported tasks",
-  "446adf9a96c2e901": "Task list unavailable",
-  "cdc3d8a5ccb8d70c": "No tasks reported",
-  "7925c2b8aae48be7": "All tasks completed",
-  "5504d8eb3061d0aa": "Waiting for thread details…",
-  "320645731f2334b5": "Some subagent lists could not be loaded.",
-  "f65c53371f751a25": "Todos",
-  "1c26acc9cd8c98fd": "Open only"
+  "5865c71145f66728": "Subagents working"
 }

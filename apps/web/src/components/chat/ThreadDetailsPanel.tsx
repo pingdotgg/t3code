@@ -31,7 +31,6 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
-import { useRightPanelStore } from "~/rightPanelStore";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
@@ -100,8 +99,8 @@ interface ThreadDetailsPanelProps extends Pick<
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   usage: ThreadDetailsUsageInput;
   taskList: TaskListPlan | null;
-  hasSubagents?: boolean;
-  hasActiveSubagents?: boolean;
+  subagentsWorking: boolean;
+  onShowSubagents?: () => void;
 }
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
@@ -325,16 +324,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               />
             ) : null,
           tasks:
-            visible.tasks && (props.taskList || props.hasSubagents) ? (
+            visible.tasks && props.taskList ? (
               <ThreadDetailsTasks
                 plan={props.taskList}
                 compact={density !== "full"}
-                activeChildren={props.hasActiveSubagents === true}
-                openTodos={
-                  props.hasSubagents
-                    ? () => useRightPanelStore.getState().open(activeThreadRef, "todos")
-                    : undefined
-                }
+                subagentsWorking={props.subagentsWorking}
+                onShowSubagents={props.onShowSubagents}
               />
             ) : null,
           usage: visible.usage ? (

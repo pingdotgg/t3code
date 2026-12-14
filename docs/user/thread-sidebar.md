@@ -117,12 +117,6 @@ Merging or closing a PR can settle the thread if you opened it there, checked it
 - **Running dev servers** (web/desktop): The thread details card lists local servers started by the thread's terminals or Claude agent with their ports. Click one to open it in the browser panel, or **Stop** to end it (macOS/Linux only).
 - **Customize thread details**: Right-click the thread details card or open **Settings → Appearance → Thread details** to show/hide rows.
 
-## Todos
-
-On web and desktop, open **Todos** from the right panel’s **+** menu or run **Show todos**. The first list belongs to the lead. Each linked subagent has a group below it. Use **Open only** to hide completed steps, the arrow to open an agent, and **Refresh** to request updated lists.
-
-Counts include reported steps in the latest list from each thread. A stopped agent's unfinished step stays open. A provider without a readable task list or a child on a different server is marked unavailable and contributes no steps. A missing list does not mean the agent finished.
-
 ## Open a thread beside the one you are in
 
 On web and desktop, subagents, side chats, and [threads on linked machines](./remote-access.md#read-a-linked-machines-threads) open as a tab in the right panel by default so your main thread stays visible.
