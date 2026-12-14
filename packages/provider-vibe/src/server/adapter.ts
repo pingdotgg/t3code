@@ -1823,6 +1823,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           providerThreadId: turnInput.providerThread.id,
           runId: turnInput.runId,
           cause: vibeModelPickError(modelAlias, cause),
+          refusedBeforePrompt: true,
         });
       const modelWrite = yield* connection.client
         .configModelWrite({
@@ -2084,7 +2085,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           );
         if (!recovered || state.recoveredStop !== recovered) return;
         const recent = yield* attached.client
-          .sessionRead({ sessionId: nativeSessionId, history: null, turns: { limit: 1 } })
+          .sessionRead({ sessionId: nativeSessionId, history: null, turns: { limit: 500 } })
           .pipe(Effect.timeoutOption("2 seconds"), Effect.orElseSucceed(Option.none));
         if (state.recoveredStop !== recovered) return;
         if (
