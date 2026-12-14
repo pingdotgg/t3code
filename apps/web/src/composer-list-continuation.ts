@@ -72,7 +72,7 @@ function parseListMarker(line: string): ParsedListMarker | null {
 
 // CommonMark content follows 1-4 columns of padding; wider padding is code, so the content
 // column sits one column past the marker.
-function contentColumn(indent: string, markerWidth: number, padding: string): number {
+export function contentColumn(indent: string, markerWidth: number, padding: string): number {
   const markerEnd = indentWidth(indent) + markerWidth;
   const space = indentWidth(padding, markerEnd);
   return markerEnd + (space >= 1 && space <= 4 ? space : 1);
@@ -100,7 +100,7 @@ function nextMarkerText(marker: ListMarker): string {
 }
 
 // Markdown tabs advance to the next four-column stop.
-function indentWidth(line: string, fromColumn = 0): number {
+export function indentWidth(line: string, fromColumn = 0): number {
   let column = fromColumn;
   for (const char of line) {
     if (char === " ") column += 1;
