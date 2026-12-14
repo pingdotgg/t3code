@@ -3853,6 +3853,7 @@ export const make = Effect.gen(function* () {
                 state: value.state,
                 checks: value.checks,
                 observedAt: value.observedAt,
+                viewerPermissions: value.viewerPermissions,
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}
                   : { workflowApprovalsRequired: value.workflowApprovalsRequired }),

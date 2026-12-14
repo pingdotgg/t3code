@@ -68,9 +68,8 @@ export const makeChecksRevalidator = Effect.gen(function* () {
   return (
     input: ProviderRepositoryRef & { readonly number: number },
     read: Effect.Effect<
-      Pick<GitHubPullRequestDetail, "state" | "checks" | "headSha"> & {
-        workflowApprovalsRequired?: number;
-      },
+      Pick<GitHubPullRequestDetail, "state" | "checks" | "headSha"> &
+        Pick<PullRequestChecks, "workflowApprovalsRequired" | "viewerPermissions">,
       GitHubPullRequestApiError
     >,
   ) =>
@@ -182,16 +181,11 @@ export const makeChecksRevalidator = Effect.gen(function* () {
                 ),
               }
             : null;
-          const fresh = yield* read.pipe(Effect.provideService(KnownWorkflowRuns, known));
-          const value = {
-            state: fresh.state,
-            checks: fresh.checks,
-            ...(fresh.workflowApprovalsRequired === undefined
-              ? {}
-              : { workflowApprovalsRequired: fresh.workflowApprovalsRequired }),
-          };
+          const { headSha, ...value } = yield* read.pipe(
+            Effect.provideService(KnownWorkflowRuns, known),
+          );
           entry.value =
-            fresh.workflowApprovalsRequired !== undefined && fresh.headSha === head.head.sha
+            value.workflowApprovalsRequired !== undefined && headSha === head.head.sha
               ? value
               : null;
           entry.readAt = now;

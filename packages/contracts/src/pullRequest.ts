@@ -720,6 +720,7 @@ export const PullRequestChecks = Schema.Struct({
   state: PullRequestState,
   checks: Schema.Array(PullRequestCheck),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
+  viewerPermissions: Schema.optional(PullRequestViewerPermissions),
 });
 export type PullRequestChecks = typeof PullRequestChecks.Type;
 

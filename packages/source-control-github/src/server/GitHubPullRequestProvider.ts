@@ -28,6 +28,7 @@ import {
 import { toMergeability } from "./gitHubPullRequestJson.ts";
 import * as Arr from "effect/Array";
 import type {
+  GitHubPullRequestCore,
   GitHubPullRequestListItem,
   GitHubViewerAccess,
   GitHubWorkflowRunApproval,
@@ -123,6 +124,18 @@ export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequest
     requestReviewers: access.canWrite,
     ...(access.canUpdateBranch === true ? { updateMethods: CAPABILITIES.updateMethods } : {}),
     labels: access.canTriage,
+  };
+}
+
+function gitHubDetailViewerPermissions(
+  pullRequest: GitHubPullRequestCore,
+): PullRequestViewerPermissions {
+  return {
+    ...gitHubViewerPermissions({
+      ...pullRequest.viewerAccess,
+      canUpdateBranch: pullRequest.comparison?.viewerCanUpdate === true,
+    }),
+    maintainerEdits: pullRequest.canEditMaintainerEdits,
   };
 }
 
@@ -550,14 +563,32 @@ export const make = Effect.gen(function* () {
       cli.getPullRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
     getChangeRequestChecks: (input) =>
-      cli.revalidateChecks(input, readChecks(input)).pipe(
-        Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
-          state,
-          checks,
-          ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
-        })),
-        Effect.mapError(fail("getChangeRequestChecks")),
-      ),
+      cli
+        .revalidateChecks(
+          input,
+          readChecks(input).pipe(
+            Effect.map((pullRequest) => ({
+              state: pullRequest.state,
+              checks: pullRequest.checks,
+              headSha: pullRequest.headSha ?? null,
+              ...(pullRequest.workflowApprovalsRequired === undefined
+                ? {}
+                : { workflowApprovalsRequired: pullRequest.workflowApprovalsRequired }),
+              ...(pullRequest.viewerAccess.canMergeNow === undefined
+                ? {}
+                : { viewerPermissions: gitHubDetailViewerPermissions(pullRequest) }),
+            })),
+          ),
+        )
+        .pipe(
+          Effect.map(({ state, checks, workflowApprovalsRequired, viewerPermissions }) => ({
+            state,
+            checks,
+            ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
+            ...(viewerPermissions === undefined ? {} : { viewerPermissions }),
+          })),
+          Effect.mapError(fail("getChangeRequestChecks")),
+        ),
 
     getChangeRequest: (input) =>
       readChecks(input).pipe(
@@ -573,13 +604,7 @@ export const make = Effect.gen(function* () {
             ...pullRequest.reviewRequestTeams,
           ],
           mergeCapabilities: pullRequest.viewerAccess.mergeCapabilities,
-          viewerPermissions: {
-            ...gitHubViewerPermissions({
-              ...pullRequest.viewerAccess,
-              canUpdateBranch: pullRequest.comparison?.viewerCanUpdate === true,
-            }),
-            maintainerEdits: pullRequest.canEditMaintainerEdits,
-          },
+          viewerPermissions: gitHubDetailViewerPermissions(pullRequest),
           baseComparison:
             pullRequest.comparison === null || pullRequest.comparison.behindBy === null
               ? "unknown"
