@@ -22,7 +22,7 @@ import {
   PopupSnapshot,
 } from "../shared/PopupRpc.ts";
 import { PopupClient } from "./PopupClient.ts";
-import { Button, TextInput, Toggle } from "./ui.ts";
+import { Button, Icon, IconButton, TextInput, Toggle } from "./ui.ts";
 
 // Copy is plain English: the extension has no i18n catalog yet.
 
@@ -204,113 +204,184 @@ const CONNECTION_LABEL = {
   unsupported: "Not available: this browser cannot keep agents off your local network.",
 } as const;
 
-const tabName = (tab: PopupEnvironment["tabs"][number]) => tab.title || tab.url || "New tab";
+type PopupTab = PopupEnvironment["tabs"][number];
 
-const approvalView = (h: Html.H<PopupMessage>, approval: PopupOriginApproval) => {
+/** The host a URL names, or the URL itself when it has none, as `about:blank` does. */
+const siteOf = (url: string) => {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+};
+
+const tabName = (tab: PopupTab) => tab.title || tab.url || "New tab";
+
+/** A page icon the popup can load: the browser also reports `chrome://` ones it cannot. */
+const loadableIcon = (favicon: string | undefined) =>
+  favicon !== undefined && /^(https?:|data:image\/)/.test(favicon) ? favicon : null;
+
+const requestView = (
+  h: Html.H<PopupMessage>,
+  approval: PopupOriginApproval,
+  environmentLabel: string | null,
+) => {
   const decide = (decision: ExternalBrowserOriginDecision) =>
     Msg.PressedDecision({ approvalId: approval.approvalId, decision });
   return h.li
     .key(approval.approvalId)
-    .class("approval")
+    .class("request")
     .children(
-      h.p.class("approval-question").children("The agent wants to open a new site"),
-      h.p.class("approval-origin").children(approval.origin),
+      h.div
+        .class("request-head")
+        .children(
+          Icon(h, "site"),
+          h.div.children(
+            h.p.class("request-origin").children(approval.origin),
+            h.p
+              .class("request-question")
+              .children(
+                environmentLabel === null
+                  ? "An agent wants to open this site."
+                  : `An agent on ${environmentLabel} wants to open this site.`,
+              ),
+          ),
+        ),
       h.div
         .class("actions")
         .children(
           Button(h, { variant: "primary", onPress: decide("allow-thread") }).children("Allow"),
           Button(h, { onPress: decide("allow-always") }).children("Always allow"),
-          Button(h, { variant: "danger", onPress: decide("deny") }).children("Deny"),
+          Button(h, { variant: "ghost", onPress: decide("deny") }).children("Deny"),
         ),
     );
 };
 
-const tabView = (h: Html.H<PopupMessage>, tab: PopupEnvironment["tabs"][number]) => {
+const tabView = (h: Html.H<PopupMessage>, tab: PopupTab) => {
   const name = tabName(tab);
+  const icon = loadableIcon(tab.favicon);
   return h.li
     .key(tab.tabId)
     .class("tab")
     .children(
-      h.div
-        .class("tab-text")
+      Button(h, { onPress: Msg.PressedFocusTab({ tabId: tab.tabId }) })
+        .attr("class", "tab-main")
+        .attr("aria-label", `Show ${name}`)
         .children(
+          h.span
+            .class("tab-meta")
+            .children(
+              icon === null
+                ? Icon(h, "site")
+                : h.img.class("favicon").attr("src", icon).attr("alt", ""),
+              h.span.class("tab-site").children(tab.url === null ? "New tab" : siteOf(tab.url)),
+            ),
           h.span.class("tab-title").children(name),
-          tab.url === null || tab.url === name ? null : h.span.class("tab-url").children(tab.url),
         ),
-      h.div.class("actions").children(
-        Button(h, { onPress: Msg.PressedFocusTab({ tabId: tab.tabId }) })
-          .attr("aria-label", `Show ${name}`)
-          .children("Show"),
-        Button(h, { onPress: Msg.PressedCloseTab({ tabId: tab.tabId }) })
-          .attr("aria-label", `Close ${name}`)
-          .children("Close"),
+      h.div.class("actions", "tab-actions").children(
+        IconButton(h, {
+          icon: "close",
+          label: `Close ${name}`,
+          onPress: Msg.PressedCloseTab({ tabId: tab.tabId }),
+        }),
       ),
     );
 };
 
 const environmentView = (h: Html.H<PopupMessage>, environment: PopupEnvironment) => {
-  const { environmentId, enabled } = environment;
+  const { environmentId, enabled, label } = environment;
   const status = enabled ? environment.connection : "paused";
   return h.section
     .key(environmentId)
-    .class("environment")
-    .attr("aria-label", environment.label)
+    .class("environment", !enabled && "environment-paused")
+    .attr("aria-label", label)
     .children(
-      h.header.class("environment-header").children(
-        h.div
-          .class("environment-text")
-          .children(
-            h.h2.class("environment-label").children(environment.label),
-            h.span
-              .class("status", `status-${status}`)
-              .children(enabled ? CONNECTION_LABEL[environment.connection] : "Paused"),
-          ),
+      h.header.class("group").children(
+        h.h2.class("environment-label").children(label),
+        h.span
+          .class("status", `status-${status}`)
+          .children(enabled ? CONNECTION_LABEL[environment.connection] : "Paused"),
         h.div.class("actions").children(
-          Button(h, { onPress: Msg.PressedEnabled({ environmentId, enabled: !enabled }) })
-            .attr("aria-label", `${enabled ? "Pause" : "Resume"} ${environment.label}`)
-            .children(enabled ? "Pause" : "Resume"),
-          Button(h, { variant: "danger", onPress: Msg.PressedRemove({ environmentId }) })
-            .attr("aria-label", `Remove ${environment.label}`)
-            .children("Remove"),
+          IconButton(h, {
+            icon: enabled ? "pause" : "resume",
+            label: `${enabled ? "Pause" : "Resume"} ${label}`,
+            onPress: Msg.PressedEnabled({ environmentId, enabled: !enabled }),
+          }),
+          IconButton(h, {
+            icon: "remove",
+            label: `Remove ${label}`,
+            danger: true,
+            onPress: Msg.PressedRemove({ environmentId }),
+          }),
         ),
       ),
-      Toggle(h, {
-        checked: environment.localNetwork,
-        onToggle: (allowed) => Msg.ToggledLocalNetwork({ environmentId, allowed }),
-      }).children(LOCAL_NETWORK_SETTING),
-      environment.pendingApprovals.length === 0
-        ? null
-        : h.ul
-            .class("list")
-            .attr("aria-label", "Sites waiting for your answer")
-            .children(environment.pendingApprovals.map((approval) => approvalView(h, approval))),
       environment.tabs.length === 0
         ? null
         : h.ul
-            .class("list")
             .attr("aria-label", "Agent tabs")
             .children(environment.tabs.map((tab) => tabView(h, tab))),
+      Toggle(h, {
+        checked: environment.localNetwork,
+        onToggle: (allowed) => Msg.ToggledLocalNetwork({ environmentId, allowed }),
+      }).children(
+        h.span
+          .class("setting-text")
+          .children(
+            h.span.children("Local network"),
+            h.span.class("setting-description").children(LOCAL_NETWORK_SETTING),
+          ),
+      ),
       environment.allowedOrigins.length === 0
         ? null
-        : h.ul
-            .class("list")
-            .attr("aria-label", "Sites always allowed")
-            .children(
-              h.li.class("list-title").children("Always allowed"),
+        : h.details.class("allowed").children(
+            h.summary.children(
+              "Sites always allowed",
+              h.span.class("count").children(String(environment.allowedOrigins.length)),
+            ),
+            h.ul.attr("aria-label", "Sites always allowed").children(
               environment.allowedOrigins.map((origin) =>
                 h.li
                   .key(origin)
-                  .class("tab")
+                  .class("site")
                   .children(
-                    h.span.class("tab-title").children(origin),
-                    Button(h, { onPress: Msg.PressedForgetOrigin({ environmentId, origin }) })
-                      .attr("aria-label", `Stop always allowing ${origin}`)
-                      .children("Remove"),
+                    h.span.class("site-origin").children(origin),
+                    IconButton(h, {
+                      icon: "close",
+                      label: `Stop always allowing ${origin}`,
+                      onPress: Msg.PressedForgetOrigin({ environmentId, origin }),
+                    }),
                   ),
               ),
             ),
+          ),
     );
 };
+
+const pairForm = (h: Html.H<PopupMessage>, link: string, pairingNow: boolean) =>
+  h.form
+    .class("pair-form")
+    .on("submit", Msg.SubmittedLink(), { preventDefault: true })
+    .children(
+      Button(h, {
+        variant: "primary",
+        wide: true,
+        onPress: Msg.PressedPairWithTab(),
+        disabled: pairingNow,
+      }).children("Pair with the T3 Code tab that is open"),
+      h.span.class("or").children("or paste a pairing link"),
+      h.div.class("pair-row").children(
+        TextInput(h, {
+          value: link,
+          disabled: pairingNow,
+          onUpdate: (value) => Msg.UpdatedLink({ value }),
+        })
+          .attr("aria-label", "Pairing link")
+          .attr("placeholder", "Pairing link")
+          .attr("autocomplete", "off")
+          .attr("spellcheck", "false"),
+        Button(h, { type: "submit", disabled: pairingNow }).children("Pair"),
+      ),
+    );
 
 export const Popup = Html.component({
   name: "Popup",
@@ -344,41 +415,49 @@ export const Popup = Html.component({
       const pairingNow = h.isRunning(PairFromLink) || h.isRunning(PairFromActiveTab);
       const snapshot = Option.getOrNull(AsyncResult.value(h.queries.snapshot));
       const environments = snapshot?.environments ?? [];
+      const requests = environments.flatMap((environment) =>
+        environment.pendingApprovals.map((approval) =>
+          requestView(h, approval, environments.length > 1 ? environment.label : null),
+        ),
+      );
+      const logo = h.img.class("logo").attr("src", "icons/128.png").attr("alt", "");
       return h.main.class("popup").children(
-        h.h1.class("title").children("T3 Code"),
-        snapshot === null
-          ? h.p.class("empty").attr("role", "status").children("Connecting to the extension…")
-          : null,
         snapshot !== null && environments.length === 0
-          ? h.p
-              .class("empty")
-              .children(
-                "No environment is paired yet. Open T3 Code in this browser and pair it here, or paste a pairing link from its settings.",
-              )
+          ? null
+          : h.header.class("masthead").children(logo, h.h1.class("title").children("T3 Code")),
+        snapshot === null
+          ? h.p.class("notice").attr("role", "status").children("Connecting to the extension…")
           : null,
+        requests.length === 0
+          ? null
+          : h.ul
+              .class("requests")
+              .attr("aria-label", "Sites waiting for your answer")
+              .children(requests),
         environments.map((environment) => environmentView(h, environment)),
-        h.form
-          .class("pair")
-          .on("submit", Msg.SubmittedLink(), { preventDefault: true })
-          .children(
-            h.div.class("pair-row").children(
-              TextInput(h, {
-                value: model.link,
-                disabled: pairingNow,
-                onUpdate: (value) => Msg.UpdatedLink({ value }),
-              })
-                .attr("aria-label", "Pairing link")
-                .attr("placeholder", "Paste a pairing link")
-                .attr("autocomplete", "off")
-                .attr("spellcheck", "false"),
-              Button(h, { variant: "primary", type: "submit", disabled: pairingNow }).children(
-                "Pair",
-              ),
-            ),
-            Button(h, { onPress: Msg.PressedPairWithTab(), disabled: pairingNow }).children(
-              "Pair with the T3 Code tab that is open",
-            ),
-          ),
+        snapshot === null
+          ? null
+          : environments.length === 0
+            ? h.div.children(
+                h.div
+                  .class("welcome")
+                  .children(
+                    logo,
+                    h.h1.class("welcome-title").children("Let T3 Code agents use this browser"),
+                    h.p
+                      .class("welcome-body")
+                      .children(
+                        "Agents get tabs of their own here, and you can take any of them back.",
+                      ),
+                  ),
+                pairForm(h, model.link, pairingNow),
+              )
+            : h.details
+                .class("pair", "allowed")
+                .children(
+                  h.summary.children("Pair another environment"),
+                  pairForm(h, model.link, pairingNow),
+                ),
         model.error === null
           ? null
           : h.p.class("error").attr("role", "alert").children(model.error),

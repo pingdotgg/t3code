@@ -52,6 +52,10 @@
       // The `t3` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
     },
+    "apps/browser-extension": {
+      // The popup's stylesheet loads the font file by its path.
+      "ignoreDependencies": ["@fontsource-variable/inter"],
+    },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
       "entry": [

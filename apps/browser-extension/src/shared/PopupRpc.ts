@@ -39,7 +39,13 @@ export const PopupEnvironment = Schema.Struct({
   /** Sites the user answered "always allow" for. */
   allowedOrigins: Schema.Array(Schema.String),
   connection: PopupConnection,
-  tabs: Schema.Array(ExternalBrowserTabSummary),
+  tabs: Schema.Array(
+    Schema.Struct({
+      ...ExternalBrowserTabSummary.fields,
+      /** The page's icon, as the browser reports it. */
+      favicon: Schema.optionalKey(Schema.String),
+    }),
+  ),
   pendingApprovals: Schema.Array(PopupOriginApproval),
 });
 export type PopupEnvironment = typeof PopupEnvironment.Type;
