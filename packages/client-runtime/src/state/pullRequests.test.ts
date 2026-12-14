@@ -1789,6 +1789,31 @@ it.effect("paints a saved stack answer at once while the host read is out", () =
   ),
 );
 
+it.effect("shares stack and change breakdown reads across reference field orders", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { runtime, registry } = yield* makeTestRuntime({
+        [WS_METHODS.pullRequestsStack]: () => Effect.succeed(null),
+      } as unknown as WsRpcProtocolClient);
+      const { projectId, host, repository, number } = actionReference;
+      const hostSecond = { environmentId: TARGET.environmentId, input: actionReference };
+      const hostLast = {
+        environmentId: TARGET.environmentId,
+        input: { projectId, repository, number, host },
+      };
+      const stacks = createPullRequestStackAtomFamily(runtime);
+      const first = stacks(hostSecond);
+      expect(stacks(hostLast)).toBe(first);
+      registry.mount(first);
+      yield* Effect.promise(() => executeAtomQuery(registry, first));
+      expect(registry.get(stacks.answered(hostLast))).toBe(true);
+
+      const pullRequests = createPullRequestEnvironmentAtoms(runtime);
+      expect(pullRequests.changeBreakdown(hostLast)).toBe(pullRequests.changeBreakdown(hostSecond));
+    }),
+  ),
+);
+
 it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
   const p1 = ProjectId.make("project-1");
   const p2 = ProjectId.make("project-2");
