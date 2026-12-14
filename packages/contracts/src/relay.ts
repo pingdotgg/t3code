@@ -1044,6 +1044,9 @@ export const RelayT3ChatLinkResponse = Schema.Struct({
 });
 export type RelayT3ChatLinkResponse = typeof RelayT3ChatLinkResponse.Type;
 
+/** How long a T3 Chat link request URL stays valid. */
+export const T3CHAT_LINK_REQUEST_TTL_SECONDS = 10 * 60;
+
 export const RelayT3ChatLinkRequestResponse = Schema.Struct({
   url: TrimmedNonEmptyString,
 });
