@@ -227,7 +227,7 @@ describe("agentWorkingDirectories", () => {
   it("skips operands only the shell can resolve and words that are not the command", () => {
     expect(
       directories(
-        "cd docs && cd ../other && cd ~/repo && cd $ROOT/x && cd /work/*/src",
+        "cd docs && cd ../other && cd $ROOT/x && cd /work/*/src",
         "abcd /work/a; echo cd /work/b; git -C /work/c status; cd /work/d",
         `echo "cd /work/g"; echo 'x; cd /work/h' && grep -c "cd /work/i" notes`,
         "echo bash -c 'cd /work/j'; cd -",
@@ -257,6 +257,24 @@ describe("agentWorkingDirectories", () => {
         String.raw`cd '\\files.example\share'; cd C:\work\repo`,
       ),
     ).toEqual([String.raw`C:\work\repo`]);
+  });
+
+  it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
+    expect(directories("cd ~ && cd ~\\ignored")).toEqual(["/home/user"]);
+    expect(
+      agentWorkingDirectories(
+        [
+          {
+            sourceThreadId: "t",
+            sourceItemId: "a",
+            item: { type: "command_execution", input: "cd ~; cd ~\\repo" },
+          },
+          { sourceThreadId: "t", sourceItemId: "b", item: { type: "agent_message" } },
+        ],
+        { sourceThreadId: "t", sourceItemId: "b" },
+        "C:\\Users\\me\\project",
+      ),
+    ).toEqual(["C:\\Users\\me\\repo", "C:\\Users\\me"]);
   });
 });
 
