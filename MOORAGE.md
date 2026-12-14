@@ -74,9 +74,17 @@ fork's file.
   - Contracts: `rpc.ts`, `assets.ts`, `clientRpcPermissions.ts`, `environment.ts` and `index.ts` in
     `packages/contracts/src`.
   - Client: `rpc/client.ts` (the subscription's name) and `package.json` in `packages/client-runtime`.
+- Artifacts, the app's side. Ours alone: `apps/web/src/moorage/artifacts/`. It shows only what the
+  server keeps, and nothing where a server lacks the capability `moorageArtifacts`. An artifact put on
+  a message travels as an ordinary T3 Code attachment, so it also reaches a thread on another server.
+  T3 Code's files hold a few lines each. In `apps/web/src/components`: `ChatView.tsx`,
+  `CommandPalette.tsx`, `RightPanelTabs.tsx`, `chat/ChatComposer.tsx`,
+  `chat/ComposerAttachmentStrip.tsx`, `chat/ComposerCommandMenu.tsx`, `chat/ThreadDetailsPanel.tsx`,
+  `chat/TimelineAssistantRows.tsx`, `chat/useComposerMenuItems.ts`, `files/AttachmentFilePreview.tsx`
+  and `workflows/useWorkflowEnvironmentIds.ts`. Also `apps/web/src/lib/attachmentUploadQueue.ts`.
 - `knip.jsonc`: the script that fills the dev version.
-- `apps/server/scripts/dev-replay-agent.ts`: our example conversations, and turns that stay at work or
-  fail.
+- `apps/server/scripts/dev-replay-agent.ts`: our example conversations, turns that stay at work or
+  fail, and real calls of T3 Code's own tools.
 - `README.md`, `MOORAGE.md`, the second copyright line in `LICENSE`, `.local/` in `.gitignore`, and
   `scripts/moorage-next/`.
 
@@ -174,16 +182,20 @@ apart from the installed version and from `~/.t3`.
 scripts/moorage-next/dev.sh              # puts this checkout's last commit on it
 scripts/moorage-next/dev.sh <branch>     # or another branch or commit
 scripts/moorage-next/dev.sh pair         # a sign-in link for a new browser
-scripts/moorage-next/dev.sh examples     # makes the example projects and threads again
+scripts/moorage-next/dev.sh examples     # makes the example projects, threads and artifacts again
 scripts/moorage-next/dev.sh stop
 ```
 
 The examples are threads in each state: one at work, two that ask something, one that waits for a
 permission, one that failed, and finished, pinned, snoozed and settled ones. T3 Code's Replay agent
 plays them from `apps/server/scripts/dev-replay/moorageConversations.ts`, so they cost nothing. They
-carry the names the example Work Items and artifacts use, so links between them open. `examples`
-deletes only projects inside the dev version's own `examples` folder. A restart ends the thread that
-is at work; `examples` brings it back.
+carry the names the example Work Items use, so links between them open. The example artifacts are in
+`example-artifacts.ts` and `example-files/` beside the script, which adds them the way the app does.
+
+`examples` deletes only projects inside the dev version's own `examples` folder and the artifacts it
+made itself, which it lists in `examples/made.json`. The server can only empty the whole bin, so the
+script takes those out of `moorage.sqlite` directly; this is for the dev version's data alone. A
+restart ends the thread that is at work; `examples` brings it back.
 
 ### Toolchain
 
