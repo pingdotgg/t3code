@@ -204,6 +204,9 @@ export default defineConfig({
     // check:changed, which the landing runs within the memory budget it shares across worktrees
     // (scripts/pre-commit.test.ts).
     "*": ["vp fmt --no-error-on-unmatched-pattern", "vp lint --no-error-on-unmatched-pattern"],
+    // The script reads its own list of docs, so the list stays in one place; a long line there
+    // otherwise fails only the landing's check:changed.
+    "*.md": ["node .github/scripts/doc-lines.cjs"],
   },
   fmt: {
     ignorePatterns: [

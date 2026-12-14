@@ -36,7 +36,7 @@ live under the dev home.
 ## Checks
 
 Keep every line of this page within 240 characters, a new sentence on a new line, so two changes to it rarely conflict.
-`check:changed` fails a longer line ([doc-lines.cjs](../../.github/scripts/doc-lines.cjs)).
+A commit that stages Markdown and `check:changed` both fail a longer line ([doc-lines.cjs](../../.github/scripts/doc-lines.cjs)).
 
 `vp run check:changed` runs CI's fast checks for your branch's changes: format and lint of the
 changed files, `knip:check` when code or a manifest changes, the third-party license notices, the generated GraphQL checks, typecheck
