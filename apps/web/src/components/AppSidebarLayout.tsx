@@ -1,3 +1,4 @@
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -246,11 +247,14 @@ function replayAsArrowKey(arrowKey: "ArrowDown" | "ArrowUp") {
  * list widget already handles. Captured so the original key never reaches
  * handlers that read it as another command.
  */
-export function registerListNavigationCommands(): () => void {
+export function registerListNavigationCommands(
+  keybindings?: () => ResolvedKeybindingsConfig,
+): () => void {
   return registerCommands(
     { "list.next": replayAsArrowKey("ArrowDown"), "list.previous": replayAsArrowKey("ArrowUp") },
     {
       capture: true,
+      ...(keybindings ? { keybindings } : {}),
       // Replayed keys are untrusted; skipping them stops a swapped-arrows config from looping.
       when: (event) => event.isTrusted && !event.isComposing,
     },

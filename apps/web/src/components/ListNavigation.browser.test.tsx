@@ -7,23 +7,6 @@ import { render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
 
-const state = vi.hoisted(() => ({ navigate: vi.fn() }));
-
-const keybindings = compileResolvedKeybindingsConfig([
-  ...DEFAULT_KEYBINDINGS,
-  { key: "ctrl+p", command: "list.previous", when: "listFocus" },
-  { key: "ctrl+n", command: "list.next", when: "listFocus" },
-]);
-
-vi.mock(import("../state/server"), async (original) => {
-  const { Atom } = await import("effect/reactivity");
-  return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(() => keybindings) };
-});
-vi.mock(import("@tanstack/react-router"), async (original) => ({
-  ...(await original()),
-  useNavigate: (() => state.navigate) as never,
-}));
-
 import { registerListNavigationCommands } from "./AppSidebarLayout";
 import { CommandPalette } from "./CommandPalette";
 import {
@@ -32,8 +15,13 @@ import {
 } from "./ComposerPromptEditorTiptap";
 import { Combobox, ComboboxInput, ComboboxItem, ComboboxList, ComboboxPopup } from "./ui/combobox";
 
+const keybindings = compileResolvedKeybindingsConfig([
+  ...DEFAULT_KEYBINDINGS,
+  { key: "ctrl+p", command: "list.previous", when: "listFocus" },
+  { key: "ctrl+n", command: "list.next", when: "listFocus" },
+]);
+
 function setup() {
-  state.navigate.mockClear();
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
 }
 
@@ -46,8 +34,9 @@ describe("rebound list navigation", () => {
   it("moves the command palette highlight without running other commands", async () => {
     setup();
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-    using _commands = { [Symbol.dispose]: registerListNavigationCommands() };
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    const initialPath = screen.router?.state.location.href;
+    using _commands = { [Symbol.dispose]: registerListNavigationCommands(() => keybindings) };
 
     openCommandPalette();
     await expect
@@ -62,7 +51,7 @@ describe("rebound list navigation", () => {
 
     await userEvent.keyboard("{ArrowDown}");
     await vi.waitFor(() => expect(highlightedText()).toBe(second));
-    expect(state.navigate).not.toHaveBeenCalled();
+    expect(screen.router?.state.location.href).toBe(initialPath);
   });
 
   it("moves the combobox highlight", async () => {
@@ -82,7 +71,7 @@ describe("rebound list navigation", () => {
         </ComboboxPopup>
       </Combobox>,
     );
-    using _commands = { [Symbol.dispose]: registerListNavigationCommands() };
+    using _commands = { [Symbol.dispose]: registerListNavigationCommands(() => keybindings) };
 
     await userEvent.click(screen.getByRole("combobox", { name: "Pick" }));
     await userEvent.keyboard("{Control>}n{/Control}{Control>}n{/Control}");
@@ -115,7 +104,7 @@ describe("rebound list navigation", () => {
       />
     );
     await using screen = await render(composer(false));
-    using _commands = { [Symbol.dispose]: registerListNavigationCommands() };
+    using _commands = { [Symbol.dispose]: registerListNavigationCommands(() => keybindings) };
     const arrowDowns = () => onCommandKeyDown.mock.calls.filter(([key]) => key === "ArrowDown");
 
     await userEvent.click(screen.getByRole("textbox", { name: "Message" }));
