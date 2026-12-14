@@ -1,14 +1,23 @@
 import type { ProviderInstanceId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Scope from "effect/Scope";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
+
+interface RunningSession {
+  readonly scope: Scope.Scope;
+  readonly requestIdleRelease: Deferred.Deferred<void>;
+  readonly closed: Deferred.Deferred<void>;
+}
 
 // Executions share `room` and an update drains it. A Semaphore lets a smaller request overtake a
 // waiting larger one, so an update first holds `turnstile` and new executions queue behind it.
 interface InstanceGate {
   readonly turnstile: Semaphore.Semaphore;
   readonly room: Semaphore.Semaphore;
+  readonly sessions: Set<RunningSession>;
 }
 
 const ROOM_PERMITS = Number.MAX_SAFE_INTEGER;
@@ -20,6 +29,7 @@ export class ProviderInstallationGate extends Context.Service<
     readonly execute: <A, E, R>(
       instanceId: ProviderInstanceId,
       effect: Effect.Effect<A, E, R>,
+      session?: RunningSession,
     ) => Effect.Effect<A, E, R>;
     /** Runs an installation update after the instances' in-flight work, excluding new work. */
     readonly update: <A, E, R>(
@@ -39,6 +49,7 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
       const gate = {
         turnstile: Semaphore.makeUnsafe(1),
         room: Semaphore.makeUnsafe(ROOM_PERMITS),
+        sessions: new Set<RunningSession>(),
       };
       gates.set(instanceId, gate);
       return gate;
@@ -47,10 +58,22 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
   const execute = Effect.fn("ProviderInstallationGate.execute")(function* <A, E, R>(
     instanceId: ProviderInstanceId,
     effect: Effect.Effect<A, E, R>,
+    session?: RunningSession,
   ) {
     const gate = yield* gateFor(instanceId);
     yield* gate.turnstile.withPermits(1)(Effect.void);
-    return yield* gate.room.withPermits(1)(effect);
+    return yield* gate.room.withPermit(
+      session === undefined
+        ? effect
+        : Effect.gen(function* () {
+            gate.sessions.add(session);
+            yield* Scope.addFinalizer(
+              session.scope,
+              Effect.sync(() => gate.sessions.delete(session)),
+            );
+            return yield* effect;
+          }),
+    );
   });
 
   const update = Effect.fn("ProviderInstallationGate.update")(function* <A, E, R>(
@@ -59,9 +82,17 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
   ) {
     // A stable order keeps two updates that share instances from deadlocking.
     const instanceGates = yield* Effect.forEach(Array.from(new Set(instanceIds)).sort(), gateFor);
+    // No launch can register another session while all rooms are held. Wake every idle
+    // check before waiting, so a busy session doesn't delay teardown of its siblings.
+    const drainSessions = Effect.gen(function* () {
+      const sessions = instanceGates.flatMap((gate) => [...gate.sessions]);
+      for (const session of sessions)
+        yield* Deferred.succeed(session.requestIdleRelease, undefined);
+      for (const session of sessions) yield* Deferred.await(session.closed);
+    });
     const drained = instanceGates.reduceRight(
       (inner, gate) => gate.room.withPermits(ROOM_PERMITS)(inner),
-      effect,
+      Effect.andThen(drainSessions, effect),
     );
     return yield* instanceGates.reduceRight(
       (inner, gate) => gate.turnstile.withPermits(1)(inner),
