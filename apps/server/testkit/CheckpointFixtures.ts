@@ -22,7 +22,7 @@ import * as Stream from "effect/Stream";
 
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as WorkspaceFolders from "../src/workspace/WorkspaceFolders.ts";
-import { CodexProviderCapabilitiesV2 } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
 import { TEST_PROVIDER_DRIVER, TEST_PROVIDER_INSTANCE_ID } from "./PersistenceFixtures.ts";
 
 export function makeCheckpointScope(
@@ -183,11 +183,11 @@ export function makeRollbackAdapter(options: {
   readonly driver?: ProviderDriverKind;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
   readonly onRollbackThread?: (
-    input: ProviderAdapter.ProviderAdapterV2RollbackThreadInput,
+    input: ProviderAdapter.ProviderAdapterRollbackThreadInput,
   ) => Effect.Effect<void>;
-}): ProviderAdapter.ProviderAdapterV2["Service"] {
+}): ProviderAdapter.ProviderAdapter["Service"] {
   const driver = options.driver ?? ProviderDriverKind.make("codex");
-  const capabilities = options.capabilities ?? CodexProviderCapabilitiesV2;
+  const capabilities = options.capabilities ?? CodexProviderCapabilities;
   return {
     instanceId: options.instanceId,
     driver,
@@ -214,15 +214,13 @@ export function makeRollbackAdapter(options: {
             lastError: null,
           },
           events: Stream.empty,
-          ensureThread: unused("ProviderAdapterV2SessionRuntime.ensureThread"),
+          ensureThread: unused("ProviderAdapterSessionRuntime.ensureThread"),
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-          startTurn: unused("ProviderAdapterV2SessionRuntime.startTurn"),
-          steerTurn: unused("ProviderAdapterV2SessionRuntime.steerTurn"),
-          interruptTurn: unused("ProviderAdapterV2SessionRuntime.interruptTurn"),
-          respondToRuntimeRequest: unused(
-            "ProviderAdapterV2SessionRuntime.respondToRuntimeRequest",
-          ),
-          readThreadSnapshot: unused("ProviderAdapterV2SessionRuntime.readThreadSnapshot"),
+          startTurn: unused("ProviderAdapterSessionRuntime.startTurn"),
+          steerTurn: unused("ProviderAdapterSessionRuntime.steerTurn"),
+          interruptTurn: unused("ProviderAdapterSessionRuntime.interruptTurn"),
+          respondToRuntimeRequest: unused("ProviderAdapterSessionRuntime.respondToRuntimeRequest"),
+          readThreadSnapshot: unused("ProviderAdapterSessionRuntime.readThreadSnapshot"),
           rollbackThread: (input) =>
             (options.onRollbackThread?.(input) ?? Effect.void).pipe(
               Effect.as({
@@ -232,7 +230,7 @@ export function makeRollbackAdapter(options: {
                 runtimeRequests: [],
               }),
             ),
-          forkThread: unused("ProviderAdapterV2SessionRuntime.forkThread"),
+          forkThread: unused("ProviderAdapterSessionRuntime.forkThread"),
         };
       }),
   };

@@ -41,7 +41,6 @@ export const FcmDeliveryJob = Schema.Struct({
   replay: Schema.optional(Schema.Boolean),
 });
 export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
-const decodeJob = Schema.decodeUnknownEffect(FcmDeliveryJob);
 const decodePreferences = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentAwarenessPreferences),
 );
@@ -50,7 +49,7 @@ const decodePreviousActivity = Schema.decodeUnknownOption(
 );
 
 export class FcmDeliveryError extends Schema.TaggedError<FcmDeliveryError>()("FcmDeliveryError", {
-  operation: Schema.Literals(["enqueue", "decode-job", "invalidate-token"]),
+  operation: Schema.Literals(["enqueue", "invalidate-token"]),
   cause: Schema.Defect(),
 }) {
   override get message() {
@@ -122,7 +121,7 @@ export class FcmDeliveries extends Context.Service<
       readonly replay?: boolean;
     }) => Effect.Effect<RelayDeliveryResult | null, FcmDeliveryError>;
     readonly process: (
-      body: unknown,
+      job: FcmDeliveryJob,
     ) => Effect.Effect<
       void,
       | FcmDeliveryError
@@ -182,10 +181,7 @@ const make = Effect.gen(function* () {
         apnsId: null,
       };
     }),
-    process: Effect.fn("relay.fcm.process")(function* (body) {
-      const job = yield* decodeJob(body).pipe(
-        Effect.mapError((cause) => new FcmDeliveryError({ operation: "decode-job", cause })),
-      );
+    process: Effect.fn("relay.fcm.process")(function* (job) {
       const now = yield* DateTime.now;
       if (now.epochMilliseconds - job.queuedAt > 5 * 60_000) return;
       const targets = yield* devices.listTargets({ userId: job.userId });

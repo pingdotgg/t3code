@@ -804,7 +804,7 @@ const make = Effect.gen(function* () {
     let cursor = thread.nextCommentsCursor;
     for (let page = 0; cursor !== undefined && page < THREAD_COMMENT_PAGES; page += 1) {
       const read = yield* pullRequests
-        .threadComments({ ...ref, threadId: thread.id, cursor })
+        .threadComments({ ...ref, threadId: thread.id, cursor }, "conversation")
         .pipe(Effect.option);
       if (Option.isNone(read)) break;
       comments.push(...read.value.comments);
@@ -829,7 +829,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(forgeFailure));
     const [activity, diff] = yield* Effect.all(
       [
-        pullRequests.activity(ref),
+        pullRequests.activity(ref, "conversation"),
         wants("diff")
           ? pullRequests
               .diff({ ...ref, ...(diffCursor === undefined ? {} : { cursor: diffCursor }) })
