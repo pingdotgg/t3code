@@ -54,6 +54,7 @@ import type {
   ChatAttachment,
   EnvironmentId,
   MessageId,
+  NodeId,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2ExecutionNode,
@@ -3134,6 +3135,8 @@ interface ThreadFeedBuild {
   readonly locale: string | undefined;
   readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
+  readonly attemptByRootNodeId: ReadonlyMap<NodeId, OrchestrationV2RunAttempt>;
+  readonly nodeById: ReadonlyMap<NodeId, OrchestrationV2ExecutionNode>;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
@@ -3203,14 +3206,26 @@ export function buildThreadFeed(
   const anchoredMessages = options?.anchoredMessages ?? [];
   const resolve = options?.resolve ?? mFallback;
   const locale = options?.locale;
-  const attemptByRootNodeId = new Map(
-    (options?.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),
-  );
-  const nodeById = new Map((options?.nodes ?? []).map((node) => [node.id, node] as const));
+  const cache = options?.cache;
+  const previous = cache?.feedBuild ?? null;
+  const canReuse =
+    previous !== null &&
+    anchoredMessages.length === 0 &&
+    previous.locale === locale &&
+    previous.attempts === options?.attempts &&
+    previous.nodes === options?.nodes;
+  if (canReuse && previous.rows === visibleTurnItems) return previous.feed;
+
+  const attemptByRootNodeId = canReuse
+    ? previous.attemptByRootNodeId
+    : new Map((options?.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const));
+  const nodeById = canReuse
+    ? previous.nodeById
+    : new Map((options?.nodes ?? []).map((node) => [node.id, node] as const));
   const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
     if (item.nodeId === null || item.runId === null) return null;
-    let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
-    const visited = new Set<OrchestrationV2ExecutionNode["id"]>();
+    let nodeId: NodeId | null = item.nodeId;
+    const visited = new Set<NodeId>();
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);
@@ -3223,30 +3238,30 @@ export function buildThreadFeed(
     }
     return null;
   };
-  // Thread-wide facts that change rows anywhere in the feed. A cached prefix
-  // is reused only while these match the build that produced it.
+  // Answers and delegated children can change how earlier rows fold.
   // An answer that started a later run stays a normal message at that run's position.
   const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
   const delegatedChildrenByRun = new Map<RunId, Set<string>>();
-  for (const { item } of visibleTurnItems) {
+  const compactedRunIds = new Set<RunId>();
+  let lastInterruptIndex = -1;
+  for (let index = 0; index < visibleTurnItems.length; index += 1) {
+    const { item } = visibleTurnItems[index]!;
     if (item.type === "user_input_request" && item.questionAnswer) {
       foldedAnswerRunIdByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
     } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
       const children = delegatedChildrenByRun.get(item.runId) ?? new Set<string>();
       children.add(item.subagentId);
       delegatedChildrenByRun.set(item.runId, children);
+    } else if (item.type === "compaction" && item.runId !== null) {
+      compactedRunIds.add(item.runId);
+    } else if (item.type === "run_interrupt_result") {
+      lastInterruptIndex = index;
     }
   }
 
-  const cache = options?.cache;
-  const previous = cache?.feedBuild ?? null;
   let restartIndex = -1;
   if (
-    previous !== null &&
-    anchoredMessages.length === 0 &&
-    previous.locale === locale &&
-    previous.attempts === options?.attempts &&
-    previous.nodes === options?.nodes &&
+    canReuse &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
@@ -3256,27 +3271,29 @@ export function buildThreadFeed(
       restartIndex -= 1;
     }
   }
-  // Unchanged rows rebuild the same feed; returning it keeps the screen's props equal.
-  if (restartIndex !== -1 && previous!.rows === visibleTurnItems) return previous!.feed;
   const restart = restartIndex === -1 ? null : previous!.restarts[restartIndex]!;
+  const start = restart?.row ?? 0;
   const prefix = restart === null ? [] : previous!.feed.slice(0, restart.feedLength);
   const restarts = restart === null ? [] : previous!.restarts.slice(0, restartIndex + 1);
 
   const entries: RawThreadFeedEntry[] = [];
   const entryRows: number[] = [];
-  // A stopped compaction's own row already says it stopped. A `/compact` run stopped
-  // before its provider started has no such row, so it keeps the interrupted one.
-  const compactPromptRunIds = new Set<RunId>();
-  const compactedRunIds = new Set<RunId>();
-  for (const { item } of visibleTurnItems) {
-    if (item.runId === null) continue;
-    if (item.type === "user_message" && isCompactionCommandMessage({ role: "user", ...item })) {
-      compactPromptRunIds.add(item.runId);
-    } else if (item.type === "compaction") {
-      compactedRunIds.add(item.runId);
+  // A stopped /compact needs no interrupt row if it has its own compaction row.
+  // Only interrupts in the rebuilt rows need this check. Their prompt can be in the cached prefix.
+  const compactCommandRunIds = new Set<RunId>();
+  if (lastInterruptIndex >= start && compactedRunIds.size > 0) {
+    for (const { item } of visibleTurnItems) {
+      if (
+        item.type === "user_message" &&
+        item.runId !== null &&
+        compactedRunIds.has(item.runId) &&
+        isCompactionCommandMessage({ role: "user", ...item })
+      ) {
+        compactCommandRunIds.add(item.runId);
+      }
     }
   }
-  for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
+  for (let index = start; index < visibleTurnItems.length; index += 1) {
     const row: ThreadHistoryRow = visibleTurnItems[index]!;
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork && !row.workAnchorId) continue;
@@ -3297,8 +3314,7 @@ export function buildThreadFeed(
       item.type === "run_interrupt_request" ||
       (item.type === "run_interrupt_result" &&
         item.runId !== null &&
-        compactPromptRunIds.has(item.runId) &&
-        compactedRunIds.has(item.runId))
+        compactCommandRunIds.has(item.runId))
     ) {
       continue;
     }
@@ -3470,6 +3486,8 @@ export function buildThreadFeed(
             locale,
             attempts: options?.attempts,
             nodes: options?.nodes,
+            attemptByRootNodeId,
+            nodeById,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
             feed,
