@@ -562,6 +562,23 @@ describe("Antigravity permissions and questions", () => {
       action: "accept",
       content: { q1: "2", q1_other: fileRef, q2: ["1", "3"], q2_other: fileRef },
     });
+    expect(form?.respond({ q2: [] })).toEqual({
+      action: "accept",
+      content: { q2: [] },
+    });
+
+    const multiline = askQuestion({
+      q1: {
+        type: "string",
+        title: "Pick one?",
+        oneOf: [{ const: "1", title: "Line 1\n\nLine 2" }],
+      },
+      q1_other: otherField,
+    });
+    expect(multiline?.respond({ q1: `Line 1\n\nLine 2\n\n${fileRef}` })).toEqual({
+      action: "accept",
+      content: { q1: "1", q1_other: fileRef },
+    });
 
     const duplicates = askQuestion({
       q1: {

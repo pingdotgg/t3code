@@ -268,13 +268,13 @@ function splitSingleSelectAttachmentAnswer(
   answer: string,
   labelToConst: ReadonlyMap<string, string>,
 ): { readonly constValue: string; readonly attachments: string } | undefined {
-  const separator = answer.indexOf("\n\n");
-  if (separator <= 0) return undefined;
-  const head = answer.slice(0, separator);
-  const tail = answer.slice(separator + 2);
-  if (!tail.startsWith("Attached ")) return undefined;
-  const constValue = labelToConst.get(head);
-  return constValue === undefined ? undefined : { constValue, attachments: tail };
+  for (const [label, constValue] of labelToConst) {
+    const prefix = `${label}\n\n`;
+    if (!answer.startsWith(prefix)) continue;
+    const attachments = answer.slice(prefix.length);
+    if (attachments.startsWith("Attached ")) return { constValue, attachments };
+  }
+  return undefined;
 }
 
 /**
@@ -359,7 +359,7 @@ export const extractAntigravityElicitationForm: NonNullable<
                   extra.push(item);
                 }
               }
-              if (selected.length > 0) content[question.id] = selected;
+              if (selected.length > 0 || answer.length === 0) content[question.id] = selected;
               if (extra.length > 0) content[`${question.id}_other`] = extra.join("\n");
             }
           } else if (typeof answer === "string") {
