@@ -1542,6 +1542,20 @@ describe("buildThreadFeed", () => {
       ),
       projected(after, 5),
       projected(final, 6),
+      projected(
+        {
+          ...base("late-subagent", "2026-06-20T00:00:50.000Z", 7),
+          type: "subagent",
+          subagentId: NodeId.make("late-subagent"),
+          origin: "app_owned",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          childThreadId: sourceThreadId,
+          prompt: "Check background work",
+          result: null,
+        },
+        7,
+      ),
     ]);
     const noticeId = feed.find(
       (entry) =>
@@ -1549,9 +1563,16 @@ describe("buildThreadFeed", () => {
         entry.activities.some((activity) => activity.projectedItem.item.type === "notification"),
     )!.id;
     const segmentKey = RunId.make(`${runId}:notification:${noticeId}`);
-    const presented = deriveThreadFeedPresentation(feed, null, new Set());
+    const latestRun = {
+      runId,
+      status: "completed" as const,
+      startedAt: "2026-06-20T00:00:00.000Z",
+      completedAt: DateTime.formatIso(final.updatedAt),
+    };
+    const presented = deriveThreadFeedPresentation(feed, latestRun, new Set());
+    const lateSubagentId = feed.at(-1)!.id;
     const ids = (expandedRunIds: ReadonlySet<RunId>) =>
-      deriveThreadFeedPresentation(feed, null, expandedRunIds).map((entry) =>
+      deriveThreadFeedPresentation(feed, latestRun, expandedRunIds).map((entry) =>
         entry.type === "message"
           ? entry.id
           : entry.type === "run-fold"
@@ -1565,6 +1586,7 @@ describe("buildThreadFeed", () => {
       noticeId,
       `run-fold:${segmentKey}`,
       "message-final",
+      lateSubagentId,
     ]);
     expect(
       presented.find((entry) => entry.type === "run-fold" && entry.runId === segmentKey),

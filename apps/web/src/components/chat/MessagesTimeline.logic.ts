@@ -1289,7 +1289,10 @@ function groupTimelineEntriesByTurn(
         : null;
       const boundaryRunId = responseBoundaryRunId(entry);
       if (timelineEntryIsContinuationNotification(entry)) {
-        const boundaryGroup = boundaryRunId === null ? undefined : groupsByRunId.get(boundaryRunId);
+        const boundaryGroupRunId =
+          boundaryRunId === null ? null : (wakeTargetByRunId.get(boundaryRunId) ?? boundaryRunId);
+        const boundaryGroup =
+          boundaryGroupRunId === null ? undefined : groupsByRunId.get(boundaryGroupRunId);
         if (boundaryGroup !== undefined && boundaryGroup.entries.length > 0) {
           const previous = boundaryGroup.continuationSegments.at(-1);
           // Back-to-back notifications split once, after the last of them.

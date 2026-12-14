@@ -3177,7 +3177,7 @@ it.each([false, true])(
       id: string,
       run: string,
       second: number,
-      notice?: "delegated_task" | "monitor",
+      notice?: "delegated_task" | "monitor" | "system",
     ) => ({
       kind: "work" as const,
       id,
@@ -3194,7 +3194,10 @@ it.each([false, true])(
               projectedItem: {
                 item: {
                   type: "notification",
-                  source: notice === "monitor" ? { kind: notice } : { kind: notice, taskIds: [id] },
+                  source:
+                    notice === "delegated_task"
+                      ? { kind: notice, taskIds: [id] }
+                      : { kind: notice },
                   outcome: "completed",
                 },
               } as never,
@@ -3267,6 +3270,15 @@ it.each([false, true])(
       expect(rows.find((row) => row.id === "turn-fold:initial")).toMatchObject({
         label: "Worked for 14s",
       });
+      const continued = present([
+        work("stop-hook", "wake-a", 26, "system"),
+        work("read-after-hook", "wake-a", 27),
+      ]).map((row) => row.id);
+      expect(
+        continued.slice(continued.indexOf("stop-hook"), continued.indexOf("stop-hook") + 2),
+      ).toEqual(["stop-hook", "turn-fold:initial:notification:stop-hook"]);
+      expect(continued).not.toContain("read-after-hook");
+
       const intervening = answer("question", "other", 30);
       const separated = present([
         { ...intervening, message: { ...intervening.message, role: "user" } },
