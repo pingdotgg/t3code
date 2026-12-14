@@ -63,7 +63,7 @@ import { preloadWelcomeArt } from "./components/ui/WelcomeIntro";
 import { consumeInitialAppURL, restoreDraftLinkState, shouldHandleAppLink } from "./lib/appLinking";
 import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
-import { resetRootStack } from "./lib/root-stack-reset";
+import { WelcomeAfterSignOut } from "./features/connection/WelcomeRouteScreen";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
 import {
   pairingFormLinkAction,
@@ -297,22 +297,6 @@ function ConnectLaunch() {
     });
   }, [colorScheme, pending, empty, isSignedIn]);
 
-  // Signing out removes the account's environments in the background. If none are left, the app
-  // has nothing to show, so it starts over at Welcome.
-  const wasSignedIn = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clerk and the catalog change outside React; the root navigator follows them.
-  useEffect(() => {
-    if (isSignedIn) wasSignedIn.current = true;
-    if (isSignedIn !== false || !empty || !wasSignedIn.current) return;
-    wasSignedIn.current = false;
-    whenRootNavigationReady(() =>
-      resetRootStack(rootNavigationRef, (state) => {
-        const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
-        return { ...state, index: 1, routes: [home, { name: "Welcome" }] };
-      }),
-    );
-  }, [empty, isSignedIn]);
-
   return <SplashScreenCoordinator welcomePending={pending} />;
 }
 
@@ -426,6 +410,7 @@ function AppContent() {
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>
             <OverlayPortalHost />
+            {hasCloudPublicConfig() ? <WelcomeAfterSignOut /> : null}
           </SafeAreaProvider>
         </KeyboardProvider>
       </GestureHandlerRootView>
