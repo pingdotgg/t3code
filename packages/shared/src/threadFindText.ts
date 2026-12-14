@@ -111,6 +111,32 @@ interface TextTree {
   readonly children?: ReadonlyArray<TextTree>;
 }
 
+// Any character or line-boundary pattern that could trigger CommonMark, GFM autolinks/tables,
+// file-path autolinking, HTML/entities, Codex directives, insights, or line-whitespace trimming.
+const PLAIN_TEXT_DISQUALIFIER =
+  /[\u0000-\u0008\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|!@★]|(?:^|\n)(?: |[#>=+-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/i;
+
+function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
+  if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
+  const trimmed = markdown.replace(/^\n+|\n+$/g, "");
+  if (trimmed.length === 0) return [];
+  const segments: string[] = [];
+  for (const paragraph of trimmed.split(/\n{2,}/)) {
+    if (!preserveBreaks) {
+      const normalized = paragraph.replace(/\n/g, " ");
+      if (normalized.trim()) segments.push(normalized);
+      continue;
+    }
+    const lines = paragraph.split("\n");
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index]!;
+      if (!line.trim()) continue;
+      segments.push(index === 0 ? line : ` ${line}`);
+    }
+  }
+  return segments;
+}
+
 function markdownThreadFindText(
   markdown: string,
   {
@@ -129,6 +155,10 @@ function markdownThreadFindText(
     theme: "dark" | "light" | undefined;
   },
 ): string[] {
+  if (skills.length === 0) {
+    const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
+    if (fast !== null) return fast;
+  }
   const processor = userMessage
     ? userProcessor
     : lineBreaks
