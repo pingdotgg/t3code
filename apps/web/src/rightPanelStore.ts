@@ -1053,15 +1053,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               current.surfaces.some((entry) => entry.id === "subagents");
             const activeSurface = selectActiveRightPanelSurface(state.byThreadKey, ref);
             // Activating over a side chat unmounts its composer and moves typing to the main thread.
-            const conversationActive =
-              request.conversationsHidden !== true &&
-              activeSurface !== null &&
-              isConversationSurface(activeSurface);
+            const sideChatActive =
+              request.conversationsHidden !== true && activeSurface?.kind === "thread";
             opened =
               (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
                 expectedUserActionRevision &&
               !alreadyInSurfaces &&
-              !conversationActive;
+              !sideChatActive;
             // Record the union of offered ids even when refused, so an omitted child shrinking the key does not reopen.
             return automaticUpdate(state, threadKey, (thread) => ({
               ...(opened ? upsertSurface(thread, singletonSurface("subagents")) : thread),

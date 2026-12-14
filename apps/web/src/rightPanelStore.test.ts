@@ -3,6 +3,7 @@ import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { linkedThreadSurface } from "./linkedThreadSurface";
 import {
   hostRightPanel,
   isPreviewFileSurface,
@@ -308,6 +309,27 @@ describe("rightPanelStore", () => {
 
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
       "thread:side-chat-1",
+    );
+  });
+
+  it("opens subagents over a read-only linked thread tab", () => {
+    const store = useRightPanelStore.getState();
+    store.openLinkedThread(
+      refA,
+      linkedThreadSurface({
+        viaEnvironmentId: refA.environmentId,
+        environmentId: EnvironmentId.make("env-linked"),
+        threadId: ThreadId.make("remote"),
+        label: "Remote",
+        title: null,
+      }),
+    );
+    const revision = store.getUserActionRevision(refA);
+
+    store.openProactive(refA, { kind: "subagents", key: "c1" }, revision);
+
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "subagents",
     );
   });
 
