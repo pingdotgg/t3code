@@ -13,6 +13,7 @@ import { MARKDOWN_AUDIO_TAG } from "../../lib/markdown/images.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { LucideIcon } from "../../ui/index.ts";
 import { mergeClasses } from "../../ui/internal.ts";
+import { cancelDetachedMedia } from "../../lib/cancelDetachedMedia.ts";
 
 // apps/web InlineAudioPreview and its compact AudioChip: audio in chat markdown is a file chip
 // that plays in place. It loads nothing until it scrolls into view; a host file then asks its
@@ -92,6 +93,7 @@ export const AttachAudio = Mount.makeStream(
           Effect.sync(() => {
             for (const [name, listener] of listeners) audio.removeEventListener(name, listener);
             audio.pause();
+            cancelDetachedMedia(audio);
           }),
       ).pipe(
         Effect.andThen(

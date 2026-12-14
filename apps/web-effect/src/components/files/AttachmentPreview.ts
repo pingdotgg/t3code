@@ -54,6 +54,7 @@ import { RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
 import { FontPreview } from "./richPreview.ts";
 import { LiveClientHostEnvironment } from "./remoteOpen.ts";
 import { focusedClipboard } from "../../lib/ownerWindow.ts";
+import { CancelDetachedMedia } from "../../lib/cancelDetachedMedia.ts";
 
 // apps/web's AttachmentFilePreview: a sent file in the right panel, read through its asset URL.
 
@@ -668,6 +669,7 @@ export const AttachmentPreviewNoDeps = Html.component({
                                   .class("flex min-h-0 flex-1 items-center justify-center bg-black")
                                   .children(
                                     h.video
+                                      .onMount(CancelDetachedMedia({}))
                                       .attr("src", url)
                                       .attr("controls", "")
                                       .attr("playsinline", "")
@@ -681,6 +683,7 @@ export const AttachmentPreviewNoDeps = Html.component({
                                     )
                                     .children(
                                       h.audio
+                                        .onMount(CancelDetachedMedia({}))
                                         .attr("src", url)
                                         .attr("controls", "")
                                         .attr("aria-label", attachment.name)

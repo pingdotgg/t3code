@@ -7,6 +7,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer.ts";
 import { SurfaceFailure } from "./previewShared.ts";
+import { CancelDetachedMedia } from "../../lib/cancelDetachedMedia.ts";
 
 // apps/web's WorkspaceVideoPreview (its MediaVideoPlayer) and WorkspaceAudioPreview: a file that
 // fails to play says so and plays again on retry, which reloads its element.
@@ -49,6 +50,7 @@ export const MediaFilePreview = Html.component({
             .children(
               h.audio
                 .key(`audio:${model.attempt}`)
+                .onMount(CancelDetachedMedia({}))
                 .attr("src", props.url)
                 .attr("controls", "")
                 .attr("aria-label", props.name)
