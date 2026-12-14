@@ -110,6 +110,8 @@ export const discovery = {
   executable: "code-cli",
   versionArgs: ["--version"],
   authArgs: ["auth", "status"],
+  // MOA token exchange and MCode verification routinely exceed the 5s default probe timeout.
+  probeTimeoutMs: 15_000,
   parseAuth: parseMCodeAuth,
   installHint:
     "Install code-cli 0.1.27 or newer: npm install -g @ee/code-cli@latest --registry=http://r.npm.sankuai.com; then run code-cli auth login.",
