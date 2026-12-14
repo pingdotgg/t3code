@@ -32,6 +32,18 @@ import { makeChildStdio, makeTerminationError } from "./_internal/stdio.ts";
 const decodeElicitationRequest = Schema.decodeUnknownEffect(
   Schema.Union([AcpSchemaV2.CreateElicitationRequest, AcpSchemaV1.CreateElicitationRequest]),
 );
+// MCP 2025-06-18 form elicitations may omit `mode` when `requestedSchema` is present.
+function normalizeElicitationPayload(payload: unknown): unknown {
+  if (
+    Predicate.isObject(payload) &&
+    (!("mode" in payload) || payload.mode === undefined) &&
+    "requestedSchema" in payload &&
+    payload.requestedSchema != null
+  ) {
+    return { ...payload, mode: "form" };
+  }
+  return payload;
+}
 // ACP session notices postdate the pinned v1.21 and v2 alpha.3 schemas, so they arrive as unknown updates.
 const decodeNoticeUpdate = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -1014,7 +1026,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
           })),
         ),
       [CLIENT_METHODS.elicitation_create]: (payload, { requestId }) =>
-        decodeElicitationRequest(payload).pipe(
+        decodeElicitationRequest(normalizeElicitationPayload(payload)).pipe(
           Effect.mapError((cause) =>
             AcpError.AcpRequestError.invalidExtensionPayload(
               CLIENT_METHODS.elicitation_create,

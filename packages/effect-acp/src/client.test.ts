@@ -1482,3 +1482,35 @@ it.effect.each(["accept", "decline"] as const)(
       }
     }),
 );
+
+it.effect(
+  "defaults omitted mode to form on elicitation/create when requestedSchema is present",
+  () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const acp = yield* AcpClient.make(stdio);
+      const { mode: _omitted, ...modeOmittedForm } = elicitationForm;
+      const response = { action: "accept" as const, content: { choice: "yes" } };
+      yield* acp.handleElicitation((request) => {
+        assert.deepEqual(request, elicitationForm);
+        return Effect.succeed(response);
+      });
+      yield* Queue.offer(
+        input,
+        new TextEncoder().encode(
+          `${JSON.stringify({
+            jsonrpc: "2.0",
+            id: 72,
+            method: "elicitation/create",
+            params: modeOmittedForm,
+          })}\n`,
+        ),
+      );
+      const received = yield* decodeWireResponse(yield* Queue.take(output));
+      assert.deepEqual(received, {
+        jsonrpc: "2.0",
+        id: 72,
+        result: response,
+      });
+    }),
+);

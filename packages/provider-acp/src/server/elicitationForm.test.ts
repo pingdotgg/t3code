@@ -197,6 +197,75 @@ describe("parseElicitationForm", () => {
     );
     assert.isUndefined(form.content({ extras: "true", tier: "pro" }));
   });
+
+  it("parses enum/oneOf/anyOf choices with omitted type and nullable primitive type arrays", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          approval_choice: {
+            enum: ["approve", "deny"],
+            description: "Approve Google Drive mutation?",
+          },
+          titled_choice: {
+            oneOf: [
+              { const: "allow", title: "Allow once" },
+              { const: "deny", title: "Deny" },
+            ],
+          },
+          any_choice: {
+            anyOf: [
+              { const: "keep", title: "Keep" },
+              { const: "replace", title: "Replace" },
+            ],
+          },
+          reason: { type: ["string", "null"] },
+          limit: { type: ["integer", "null"] },
+          scopes: { items: { type: ["string", "null"], enum: ["read", "write"] } },
+        },
+        required: ["approval_choice", "titled_choice", "any_choice"],
+      },
+      "Confirm action",
+    );
+    assert(form !== undefined);
+    assert.deepStrictEqual(
+      form.questions.map((question) => [question.id, question.options.map((o) => o.value)]),
+      [
+        ["approval_choice", ["approve", "deny"]],
+        ["titled_choice", ["allow", "deny"]],
+        ["any_choice", ["keep", "replace"]],
+        ["reason", []],
+        ["limit", []],
+        ["scopes", ["read", "write"]],
+      ],
+    );
+    assert.deepStrictEqual(
+      form.content({
+        approval_choice: "approve",
+        titled_choice: "allow",
+        any_choice: "keep",
+        reason: "ok",
+        limit: "5",
+        scopes: ["read"],
+      }),
+      {
+        approval_choice: "approve",
+        titled_choice: "allow",
+        any_choice: "keep",
+        reason: "ok",
+        limit: 5,
+        scopes: ["read"],
+      },
+    );
+
+    // Ambiguous multi-type unions still decline rather than guessing a type.
+    assert.isUndefined(
+      parseElicitationForm(
+        { type: "object", properties: { ambiguous: { type: ["string", "number"] } } },
+        "Ambiguous",
+      ),
+    );
+  });
 });
 
 describe("withOptionalChoices", () => {

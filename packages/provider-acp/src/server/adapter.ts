@@ -10202,7 +10202,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (Option.isNone(admitted)) return yield* Effect.never;
                 return admitted.value;
               }
-              if (params.mode !== "form" || !("requestedSchema" in params)) {
+              const mode = (params as { readonly mode?: string }).mode;
+              if (
+                (mode !== undefined && mode !== "form") ||
+                !("requestedSchema" in params) ||
+                params.requestedSchema == null
+              ) {
                 return { action: "decline" } as const;
               }
               const nativeForm = flavor.extractElicitationForm?.(params);

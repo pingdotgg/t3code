@@ -106,19 +106,42 @@ function titledOption(entry: unknown): Option | undefined {
   return { label, description: text(option.description) ?? label, value: option.const };
 }
 
+function resolveFieldType(property: Readonly<Record<string, unknown>>): string | undefined {
+  if (typeof property.type === "string") return property.type;
+  if (Array.isArray(property.type)) {
+    const nonNull = property.type.filter(
+      (entry): entry is string => typeof entry === "string" && entry !== "null",
+    );
+    return nonNull.length === 1 ? nonNull[0] : undefined;
+  }
+  if (property.type !== undefined) return undefined;
+  if (property.items !== undefined) return "array";
+  if (
+    Array.isArray(property.enum) ||
+    Array.isArray(property.oneOf) ||
+    Array.isArray(property.anyOf)
+  ) {
+    return "string";
+  }
+  return undefined;
+}
+
 function parseField(
   property: Readonly<Record<string, unknown>>,
 ): { readonly field: Field; readonly options: Option[] } | undefined {
-  switch (property.type) {
+  const fieldType = resolveFieldType(property);
+  switch (fieldType) {
     case "string": {
-      // ACP treats a null `enum` or `oneOf` like an omitted one.
-      if ((property.enum ?? property.oneOf ?? undefined) === undefined) {
+      // ACP treats a null `enum`, `oneOf`, or `anyOf` like an omitted one.
+      if ((property.enum ?? property.oneOf ?? property.anyOf ?? undefined) === undefined) {
         const allowsEmpty = !(typeof property.minLength === "number" && property.minLength > 0);
         return { field: { kind: "text", allowsEmpty }, options: [] };
       }
       const options = Array.isArray(property.oneOf)
         ? choiceOptions(property.oneOf, titledOption)
-        : enumOptions(property.enum);
+        : Array.isArray(property.anyOf)
+          ? choiceOptions(property.anyOf, titledOption)
+          : enumOptions(property.enum);
       return options === undefined
         ? undefined
         : {
@@ -127,13 +150,14 @@ function parseField(
           };
     }
     case "array": {
-      // String items list plain values in `enum`; titled items list `{ const, title }` in `anyOf`.
+      // String items list plain values in `enum`; titled items list `{ const, title }` in `anyOf`/`oneOf`.
       const items = unknownRecord(property.items);
+      const itemsType = items === undefined ? undefined : resolveFieldType(items);
       const options =
-        items?.type === "string"
+        items !== undefined && itemsType === "string" && Array.isArray(items.enum)
           ? enumOptions(items.enum)
-          : items !== undefined && items.type === undefined
-            ? choiceOptions(items.anyOf, titledOption)
+          : items !== undefined && (items.type === undefined || itemsType === "string")
+            ? choiceOptions(items.anyOf ?? items.oneOf, titledOption)
             : undefined;
       if (options === undefined) return undefined;
       // The schema decode already limits counts to non-negative integers.
@@ -154,7 +178,7 @@ function parseField(
       };
     case "number":
     case "integer":
-      return { field: { kind: "number", integer: property.type === "integer" }, options: [] };
+      return { field: { kind: "number", integer: fieldType === "integer" }, options: [] };
     default:
       return undefined;
   }
