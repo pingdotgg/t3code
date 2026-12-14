@@ -161,6 +161,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
+  hasWavHeader,
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
 } from "@t3tools/provider-core/server/attachmentPrompt";
@@ -533,7 +534,7 @@ export interface AcpAdapterV2Flavor {
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
     modeState: AcpSessionModeState | undefined,
     modelState: EffectAcpSchema.SessionModelState | null | undefined,
-    options?: { readonly lastCatalogKey?: string | null },
+    options?: { readonly lastCatalogKey?: string | null; readonly supportsAudioInput?: boolean },
   ) => Effect.Effect<string | null | void>;
   readonly onUrlElicitation?: (input: {
     readonly elicitationId: string;
@@ -912,6 +913,29 @@ function acpSupportsImagePrompts(input: {
   readonly negotiatedImage?: boolean | undefined;
 }): boolean {
   return input.flavorSupportsImagePrompts === true || input.negotiatedImage === true;
+}
+
+function hasWavAudio(bytes: Buffer): boolean {
+  const riffSize = bytes.readUInt32LE(4);
+  const end = riffSize === 0xffffffff ? bytes.length : riffSize + 8;
+  let blockAlign = 0;
+  for (let offset = 12; offset + 8 <= end;) {
+    const tag = bytes.toString("latin1", offset, offset + 4);
+    const size = bytes.readUInt32LE(offset + 4);
+    offset += 8;
+    if (tag === "data") {
+      const length = size === 0xffffffff && riffSize === 0xffffffff ? end - offset : size;
+      return blockAlign > 0 && length >= blockAlign && offset + length <= end;
+    }
+    if (offset + size > end) return false;
+    if (tag === "fmt ") {
+      if (size < 16 || !bytes.readUInt16LE(offset + 2) || !bytes.readUInt32LE(offset + 4))
+        return false;
+      blockAlign = bytes.readUInt16LE(offset + 12);
+    }
+    offset += size + (size & 1);
+  }
+  return false;
 }
 
 export function acpScopedNativeId(instanceId: ProviderInstanceId, nativeId: string): string {
@@ -3077,12 +3101,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const { epoch, key } = yield* Ref.get(lastPublishedCatalogKey);
               const configOptions = yield* targetRuntime.getConfigOptions;
               const modeState = yield* targetRuntime.getModeState;
-              const modelState = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
+              const setup = yield* Ref.get(activeSessionSetup);
+              if (setup === null) return;
               const nextKey = yield* onSessionConfigurationUpdate(
                 configOptions,
                 modeState,
-                modelState,
-                { lastCatalogKey: key },
+                setup.sessionSetupResult.models,
+                {
+                  lastCatalogKey: key,
+                  supportsAudioInput:
+                    setup.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
+                },
               );
               if (nextKey === null || typeof nextKey === "string") {
                 yield* Ref.update(lastPublishedCatalogKey, (current) =>
@@ -11707,18 +11736,56 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           messageText: string,
           attachments: ReadonlyArray<ChatAttachment>,
         ) {
-          // Without image prompts the saved path already in the message text is how the agent
-          // reaches the image; a flavor's own builder checks the capabilities it is handed.
-          if (!flavor.buildAttachmentPrompt) {
-            return supportsImagePrompts ? yield* imageAttachmentBlocks(attachments) : [];
-          }
           const setup = yield* Ref.get(activeSessionSetup);
+          const promptCapabilities = setup?.initializeResult.agentCapabilities?.promptCapabilities;
+          if (!flavor.buildAttachmentPrompt) {
+            const blocks = supportsImagePrompts ? yield* imageAttachmentBlocks(attachments) : [];
+            if (promptCapabilities?.audio !== true) return blocks;
+            // Five minutes of 16 kHz mono PCM16 fits in 10 MiB. Larger files stay path-only.
+            let remaining = 10 * 1024 * 1024;
+            for (const attachment of attachments) {
+              if (
+                attachment.type !== "file" ||
+                ("source" in attachment && attachment.source?._tag === "pasted-text") ||
+                !attachment.name.toLowerCase().endsWith(".wav") ||
+                attachment.sizeBytes <= 44 ||
+                attachment.sizeBytes > remaining
+              )
+                continue;
+              const path = host.resolveAttachmentPath(attachment);
+              if (path === null) continue;
+              const bytes = yield* fileSystem
+                .stream(path, { bytesToRead: attachment.sizeBytes + 1 })
+                .pipe(
+                  Stream.takeWhile(
+                    (chunk, index) =>
+                      index > 0 ||
+                      hasWavHeader(Buffer.from(chunk.subarray(0, 12)), attachment.sizeBytes),
+                  ),
+                  Stream.runCollect,
+                  Effect.map((chunks) => Buffer.concat(chunks)),
+                  Effect.option,
+                );
+              if (Option.isNone(bytes) || bytes.value.length !== attachment.sizeBytes) continue;
+              if (!hasWavAudio(bytes.value)) continue;
+              remaining -= bytes.value.length;
+              // ACP audio has no filename, and some files in the list may be path-only.
+              if (attachments.length > 1)
+                blocks.push({ type: "text", text: `[Audio from ${path}]` });
+              blocks.push({
+                type: "audio",
+                data: bytes.value.toString("base64"),
+                mimeType: "audio/wav",
+              });
+            }
+            return blocks;
+          }
           return yield* flavor
             .buildAttachmentPrompt({
               text: messageText,
               attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
-              promptCapabilities: setup?.initializeResult.agentCapabilities?.promptCapabilities,
+              promptCapabilities,
             })
             .pipe(
               Effect.mapError(
