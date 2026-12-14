@@ -49,7 +49,7 @@ function Card(props: { readonly children: ReactNode; readonly gap?: number }) {
   return (
     <View
       layout={{ gap: props.gap ?? 12, padding: 16 }}
-      style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
+      style={{ background: theme.groupedCardGradient, cornerRadius: 10, cornerCurve: "continuous" }}
     >
       {props.children}
     </View>
@@ -73,7 +73,7 @@ function PillButton(props: {
         paddingLeft: 14,
         paddingRight: 14,
       }}
-      style={{ background: theme.subtle, cornerRadius: 18, opacity: props.disabled ? 0.45 : 1 }}
+      style={{ background: theme.subtle, cornerRadius: 10, opacity: props.disabled ? 0.45 : 1 }}
     >
       <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
         {props.label}

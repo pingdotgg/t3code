@@ -732,7 +732,7 @@ export function CommandPalette(props: {
                 width: Math.min(600, width - 32 - bounds.left - bounds.right),
                 height: Math.min(520, height - 80),
                 flexShrink: 1,
-                borderRadius: 20,
+                borderRadius: 10,
               }}
             >
               <View className="px-3 pb-2.5 pt-3.5">

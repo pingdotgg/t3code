@@ -153,7 +153,7 @@ function QuestionCard(props: {
               style={{
                 background: theme.inputBackground,
                 borderColor: theme.inputBorder,
-                cornerRadius: 12,
+                cornerRadius: 10,
               }}
             >
               <TextInput

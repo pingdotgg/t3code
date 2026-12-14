@@ -140,7 +140,7 @@ function PictureChoice(props: {
       disabled={props.disabled}
       onPress={props.onPress}
       className={cn(
-        "flex-1 justify-between gap-3 rounded-[22px] border-2 bg-grouped-card p-3 active:opacity-70",
+        "flex-1 justify-between gap-3 rounded-lg border-2 bg-grouped-card p-3 active:opacity-70",
         props.selected ? "border-primary" : "border-transparent",
       )}
     >

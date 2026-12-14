@@ -92,7 +92,7 @@ export function ThreadWorkflowGroup(props: {
   return (
     <View
       layout={{ marginTop: 6, marginBottom: 6, borderWidth: 1, overflow: "hidden" }}
-      style={{ background: theme.groupedCard, borderColor: theme.border, cornerRadius: 16 }}
+      style={{ background: theme.groupedCardGradient, borderColor: theme.border, cornerRadius: 10 }}
     >
       <View layout={{ flexDirection: "row", alignItems: "center" }}>
         <Pressable
@@ -172,7 +172,7 @@ export function ThreadWorkflowGroup(props: {
                   style={{
                     background: isSelected ? theme.primary : theme.subtle,
                     borderColor: isSelected ? theme.primary : theme.border,
-                    cornerRadius: 15,
+                    cornerRadius: 10,
                   }}
                 >
                   <Icon

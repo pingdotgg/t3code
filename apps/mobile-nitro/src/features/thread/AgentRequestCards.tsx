@@ -117,7 +117,7 @@ function Chip(props: {
       style={{
         background: props.selected ? `${theme.primary}1a` : theme.inputBackground,
         borderColor: props.selected ? theme.primary : theme.border,
-        cornerRadius: 16,
+        cornerRadius: 10,
         opacity: props.disabled ? 0.5 : 1,
       }}
     >

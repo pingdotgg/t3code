@@ -119,7 +119,7 @@ export function IssueCandidatesScreen(props: {
             <View
               key="pending"
               layout={{ height: 224 }}
-              style={{ background: theme.groupedCard, cornerRadius: 20, opacity: 0.6 }}
+              style={{ background: theme.groupedCardGradient, cornerRadius: 10, opacity: 0.6 }}
             />
           ) : (
             <View
@@ -162,7 +162,7 @@ export function IssueCandidatesScreen(props: {
           <View
             key="candidates"
             layout={{ overflow: "hidden" }}
-            style={{ background: theme.groupedCard, cornerRadius: 20 }}
+            style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
           >
             {props.candidates.map((candidate, index) => (
               <CandidateRow

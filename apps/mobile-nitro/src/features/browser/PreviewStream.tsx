@@ -511,7 +511,7 @@ function PreviewStreamDocumentView(
                 paddingTop: 12,
                 paddingBottom: 12,
               }}
-              style={{ background: theme.secondaryFill, cornerRadius: 12 }}
+              style={{ background: theme.secondaryFill, cornerRadius: 10 }}
             >
               <Text
                 fontSize={14}

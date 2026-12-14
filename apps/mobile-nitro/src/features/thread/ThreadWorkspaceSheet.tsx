@@ -54,7 +54,7 @@ export function MissingWorkspaceCard(props: {
       style={{
         background: theme.warningBackground,
         borderColor: theme.warningBorder,
-        cornerRadius: 16,
+        cornerRadius: 10,
       }}
     >
       <Text fontSize={14} fontWeight="semibold" color={theme.warningForeground}>

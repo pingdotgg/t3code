@@ -72,7 +72,7 @@ export function ConnectOnboardingScreen() {
           <View
             key="signed-out"
             layout={{ padding: 20 }}
-            style={{ background: theme.groupedCard, cornerRadius: 24 }}
+            style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
           >
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>
               {m(msg`Sign in to your T3 account to set up ${{ product: "T3 Connect" }}.`)}

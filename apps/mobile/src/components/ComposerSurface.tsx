@@ -245,7 +245,7 @@ export function useComposerChrome() {
   return {
     usesLargeControls,
     controlSize: usesLargeControls ? ("large" as const) : ("regular" as const),
-    borderRadius: usesLargeControls ? 31 : 27,
+    borderRadius: 10,
     paddingVertical: usesLargeControls ? 9 : floatingSidebarComposer ? 6 : 2,
   };
 }

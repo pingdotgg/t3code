@@ -803,7 +803,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
         layout={{ flexDirection: "row" }}
         style={{
           background: enabled ? theme.prominentAction : theme.subtleStrong,
-          cornerRadius: 12,
+          cornerRadius: 10,
           cornerCurve: "continuous",
         }}
       >
@@ -1017,7 +1017,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
               paddingTop: 4,
               paddingBottom: 4,
             }}
-            style={{ background: color ? `${color}20` : theme.groupedCard, cornerRadius: 16 }}
+            style={{ background: color ? `${color}20` : theme.groupedCard, cornerRadius: 10 }}
           >
             {color ? (
               <View
@@ -1043,7 +1043,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
             paddingTop: 4,
             paddingBottom: 4,
           }}
-          style={{ background: theme.groupedCard, cornerRadius: 16 }}
+          style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
         >
           <Icon name="tag" size={12} color={theme.foreground} />
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
@@ -1229,7 +1229,7 @@ export function PullRequestOverviewLoading(props: {
                 layout={{ height: 44 }}
                 style={{
                   background: theme.subtleStrong,
-                  cornerRadius: 12,
+                  cornerRadius: 10,
                   cornerCurve: "continuous",
                 }}
               />
@@ -1255,7 +1255,7 @@ export function PullRequestOverviewLoading(props: {
                   paddingTop: 4,
                   paddingBottom: 4,
                 }}
-                style={{ background: labelColor(label.color) ?? theme.subtle, cornerRadius: 16 }}
+                style={{ background: labelColor(label.color) ?? theme.subtle, cornerRadius: 10 }}
               >
                 <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
                   {label.name}
@@ -1305,7 +1305,7 @@ export function PullRequestOverviewLoading(props: {
             layout={{ height: 44 }}
             style={{
               background: theme.subtleStrong,
-              cornerRadius: 12,
+              cornerRadius: 10,
               cornerCurve: "continuous",
             }}
           />

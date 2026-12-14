@@ -104,7 +104,7 @@ export function ReviewCommentScreen() {
         <View
           key="preview"
           layout={{ overflow: "hidden", paddingTop: 6, paddingBottom: 6 }}
-          style={{ background: diffTheme.background, cornerRadius: 18 }}
+          style={{ background: diffTheme.background, cornerRadius: 10 }}
         >
           {lines.slice(0, PREVIEW_MAX_LINES).map((line) => (
             <View
@@ -154,7 +154,7 @@ export function ReviewCommentScreen() {
         </Text>
         <View
           key="input"
-          style={{ background: theme.groupedCard, cornerRadius: 20 }}
+          style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
         >
           <TextInput

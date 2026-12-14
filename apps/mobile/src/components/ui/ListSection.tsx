@@ -33,8 +33,8 @@ export function ListSection(props: {
       <View
         className="overflow-hidden border-continuous bg-grouped-card"
         style={{
-          borderRadius:
-            Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
+          borderRadius: MOBILE_SHAPE.radius,
+          experimental_backgroundImage: MOBILE_SHAPE.gradient,
         }}
       >
         {props.children}

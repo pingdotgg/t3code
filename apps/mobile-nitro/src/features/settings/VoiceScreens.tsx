@@ -960,7 +960,7 @@ export function CloudVoiceScreen() {
                 layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
                 style={{
                   background: sourceId === null ? theme.primary : theme.screen,
-                  cornerRadius: 12,
+                  cornerRadius: 10,
                 }}
               >
                 <Text
@@ -980,7 +980,7 @@ export function CloudVoiceScreen() {
                   layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
                   style={{
                     background: sourceId === candidate.id ? theme.primary : theme.screen,
-                    cornerRadius: 12,
+                    cornerRadius: 10,
                   }}
                 >
                   <Text

@@ -287,7 +287,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     }}
                     style={{
                       background: theme.primary,
-                      cornerRadius: 18,
+                      cornerRadius: 10,
                       opacity: canSend ? 1 : 0.4,
                     }}
                   >
@@ -350,7 +350,7 @@ export function QueuedPill(props: { readonly target: QueueTarget; readonly count
           paddingRight: 12,
           borderWidth: 1,
         }}
-        style={{ background: theme.glassFallback, cornerRadius: 22, borderColor: theme.border }}
+        style={{ background: theme.glassFallback, cornerRadius: 10, borderColor: theme.border }}
       >
         <Icon name="list.number" size={13} color={theme.foreground} />
         <Text fontSize={12} fontWeight="medium" color={theme.foreground}>

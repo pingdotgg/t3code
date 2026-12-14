@@ -320,7 +320,7 @@ function ReviewerById(props: {
       </Text>
       <View
         key="field"
-        style={{ background: theme.groupedCard, cornerRadius: 12 }}
+        style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
         layout={{ paddingLeft: 12, paddingRight: 12 }}
       >
         <TextInput

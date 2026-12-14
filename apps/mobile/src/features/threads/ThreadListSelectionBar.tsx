@@ -327,7 +327,7 @@ function ThreadListSelectionBar(props: {
   const { colorScheme } = useControlTheme();
   const [customSnoozeOpen, setCustomSnoozeOpen] = useState(false);
   const { plan, selectedCount, busy } = props;
-  const borderRadius = Platform.OS === "ios" ? 24 : MOBILE_SHAPE.toast;
+  const borderRadius = MOBILE_SHAPE.radius;
 
   const isSubset = (targetCount: number) =>
     selectedCount > 0 && targetCount > 0 && targetCount < selectedCount;

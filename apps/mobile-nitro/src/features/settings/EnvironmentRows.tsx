@@ -223,7 +223,7 @@ function PillButton(props: {
         paddingLeft: 14,
         paddingRight: 14,
       }}
-      style={{ background: primary ? theme.primary : theme.subtle, cornerRadius: 14 }}
+      style={{ background: primary ? theme.primary : theme.subtle, cornerRadius: 10 }}
     >
       {props.icon === undefined ? null : <Icon name={props.icon} size={14} color={color} />}
       <Text fontSize={15} fontWeight="semibold" color={color}>
@@ -255,7 +255,7 @@ function SquareButton(props: {
       style={{
         background: danger ? theme.dangerBackground : theme.groupedCard,
         borderColor: danger ? theme.dangerBorder : theme.inputBorder,
-        cornerRadius: 14,
+        cornerRadius: 10,
         opacity: disabled ? 0.4 : 1,
       }}
     >
@@ -278,7 +278,7 @@ function FormField(props: {
       </Text>
       <View
         layout={{ paddingLeft: 12, paddingRight: 12, borderWidth: 1 }}
-        style={{ background: theme.screen, borderColor: theme.inputBorder, cornerRadius: 12 }}
+        style={{ background: theme.screen, borderColor: theme.inputBorder, cornerRadius: 10 }}
       >
         <TextInput
           defaultValue={props.defaultValue}
@@ -492,7 +492,7 @@ export function ConnectionEnvironmentRow(props: {
                   alignItems: "center",
                   justifyContent: "center",
                 }}
-                style={{ background: theme.primary, cornerRadius: 14 }}
+                style={{ background: theme.primary, cornerRadius: 10 }}
               >
                 <Icon name="checkmark" size={13} color={theme.primaryForeground} />
                 <Text fontSize={12} fontWeight="bold" color={theme.primaryForeground}>
@@ -745,7 +745,7 @@ function Card(props: { readonly children: React.ReactNode; readonly padding?: nu
   return (
     <View
       layout={{ overflow: "hidden", gap: 12, padding: props.padding ?? 0 }}
-      style={{ background: theme.groupedCard, cornerRadius: 24 }}
+      style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
     >
       {props.children}
     </View>

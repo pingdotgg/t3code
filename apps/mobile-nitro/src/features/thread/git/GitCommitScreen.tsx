@@ -204,7 +204,7 @@ export function GitCommitScreen() {
             {m(msg("Commit message"))}
           </Text>
           <View
-            style={{ background: theme.groupedCard, cornerRadius: 16 }}
+            style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
             layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
           >
             <TextInput
@@ -255,7 +255,7 @@ export function GitCommitScreen() {
             </View>
           ) : filesError !== null ? (
             <View
-              style={{ background: theme.groupedCard, cornerRadius: 16 }}
+              style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
               layout={{ padding: 14, gap: 10 }}
             >
               <Text fontSize={14} color={theme.danger} numberOfLines={0}>

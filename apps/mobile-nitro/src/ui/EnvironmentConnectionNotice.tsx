@@ -160,7 +160,7 @@ export function EnvironmentConnectionNotice(props: {
               paddingRight: 16,
               justifyContent: "center",
             }}
-            style={{ background: theme.subtle, cornerRadius: 14 }}
+            style={{ background: theme.subtle, cornerRadius: 10 }}
           >
             <Text fontSize={15} fontWeight="semibold" color={theme.foreground}>
               {m(msg("Retry now"))}

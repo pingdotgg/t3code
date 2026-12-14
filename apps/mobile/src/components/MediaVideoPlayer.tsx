@@ -339,7 +339,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const frame = (
     <View
       collapsable={false}
-      className="overflow-hidden rounded-[10px] bg-black"
+      className="overflow-hidden rounded-lg bg-black"
       style={[
         props.expanded
           ? { flex: 1 }

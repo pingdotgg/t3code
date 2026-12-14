@@ -339,7 +339,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
               style={{
                 background: theme.glassFallback,
                 borderColor: theme.border,
-                cornerRadius: 28,
+                cornerRadius: 10,
               }}
             >
               <RoundButton icon="xmark" ink={ink} scheme={scheme} onPress={onClose} />
@@ -397,7 +397,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
             style={{
               background: theme.glassFallback,
               borderColor: theme.border,
-              cornerRadius: 28,
+              cornerRadius: 10,
             }}
           >
             <RoundButton icon="xmark" ink={ink} scheme={scheme} onPress={onClose} />

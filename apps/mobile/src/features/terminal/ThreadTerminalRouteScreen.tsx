@@ -1126,7 +1126,7 @@ function ThreadTerminal(props: {
                   onPress={handleShowKeyboard}
                   style={({ pressed }) => ({
                     bottom: 16,
-                    borderRadius: 28,
+                    borderRadius: 10,
                     opacity: pressed ? 0.72 : 1,
                     position: "absolute",
                     right: 16,
@@ -1139,7 +1139,7 @@ function ThreadTerminal(props: {
                     tintColor="transparent"
                     style={{
                       alignItems: "center",
-                      borderRadius: 24,
+                      borderRadius: 10,
                       height: 48,
                       justifyContent: "center",
                       width: 48,

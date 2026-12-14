@@ -41,7 +41,7 @@ export function Card(props: { readonly children: React.ReactNode }) {
   return (
     <View
       layout={{ gap: 10, padding: 16, borderWidth: 1 }}
-      style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
+      style={{ background: theme.cardAlt, cornerRadius: 10, borderColor: theme.border }}
     >
       {props.children}
     </View>
@@ -140,7 +140,7 @@ export function RequestField(props: {
       }}
       style={{
         background: theme.inputBackground,
-        cornerRadius: 16,
+        cornerRadius: 10,
         borderColor: theme.inputBorder,
       }}
     />
@@ -326,7 +326,7 @@ export function PendingUserInputCard(props: {
           paddingRight: 6,
           borderWidth: 1,
         }}
-        style={{ background: theme.cardAlt, cornerRadius: 26, borderColor: theme.border }}
+        style={{ background: theme.cardAlt, cornerRadius: 10, borderColor: theme.border }}
       >
         <Pressable
           onPress={() => setCollapsed(false)}
@@ -405,7 +405,7 @@ export function PendingUserInputCard(props: {
                       }}
                       style={{
                         background: selected ? `${theme.primary}1a` : theme.inputBackground,
-                        cornerRadius: 16,
+                        cornerRadius: 10,
                         borderColor: selected ? theme.primary : theme.border,
                       }}
                     >
@@ -451,7 +451,7 @@ export function PendingUserInputCard(props: {
                 }}
                 style={{
                   background: theme.inputBackground,
-                  cornerRadius: 16,
+                  cornerRadius: 10,
                   borderColor: theme.inputBorder,
                 }}
               />

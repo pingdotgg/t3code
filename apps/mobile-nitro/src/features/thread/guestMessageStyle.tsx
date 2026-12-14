@@ -30,7 +30,7 @@ export function GuestBubbleTint() {
     <View
       isUserInteractionEnabled={false}
       layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-      style={{ background: GUEST_TINT_COLOR, cornerRadius: 20 }}
+      style={{ background: GUEST_TINT_COLOR, cornerRadius: 10 }}
     />
   );
 }

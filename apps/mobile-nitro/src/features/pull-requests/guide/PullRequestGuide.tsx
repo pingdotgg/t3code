@@ -31,7 +31,7 @@ export function GuideNoticeCard(props: {
   return (
     <View
       layout={{ padding: props.compact ? 16 : 20, gap: 12 }}
-      style={{ background: theme.groupedCard, cornerRadius: 16 }}
+      style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
     >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <Icon
@@ -144,7 +144,11 @@ export function GuideStopRow(props: {
             justifyContent: "center",
             borderWidth: 1,
           }}
-          style={{ background: theme.groupedCard, cornerRadius: 16, borderColor: theme.border }}
+          style={{
+            background: theme.groupedCardGradient,
+            cornerRadius: 16,
+            borderColor: theme.border,
+          }}
         >
           <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
             {String(props.position + 1)}
@@ -233,7 +237,7 @@ export function CodeExcerpt(props: {
       layout={{ overflow: "hidden", borderWidth: 1 }}
       style={{
         background: diffTheme.background,
-        cornerRadius: 12,
+        cornerRadius: 10,
         borderColor: theme.borderSubtle,
       }}
     >

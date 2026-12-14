@@ -107,7 +107,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    * Compact UI geometry. Keep these values semantic so sidebar, palette,
    * tooltip, and toolbar controls cannot quietly drift apart.
    */
-  --control-radius: 0.5rem;
+  --control-radius: var(--radius);
   --sidebar-content-inset: 0.5rem;
   --sidebar-control-gap: 0.5rem;
   --sidebar-icon-color: color-mix(
@@ -305,12 +305,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-sidebar-row-active: var(--contrast-sidebar-row-active);
   --color-sidebar-row-selected: var(--contrast-sidebar-row-selected);
   --color-sidebar-border: var(--contrast-sidebar-border);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-xs: var(--radius);
+  --radius-sm: var(--radius);
+  --radius-md: var(--radius);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --radius-2xl: calc(var(--radius) + 8px);
-  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-xl: var(--radius);
+  --radius-2xl: var(--radius);
+  --radius-3xl: var(--radius);
+  --radius-4xl: var(--radius);
   @keyframes skeleton {
     /* The single loading-bar breath used by every skeleton: one opacity pulse
        per container, stepped so however many bars sit under it, the compositor
@@ -401,8 +403,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@utility surface-gradient {
+  background-image: var(--surface-gradient);
+}
+
 @utility surface-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
+  background-image: var(--surface-gradient);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
 
@@ -500,6 +507,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility dialog-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
+  background-image: var(--surface-gradient);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   border-color: color-mix(
@@ -541,6 +549,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     var(--popover) 18%,
     color-mix(in srgb, var(--popover) var(--glass-opacity), transparent)
   );
+  background-image: var(--surface-gradient);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   border: 1px solid
@@ -1028,7 +1037,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   [data-settings-page-scroll] div.settings-search-target-pulse,
   [data-settings-page-scroll] section.settings-search-target-pulse > div:first-child {
     animation: settings-search-target-pulse 650ms ease-in-out 2;
-    border-radius: 0.75rem;
+    border-radius: var(--radius);
   }
 
   /* The pulse is the destination indicator; without it (reduced motion), the
@@ -1197,9 +1206,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    --surface-grain note). Layered over the element's background-color, so it
    composes with bg-* utilities. */
 @utility surface-grain {
-  background-image: var(--surface-grain);
+  background-image: var(--surface-grain), var(--surface-gradient);
   background-repeat: repeat;
-  background-size: var(--surface-grain-size);
+  background-size:
+    var(--surface-grain-size),
+    100% 100%;
 }
 
 /* Suppress all transitions during theme changes */
@@ -1213,7 +1224,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 :root {
   color-scheme: light;
-  --radius: 0.5rem;
+  --radius: 0.625rem;
+  --surface-gradient: linear-gradient(to bottom, rgb(255 255 255 / 8%), rgb(0 0 0 / 6%));
   --background: var(--color-zinc-25);
   --app-chrome-background: var(--background);
   --toolbar-background: var(--app-chrome-background);
@@ -1548,7 +1560,7 @@ html[data-theme-token-probe] *::after {
   overflow: hidden;
   padding: 0.2rem 0.45rem;
   border: 1px solid color-mix(in oklab, var(--ring) 48%, var(--contrast-border));
-  border-radius: 0.4rem;
+  border-radius: var(--radius);
   background: var(--popover);
   box-shadow: 0 4px 16px rgb(0 0 0 / 24%);
   color: var(--contrast-popover-foreground);
@@ -1912,9 +1924,11 @@ html[data-theme-id="t3-chat"] {
 }
 
 body {
-  background-image: var(--surface-grain);
+  background-image: var(--surface-grain), var(--surface-gradient);
   background-repeat: repeat;
-  background-size: var(--surface-grain-size);
+  background-size:
+    var(--surface-grain-size),
+    100% 100%;
 }
 
 pre,
@@ -2338,7 +2352,7 @@ code {
   max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--contrast-border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius);
   background: var(--muted);
   padding: 0.8rem 0.9rem;
   scrollbar-width: thin;
@@ -2737,7 +2751,7 @@ code {
 .composer-tiptap .ProseMirror-selectednode {
   outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
-  border-radius: 6px;
+  border-radius: var(--radius);
 }
 
 .composer-tiptap .composer-chip-range-selected {
@@ -2748,7 +2762,7 @@ code {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: Highlight;
   opacity: 0.3;
   pointer-events: none;

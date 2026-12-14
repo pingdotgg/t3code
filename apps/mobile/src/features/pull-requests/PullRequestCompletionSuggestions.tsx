@@ -76,7 +76,7 @@ export function PullRequestCompletionSuggestions({
     <GlassSurface
       glassEffectStyle="clear"
       tintColorClassName="accent-glass-surface"
-      style={{ borderRadius: 16, overflow: "hidden" }}
+      style={{ borderRadius: 10, overflow: "hidden" }}
     >
       {completions.candidates.length > 0 ? (
         <ScrollView

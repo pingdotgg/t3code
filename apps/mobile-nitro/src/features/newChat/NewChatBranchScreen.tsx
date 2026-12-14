@@ -171,7 +171,7 @@ function BranchRow(props: {
       <View
         layout={{ overflow: "hidden" }}
         style={{
-          background: theme.groupedCard,
+          background: theme.groupedCardGradient,
           cornerRadius: props.first || props.last ? 24 : 0,
           maskedCorners: [
             ...(props.first ? (["topLeft", "topRight"] as const) : []),

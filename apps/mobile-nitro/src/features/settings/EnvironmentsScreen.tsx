@@ -40,7 +40,7 @@ export function EnvironmentsScreen() {
     <View
       key={key}
       layout={{ overflow: "hidden" }}
-      style={{ background: theme.groupedCard, cornerRadius: 24 }}
+      style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
     >
       {items.map((presentation, index) => (
         <Fragment key={presentation.entry.target.environmentId}>
@@ -122,11 +122,11 @@ export function EnvironmentsScreen() {
               paddingTop: 32,
               paddingBottom: 32,
             }}
-            style={{ background: theme.groupedCard, cornerRadius: 24 }}
+            style={{ background: theme.groupedCardGradient, cornerRadius: 24 }}
           >
             <View
               layout={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}
-              style={{ background: theme.subtle, cornerRadius: 16 }}
+              style={{ background: theme.subtle, cornerRadius: 10 }}
             >
               <Icon
                 name="point.3.connected.trianglepath.dotted"

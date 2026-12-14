@@ -268,7 +268,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
               paddingTop: 32,
               paddingBottom: 32,
             }}
-            style={{ background: theme.groupedCard, cornerRadius: 24 }}
+            style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
           >
             <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
               {m(msg("No projects yet"))}

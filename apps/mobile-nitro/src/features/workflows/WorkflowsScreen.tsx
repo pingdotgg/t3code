@@ -95,7 +95,7 @@ function FilterChip(props: {
       style={{
         background: props.selected ? theme.primary : theme.subtle,
         borderColor: props.selected ? theme.primary : theme.border,
-        cornerRadius: 16,
+        cornerRadius: 10,
       }}
     >
       <Text

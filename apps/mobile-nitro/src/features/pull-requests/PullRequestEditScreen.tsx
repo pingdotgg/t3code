@@ -145,7 +145,7 @@ export function PullRequestEditScreen() {
         <PullRequestCompletionSuggestions key="completions" completions={completions} />
         <View
           key="input"
-          style={{ background: theme.groupedCard, cornerRadius: 20 }}
+          style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
         >
           {original === null ? (

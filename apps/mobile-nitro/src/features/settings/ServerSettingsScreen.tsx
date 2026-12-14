@@ -361,7 +361,7 @@ function BranchNamingSettings(props: {
           </Text>
           <View
             layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6 }}
-            style={{ background: theme.inputBackground, cornerRadius: 12 }}
+            style={{ background: theme.inputBackground, cornerRadius: 10 }}
           >
             <TextInput
               defaultValue={props.prefix ?? ""}
@@ -393,7 +393,7 @@ function BranchNamingSettings(props: {
           </Text>
           <View
             layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 8, paddingBottom: 8 }}
-            style={{ background: theme.inputBackground, cornerRadius: 12 }}
+            style={{ background: theme.inputBackground, cornerRadius: 10 }}
           >
             <TextInput
               defaultValue={props.instructions ?? ""}

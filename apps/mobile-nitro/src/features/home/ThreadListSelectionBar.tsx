@@ -293,7 +293,7 @@ export function ThreadListSelectionBar(props: {
         style={{
           background: theme.composerSurface,
           borderColor: theme.composerBorder,
-          cornerRadius: 22,
+          cornerRadius: 10,
           boxShadow: Application.supportsShadows
             ? [{ offsetX: 0, offsetY: 4, blurRadius: 16, color: theme.composerShadow }]
             : undefined,
@@ -372,7 +372,7 @@ export function ThreadListSelectionBar(props: {
             }}
             style={{
               background: primaryMeta.disabled ? theme.subtleStrong : theme.primary,
-              cornerRadius: 21,
+              cornerRadius: 10,
             }}
           >
             <Icon
@@ -413,7 +413,7 @@ export function ThreadListSelectionBar(props: {
             }}
             style={{
               background: secondaryEnabled ? theme.secondaryButton : theme.subtleStrong,
-              cornerRadius: 21,
+              cornerRadius: 10,
             }}
           >
             <Icon
@@ -459,7 +459,7 @@ export function ThreadListSelectionBar(props: {
             style={{
               background:
                 !busy && moreItems.length > 0 ? theme.secondaryButton : theme.subtleStrong,
-              cornerRadius: 21,
+              cornerRadius: 10,
             }}
           >
             <Icon

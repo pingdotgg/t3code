@@ -85,7 +85,7 @@ function HeightSketch(props: { readonly sameHeight: boolean }) {
   return (
     <View
       layout={{ gap: 4, padding: 8 }}
-      style={{ background: theme.screen, cornerRadius: 12, cornerCurve: "continuous" }}
+      style={{ background: theme.screen, cornerRadius: 10, cornerCurve: "continuous" }}
     >
       {SKETCH_ROWS.map(({ key, lines }) => (
         <View
@@ -129,8 +129,8 @@ function HeightChoiceCard(props: {
       onPress={props.onPress}
       layout={{ flex: 1, justifyContent: "space-between", gap: 10, padding: 12, borderWidth: 2 }}
       style={{
-        background: theme.groupedCard,
-        cornerRadius: 20,
+        background: theme.groupedCardGradient,
+        cornerRadius: 10,
         cornerCurve: "continuous",
         borderColor: props.selected ? theme.primary : theme.screenClear,
       }}
@@ -360,8 +360,8 @@ export function ThreadRowsScreen() {
                   borderWidth: 1,
                 }}
                 style={{
-                  background: theme.groupedCard,
-                  cornerRadius: 16,
+                  background: theme.groupedCardGradient,
+                  cornerRadius: 10,
                   borderColor: active ? theme.primary : theme.screenClear,
                 }}
               >

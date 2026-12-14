@@ -647,7 +647,7 @@ export function ThreadArrangementSheet() {
             style={{
               background: theme.screen,
               borderColor: theme.border,
-              cornerRadius: 12,
+              cornerRadius: 10,
               boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 16, color: theme.composerShadow }],
             }}
           >

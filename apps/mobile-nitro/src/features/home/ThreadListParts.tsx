@@ -234,7 +234,7 @@ export function ListEmptyCard(props: { readonly title: string; readonly detail: 
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}>
       <View
         layout={{ padding: 20 }}
-        style={{ background: theme.card, borderColor: theme.border, cornerRadius: 22 }}
+        style={{ background: theme.card, borderColor: theme.border, cornerRadius: 10 }}
       >
         <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
           {props.title}

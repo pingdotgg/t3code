@@ -59,7 +59,7 @@ function AdoptMovedThread(props: {
   return (
     <View
       layout={{ gap: 8, padding: 12, borderWidth: 1 }}
-      style={{ background: theme.screen, borderColor: theme.borderSubtle, cornerRadius: 12 }}
+      style={{ background: theme.screen, borderColor: theme.borderSubtle, cornerRadius: 10 }}
     >
       <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
         {m(msg("This thread was moved here over a limited link"))}
@@ -204,7 +204,7 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
   return (
     <View
       layout={{ gap: 8, padding: 12, borderWidth: 1 }}
-      style={{ background: theme.screen, borderColor: theme.borderSubtle, cornerRadius: 12 }}
+      style={{ background: theme.screen, borderColor: theme.borderSubtle, cornerRadius: 10 }}
     >
       <Text
         fontSize={14}

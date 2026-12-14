@@ -9,7 +9,7 @@ export function ReadOnlyComposerBar(props: { readonly children: ReactNode }) {
   return (
     // The Button's pill radius plus the 8px + 1px border inset, so its corner runs concentric.
     // Fixed rather than rounded-full: large text would otherwise grow the curve into the text.
-    <View className="flex-row items-center gap-3 rounded-[31px] android:rounded-[33px] border border-border-subtle bg-card-alt py-2 pe-2 ps-4">
+    <View className="flex-row items-center gap-3 rounded-lg border border-border-subtle bg-card-alt py-2 pe-2 ps-4">
       {props.children}
     </View>
   );

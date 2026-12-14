@@ -111,7 +111,10 @@ type TimelineThemeStyles = {
     readonly cornerRadius: number;
     readonly borderColor: string;
   };
-  readonly card: { readonly background: string; readonly cornerRadius: number };
+  readonly card: {
+    readonly background: Theme["groupedCardGradient"];
+    readonly cornerRadius: number;
+  };
 };
 
 const timelineStyleCache = new WeakMap<Theme, TimelineThemeStyles>();
@@ -125,7 +128,7 @@ function timelineStyles(theme: Theme): TimelineThemeStyles {
         cornerRadius: 16,
         borderColor: theme.separator,
       },
-      card: { background: theme.groupedCard, cornerRadius: 16 },
+      card: { background: theme.groupedCardGradient, cornerRadius: 10 },
     };
     timelineStyleCache.set(theme, cached);
   }

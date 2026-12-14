@@ -1,7 +1,6 @@
 export const MOBILE_SHAPE = {
-  group: { ios: 24, android: 28 },
-  toast: 26,
-  glass: 32,
+  radius: 10,
+  gradient: "linear-gradient(to bottom, rgba(255,255,255,0.05), rgba(0,0,0,0.03))",
 } as const;
 
 export const MOBILE_MOTION = {

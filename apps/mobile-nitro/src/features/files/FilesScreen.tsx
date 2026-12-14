@@ -87,7 +87,7 @@ function EntryRow(props: Rows["entry"]) {
         }}
         style={{
           background: selected ? theme.splitSelection : theme.screenClear,
-          cornerRadius: 12,
+          cornerRadius: 10,
           cornerCurve: "continuous",
         }}
       >

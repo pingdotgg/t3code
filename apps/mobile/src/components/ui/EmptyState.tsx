@@ -36,7 +36,7 @@ export function EmptyState(props: {
   }
 
   return (
-    <View className="rounded-[22px] border border-border bg-card p-5">
+    <View className="rounded-lg border border-border bg-card p-5">
       <Text textRole="headline" className="font-t3-bold text-foreground">
         {props.title}
       </Text>

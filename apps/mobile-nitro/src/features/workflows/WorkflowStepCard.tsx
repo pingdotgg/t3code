@@ -119,7 +119,7 @@ export function Card(props: { readonly tone?: "input" | "failed"; readonly child
   return (
     <View
       layout={{ gap: 8, padding: 16, borderWidth: 1 }}
-      style={{ background: colors.background, borderColor: colors.border, cornerRadius: 16 }}
+      style={{ background: colors.background, borderColor: colors.border, cornerRadius: 10 }}
     >
       {props.children}
     </View>

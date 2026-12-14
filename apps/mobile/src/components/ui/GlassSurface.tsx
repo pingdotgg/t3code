@@ -51,7 +51,7 @@ export function GlassSurface({
   const supportsGlass = Platform.OS === "ios" && isGlassEffectAPIAvailable();
   const hasShadow = chrome !== "none" && Platform.OS !== "android";
   const surfaceStyle: ViewStyle = {
-    borderRadius: MOBILE_SHAPE.glass,
+    borderRadius: MOBILE_SHAPE.radius,
     overflow: "hidden",
     shadowColor: hasShadow ? "#000000" : "transparent",
     shadowOpacity: hasShadow ? (isDarkMode ? 0.22 : 0.08) : 0,
@@ -96,6 +96,13 @@ export function GlassSurface({
       style={[surfaceStyle, style]}
     >
       <GlassBackdrop fallbackColor={fallbackColor} />
+      {chrome !== "none" && (
+        <View
+          pointerEvents="none"
+          className="absolute inset-0"
+          style={{ experimental_backgroundImage: MOBILE_SHAPE.gradient }}
+        />
+      )}
       {children}
     </View>
   );

@@ -152,7 +152,7 @@ export const PullRequestAvatar = memo(function PullRequestAvatar(props: {
   return (
     <View
       layout={avatarFallbackLayout(props.size)}
-      style={{ background: theme.groupedCard, cornerRadius: props.size / 2 }}
+      style={{ background: theme.groupedCardGradient, cornerRadius: props.size / 2 }}
     >
       <Text fontSize={props.size * 0.45} fontWeight="medium" color={theme.secondary}>
         {props.actor ? ([...props.actor.login][0]?.toUpperCase() ?? "?") : "?"}

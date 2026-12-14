@@ -24,7 +24,7 @@ export function ReadOnlyComposerBar(props: { readonly children: ReactNode }) {
       style={{
         background: theme.cardAlt,
         borderColor: theme.borderSubtle,
-        cornerRadius: 31,
+        cornerRadius: 10,
       }}
     >
       {props.children}

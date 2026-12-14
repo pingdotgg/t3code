@@ -171,7 +171,7 @@ export function UsageLimitRecoveryCard(props: {
       style={{
         background: theme.screen,
         borderColor: `${theme.warningForeground}40`,
-        cornerRadius: 12,
+        cornerRadius: 10,
       }}
     >
       {chatGptLimit ? (

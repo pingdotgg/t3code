@@ -311,7 +311,7 @@ export function AttachmentFileCard(props: {
         overflow: "hidden",
         borderWidth: 1,
       }}
-      style={{ background: theme.card, borderColor: theme.border, cornerRadius: 12 }}
+      style={{ background: theme.card, borderColor: theme.border, cornerRadius: 10 }}
     >
       <Pressable
         onPress={() => open(attachment)}

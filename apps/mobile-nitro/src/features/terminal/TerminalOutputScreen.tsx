@@ -80,7 +80,7 @@ export function TerminalOutputScreen() {
         <View
           key="lines"
           layout={{ overflow: "hidden" }}
-          style={{ background: theme.groupedCard, cornerRadius: 12 }}
+          style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
         >
           {lines.map((line, index) => {
             const selected = index >= range.start && index <= range.end;

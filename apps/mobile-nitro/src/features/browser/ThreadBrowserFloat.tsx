@@ -100,7 +100,7 @@ function FloatingBrowserPlayer(props: {
       style={{
         background: theme.sheet,
         borderColor: theme.border,
-        cornerRadius: 16,
+        cornerRadius: 10,
       }}
     >
       <Pressable onPress={props.onOpen} layout={{ flex: 1 }}>

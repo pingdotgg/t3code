@@ -131,7 +131,7 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
 
   return (
     <View
-      className="w-full overflow-hidden rounded-[16px] border border-continuous"
+      className="w-full overflow-hidden rounded-lg border border-continuous"
       style={{
         backgroundColor: props.colors.background,
         borderColor: props.colors.border,

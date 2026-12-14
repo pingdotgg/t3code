@@ -31,7 +31,7 @@ export function PrimaryButton(props: {
       }}
       style={{
         background: props.enabled ? (props.color ?? theme.primary) : theme.groupedCard,
-        cornerRadius: 25,
+        cornerRadius: 10,
       }}
     >
       {props.icon === undefined ? null : <Icon name={props.icon} size={17} color={foreground} />}
@@ -47,7 +47,7 @@ export function CardGroup(props: { readonly children: ReactNode }) {
   const theme = useTheme();
   const rows = Children.toArray(props.children);
   return (
-    <View style={{ background: theme.groupedCard, cornerRadius: 22 }}>
+    <View style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}>
       {rows.map((row, index) => (
         <Fragment key={isValidElement(row) ? row.key : null}>
           {index === 0 ? null : (

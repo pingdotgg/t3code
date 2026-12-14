@@ -36,7 +36,7 @@ function FeedbackCard(props: {
   return (
     <View
       layout={{ gap: 8, padding: 16 }}
-      style={{ background: theme.card, cornerRadius: 20, cornerCurve: "continuous" }}
+      style={{ background: theme.card, cornerRadius: 10, cornerCurve: "continuous" }}
     >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <Text fontSize={14} color={theme.foreground} numberOfLines={0} layout={{ flex: 1 }}>

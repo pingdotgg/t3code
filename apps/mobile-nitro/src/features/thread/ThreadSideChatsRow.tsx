@@ -111,7 +111,7 @@ export function ThreadSideChatsRow(props: {
                     paddingLeft: 10,
                     paddingRight: 10,
                   }}
-                  style={{ background: theme.subtle, cornerRadius: 13 }}
+                  style={{ background: theme.subtle, cornerRadius: 10 }}
                 >
                   {needs === null ? null : (
                     <View

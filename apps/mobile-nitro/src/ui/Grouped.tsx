@@ -22,7 +22,7 @@ export function GroupedSection(props: {
       )}
       <View
         layout={{ overflow: "hidden" }}
-        style={{ background: theme.groupedCard, cornerRadius: 24 }}
+        style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
       >
         {rows.map((row, index) => (
           // Children.toArray gives each row a stable key.

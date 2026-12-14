@@ -264,7 +264,7 @@ function RailItemView(props: RailRowMap["rail"]) {
         layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
         style={{
           background: props.selected ? theme.groupedCard : theme.screenClear,
-          cornerRadius: 12,
+          cornerRadius: 10,
           cornerCurve: "continuous",
         }}
       >
@@ -333,7 +333,7 @@ function ModelRowView(props: MainRowMap["model"]) {
         }}
         style={{
           background: props.selected ? theme.groupedCard : theme.screenClear,
-          cornerRadius: 12,
+          cornerRadius: 10,
           cornerCurve: "continuous",
         }}
       >
@@ -600,8 +600,8 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
       </View>
       <View
         style={{
-          background: theme.groupedCard,
-          cornerRadius: 16,
+          background: theme.groupedCardGradient,
+          cornerRadius: 10,
           cornerCurve: "continuous",
         }}
       >

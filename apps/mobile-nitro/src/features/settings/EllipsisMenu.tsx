@@ -29,7 +29,7 @@ export function EllipsisMenu(props: {
         justifyContent: "center",
       }}
       style={{
-        ...(pill ? { background: theme.secondaryButton, cornerRadius: 18 } : {}),
+        ...(pill ? { background: theme.secondaryButton, cornerRadius: 10 } : {}),
         opacity: disabled ? 0.5 : 1,
       }}
     >

@@ -62,7 +62,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
         paddingTop: 10,
         paddingBottom: 10,
       }}
-      style={{ background: theme.userBubble, cornerRadius: 18 }}
+      style={{ background: theme.userBubble, cornerRadius: 10 }}
     >
       <Text fontSize={14} color={theme.userBubbleForeground} numberOfLines={0}>
         {entry.message.text}
@@ -86,7 +86,7 @@ function FailureCard(props: {
       style={{
         background: theme.dangerBackground,
         borderColor: theme.dangerBorder,
-        cornerRadius: 16,
+        cornerRadius: 10,
       }}
     >
       <Text fontSize={14} fontWeight="medium" color={theme.danger}>
@@ -252,7 +252,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           gap: 2,
           borderWidth: 1,
         }}
-        style={{ background: theme.glassFallback, borderColor: theme.border, cornerRadius: 22 }}
+        style={{ background: theme.glassFallback, borderColor: theme.border, cornerRadius: 10 }}
       >
         <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
           {m(msg("Read-only"))}

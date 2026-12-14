@@ -490,7 +490,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             paddingTop: 8,
             paddingBottom: 8,
           }}
-          style={{ background: theme.groupedCard, cornerRadius: 28 }}
+          style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
         >
           <Text
             fontSize={15}

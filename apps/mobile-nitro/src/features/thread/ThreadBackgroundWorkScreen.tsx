@@ -201,7 +201,7 @@ export function BackgroundWorkLine(props: {
         paddingRight: 6,
         borderWidth: 1,
       }}
-      style={{ background: theme.glassFallback, cornerRadius: 22, borderColor: theme.border }}
+      style={{ background: theme.glassFallback, cornerRadius: 10, borderColor: theme.border }}
     >
       <Pressable
         onPress={() => navigation.push("ThreadBackgroundWork", props.threadRef)}

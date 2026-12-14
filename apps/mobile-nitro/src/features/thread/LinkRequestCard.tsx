@@ -403,7 +403,7 @@ function LinkRequestSheet(props: {
           style={{
             background: theme.warningBackground,
             borderColor: theme.warningBorder,
-            cornerRadius: 12,
+            cornerRadius: 10,
           }}
         >
           <Text fontSize={14} fontWeight="bold" color={theme.warningForeground}>

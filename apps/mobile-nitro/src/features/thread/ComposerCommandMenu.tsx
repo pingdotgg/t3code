@@ -876,7 +876,7 @@ function MenuPopover(props: {
   return (
     <View
       style={{
-        cornerRadius: 16,
+        cornerRadius: 10,
         ...(Platform.OS === "android"
           ? { background: theme.glassFallback, borderWidth: 1, borderColor: theme.border }
           : {}),

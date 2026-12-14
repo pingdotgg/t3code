@@ -6,7 +6,7 @@ export type { FormFieldProps, FormSectionProps } from "./FormSection.types";
 
 export function FormSection(props: FormSectionProps) {
   return (
-    <View className="gap-2 rounded-[18px] border border-border bg-card p-4">
+    <View className="gap-2 rounded-lg border border-border bg-card p-4">
       <Text className="text-2xs font-t3-bold tracking-[1px] uppercase text-foreground-secondary">
         {props.title}
       </Text>
@@ -16,5 +16,5 @@ export function FormSection(props: FormSectionProps) {
 }
 
 export function FormField({ label: _label, ...props }: FormFieldProps) {
-  return <TextInput {...props} className="rounded-[18px]" />;
+  return <TextInput {...props} className="rounded-lg" />;
 }

@@ -169,7 +169,7 @@ export function AddEnvironmentScreen() {
           key="scan"
           onPress={cameraActive ? () => undefined : () => void scanPress()}
           layout={{ height: SCAN_CARD_HEIGHT, overflow: "hidden" }}
-          style={{ background: light ? "#e4e4e7" : "#1a1a1a", cornerRadius: 26 }}
+          style={{ background: light ? "#e4e4e7" : "#1a1a1a", cornerRadius: 10 }}
         >
           {cameraActive ? (
             <QrScanner
@@ -226,9 +226,9 @@ export function AddEnvironmentScreen() {
           <View
             layout={{ overflow: "hidden", borderWidth: 1 }}
             style={{
-              background: theme.groupedCard,
+              background: theme.groupedCardGradient,
               borderColor: error === null ? theme.screenClear : theme.danger,
-              cornerRadius: 26,
+              cornerRadius: 10,
             }}
           >
             <PairingInputRow

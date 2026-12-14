@@ -62,7 +62,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   const gt = useGT();
   const { fontScale } = useWindowDimensions();
   const { colorScheme } = useControlTheme();
-  const borderRadius = Platform.OS === "ios" ? 28 : MOBILE_SHAPE.toast;
+  const borderRadius = MOBILE_SHAPE.radius;
   const { onCollapsedHeightChange } = props;
   // Explicit single-line notices reserve the action's width and truncate the text.
   const inlineAction = props.singleLine || (!props.description && fontScale < 1.5);

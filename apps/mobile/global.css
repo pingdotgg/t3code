@@ -15,8 +15,18 @@
   }
 }
 
-/* ─── Typography ────────────────────────────────────────────────────── */
+/* ─── Shape and typography ────────────────────────────────────────────────────── */
 @theme {
+  --radius: 10px;
+  --radius-xs: 10px;
+  --radius-sm: 10px;
+  --radius-md: 10px;
+  --radius-lg: 10px;
+  --radius-xl: 10px;
+  --radius-2xl: 10px;
+  --radius-3xl: 10px;
+  --radius-4xl: 10px;
+
   /* Defaults only: the font preference swaps these at runtime (src/lib/fontFamilies.ts). */
   --font-sans: "DMSans-Regular";
   --font-medium: "DMSans-Medium";

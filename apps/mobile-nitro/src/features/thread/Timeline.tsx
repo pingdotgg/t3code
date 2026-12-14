@@ -336,7 +336,7 @@ const ACTIVITY_GROUP_END = { paddingLeft: 20, paddingRight: 16, paddingBottom: 4
 const SENT_MESSAGE_OUTER = { paddingLeft: 16, paddingRight: 16, paddingBottom: 4 } as const;
 
 interface TimelineThemeStyles {
-  readonly userBubble: { readonly background: string; readonly cornerRadius: 20 };
+  readonly userBubble: { readonly background: string; readonly cornerRadius: 10 };
   readonly divider: { readonly background: string };
   readonly skeletonIcon: { readonly background: string; readonly cornerRadius: 4 };
   readonly skeletonBar: { readonly background: string; readonly cornerRadius: 5 };
@@ -346,7 +346,7 @@ function getTimelineThemeStyles(theme: Theme): TimelineThemeStyles {
   let cached = timelineThemeStyles.get(theme);
   if (cached === undefined) {
     cached = {
-      userBubble: { background: theme.userBubble, cornerRadius: 20 },
+      userBubble: { background: theme.userBubble, cornerRadius: 10 },
       divider: { background: theme.borderSubtle },
       skeletonIcon: { background: theme.subtleStrong, cornerRadius: 4 },
       skeletonBar: { background: theme.subtleStrong, cornerRadius: 5 },
@@ -1240,7 +1240,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
       <View
         layout={{ gap: 12, padding: 16, borderWidth: 1 }}
-        style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
+        style={{ background: theme.cardAlt, cornerRadius: 10, borderColor: theme.border }}
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text fontSize={16} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>

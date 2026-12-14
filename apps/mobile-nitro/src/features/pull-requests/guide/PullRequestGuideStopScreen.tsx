@@ -142,7 +142,11 @@ export function PullRequestGuideStopScreen() {
         <View
           key="attention"
           layout={{ padding: 16, gap: 12, borderWidth: 1 }}
-          style={{ background: theme.groupedCard, cornerRadius: 12, borderColor: theme.border }}
+          style={{
+            background: theme.groupedCardGradient,
+            cornerRadius: 10,
+            borderColor: theme.border,
+          }}
         >
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Icon name="eye" size={17} color={theme.iconMuted} />
@@ -196,7 +200,7 @@ export function PullRequestGuideStopScreen() {
             <View key={marker} layout={{ flexDirection: "row", gap: 12 }}>
               <View
                 layout={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
-                style={{ background: theme.groupedCard, cornerRadius: 8 }}
+                style={{ background: theme.groupedCardGradient, cornerRadius: 8 }}
               >
                 <Text fontSize={12} fontWeight="semibold" color={theme.foreground}>
                   {marker}

@@ -649,7 +649,7 @@ export function ThreadStatusPills(props: {
           paddingRight: 12,
           borderWidth: 1,
         }}
-        style={{ background: theme.glassFallback, cornerRadius: 22, borderColor: theme.border }}
+        style={{ background: theme.glassFallback, cornerRadius: 10, borderColor: theme.border }}
       >
         <Icon
           name="person.2"

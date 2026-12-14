@@ -10,7 +10,7 @@ export function PaneListItem(props: PaneListItemProps) {
       accessibilityRole="button"
       accessibilityState={{ selected: props.selected }}
       className={cn(
-        "mt-1 min-h-12 justify-center rounded-[20px] px-3 py-2 active:bg-subtle",
+        "mt-1 min-h-12 justify-center rounded-lg px-3 py-2 active:bg-subtle",
         props.selected && "bg-subtle-strong",
       )}
       onPress={props.onPress}

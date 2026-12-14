@@ -26,7 +26,7 @@ export function FilterChips<Value extends string>(props: {
             key={option.value}
             onPress={() => props.onSelect(option.value)}
             layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6 }}
-            style={{ background: on ? theme.foreground : theme.groupedCard, cornerRadius: 15 }}
+            style={{ background: on ? theme.foreground : theme.groupedCard, cornerRadius: 10 }}
           >
             <Text fontSize={14} fontWeight="semibold" color={on ? theme.screen : theme.foreground}>
               {option.label}
@@ -72,7 +72,7 @@ export function StatePill(props: {
         paddingTop: 5,
         paddingBottom: 5,
       }}
-      style={{ background: props.color, cornerRadius: 14 }}
+      style={{ background: props.color, cornerRadius: 10 }}
     >
       <Icon name={props.icon} size={14} color={theme.primaryForeground} />
       <Text fontSize={14} fontWeight="semibold" color={theme.primaryForeground}>

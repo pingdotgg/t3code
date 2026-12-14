@@ -139,7 +139,7 @@ export function ThreadGuestShareScreen() {
                 style={{
                   background: theme.inputBackground,
                   borderColor: theme.inputBorder,
-                  cornerRadius: 16,
+                  cornerRadius: 10,
                 }}
               >
                 <Text fontSize={14} color={theme.foreground} numberOfLines={3}>

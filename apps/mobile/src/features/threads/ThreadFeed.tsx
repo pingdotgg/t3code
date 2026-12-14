@@ -1118,7 +1118,7 @@ function UserMessageMedia(props: {
   ];
   return collage ? (
     <View
-      className="overflow-hidden rounded-[20px] bg-border"
+      className="overflow-hidden rounded-lg bg-border"
       style={{ width: 320, maxWidth: "100%", alignSelf: "flex-end", gap: StyleSheet.hairlineWidth }}
     >
       {media.length === 3 ? (
@@ -1144,7 +1144,7 @@ function UserMessageMedia(props: {
             </View>
           ))
       )}
-      <View pointerEvents="none" className="absolute inset-0 rounded-[20px] border border-border" />
+      <View pointerEvents="none" className="absolute inset-0 rounded-lg border border-border" />
     </View>
   ) : (
     <View className="items-end gap-2">
@@ -1152,14 +1152,11 @@ function UserMessageMedia(props: {
         <View
           // oxlint-disable-next-line react/no-array-index-key -- delivery re-ids attachments; a new key would remount the media
           key={index}
-          className="overflow-hidden rounded-[20px]"
+          className="overflow-hidden rounded-lg"
           style={{ width: item.image ? undefined : 320, maxWidth: "100%" }}
         >
           {item.content}
-          <View
-            pointerEvents="none"
-            className="absolute inset-0 rounded-[20px] border border-border"
-          />
+          <View pointerEvents="none" className="absolute inset-0 rounded-lg border border-border" />
         </View>
       ))}
     </View>
@@ -1281,7 +1278,7 @@ function MessageAttachmentList(props: {
         attachmentId={attachment.id}
         name={attachment.name}
         mimeType={attachment.mimeType}
-        className="mt-1.5 aspect-[1.3] w-full rounded-[18px] bg-subtle-strong"
+        className="mt-1.5 aspect-[1.3] w-full rounded-lg bg-subtle-strong"
         onPressPreview={props.onPressPreview}
       />
     ) : isFileAttachment(attachment) ? (
@@ -1869,7 +1866,7 @@ function ThreadAutomationMessageRow(props: {
   return (
     <View className="mb-2 items-end">
       <View
-        className="min-w-0 rounded-[20px]"
+        className="min-w-0 rounded-lg"
         style={{
           backgroundColor: props.bubbleColor,
           maxWidth: props.bubbleMaxWidth,
@@ -2609,7 +2606,7 @@ function renderFeedEntry(
           ) : null}
           {hasBubble ? (
             <View
-              className="min-w-0 rounded-[20px]"
+              className="min-w-0 rounded-lg"
               style={{
                 backgroundColor: userBubbleColor,
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
@@ -2649,7 +2646,7 @@ function renderFeedEntry(
                         attachmentId={attachment.uploadedAttachmentId}
                         name={attachment.name}
                         mimeType={attachment.mimeType}
-                        className="h-[140px] w-[180px] rounded-[14px]"
+                        className="h-[140px] w-[180px] rounded-lg"
                         onPressPreview={props.onPressPreview}
                       />
                     ) : attachment.type === "image" ? (
@@ -2671,7 +2668,7 @@ function renderFeedEntry(
                       >
                         <Image
                           source={{ uri: attachment.previewUri }}
-                          style={{ width: 180, height: 140, borderRadius: 14 }}
+                          style={{ width: 180, height: 140, borderRadius: 10 }}
                         />
                       </Pressable>
                     ) : (
@@ -2693,8 +2690,8 @@ function renderFeedEntry(
                             mimeType={attachment.mimeType}
                             className={
                               inlineAttachmentIds.size
-                                ? "h-24 w-24 rounded-[14px] bg-user-bubble-foreground/15"
-                                : "aspect-[1.3] w-full rounded-[14px] bg-user-bubble-foreground/15"
+                                ? "h-24 w-24 rounded-lg bg-user-bubble-foreground/15"
+                                : "aspect-[1.3] w-full rounded-lg bg-user-bubble-foreground/15"
                             }
                             onPressPreview={props.onPressPreview}
                           />

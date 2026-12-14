@@ -78,7 +78,7 @@ export function ProjectCloneBanner(props: {
           padding: 12,
           borderWidth: 1,
         }}
-        style={{ background: theme.card, borderColor: theme.border, cornerRadius: 16 }}
+        style={{ background: theme.card, borderColor: theme.border, cornerRadius: 10 }}
       >
         <ActivityIndicator />
         <View layout={{ flex: 1, gap: 2 }}>
@@ -107,7 +107,7 @@ export function ProjectCloneBanner(props: {
       style={{
         background: cancelled ? theme.warningBackground : theme.dangerBackground,
         borderColor: cancelled ? theme.warningBorder : theme.dangerBorder,
-        cornerRadius: 16,
+        cornerRadius: 10,
       }}
     >
       <Text

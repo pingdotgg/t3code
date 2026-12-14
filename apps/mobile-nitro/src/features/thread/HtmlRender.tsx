@@ -216,7 +216,7 @@ export function TimelineHtmlRender(props: {
             style={{
               background: `${theme.card}cc`,
               borderColor: `${theme.border}99`,
-              cornerRadius: 14,
+              cornerRadius: 10,
             }}
           >
             <Icon name="arrow.up.left.and.arrow.down.right" size={12} color={theme.iconSubtle} />

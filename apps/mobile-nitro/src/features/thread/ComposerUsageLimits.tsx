@@ -70,7 +70,7 @@ export function ComposerUsageLimits(props: {
   return (
     <View
       layout={{ marginLeft: 12, marginRight: 12, overflow: "hidden" }}
-      style={{ background: theme.groupedCard, cornerRadius: 20, cornerCurve: "continuous" }}
+      style={{ background: theme.groupedCardGradient, cornerRadius: 10, cornerCurve: "continuous" }}
     >
       <ScrollView layout={{ flex: undefined, maxHeight: props.maxHeight }}>
         <ScrollViewContent layout={{ flexDirection: "column" }}>

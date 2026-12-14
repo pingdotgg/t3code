@@ -96,7 +96,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
             showHeader={false}
           />
         ) : (
-          <View collapsable={false} className="rounded-[24px] bg-grouped-card p-5">
+          <View collapsable={false} className="rounded-lg bg-grouped-card p-5">
             <Text className="text-sm leading-normal text-foreground-muted">
               {gt`Sign in to your T3 account to set up ${{ product: "T3 Connect" }}.`}
             </Text>
@@ -105,7 +105,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
 
         {isSignedIn && connectionTracesAvailable ? (
           <View collapsable={false} className="gap-2">
-            <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
+            <View collapsable={false} className="overflow-hidden rounded-lg bg-grouped-card">
               <ConnectionTracesSwitch />
             </View>
             <Text className="px-2 text-sm leading-normal text-foreground-muted">

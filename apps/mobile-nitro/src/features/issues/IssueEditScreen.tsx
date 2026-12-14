@@ -85,13 +85,13 @@ export function IssueEditScreen() {
           <View
             key="pending"
             layout={{ height: isTitle ? 48 : 192 }}
-            style={{ background: theme.groupedCard, cornerRadius: 20 }}
+            style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
           />
         ) : (
           <View
             key="field"
             layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: isTitle ? 0 : 8 }}
-            style={{ background: theme.groupedCard, cornerRadius: 20 }}
+            style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
           >
             <TextInput
               defaultValue={original}

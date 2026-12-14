@@ -180,7 +180,7 @@ export function ProjectRepositoriesSection(props: {
                   layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6 }}
                   style={{
                     background: theme.card,
-                    cornerRadius: 14,
+                    cornerRadius: 10,
                     opacity: inert ? 0.4 : 1,
                   }}
                 >

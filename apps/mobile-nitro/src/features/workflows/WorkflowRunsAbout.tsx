@@ -82,7 +82,7 @@ export function WorkflowRunsAbout(props: {
               })
             }
             layout={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}
-            style={{ background: theme.groupedCard, cornerRadius: 16 }}
+            style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
           >
             <WorkflowChip name={node.run.workflow} />
             <View layout={{ flex: 1 }}>

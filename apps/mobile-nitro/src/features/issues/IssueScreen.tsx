@@ -131,7 +131,7 @@ function SmallChip(props: {
         paddingLeft: 10,
         paddingRight: 10,
       }}
-      style={{ background: theme.groupedCard, cornerRadius: 13 }}
+      style={{ background: theme.groupedCardGradient, cornerRadius: 13 }}
     >
       <Icon name={props.icon} size={12} color={theme.secondary} />
       <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
@@ -401,7 +401,7 @@ function LinkCard(props: {
     <Pressable
       onPress={props.onPress}
       layout={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}
-      style={{ background: theme.groupedCard, cornerRadius: 16 }}
+      style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
     >
       <Icon name={props.icon} size={15} color={props.iconColor} />
       <View layout={{ flex: 1, gap: 2 }}>
@@ -577,7 +577,7 @@ function CommentRow(props: Rows["comment"]) {
     <View layout={{ paddingBottom: 12 }}>
       <View
         layout={{ padding: 12, gap: 12 }}
-        style={{ background: theme.groupedCard, cornerRadius: 16 }}
+        style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Avatar actor={comment.author} size={22} />

@@ -203,6 +203,16 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     sheet: v["--color-sheet"],
     card: v["--color-card"],
     groupedCard: v["--color-grouped-card"],
+    groupedCardGradient: {
+      type: "linear-gradient" as const,
+      colors: [
+        flattenThemeColor("rgba(255, 255, 255, 0.05)", v["--color-grouped-card"]),
+        flattenThemeColor("rgba(0, 0, 0, 0.03)", v["--color-grouped-card"]),
+      ],
+      locations: [0, 1],
+      start: { x: 0, y: 0 },
+      end: { x: 0, y: 1 },
+    },
     foreground: v["--color-foreground"],
     secondary: v["--color-foreground-secondary"],
     tertiary: v["--color-foreground-tertiary"],

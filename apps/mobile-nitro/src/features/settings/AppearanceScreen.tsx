@@ -179,12 +179,12 @@ function ModeCard(props: {
       style={{
         background: props.selected ? theme.subtle : theme.groupedCard,
         borderColor: props.selected ? theme.primary : theme.border,
-        cornerRadius: 24,
+        cornerRadius: 10,
       }}
     >
       <View
         layout={{ width: 56, height: 96, alignSelf: "center", padding: 3, borderWidth: 1.5 }}
-        style={{ borderColor: theme.border, cornerRadius: 16, background: theme.sheet }}
+        style={{ borderColor: theme.border, cornerRadius: 10, background: theme.sheet }}
       >
         <View
           layout={{ flex: 1, flexDirection: "row", overflow: "hidden" }}
@@ -307,7 +307,7 @@ function ThemeCard(props: {
         paddingRight: 8,
         borderWidth: 1,
       }}
-      style={{ background: theme.groupedCard, borderColor: theme.border, cornerRadius: 24 }}
+      style={{ background: theme.groupedCardGradient, borderColor: theme.border, cornerRadius: 10 }}
     >
       <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
         <Orb

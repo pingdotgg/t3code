@@ -140,7 +140,7 @@ export function PullRequestCompletionSuggestions(props: {
   return (
     <View
       layout={{ overflow: "hidden" }}
-      style={{ background: theme.groupedCard, cornerRadius: 16 }}
+      style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
     >
       {completions.candidates.length === 0 ? (
         <Text

@@ -181,7 +181,7 @@ function PoolWindowCard(props: {
   return (
     <View
       layout={{ gap: 12, padding: 16 }}
-      style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
+      style={{ background: theme.groupedCardGradient, cornerRadius: 10, cornerCurve: "continuous" }}
     >
       <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
         <View layout={{ flex: 1, gap: 4 }}>
@@ -375,7 +375,7 @@ export function UsageLimitsSection(props: {
         <View
           key={source.key}
           layout={{ gap: 12, padding: 16 }}
-          style={{ background: theme.groupedCard, cornerRadius: 24 }}
+          style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
         >
           <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
             {source.label}
@@ -467,7 +467,7 @@ export function UsageLimitsSection(props: {
           style={{
             background: theme.warningBackground,
             borderColor: theme.warningBorder,
-            cornerRadius: 12,
+            cornerRadius: 10,
           }}
         >
           <Icon name="exclamationmark.triangle" size={16} color={theme.warningForeground} />

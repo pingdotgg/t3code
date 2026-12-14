@@ -232,7 +232,7 @@ function AssistantCitationSheetContent(props: {
     >
       <View
         layout={{ flexDirection: "row", gap: 12, padding: 16 }}
-        style={{ background: theme.groupedCard, cornerRadius: 16 }}
+        style={{ background: theme.groupedCardGradient, cornerRadius: 10 }}
       >
         <View layout={{ width: 4 }} style={{ background: theme.primary, cornerRadius: 2 }} />
         <View layout={{ flex: 1, gap: 4 }}>

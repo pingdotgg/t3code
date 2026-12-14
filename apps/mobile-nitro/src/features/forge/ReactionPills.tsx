@@ -75,7 +75,7 @@ export function ReactionPills(props: {
             layout={PILL}
             style={{
               background: reaction.viewerHasReacted ? `${theme.primary}1a` : theme.groupedCard,
-              cornerRadius: 16,
+              cornerRadius: 10,
               borderColor: reaction.viewerHasReacted ? theme.primary : theme.separator,
             }}
           >

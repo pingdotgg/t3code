@@ -343,7 +343,11 @@ function SectionCard(props: { readonly title?: string; readonly children: ReactN
       )}
       <View
         layout={{ overflow: "hidden" }}
-        style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
+        style={{
+          background: theme.groupedCardGradient,
+          cornerRadius: 10,
+          cornerCurve: "continuous",
+        }}
       >
         {props.children}
       </View>
@@ -455,7 +459,7 @@ function ChartCard(props: {
   return (
     <View
       layout={{ gap: 16, padding: 16 }}
-      style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
+      style={{ background: theme.groupedCardGradient, cornerRadius: 10, cornerCurve: "continuous" }}
     >
       <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
         <View layout={{ flex: 1 }}>

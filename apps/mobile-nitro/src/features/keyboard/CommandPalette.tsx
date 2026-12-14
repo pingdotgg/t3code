@@ -179,7 +179,7 @@ function PaletteRowView(props: PaletteListRow["item"]) {
           // apps/mobile's thread-selected reads as grey on its glass card, but is the sheet's own
           // color here.
           background: selected ? theme.splitSelection : theme.screenClear,
-          cornerRadius: 12,
+          cornerRadius: 10,
           cornerCurve: "continuous",
         }}
       >
