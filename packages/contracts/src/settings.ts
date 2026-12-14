@@ -1829,9 +1829,7 @@ export const ServerSettings = Schema.Struct({
   compactIdleThreads: LegacyCompactIdleThreads.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
-  idleCompaction: IdleCompactionMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed("beforeCacheExpires" as const)),
-  ),
+  idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   snoozePresets: SnoozePresetSettings.pipe(
@@ -2494,8 +2492,7 @@ export const resolveTextGenerationSelectionEnabled = (
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 
-type IdleCompactionSettings = Pick<ServerSettings, "compactIdleThreads"> &
-  Partial<Pick<ServerSettings, "idleCompaction">>;
+type IdleCompactionSettings = Pick<ServerSettings, "compactIdleThreads" | "idleCompaction">;
 
 /** The environment-wide idle compaction mode, from whichever field the settings carry. */
 export const globalIdleCompaction = (settings: IdleCompactionSettings): IdleCompactionMode =>

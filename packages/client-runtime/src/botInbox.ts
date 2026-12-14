@@ -21,6 +21,7 @@ export const BOT_ROUTER_INBOX_KIND_LABELS: Readonly<Record<BotRouterInboxItemKin
     milestone_ready: msg`Milestone ready`,
     watchdog_circuit_open: msg`Circuit open`,
     watchdog_confirmation: msg`Watchdog confirmation`,
+    lane_attention: msg`Lane attention`,
     mention: msg`Mention`,
     delivery_attention: msg`Delivery`,
     issue_create_confirm: msg`Create issue`,

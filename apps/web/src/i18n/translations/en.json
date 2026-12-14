@@ -4,6 +4,7 @@
   "6505c5ae0e97edf2": "Milestone ready",
   "85aba655b916bedc": "Circuit open",
   "ed387a593aebb4af": "Watchdog confirmation",
+  "b4a493d4e88ed4d7": "Lane attention",
   "a0c32c9651332f0f": "Mention",
   "3cfb8bf4deb0d26b": "Delivery",
   "cf52c8d1ae0fb151": "Create issue",
@@ -16496,6 +16497,7 @@
     " again from the update button."
   ],
   "9e415f0ae5ad30e1": "Provider update interrupted",
+  "d1e37949be64f38d": "Close",
   "aed147971ae54e39": "Failed to copy",
   "6f1987ad33d55517": [["label"], " saturation and brightness"],
   "7370efcc114209eb": [["label"], " saturation"],
@@ -16503,7 +16505,6 @@
   "d147da2eb1172649": [["label"], " brightness"],
   "acf04563f65f2f57": ["Brightness ", ["value"], "%"],
   "9c015d3d034316cb": "Use arrow keys to adjust the focused value. Hold Shift for larger steps. Use Home and End for the minimum and maximum. Press Tab to move between saturation and brightness.",
-  "d1e37949be64f38d": "Close",
   "38f796092bf8ccab": "Close",
   "01b207e2441ffb52": "Show sidebar",
   "5cf7212ba26f2046": "Resize Sidebar",

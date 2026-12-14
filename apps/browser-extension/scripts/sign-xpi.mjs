@@ -404,6 +404,7 @@ export const signXpiWithAmo = async ({
 };
 
 export const parseCliArgs = (argv, env = process.env) => {
+  const normalized = argv[0] === "--" ? argv.slice(1) : argv;
   const args = {
     inputPath: NodePath.join(packageRoot, "dist", "t3-browser-bridge.xpi"),
     outputPath: NodePath.join(packageRoot, "dist", "t3-browser-bridge-signed.xpi"),
@@ -422,9 +423,9 @@ export const parseCliArgs = (argv, env = process.env) => {
     return parsed;
   };
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index];
-    const next = argv[index + 1];
+  for (let index = 0; index < normalized.length; index += 1) {
+    const flag = normalized[index];
+    const next = normalized[index + 1];
     if (flag === "--input" && next) {
       args.inputPath = NodePath.resolve(next);
       index += 1;

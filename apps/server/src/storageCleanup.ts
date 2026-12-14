@@ -1328,7 +1328,8 @@ const make = Effect.gen(function* () {
     return path.basename(resolved) === ".git" ? path.dirname(resolved) : resolved;
   });
 
-  const { localChangesReason, hasSubmoduleFiles } = yield* makeWorktreeFileInspection;
+  const { localChangesReason, hasSubmoduleFiles, collectGitlinks } =
+    yield* makeWorktreeFileInspection;
 
   // Git removes a worktree whose nested checkout's gitlink is gone only with force. Force only
   // then: status cannot see files inside any other gitlink directory.
@@ -3353,6 +3354,11 @@ const make = Effect.gen(function* () {
                 gitlinks,
               );
               if (finalChanges !== null) return keep(finalChanges);
+            } else {
+              const submoduleScan = yield* collectGitlinks(worktreePath, gitlinks).pipe(
+                Effect.orElseSucceed(() => "submodules could not be inspected"),
+              );
+              if (submoduleScan !== null) return keep(submoduleScan);
             }
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
             const submodules = yield* submoduleRemoval(worktreePath, retention, gitlinks);
@@ -4740,24 +4746,49 @@ const make = Effect.gen(function* () {
               protectedSet.add(`${pathKey(commonDir)}\0${branch}`);
             }
           };
+          const protectWorkspaceBranches = Effect.fnUntraced(function* (thread: {
+            readonly branch: string | null;
+            readonly workspace?:
+              | {
+                  readonly primaryRootId: string;
+                  readonly resources: ReadonlyArray<{
+                    readonly id: string;
+                    readonly identity: { readonly commonDir: string };
+                  }>;
+                  readonly bindings: ReadonlyArray<{
+                    readonly resourceId: string;
+                    readonly rootId: string;
+                    readonly launchBranch: string | null;
+                  }>;
+                }
+              | undefined;
+          }) {
+            if (thread.workspace === undefined) return false;
+            let matchedPrimaryBinding = false;
+            const resourcesById = new Map(
+              thread.workspace.resources.map((resource) => [resource.id, resource]),
+            );
+            for (const binding of thread.workspace.bindings) {
+              const resource = resourcesById.get(binding.resourceId);
+              if (!resource) continue;
+              if (binding.rootId === thread.workspace.primaryRootId) {
+                matchedPrimaryBinding = true;
+              }
+              const protectLaunch = binding.launchBranch !== null;
+              const protectPrimary =
+                binding.rootId === thread.workspace.primaryRootId && thread.branch !== null;
+              if (!protectLaunch && !protectPrimary) continue;
+              const commonDir = yield* resolveCommonDir(resource.identity.commonDir);
+              if (protectLaunch) protect(commonDir, binding.launchBranch);
+              if (protectPrimary) protect(commonDir, thread.branch);
+            }
+            return matchedPrimaryBinding;
+          });
           for (const thread of liveThreads) {
-            if (thread.branch !== null) {
+            const matchedPrimary = yield* protectWorkspaceBranches(thread);
+            if (!matchedPrimary && thread.branch !== null) {
               const root = projectRootById.get(thread.projectId);
               if (root !== undefined) protect(yield* resolveCommonDir(root), thread.branch);
-            }
-            if (thread.workspace !== undefined) {
-              const resourcesById = new Map(
-                thread.workspace.resources.map((resource) => [resource.id, resource]),
-              );
-              for (const binding of thread.workspace.bindings) {
-                const resource = resourcesById.get(binding.resourceId);
-                if (resource && binding.launchBranch !== null) {
-                  protect(
-                    yield* resolveCommonDir(resource.identity.commonDir),
-                    binding.launchBranch,
-                  );
-                }
-              }
             }
           }
           const liveRows = yield* sql<{ payload_json: string; liveWorkspaceRoot: string }>`
@@ -4773,22 +4804,9 @@ const make = Effect.gen(function* () {
             if (Option.isNone(decoded)) continue;
             const thread = decoded.value;
             liveThreadIds.add(thread.id);
-            if (thread.branch !== null) {
+            const matchedPrimary = yield* protectWorkspaceBranches(thread);
+            if (!matchedPrimary && thread.branch !== null) {
               protect(yield* resolveCommonDir(row.liveWorkspaceRoot), thread.branch);
-            }
-            if (thread.workspace !== undefined) {
-              const resourcesById = new Map(
-                thread.workspace.resources.map((resource) => [resource.id, resource]),
-              );
-              for (const binding of thread.workspace.bindings) {
-                const resource = resourcesById.get(binding.resourceId);
-                if (resource && binding.launchBranch !== null) {
-                  protect(
-                    yield* resolveCommonDir(resource.identity.commonDir),
-                    binding.launchBranch,
-                  );
-                }
-              }
             }
           }
           const liveRevisionBranches = yield* sql<{

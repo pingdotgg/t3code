@@ -20,7 +20,7 @@ import type { BotInboxActions } from "./useBotInboxActions";
 
 function inboxPriority(item: BotRouterInboxItem): number {
   if (item.kind === "watchdog_circuit_open") return 0;
-  if (item.kind === "watchdog_confirmation") return 1;
+  if (item.kind === "watchdog_confirmation" || item.kind === "lane_attention") return 1;
   return 2;
 }
 

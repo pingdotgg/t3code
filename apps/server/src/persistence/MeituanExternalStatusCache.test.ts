@@ -320,6 +320,79 @@ describe("MeituanExternalStatusCache", () => {
           ),
         );
 
+        const mepDoneKey = MeituanCache.meituanMepIssueCacheKey({
+          scope: "100",
+          id: "8",
+          includeTransitions: false,
+        });
+        const mepTrackerLegacyKey = MeituanCache.meituanMepTrackerIssueCacheKey({
+          scope: "100",
+          id: "8",
+        });
+        const mepDoneTtl = (entry: MeituanCache.MeituanExternalStatusEntry) =>
+          entry.state === "done" || entry.state === "closed"
+            ? MeituanCache.MEITUAN_MEP_ISSUE_DONE_TTL_MS
+            : MeituanCache.MEITUAN_MEP_ISSUE_NON_TERMINAL_TTL_MS;
+        yield* cache.put({
+          service: "requirements",
+          kind: "mep_issue",
+          canonicalKey: mepDoneKey,
+          state: "done",
+          isTerminal: false,
+          payloadJson: "{}",
+        });
+        // Legacy rows written by older builds with is_terminal = 1 must still expire by TTL.
+        yield* cache.put({
+          service: "requirements",
+          kind: "mep_tracker_issue",
+          canonicalKey: mepTrackerLegacyKey,
+          state: "closed",
+          isTerminal: true,
+          payloadJson: "{}",
+        });
+        yield* TestClock.adjust(MeituanCache.MEITUAN_MEP_ISSUE_DONE_TTL_MS - 1);
+        assert.isTrue(
+          Option.isSome(
+            yield* cache.get({
+              service: "requirements",
+              kind: "mep_issue",
+              canonicalKey: mepDoneKey,
+              ttlMs: mepDoneTtl,
+            }),
+          ),
+        );
+        assert.isTrue(
+          Option.isSome(
+            yield* cache.get({
+              service: "requirements",
+              kind: "mep_tracker_issue",
+              canonicalKey: mepTrackerLegacyKey,
+              ttlMs: mepDoneTtl,
+            }),
+          ),
+        );
+        yield* TestClock.adjust(1);
+        assert.isTrue(
+          Option.isNone(
+            yield* cache.get({
+              service: "requirements",
+              kind: "mep_issue",
+              canonicalKey: mepDoneKey,
+              ttlMs: mepDoneTtl,
+            }),
+          ),
+        );
+        assert.isTrue(
+          Option.isNone(
+            yield* cache.get({
+              service: "requirements",
+              kind: "mep_tracker_issue",
+              canonicalKey: mepTrackerLegacyKey,
+              ttlMs: mepDoneTtl,
+            }),
+          ),
+        );
+
         yield* TestClock.adjust(Duration.days(30));
         const merged = noThrow(yield* read("merged", 0));
         assert.isTrue(merged.isTerminal);

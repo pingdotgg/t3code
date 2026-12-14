@@ -54,6 +54,7 @@ describe("bot inbox", () => {
       "milestone_ready",
       "watchdog_circuit_open",
       "watchdog_confirmation",
+      "lane_attention",
       "mention",
       "delivery_attention",
       "issue_create_confirm",
@@ -64,7 +65,7 @@ describe("bot inbox", () => {
     expect([...BOT_SUPERVISION_VIEWS]).toEqual(["router", "lanes", "watchdog", "ledger"]);
   });
 
-  it("ranks all nine kinds by the shared priority", () => {
+  it("ranks all ten kinds by the shared priority", () => {
     const input = [
       item("mention", "mention"),
       item("triage", "triage_proposal"),
@@ -73,12 +74,14 @@ describe("bot inbox", () => {
       item("issue", "issue_create_confirm"),
       item("question", "user_input"),
       item("approval", "approval"),
+      item("laneAttention", "lane_attention"),
       item("confirmation", "watchdog_confirmation"),
       item("circuit", "watchdog_circuit_open"),
     ];
     expect(rankBotRouterInboxItems(input).map((entry) => entry.id)).toEqual([
       "circuit",
       "confirmation",
+      "laneAttention",
       "approval",
       "question",
       "issue",
@@ -171,6 +174,15 @@ describe("bot inbox primary action", () => {
         allPermissions,
       ),
     ).toBe("recover_now");
+    expect(
+      resolveBotInboxPrimaryKind(
+        {
+          ...item("laneAttention", "lane_attention"),
+          targetThreadId: ThreadId.make("thread:1"),
+        },
+        allPermissions,
+      ),
+    ).toBeNull();
     expect(resolveBotInboxPrimaryKind(triageItem("meituan", "#2048001"), allPermissions)).toBe(
       "start_lane",
     );

@@ -13,14 +13,20 @@ import {
   ThreadId,
   DEFAULT_SERVER_SETTINGS,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { fakeSourceControlProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as Projects from "../project/ProjectService.ts";
+import * as Providers from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Issues from "../sourceControl/IssueService.ts";
 import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
@@ -58,6 +64,14 @@ interface SetupOptions {
   readonly settled?: boolean;
   readonly reopen?: boolean;
   readonly summary?: PullRequestService.PullRequestService["Service"]["summary"];
+  readonly issueProjectSources?: Record<
+    string,
+    ReadonlyArray<{ readonly provider: "meituan"; readonly host: string; readonly scope: string }>
+  >;
+  readonly issueService?: (deps: {
+    readonly cacheLayer: Layer.Layer<MeituanExternalStatusCache.MeituanExternalStatusCache>;
+    readonly settingsLayer: Layer.Layer<Settings.ServerSettingsService>;
+  }) => Layer.Layer<Issues.IssueService>;
 }
 
 function setup(
@@ -160,6 +174,9 @@ function setup(
       ...DEFAULT_SERVER_SETTINGS,
       meituanIntegrationEnabled: true,
       [setting]: enabled,
+      ...(options.issueProjectSources === undefined
+        ? {}
+        : { issueProjectSources: options.issueProjectSources }),
     })),
   });
   const deps = Layer.unwrap(
@@ -169,9 +186,34 @@ function setup(
         Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
         Layer.provide(settingsLayer),
       );
+      const issueLayer = options.issueService
+        ? options.issueService({ cacheLayer, settingsLayer })
+        : Layer.mock(Issues.IssueService)({
+            read: (input) =>
+              Effect.sync(() => {
+                reads++;
+                readTransitions.push(input.includeTransitions ?? true);
+                issueReadCalls.push({
+                  includeTransitions: input.includeTransitions ?? true,
+                  ...(input.forceRefresh === undefined ? {} : { forceRefresh: input.forceRefresh }),
+                });
+                return detail;
+              }).pipe(Effect.tap(() => (onReadHandler ? onReadHandler() : Effect.void))),
+            setState: () =>
+              failWrite
+                ? Effect.fail(
+                    new RequirementIssueError({ operation: "setState", reason: "unavailable" }),
+                  )
+                : Effect.sync(() => {
+                    closed++;
+                    detail = { ...detail, state: "closed", stateCategory: "done" };
+                    return detail;
+                  }),
+          });
       return Layer.mergeAll(
         settingsLayer,
         cacheLayer,
+        issueLayer,
         Layer.mock(Threads.ThreadManagementService)({
           getThreadShell: () =>
             Effect.succeed({
@@ -200,28 +242,6 @@ function setup(
                 };
               }),
             }),
-        }),
-        Layer.mock(Issues.IssueService)({
-          read: (input) =>
-            Effect.sync(() => {
-              reads++;
-              readTransitions.push(input.includeTransitions ?? true);
-              issueReadCalls.push({
-                includeTransitions: input.includeTransitions ?? true,
-                ...(input.forceRefresh === undefined ? {} : { forceRefresh: input.forceRefresh }),
-              });
-              return detail;
-            }).pipe(Effect.tap(() => (onReadHandler ? onReadHandler() : Effect.void))),
-          setState: () =>
-            failWrite
-              ? Effect.fail(
-                  new RequirementIssueError({ operation: "setState", reason: "unavailable" }),
-                )
-              : Effect.sync(() => {
-                  closed++;
-                  detail = { ...detail, state: "closed", stateCategory: "done" };
-                  return detail;
-                }),
         }),
         Layer.mock(Mcm.McmReleaseService)({
           read: (_planId, _services, readOptions) =>
@@ -276,7 +296,10 @@ function setup(
     }),
   );
   return {
-    layer: DeliverySync.layer.pipe(Layer.provide(deps), Layer.provideMerge(Sqlite.layerMemory)),
+    layer: DeliverySync.layer.pipe(
+      Layer.provideMerge(deps),
+      Layer.provideMerge(Sqlite.layerMemory),
+    ),
     item: () => item,
     detail: () => detail,
     closed: () => closed,
@@ -366,7 +389,10 @@ function backlog(read: (id: string) => Effect.Effect<void, RequirementIssueError
     }),
   );
   return {
-    layer: DeliverySync.layer.pipe(Layer.provide(deps), Layer.provideMerge(Sqlite.layerMemory)),
+    layer: DeliverySync.layer.pipe(
+      Layer.provideMerge(deps),
+      Layer.provideMerge(Sqlite.layerMemory),
+    ),
     seed: Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       for (let index = 1; index <= 5; index++) {
@@ -919,6 +945,7 @@ it.effect(
       yield* Queue.take(recorded);
       expect(test.reads()).toBe(baselineReads + 1);
       expect(test.mcmReads()).toBe(baselineMcmReads + 1);
+      expect(test.issueReadCalls().at(-1)?.forceRefresh).toBe(true);
       expect(test.item().delivery?.evidence.anomaly).toContain("reopened");
 
       const readsBeforeEdit = test.reads();
@@ -1211,3 +1238,109 @@ it.effect("reopenRequest forces issue reads to bypass the cache", () => {
     expect(test.issueReadCalls().map((call) => call.forceRefresh)).toEqual([true, true]);
   }).pipe(Effect.provide(test.layer), Effect.scoped);
 });
+
+it.effect(
+  "settled background poll detects a reopened MEP ONES issue through the real IssueService cache",
+  () => {
+    const projectId = ProjectId.make("project-1");
+    let detail: RequirementIssueDetail = {
+      id: "1",
+      url: "https://mep.sankuai.com/app/ones/space/123/workItem/requirement/detail/1",
+      title: "Deliver feature",
+      state: "open",
+      stateCategory: "todo",
+      type: "issue",
+      assignees: [],
+      priority: "",
+      updatedAt: "",
+      body: "",
+      bodyFormat: "markdown",
+      transitions: [{ value: "completed", label: "Complete", category: "DONE" }],
+    };
+    const provider = fakeSourceControlProvider("meituan", {
+      issueBoard: {
+        read: (readInput) =>
+          Effect.sync(() =>
+            readInput.includeTransitions === false ? { ...detail, transitions: [] } : detail,
+          ),
+        people: () => Effect.die("unexpected people"),
+        metadata: () => Effect.die("unexpected metadata"),
+        create: () => Effect.die("unexpected create"),
+        setState: () =>
+          Effect.sync(() => {
+            detail = { ...detail, state: "closed", stateCategory: "done" };
+          }),
+        search: () => Effect.succeed({ issues: [], hasMore: false }),
+      },
+    });
+    const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+      issueProjectSources: {
+        [projectId]: [{ provider: "meituan", host: "mep.sankuai.com", scope: "123" }],
+      },
+      issueService: ({ cacheLayer, settingsLayer }) =>
+        Layer.effect(Issues.IssueService, Issues.make).pipe(
+          Layer.provideMerge(cacheLayer),
+          Layer.provide(
+            Layer.mergeAll(
+              KeyValueStore.layerMemory,
+              NodeCrypto.layer,
+              settingsLayer,
+              Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+                namedProjectsRoot: "/projects",
+                scratchRoot: Effect.succeedNone,
+              } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]),
+              Layer.succeed(Projects.ProjectService, {
+                getShell: () =>
+                  Effect.succeedSome({
+                    id: projectId,
+                    title: "project",
+                    workspaceRoot: "/project",
+                    defaultModelSelection: null,
+                    scripts: [],
+                    createdAt: "2026-01-01T00:00:00Z",
+                    updatedAt: "2026-01-01T00:00:00Z",
+                  }),
+              } as unknown as Projects.ProjectService["Service"]),
+              Layer.succeed(Providers.SourceControlProviderRegistry, {
+                resolveLink: () => Effect.undefined,
+                get: () => Effect.succeed(provider),
+                resolveHandle: () => Effect.succeed({ provider, context: null }),
+              } as unknown as Providers.SourceControlProviderRegistry["Service"]),
+            ),
+          ),
+        ),
+    });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      const issueService = yield* Issues.IssueService;
+      const recorded = yield* Queue.unbounded<WorkItem>();
+      test.onRecord((updated) => Queue.offer(recorded, updated));
+      yield* TestClock.adjust("0 seconds");
+      const item = test.item();
+      const json = yield* encodeItemJson(item);
+      yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+      test.publish(2);
+      yield* sync.drain();
+      expect(test.item().delivery?.syncedRevision).toBe(1);
+      yield* Queue.takeAll(recorded);
+
+      // Simulate a UI read shortly before the 15-minute settled poll, while the issue is still done.
+      yield* TestClock.adjust("14 minutes");
+      expect(
+        (yield* issueService.read({
+          projectId,
+          provider: "meituan",
+          scope: "123",
+          id: "1",
+        })).stateCategory,
+      ).toBe("done");
+
+      // Reopen externally; the 15-minute steady settled poll must detect it despite the warm cache.
+      detail = { ...detail, state: "open", stateCategory: "todo" };
+      yield* TestClock.adjust("1 minute");
+      const updated = yield* Queue.take(recorded);
+      expect(updated.delivery?.evidence.anomaly).toContain("reopened");
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);

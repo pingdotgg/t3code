@@ -484,7 +484,10 @@ export const make = Effect.gen(function* () {
           service: "requirements",
           kind: "mep_issue",
           canonicalKey: cacheKey(transitions),
-          ttlMs: MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_NON_TERMINAL_TTL_MS,
+          ttlMs: (entry) =>
+            entry.state === "done"
+              ? MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_DONE_TTL_MS
+              : MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_NON_TERMINAL_TTL_MS,
         });
       if (input.forceRefresh !== true) {
         const hit = yield* readCache(includeTransitions);
@@ -506,7 +509,7 @@ export const make = Effect.gen(function* () {
       }
       const { forceRefresh: _forceRefresh, ...boardInput } = input;
       const detail = yield* target.board.read({ ...boardInput, ...target });
-      const isTerminal = detail.stateCategory === "done";
+      const isDone = detail.stateCategory === "done";
       const state = detail.stateCategory;
       const put = (transitions: boolean, value: RequirementIssueDetail) =>
         encodeRequirementIssueDetail(value).pipe(
@@ -518,7 +521,7 @@ export const make = Effect.gen(function* () {
                   kind: "mep_issue",
                   canonicalKey: cacheKey(transitions),
                   state,
-                  isTerminal,
+                  isTerminal: false,
                   payloadJson: encoded.value,
                 })
               : Effect.void,
@@ -530,7 +533,7 @@ export const make = Effect.gen(function* () {
       } else {
         yield* put(false, detail);
       }
-      if (input.forceRefresh === true || !isTerminal) {
+      if (input.forceRefresh === true || !isDone) {
         yield* cache.invalidate([
           ...(includeTransitions
             ? []

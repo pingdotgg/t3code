@@ -39,6 +39,7 @@ export const MEITUAN_PR_OPEN_TTL_MS = 60 * 1000;
 export const MEITUAN_PR_CLOSED_TTL_MS = 24 * 60 * 60 * 1000;
 export const MEITUAN_MCM_NON_TERMINAL_TTL_MS = 45 * 1000;
 export const MEITUAN_MEP_ISSUE_NON_TERMINAL_TTL_MS = 45 * 1000;
+export const MEITUAN_MEP_ISSUE_DONE_TTL_MS = 10 * 60 * 1000;
 
 const TOUCH_MEMORY_CAPACITY = 2048;
 
@@ -216,7 +217,9 @@ const make = Effect.gen(function* () {
         fetchedAt: row.fetchedAt,
         lastAccessedAt: row.lastAccessedAt,
       };
-      if (!found.isTerminal) {
+      const effectiveTerminal =
+        found.isTerminal && options.kind !== "mep_issue" && options.kind !== "mep_tracker_issue";
+      if (!effectiveTerminal) {
         const ttlMs = typeof options.ttlMs === "function" ? options.ttlMs(found) : options.ttlMs;
         if (ttlMs <= 0 || now - found.fetchedAt >= ttlMs) {
           return Option.none<MeituanExternalStatusEntry>();

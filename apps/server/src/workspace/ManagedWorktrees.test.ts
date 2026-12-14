@@ -13,6 +13,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  WorkspaceRootId,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadShell,
   type ThreadWorkspaceRevision,
@@ -44,6 +45,7 @@ import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { removeWorktreeContents } from "../vcs/worktreeContentsWorker.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ManagedWorktrees from "./ManagedWorktrees.ts";
 import * as WorkspaceRepositoryResolver from "./WorkspaceRepositoryResolver.ts";
@@ -1949,5 +1951,212 @@ it.live(
           [appExtra],
         );
       }).pipe(Effect.provide(context.layer));
+    }).pipe(Effect.provide(infrastructure), Effect.scoped),
+);
+
+it.live(
+  "removeResiduals preserves branches referenced by live local threads and workspace primary thread.branch",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* fixture();
+      const { path, temp, resources, workspace, thread, persist, git } = context;
+      yield* persist({ ...thread, deletedAt: thread.createdAt });
+
+      // Live local/project-root thread referencing `feature/frontend` on the project repository.
+      yield* persist({
+        ...thread,
+        id: ThreadId.make("live-local"),
+        workspace: undefined,
+        worktreePath: null,
+        branch: "feature/frontend",
+      });
+
+      // Live multi-repo workspace thread whose primary root is `backend` and whose `thread.branch`
+      // (`feature/backend`) differs from its primary binding's `launchBranch`.
+      const liveFrontend = path.join(temp, "other-worktrees", "frontend");
+      const liveBackend = path.join(temp, "other-worktrees", "backend");
+      yield* persist({
+        ...thread,
+        id: ThreadId.make("live-multi-repo"),
+        worktreePath: liveBackend,
+        branch: "feature/backend",
+        workspace: {
+          ...workspace,
+          primaryRootId: WorkspaceRootId.make("backend"),
+          resources: [
+            {
+              ...resources[0]!,
+              checkoutRoot: liveFrontend,
+              identity: { ...resources[0]!.identity, checkoutRoot: liveFrontend },
+            },
+            {
+              ...resources[1]!,
+              checkoutRoot: liveBackend,
+              identity: { ...resources[1]!.identity, checkoutRoot: liveBackend },
+            },
+          ],
+          bindings: workspace.bindings.map((binding, index) => ({
+            ...binding,
+            executionPath: index === 0 ? liveFrontend : liveBackend,
+            launchBranch: index === 0 ? "feature/frontend-other" : "feature/backend-other",
+          })),
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ManagedWorktrees.ManagedWorktrees;
+        const targets = (yield* service.listResiduals).directories
+          .filter((row) => resources.some((resource) => resource.checkoutRoot === row.path))
+          .map(({ id, fingerprint }) => ({ id, fingerprint }));
+        assert.strictEqual(targets.length, 2);
+        const removed = yield* service.removeResiduals({ targets });
+        assert.isTrue(removed.every((entry) => entry.outcome === "removed"));
+
+        for (const [index, branch] of [
+          [0, "feature/frontend"],
+          [1, "feature/backend"],
+        ] as const) {
+          const ref = yield* git.execute({
+            operation: "test",
+            cwd: workspace.bindings[index]!.sourcePathAtBind,
+            args: ["show-ref", "--verify", `refs/heads/${branch}`],
+          });
+          assert.isTrue(ref.stdout.length > 0);
+        }
+      }).pipe(Effect.provide(context.layer));
+    }).pipe(Effect.provide(infrastructure), Effect.scoped),
+);
+
+it.live(
+  "removeWorktreeContents pre-checks and restores permissions before detaching on POSIX",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      if (path.sep !== "/") return;
+      const nodeFs = process.getBuiltinModule("node:fs");
+      const temp = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "worktree-contents-" }),
+      );
+
+      const removable = path.join(temp, "removable");
+      const removableNested = path.join(removable, "nested");
+      const removableEmptyChild = path.join(removable, "empty-readonly");
+      yield* fs.makeDirectory(removableNested, { recursive: true });
+      yield* fs.makeDirectory(removableEmptyChild, { recursive: true });
+      yield* fs.writeFileString(path.join(removableNested, "file.txt"), "data");
+      yield* fs.chmod(removableNested, 0o500);
+      yield* fs.chmod(removableEmptyChild, 0o555);
+      yield* fs.chmod(removable, 0o500);
+      yield* Effect.addFinalizer(() =>
+        Effect.all([
+          fs.chmod(removable, 0o700).pipe(Effect.ignore),
+          fs.chmod(removableNested, 0o700).pipe(Effect.ignore),
+          fs.chmod(removableEmptyChild, 0o700).pipe(Effect.ignore),
+        ]),
+      );
+      const emptyChildUnchmoddableFs: typeof nodeFs = {
+        ...nodeFs,
+        chmodSync: (target, mode) => {
+          if (String(target) === removableEmptyChild) {
+            throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+          }
+          return nodeFs.chmodSync(target, mode);
+        },
+      };
+      removeWorktreeContents(removable, { makeWritable: true, fs: emptyChildUnchmoddableFs });
+      assert.isFalse(yield* fs.exists(removable));
+      assert.deepStrictEqual(
+        (yield* fs.readDirectory(temp)).filter((name) => name.includes(".removing-")),
+        [],
+      );
+
+      const blocked = path.join(temp, "blocked");
+      const recoverable = path.join(blocked, "recoverable");
+      const unrecoverable = path.join(recoverable, "unrecoverable");
+      yield* fs.makeDirectory(unrecoverable, { recursive: true });
+      yield* fs.writeFileString(path.join(recoverable, "keep.txt"), "keep-recoverable");
+      yield* fs.writeFileString(path.join(unrecoverable, "keep.txt"), "keep-unrecoverable");
+      yield* fs.chmod(unrecoverable, 0o500);
+      yield* fs.chmod(recoverable, 0o500);
+      yield* fs.chmod(blocked, 0o500);
+      yield* Effect.addFinalizer(() =>
+        Effect.all([
+          fs.chmod(blocked, 0o700).pipe(Effect.ignore),
+          fs.chmod(recoverable, 0o700).pipe(Effect.ignore),
+          fs.chmod(unrecoverable, 0o700).pipe(Effect.ignore),
+        ]),
+      );
+
+      const wrappedFs: typeof nodeFs = {
+        ...nodeFs,
+        chmodSync: (target, mode) => {
+          if (String(target) === unrecoverable) {
+            throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+          }
+          return nodeFs.chmodSync(target, mode);
+        },
+      };
+      assert.throws(() => removeWorktreeContents(blocked, { makeWritable: true, fs: wrappedFs }));
+      assert.isTrue(yield* fs.exists(blocked));
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(recoverable, "keep.txt")),
+        "keep-recoverable",
+      );
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(unrecoverable, "keep.txt")),
+        "keep-unrecoverable",
+      );
+      assert.strictEqual(nodeFs.statSync(blocked).mode & 0o777, 0o500);
+      assert.strictEqual(nodeFs.statSync(recoverable).mode & 0o777, 0o500);
+      assert.deepStrictEqual(
+        (yield* fs.readDirectory(temp)).filter((name) => name.includes(".removing-")),
+        [],
+      );
+
+      const renameBlocked = path.join(temp, "rename-blocked");
+      const renameBlockedNested = path.join(renameBlocked, "recoverable");
+      yield* fs.makeDirectory(renameBlockedNested, { recursive: true });
+      yield* fs.writeFileString(path.join(renameBlockedNested, "keep.txt"), "keep-rename-failed");
+      yield* fs.chmod(renameBlockedNested, 0o500);
+      yield* fs.chmod(renameBlocked, 0o500);
+      yield* Effect.addFinalizer(() =>
+        Effect.all([
+          fs.chmod(renameBlocked, 0o700).pipe(Effect.ignore),
+          fs.chmod(renameBlockedNested, 0o700).pipe(Effect.ignore),
+        ]),
+      );
+      const widenedDirs: string[] = [];
+      const renameBlockedFs: typeof nodeFs = {
+        ...nodeFs,
+        chmodSync: (target, mode) => {
+          if ((Number(mode) & 0o200) !== 0) {
+            widenedDirs.push(String(target));
+          }
+          return nodeFs.chmodSync(target, mode);
+        },
+        renameSync: (from, to) => {
+          if (String(from) === renameBlocked) {
+            throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+          }
+          return nodeFs.renameSync(from, to);
+        },
+      };
+      assert.throws(() =>
+        removeWorktreeContents(renameBlocked, { makeWritable: true, fs: renameBlockedFs }),
+      );
+      assert.isTrue(widenedDirs.includes(renameBlocked));
+      assert.isTrue(widenedDirs.includes(renameBlockedNested));
+      assert.isTrue(yield* fs.exists(renameBlocked));
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(renameBlockedNested, "keep.txt")),
+        "keep-rename-failed",
+      );
+      assert.strictEqual(nodeFs.statSync(renameBlocked).mode & 0o777, 0o500);
+      assert.strictEqual(nodeFs.statSync(renameBlockedNested).mode & 0o777, 0o500);
+      assert.deepStrictEqual(
+        (yield* fs.readDirectory(temp)).filter((name) => name.includes(".removing-")),
+        [],
+      );
     }).pipe(Effect.provide(infrastructure), Effect.scoped),
 );

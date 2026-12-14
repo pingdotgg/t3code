@@ -17,7 +17,10 @@ export type MeituanOidcStatus = typeof MeituanOidcStatus.Type;
 
 export const MeituanOidcMutation = Schema.Union([
   Schema.Struct({ action: Schema.Literal("start") }),
-  Schema.Struct({ action: Schema.Literal("cancel"), threadId: TrimmedNonEmptyString }),
+  Schema.Struct({
+    action: Schema.Literal("cancel"),
+    threadId: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
   Schema.Struct({ action: Schema.Literal("refresh") }),
 ]);
 export type MeituanOidcMutation = typeof MeituanOidcMutation.Type;

@@ -1382,7 +1382,7 @@ const make = Effect.gen(function* () {
                     for (const resource of snapshot.resources) {
                       if (yield* fs.exists(resource.identity.checkoutRoot))
                         yield* repoMetadataLocks.withLock(
-                          resource.identity.commonDir,
+                          yield* canonical(resource.identity.commonDir),
                           git.execute({
                             operation: "ManagedWorktrees.retainCommit",
                             cwd: resource.identity.checkoutRoot,
@@ -1446,6 +1446,7 @@ const make = Effect.gen(function* () {
                         });
                       if (options?.keepWhen === "tracked-changes")
                         yield* cleanUntrackedCheckout(resource.identity.checkoutRoot);
+                      const commonDirKey = yield* canonical(resource.identity.commonDir);
                       const removeTree = removeLinkedWorktree({
                         stopWorktreeIndexRefresh: git.stopWorktreeIndexRefresh,
                         operation: "ManagedWorktrees.remove",
@@ -1457,7 +1458,7 @@ const make = Effect.gen(function* () {
                         execute: git.execute,
                         run: (args, cwd) =>
                           repoMetadataLocks.withLock(
-                            resource.identity.commonDir,
+                            commonDirKey,
                             git.execute({
                               operation: "ManagedWorktrees.remove",
                               cwd,
@@ -1469,16 +1470,7 @@ const make = Effect.gen(function* () {
                         Effect.provideService(Path.Path, path),
                         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                       );
-                      yield* removeTree.pipe(
-                        Effect.catchIf(
-                          (firstError) => firstError.message.includes("failed to delete"),
-                          (firstError) =>
-                            Effect.tryPromise({
-                              try: () => makeTreeWritable(NodeFSP, resource.identity.checkoutRoot),
-                              catch: () => firstError,
-                            }).pipe(Effect.andThen(removeTree)),
-                        ),
-                      );
+                      yield* removeTree;
                       removedPaths.add(resource.identity.checkoutRoot);
                       if (checkedContext.registrationsComplete) {
                         const parentDir = path.dirname(resource.identity.checkoutRoot);
@@ -2006,6 +1998,8 @@ const make = Effect.gen(function* () {
   const removeResiduals = Effect.fn("ManagedWorktrees.removeResiduals")(function* (
     input: ResidualWorktreesRemoveInput,
   ) {
+    const resolveCanonical = makeCanonicalCache();
+    const rootCommonByRoot = new Map<string, string | null>();
     const results: ManagedWorktreeResult[] = [];
     for (const target of input.targets) {
       const result = yield* withCheckpointRestoreReservation(
@@ -2031,8 +2025,12 @@ const make = Effect.gen(function* () {
                 return yield* new ManagedWorktreeError({
                   detail: "The worktree changed since inspection. Refresh and confirm again.",
                 });
+              const commonDirKey =
+                checked.kind === "worktree" && identity !== null
+                  ? yield* resolveCanonical(identity.commonDir)
+                  : null;
               const candidateBranches = new Set<string>();
-              if (checked.kind === "worktree" && identity !== null) {
+              if (checked.kind === "worktree" && identity !== null && commonDirKey !== null) {
                 const checkedOut = yield* git
                   .execute({
                     operation: "ManagedWorktrees.residualBranch",
@@ -2085,11 +2083,14 @@ const make = Effect.gen(function* () {
                   makeWritable: true,
                   execute: git.execute,
                   run: (args, cwd) =>
-                    git.execute({
-                      operation: "ManagedWorktrees.removeResiduals",
-                      cwd,
-                      args,
-                    }),
+                    repoMetadataLocks.withLock(
+                      commonDirKey,
+                      git.execute({
+                        operation: "ManagedWorktrees.removeResiduals",
+                        cwd,
+                        args,
+                      }),
+                    ),
                 }).pipe(
                   Effect.provideService(FileSystem.FileSystem, fs),
                   Effect.provideService(Path.Path, path),
@@ -2117,122 +2118,178 @@ const make = Effect.gen(function* () {
                 ),
                 idleTarget: { id: parent, threads: [] },
               });
-              if (checked.kind === "worktree" && identity !== null && candidateBranches.size > 0) {
-                yield* Effect.gen(function* () {
-                  const commonDirKey = yield* canonical(identity.commonDir);
-                  const liveThreads = (yield* readThreads(false)).filter(
-                    (thread) => thread.deletedAt === null,
-                  );
-                  const liveBranches = new Set<string>();
-                  const projectRootById = new Map(
-                    context.projectRows.map((project) => [
-                      project.projectId,
-                      project.workspaceRoot,
-                    ]),
-                  );
-                  for (const thread of liveThreads) {
-                    if (thread.workspace !== undefined) {
-                      const resourcesById = new Map(
-                        thread.workspace.resources.map((resource) => [resource.id, resource]),
+              if (
+                checked.kind === "worktree" &&
+                identity !== null &&
+                commonDirKey !== null &&
+                candidateBranches.size > 0
+              ) {
+                yield* repoMetadataLocks
+                  .withLock(
+                    commonDirKey,
+                    Effect.gen(function* () {
+                      const liveThreads = (yield* readThreads(true)).filter(
+                        (thread) => thread.deletedAt === null,
                       );
-                      for (const binding of thread.workspace.bindings) {
-                        const resource = resourcesById.get(binding.resourceId);
+                      const liveBranches = new Set<string>();
+                      const projectRootById = new Map(
+                        context.projectRows.map((project) => [
+                          project.projectId,
+                          project.workspaceRoot,
+                        ]),
+                      );
+                      for (const thread of liveThreads) {
+                        let matchedPrimaryBinding = false;
+                        if (thread.workspace !== undefined) {
+                          const resourcesById = new Map(
+                            thread.workspace.resources.map((resource) => [resource.id, resource]),
+                          );
+                          for (const binding of thread.workspace.bindings) {
+                            const resource = resourcesById.get(binding.resourceId);
+                            if (!resource) continue;
+                            if (binding.rootId === thread.workspace.primaryRootId) {
+                              matchedPrimaryBinding = true;
+                            }
+                            if (
+                              (yield* resolveCanonical(resource.identity.commonDir)) !==
+                              commonDirKey
+                            )
+                              continue;
+                            if (binding.launchBranch !== null) {
+                              liveBranches.add(binding.launchBranch);
+                            }
+                            if (
+                              binding.rootId === thread.workspace.primaryRootId &&
+                              thread.branch !== null
+                            ) {
+                              liveBranches.add(thread.branch);
+                            }
+                          }
+                        }
                         if (
-                          resource &&
-                          binding.launchBranch !== null &&
-                          (yield* canonical(resource.identity.commonDir)) === commonDirKey
+                          !matchedPrimaryBinding &&
+                          thread.branch !== null &&
+                          candidateBranches.has(thread.branch)
+                        ) {
+                          const root =
+                            thread.projectWorkspaceRoot ?? projectRootById.get(thread.projectId);
+                          if (root !== undefined) {
+                            const rootKey = yield* resolveCanonical(root);
+                            let rootCommon = rootCommonByRoot.get(rootKey);
+                            if (rootCommon === undefined) {
+                              rootCommon = yield* git
+                                .execute({
+                                  operation: "ManagedWorktrees.residualLiveBranchRepo",
+                                  cwd: root,
+                                  args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                  allowNonZeroExit: true,
+                                })
+                                .pipe(
+                                  Effect.flatMap((res) =>
+                                    res.exitCode === 0 && res.stdout.trim() !== ""
+                                      ? resolveCanonical(res.stdout.trim())
+                                      : Effect.succeed(null),
+                                  ),
+                                  Effect.orElseSucceed(() => null),
+                                );
+                              rootCommonByRoot.set(rootKey, rootCommon);
+                            }
+                            if (rootCommon === commonDirKey) liveBranches.add(thread.branch);
+                          }
+                        }
+                      }
+                      const livePrepBranches = yield* sql<{
+                        commonDir: string | null;
+                        branch: string | null;
+                      }>`
+                        SELECT DISTINCT json_extract(r.value, '$.source.identity.commonDir') AS "commonDir",
+                          json_extract(r.value, '$.branch') AS branch
+                        FROM workspace_preparations w, json_each(w.payload_json, '$.resources') r
+                        WHERE EXISTS (
+                          SELECT 1 FROM orchestration_v2_projection_threads t
+                          WHERE t.thread_id = w.thread_id AND t.deleted_at IS NULL
                         )
-                          liveBranches.add(binding.launchBranch);
+                          AND json_extract(r.value, '$.source.identity.commonDir') IS NOT NULL
+                          AND json_extract(r.value, '$.branch') IS NOT NULL
+                      `.pipe(NodeSqliteClient.readOnly);
+                      for (const row of livePrepBranches) {
+                        if (
+                          row.commonDir &&
+                          row.branch &&
+                          (yield* resolveCanonical(row.commonDir)) === commonDirKey
+                        ) {
+                          liveBranches.add(row.branch);
+                        }
                       }
-                    } else if (thread.branch !== null) {
-                      const root =
-                        thread.projectWorkspaceRoot ?? projectRootById.get(thread.projectId);
-                      if (root !== undefined) {
-                        const rootCommon = yield* git
-                          .execute({
-                            operation: "ManagedWorktrees.residualLiveBranchRepo",
-                            cwd: root,
-                            args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-                            allowNonZeroExit: true,
-                          })
-                          .pipe(
-                            Effect.flatMap((res) =>
-                              res.exitCode === 0 && res.stdout.trim() !== ""
-                                ? canonical(res.stdout.trim())
-                                : Effect.succeed(null),
-                            ),
-                            Effect.orElseSucceed(() => null),
-                          );
-                        if (rootCommon === commonDirKey) liveBranches.add(thread.branch);
+                      const liveSnapshots = yield* snapshots();
+                      const liveThreadIds = new Set(liveThreads.map((thread) => thread.id));
+                      for (const snapshot of liveSnapshots) {
+                        if (!snapshot.threads.some((member) => liveThreadIds.has(member.id)))
+                          continue;
+                        for (const resource of snapshot.resources) {
+                          if (
+                            resource.branch !== null &&
+                            (yield* resolveCanonical(resource.identity.commonDir)) === commonDirKey
+                          )
+                            liveBranches.add(resource.branch);
+                        }
                       }
-                    }
-                  }
-                  const liveSnapshots = yield* snapshots();
-                  const liveThreadIds = new Set(liveThreads.map((thread) => thread.id));
-                  for (const snapshot of liveSnapshots) {
-                    if (!snapshot.threads.some((member) => liveThreadIds.has(member.id))) continue;
-                    for (const resource of snapshot.resources) {
-                      if (
-                        resource.branch !== null &&
-                        (yield* canonical(resource.identity.commonDir)) === commonDirKey
-                      )
-                        liveBranches.add(resource.branch);
-                    }
-                  }
-                  const remote = yield* git
-                    .resolvePrimaryRemoteName(identity.commonDir)
-                    .pipe(Effect.orElseSucceed(() => null));
-                  const remoteDefaultBranch =
-                    remote === null
-                      ? null
-                      : yield* git
-                          .execute({
-                            operation: "ManagedWorktrees.residualDefaultRef",
-                            cwd: identity.commonDir,
-                            args: ["symbolic-ref", "--quiet", `refs/remotes/${remote}/HEAD`],
-                            allowNonZeroExit: true,
-                          })
-                          .pipe(
-                            Effect.map((result) => {
-                              const prefix = `refs/remotes/${remote}/`;
-                              const ref = result.exitCode === 0 ? result.stdout.trim() : "";
-                              return ref.startsWith(prefix) ? ref.slice(prefix.length) : null;
-                            }),
-                            Effect.orElseSucceed(() => null),
-                          );
-                  for (const branch of candidateBranches) {
-                    if (
-                      isMainOrMasterBranch(branch) ||
-                      (remoteDefaultBranch !== null && branch === remoteDefaultBranch) ||
-                      liveBranches.has(branch)
-                    )
-                      continue;
-                    const refState = yield* git.execute({
-                      operation: "ManagedWorktrees.residualInspectBranch",
-                      cwd: identity.commonDir,
-                      args: [
-                        "for-each-ref",
-                        "--format=%(refname:strip=2)%00%(worktreepath)%00",
-                        `refs/heads/${branch}`,
-                      ],
-                    });
-                    const [name, worktreePath] = refState.stdout.split("\0");
-                    if (name?.trim() !== branch || (worktreePath && worktreePath.trim() !== ""))
-                      continue;
-                    yield* git.deleteLocalBranch({
-                      cwd: identity.commonDir,
-                      refName: branch,
-                      force: true,
-                    });
-                  }
-                }).pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("residual worktree branch cleanup failed", {
-                      path: checked.path,
-                      cause,
+                      const remote = yield* git
+                        .resolvePrimaryRemoteName(identity.commonDir)
+                        .pipe(Effect.orElseSucceed(() => null));
+                      const remoteDefaultBranch =
+                        remote === null
+                          ? null
+                          : yield* git
+                              .execute({
+                                operation: "ManagedWorktrees.residualDefaultRef",
+                                cwd: identity.commonDir,
+                                args: ["symbolic-ref", "--quiet", `refs/remotes/${remote}/HEAD`],
+                                allowNonZeroExit: true,
+                              })
+                              .pipe(
+                                Effect.map((result) => {
+                                  const prefix = `refs/remotes/${remote}/`;
+                                  const ref = result.exitCode === 0 ? result.stdout.trim() : "";
+                                  return ref.startsWith(prefix) ? ref.slice(prefix.length) : null;
+                                }),
+                                Effect.orElseSucceed(() => null),
+                              );
+                      for (const branch of candidateBranches) {
+                        if (
+                          isMainOrMasterBranch(branch) ||
+                          (remoteDefaultBranch !== null && branch === remoteDefaultBranch) ||
+                          liveBranches.has(branch)
+                        )
+                          continue;
+                        const refState = yield* git.execute({
+                          operation: "ManagedWorktrees.residualInspectBranch",
+                          cwd: identity.commonDir,
+                          args: [
+                            "for-each-ref",
+                            "--format=%(refname:strip=2)%00%(worktreepath)%00",
+                            `refs/heads/${branch}`,
+                          ],
+                        });
+                        const [name, worktreePath] = refState.stdout.split("\0");
+                        if (name?.trim() !== branch || (worktreePath && worktreePath.trim() !== ""))
+                          continue;
+                        yield* git.deleteLocalBranch({
+                          cwd: identity.commonDir,
+                          refName: branch,
+                          force: true,
+                        });
+                      }
                     }),
-                  ),
-                );
+                  )
+                  .pipe(
+                    Effect.catch((cause) =>
+                      Effect.logWarning("residual worktree branch cleanup failed", {
+                        path: checked.path,
+                        cause,
+                      }),
+                    ),
+                  );
               }
               return "removed" as const;
             }),

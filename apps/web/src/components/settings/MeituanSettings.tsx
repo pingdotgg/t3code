@@ -14,7 +14,7 @@ import {
   type SkillSource,
 } from "@t3tools/contracts";
 import { listedProjectIssueSources } from "@t3tools/client-runtime/issueSources";
-import { useState, type ComponentType } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ComponentType } from "react";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
@@ -172,6 +172,7 @@ function MeituanSkillSource({ environmentId }: { environmentId: EnvironmentId })
 }
 
 const START_OIDC_MUTATION = { action: "start" } as const;
+const CANCEL_OIDC_MUTATION = { action: "cancel" } as const;
 
 function MeituanOidcAuthRow({
   environmentId,
@@ -188,10 +189,34 @@ function MeituanOidcAuthRow({
   const canStart = useAtomValue(
     serverEnvironment.mutateMeituanOidc.permissionAtom(environmentId, START_OIDC_MUTATION),
   );
+  const canCancel = useAtomValue(
+    serverEnvironment.mutateMeituanOidc.permissionAtom(environmentId, CANCEL_OIDC_MUTATION),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [browserLogin, setBrowserLogin] = useState<MeituanOidcMutationResult>(null);
   const [popupTabs, setPopupTabs] = useState<string[]>([]);
+  const threadId = browserLogin?.threadId;
+  const viewRef = useRef({ environmentId, mounted: true });
+  const cancelledThreadIds = useRef(new Set<string>());
+  const cancelLogin = useEffectEvent((targetEnvironmentId: EnvironmentId, id: string) => {
+    if (cancelledThreadIds.current.has(id)) return Promise.resolve(null);
+    cancelledThreadIds.current.add(id);
+    return mutateOidc({
+      environmentId: targetEnvironmentId,
+      input: { action: "cancel", threadId: id },
+    });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Track which settings view owns an active OIDC sign-in session and cancel it on unmount or environment switch.
+  useEffect(() => {
+    viewRef.current = { environmentId, mounted: true };
+    return () => {
+      viewRef.current = { environmentId, mounted: false };
+      if (threadId) void cancelLogin(environmentId, threadId);
+    };
+  }, [environmentId, threadId]);
+
   const visibleTabId = popupTabs.at(-1) ?? browserLogin?.tabId;
   const status = oidcQuery.data?.status ?? "unauthenticated";
   const signingIn = status === "signing_in" || browserLogin !== null;
@@ -199,10 +224,24 @@ function MeituanOidcAuthRow({
 
   const startSignIn = async () => {
     if (!enabled || !canStart || busy) return;
+    const requestEnvironmentId = environmentId;
     setBusy(true);
     setError(null);
     const result = await mutateOidc({ environmentId, input: START_OIDC_MUTATION });
+    const view = viewRef.current;
+    if (!view.mounted) {
+      if (result._tag === "Success" && result.value) {
+        void cancelLogin(requestEnvironmentId, result.value.threadId);
+      }
+      return;
+    }
     setBusy(false);
+    if (view.environmentId !== requestEnvironmentId) {
+      if (result._tag === "Success" && result.value) {
+        void cancelLogin(requestEnvironmentId, result.value.threadId);
+      }
+      return;
+    }
     if (result._tag === "Success" && result.value) {
       setBrowserLogin(result.value);
       setPopupTabs([]);
@@ -211,15 +250,35 @@ function MeituanOidcAuthRow({
     }
   };
 
-  const cancelSignIn = () => {
-    const active = browserLogin;
-    setBrowserLogin(null);
-    setPopupTabs([]);
-    if (!active) return;
-    void mutateOidc({
-      environmentId,
-      input: { action: "cancel", threadId: active.threadId },
-    });
+  const cancelSignIn = async () => {
+    setError(null);
+    if (browserLogin !== null) {
+      const active = browserLogin;
+      setBrowserLogin(null);
+      setPopupTabs([]);
+      setBusy(true);
+      await cancelLogin(environmentId, active.threadId);
+      if (viewRef.current.mounted) {
+        setBusy(false);
+      }
+      return;
+    }
+    if (status === "signing_in") {
+      if (!canCancel || busy) return;
+      const requestEnvironmentId = environmentId;
+      setBusy(true);
+      const result = await mutateOidc({ environmentId, input: CANCEL_OIDC_MUTATION });
+      const view = viewRef.current;
+      if (!view.mounted) return;
+      setBusy(false);
+      if (view.environmentId === requestEnvironmentId) {
+        if (result._tag === "Success") {
+          oidcQuery.refresh();
+        } else {
+          setError(t("Could not cancel Meituan OIDC sign-in."));
+        }
+      }
+    }
   };
 
   return (
@@ -246,8 +305,8 @@ function MeituanOidcAuthRow({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {signingIn && browserLogin ? (
-            <Button size="xs" variant="outline" disabled={busy} onClick={cancelSignIn}>
+          {signingIn && (browserLogin !== null || canCancel) ? (
+            <Button size="xs" variant="outline" disabled={busy} onClick={() => void cancelSignIn()}>
               {t("Cancel")}
             </Button>
           ) : (
@@ -266,7 +325,7 @@ function MeituanOidcAuthRow({
         <Dialog
           open
           onOpenChange={(open) => {
-            if (!open) cancelSignIn();
+            if (!open) void cancelSignIn();
           }}
         >
           <DialogPopup className="w-[min(94vw,72rem)] max-w-none" showCloseButton={false}>
@@ -293,7 +352,7 @@ function MeituanOidcAuthRow({
               />
             </div>
             <DialogFooter>
-              <Button variant="outline" disabled={busy} onClick={cancelSignIn}>
+              <Button variant="outline" disabled={busy} onClick={() => void cancelSignIn()}>
                 {t("Cancel")}
               </Button>
             </DialogFooter>
@@ -581,7 +640,11 @@ function EnvironmentMeituanSettings({
             )}
           </div>
           {capabilities.meituanOidcAuth === true ? (
-            <MeituanOidcAuthRow environmentId={environmentId} enabled={enabled} />
+            <MeituanOidcAuthRow
+              key={environmentId}
+              environmentId={environmentId}
+              enabled={enabled}
+            />
           ) : null}
         </>
       )}

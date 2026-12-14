@@ -837,18 +837,49 @@ describe("IssueService Meituan cache", () => {
     id: "1",
   };
 
-  it.effect("short-circuits terminal Meituan issues from SQLite across days", () => {
-    const detail = issueDetail({ state: "closed", stateCategory: "done" });
-    const test = makeCachedService({ detail: () => detail });
-    return Effect.gen(function* () {
-      const service = yield* Service.IssueService;
-      yield* service.read(readInput);
-      expect(test.calls.reads).toBe(1);
-      yield* TestClock.adjust("10 days");
-      yield* service.read(readInput);
-      expect(test.calls.reads).toBe(1);
-    }).pipe(Effect.provide(test.layer), Effect.scoped);
-  });
+  it.effect(
+    "caches done Meituan issues for 10 minutes, ignores legacy is_terminal=1, and detects reopens",
+    () => {
+      let detail = issueDetail({ state: "closed", stateCategory: "done" });
+      const test = makeCachedService({ detail: () => detail });
+      return Effect.gen(function* () {
+        const service = yield* Service.IssueService;
+        const cache = yield* MeituanExternalStatusCache.MeituanExternalStatusCache;
+        const initial = yield* service.read(readInput);
+        expect(initial.stateCategory).toBe("done");
+        expect(test.calls.reads).toBe(1);
+
+        yield* TestClock.adjust(MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_DONE_TTL_MS - 1);
+        yield* service.read(readInput);
+        expect(test.calls.reads).toBe(1);
+
+        detail = issueDetail({ state: "open", stateCategory: "todo" });
+        yield* TestClock.adjust(1);
+        const reopened = yield* service.read(readInput);
+        expect(reopened.stateCategory).toBe("todo");
+        expect(test.calls.reads).toBe(2);
+
+        const legacyKey = MeituanExternalStatusCache.meituanMepIssueCacheKey({
+          scope: "6259",
+          id: "1",
+          includeTransitions: true,
+        });
+        yield* cache.put({
+          service: "requirements",
+          kind: "mep_issue",
+          canonicalKey: legacyKey,
+          state: "done",
+          isTerminal: true,
+          payloadJson: JSON.stringify(issueDetail({ state: "closed", stateCategory: "done" })),
+        });
+        expect((yield* service.read(readInput)).stateCategory).toBe("done");
+        expect(test.calls.reads).toBe(2);
+        yield* TestClock.adjust(MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_DONE_TTL_MS);
+        expect((yield* service.read(readInput)).stateCategory).toBe("todo");
+        expect(test.calls.reads).toBe(3);
+      }).pipe(Effect.provide(test.layer), Effect.scoped);
+    },
+  );
 
   it.effect("expires non-terminal todo and doing issues after 45 seconds", () => {
     let detail = issueDetail({ stateCategory: "todo" });

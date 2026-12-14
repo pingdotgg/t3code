@@ -1064,6 +1064,7 @@ export const BotRouterInboxItemKind = Schema.Literals([
   "milestone_ready",
   "watchdog_circuit_open",
   "watchdog_confirmation",
+  "lane_attention",
   "mention",
   "delivery_attention",
   "issue_create_confirm",
@@ -1075,13 +1076,14 @@ export type BotRouterInboxItemKind = typeof BotRouterInboxItemKind.Type;
 export const BOT_ROUTER_INBOX_KIND_PRIORITY: Readonly<Record<BotRouterInboxItemKind, number>> = {
   watchdog_circuit_open: 0,
   watchdog_confirmation: 1,
-  approval: 2,
-  user_input: 3,
-  issue_create_confirm: 4,
-  delivery_attention: 5,
-  milestone_ready: 6,
-  triage_proposal: 7,
-  mention: 8,
+  lane_attention: 2,
+  approval: 3,
+  user_input: 4,
+  issue_create_confirm: 5,
+  delivery_attention: 6,
+  milestone_ready: 7,
+  triage_proposal: 8,
+  mention: 9,
 };
 
 export const BotDeliveryAttentionReason = Schema.Literals([

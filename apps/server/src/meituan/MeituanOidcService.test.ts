@@ -8,17 +8,23 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import { ServerBrowser } from "../preview/ServerBrowser.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { UsageLimitSources } from "../usage/UsageLimitSources.ts";
+import * as MeituanOidcLogin from "./MeituanOidcLoginService.ts";
 import {
   MEITUAN_OIDC_AUDIENCE_CATPAW,
   MEITUAN_OIDC_AUDIENCE_FRIDAY,
+  MeituanOidcService,
   makeMeituanOidcService,
 } from "./MeituanOidcService.ts";
 import { readMeituanOidcAccounts } from "../usage/meituanOidcUsage.ts";
@@ -660,4 +666,111 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect(
+  "MeituanOidcLoginService scopes threadId cancellation to owner session and allows threadId-less cancel for orphaned sessions",
+  () =>
+    Effect.gen(function* () {
+      let sessionIndex = 0;
+      const closedByThread = new Map<string, Deferred.Deferred<void>>();
+
+      const oidcLayer = Layer.succeed(MeituanOidcService, {
+        readStatus: Effect.succeed({ authenticated: false, modifiedAt: null }),
+        refreshRootSession: Effect.succeed(false),
+        tokenExchange: () => Effect.succeed(null),
+        invalidateAudience: () => Effect.void,
+        syncMcmToken: Effect.succeed(false),
+        startLoginSession: Effect.gen(function* () {
+          const never = yield* Deferred.make<boolean>();
+          return {
+            authorizeUrl: "https://ssosv.test/authorize",
+            waitForCompletion: Deferred.await(never),
+          };
+        }),
+        fetchWithMtcurl: () => Effect.succeed(null),
+        startKeepalive: Effect.void,
+      });
+
+      const browserLayer = Layer.succeed(
+        ServerBrowser,
+        ServerBrowser.of({
+          openPrivateTab: () =>
+            Effect.gen(function* () {
+              sessionIndex += 1;
+              const threadId = `private-browser:oidc-${sessionIndex}`;
+              const closed = yield* Deferred.make<void>();
+              closedByThread.set(threadId, closed);
+              yield* Effect.addFinalizer(() => Deferred.succeed(closed, undefined));
+              return { threadId, tabId: `tab-${sessionIndex}`, port: 0 };
+            }),
+          clearProfile: () => Effect.void,
+          profileReporter: Effect.succeed(() => Effect.void),
+          openDownload: () => Effect.succeedNone,
+          answerFileChooser: () => Effect.succeed(false),
+          resolveHandoff: () => Effect.succeed(false),
+          listBackends: () => Effect.succeed({ backends: [], defaultBackendId: null }),
+          probeChromiumCdp: () => Effect.succeed({ ok: false, error: "unused" }),
+          attachViewer: () => Effect.die("unused"),
+        }),
+      );
+
+      const usageSourcesLayer = Layer.succeed(
+        UsageLimitSources,
+        UsageLimitSources.of({
+          current: Effect.succeed([]),
+          streamChanges: Stream.empty,
+          refresh: Effect.void,
+          refreshSource: () => Effect.void,
+          consumeResetCredit: () => Effect.die("unused"),
+        }),
+      );
+
+      const depsLayer = Layer.mergeAll(
+        oidcLayer,
+        browserLayer,
+        ServerSettings.ServerSettingsService.layerTest({ meituanIntegrationEnabled: true }),
+        usageSourcesLayer,
+      );
+
+      yield* Effect.gen(function* () {
+        const login = yield* MeituanOidcLogin.MeituanOidcLoginService;
+
+        // 1. Cancelling with matching threadId + sessionId stops the session.
+        const first = yield* login.mutate({ action: "start" }, "session-a");
+        expect(first).toEqual({ threadId: "private-browser:oidc-1", tabId: "tab-1" });
+        expect(Option.getOrNull(yield* Stream.runHead(login.subscribe))?.status).toBe("signing_in");
+
+        yield* login.mutate({ action: "cancel", threadId: first!.threadId }, "session-a");
+        expect(yield* Deferred.isDone(closedByThread.get(first!.threadId)!)).toBe(true);
+        expect(Option.getOrNull(yield* Stream.runHead(login.subscribe))?.status).toBe(
+          "unauthenticated",
+        );
+
+        // 2. Cancelling with mismatched threadId or sessionId does NOT stop the active session.
+        const second = yield* login.mutate({ action: "start" }, "session-a");
+        expect(second).toEqual({ threadId: "private-browser:oidc-2", tabId: "tab-2" });
+
+        yield* login.mutate({ action: "cancel", threadId: "wrong-thread" }, "session-a");
+        expect(yield* Deferred.isDone(closedByThread.get(second!.threadId)!)).toBe(false);
+
+        yield* login.mutate({ action: "cancel", threadId: second!.threadId }, "session-b");
+        expect(yield* Deferred.isDone(closedByThread.get(second!.threadId)!)).toBe(false);
+        expect(Option.getOrNull(yield* Stream.runHead(login.subscribe))?.status).toBe("signing_in");
+        expect((yield* Effect.result(login.mutate({ action: "start" }, "session-b")))._tag).toBe(
+          "Failure",
+        );
+
+        // 3. Cancelling without threadId from another session stops the orphaned session immediately.
+        yield* login.mutate({ action: "cancel" }, "session-b");
+        expect(yield* Deferred.isDone(closedByThread.get(second!.threadId)!)).toBe(true);
+        expect(Option.getOrNull(yield* Stream.runHead(login.subscribe))?.status).toBe(
+          "unauthenticated",
+        );
+
+        const third = yield* login.mutate({ action: "start" }, "session-b");
+        expect(third).toEqual({ threadId: "private-browser:oidc-3", tabId: "tab-3" });
+        yield* login.mutate({ action: "cancel", threadId: third!.threadId }, "session-b");
+      }).pipe(Effect.provide(MeituanOidcLogin.layer.pipe(Layer.provide(depsLayer))));
+    }).pipe(Effect.scoped),
 );

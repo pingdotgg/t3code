@@ -40,7 +40,6 @@ describe("settingInheritanceLayers", () => {
       [
         {
           ...DEFAULT_SERVER_SETTINGS,
-          idleCompaction: undefined as never,
           compactIdleThreads: false,
         },
         [

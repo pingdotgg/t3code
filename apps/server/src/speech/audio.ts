@@ -1,11 +1,14 @@
-// Self-contained because the native worker embeds this factory in Node, Electron and SEA.
-export function createSpeechAudio(config: {
+export interface SpeechAudioConfig {
   frameSamples: number;
   filterSilence: boolean;
   nativeStreaming: boolean;
   longForm: boolean;
   maxAudioMs: number;
-}) {
+  maxReplaySamples?: number;
+}
+
+// Self-contained because the native worker embeds this factory in Node, Electron and SEA.
+export function createSpeechAudio(config: SpeechAudioConfig) {
   const rate = 16_000;
   const frame = config.frameSamples;
   const prefill = Math.ceil((450 * rate) / 1000 / frame);
@@ -19,19 +22,35 @@ export function createSpeechAudio(config: {
   );
   const minimum = Math.min(5 * rate, Math.floor(maximum / 4));
   const target = Math.min(30 * rate, maximum * 0.75);
-  const blocks: { start: number; pcm: Float32Array }[] = [];
-  const probs: number[] = [];
-  const keep: boolean[] = [];
+  let filterSilence = config.filterSilence;
+  const maxReplaySamples = config.maxReplaySamples ?? (filterSilence ? 16_000 * 5 * 60 : 0);
+  let blocks: { start: number; pcm: Float32Array }[] = [];
+  let blockHead = 0;
+  let probs: number[] = [];
+  let keep: boolean[] = [];
   let length = 0;
   let start = 0;
   let streamAt = 0;
+  let frameOffset = 0;
   let inSpeech = false;
   let onsetCount = 0;
   let hangover = 0;
+  let pruned = false;
+  let replayExceeded = !filterSilence || maxReplaySamples <= 0;
 
   const raw = (from: number, to: number) => {
     const output = new Float32Array(to - from);
-    for (const block of blocks) {
+    let lo = blockHead;
+    let hi = blocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const block = blocks[mid]!;
+      if (block.start + block.pcm.length <= from) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < blocks.length; i++) {
+      const block = blocks[i]!;
+      if (block.start >= to) break;
       const left = Math.max(from, block.start);
       const right = Math.min(to, block.start + block.pcm.length);
       if (left < right)
@@ -41,11 +60,11 @@ export function createSpeechAudio(config: {
   };
   const read = (from: number, to: number) => {
     const pcm = raw(from, to);
-    if (!config.filterSilence) return pcm;
+    if (!filterSilence) return pcm;
     let count = 0;
     for (let at = from; at < to;) {
       const end = Math.min(to, (Math.floor(at / frame) + 1) * frame);
-      if (keep[Math.floor(at / frame)]) {
+      if (keep[Math.floor(at / frame) - frameOffset]) {
         pcm.copyWithin(count, at - from, end - from);
         count += end - at;
       }
@@ -53,13 +72,41 @@ export function createSpeechAudio(config: {
     }
     return pcm.subarray(0, count);
   };
+  const prune = () => {
+    if (!replayExceeded) return;
+    const totalFrames = frameOffset + probs.length;
+    const cursor = config.nativeStreaming ? streamAt : start;
+    const retainFrame = Math.min(
+      Math.floor(cursor / frame),
+      Math.max(frameOffset, totalFrames - prefill),
+    );
+    const retainSample = Math.min(cursor, retainFrame * frame);
+    while (blockHead < blocks.length) {
+      const block = blocks[blockHead]!;
+      if (block.start + block.pcm.length > retainSample) break;
+      blockHead++;
+      pruned = true;
+    }
+    if (blockHead >= 32 && blockHead * 2 >= blocks.length) {
+      blocks = blocks.slice(blockHead);
+      blockHead = 0;
+    }
+    const dropFrames = retainFrame - frameOffset;
+    if (dropFrames >= 256) {
+      probs = probs.slice(dropFrames);
+      keep = keep.slice(dropFrames);
+      frameOffset += dropFrames;
+      pruned = true;
+    }
+  };
   // Silero timestamp hysteresis is separate from the capture filter's 0.3 threshold.
   const pauses = (samples: number, final: boolean) => {
+    const scanStart = Math.max(frameOffset, Math.floor(start / frame) - 10);
     const segments: { start: number; end: number }[] = [];
     let speechStart: number | undefined;
     let silenceStart: number | undefined;
-    for (let i = 0; i < probs.length; i++) {
-      const at = i * frame;
+    for (let i = scanStart - frameOffset; i < probs.length; i++) {
+      const at = (frameOffset + i) * frame;
       if (probs[i]! >= 0.5) {
         silenceStart = undefined;
         speechStart ??= at;
@@ -75,7 +122,7 @@ export function createSpeechAudio(config: {
     if (speechStart !== undefined && samples - speechStart > 0.25 * rate)
       segments.push({ start: speechStart, end: samples });
     const candidates: { cut: number; gap: number }[] = [];
-    let end = 0;
+    let end = scanStart * frame;
     for (const segment of segments) {
       if (segment.start > end)
         candidates.push({
@@ -92,14 +139,19 @@ export function createSpeechAudio(config: {
 
   return {
     append(pcm: Float32Array) {
+      if (pcm.length === 0) return;
       blocks.push({ start: length, pcm });
       length += pcm.length;
+      if (length > maxReplaySamples) replayExceeded = true;
     },
     score(firstFrame: number, scores: readonly number[]) {
-      if (firstFrame !== probs.length || scores.some((p) => !Number.isFinite(p) || p < 0 || p > 1))
+      if (
+        firstFrame !== frameOffset + probs.length ||
+        scores.some((p) => !Number.isFinite(p) || p < 0 || p > 1)
+      )
         throw new Error("Invalid Silero frame sequence.");
       for (const probability of scores) {
-        const i = probs.length;
+        const rel = probs.length;
         probs.push(probability);
         keep.push(false);
         const voiced = probability > 0.3;
@@ -108,33 +160,44 @@ export function createSpeechAudio(config: {
             inSpeech = true;
             hangover = tail;
             onsetCount = 0;
-            for (let j = Math.max(0, i - prefill); j <= i; j++) keep[j] = true;
+            for (let j = Math.max(0, rel - prefill); j <= rel; j++) keep[j] = true;
           }
         } else if (inSpeech && voiced) {
           hangover = tail;
-          keep[i] = true;
+          keep[rel] = true;
         } else if (inSpeech && hangover > 0) {
           hangover--;
-          keep[i] = true;
+          keep[rel] = true;
         } else {
           inSpeech = false;
           onsetCount = 0;
         }
       }
     },
-    audio: () => raw(0, length),
+    audio: () => raw(blockHead < blocks.length ? blocks[blockHead]!.start : length, length),
     samples: () => length,
+    scoredFrames: () => frameOffset + probs.length,
+    canReplayAll: () => !pruned,
+    retainedBlockCount: () => blocks.length - blockHead,
+    retainedFrameCount: () => probs.length,
+    disableSilenceFilter() {
+      filterSilence = false;
+      replayExceeded = true;
+    },
     take(final = false): Float32Array[] {
-      const samples = Math.min(length, probs.length * frame);
+      const totalFrames = frameOffset + probs.length;
+      const samples = Math.min(length, totalFrames * frame);
       // Preserve a very short utterance or syllable stopped before onset confirms.
       if (final && onsetCount > 0)
         for (let i = Math.max(0, probs.length - 1 - prefill); i < probs.length; i++) keep[i] = true;
       if (config.nativeStreaming) {
         const output = read(streamAt, samples);
         let lastKept = streamAt;
-        for (let i = Math.floor(streamAt / frame); i < probs.length; i++)
-          if (!config.filterSilence || keep[i]) lastKept = Math.min(samples, (i + 1) * frame);
+        for (let i = Math.max(0, Math.floor(streamAt / frame) - frameOffset); i < probs.length; i++)
+          if (!filterSilence || keep[i])
+            lastKept = Math.min(samples, (frameOffset + i + 1) * frame);
         streamAt = Math.max(lastKept, Math.max(0, samples - prefill * frame));
+        prune();
         return output.length ? [output] : [];
       }
       const chunks: Float32Array[] = [];
@@ -168,6 +231,7 @@ export function createSpeechAudio(config: {
         if (chunk.length) chunks.push(chunk);
         start = samples;
       }
+      prune();
       return chunks;
     },
   };
