@@ -20,6 +20,8 @@ import {
   type SidebarStageBackdropVariant,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
+import { isElectron } from "../../env";
+import { isMacPlatform } from "../../lib/utils";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
@@ -176,6 +178,19 @@ export function AppearanceSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="appearance-interface" title={gt`Interface`}>
+        {isElectron && isMacPlatform(navigator.platform) ? (
+          <SettingsRow
+            {...searchableSetting("night-sky-dock-icon")}
+            description={gt`Use a starry T3 icon that follows the app’s light or dark appearance.`}
+            control={
+              <Switch
+                aria-label={gt`Night sky Dock icon`}
+                checked={settings.nightSkyDockIcon}
+                onCheckedChange={(nightSkyDockIcon) => updateSettings({ nightSkyDockIcon })}
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={gt`Adjust the contrast of colors and borders across the interface.`}

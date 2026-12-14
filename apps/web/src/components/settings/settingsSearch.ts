@@ -385,6 +385,14 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "appearance",
   },
   {
+    id: "night-sky-dock-icon",
+    title: msg("Night sky Dock icon"),
+    to: "/settings/appearance",
+    searchTerms: [msg("appearance light dark system mode")],
+    desktopOnly: true,
+    macOnly: true,
+  },
+  {
     // Prefixed because the slider control already owns the `appearance-contrast` id.
     id: "setting-appearance-contrast",
     title: msg("Contrast"),
