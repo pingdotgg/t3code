@@ -47,6 +47,7 @@ describe("intl-polyfills", () => {
     expect((Intl.DisplayNames as { polyfilled?: boolean }).polyfilled).toBe(true);
     expect((Intl.PluralRules as { polyfilled?: boolean }).polyfilled).toBe(true);
     expect(new Intl.DisplayNames(["en"], { type: "language" }).of("fr")).toBe("French");
+    expect(new Intl.DisplayNames(["zh-CN"], { type: "language" }).of("en")).toBe("英语");
     expect(new Intl.PluralRules("en").select(1)).toBe("one");
     expect(new Intl.PluralRules("zh").select(2)).toBe("other");
   });

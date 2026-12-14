@@ -1,21 +1,17 @@
 import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
 import { getNativeLocales, GTProvider, useLocale } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { mobilePreferencesAtom } from "../state/preferences";
 import { FormattingLocaleContext } from "./formattingLocale";
-import { DEFAULT_LOCALE, settingsLanguageToCatalogPreference, SUPPORTED_LOCALES } from "./locales";
+import { DEFAULT_LOCALE, resolveLanguagePreference, SUPPORTED_LOCALES } from "./locales";
 
 import "./messages";
 
 export function useLanguagePreference(): string {
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  return AsyncResult.isSuccess(preferences)
-    ? settingsLanguageToCatalogPreference(preferences.value.uiLanguage)
-    : DEFAULT_LOCALE;
+  return resolveLanguagePreference(useAtomValue(mobilePreferencesAtom));
 }
 
 /** Translates the app into the saved language. Mounted once in App. */

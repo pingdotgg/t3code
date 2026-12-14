@@ -15,7 +15,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { LanguageSettingsSection } from "./SettingsLanguageRouteScreen";
-import { NewThreadSettingsSection, WorkingSectionSettings } from "./ThreadSettingsSections";
+import { NewThreadSettingsSection, WorkingSectionRow } from "./ThreadSettingsSections";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 
@@ -107,8 +107,8 @@ export function SettingsProjectGroupingRouteScreen() {
               }}
             />
           ) : null}
+          <WorkingSectionRow disabled={!preferencesReady} />
         </SettingsSection>
-        <WorkingSectionSettings />
         <NewThreadSettingsSection />
       </ScrollView>
     </SettingsScreen>

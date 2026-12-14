@@ -1155,7 +1155,7 @@ function ThreadSettingsOptionsItem(props: {
                 layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
               >
                 <DisclosureRow
-                  label={m(t(descriptor.label))}
+                  label={t(descriptor.label)}
                   value={
                     session.promptTraits.ultrathinkPromptControlled &&
                     descriptor.id === session.promptTraits.primarySelectDescriptor?.id
@@ -1179,7 +1179,7 @@ function ThreadSettingsOptionsItem(props: {
               layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
             >
               <SwitchRow
-                label={m(t(descriptor.label))}
+                label={t(descriptor.label)}
                 value={descriptor.currentValue ?? false}
                 onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
               />
@@ -1514,7 +1514,6 @@ function useThreadSettingsPickerPresentation() {
 function ThreadSettingsModelsScreen() {
   const t = useUiTranslation();
   const gt = useGT();
-  const m = useMessages();
   const session = useThreadSettingsSession();
   const presentation = useThreadSettingsPickerPresentation();
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
@@ -1613,7 +1612,7 @@ function ThreadSettingsModelsScreen() {
                 ? gt({ context: "agent permission mode setting" })`Runtime`
                 : label === undefined
                   ? gt`Option`
-                  : m(t(label));
+                  : t(label);
             navigation.navigate("ThreadSettingsChoice", { ...submenu, title });
           }}
         />
