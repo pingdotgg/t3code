@@ -1,11 +1,13 @@
-import { readKind, type Kind } from "../artifacts/sample";
+import { readShow, type Show } from "../artifacts/kinds";
 import { readWorkFilter, type WorkFilter } from "../shared/workFilter";
 
 /** What the address of a Work, Goals or Milestones page says beyond its Project, all by number. */
 export interface ProjectSearch {
   readonly view?: "goals" | "milestones" | "artifacts" | undefined;
-  /** The one kind the Artifacts list shows. Absent shows all. */
-  readonly show?: Kind | undefined;
+  /** The one kind the Artifacts list shows, or the bin. Absent shows all. */
+  readonly show?: Exclude<Show, "all"> | undefined;
+  /** The server whose artifacts are shown. Absent means the usual one. */
+  readonly env?: string | undefined;
   /** The open artifact. */
   readonly artifact?: number | undefined;
   /** Only what this thread holds, by the thread's id. */
@@ -25,7 +27,8 @@ export function readProjectSearch(raw: Record<string, unknown>): ProjectSearch {
   if (raw.view === "artifacts")
     return {
       view: "artifacts",
-      show: readKind(raw.show),
+      show: readShow(raw.show),
+      env: typeof raw.env === "string" ? raw.env : undefined,
       artifact: number(raw.artifact),
       thread: typeof raw.thread === "string" ? raw.thread : undefined,
     };

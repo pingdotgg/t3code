@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import type { EnvironmentId, MoorageArtifact } from "@t3tools/contracts";
 import { ImageIcon, PencilIcon } from "lucide-react";
 import { use, useEffect, useRef, useState } from "react";
 
@@ -18,10 +19,9 @@ import {
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
+import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
-import { dropFile, loadFile } from "./files";
-import type { Artifact, ArtifactFile } from "./sample";
-import { addSnap, changeArtifact, tryKeepFile } from "./store";
+import { addSnap, changeSnap, reasonOf, type MadeFor } from "./change";
 
 const pictureIn = (data: DataTransfer | null) =>
   [...(data?.files ?? [])].find((file) => file.type.startsWith("image/"));
@@ -116,23 +116,31 @@ function DrawOn({
 }
 
 const NO_WORDS = "A Snap without words";
+const titled = (words: string) => words.slice(0, 255) || NO_WORDS;
 const NOT_DRAWN: ImageAnnotationStatus = { dirty: false, saving: false };
+
+const NOTHING = Promise.resolve(null);
 
 /** Makes a Snap: a picture, what was drawn on it, and a few words. */
 export function SnapDialog({
+  environmentId,
   from,
-  project,
+  madeFor = {},
   onClose,
   onSaved,
 }: {
+  readonly environmentId: EnvironmentId;
   /** A Snap to change, or a picture to make a Snap from: the picture itself stays as it is. */
-  readonly from?: Artifact;
-  readonly project: string;
+  readonly from?: {
+    readonly artifact: MoorageArtifact;
+    readonly picture: Promise<File | null>;
+  };
+  readonly madeFor?: MadeFor;
   readonly onClose: () => void;
   readonly onSaved: (number: number) => void;
 }) {
-  const given = from?.file ? use(loadFile(from.file)) : null;
-  const changing = from?.kind === "snap" ? from : undefined;
+  const given = use(from?.picture ?? NOTHING);
+  const changing = from?.artifact.kind === "snap" ? from.artifact : undefined;
   const [picture, setPicture] = useState<File | null>(given);
   const [words, setWords] = useState(changing?.words ?? "");
   const [drawing, setDrawing] = useState(true);
@@ -146,38 +154,49 @@ export function SnapDialog({
     setPicture(file);
   };
 
+  const write = async (file: File) => {
+    const said = words.trim();
+    if (changing) {
+      const { number, revision: expectedRevision } = changing;
+      const named = changing.title === (changing.words || NO_WORDS);
+      await changeSnap(
+        environmentId,
+        { number, expectedRevision, words: said, ...(named ? { title: titled(said) } : {}) },
+        file === given ? null : file,
+      );
+      return number;
+    }
+    const source = from?.artifact;
+    const made = await addSnap(
+      environmentId,
+      {
+        file,
+        title: said ? titled(said) : (source?.title ?? NO_WORDS),
+        words: said,
+        facts: source ? [["Made from", `Picture ${source.number}`]] : [],
+      },
+      source
+        ? {
+            ...(source.projectId === null ? {} : { projectId: source.projectId }),
+            ...(source.repositoryKey === null ? {} : { repositoryKey: source.repositoryKey }),
+          }
+        : madeFor,
+    );
+    return made.number;
+  };
   const keep = async (file: File) => {
     finishing.current = "no";
     setSaving(true);
-    const said = words.trim();
-    const old: ArtifactFile | undefined = changing?.file;
-    const kept = file === given && changing && old ? old : await tryKeepFile(file);
-    if (kept === null) {
+    try {
+      onSaved(await write(file));
+    } catch (error) {
       setSaving(false);
-      return;
-    }
-    if (changing) {
-      const named = changing.title === (changing.words || NO_WORDS);
-      changeArtifact(changing.number, {
-        file: kept,
-        words: said,
-        ...(named ? { title: said || NO_WORDS } : {}),
+      toastManager.add({
+        type: "error",
+        title: "The Snap was not saved",
+        description: reasonOf(error),
       });
-      if (old && old !== kept) dropFile(old);
-      onSaved(changing.number);
-      return;
     }
-    onSaved(
-      addSnap(
-        {
-          title: said || from?.title || NO_WORDS,
-          words: said,
-          file: kept,
-          ...(from ? { facts: [["Made from", `Picture ${from.number}`]] } : {}),
-        },
-        project,
-      ),
-    );
   };
 
   const save = () => {
@@ -235,6 +254,10 @@ export function SnapDialog({
                 if (finishing.current !== "no") void keep(drawn);
               }}
             />
+          ) : from ? (
+            <p className="py-12 text-center text-sm text-muted-foreground">
+              The picture could not be read. Close this and try again.
+            </p>
           ) : (
             <ChoosePicture onChoose={choose} />
           )}
@@ -243,6 +266,7 @@ export function SnapDialog({
             <Input
               id="snap-words"
               value={words}
+              maxLength={2000}
               placeholder="Such as: the button is cut off"
               onChange={(event) => setWords(event.target.value)}
               onKeyDown={(event) => {
@@ -264,7 +288,7 @@ export function SnapDialog({
             Cancel
           </Button>
           <Button size="sm" disabled={!picture || saving} onClick={save}>
-            Save
+            {saving ? "Saving…" : "Save"}
           </Button>
         </DialogFooter>
       </DialogPopup>

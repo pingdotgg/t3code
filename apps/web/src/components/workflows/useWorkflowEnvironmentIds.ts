@@ -20,7 +20,7 @@ const workflowEnvironmentIdsAtom = Atom.make((get) => {
   return connectedIds.filter((id) => configs.get(id)?.settings.workflowsEnabled === true);
 });
 
-const environmentStartingAtom = Atom.family((environmentId: EnvironmentId) =>
+export const environmentStartingAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const presentation = get(environmentPresentations.presentationAtom(environmentId));
     return environmentStarting({

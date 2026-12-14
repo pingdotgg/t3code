@@ -14,8 +14,6 @@ import {
   TerminalIcon,
 } from "lucide-react";
 import type { ReactElement } from "react";
-import { InertArtifactChip } from "~/moorage/artifacts/thread/ArtifactChip";
-import { ARTIFACT_CONTEXT } from "~/moorage/artifacts/thread/reference";
 
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
@@ -95,10 +93,6 @@ export function CollapsedComposerPromptPreview(props: {
           />
         );
       case "context-reference": {
-        if (segment.kind === ARTIFACT_CONTEXT)
-          return (
-            <InertArtifactChip key={key} contextId={segment.contextId} label={segment.label} />
-          );
         const entry = resolvedContextRecord(props.contextRecords, segment.kind, segment.contextId);
         return entry ? (
           <ContextChipShell

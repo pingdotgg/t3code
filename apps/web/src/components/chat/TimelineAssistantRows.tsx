@@ -100,7 +100,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           </div>
         ) : null}
         {row.showAssistantMeta ? (
-          <MadeHere threadRef={ctx.threadRef} runId={row.message.runId} />
+          <MadeHere threadRef={ctx.threadRef} message={row.message} />
         ) : null}
         {row.showAssistantMeta ? (
           <AssistantMessageMeta
@@ -210,7 +210,7 @@ export function AssistantMetaTimelineRow({
   const { threadRef } = use(TimelineRowCtx);
   return (
     <div className="px-1">
-      <MadeHere threadRef={threadRef} runId={row.message.runId} />
+      <MadeHere threadRef={threadRef} message={row.message} />
       <AssistantMessageMeta
         className="mt-0.5"
         projectedItem={row.projectedItem}

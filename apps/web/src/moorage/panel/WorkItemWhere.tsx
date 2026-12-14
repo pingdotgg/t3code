@@ -21,7 +21,8 @@ interface Place {
   readonly label: string;
   readonly title: string;
   readonly aside?: ReactNode;
-  readonly onOpen: () => void;
+  /** Absent for a place that is gone, which is only named. */
+  readonly onOpen?: (() => void) | undefined;
 }
 
 /** Each place takes one line, so the column reads as a short list however long the titles are. */
@@ -38,11 +39,15 @@ function PlaceRow({
         <SharedTooltipTrigger
           label={title}
           render={
-            <button
-              type="button"
-              onClick={onOpen}
-              className="min-w-0 cursor-pointer truncate rounded-sm py-1 text-left text-info-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11"
-            />
+            onOpen === undefined ? (
+              <span className="min-w-0 truncate py-1 text-muted-foreground" />
+            ) : (
+              <button
+                type="button"
+                onClick={onOpen}
+                className="min-w-0 cursor-pointer truncate rounded-sm py-1 text-left text-info-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11"
+              />
+            )
           }
         >
           {title}

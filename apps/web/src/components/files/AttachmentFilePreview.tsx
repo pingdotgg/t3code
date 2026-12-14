@@ -130,7 +130,10 @@ export function AttachmentFilePreview(props: {
     | { environmentId: EnvironmentId; attachmentId: string }
     | {
         environmentId: EnvironmentId;
-        resource: Extract<AssetResource, { _tag: "media-file" | "draft-workspace-file" }>;
+        resource: Extract<
+          AssetResource,
+          { _tag: "media-file" | "draft-workspace-file" | "moorage-artifact" }
+        >;
       };
   htmlRender?: boolean;
   /** Shows the source only, for a host that owns the rendered view and its toggle. */
@@ -171,7 +174,10 @@ export function AttachmentFilePreview(props: {
   const messages = useMessages();
   const fileContextMenu = useFileContextMenu(props.asset?.environmentId ?? null);
   // Files read from the host can be shown in its file manager when that host is this machine.
-  const hostPath = props.asset && "resource" in props.asset ? props.asset.resource.path : undefined;
+  const hostPath =
+    props.asset && "resource" in props.asset && "path" in props.asset.resource
+      ? props.asset.resource.path
+      : undefined;
   const revealLabel = hostPath ? fileContextMenu.capabilities.revealLabel : undefined;
   const reveal = () => {
     if (!hostPath || !props.asset) return;

@@ -13,18 +13,20 @@ import {
 import { useCommandPaletteThreadItems } from "~/components/CommandPaletteThreadItems";
 import { toastManager } from "~/components/ui/toast";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
-import type { Artifact } from "../sample";
+import type { ArtifactAt } from "../kinds";
 import { ArtifactDialog } from "./ArtifactDialog";
 import { sendArtifact } from "./pendingArtifacts";
-import { fromLibrary, type ThreadArtifact } from "./threadArtifacts";
 
-interface SendToThreadProps {
-  readonly artifact: Artifact | ThreadArtifact;
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
-}
-
-function ChooseThread({ artifact, onClose }: { artifact: ThreadArtifact; onClose: () => void }) {
+/** Asks for a thread, then opens it with the artifact in its message box. It sends nothing. */
+export function SendToThread({
+  sent: { environmentId, artifact },
+  onClose,
+}: {
+  readonly sent: ArtifactAt;
+  readonly onClose: () => void;
+}) {
+  const { number, title } = artifact;
+  const sent = { environmentId, number, title };
   const [query, setQuery] = useState("");
   const { threadItems } = useCommandPaletteThreadItems({
     activeThread: null,
@@ -41,7 +43,7 @@ function ChooseThread({ artifact, onClose }: { artifact: ThreadArtifact; onClose
   const threads = recent.map((item): CommandPaletteActionItem => ({
     ...item,
     run: async () => {
-      if (item.threadRef) sendArtifact(scopedThreadKey(item.threadRef), artifact);
+      if (item.threadRef) sendArtifact(scopedThreadKey(item.threadRef), sent);
       await item.run();
     },
   }));
@@ -53,13 +55,13 @@ function ChooseThread({ artifact, onClose }: { artifact: ThreadArtifact; onClose
     icon: <MessageSquarePlusIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       const draft = projectRef && (await handleNewThread(projectRef));
-      if (draft) sendArtifact(draft.draftId, artifact);
+      if (draft) sendArtifact(draft.draftId, sent);
       else toastManager.add({ type: "error", title: "Could not start a new thread" });
     },
   };
   const groups = filterCommandPaletteGroups({
     activeGroups: [
-      { value: "actions", label: `Send “${artifact.title}” to`, items: [newThread] },
+      { value: "actions", label: `Send “${title}” to`, items: [newThread] },
       { value: "recent-threads", label: "Threads", items: threads.slice(0, RECENT_THREAD_LIMIT) },
     ],
     query,
@@ -79,11 +81,4 @@ function ChooseThread({ artifact, onClose }: { artifact: ThreadArtifact; onClose
       onClose={onClose}
     />
   );
-}
-
-/** Asks for a thread, then opens it with the artifact in its message box. It sends nothing. */
-export function SendToThread({ artifact, open, onOpenChange }: SendToThreadProps) {
-  if (!open) return null;
-  const sent = "key" in artifact ? artifact : fromLibrary(artifact);
-  return <ChooseThread artifact={sent} onClose={() => onOpenChange(false)} />;
 }

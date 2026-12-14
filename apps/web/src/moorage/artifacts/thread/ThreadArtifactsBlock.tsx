@@ -17,32 +17,26 @@ import {
 } from "~/components/chat/threadDetailsPanelStyles";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
-import { KINDS } from "../sample";
-import { ArtifactAge } from "./ArtifactAge";
-import { ArtifactPicture } from "./ArtifactPicture";
+import { ArtifactAge } from "../ArtifactAge";
+import { ArtifactPicture } from "../ArtifactPicture";
+import { useThreadSummary } from "../data";
+import { lookOf } from "../kinds";
 import {
   dragArtifact,
   openThreadArtifact,
   openThreadArtifacts,
+  openPicture,
   threadArtifactsPage,
-  useOpenPicture,
 } from "./openArtifact";
-import { isPicture, useThreadArtifacts } from "./threadArtifacts";
-
-const ROWS = 4;
-const PICTURES = 8;
 
 /** What the thread made or holds, as a block of T3 Code's details card. */
 export function ThreadArtifactsBlock({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const artifacts = useThreadArtifacts(threadRef);
+  const { total, rows, pictures } = useThreadSummary(threadRef);
   const folded = useThreadDetailsExpanded(threadRef, "artifactsFolded");
-  const openPicture = useOpenPicture(threadRef);
-  if (artifacts.length === 0) return null;
+  const { environmentId } = threadRef;
+  if (total === 0) return null;
 
-  const rows = artifacts.filter((entry) => !isPicture(entry)).slice(0, ROWS);
-  const pictures = artifacts.filter(isPicture).slice(0, PICTURES);
-  const more = artifacts.length - rows.length - pictures.length;
-  const example = artifacts.some((entry) => entry.stored === undefined);
+  const more = total - rows.length - pictures.length;
   const Chevron = folded ? ChevronRightIcon : ChevronDownIcon;
   return (
     <ThreadDetailsSection
@@ -63,7 +57,7 @@ export function ThreadArtifactsBlock({ threadRef }: { readonly threadRef: Scoped
             <span className="truncate">Artifacts</span>
             <Chevron aria-hidden className={THREAD_DETAILS_PANEL_CHEVRON_CLASS} />
             <span className="min-w-0 flex-1 truncate pe-7 text-right text-xs font-normal text-muted-foreground tabular-nums">
-              {folded ? artifacts.length : example ? "Example data" : null}
+              {folded ? total : null}
             </span>
           </ThreadDetailsControl>
           <span className="absolute top-1 right-1 flex">
@@ -87,19 +81,19 @@ export function ThreadArtifactsBlock({ threadRef }: { readonly threadRef: Scoped
         {folded ? null : (
           <>
             {rows.map((artifact) => {
-              const { icon: Icon, label } = KINDS[artifact.kind];
+              const { icon: Icon, label } = lookOf(artifact);
               return (
                 <ThreadDetailsControl
-                  key={artifact.key}
+                  key={artifact.number}
                   variant="ghost"
                   size="sm"
-                  {...dragArtifact(artifact)}
+                  {...dragArtifact(environmentId, artifact)}
                   onClick={() => openThreadArtifact(threadRef, artifact)}
                 >
                   <Icon aria-label={label} className={THREAD_DETAILS_PANEL_ICON_CLASS} />
                   <span className="min-w-0 flex-1 truncate">{artifact.title}</span>
                   <span className="text-xs font-normal text-muted-foreground tabular-nums">
-                    <ArtifactAge artifact={artifact} />
+                    <ArtifactAge at={artifact.madeAt} />
                   </span>
                   <ChevronRightIcon aria-hidden className={THREAD_DETAILS_PANEL_CHEVRON_CLASS} />
                 </ThreadDetailsControl>
@@ -109,20 +103,24 @@ export function ThreadArtifactsBlock({ threadRef }: { readonly threadRef: Scoped
               <div className="grid grid-cols-4 gap-1.5 px-2.5 py-1.5">
                 {pictures.map((artifact) => (
                   <SharedTooltipTrigger
-                    key={artifact.key}
+                    key={artifact.number}
                     label={artifact.title}
                     side="left"
                     render={
                       <button
                         type="button"
                         aria-label={artifact.title}
-                        {...dragArtifact(artifact)}
-                        onClick={() => void openPicture(artifact, artifacts)}
+                        {...dragArtifact(environmentId, artifact)}
+                        onClick={() => void openPicture(threadRef, artifact, pictures)}
                         className="aspect-[4/3] min-w-0 cursor-pointer overflow-hidden rounded-md border outline-none hover:border-ring focus-visible:border-ring"
                       />
                     }
                   >
-                    <ArtifactPicture artifact={artifact} className="size-full" />
+                    <ArtifactPicture
+                      environmentId={environmentId}
+                      artifact={artifact}
+                      className="size-full"
+                    />
                   </SharedTooltipTrigger>
                 ))}
               </div>

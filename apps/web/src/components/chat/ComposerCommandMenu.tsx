@@ -36,8 +36,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { ArtifactPicture } from "../../moorage/artifacts/thread/ArtifactPicture";
-import type { ThreadArtifact } from "../../moorage/artifacts/thread/threadArtifacts";
+import { ArtifactPicture } from "../../moorage/artifacts/ArtifactPicture";
+import type { ArtifactAt } from "../../moorage/artifacts/kinds";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
@@ -51,7 +51,7 @@ export type ComposerCommandItem =
       label: string;
       description: string;
     }
-  | { id: string; type: "artifact"; artifact: ThreadArtifact; label: string; description: string }
+  | ({ id: string; type: "artifact"; label: string; description: string } & ArtifactAt)
   | {
       id: string;
       type: "slash-command";
@@ -353,6 +353,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       ) : null}
       {props.item.type === "artifact" ? (
         <ArtifactPicture
+          environmentId={props.item.environmentId}
           artifact={props.item.artifact}
           className="h-5 w-8 shrink-0 rounded-sm border"
         />

@@ -1,29 +1,32 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
-import { HTML_RENDER_ESCAPE_SCRIPT, injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
-import { Code2Icon, DownloadIcon, EyeIcon, PowerOffIcon } from "lucide-react";
-import { use, useEffect, useState, type ReactNode } from "react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { HTML_RENDER_FULLSCREEN_PARAM } from "@t3tools/shared/htmlRender";
+import { Code2Icon, DownloadIcon, EyeIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 
+import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { AttachmentFilePreview } from "~/components/files/AttachmentFilePreview";
 import { HtmlRenderDocument } from "~/components/files/BrowserDocumentFrame";
-import { FileSurfaceAction, FileSurfaceFailure } from "~/components/files/fileSurfaceChrome";
+import {
+  FileSurfaceAction,
+  FileSurfaceFailure,
+  FileSurfaceLoading,
+} from "~/components/files/fileSurfaceChrome";
 import { AttachmentImage } from "~/components/media/AttachmentImage";
+import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
-import { loadFile, loadUrl, picturesOf } from "./files";
-import tripMap from "./files/trip-map.webp?url&no-inline";
-import type { Artifact, ArtifactFile } from "./sample";
-import { SiteFrame } from "./SiteFrame";
+import { readFile, resourceOf } from "./files";
+import type { Artifact } from "./kinds";
+import { picturesAround } from "./picturesAround";
+import { usePictureUrl } from "./usePictureUrl";
 
 const TALL = "h-[min(70dvh,52rem)]";
 
-function Unreadable() {
-  return (
-    <div className="flex h-40 rounded-lg border">
-      <FileSurfaceFailure message="This file could not be opened. Reload the page to try again." />
-    </div>
-  );
-}
+const Unreadable = () => (
+  <FileSurfaceFailure message="This file could not be opened. Reload the page to try again." />
+);
 
 /** The file under its own name, with what can be done to the file beside it. */
 function FileBox({
@@ -48,124 +51,117 @@ function FileBox({
   );
 }
 
-function save(url: string, name: string) {
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
+interface ContentProps {
+  readonly environmentId: EnvironmentId;
+  readonly artifact: Artifact;
+  readonly file: NonNullable<Artifact["file"]>;
 }
 
-function SaveButton({ file }: { readonly file: ArtifactFile }) {
+/** Saves the bytes as they are now, whichever address was used to show them. */
+function SaveButton({ environmentId, artifact, file }: ContentProps) {
+  const save = async () => {
+    const bytes = await readFile({ environmentId, artifact });
+    if (bytes === null) {
+      toastManager.add({ type: "error", title: `${file.name} could not be saved` });
+      return;
+    }
+    const url = URL.createObjectURL(bytes);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = file.name;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  };
   return (
-    <FileSurfaceAction
-      label="Save file"
-      onPress={() => void loadUrl(file).then((url) => url && save(url, file.name))}
-    >
+    <FileSurfaceAction label="Save file" onPress={() => void save()}>
       <DownloadIcon className="size-3.5" />
     </FileSurfaceAction>
   );
 }
 
+/** T3 Code's viewer for the file. It asks for its addresses itself, for showing and for saving. */
+function Viewer({
+  environmentId,
+  artifact: { number, revision },
+  file,
+  ...how
+}: ContentProps &
+  Pick<React.ComponentProps<typeof AttachmentFilePreview>, "sourceOnly" | "actionsTarget">) {
+  return (
+    <AttachmentFilePreview
+      name={file.name}
+      mimeType={file.mimeType}
+      sizeBytes={file.sizeBytes}
+      asset={{ environmentId, resource: resourceOf({ number, revision }) }}
+      {...how}
+    />
+  );
+}
+
 /** A picture fits its space; a click opens T3 Code's viewer, which zooms and steps with the arrows. */
 function PictureContent({
+  environmentId,
   artifact,
   file,
   list,
-}: {
-  readonly artifact: Artifact;
-  readonly file: ArtifactFile;
-  readonly list: ReadonlyArray<Artifact>;
-}) {
-  const url = use(loadUrl(file));
+}: ContentProps & { readonly list: ReadonlyArray<Artifact> }) {
+  const { state, onError } = usePictureUrl(environmentId, artifact);
   const [preview, setPreview] = useState<ExpandedImagePreview | null>(null);
-  if (url === null) return <Unreadable />;
 
   const open = async () => {
-    const pictures = picturesOf(list);
-    const index = pictures.findIndex((entry) => entry.artifact.number === artifact.number);
-    const shown = index < 0 ? [{ artifact, file }] : pictures;
-    const images = await Promise.all(
-      shown.map(async (entry) => ({
-        src: await loadUrl(entry.file),
-        name: entry.artifact.title,
-        mimeType: entry.file.mimeType,
-      })),
-    );
-    setPreview({ images, index: Math.max(0, index) });
+    const shown = await picturesAround({ environmentId, artifact }, list);
+    if (shown) setPreview(shown);
+    else toastManager.add({ type: "error", title: "Could not open this picture" });
   };
   return (
-    <FileBox name={file.name} actions={<SaveButton file={file} />}>
-      <button
-        type="button"
-        aria-label={`Open ${artifact.title} large`}
-        onClick={() => void open()}
-        className="flex cursor-zoom-in justify-center bg-muted/40 p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <AttachmentImage
-          name={file.name}
-          mimeType={file.mimeType}
-          src={url}
-          alt={artifact.title}
-          className="max-h-[min(64dvh,48rem)] max-w-full rounded-sm"
-        />
-      </button>
+    <FileBox
+      name={file.name}
+      actions={<SaveButton environmentId={environmentId} artifact={artifact} file={file} />}
+    >
+      {state._tag === "Success" ? (
+        <button
+          type="button"
+          aria-label={`Open ${artifact.title} large`}
+          onClick={() => void open()}
+          className="flex cursor-zoom-in justify-center bg-muted/40 p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <AttachmentImage
+            name={file.name}
+            mimeType={file.mimeType}
+            src={state.url}
+            alt={artifact.title}
+            onError={onError}
+            className="max-h-[min(64dvh,48rem)] max-w-full rounded-sm"
+          />
+        </button>
+      ) : (
+        <div className="flex h-64">
+          {state._tag === "Loading" ? <FileSurfaceLoading /> : <Unreadable />}
+        </div>
+      )}
       {preview ? <ExpandedImageDialog preview={preview} onClose={() => setPreview(null)} /> : null}
     </FileBox>
   );
 }
 
-function PageFrame({
-  html,
-  title,
-  onEscape,
-}: {
-  readonly html: string;
-  readonly title: string;
-  readonly onEscape: () => void;
-}) {
-  const [src, setSrc] = useState<string | null>(null);
-  const [height, setHeight] = useState(480);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page's address must be released when the page goes away
-  useEffect(() => {
-    const url = URL.createObjectURL(
-      new Blob([injectHtmlRenderBootstrap(html), HTML_RENDER_ESCAPE_SCRIPT], {
-        type: "text/html;charset=utf-8",
-      }),
-    );
-    // oxlint-disable-next-line react/set-state-in-effect -- the address exists only once it is made here
-    setSrc(url);
-    return () => URL.revokeObjectURL(url);
-  }, [html]);
-  return (
-    <div style={{ height }}>
-      {src === null ? null : (
-        <HtmlRenderDocument
-          key={src}
-          src={src}
-          title={title}
-          className="block size-full"
-          onContentHeight={(next) => setHeight(Math.min(4000, Math.max(160, next)))}
-          onUnhandledEscape={onEscape}
-        />
-      )}
-    </div>
-  );
-}
-
-/** A page an agent drew. It runs in T3 Code's sandboxed frame, in the app's own colours. */
-function PageContent({
+/**
+ * A page an agent drew, in T3 Code's sandboxed frame. It runs from its signed address, in an origin
+ * of its own, so nothing in it reaches the app.
+ */
+function DrawnPage({
+  environmentId,
   artifact,
   file,
   onEscape,
-}: {
-  readonly artifact: Artifact;
-  readonly file: ArtifactFile;
-  readonly onEscape: () => void;
-}) {
-  const bytes = use(loadFile(file));
-  const html = use(htmlOf(file));
+}: ContentProps & { readonly onEscape: () => void }) {
+  // The frame keeps the first address it loads, so later ones do not start the page again.
+  const [src, setSrc] = useState<string | null>(null);
+  const state = useLongLivedAssetUrl(src === null ? environmentId : null, resourceOf(artifact));
+  if (src === null && state._tag === "Success")
+    // The page sends Escape on only when its address asks for it.
+    setSrc(`${state.url}?${HTML_RENDER_FULLSCREEN_PARAM}`);
+  const [height, setHeight] = useState(480);
   const [source, setSource] = useState(false);
-  if (bytes === null || html === null) return <Unreadable />;
   return (
     <FileBox
       name={file.name}
@@ -178,99 +174,83 @@ function PageContent({
           >
             {source ? <EyeIcon className="size-3.5" /> : <Code2Icon className="size-3.5" />}
           </FileSurfaceAction>
-          <SaveButton file={file} />
+          <SaveButton environmentId={environmentId} artifact={artifact} file={file} />
         </>
       }
     >
       {source ? (
-        <AttachmentFilePreview
-          {...previewOf(file)}
-          file={bytes}
+        // This box has its own buttons, so the viewer draws none.
+        <Viewer
+          environmentId={environmentId}
+          artifact={artifact}
+          file={file}
           sourceOnly
-          // This box has its own buttons, so the viewer draws none.
           actionsTarget={null}
         />
       ) : (
-        <PageFrame html={html} title={artifact.title} onEscape={onEscape} />
+        <div className="flex flex-col" style={{ height }}>
+          {src !== null ? (
+            <HtmlRenderDocument
+              src={src}
+              title={artifact.title}
+              className="block size-full"
+              onContentHeight={(next) => setHeight(Math.min(4000, Math.max(160, next)))}
+              onUnhandledEscape={onEscape}
+            />
+          ) : state._tag === "Failure" ? (
+            <Unreadable />
+          ) : (
+            <FileSurfaceLoading />
+          )}
+        </div>
       )}
     </FileBox>
   );
 }
 
-const pages = new WeakMap<Promise<File | null>, Promise<string | null>>();
-
-function htmlOf(file: ArtifactFile) {
-  const loading = loadFile(file);
-  const known = pages.get(loading);
-  if (known) return known;
-  const html = loading.then((bytes) => bytes?.text() ?? null);
-  pages.set(loading, html);
-  return html;
-}
-
-const previewOf = ({ name, mimeType, bytes }: ArtifactFile) => ({
-  name,
-  mimeType,
-  sizeBytes: bytes,
-});
-
 /** Everything else opens in the viewer T3 Code has for that kind of file. */
-function ViewerContent({ file }: { readonly file: ArtifactFile }) {
-  const bytes = use(loadFile(file));
+function ViewerContent(props: ContentProps) {
   const [buttons, setButtons] = useState<HTMLElement | null>(null);
-  if (bytes === null) return <Unreadable />;
-  const sound = file.mimeType.startsWith("audio/");
-  const film = file.mimeType.startsWith("video/");
+  const { name, mimeType } = props.file;
+  const sound = mimeType.startsWith("audio/");
+  const film = mimeType.startsWith("video/");
   return (
     <FileBox
-      name={file.name}
+      name={name}
       className={sound ? "h-32" : film ? "aspect-[16/10] max-h-[70dvh]" : TALL}
       actions={<div ref={setButtons} className="flex items-center gap-1" />}
     >
-      <AttachmentFilePreview {...previewOf(file)} file={bytes} actionsTarget={buttons} />
+      <Viewer {...props} actionsTarget={buttons} />
     </FileBox>
   );
 }
 
-/** A website that needs a program: starting one is the part this prototype can't do. */
-function ProgramSite({ running }: { readonly running: boolean }) {
-  return (
-    <figure>
-      <div className="overflow-hidden rounded-lg border">
-        {running ? (
-          <img src={tripMap} alt="The trip map, with five days on it" className="block w-full" />
-        ) : (
-          <div className="flex h-56 flex-col items-center justify-center gap-2 bg-muted/40 text-sm text-muted-foreground">
-            <PowerOffIcon aria-hidden className="size-5" />
-            Nothing to see while it is stopped
-          </div>
-        )}
-      </div>
-      <figcaption className="mt-2 text-xs text-muted-foreground">
-        Prototype: no program really starts or stops
-        {running ? ", and this is only a picture of the website" : ""}.
-      </figcaption>
-    </figure>
-  );
-}
+/** Only the server's own pages report their height and take the app's colours. */
+const isDrawnPage = ({ kind, madeBy, attachmentId, messageId }: Artifact) =>
+  kind === "page" && madeBy.type === "agent" && attachmentId !== null && messageId === null;
 
 /** The artifact itself, opened with the parts T3 Code has for it. */
 export function ArtifactContent({
+  environmentId,
   artifact,
   list,
   onEscape,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly artifact: Artifact;
   readonly list: ReadonlyArray<Artifact>;
   /** Escape pressed inside a page that runs in a frame, which keeps its own keys. */
   readonly onEscape: () => void;
 }) {
-  const { kind, file, running } = artifact;
-  if (running !== undefined) return <ProgramSite running={running} />;
-  if (kind === "website") return <SiteFrame title={artifact.title} onEscape={onEscape} />;
-  if (!file) return <Unreadable />;
-  if (kind === "picture" || kind === "snap")
-    return <PictureContent artifact={artifact} file={file} list={list} />;
-  if (kind === "page") return <PageContent artifact={artifact} file={file} onEscape={onEscape} />;
-  return <ViewerContent key={file.key ?? file.name} file={file} />;
+  const { kind, file } = artifact;
+  if (!file)
+    return (
+      <div className="flex h-40 rounded-lg border">
+        <Unreadable />
+      </div>
+    );
+  const props = { environmentId, artifact, file };
+  if (kind === "picture" || kind === "snap") return <PictureContent {...props} list={list} />;
+  if (isDrawnPage(artifact)) return <DrawnPage {...props} onEscape={onEscape} />;
+  return <ViewerContent {...props} />;
 }

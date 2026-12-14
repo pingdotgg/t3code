@@ -4,6 +4,8 @@ import { PackageIcon, SquareKanbanIcon } from "lucide-react";
 
 import type { CommandPaletteActionItem } from "~/components/CommandPalette.logic";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { keepsArtifactsAtom } from "../artifacts/data";
 import { openThreadArtifacts } from "../artifacts/thread/openArtifact";
 import { ALL_SCOPE } from "../products/data";
 import { findScope, lastScopeSlug } from "../products/store";
@@ -30,17 +32,20 @@ export function moorageWorkPaletteItem(
   };
 }
 
-/** "Show artifacts" beside the current thread: what it holds. */
-export function moorageArtifactsPaletteItem(
+/** "Show artifacts" beside the current thread, where its server keeps them. */
+export function moorageArtifactsPaletteItems(
   threadRef: ScopedThreadRef,
   iconClass: string,
-): CommandPaletteActionItem {
-  return {
-    kind: "action",
-    value: "action:moorage-show-artifacts",
-    searchTerms: ["artifacts", "pages", "pictures", "files", "moorage"],
-    title: "Show artifacts",
-    icon: <PackageIcon className={iconClass} />,
-    run: async () => openThreadArtifacts(threadRef),
-  };
+): ReadonlyArray<CommandPaletteActionItem> {
+  if (appAtomRegistry.get(keepsArtifactsAtom(threadRef.environmentId)) !== true) return [];
+  return [
+    {
+      kind: "action",
+      value: "action:moorage-show-artifacts",
+      searchTerms: ["artifacts", "pages", "pictures", "files", "moorage"],
+      title: "Show artifacts",
+      icon: <PackageIcon className={iconClass} />,
+      run: async () => openThreadArtifacts(threadRef),
+    },
+  ];
 }

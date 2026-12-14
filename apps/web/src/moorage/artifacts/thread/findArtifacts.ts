@@ -1,35 +1,37 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
-import { labelOf } from "../sample";
-import { useArtifacts } from "../store";
-import { fromLibrary, useThreadArtifacts, type ThreadArtifact } from "./threadArtifacts";
+import { useDebouncedValue } from "~/state/queries";
+import { useArtifactList, useKeepsArtifacts } from "../data";
+import { labelOf } from "../kinds";
 
 const IN_MENU = 6;
-
-/** Those whose name holds the words, or whose number starts with them. */
-export function findArtifacts(artifacts: ReadonlyArray<ThreadArtifact>, query: string) {
-  const words = query.trim().toLowerCase();
-  return artifacts.filter(
-    (entry) =>
-      entry.title.toLowerCase().includes(words) ||
-      (entry.number > 0 && String(entry.number).startsWith(words)),
-  );
-}
+const SEARCH_DELAY = 200;
 
 /** What `@` offers once something is typed after it: the thread's own first, then all others. */
-export function useArtifactMenuItems(threadRef: ScopedThreadRef | null, query: string | null) {
-  const own = useThreadArtifacts(threadRef);
-  const all = useArtifacts();
-  if (!query?.trim()) return [];
-  const others = all.map(fromLibrary).filter(({ key }) => !own.some((entry) => entry.key === key));
-  return findArtifacts([...own, ...others], query)
-    .slice(0, IN_MENU)
-    .map((artifact) => ({
-      id: `artifact:${artifact.key}`,
-      type: "artifact" as const,
-      artifact,
-      label: artifact.title,
-      description:
-        artifact.number > 0 ? `${labelOf(artifact)} ${artifact.number}` : labelOf(artifact),
-    }));
+export function useArtifactMenuItems(
+  environmentId: EnvironmentId,
+  threadId: ThreadId | null,
+  query: string,
+) {
+  const words = useDebouncedValue(query.trim().slice(0, 200), SEARCH_DELAY);
+  const keeps = useKeepsArtifacts(environmentId);
+  const asked = keeps && query.trim() !== "" && words !== "" ? environmentId : null;
+  const filter = { words, limit: IN_MENU };
+  const own = useArtifactList(
+    threadId === null ? null : asked,
+    threadId === null ? filter : { ...filter, threadId },
+  );
+  const all = useArtifactList(asked, filter);
+  if (asked === null) return [];
+  const found = new Map(
+    [...own.artifacts, ...all.artifacts].map((artifact) => [artifact.number, artifact]),
+  );
+  return [...found.values()].slice(0, IN_MENU).map((artifact) => ({
+    id: `artifact:${artifact.number}`,
+    type: "artifact" as const,
+    environmentId,
+    artifact,
+    label: artifact.title,
+    description: `${labelOf(artifact)} ${artifact.number}`,
+  }));
 }

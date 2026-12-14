@@ -57,7 +57,7 @@ export function checkoutsOf(
   return folders.filter((folder) => keys.some((key) => isCheckoutOf(key, folder)));
 }
 
-function scopeOf(
+export function scopeOf(
   found: WorkScope | undefined,
   folders: ReadonlyArray<EnvironmentProject>,
 ): ProjectScope | null {

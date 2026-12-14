@@ -1,6 +1,5 @@
 import {
   attachChosenArtifact,
-  chosenArtifactText,
   useComposerArtifacts,
 } from "~/moorage/artifacts/thread/useComposerArtifacts";
 import { copySnapshot } from "./copySnapshot";
@@ -2643,17 +2642,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (item.type === "artifact") {
       if (trigger.kind !== "path") return;
-      const replacement = chosenArtifactText(item.artifact);
-      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
-        snapshot.value,
-        trigger.rangeEnd,
-        replacement,
-      );
-      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
-        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      // The attachment brings its own chip.
+      const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+        expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
       });
       if (applied) {
-        attachChosenArtifact(composerDraftTarget, item.artifact, trigger.rangeStart);
+        attachChosenArtifact(composerDraftTarget, item, trigger.rangeStart);
         setComposerHighlightedItemId(null);
       }
       return;
@@ -3875,9 +3869,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerArtifacts = useComposerArtifacts({
     threadRef: routeThreadRef,
     target: composerDraftTarget,
+    attachmentTargetKey,
     ready: canInsertComposerText,
     promptRef,
-    insertAtEnd: (text) => insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true }),
     addFiles: addComposerAttachments,
   });
 

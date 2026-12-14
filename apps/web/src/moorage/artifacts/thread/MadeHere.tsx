@@ -1,14 +1,15 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
-import type { RunId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
-import { KINDS } from "../sample";
-import { ArtifactPicture } from "./ArtifactPicture";
+import type { ChatMessage } from "~/types";
+import { ArtifactPicture } from "../ArtifactPicture";
+import { useMadeInRun } from "../data";
+import { lookOf, type Artifact } from "../kinds";
 import { dragArtifact, openThreadArtifact } from "./openArtifact";
-import { useThreadArtifacts, type ThreadArtifact } from "./threadArtifacts";
 
 const IN_ONE_LINE = 4;
 
@@ -17,23 +18,26 @@ const TILE =
 
 /** A row on a narrow screen and for a single item, a small tile beside others on a wide one. */
 function Tile({
+  environmentId,
   artifact,
   alone,
   onOpen,
 }: {
-  readonly artifact: ThreadArtifact;
+  readonly environmentId: EnvironmentId;
+  readonly artifact: Artifact;
   readonly alone: boolean;
   readonly onOpen: () => void;
 }) {
-  const { icon: Icon, label } = KINDS[artifact.kind];
+  const { icon: Icon, label } = lookOf(artifact);
   return (
     <button
       type="button"
-      {...dragArtifact(artifact)}
+      {...dragArtifact(environmentId, artifact)}
       onClick={onOpen}
       className={cn(TILE, "flex items-center", !alone && "@xl/made:block")}
     >
       <ArtifactPicture
+        environmentId={environmentId}
         artifact={artifact}
         className={cn(
           "h-11 w-16 shrink-0 border-r",
@@ -49,18 +53,27 @@ function Tile({
   );
 }
 
+/** Whether the conversation leaves it out: it draws pages and pictures in a reply by itself. */
+const isLeftOut = (
+  { madeBy, kind, messageId, attachmentId, file }: Artifact,
+  { id, text }: ChatMessage,
+) =>
+  madeBy.type === "agent" &&
+  (messageId === null ? kind !== "page" : attachmentId !== null && messageId === id) &&
+  !(file !== null && text.includes(file.name));
+
 /** Under an agent's finished reply: what that reply made and the conversation does not show yet. */
 export function MadeHere({
   threadRef,
-  runId,
+  message,
 }: {
   readonly threadRef: ScopedThreadRef | null;
-  readonly runId: RunId | null | undefined;
+  readonly message: ChatMessage;
 }) {
-  const artifacts = useThreadArtifacts(threadRef);
+  const artifacts = useMadeInRun(threadRef, message.runId, message.createdAt);
   const [all, setAll] = useState(false);
-  if (threadRef === null || !runId || artifacts.length === 0) return null;
-  const made = artifacts.filter((entry) => entry.runId === runId && !entry.drawn);
+  if (threadRef === null || artifacts.length === 0) return null;
+  const made = artifacts.filter((artifact) => isLeftOut(artifact, message));
   if (made.length === 0) return null;
 
   const long = made.length > IN_ONE_LINE;
@@ -79,7 +92,8 @@ export function MadeHere({
       >
         {shown.map((artifact) => (
           <Tile
-            key={artifact.key}
+            key={artifact.number}
+            environmentId={threadRef.environmentId}
             artifact={artifact}
             alone={made.length === 1}
             onOpen={() => openThreadArtifact(threadRef, artifact)}

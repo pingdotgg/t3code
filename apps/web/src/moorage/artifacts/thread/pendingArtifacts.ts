@@ -1,25 +1,24 @@
 import { useSyncExternalStore } from "react";
 
-import type { ThreadArtifact } from "./threadArtifacts";
+import type { ArtifactAddress } from "./artifactFiles";
 
-interface Waiting {
-  readonly artifact: ThreadArtifact;
+export interface SentArtifact extends ArtifactAddress {
+  readonly title: string;
   /** Where in the message its chip goes; at the end without it. */
   readonly at?: number;
 }
 
 // Artifacts for a thread's message, until its message box takes them.
-const waiting = new Map<string, ReadonlyArray<Waiting>>();
+const waiting = new Map<string, ReadonlyArray<SentArtifact>>();
 const listeners = new Set<() => void>();
-const NONE: ReadonlyArray<Waiting> = [];
+const NONE: ReadonlyArray<SentArtifact> = [];
 
 const tell = () => {
   for (const listener of listeners) listener();
 };
 
-export function sendArtifact(target: string, artifact: ThreadArtifact, at?: number) {
-  const entry = at === undefined ? { artifact } : { artifact, at };
-  waiting.set(target, [...(waiting.get(target) ?? NONE), entry]);
+export function sendArtifact(target: string, artifact: SentArtifact) {
+  waiting.set(target, [...(waiting.get(target) ?? NONE), artifact]);
   tell();
 }
 

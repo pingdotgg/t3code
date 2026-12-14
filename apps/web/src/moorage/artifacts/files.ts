@@ -1,102 +1,69 @@
-import { localFileUrl } from "~/components/files/archiveImageUrl";
-import { randomUUID } from "~/lib/utils";
-import type { Artifact, ArtifactFile } from "./sample";
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 
-const DATABASE = "moorage:artifacts";
-const STORE = "files";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { assetEnvironment } from "~/state/assets";
+import { readPreparedConnection } from "~/state/session";
+import type { Artifact, ArtifactAt } from "./kinds";
 
-let database: Promise<IDBDatabase> | null = null;
+export type ArtifactResource = Extract<AssetResource, { readonly _tag: "moorage-artifact" }>;
 
-function openDatabase() {
-  if (database) return database;
-  const opening = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  database = opening;
-  opening.catch(() => (database = null));
-  return opening;
-}
+/** What an address is asked for with. The revision is in it, so a changed picture gets a new one. */
+export const resourceOf = ({
+  number,
+  revision,
+}: Pick<Artifact, "number" | "revision">): ArtifactResource => ({
+  _tag: "moorage-artifact",
+  number,
+  revision,
+});
 
-async function inStore<Result>(
-  mode: IDBTransactionMode,
-  ask: (store: IDBObjectStore) => IDBRequest<Result>,
-): Promise<Result> {
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(STORE, mode);
-    const request = ask(transaction.objectStore(STORE));
-    transaction.oncomplete = () => resolve(request.result);
-    transaction.onabort = () => reject(transaction.error);
-  });
-}
-
-const fileId = (file: ArtifactFile) => file.key ?? `example:${file.name}`;
-
-// Kept, so that a file is read once and React can wait for it with `use`.
-const files = new Map<string, Promise<File | null>>();
-const urls = new Map<string, Promise<string | null>>();
-
-async function readFile(file: ArtifactFile): Promise<File | null> {
-  const { key } = file;
-  const bytes =
-    key === undefined
-      ? await import("./exampleFiles").then((module) => module.exampleBytes(file.name))
-      : ((await inStore<Blob | undefined>("readonly", (store) => store.get(key))) ?? null);
-  if (bytes === null) return null;
-  const known = bytes instanceof Blob ? bytes.type : "";
-  return new File([bytes], file.name, { type: file.mimeType || known });
-}
-
-/** The bytes of a file; null when it can't be read. */
-export function loadFile(file: ArtifactFile): Promise<File | null> {
-  const id = fileId(file);
-  const known = files.get(id);
-  if (known) return known;
-  const loading = readFile(file).catch(() => null);
-  files.set(id, loading);
-  return loading;
-}
-
-/** An address an `<img>` can show the file from. */
-export function loadUrl(file: ArtifactFile): Promise<string | null> {
-  const id = fileId(file);
-  const known = urls.get(id);
-  if (known) return known;
-  const loading = loadFile(file).then((bytes) =>
-    bytes === null ? null : localFileUrl(bytes, file.name).then(({ url }) => url),
+/** An address that works now. Addresses run out, so one is asked for when it is needed. */
+export async function freshUrl(
+  environmentId: EnvironmentId,
+  resource: ArtifactResource,
+): Promise<string | null> {
+  const result = await executeAtomQuery(
+    appAtomRegistry,
+    assetEnvironment.createUrl({ environmentId, input: { resource } }),
+    { reportFailure: false, reportDefect: false, refresh: true },
   );
-  urls.set(id, loading);
-  return loading;
+  const connection = readPreparedConnection(environmentId);
+  return connection && result._tag === "Success"
+    ? resolveAssetUrl(connection.httpBaseUrl, result.value.relativeUrl)
+    : null;
 }
 
-/** Keeps a file in this browser. It rejects when the browser won't. */
-export async function keepFile(file: File): Promise<ArtifactFile> {
-  const key = randomUUID();
-  await inStore("readwrite", (store) => store.put(file, key));
-  return { name: file.name, mimeType: file.type, bytes: file.size, key };
+async function fetchFile(
+  environmentId: EnvironmentId,
+  resource: ArtifactResource,
+  named: { readonly name: string; readonly mimeType: string },
+): Promise<File | null> {
+  const url = await freshUrl(environmentId, resource);
+  const response = url === null ? null : await fetch(url);
+  if (!response?.ok) return null;
+  return new File([await response.blob()], named.name, { type: named.mimeType });
 }
 
-export function dropFile({ key }: ArtifactFile) {
-  if (key === undefined) return;
-  files.delete(key);
-  void urls.get(key)?.then((url) => url && URL.revokeObjectURL(url));
-  urls.delete(key);
-  void inStore("readwrite", (store) => store.delete(key)).catch(() => undefined);
-}
+/** The bytes of an artifact's file; null when they can't be read. */
+export const readFile = ({ environmentId, artifact }: ArtifactAt): Promise<File | null> =>
+  artifact.file === null
+    ? Promise.resolve(null)
+    : fetchFile(
+        environmentId,
+        { ...resourceOf(artifact), disposition: "attachment" },
+        artifact.file,
+      ).catch(() => null);
 
-export async function dropAllFiles() {
-  files.clear();
-  urls.clear();
-  await inStore("readwrite", (store) => store.clear());
-}
-
-/** The pictures in a list, for a viewer that steps through them. */
-export const picturesOf = (list: ReadonlyArray<Artifact>) =>
-  list.flatMap((entry) =>
-    (entry.kind === "picture" || entry.kind === "snap") && entry.file
-      ? [{ artifact: entry, file: entry.file }]
-      : [],
-  );
+/** One picture out of a note. */
+export const readNotePicture = (
+  { environmentId, artifact }: ArtifactAt,
+  pictureKey: string,
+  name: string,
+): Promise<File | null> =>
+  fetchFile(
+    environmentId,
+    { _tag: "moorage-artifact", number: artifact.number, pictureKey },
+    { name, mimeType: "" },
+  ).catch(() => null);

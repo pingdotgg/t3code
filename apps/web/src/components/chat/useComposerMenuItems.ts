@@ -123,10 +123,7 @@ export function useComposerMenuItems({
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
-  const artifactItems = useArtifactMenuItems(
-    activeThreadId === null ? null : { environmentId, threadId: activeThreadId },
-    pathTriggerQuery,
-  );
+  const artifactItems = useArtifactMenuItems(environmentId, activeThreadId, pathTriggerQuery);
   const pullRequestTriggerQuery =
     composerTrigger?.kind === "pull-request" ? composerTrigger.query : "";
   const pullRequestTextQuery =

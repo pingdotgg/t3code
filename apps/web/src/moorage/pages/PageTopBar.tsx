@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { PlusIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
@@ -15,10 +16,13 @@ export function PageTopBar({
   scope,
   view,
   onNewThread,
+  children,
 }: {
   readonly scope: WorkScope;
   readonly view: "work" | "goals" | "milestones" | "artifacts";
   readonly onNewThread: () => void;
+  /** What only one page has, before New thread. */
+  readonly children?: ReactNode;
 }) {
   const nav = useScopeNavigation(view);
   const tooltip = useCutTooltip("New thread", "bottom");
@@ -33,6 +37,7 @@ export function PageTopBar({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       <div className="min-w-0 flex-1" />
+      {children}
       <Button size="sm" onClick={onNewThread} {...tooltip}>
         <PlusIcon />
         <span data-cut-name className="@max-xl/top-bar:sr-only">
