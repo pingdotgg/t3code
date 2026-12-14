@@ -266,6 +266,11 @@ const SELECTION_WRAP_LAYOUT = {
   alignItems: "flex-start" as const,
   gap: 12,
 };
+// Keep card content at full width so entering multi-select never narrows titles into wrapping.
+const SELECTION_CONTENT_LAYOUT = {
+  width: "100%" as const,
+  flexShrink: 0,
+} as const;
 const SELECTION_CHECKBOX_WRAP_LAYOUT = {
   height: TITLE_LINE_HEIGHT,
   justifyContent: "center" as const,
@@ -1759,10 +1764,10 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const bodyWithSelection =
     selectionMode && cardLayout ? (
-      <View layout={cardLayout} style={syncStyle}>
+      <View layout={{ ...cardLayout, overflow: "hidden" }} style={syncStyle}>
         <View layout={SELECTION_WRAP_LAYOUT}>
           <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
-          <View layout={FLEX_ONE_LAYOUT}>{body}</View>
+          <View layout={SELECTION_CONTENT_LAYOUT}>{body}</View>
         </View>
       </View>
     ) : cardLayout ? (
