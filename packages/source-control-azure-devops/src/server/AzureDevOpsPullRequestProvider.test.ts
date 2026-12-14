@@ -163,6 +163,82 @@ describe("getChangeRequest", () => {
         expect(reads).toBe(1);
       }),
   );
+
+  it.effect("shares the pull request and policy reads across a pull request open", () =>
+    Effect.gen(function* () {
+      const reads = { pullRequest: 0, policies: 0 };
+      const release = yield* Deferred.make<void>();
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () =>
+              Effect.sync(() => {
+                reads.pullRequest += 1;
+              }).pipe(Effect.andThen(Deferred.await(release)), Effect.as(PULL_REQUEST)),
+            listPolicyChecks: () =>
+              Effect.sync(() => {
+                reads.policies += 1;
+              }).pipe(Effect.andThen(Effect.yieldNow), Effect.as([])),
+            listIterations: () => Effect.succeed([ITERATION]),
+            listIterationChanges: () => Effect.succeed({ changes: [], truncated: false }),
+            listLabels: () => Effect.succeed([]),
+            listThreads: () => Effect.succeed([]),
+          }),
+        ),
+      );
+      const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+
+      const open = yield* Effect.forkChild(
+        Effect.all(
+          [
+            provider.getChangeRequest(input),
+            provider.getChangeRequestSummary!(input),
+            provider.getChangeRequestChecks!(input),
+            provider.getChangeRequestPreview!(input),
+            provider.getChangeRequestActivity(input),
+          ],
+          { concurrency: "unbounded" },
+        ),
+        { startImmediately: true },
+      );
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(open);
+
+      expect(reads).toEqual({ pullRequest: 1, policies: 1 });
+    }),
+  );
+
+  it.effect("reads again for a request that joined a read whose own request went away", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const release = yield* Deferred.make<void>();
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () =>
+              Effect.sync(() => {
+                reads += 1;
+              }).pipe(Effect.andThen(Deferred.await(release)), Effect.as(PULL_REQUEST)),
+          }),
+        ),
+      );
+      const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+
+      const abandoned = yield* Effect.forkChild(provider.getChangeRequestPreview!(input), {
+        startImmediately: true,
+      });
+      const joined = yield* Effect.forkChild(provider.getChangeRequestPreview!(input), {
+        startImmediately: true,
+      });
+      yield* Fiber.interrupt(abandoned);
+      yield* Deferred.succeed(release, undefined);
+      const preview = yield* Fiber.join(joined);
+
+      expect(preview.number).toBe(7);
+      expect(reads).toBe(2);
+    }),
+  );
 });
 
 describe("policy checks", () => {
