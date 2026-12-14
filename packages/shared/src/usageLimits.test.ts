@@ -1054,6 +1054,7 @@ describe("pooled account columns", () => {
         label: unnamed ? "Antigravity weekly" : "Weekly",
         usedPercent: 55,
         windowDurationMins: 10_080,
+        resetsAt: "2026-09-03T12:00:00.000Z",
       },
       {
         id: `${secondId}-5h`,
@@ -1100,6 +1101,9 @@ describe("pooled account columns", () => {
       `${secondId}-5h`,
       `${secondId}-weekly`,
     ]);
+    const ledger = usageLimitLedger(pool!, now);
+    expect(ledger.ready).toBe(1);
+    expect(ledger.columns.map((column) => column.ready)).toEqual([0, 0, 1, 1]);
 
     const agyInstance = provider({
       driver: antigravity,

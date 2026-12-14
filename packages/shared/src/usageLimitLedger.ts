@@ -48,27 +48,32 @@ function access(account: LimitAccount, expected: ReadonlySet<string> | undefined
     account.driver === "cursor" ||
     (account.driver === "opencode" && !general.length);
   // Each family waits for its last blocker. The account can serve work as soon as any family can.
-  const byFamily = independent ? new Map<string, number>() : null;
+  const byFamily = independent ? new Map<string, number | "stale">() : null;
   const empty: ServerProviderUsageWindow[] = [];
   let stale = false;
   let blockedUntil = 0;
   for (const w of checks) {
-    if (usageWindowExpired(w, cutoff)) {
-      stale = true;
-      continue;
-    }
-    const spent = w.usedPercent >= 100;
+    const expired = usageWindowExpired(w, cutoff);
+    const spent = !expired && w.usedPercent >= 100;
     if (spent) empty.push(w);
     const until = spent ? (resetMillis(w) ?? Infinity) : 0;
     if (byFamily && !(account.driver === "cursor" && w.id === "totalPercentUsed")) {
       const family = modelFamily(account, w);
-      byFamily.set(family, Math.max(byFamily.get(family) ?? 0, until));
+      const previous = byFamily.get(family) ?? 0;
+      byFamily.set(family, expired || previous === "stale" ? "stale" : Math.max(previous, until));
     } else {
+      stale ||= expired;
       blockedUntil = Math.max(blockedUntil, until);
     }
   }
-  if (byFamily?.size) blockedUntil = Math.max(blockedUntil, Math.min(...byFamily.values()));
-  const partial = empty.length > 0 && blockedUntil === 0;
+  let staleFamily = false;
+  if (byFamily?.size) {
+    const current = [...byFamily.values()].filter((at) => at !== "stale");
+    stale ||= current.length === 0;
+    staleFamily = current.length < byFamily.size;
+    blockedUntil = Math.max(blockedUntil, Math.min(...current));
+  }
+  const partial = (staleFamily || empty.length > 0) && blockedUntil === 0;
   const status = stale
     ? "stale"
     : partial
@@ -107,7 +112,8 @@ function limitCell(member: LimitPoolMember, row: ReturnType<typeof access>, now:
   const timeLeft = stale || late ? null : paceRemainingPercent(window, now);
   const remaining = remainingPercent(window);
   const low = window.usedPercent >= 90 && window.usedPercent < 100;
-  const readyAt = Math.max(row.readyAt, row.byFamily?.get(modelFamily(account, window)) ?? 0);
+  const family = row.byFamily?.get(modelFamily(account, window)) ?? 0;
+  const readyAt = family === "stale" ? Infinity : Math.max(row.readyAt, family);
   const overPace =
     readyAt === 0 &&
     !locked &&
@@ -128,7 +134,7 @@ function limitCell(member: LimitPoolMember, row: ReturnType<typeof access>, now:
     overPace,
     uncertain:
       (scoped || window.kind === "session") &&
-      (row.incomplete || row.status === "stale" || row.status === "unknown"),
+      (family === "stale" || row.incomplete || row.status === "stale" || row.status === "unknown"),
   };
 }
 
