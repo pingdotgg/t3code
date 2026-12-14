@@ -267,6 +267,25 @@ it.effect("ignores metadata that names another issuer", () =>
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+it.effect("offers sign-in when settings pin the other issuer the metadata names", () =>
+  Effect.gen(function* () {
+    // NetSuite: the resource names its API host, whose metadata names the app host as issuer.
+    const authServer = yield* oauthServer({ issuer: "https://issuer.example" });
+    const mock = yield* oauthServer({ authorizationServer: authServer.base });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "netsuite",
+      transport: {
+        type: "http",
+        url: mock.url,
+        headers: [],
+        oauth: { clientId: "mine", issuer: "https://issuer.example" },
+      },
+    };
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect("refreshes a Basic-only client with Basic, and a new client ID needs a new sign-in", () =>
   Effect.gen(function* () {
     const mock = yield* oauthServer({ basicOnly: true });
