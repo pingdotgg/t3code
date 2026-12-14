@@ -15,14 +15,23 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
+import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { COMPOSER_FOOTER_PILL_SURFACE_CLASS } from "./ComposerControl";
+import { composerFloatingLayerProps } from "./composerEventScope";
 import {
   resolveComposerCacheHit,
   resolveComposerLimitWindows,
   type ComposerLimitWindowMetric,
 } from "./ComposerStatusMetrics.logic";
-import { ThreadContextDetailsDialog } from "./ThreadDetailsContext";
+import {
+  ContextBreakdownList,
+  ContextMeterBar,
+  ThreadContextDetailsDialog,
+} from "./ThreadDetailsContext";
 import { buildContextMeterModel, type ContextMeterTone } from "./ThreadDetailsContext.logic";
 import type { UsageTone } from "./ThreadDetailsUsage";
 
@@ -166,7 +175,23 @@ export function ComposerStatusMetrics({
   const formattingLocale = useFormattingLocale();
   const nowMinute = useNowMinute();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const [activeSegmentId, setActiveSegmentId] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+
+  const summaryQuery = useEnvironmentQuery(
+    contextPopoverOpen && isServerThread && threadId !== null && contextWindow !== null
+      ? orchestrationEnvironment.threadContextBreakdown({
+          environmentId,
+          input: {
+            threadId,
+            detail: "summary",
+            revision: contextWindow.updatedAt,
+          },
+        })
+      : null,
+  );
+  const summaryBreakdown = summaryQuery.data?.breakdown ?? null;
 
   const now = Date.parse(`${nowMinute}:00Z`);
   const limits = resolveComposerLimitWindows({
@@ -180,7 +205,7 @@ export function ComposerStatusMetrics({
   });
   const cacheHit = resolveComposerCacheHit(contextWindow);
   const contextModel = contextWindow
-    ? buildContextMeterModel({ usage: contextWindow, breakdown: null })
+    ? buildContextMeterModel({ usage: contextWindow, breakdown: summaryBreakdown })
     : null;
 
   if (limits.length === 0 && cacheHit === null && contextModel === null) {
@@ -208,7 +233,7 @@ export function ComposerStatusMetrics({
         className={cn(
           "hidden h-7 shrink-0 items-center gap-0.5 px-1 text-xs text-muted-foreground tabular-nums transition-[border-color,background-color] duration-150 @sm/composer-surface:inline-flex",
           COMPOSER_FOOTER_PILL_SURFACE_CLASS,
-          usageLimitsOpen && "border-primary/30 dark:border-primary/35",
+          (usageLimitsOpen || contextPopoverOpen) && "border-primary/30 dark:border-primary/35",
           className,
         )}
       >
@@ -285,18 +310,31 @@ export function ComposerStatusMetrics({
         ) : null}
 
         {contextModel !== null ? (
-          <Tooltip>
-            <TooltipTrigger
+          <Popover
+            open={contextPopoverOpen}
+            onOpenChange={(open) => {
+              setContextPopoverOpen(open);
+              if (!open) setActiveSegmentId(null);
+            }}
+          >
+            <PopoverTrigger
+              openOnHover
+              delay={180}
+              closeDelay={150}
               render={
                 <button
                   type="button"
+                  data-context-meter-trigger="true"
+                  aria-expanded={contextPopoverOpen}
                   aria-label={
                     roundedContextPercent !== null
                       ? gt`Context: ${{ percent: roundedContextPercent }}% used`
                       : gt`Context: ${{ tokens: usedFormatted ?? "" }} tokens used`
                   }
-                  className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full px-1.5 whitespace-nowrap outline-none transition-all hover:bg-background/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-muted/70"
-                  onClick={() => setDetailsOpen(true)}
+                  className={cn(
+                    "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full px-1.5 whitespace-nowrap outline-none transition-[background-color,color,box-shadow] duration-150 hover:bg-background/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-muted/70",
+                    contextPopoverOpen && "bg-primary/10 text-foreground dark:bg-primary/16",
+                  )}
                 >
                   <ContextRing share={contextShare} tone={contextModel.tone} />
                   <span
@@ -310,20 +348,80 @@ export function ComposerStatusMetrics({
                 </button>
               }
             />
-            <TooltipPopup side="top" sideOffset={8}>
-              <div className="flex flex-col gap-0.5">
-                <span className="text-foreground">
-                  {roundedContextPercent !== null
-                    ? gt`Context: ${{ percent: roundedContextPercent }}% used`
-                    : gt`Context: ${{ tokens: usedFormatted ?? "" }} tokens used`}
-                </span>
-                <span className="text-muted-foreground">
-                  {maxFormatted !== null ? `${usedFormatted} / ${maxFormatted}` : usedFormatted}
-                </span>
-                <span className="text-muted-foreground">{gt`Click for context details`}</span>
+            <PopoverPopup
+              {...composerFloatingLayerProps}
+              aria-label={gt`Context window`}
+              side="top"
+              align="end"
+              sideOffset={8}
+              width="md"
+              padding="compact"
+            >
+              <div className="space-y-2 text-xs">
+                <div className="flex items-baseline justify-between gap-3 px-1">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="font-medium text-foreground">{gt`Context window`}</span>
+                    {roundedContextPercent !== null ? (
+                      <span
+                        className={cn(
+                          "font-medium tabular-nums",
+                          toneTextClass(contextModel.tone) ?? "text-muted-foreground",
+                        )}
+                      >
+                        {gt`${{ percent: roundedContextPercent }}% used`}
+                      </span>
+                    ) : null}
+                  </div>
+                  <span className="text-muted-foreground tabular-nums">
+                    {maxFormatted !== null ? `${usedFormatted} / ${maxFormatted}` : usedFormatted}
+                  </span>
+                </div>
+
+                <div className="px-1">
+                  <ContextMeterBar
+                    model={contextModel}
+                    activeSegmentId={activeSegmentId}
+                    onActiveSegmentChange={setActiveSegmentId}
+                    showThresholdCaption
+                  />
+                </div>
+
+                <ContextBreakdownList
+                  model={contextModel}
+                  activeSegmentId={activeSegmentId}
+                  onActiveSegmentChange={setActiveSegmentId}
+                />
+
+                <div className="flex items-center justify-between gap-2 border-t border-track pt-2">
+                  {canCompactContext ? (
+                    <Button
+                      variant="default"
+                      size="xs-pill"
+                      disabled={compactDisabled}
+                      onClick={() => {
+                        setContextPopoverOpen(false);
+                        onCompactContext();
+                      }}
+                    >
+                      {gt`Compact now`}
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+                  <Button
+                    variant="secondary"
+                    size="xs-pill"
+                    onClick={() => {
+                      setContextPopoverOpen(false);
+                      setDetailsOpen(true);
+                    }}
+                  >
+                    {gt`Details`}
+                  </Button>
+                </div>
               </div>
-            </TooltipPopup>
-          </Tooltip>
+            </PopoverPopup>
+          </Popover>
         ) : null}
       </div>
 
@@ -335,6 +433,7 @@ export function ComposerStatusMetrics({
           threadId={threadId}
           isServerThread={isServerThread}
           usage={contextWindow}
+          initialBreakdown={summaryBreakdown}
           canCompact={canCompactContext}
           compactDisabled={compactDisabled}
           onCompact={onCompactContext}

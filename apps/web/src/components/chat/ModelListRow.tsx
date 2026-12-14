@@ -27,6 +27,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   /** In Favorites every row is starred, so the star shows only on hover. */
   favoriteStarOnHover?: boolean;
   isSelected: boolean;
+  /** Hides repeated provider icons inside a single-provider tab; shown in Search and Favorites. */
+  showProviderIcon?: boolean;
   /** Marks this instance apart from another of the same provider. */
   showInstanceBadge: boolean;
   showNewBadge?: boolean;
@@ -42,10 +44,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
     subProvider: props.subProvider,
   };
 
+  const showProviderIcon = props.showProviderIcon ?? true;
+
   const row = (
     <ComboboxItem
       hideIndicator
-      selectedFill={false}
+      selectedFill="primary"
       index={props.index}
       value={modelPickerModelKey(props.instanceId, props.slug)}
       disabled={Boolean(props.disabledReason)}
@@ -55,22 +59,26 @@ export const ModelListRow = memo(function ModelListRow(props: {
           "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
       )}
     >
-      {/* One row shape in every tab: the logo names the provider, so Favorites needs no second line. */}
-      <ProviderInstanceIcon
-        driverKind={props.driverKind}
-        displayName={props.providerDisplayName}
-        accentColor={props.providerAccentColor}
-        acpRegistryAgentId={props.acpRegistryAgentId}
-        acpRegistryIconUrl={props.acpRegistryIconUrl}
-        showBadge={props.showInstanceBadge}
-        className="size-4"
-        iconClassName="size-4"
-        indicatorBackground="var(--popover)"
-        badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
-      />
-      <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
+      {showProviderIcon ? (
+        <ProviderInstanceIcon
+          driverKind={props.driverKind}
+          displayName={props.providerDisplayName}
+          accentColor={props.providerAccentColor}
+          acpRegistryAgentId={props.acpRegistryAgentId}
+          acpRegistryIconUrl={props.acpRegistryIconUrl}
+          showBadge={props.showInstanceBadge}
+          className="size-4"
+          iconClassName="size-4"
+          indicatorBackground="var(--popover)"
+          badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
+        />
+      ) : null}
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
         <div
-          className="min-w-0 truncate text-sm font-normal leading-snug"
+          className={cn(
+            "min-w-0 truncate text-sm leading-snug",
+            props.isSelected ? "font-medium" : "font-normal",
+          )}
           // Names the row in full on hover only when it is cut off.
           onPointerEnter={(event) => {
             const name = event.currentTarget;
@@ -81,19 +89,15 @@ export const ModelListRow = memo(function ModelListRow(props: {
           {/* The logo is decorative, so name the provider for screen readers. */}
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>
-        {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         {props.subProvider ? (
-          <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
+          <span className="min-w-0 shrink truncate text-xs text-muted-foreground/75">
             {props.subProvider}
           </span>
         ) : null}
         {props.showNewBadge ? (
-          <span
-            className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
-            aria-label={gt`New model`}
-          >
+          <Badge variant="info" size="sm" aria-label={gt`New model`}>
             {gt({ context: "badge on a newly added model" })`New`}
-          </span>
+          </Badge>
         ) : null}
         {props.unavailable ? (
           <Badge variant="outline" size="sm">
@@ -102,7 +106,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         ) : null}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1">
         <SharedTooltipTrigger
           render={
             <Button
@@ -132,6 +136,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
           align="center"
         />
         {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : null}
+        <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
+          {props.isSelected ? <CheckIcon className="size-3.5 text-primary" /> : null}
+        </span>
       </div>
     </ComboboxItem>
   );

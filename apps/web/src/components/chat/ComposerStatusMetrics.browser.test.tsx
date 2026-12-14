@@ -166,7 +166,7 @@ function MetricsWithPopover({
   );
 }
 
-it("renders exact limit, cache, and context metrics and opens the context details dialog on ring click", async () => {
+it("renders exact limit, cache, and context metrics and opens the progressive context popover before details dialog", async () => {
   await page.viewport(900, 600);
   state.breakdown = {
     source: "provider",
@@ -214,7 +214,17 @@ it("renders exact limit, cache, and context metrics and opens the context detail
   await screen.getByRole("button", { name: "5-hour session: 99% left" }).click();
   expect(onOpenUsageLimits).toHaveBeenCalledTimes(1);
 
-  await screen.getByRole("button", { name: "Context: 74% used" }).click();
+  const contextTrigger = screen.getByRole("button", { name: "Context: 74% used" });
+  await contextTrigger.click();
+  await expect.element(page.getByText("Context window")).toBeVisible();
+  await expect.element(page.getByText("System prompt")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Compact now" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Compact now" }).click();
+  expect(onCompactContext).toHaveBeenCalledTimes(1);
+
+  await contextTrigger.click();
+  await page.getByRole("button", { name: "Details" }).click();
   await expect.element(page.getByRole("dialog", { name: "Context details" })).toBeVisible();
   await expect.element(page.getByText("Base prompt")).toBeVisible();
 });

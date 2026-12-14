@@ -240,6 +240,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     0 1px 3px rgb(0 0 0 / 40%), 0 4px 14px -4px rgb(0 0 0 / 38%),
     inset 0 1px 0 rgb(255 255 255 / 9%);
   --shadow-inset-canvas: var(--inset-canvas-shadow);
+  --shadow-card: var(--surface-card-shadow);
+  --shadow-overlay: var(--dropdown-glass-shadow);
+  --shadow-control: var(--surface-control-shadow);
   /* Overlap the lower toolbar backdrop by one pixel to cover the composer seam. */
   --spacing-composer-seam: calc(var(--spacing) * 4 - 1px);
   /* Dark-mode shade where an attached surface meets the composer: 10px of
@@ -273,6 +276,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-stash-pulse-row: stash-pulse-row 1400ms;
   --animate-stash-pulse-row-alt: stash-pulse-row-alt 1400ms;
   --animate-stash-pulse-count: stash-pulse-count 1400ms step-start;
+  --animate-quota-number-in: quota-number-in 185ms ease-out;
+  --animate-quota-number-out: quota-number-out 155ms ease-out;
+  --animate-quota-refill: quota-refill 270ms ease-out;
+  --background-image-quota-deficit: repeating-linear-gradient(
+    -53deg,
+    currentColor 0 2px,
+    color-mix(in srgb, currentColor 24%, transparent) 2px 4.5px
+  );
   /* One-off arrivals in a workflow run's timeline; nothing here loops. */
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
@@ -288,12 +299,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-update: var(--update);
   --color-success-foreground: var(--success-foreground);
   --color-success: var(--success);
+  --color-success-surface: var(--success-surface);
   --color-diff-addition: var(--diff-addition);
   --color-diff-deletion: var(--diff-deletion);
   --color-diff-addition-foreground: var(--diff-addition-foreground);
   --color-diff-deletion-foreground: var(--diff-deletion-foreground);
   --color-info-foreground: var(--info-foreground);
   --color-info: var(--info);
+  --color-info-surface: var(--info-surface);
+  --color-track: var(--track);
+  --color-track-strong: var(--track-strong);
   --color-guest: var(--guest);
   --color-guest-foreground: var(--guest-foreground);
   --color-guest-surface: var(--guest-surface);
@@ -340,6 +355,32 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 8px);
   --radius-3xl: calc(var(--radius) + 12px);
+  @keyframes quota-number-in {
+    from {
+      opacity: 0;
+      transform: translateY(var(--quota-shift));
+    }
+  }
+
+  @keyframes quota-number-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+      transform: translateY(calc(-1 * var(--quota-shift)));
+    }
+  }
+
+  @keyframes quota-refill {
+    from {
+      transform: scaleX(0);
+    }
+    35% {
+      opacity: 1;
+    }
+  }
+
   @keyframes skeleton {
     /* The single loading-bar breath used by every skeleton: one opacity pulse
        per container, stepped so however many bars sit under it, the compositor
@@ -1287,14 +1328,20 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --error-surface: color-mix(in srgb, var(--error) 8%, transparent);
   --destructive: var(--error);
   --border: var(--color-zinc-200);
+  --track: color-mix(in srgb, var(--foreground) 11%, transparent);
+  --track-strong: color-mix(in srgb, var(--foreground) 18%, transparent);
+  --surface-card-shadow: 0 1px 2px rgb(15 23 42 / 4%), 0 4px 12px -4px rgb(15 23 42 / 5%);
+  --surface-control-shadow: 0 0 0 1px var(--contrast-border);
   --inset-canvas-shadow: 0 1px 2px rgb(15 23 42 / 5%), 0 4px 14px -4px rgb(15 23 42 / 6%);
   --dropdown-glass-shadow:
-    0 10px 26px -10px rgb(15 23 42 / 12%), 0 24px 52px -18px rgb(15 23 42 / 14%);
+    0 1px 2px rgb(15 23 42 / 6%), 0 8px 20px -6px rgb(15 23 42 / 12%),
+    0 20px 44px -16px rgb(15 23 42 / 14%);
   --input: var(--color-zinc-300);
   --ring: var(--primary);
   --destructive-foreground: var(--error-foreground);
   --info: var(--color-blue-500);
   --info-foreground: var(--color-blue-700);
+  --info-surface: color-mix(in srgb, var(--info) 8%, transparent);
   /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
   --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
   --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
@@ -1304,6 +1351,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --guest-surface: color-mix(in srgb, var(--guest) 14%, var(--message-surface));
   --success: var(--color-emerald-500);
   --success-foreground: var(--color-emerald-700);
+  --success-surface: color-mix(in srgb, var(--success) 8%, transparent);
   --warning: var(--color-amber-500);
   --warning-foreground: var(--color-amber-700);
   --warning-surface: color-mix(in srgb, var(--warning) 8%, transparent);
@@ -1352,16 +1400,24 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --tool-error-icon: #fca5a5;
     --error-surface: color-mix(in srgb, var(--error) 16%, transparent);
     --border: --alpha(var(--color-white) / 8%);
+    --track: color-mix(in srgb, var(--foreground) 12%, transparent);
+    --track-strong: color-mix(in srgb, var(--foreground) 20%, transparent);
+    --surface-card-shadow: 0 1px 2px rgb(0 0 0 / 24%), inset 0 1px 0 rgb(255 255 255 / 4%);
+    --surface-control-shadow: 0 0 0 1px var(--contrast-border);
     --inset-canvas-shadow:
       0 1px 2px rgb(0 0 0 / 28%), 0 6px 18px -6px rgb(0 0 0 / 30%),
       inset 0 1px 0 rgb(255 255 255 / 4%);
-    --dropdown-glass-shadow: 0 10px 28px -10px rgb(0 0 0 / 52%), 0 28px 64px -18px rgb(0 0 0 / 68%);
+    --dropdown-glass-shadow:
+      0 2px 4px rgb(0 0 0 / 32%), 0 12px 28px -8px rgb(0 0 0 / 50%),
+      0 24px 56px -16px rgb(0 0 0 / 64%);
     --input: --alpha(var(--color-white) / 14%);
     --info-foreground: var(--color-blue-400);
+    --info-surface: color-mix(in srgb, var(--info) 16%, transparent);
     --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
     --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: var(--color-emerald-400);
+    --success-surface: color-mix(in srgb, var(--success) 16%, transparent);
     --warning-foreground: var(--color-amber-400);
     --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
     --update-foreground: var(--color-blue-400);
@@ -1455,6 +1511,44 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   border-color: transparent;
   background: transparent;
   box-shadow: none;
+}
+
+/* Surface style presets: standard uses solid hairline cards + layered shadows; studio drops outer
+   card borders and differentiates layers by fill while keeping structural --track dividers. */
+html[data-surface-style="standard"] {
+  --surface-card-shadow:
+    0 1px 2px rgb(15 23 42 / 5%), 0 4px 12px -2px rgb(15 23 42 / 6%),
+    0 12px 24px -8px rgb(15 23 42 / 5%);
+
+  @variant dark {
+    --surface-card-shadow:
+      0 1px 2px rgb(0 0 0 / 32%), 0 6px 18px -6px rgb(0 0 0 / 36%),
+      inset 0 1px 0 rgb(255 255 255 / 5%);
+  }
+}
+
+html[data-surface-style="studio"] {
+  --surface-card-shadow: none;
+}
+
+html[data-surface-style="studio"] [data-slot="settings-group"][data-variant="grouped"] {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--foreground) 3%, var(--background));
+  box-shadow: none;
+
+  @variant dark {
+    background: color-mix(in srgb, var(--foreground) 4.5%, var(--background));
+  }
+}
+
+html[data-surface-style="studio"] [data-slot="approval-card"][data-risk="low"] {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--foreground) 3.5%, var(--background));
+  box-shadow: none;
+
+  @variant dark {
+    background: color-mix(in srgb, var(--foreground) 5%, var(--background));
+  }
 }
 
 /* A diff header's copy button shows on file hover or focus. */
@@ -2278,6 +2372,27 @@ code {
   display: inline;
 }
 
+html[data-theme-id="claude-code"]:not(.dark) [data-slot="composer-shell"] {
+  --chat-composer-glass-surface: var(--app-theme-muted);
+}
+
+html[data-theme-id="claude-code"]:not(.dark)
+  [data-slot="composer-shell"][data-context-row]:not(
+    :has([data-composer-banner-surface="attached"])
+  )
+  [data-slot="composer-host"],
+html[data-theme-id="claude-code"]:not(.dark)
+  [data-slot="composer-shell"][data-context-row]:has([data-composer-banner-surface="attached"])
+  [data-chat-composer-main-surface] {
+  background-color: var(--app-theme-muted);
+}
+
+html[data-theme-id="claude-code"]
+  .chat-markdown
+  a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"])) {
+  color: var(--primary);
+}
+
 /* File links and context chips own their color and focus ring. */
 .chat-markdown a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"])) {
   color: var(--info-foreground);
@@ -2909,4 +3024,189 @@ code {
 
 .messages-timeline-scroll:focus-visible {
   outline: none;
+}
+
+/* Effort heat slider: theme-tuned thermal palette, flame tongues, and embers
+   (mounted only while the model picker popover is open). */
+@keyframes effort-heat-flicker {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  25% {
+    opacity: 0.78;
+  }
+  52% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.84;
+  }
+}
+
+@keyframes effort-heat-lick {
+  0%,
+  100% {
+    transform: scale(1, 1) skewX(0deg);
+    opacity: 0.88;
+  }
+  18% {
+    transform: scale(0.9, 1.18) skewX(-5deg);
+    opacity: 1;
+  }
+  42% {
+    transform: scale(1.06, 0.86) skewX(4deg);
+    opacity: 0.76;
+  }
+  68% {
+    transform: scale(0.95, 1.14) skewX(-3deg);
+    opacity: 0.96;
+  }
+}
+
+@keyframes effort-heat-rise {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 0.88;
+  }
+  100% {
+    transform: translate3d(var(--eh-dx, 0px), var(--eh-dy, -30px), 0) scale(0.35);
+    opacity: 0;
+  }
+}
+
+@keyframes effort-heat-flame {
+  0%,
+  100% {
+    transform: scale(1, 1) skewX(0deg);
+  }
+  20% {
+    transform: scale(0.93, 1.09) skewX(-4deg);
+  }
+  44% {
+    transform: scale(1.05, 0.94) skewX(2.5deg);
+  }
+  70% {
+    transform: scale(0.96, 1.06) skewX(-2deg);
+  }
+}
+
+@layer components {
+  .effort-heat {
+    --eh-0: #b2bece;
+    --eh-05: #d9b98c;
+    --eh-1: #f4a52c;
+    --eh-2: #f76a1c;
+    --eh-3: #e02f1e;
+    --eh-g1: #f8a733;
+    --eh-g2: #ff7d22;
+    --eh-g3: #ff6418;
+    --eh-f0: #ffd25e;
+    --eh-f1: #ff9a26;
+    --eh-f2: #f2521c;
+    --eh-bloom: rgb(255 138 40 / 34%);
+    --eh-spark: #ff9124;
+    --eh-spark-glow: rgb(255 110 30 / 50%);
+
+    @variant dark {
+      --eh-0: #5d6a7e;
+      --eh-05: #b08c4e;
+      --eh-1: #f6a827;
+      --eh-2: #fb7424;
+      --eh-3: #ff4130;
+      --eh-g1: #f6a827;
+      --eh-g2: #fb7424;
+      --eh-g3: #ff4a2a;
+      --eh-f0: #fff5d2;
+      --eh-f1: #ffc14a;
+      --eh-f2: #ff6420;
+      --eh-bloom: rgb(255 112 36 / 60%);
+      --eh-spark: #fff0c4;
+      --eh-spark-glow: rgb(255 150 50 / 85%);
+    }
+  }
+
+  .effort-heat-fill {
+    background-image: linear-gradient(
+      90deg,
+      var(--eh-0) 16px,
+      var(--eh-05) calc(16px + (100% - 32px) * 0.18),
+      var(--eh-1) calc(16px + (100% - 32px) * 0.36),
+      var(--eh-2) calc(16px + (100% - 32px) * 0.7),
+      var(--eh-3) calc(100% - 16px)
+    );
+  }
+
+  .effort-heat-glow {
+    background-image: linear-gradient(
+      90deg,
+      transparent 12%,
+      var(--eh-g1) calc(16px + (100% - 32px) * 0.38),
+      var(--eh-g2) calc(16px + (100% - 32px) * 0.72),
+      var(--eh-g3) calc(100% - 16px)
+    );
+    mask-image: linear-gradient(90deg, transparent 22%, #000 78%);
+    -webkit-mask-image: linear-gradient(90deg, transparent 22%, #000 78%);
+    animation: effort-heat-flicker 1.9s linear 2;
+  }
+
+  .effort-heat-bloom {
+    background-image: radial-gradient(closest-side, var(--eh-bloom), transparent);
+    animation: effort-heat-flicker 2.3s linear 2;
+  }
+
+  .effort-heat-tongue {
+    border-radius: 50% 50% 45% 45% / 65% 65% 35% 35%;
+    background-image: radial-gradient(
+      ellipse 50% 100% at 50% 100%,
+      var(--eh-f0) 0%,
+      var(--eh-f1) 28%,
+      var(--eh-f2) 58%,
+      transparent 100%
+    );
+    filter: blur(1.5px);
+    animation-name: effort-heat-lick;
+    animation-timing-function: ease-in-out;
+    animation-iteration-count: 3;
+
+    @variant dark {
+      mix-blend-mode: plus-lighter;
+      filter: blur(2px);
+    }
+  }
+
+  .effort-heat-ember {
+    background-color: var(--eh-spark);
+    box-shadow: 0 0 4px 1px var(--eh-spark-glow);
+    animation-name: effort-heat-rise;
+    animation-timing-function: cubic-bezier(0.3, 0.6, 0.4, 1);
+    animation-iteration-count: 2;
+    animation-fill-mode: forwards;
+
+    @variant dark {
+      box-shadow: 0 0 6px 2px var(--eh-spark-glow);
+    }
+  }
+
+  .effort-heat-flame {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+    animation: effort-heat-flame 1.15s ease-in-out 3;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .effort-heat-glow,
+    .effort-heat-bloom,
+    .effort-heat-tongue,
+    .effort-heat-ember,
+    .effort-heat-flame {
+      animation: none;
+    }
+  }
 }

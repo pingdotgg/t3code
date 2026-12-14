@@ -62,7 +62,7 @@ function formatCost(amount: number, currency: string, locale: string): string {
   }
 }
 
-function ContextMeterBar({
+export function ContextMeterBar({
   model,
   activeSegmentId,
   onActiveSegmentChange,
@@ -76,13 +76,22 @@ function ContextMeterBar({
   const gt = useGT();
   const denominator = model.denominator;
   const compactPercent = model.compactAt !== null ? Math.round(model.compactAt * 100) : null;
+  const roundedUsedPercent =
+    model.usedPercentage !== null ? Math.round(model.usedPercentage) : undefined;
   const freeTrackStyle =
     model.compactAt !== null ? { ...FREE_DITHER, width: `${model.compactAt * 100}%` } : FREE_DITHER;
 
   return (
     <div>
       <div className="relative py-0.5" onPointerLeave={() => onActiveSegmentChange(null)}>
-        <div className="relative h-2 overflow-hidden rounded-full bg-muted/50">
+        <div
+          role="meter"
+          aria-label={gt`Context window usage`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={roundedUsedPercent}
+          className="relative h-2 overflow-hidden rounded-full bg-track/60"
+        >
           {model.compactAt !== null ? (
             <>
               <span
@@ -138,7 +147,7 @@ function ContextMeterBar({
   );
 }
 
-function ContextBreakdownList({
+export function ContextBreakdownList({
   model,
   activeSegmentId,
   onActiveSegmentChange,
@@ -152,11 +161,11 @@ function ContextBreakdownList({
   const formattingLocale = useFormattingLocale();
 
   return (
-    <ul className="mt-1.5 space-y-0.5 text-xs">
+    <dl className="mt-1.5 space-y-0.5 text-xs">
       {model.segments.map((segment) => {
         const share = formatContextSegmentPercent(segment.tokens, model.denominator);
         return (
-          <li
+          <div
             key={segment.id}
             className={cn(
               "flex items-center gap-2 rounded-lg px-2 py-1 transition-colors duration-150",
@@ -165,38 +174,46 @@ function ContextBreakdownList({
             onPointerEnter={() => onActiveSegmentChange(segment.id)}
             onPointerLeave={() => onActiveSegmentChange(null)}
           >
-            <span aria-hidden className={cn("size-2 shrink-0 rounded-xs", segment.colorClass)} />
-            <span className="min-w-0 flex-1 truncate text-foreground/85">{m(segment.label)}</span>
-            <span className="text-muted-foreground tabular-nums">
-              {formatContextWindowTokens(segment.tokens, formattingLocale)}
-            </span>
-            {share !== null ? (
-              <span className="w-11 text-right text-muted-foreground/80 tabular-nums">{share}</span>
-            ) : null}
-          </li>
+            <dt className="flex min-w-0 flex-1 items-center gap-2">
+              <span aria-hidden className={cn("size-2 shrink-0 rounded-xs", segment.colorClass)} />
+              <span className="min-w-0 truncate text-foreground/85">{m(segment.label)}</span>
+            </dt>
+            <dd className="flex shrink-0 items-center gap-2 tabular-nums">
+              <span className="text-muted-foreground">
+                {formatContextWindowTokens(segment.tokens, formattingLocale)}
+              </span>
+              {share !== null ? (
+                <span className="w-11 text-right text-muted-foreground/80">{share}</span>
+              ) : null}
+            </dd>
+          </div>
         );
       })}
       {model.freeTokens !== null ? (
-        <li className="flex items-center gap-2 px-2 py-1 text-xs">
-          <span
-            aria-hidden
-            className="size-2 shrink-0 rounded-xs bg-muted-foreground/60"
-            style={FREE_SWATCH}
-          />
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">
-            {gt({ context: "free context window space" })`Free`}
-          </span>
-          <span className="text-muted-foreground tabular-nums">
-            {formatContextWindowTokens(model.freeTokens, formattingLocale)}
-          </span>
-          {model.denominator !== null ? (
-            <span className="w-11 text-right text-muted-foreground/80 tabular-nums">
-              {formatContextSegmentPercent(model.freeTokens, model.denominator)}
+        <div className="flex items-center gap-2 px-2 py-1 text-xs">
+          <dt className="flex min-w-0 flex-1 items-center gap-2">
+            <span
+              aria-hidden
+              className="size-2 shrink-0 rounded-xs bg-muted-foreground/60"
+              style={FREE_SWATCH}
+            />
+            <span className="min-w-0 truncate text-muted-foreground">
+              {gt({ context: "free context window space" })`Free`}
             </span>
-          ) : null}
-        </li>
+          </dt>
+          <dd className="flex shrink-0 items-center gap-2 tabular-nums">
+            <span className="text-muted-foreground">
+              {formatContextWindowTokens(model.freeTokens, formattingLocale)}
+            </span>
+            {model.denominator !== null ? (
+              <span className="w-11 text-right text-muted-foreground/80">
+                {formatContextSegmentPercent(model.freeTokens, model.denominator)}
+              </span>
+            ) : null}
+          </dd>
+        </div>
       ) : null}
-    </ul>
+    </dl>
   );
 }
 
@@ -369,7 +386,7 @@ export function ThreadContextDetailsDialog({
           <div className="grid grid-cols-2 gap-2 pt-3 text-xs sm:grid-cols-3">
             {metrics.map((metric) => (
               <div key={metric.label} className="rounded-lg bg-muted/40 px-2.5 py-2">
-                <div className="text-2xs text-muted-foreground">{metric.label}</div>
+                <div className="text-xs text-muted-foreground">{metric.label}</div>
                 <div className="mt-0.5 font-medium text-foreground tabular-nums">
                   {metric.value}
                 </div>

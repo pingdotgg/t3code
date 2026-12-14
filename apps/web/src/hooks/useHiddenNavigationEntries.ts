@@ -1,8 +1,21 @@
-import { OPTIONAL_NAVIGATION_ENTRIES } from "@t3tools/client-runtime/navigation-entries";
+import {
+  NAVIGATION_ENTRY_LABELS,
+  OPTIONAL_NAVIGATION_ENTRIES,
+} from "@t3tools/client-runtime/navigation-entries";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
 import { useLocalStorage } from "./useLocalStorage";
 
-const HiddenNavigationEntries = Schema.Array(Schema.Literals(OPTIONAL_NAVIGATION_ENTRIES));
+export const WEB_OPTIONAL_NAVIGATION_ENTRIES = [
+  ...OPTIONAL_NAVIGATION_ENTRIES,
+  "automations",
+] as const;
+export const WEB_NAVIGATION_ENTRY_LABELS = {
+  ...NAVIGATION_ENTRY_LABELS,
+  automations: msg("Automations"),
+};
+
+const HiddenNavigationEntries = Schema.Array(Schema.Literals(WEB_OPTIONAL_NAVIGATION_ENTRIES));
 const DEFAULT_HIDDEN_ENTRIES: typeof HiddenNavigationEntries.Type = [];
 
 export function useHiddenNavigationEntries() {

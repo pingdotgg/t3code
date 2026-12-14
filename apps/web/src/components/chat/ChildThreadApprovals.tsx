@@ -11,11 +11,17 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
+import { ShieldAlertIcon } from "~/lib/appIcons";
+import { cn } from "~/lib/utils";
 import { useEnvironmentScope } from "../../state/session";
 import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Badge } from "../ui/badge";
 import { ApprovalText } from "./ApprovalText";
-import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
+import {
+  ComposerPendingApprovalActions,
+  resolveApprovalRisk,
+} from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
@@ -26,42 +32,73 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { approval } = entry;
+  const risk = resolveApprovalRisk(approval);
+  const hasOptionWarning = approval.options?.some((option) => Boolean(option.warning)) ?? false;
   return (
     <section
       aria-label={gt`Approval from ${{ title: entry.title }}`}
-      className="rounded-lg border border-border bg-background p-3 text-xs"
-    >
-      <p className="mb-2 font-medium">
-        <T>
-          Approval needed from <Var>{entry.title}</Var>
-        </T>
-      </p>
-      {approval.pushHooks ? (
-        <>
-          <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
-          <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
-        </>
-      ) : (
-        <ApprovalText text={approval.detail || approval.requestKind} />
+      data-slot="approval-card"
+      data-risk={risk}
+      className={cn(
+        "flex flex-col gap-2.5 rounded-xl border p-3 text-xs shadow-card",
+        risk === "high"
+          ? hasOptionWarning
+            ? "border-error/35 bg-error-surface/35"
+            : "border-warning/35 bg-warning-surface/40"
+          : "border-border/80 bg-background",
       )}
-      {approval.appName ? <p className="mt-2 text-muted-foreground">{approval.appName}</p> : null}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium text-foreground">
+          <T>
+            Approval needed from <Var>{entry.title}</Var>
+          </T>
+        </p>
+        {risk === "high" ? (
+          <Badge size="sm" variant={hasOptionWarning ? "error" : "warning"}>
+            <ShieldAlertIcon aria-hidden className="size-3 shrink-0" />
+            {gt`Elevated risk`}
+          </Badge>
+        ) : null}
+      </div>
+      <div className="rounded-lg border border-track/70 bg-muted/45 px-2.5 py-2">
+        {approval.pushHooks ? (
+          <div className="flex flex-col gap-1.5">
+            <p>{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
+            <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
+          </div>
+        ) : (
+          <ApprovalText text={approval.detail || approval.requestKind} />
+        )}
+      </div>
+      {approval.appName ? (
+        <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+          <div className="flex items-baseline gap-1.5">
+            <dt className="text-muted-foreground">{gt`App`}</dt>
+            <dd className="font-medium text-foreground wrap-anywhere">{approval.appName}</dd>
+          </div>
+        </dl>
+      ) : null}
       {approval.responseCapability !== "live" ? (
-        <p className="mt-2 text-warning">
+        <p className="text-warning-foreground">
           <T>Provider process is gone. Interrupt or restart the child thread to respond.</T>
         </p>
       ) : null}
-      {approval.reason ? <p className="mt-2 text-muted-foreground">{approval.reason}</p> : null}
+      {approval.reason ? (
+        <p className="leading-relaxed text-muted-foreground">{approval.reason}</p>
+      ) : null}
       {approval.fullAccessOverride ? (
-        <p className="mt-2 text-muted-foreground">
+        <p className="leading-relaxed text-muted-foreground">
           {fullAccessOverrideExplanation(approval.fullAccessOverride, messages)}
         </p>
       ) : null}
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2 border-t border-track/70 pt-2.5">
         <ComposerPendingApprovalActions
           requestId={approval.requestId}
           isResponding={responding}
           canRespond={approval.responseCapability === "live"}
           disabled={!canRespond}
+          risk={risk}
           options={approval.options}
           onRespondToApproval={async (requestId, decision) => {
             if (!canRespond || responding) return;
@@ -85,7 +122,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
         />
       </div>
       {error !== null ? (
-        <p role="alert" className="mt-2 text-destructive">
+        <p role="alert" className="text-destructive">
           {error}
         </p>
       ) : null}

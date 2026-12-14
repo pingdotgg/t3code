@@ -295,6 +295,27 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       <CollapsiblePanel>
         <ComposerBanner.Scroll>
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
+            {prompt.questions.length > 1 ? (
+              <div
+                aria-hidden="true"
+                className="mb-2 flex items-center gap-1 pt-0.5"
+                data-slot="pending-user-input-progress"
+              >
+                {prompt.questions.map((question, index) => (
+                  <span
+                    key={question.id}
+                    className={cn(
+                      "h-1 flex-1 rounded-full transition-colors duration-150 motion-reduce:transition-none",
+                      index < questionIndex
+                        ? "bg-primary/65"
+                        : index === questionIndex
+                          ? "bg-primary"
+                          : "bg-track",
+                    )}
+                  />
+                ))}
+              </div>
+            ) : null}
             <ChatMarkdown
               text={activeQuestion.question}
               cwd={cwd}
@@ -334,7 +355,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       </span>
                       {option.description && option.description !== option.label ? (
                         <span
-                          className="text-secondary-label text-2xs"
+                          className="text-secondary-label text-xs leading-relaxed"
                           dir={textDirection(option.description)}
                         >
                           {option.description}
