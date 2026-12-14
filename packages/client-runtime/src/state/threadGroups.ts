@@ -182,12 +182,14 @@ export function threadGroupRows(
   return rows;
 }
 
-export function threadHasVisiblePullRequest(thread: GroupMember) {
-  return (
-    resolveThreadCurrentPullRequestLink(thread.pullRequests) !== null ||
-    thread.linkedPullRequest != null ||
-    thread.branchPullRequest != null
-  );
+export function threadGroupPullRequestCount(members: readonly GroupMember[]) {
+  let count = 0;
+  for (const thread of members) {
+    const visible = visibleThreadPullRequests(thread.pullRequests).length;
+    count +=
+      visible || (thread.linkedPullRequest != null || thread.branchPullRequest != null ? 1 : 0);
+  }
+  return count;
 }
 
 // Snoozed and Settled hold threads set aside, so their groups start collapsed.
