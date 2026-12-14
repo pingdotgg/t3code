@@ -4,6 +4,10 @@ T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provid
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
 
+## This is a fork: never target `main`
+
+This repository is J4 Code, a fork of T3 Code. A weekly GitHub Action rebuilds `main` from a stack of `feat/*` branches. Start work from the feature branch that owns the code and open the pull request against that branch, in `DIGIMONDO-GmbH/j4code`, never upstream. A new feature gets its own branch on top of the stack. A commit that is only on `main` makes the weekly run fail. Before you branch, commit, or open a pull request, read [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md).
+
 ## What makes T3 Code special?
 
 We have over 500,000 users who love T3 Code. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.
