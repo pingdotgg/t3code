@@ -44,6 +44,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -8546,12 +8547,31 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
 
   it.effect("routes overlapping tool results to the child that started each call", () =>
     Effect.gen(function* () {
-      const h = yield* makeClaudeHarness();
+      const fs = yield* FileSystem.FileSystem;
+      const tmp = yield* fs.makeTempDirectoryScoped();
+      const tasks = NodePath.join(
+        tmp,
+        `claude-${process.getuid?.()}`,
+        "project",
+        NATIVE_SESSION,
+        "tasks",
+      );
+      yield* fs.makeDirectory(tasks, { recursive: true });
+      yield* fs.writeFileString(NodePath.join(tasks, "unknown.output"), "private");
+      const h = yield* makeClaudeHarness({ environment: { CLAUDE_CODE_TMPDIR: tmp } });
       yield* h.startTurn("Run both checks.");
       yield* h.claude.emitAll([
         subagentStarted({ taskId: "first", toolUseId: "launch-a" }),
         subagentStarted({ taskId: "second", toolUseId: "launch-b" }),
         ...subagentAssistant({ parentToolUseId: "launch-a", bashToolUseId: "shared" }),
+        // Only the first Bash call has arrived. Either child could own the file.
+        F.taskStarted({
+          taskId: "unknown",
+          taskType: "local_bash",
+          toolUseId: "shared",
+          ownedBySubagent: true,
+          sessionId: NATIVE_SESSION,
+        }),
         ...subagentAssistant({ parentToolUseId: "launch-b", bashToolUseId: "shared" }),
         F.bgTasksChanged([
           { task_id: "shell-b", task_type: "local_bash", parent_task_id: "second" },
@@ -8562,7 +8582,6 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
           toolUseId: "shared",
           isBackgrounded: false,
         }),
-        F.taskStarted({ taskId: "unknown", taskType: "local_bash", toolUseId: "shared" }),
         subagentToolResult("launch-b", "shared", "B"),
         F.taskStarted({ taskId: "late", taskType: "local_bash", toolUseId: "shared" }),
         F.bgTasksChanged([
@@ -8573,6 +8592,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
         subagentToolResult("launch-a", "shared", "A"),
       ]);
       yield* h.finishTurn();
+      assert.isEmpty(h.harness.eventsOf("command_output.delta").filter((e) => e.chunk));
 
       const children = new Map(
         h.harness
@@ -8654,9 +8674,15 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
         (e) =>
           e.providerThread.pendingBackgroundTasks?.some((t) => t.taskId === "idle-shell") === true,
       );
+      const shell = latestItem(IDLE_BASH);
+      assert.isDefined(shell);
       assert.deepInclude(
         h.publishedRoster().find((t) => t.taskId === "idle-shell"),
-        { command: "git log -5", itemId: latestItem(IDLE_BASH)?.id },
+        {
+          command: "git log -5",
+          sourceThreadId: shell.threadId,
+          itemId: TurnItemId.make(`workflow:${shell.threadId}:${shell.id}`),
+        },
       );
       assert.equal(latestItem(STRADDLING)?.status, "completed");
       assert.lengthOf(h.continuationRequests, 0);
