@@ -13637,7 +13637,6 @@
   "5de57696f3ecc2e5": "Masque les fils du groupe.",
   "1055bdbfa8f7525f": "Les fils d'un groupe s'affichent ensemble, y compris entre projets et machines.",
   "1d712cbfb1c36bc6": "Nom du groupe",
-  "45fa5f7cada5d246": "Dans la barre latérale sur le web ou sur ordinateur, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » (sous « Organiser » si présent). Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "d8869422c5aa73ba": "barre latérale classique",
   "389e6062b31e2e28": "regrouper par projet",
@@ -14089,6 +14088,11 @@
       }
     ]
   ],
+  "bbf04c5214fca9bb": "Envoi",
+  "cb6e80b32c4159b4": "File d’attente",
+  "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
+  "db00c929f2ff47c0": "Réorienter ou démarrer",
+  "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
   "ed38905fcb789a13": [
     "Votre session sur ",
     ["targetName"],
@@ -14155,5 +14159,6 @@
     "."
   ],
   "21b356f469c39669": "Non lu",
-  "32f0cde520fa2f89": "Ouvrir l’automatisation"
+  "32f0cde520fa2f89": "Ouvrir l’automatisation",
+  "280f5129804c69ed": [["label"], " (facultatif)"]
 }
