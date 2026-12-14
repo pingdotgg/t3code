@@ -147,7 +147,10 @@ export function resolveEventKeys(
   allowDottedIFallback = false,
 ): Set<string> {
   const punctuation = ctrlShiftPunctuationKey(event);
-  if (punctuation) return new Set([punctuation]);
+  if (punctuation) {
+    // Keep saved Dvorak "<" and ">" bindings. On AZERTY, "." would match the opposite direction.
+    return new Set(event.key === "." ? [punctuation] : [punctuation, event.key]);
+  }
   const layoutKey = normalizeEventKey(event.key);
   const keys = new Set([layoutKey]);
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
