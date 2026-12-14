@@ -566,32 +566,22 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const aggregateIsCurrent = Effect.fnUntraced(function* (input: {
+  // Returns the card to send for a queued job, or null when the job is stale.
+  const currentCardForJob = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
+    readonly carriesAlert: boolean;
     readonly nowMs: number;
   }) {
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
       Effect.map((currentStates) => {
-        // Jobs can be consumed out of order. A Done card queued before another thread
-        // started must not replace that thread's card; its own job carries the Done row.
-        if (
-          input.aggregate.activeCount === 0 &&
-          makeAggregateState({
-            activeStates: currentStates,
-            terminalState: null,
-            nowMs: input.nowMs,
-          })?.activeCount
-        ) {
-          return false;
-        }
         const currentByThread = new Map(
           currentStates.map((current) => [
             `${current.environmentId}\u0000${current.threadId}`,
             current,
           ]),
         );
-        return input.aggregate.activities.every((row) => {
+        const rowsAreCurrent = input.aggregate.activities.every((row) => {
           const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
           return (
             current !== undefined &&
@@ -599,12 +589,26 @@ const make = Effect.gen(function* () {
             current.updatedAt === row.updatedAt
           );
         });
+        if (!rowsAreCurrent) return null;
+        if (input.aggregate.activeCount > 0) return input.aggregate;
+        const current = makeAggregateState({
+          activeStates: currentStates,
+          terminalState: null,
+          nowMs: input.nowMs,
+        });
+        if (!current || current.activeCount === 0) return input.aggregate;
+        // Jobs can be consumed out of order. A Done card queued before another thread
+        // started must not claim that nothing is active. Its alert still has to ring,
+        // so it goes out with the current count and the active thread's job lists the rest.
+        return input.carriesAlert
+          ? { ...input.aggregate, subtitle: current.subtitle, activeCount: current.activeCount }
+          : null;
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
           cause,
           userId: input.userId,
-        }).pipe(Effect.as(false)),
+        }).pipe(Effect.as(null)),
       ),
     );
   });
@@ -720,14 +724,16 @@ const make = Effect.gen(function* () {
               includeUnobserved: true,
             }));
     }
-    if (
-      aggregate !== null &&
-      !(yield* aggregateIsCurrent({
-        userId: input.target.user_id,
-        aggregate,
-        nowMs: now.epochMilliseconds,
-      }))
-    ) {
+    const card =
+      aggregate === null
+        ? null
+        : yield* currentCardForJob({
+            userId: input.target.user_id,
+            aggregate,
+            carriesAlert: alert !== null,
+            nowMs: now.epochMilliseconds,
+          });
+    if (aggregate !== null && card === null) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
         apnsReason: "Stale agent activity state skipped.",
@@ -750,7 +756,7 @@ const make = Effect.gen(function* () {
     }
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
       apns,
-      { ...input, aggregate, alert } as SendLiveActivityDeliveryInput,
+      { ...input, aggregate: card, alert } as SendLiveActivityDeliveryInput,
       now,
     );
     const result = yield* apns
@@ -771,7 +777,7 @@ const make = Effect.gen(function* () {
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
-        aggregate,
+        aggregate: card,
         deliveredAt: iso,
       });
     } else if (isPermanentApnsTokenFailure(result)) {

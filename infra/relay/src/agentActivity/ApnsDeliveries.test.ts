@@ -867,7 +867,9 @@ describe("ApnsDeliveries", () => {
     subtitle: "Agent work completed",
     activeCount: 0,
     updatedAt: doneAt,
-    activities: [{ ...aggregate.activities[0]!, phase: "completed", updatedAt: doneAt }],
+    activities: [
+      { ...aggregate.activities[0]!, phase: "completed", status: "Done", updatedAt: doneAt },
+    ],
   };
   const other = (
     phase: RelayAgentActivityState["phase"],
@@ -897,15 +899,12 @@ describe("ApnsDeliveries", () => {
       }),
     });
   const sentCards = () => {
-    const sent: Array<{ alerted: boolean; card: RelayAgentActivityAggregateState }> = [];
+    const sent: Array<{ alert: unknown; card: RelayAgentActivityAggregateState }> = [];
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.sync(() => {
         if (request.body._tag === "Uint8Array") {
           const { aps } = JSON.parse(new TextDecoder().decode(request.body.body));
-          sent.push({
-            alerted: aps.alert !== undefined,
-            card: JSON.parse(aps["content-state"].props),
-          });
+          sent.push({ alert: aps.alert, card: JSON.parse(aps["content-state"].props) });
         }
         return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
       });
@@ -960,35 +959,65 @@ describe("ApnsDeliveries", () => {
     );
   });
 
-  it.effect("the newer card rings the completion a skipped Done card carried", () => {
-    const started = other("running", "1970-01-01T03:00:20.000Z");
+  it.effect("a late Done card rings its completion without hiding newer work", () => {
+    const approval = other("waiting_for_approval", "1970-01-01T03:00:25.000Z");
     const { sent, execute } = sentCards();
-    const workingCard: RelayAgentActivityAggregateState = {
+    const markedDeliveries: Array<
+      Parameters<LiveActivities.LiveActivities["Service"]["markDelivery"]>[0]
+    > = [];
+    const devices = [{ ...target, last_aggregate_json: JSON.stringify(aggregate) }];
+    const otherRow = (current: RelayAgentActivityState) => ({
+      ...aggregate.activities[0]!,
+      threadId: current.threadId,
+      threadTitle: "Other",
+      phase: current.phase,
+      status: current.phase === "running" ? "Working" : "Approval",
+      updatedAt: current.updatedAt,
+    });
+    const cardWith = (current: RelayAgentActivityState): RelayAgentActivityAggregateState => ({
       ...aggregate,
-      updatedAt: started.updatedAt,
-      activities: [
-        { ...aggregate.activities[0]!, threadId: started.threadId, updatedAt: started.updatedAt },
-        doneCard.activities[0]!,
-      ],
-    };
+      updatedAt: current.updatedAt,
+      activities: [otherRow(current), doneCard.activities[0]!],
+    });
+    // Queue order: the first thread finishes, then the other starts and asks for approval.
+    const jobs = [
+      doneCard,
+      cardWith(other("running", "1970-01-01T03:00:20.000Z")),
+      cardWith(approval),
+    ];
 
     return Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("1970-01-01T03:00:30.000Z"));
       const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
-      yield* deliveries.processSignedJob(
-        yield* signedUpdate({ jobId: "job-done", aggregate: doneCard }),
-      );
-      yield* deliveries.processSignedJob(
-        yield* signedUpdate({ jobId: "job-working", aggregate: workingCard }),
-      );
+      for (const [index, job] of jobs.entries()) {
+        yield* deliveries.processSignedJob(
+          yield* signedUpdate({ jobId: `job-${index}`, aggregate: job }),
+        );
+        const marked = markedDeliveries.at(-1)?.aggregate;
+        if (marked) devices[0] = { ...devices[0]!, last_aggregate_json: JSON.stringify(marked) };
+      }
 
-      expect(sent).toMatchObject([{ alerted: true, card: { activeCount: 1 } }]);
+      expect(sent).toMatchObject([
+        {
+          alert: { title: "Thread", body: "Done: Project" },
+          card: { activeCount: 1, subtitle: "Agent work in progress" },
+        },
+        {
+          alert: { title: "Other", body: "Approval: Project" },
+          card: { activeCount: 1 },
+        },
+      ]);
+      expect(sent.map(({ card }) => card.activities.map((row) => row.threadId))).toEqual([
+        ["thread"],
+        ["thread-other", "thread"],
+      ]);
     }).pipe(
       Effect.provide(
         layerFor({
           attempts: [],
-          activityStates: [started, done],
-          currentTargets: [{ ...target, last_aggregate_json: JSON.stringify(aggregate) }],
+          markedDeliveries,
+          activityStates: [{ ...approval, threadTitle: "Other" }, done],
+          currentTargets: devices,
           config: signingConfig,
           execute,
         }),
