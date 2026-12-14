@@ -31,6 +31,11 @@ describe("crashLog.logic", () => {
     expect(decoded.map((r) => r.description)).toEqual(["Error: boom", "Error: earlier"]);
   });
 
+  it("keeps the error line once when the stack already starts with it", () => {
+    const error = new TypeError("boom");
+    expect(createStartupCrashRecord(error).detail).toBe(error.stack);
+  });
+
   it("handles corrupt crash log JSON safely", () => {
     expect(decodeStartupCrashRecords("{not valid")).toEqual([]);
     expect(pruneStartupCrashRecords([])).toEqual([]);

@@ -45,7 +45,8 @@ export function createStartupCrashRecord(
     .map((line) => line.trim())
     .filter((line) => line.startsWith("at "));
   const frames = lines.map(compactFrame);
-  const detail = [description, rawStack].filter((part) => part.trim().length > 0).join("\n");
+  const detailParts = rawStack.startsWith(description) ? [rawStack] : [description, rawStack];
+  const detail = detailParts.filter((part) => part.trim().length > 0).join("\n");
   return { timestamp: now, description, frames, detail };
 }
 
