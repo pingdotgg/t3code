@@ -8096,6 +8096,18 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
           providerTurnOrdinal: 2,
         });
         yield* h.claude.emitAndWait(wakeAssistant);
+        assert.deepEqual(
+          h.harness
+            .events()
+            .flatMap((e) =>
+              e.type === "provider_thread.updated" && e.providerThread.id === h.providerThread.id
+                ? [(e.providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId)]
+                : [],
+            )
+            .at(-1),
+          emptyLevel === "sibling" ? [secondTaskId] : [],
+          "the wake run must drop the command it reports while it is still running",
+        );
         yield* h.claude.emitAndWait(wakeResult);
         yield* h.awaitTerminal(2);
 
