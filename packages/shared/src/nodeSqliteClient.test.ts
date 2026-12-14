@@ -29,6 +29,12 @@ vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
   class RecordedWorker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
+      // Worker timers run outside the test clock. Shorten the interval and await worker replies.
+      const data = args[1]?.workerData;
+      if (data?.frames !== undefined) {
+        data.idleMs = 10;
+        data.maxAgeMs = 25;
+      }
       super(
         ...((silentWorkers.on
           ? ["setInterval(() => {}, 1 << 30);", { eval: true }]
@@ -38,7 +44,7 @@ vi.mock("node:worker_threads", async (importOriginal) => {
       );
       startedWorkers.push(this);
       workerExits.set(this, new Promise((resolve) => this.once("exit", () => resolve())));
-      if (args[1]?.workerData?.frames !== undefined) checkpointWorkers.push(this);
+      if (data?.frames !== undefined) checkpointWorkers.push(this);
     }
     override terminate() {
       // A "ready" already queued when termination starts reaches the parent before "exit".
@@ -323,15 +329,16 @@ it.effect("reuses a worker query after an iterator constraint failure", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+// Start before the writer opens so its startup reply shares the fake clock. Workers keep real timers.
+const fakeCheckpointNotifications = Effect.acquireRelease(
+  Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout"] })),
+  () => Effect.sync(() => vi.useRealTimers()),
+);
+
 it.effect("notifies the checkpoint worker once per 50 ms window, including the trailing one", () =>
   Effect.gen(function* () {
     const { filename } = yield* makeTempDatabase;
-    // Faked before the writer opens, so its startup notification waits on the same clock.
-    // Only the notifier's timer is faked; the writer and worker run on real I/O.
-    yield* Effect.acquireRelease(
-      Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout"] })),
-      () => Effect.sync(() => vi.useRealTimers()),
-    );
+    yield* fakeCheckpointNotifications;
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       using notifications = vi.spyOn(checkpointWorkers.at(-1)!, "postMessage");
@@ -792,6 +799,36 @@ it.effect.each([
         masked ? [[1], [2]] : [[2]],
       );
     }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("drains a small WAL after a reader releases frame zero without another write", () =>
+  Effect.gen(function* () {
+    const { filename, other } = yield* makeTempDatabase;
+    other.exec("PRAGMA wal_checkpoint(TRUNCATE); BEGIN; SELECT * FROM counters");
+    yield* fakeCheckpointNotifications;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const worker = checkpointWorkers.at(-1)!;
+      const pinned = yield* Queue.unbounded<number>();
+      const drained = yield* Queue.unbounded<number>();
+      const onMessage = (message: { type: string; log: number; checkpointed: number }) => {
+        if (message.type !== "checked" || message.log <= 0) return;
+        Queue.offerUnsafe(message.checkpointed === 0 ? pinned : drained, message.checkpointed);
+      };
+      worker.on("message", onMessage);
+      try {
+        yield* sql`UPDATE counters SET value = 1`;
+        // Release one writer notification. Only the worker's timer can produce the next reply.
+        vi.advanceTimersByTime(50);
+        yield* Queue.take(pinned);
+        yield* Queue.take(pinned);
+        other.exec("COMMIT");
+        assert.equal(yield* Queue.take(drained), 1);
+      } finally {
+        worker.off("message", onMessage);
+      }
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("keeps writes moving while an outside reader pins the WAL, then trims the WAL", () =>
