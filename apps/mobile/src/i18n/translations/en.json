@@ -4622,6 +4622,12 @@
   "883d489d2c10e9c0": ["Accepted for ", ["machine"]],
   "9438f05ee269d191": "Declined",
   "d507ee6caf81d7fd": "Closed",
+  "127f416f5b8ac336": "macOS can include local agents and their tools in T3 Code’s memory total.",
+  "0720c6a62e83b5b4": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in T3 Code’s memory total."
+  ],
   "cd1f04ec5213bc69": ["closed this as ", ["reason"]],
   "37e7b53aa3d58048": "closed this",
   "1dde5015333c008e": "reopened this",
@@ -13969,5 +13975,6 @@
   "86542df2932ed704": "A full swipe runs the first button. Snooze opens a time picker.",
   "a244ed9424fae977": "Reset swipe actions",
   "2e7e31ce49484ffa": ["Opens the thread. Swipe left for ", ["actions"], "."],
-  "21b356f469c39669": "Unread"
+  "21b356f469c39669": "Unread",
+  "32f0cde520fa2f89": "Open automation"
 }
