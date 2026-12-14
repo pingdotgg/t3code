@@ -263,3 +263,18 @@ it.effect.each([
     assert.deepStrictEqual(requests[0], ["api", "projects/:fullpath"]);
   }),
 );
+
+it.effect("reads the publish host glab is configured for in the checkout", () =>
+  Effect.gen(function* () {
+    const calls: Array<readonly [string, string]> = [];
+    const provider = yield* makeProvider({
+      execute: ({ cwd, args }) => {
+        calls.push([cwd, args.join(" ")]);
+        return Effect.succeed(processOutput("gitlab.example.org\n"));
+      },
+    });
+
+    assert.strictEqual(yield* provider.publishHost!({ cwd: "/repo" }), "gitlab.example.org");
+    assert.deepStrictEqual(calls, [["/repo", "config get host"]]);
+  }),
+);

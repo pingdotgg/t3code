@@ -540,14 +540,22 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const publishRepositoryPrefill = publishAccount ? `${publishAccount}/` : "";
   const publishRepository = publishRepositoryOverride ?? publishRepositoryPrefill;
   const currentPublishProvider = publishProviderOption(publishProvider);
-  const selectedProvider = publishSourceControlProviders.find(
-    (provider) => provider.kind === publishProvider,
+  const definitionPublishHost = currentPublishProvider.definition.publishHost(
+    Option.getOrNull(
+      publishSourceControlProviders.find((provider) => provider.kind === publishProvider)?.auth
+        .host ?? Option.none(),
+    ),
   );
-  const publishHost =
-    selectedProvider?.publishHost ??
-    currentPublishProvider.definition.publishHost(
-      Option.getOrNull(selectedProvider?.auth.host ?? Option.none()),
-    );
+  // A definition without a fixed host leaves it to the checkout, as creation does.
+  const checkoutPublishHost = useEnvironmentQuery(
+    props.open && props.environmentId !== null && definitionPublishHost === null
+      ? sourceControlEnvironment.publishHost({
+          environmentId: props.environmentId,
+          input: { cwd: props.gitCwd, provider: publishProvider },
+        })
+      : null,
+  );
+  const publishHost = definitionPublishHost ?? checkoutPublishHost.data?.host ?? null;
   const publishPathPlaceholder = currentPublishProvider.pathPlaceholder;
   const publishProviderLabel = currentPublishProvider.label;
   const publishedProvider = publishResult

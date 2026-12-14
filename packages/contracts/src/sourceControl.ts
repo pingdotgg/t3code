@@ -92,6 +92,17 @@ export const SourceControlPublishRepositoryInput = Schema.Struct({
 });
 export type SourceControlPublishRepositoryInput = typeof SourceControlPublishRepositoryInput.Type;
 
+export const SourceControlPublishHostInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  provider: SourceControlProviderKind,
+});
+export type SourceControlPublishHostInput = typeof SourceControlPublishHostInput.Type;
+
+export const SourceControlPublishHostResult = Schema.Struct({
+  host: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type SourceControlPublishHostResult = typeof SourceControlPublishHostResult.Type;
+
 export const SourceControlPublishStatus = Schema.Literals(["pushed", "remote_added"]);
 export type SourceControlPublishStatus = typeof SourceControlPublishStatus.Type;
 
@@ -155,7 +166,6 @@ export const SourceControlProviderDiscoveryItem = Schema.Struct({
   kind: SourceControlProviderKind,
   ...SourceControlDiscoverySharedFields,
   auth: SourceControlProviderAuth,
-  publishHost: Schema.optionalKey(TrimmedNonEmptyString),
   /** The server is configured to sign in through the host's app; clients offer it only then. */
   appSignIn: Schema.optionalKey(Schema.Boolean),
 });

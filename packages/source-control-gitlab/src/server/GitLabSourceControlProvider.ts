@@ -152,14 +152,6 @@ export const discovery = {
   label: "GitLab",
   executable: "glab",
   versionArgs: ["--version"],
-  // Creation uses unqualified glab api calls. An auth retry can find a different signed-in host.
-  publishHost: {
-    args: ["config", "get", "host"],
-    parse: (stdout) => {
-      const host = stdout.trim() || "gitlab.com";
-      return HOST_LINE_PATTERN.test(host) ? host : undefined;
-    },
-  },
   // Without --all, glab 1.79+ checks only the current host unless that is gitlab.com; older
   // glab lists every host and rejects --all. --all waits on every host, so ask it only after
   // the current host reports signed out.
@@ -409,6 +401,16 @@ export const make = Effect.gen(function* () {
               cause: error,
             }),
         ),
+      );
+    }),
+    // createRepository's unqualified glab api calls go to the host glab is configured for here.
+    publishHost: Effect.fn("GitLabSourceControlProvider.publishHost")(function (input) {
+      return gitlab.execute({ cwd: input.cwd, args: ["config", "get", "host"] }).pipe(
+        Effect.map((result) => {
+          const host = result.stdout.trim() || "gitlab.com";
+          return HOST_LINE_PATTERN.test(host) ? host : null;
+        }),
+        Effect.orElseSucceed(() => null),
       );
     }),
     getDefaultBranch: Effect.fn("GitLabSourceControlProvider.getDefaultBranch")(function (input) {
