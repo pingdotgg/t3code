@@ -223,13 +223,19 @@ describe("markdownImageSizeKey", () => {
     const markdown = [
       "![one](./shots/one.png)",
       '![two](</tmp/my shot.png> "Title")',
-      '<img src="/abs/three.webp" width="10">',
+      "![three](./shots/screen(1).png)",
+      '<img src="/abs/four.webp" width="10">',
+      '<img src="/tmp/a&amp;b.png">',
     ].join("\n\n");
     const serverKeys = markdownImageDestinations(markdown).map(markdownImageSizeKey);
     // remark-rehype percent-encodes the destinations clients render.
-    const clientKeys = ["./shots/one.png", "/tmp/my%20shot.png", "/abs/three.webp"].map(
-      markdownImageSizeKey,
-    );
+    const clientKeys = [
+      "./shots/one.png",
+      "/tmp/my%20shot.png",
+      "./shots/screen(1).png",
+      "/abs/four.webp",
+      "/tmp/a&b.png",
+    ].map(markdownImageSizeKey);
     expect(serverKeys).toEqual(clientKeys);
   });
 });

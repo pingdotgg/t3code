@@ -5,6 +5,7 @@ import {
   markdownImageSizeKey,
 } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
@@ -22,6 +23,7 @@ export const readMessageMediaSizes = Effect.fn("MessageMediaSizes.read")(functio
   workspaceRoot: string,
 ) {
   const path = yield* Path.Path;
+  const fileSystem = yield* FileSystem.FileSystem;
   const files = markdownImageDestinations(markdown)
     .flatMap((destination) => {
       const source = classifyMarkdownImageSource(destination, workspaceRoot);
@@ -35,9 +37,12 @@ export const readMessageMediaSizes = Effect.fn("MessageMediaSizes.read")(functio
   const read = yield* Effect.forEach(
     files,
     (file) =>
+      // The reader refuses non-canonical paths (`./`, symlinks); asset URLs resolve them first too.
       toHostDrivePath(file.path).pipe(
+        Effect.flatMap((hostPath) => fileSystem.realPath(hostPath)),
         Effect.flatMap(readImageDimensionsFromHeader),
         Effect.map((size) => (size === null ? [] : [[file.key, size] as const])),
+        Effect.orElseSucceed(() => []),
       ),
     { concurrency: 4 },
   );
