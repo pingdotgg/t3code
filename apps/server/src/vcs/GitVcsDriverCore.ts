@@ -4742,6 +4742,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
       : [];
     if (filePaths && filePaths.length > 0) {
+      // Check before read-tree or reset discards the unmerged entries that show the conflict.
+      yield* rejectConflictMarkers(cwd, env, new Set(filePaths));
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
       if (env) {
@@ -4847,11 +4849,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     yield* stageAllCommitChanges(cwd, env);
   });
 
-  const stageAllCommitChanges = Effect.fnUntraced(function* (cwd: string, env?: NodeJS.ProcessEnv) {
-    const config = env
-      ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
-      : [];
-    // add -A marks unmerged paths resolved, so refuse while one still has conflict markers.
+  // add marks unmerged paths resolved, so refuse while one still has conflict markers.
+  const rejectConflictMarkers = Effect.fnUntraced(function* (
+    cwd: string,
+    env?: NodeJS.ProcessEnv,
+    selected?: ReadonlySet<string>,
+  ) {
     const unmergedPaths = (yield* runGitStdoutWithOptions(
       "GitVcsDriver.commit.unmergedPaths",
       cwd,
@@ -4859,7 +4862,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       env ? { env } : {},
     ))
       .split("\0")
-      .filter((file) => file.length > 0);
+      .filter((file) => file.length > 0 && (!selected || selected.has(file)));
     if (unmergedPaths.length > 0) {
       const check = yield* executeGit(
         "GitVcsDriver.commit.conflictMarkers",
@@ -4943,6 +4946,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
       }
     }
+  });
+
+  const stageAllCommitChanges = Effect.fnUntraced(function* (cwd: string, env?: NodeJS.ProcessEnv) {
+    const config = env
+      ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
+      : [];
+    yield* rejectConflictMarkers(cwd, env);
     yield* runGit("GitVcsDriver.commit.addAll", cwd, [...config, "add", "-A"], env ? { env } : {});
   });
 
