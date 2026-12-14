@@ -9365,7 +9365,7 @@
   "f172d7e5deb24f75": "Återställ antal sparade överhoppade körningar till standard",
   "ba94015389f327bc": "Sparade överhoppade körningar",
   "d52b3d6bf9f2a013": "Blandat",
-  "13e86eb5d8287a71": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång med Claude eller Codex. Tab använder det. Varje förslag är en extra cachad begäran i ditt abonnemang. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
+  "f9567e7a51883bf9": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång, för leverantörer som stöder det. Tab använder det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang. Öppna trådar kan behöva startas om för att ta in en ändring.",
   "d4b2a2ec812aafb0": "Föreslå nästa prompt",
   "298c7150a7621c80": "Simlock-enhetsvärdar",
   "a32af5a6beaa1ac1": "På en Mac klonas nya worktrees från en utcheckning som cachas i AgentVela-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",

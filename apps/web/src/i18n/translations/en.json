@@ -9367,7 +9367,7 @@
   "f172d7e5deb24f75": "Reset skipped runs kept to default",
   "ba94015389f327bc": "Skipped runs kept",
   "d52b3d6bf9f2a013": "Mixed",
-  "13e86eb5d8287a71": "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
+  "f9567e7a51883bf9": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
   "d4b2a2ec812aafb0": "Suggest next prompt",
   "298c7150a7621c80": "Simlock device hosts",
   "a32af5a6beaa1ac1": "On a Mac, clone new worktrees from a checkout cached in the AgentVela home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",

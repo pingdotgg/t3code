@@ -42,6 +42,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -598,6 +599,7 @@ const openRuntime = Effect.fnUntraced(function* (
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
   initialNativeThreadId?: string,
+  promptSuggestions?: Effect.Effect<boolean>,
 ) {
   const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests);
   const runtime = yield* adapter.openSession({
@@ -606,6 +608,7 @@ const openRuntime = Effect.fnUntraced(function* (
     modelSelection: modelSelection(model),
     runtimePolicy,
     ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+    ...(promptSuggestions === undefined ? {} : { promptSuggestions }),
   });
   const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
   yield* runtime.events.pipe(
@@ -8538,6 +8541,90 @@ describe("PiAdapterV2", () => {
       const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
       assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "completed");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "predicts the next prompt in a guarded copy of the session after a completed turn",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const sessionFile = `${dir}/live.jsonl`;
+        const live = [
+          JSON.stringify({ type: "session", version: 3, id: "s", cwd: dir }),
+          JSON.stringify(sessionMessage("u1", null, "user", 1)),
+          "",
+        ].join("\n");
+        yield* fs.writeFileString(sessionFile, live);
+        const fake = yield* makeFakePi;
+        fake.reloadExtensions(sessionFile);
+        const forkFake = yield* makeFakePiWithResponses((record, response) =>
+          record["type"] === "prompt"
+            ? Effect.gen(function* () {
+                yield* forkFake.emit(response);
+                yield* forkFake.emit({
+                  type: "message_end",
+                  message: {
+                    role: "assistant",
+                    stopReason: "stop",
+                    content: [{ type: "text", text: "  add tests for subtract\n" }],
+                  },
+                });
+                return { type: "agent_settled" };
+              })
+            : Effect.succeed(response),
+        );
+        const { runtime, takeEvent } = yield* openRuntime(
+          fake,
+          "openai/model-a",
+          THREAD_ID,
+          SESSION_ID,
+          forkFake,
+          undefined,
+          undefined,
+          Effect.succeed(true),
+        );
+        const thread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("openai/model-a"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, thread, "openai/model-a", [], "Add a subtract function.");
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({ type: "agent_settled" });
+        const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
+        assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "completed");
+        const suggestion = yield* takeEvent((event) => event.type === "prompt_suggestion.updated");
+        assert.deepEqual(suggestion, {
+          type: "prompt_suggestion.updated",
+          driver: PI_PROVIDER,
+          threadId: THREAD_ID,
+          runId: RunId.make(`run:${THREAD_ID}:1`),
+          text: "add tests for subtract",
+        });
+        const copyArgs = forkFake.lastSpawn().args;
+        assert.isFalse(copyArgs.includes("--no-tools") || copyArgs.includes("--no-extensions"));
+        const extensions = copyArgs.flatMap((arg, i) =>
+          copyArgs[i - 1] === "--extension" ? [arg] : [],
+        );
+        assert.lengthOf(extensions, 2);
+        assert.equal(
+          forkFake.lastSpawn().env["T3_PI_CACHE_SESSION_ID"],
+          "00000000-0000-4000-8000-000000000002",
+        );
+        assert.isTrue(extensions.some((arg) => arg.endsWith("suggestion-guard.ts")));
+        assert.notEqual(copyArgs[copyArgs.indexOf("--fork") + 1], sessionFile);
+        const copyRequests = forkFake.allRequests();
+        assert.isTrue(
+          copyRequests.some((r) => r["type"] === "set_model" && r["provider"] === "openai"),
+        );
+        assert.isTrue(
+          copyRequests.some(
+            (r) => r["type"] === "prompt" && r["message"] === PROMPT_SUGGESTION_INSTRUCTION,
+          ),
+        );
+        assert.equal(yield* fs.readFileString(sessionFile), live);
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });
 

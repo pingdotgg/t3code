@@ -15819,6 +15819,137 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.live("offers and withdraws an agent's text prompt suggestion while the setting is on", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const instanceId = ProviderInstanceId.make("acp-test-prompt-suggestions");
+      const threadId = ThreadId.make("thread-acp-prompt-suggestions");
+      const enabled = yield* Ref.make(true);
+      let sessionUpdateHandler:
+        | ((notification: EffectAcpSchema.SessionNotification) => Effect.Effect<void>)
+        | undefined;
+      let initializeCapabilities: unknown;
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              initialize: (input) => {
+                initializeCapabilities = input.clientCapabilities;
+                return runtime.initialize(input);
+              },
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  sessionUpdateHandler = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-prompt-suggestions"),
+        modelSelection,
+        runtimePolicy,
+        promptSuggestions: Ref.get(enabled),
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const takeEvent = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+        Effect.gen(function* () {
+          while (true) {
+            const event = yield* Queue.take(events);
+            if (predicate(event)) return event;
+          }
+        });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const sessionId = providerThread.nativeThreadRef?.nativeId ?? "";
+      assert.deepEqual(
+        (initializeCapabilities as { readonly session?: unknown } | undefined)?.session,
+        { promptSuggestions: {} },
+      );
+      const turn1 = makeTurnInput({
+        threadId,
+        providerThread,
+        instanceId,
+        runtimePolicy,
+        now: yield* DateTime.now,
+        ordinal: 1,
+        messageText: "Add a subtract function.",
+      });
+      yield* runtime.startTurn(turn1);
+      yield* takeEvent((event) => event.type === "turn.terminal");
+
+      const suggest = (...prompts: ReadonlyArray<ReadonlyArray<EffectAcpSchema.ContentBlock>>) =>
+        sessionUpdateHandler!({
+          sessionId,
+          update: {
+            sessionUpdate: "prompt_suggestions_update",
+            suggestions: prompts.map((prompt) => ({ prompt })),
+          },
+        });
+      yield* suggest(
+        [{ type: "resource_link", uri: "file:///a.ts", name: "a.ts" }],
+        [{ type: "text", text: "  add tests for subtract\n" }],
+      );
+      assert.deepEqual(yield* takeEvent((event) => event.type === "prompt_suggestion.updated"), {
+        type: "prompt_suggestion.updated",
+        driver: ACP_TEST_DRIVER,
+        threadId,
+        runId: turn1.runId,
+        text: "add tests for subtract",
+      });
+      yield* suggest([]);
+      assert.deepEqual(yield* takeEvent((event) => event.type === "prompt_suggestion.updated"), {
+        type: "prompt_suggestion.updated",
+        driver: ACP_TEST_DRIVER,
+        threadId,
+        runId: turn1.runId,
+        text: "",
+      });
+      yield* Ref.set(enabled, false);
+      yield* suggest([{ type: "text", text: "run the tests" }]);
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 2,
+          messageText: "Run the tests.",
+        }),
+      );
+      const collected: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      while (true) {
+        const event = yield* Queue.take(events);
+        collected.push(event);
+        if (event.type === "turn.terminal") break;
+      }
+      assert.isEmpty(collected.filter((event) => event.type === "prompt_suggestion.updated"));
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("acpPostSettleContinuationOfferEvidence", () => {
