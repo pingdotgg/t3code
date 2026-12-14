@@ -3217,9 +3217,6 @@ export default function ChatView(props: ChatViewProps) {
     const fallbackWindow = fallback
       ? `${fallback.provider.instanceId}:${fallback.resetsAt ?? ""}`
       : null;
-    const fallbackProvider = providerStatuses.find(
-      (provider) => provider.instanceId === fallbackSelection?.instanceId,
-    );
     const fallbackItems: ComposerBannerStackItem[] =
       fallback &&
       fallbackSelection &&
@@ -3229,9 +3226,10 @@ export default function ChatView(props: ChatViewProps) {
             modelFallbackBannerItem(
               {
                 fallbackModelName:
-                  fallbackProvider?.models.find((model) => model.slug === fallbackSelection.model)
-                    ?.name ?? fallbackSelection.model,
-                fallbackProviderName: `${fallbackProvider?.displayName?.trim() || fallbackProvider?.driver || "Account"} [${fallbackSelection.instanceId}]`,
+                  providerStatuses
+                    .find((provider) => provider.instanceId === fallbackSelection.instanceId)
+                    ?.models.find((model) => model.slug === fallbackSelection.model)?.name ??
+                  fallbackSelection.model,
                 defaultProviderName: fallback.provider.displayName ?? fallback.provider.driver,
                 defaultModelName:
                   fallback.provider.models.find((model) => model.slug === defaultSelection.model)

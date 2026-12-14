@@ -9237,7 +9237,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             id: sqlShell.id,
             providerInstanceId: sqlShell.providerInstanceId,
             projectId: sqlShell.projectId,
-            createdBy: sqlShell.createdBy,
             modelSelection: sqlShell.modelSelection,
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,

@@ -60,11 +60,13 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 
 ### Continue on another account
 
-In **Settings → Threads**, turn on **Switch to an account with usage left** to move sends and scheduled runs off exhausted accounts. New threads try your **Fallback model** first.
+Turn on **Switch to an account with usage left** in **Settings → Threads** to let T3 Code choose another login when an account runs out. This is off by default.
 
-T3 Code prefers the same model on another account of the provider, then another model from that provider, then another provider. Only accounts that report usage qualify. Agent-created threads keep their provider and model.
+When choosing a new thread’s default, T3 Code tries your **Fallback model** first. An explicit choice skips that step. When you send a message or launch a thread, T3 Code checks the selected account again without consulting the fallback model. It can switch even an explicit choice.
 
-If a run hits a limit, T3 Code can continue it on another account for up to ten minutes after the failure. To switch back later, choose the original account in the model picker.
+Automatic switching prefers the same model and options on another login, then that provider’s default model on another login, then another provider’s default. Within each group, accounts with the most reported usage left come first. Sends by agents or to agent-created threads keep the same provider and model. Steering stays with the active run.
+
+If a run stops at a usage limit, T3 Code looks for another login with the **same provider and model** for up to ten minutes or until the limit resets, whichever comes first. While it looks, automatic snoozing and arming a new auto-resume wait. If the limit resets first, normal recovery applies on the original account. To switch back later, choose the original account in the model picker.
 
 ## Connect a CLIProxyAPI hub
 
