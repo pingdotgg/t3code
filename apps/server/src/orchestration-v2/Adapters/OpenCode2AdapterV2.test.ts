@@ -2958,6 +2958,87 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("does not prompt after Stop when a steer waits on the adapter lock", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-oc2-stop-lock-" });
+      const image = imgAttach("12345678", "screen.png");
+      const path = resolveAttachmentPath({ attachmentsDir, attachment: image })!;
+      yield* fs.writeFileString(path, "data");
+      const [resolving, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const gate = makeProviderReplayGate(["removing"]);
+      const prompts: Array<unknown> = [];
+      const shellID = "sh_background";
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-shell",
+            "shell",
+            { command: "sleep 600", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID },
+          ),
+          ...shellOut("", 0),
+          ...shellOut("", 0),
+          out("shell.remove", { id: shellID, "location[directory]": WORK }),
+          ev("session.usage.updated", { sessionID: SESSION }, "removing"),
+          out("session.interrupt", { sessionID: SESSION }),
+          reply("shell.remove", null),
+          reply("session.interrupt", { interrupted: true }),
+          execInt(),
+        ],
+        {
+          attachmentsDir,
+          replayGate: gate,
+          onPrompt: (i) => prompts.push(i),
+          // The last wait before the steer takes the adapter lock.
+          resolveExtractedTextPath: () =>
+            Deferred.succeed(resolving, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(undefined),
+            ),
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      const started = yield* turn.awaitStarted();
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution",
+      );
+      const steer = yield* session
+        .steerTurn({
+          threadId,
+          runId: turn.runId,
+          providerThread: thread.currentProviderThread(),
+          providerTurnId: started.id,
+          message: AdapterHarness.turnMessage("Do not send", {
+            messageId: STEER_MSG_ID,
+            attachments: [image],
+          }),
+        })
+        .pipe(Effect.exit, Effect.forkScoped);
+      yield* Deferred.await(resolving);
+      const stopping = yield* session.stopTask!({
+        providerThread: thread.currentProviderThread(),
+        taskId: shellID,
+      }).pipe(Effect.forkScoped);
+      // The shell stop holds the adapter lock; the steer finishes preparing and queues behind it.
+      assert.isTrue(yield* Effect.promise(() => gate.waitForReached("removing")));
+      yield* Deferred.succeed(release, undefined);
+      for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+      gate.release("removing");
+      // Stop interrupts without the lock, before the steer gets it.
+      yield* turn.interrupt({ providerTurnId: started.id });
+      yield* Fiber.join(stopping);
+      const res = yield* Fiber.join(steer);
+      assert.isTrue(Exit.isFailure(res));
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.lengthOf(prompts, 1);
+    }),
+  );
+
   it.effect("reads snapshot history and reports cache writes as cache creation", () =>
     Effect.gen(function* () {
       const history = {
