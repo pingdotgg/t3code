@@ -35,7 +35,7 @@ All fork patches are in the mobile app and `packages/client-runtime`. Keep each 
 - Sign every release with the user's personal Apple Development identity (`security find-identity -v -p codesigning`), never the company's. macOS installs an update only when it is signed like the running app, so changing the identity, or an ad-hoc build, breaks auto-update and needs a manual install.
 - Keep a nightly-format version above the last fork release: `<base>-nightly.<YYYYMMDD>.<9000 + n>`. It keeps the app name `T3 Code (Nightly)` and the bundle ID `com.t3tools.t3code`, so the build replaces the official nightly in place and keeps using `~/.t3/userdata`. Only digits are allowed after the date, and the release workflow ignores nightly tags.
 - The resource monitor needs a recent Rust. If the default `rustc` is older than its dependencies require, set `RUSTUP_TOOLCHAIN` to an installed newer toolchain for the build only.
-- macOS privacy grants and the official app's Keychain item belong to the official signature, so the first fork build on a Mac may ask for them again once.
+- macOS privacy grants and the `t3code Safe Storage` Keychain item belong to the signature that created them. The first build with a new signature on a Mac shows a Keychain prompt, and the desktop window freezes until someone clicks **Always Allow** there; the server keeps serving remote clients meanwhile. On a Mac nobody is at, check that `~/.t3/userdata/connection-catalog.json` is absent or disposable, delete the item with `security delete-generic-password -s "t3code Safe Storage"`, and restart the app so it creates a new one.
 
 ## Installing it by hand on another Mac over SSH
 
