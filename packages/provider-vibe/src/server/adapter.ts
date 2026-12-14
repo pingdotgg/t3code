@@ -84,7 +84,7 @@ const VibeProviderCapabilitiesV2 = {
     // A vibe-app-server connection streams events for only its last attached session.
     supportsMultipleProviderThreadsPerSession: false,
     supportsModelSwitchInSession: true,
-    supportsProviderSwitchingViaHandoff: false,
+    supportsProviderSwitchingViaHandoff: true,
     supportsRuntimeModeSwitchInSession: false,
     pendingRequestsSurviveRestart: false,
   },
