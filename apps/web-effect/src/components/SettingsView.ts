@@ -336,6 +336,7 @@ export const SettingsModel = Schema.Struct({
 export type SettingsModel = typeof SettingsModel.Type;
 
 export const SettingsMessage = UiSchema.TaggedEnum({
+  OpenedMcpIssue: { environmentId: EnvironmentId },
   /** apps/web's settings `#hash`: the setting a link names, revealed once, then the hash dropped. */
   OpenedHashTarget: { targetId: Schema.String },
   ReceivedJump: {
@@ -844,6 +845,7 @@ const NavMessage = UiSchema.TaggedEnum({
   IndicatedSection: { section: Schema.String },
   PickedSearchResult: { id: Schema.String },
   SelectedSection: { section: Schema.String },
+  PressedMcpIssue: { environmentId: EnvironmentId },
 });
 
 const NavEvents = UiSchema.TaggedEnum({
@@ -851,6 +853,8 @@ const NavEvents = UiSchema.TaggedEnum({
   /** Warms the section's reads before it opens. */
   IndicatedSection: { section: Schema.String },
   PickedSearchResult: { section: Schema.String, targetId: Schema.String },
+  /** apps/web: Tools, scoped to the machine whose MCP servers need attention. */
+  OpenedMcpIssue: { environmentId: EnvironmentId },
 });
 
 const McpIssue = Schema.Struct({
@@ -977,6 +981,8 @@ const SettingsNav = NavDef.make({
     },
     SelectedSection: ($, { section }) =>
       $.evolve({ compactSearchOpen: false }).emit(NavEvents.SelectedSection({ section })),
+    PressedMcpIssue: ($, { environmentId }) =>
+      $.evolve({ compactSearchOpen: false }).emit(NavEvents.OpenedMcpIssue({ environmentId })),
   },
   subscriptions: () => [
     HtmlSubscription.onMediaQuery("(width < 48rem)", (narrow) =>
@@ -1148,7 +1154,7 @@ const SettingsNav = NavDef.make({
                       );
                       const several = h.props.mcpIssues.length > 1;
                       return PlainButton(h, {
-                        onPress: NavMessage.SelectedSection({ section: "tools" }),
+                        onPress: NavMessage.PressedMcpIssue({ environmentId: issue.environmentId }),
                       })
                         .key(`mcp-issue:${issue.environmentId}`)
                         .attr("aria-label", several ? `${message} (${issue.label})` : message)
@@ -1288,6 +1294,16 @@ const SettingsViewBase = SettingsDef.make({
           AppRoute.SettingsSection({
             params: { section: $.props.section },
             search: scopeSearchOf($.props),
+          }),
+        ).pipe(Command.asNoop),
+      ),
+    OpenedMcpIssue: ($, { environmentId }) =>
+      $.run(
+        Router.replace(
+          AppRoute,
+          AppRoute.SettingsSection({
+            params: { section: "tools" },
+            search: { machine: environmentId },
           }),
         ).pipe(Command.asNoop),
       ),
@@ -1662,6 +1678,8 @@ const SettingsViewBase = SettingsDef.make({
                 section: event.section,
                 targetId: event.targetId,
               });
+            case "OpenedMcpIssue":
+              return SettingsMessage.OpenedMcpIssue({ environmentId: event.environmentId });
           }
         },
       }),

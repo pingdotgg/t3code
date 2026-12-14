@@ -1,4 +1,6 @@
-import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AppRoute } from "../../routes.ts";
+import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -35,6 +37,7 @@ import {
   Button,
   Checkbox,
   Dialog,
+  InlineButton,
   Input,
   LucideIcon,
   Menu,
@@ -110,6 +113,7 @@ const SignIn = Schema.Struct({
 
 const ToolsSettingsMessage = UiSchema.TaggedEnum({
   PressedAddServer: {},
+  PressedOpenFailureThread: { environmentId: EnvironmentId, threadId: ThreadId },
   PressedImport: { server: Schema.String, key: Schema.String },
   ChangedFormName: { value: Schema.String },
   PickedFormKind: { kind: Schema.Literals(["stdio", "http"]) },
@@ -1410,6 +1414,13 @@ export const ToolsSettings = Html.component({
       OpenedAgentFilter: ($) => $.evolve({ agentFilterOpen: true }),
       ClosedAgentFilter: ($) => $.evolve({ agentFilterOpen: false }),
       PickedAgentFilter: ($, { value }) => $.evolve({ agentFilter: value, agentFilterOpen: false }),
+      PressedOpenFailureThread: ($, { environmentId, threadId }) =>
+        $.run(
+          Router.push(
+            AppRoute,
+            AppRoute.EnvironmentThread({ params: { environmentId, threadId }, search: {} }),
+          ).pipe(Command.asNoop),
+        ),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
@@ -1468,7 +1479,16 @@ export const ToolsSettings = Html.component({
                     h.span.class("min-w-0 break-all").children(failure.name),
                   ),
                 description: failure.signIn
-                  ? m(msg`${{ provider: failure.provider }} needs a sign-in`)
+                  ? h.span.class("flex flex-wrap gap-x-2").children(
+                      m(msg`${{ provider: failure.provider }} needs a sign-in`),
+                      h.props.environmentId !== null &&
+                        InlineButton(h, {
+                          onPress: ToolsSettingsMessage.PressedOpenFailureThread({
+                            environmentId: h.props.environmentId,
+                            threadId: failure.signIn.threadId,
+                          }),
+                        }).children(m(msg("Open thread"))),
+                    )
                   : m(msg`Failed to start in ${{ provider: failure.provider }}`),
                 controls: failure.signIn
                   ? [

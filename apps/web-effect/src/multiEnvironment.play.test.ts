@@ -454,7 +454,9 @@ it.effect("settings points at an MCP server that failed to start, as apps/web (#
 
     yield* router.push(AppRoute.SettingsSection({ params: { section: "general" } }));
     yield* play.click(HtmlLocator.role("button", { name: "1 MCP server needs attention" }));
-    assert.strictEqual(router.location().url, "/settings/tools");
+    assert.strictEqual(router.location().url, "/settings/tools?machine=remote-env");
+    yield* play.expect(Locator.text("Needs attention")).toExist();
+    yield* play.expect(Locator.text("Failed to start in codex")).toExist();
   }).pipe(Effect.provide(mcpFailureOnBuildBox)),
 );
 
