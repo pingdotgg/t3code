@@ -189,7 +189,8 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    const settings = getClientSettings();
+    const { notificationMode: mode, inAppNotificationsEnabled } = settings;
     const active = activeThread();
     const title =
       kind === "completion"
@@ -263,10 +264,23 @@ export function startThreadNotifications(
       Notification.permission !== "granted"
     )
       return;
+    const comments =
+      kind === "completion" &&
+      settings.notifyAgentComments &&
+      state.raw.latestRunHasAgentComments === true;
+    const enabled =
+      kind === "completion"
+        ? comments || settings.notifyCompletions
+        : status === "approval"
+          ? settings.notifyApprovalRequests
+          : status === "failed" || status === "limited"
+            ? settings.notifyFailures
+            : settings.notifyInputRequests;
+    if (!enabled) return;
     const windows = isWindowsPlatform(navigator.platform);
     const tag = threadNotificationTag(environmentId, thread.id);
     try {
-      const notification = new Notification(title, {
+      const notification = new Notification(comments ? m(msg("Agent comments")) : title, {
         body: thread.title,
         // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
         // trackNotification closes the thread's previous one instead.

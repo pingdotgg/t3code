@@ -213,7 +213,7 @@ function Destination({
 }) {
   const gt = useGT();
   return (
-    <div className="col-span-2 col-start-2 row-start-2 flex min-w-0 items-center gap-2 @min-[30rem]:col-span-1 @min-[30rem]:col-start-4 @min-[30rem]:row-start-1">
+    <div className="col-start-3 row-start-2 flex min-w-0 items-center gap-1.5 @min-[30rem]:col-start-4 @min-[30rem]:row-start-1">
       <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground" />
       <Select
         value={value}
@@ -240,16 +240,50 @@ function Destination({
 const GROUP_ROW =
   "grid grid-cols-[1.5rem_minmax(0,1fr)_3.5rem_3.5rem_1.75rem] items-center gap-1 px-2 @min-[30rem]:grid-cols-[1.5rem_minmax(0,1fr)_4.5rem_4.5rem_1.75rem] @min-[30rem]:gap-2";
 const RULE_ROW =
-  "grid grid-cols-[1.5rem_1.5rem_minmax(0,1fr)_1.75rem] items-center gap-1.5 px-2 @min-[30rem]:grid-cols-[1.5rem_1.5rem_minmax(0,1fr)_12rem_1.75rem] @min-[30rem]:gap-2";
-const NUMBER =
-  "flex size-6 items-center justify-center rounded-full border border-border/60 text-xs font-medium tabular-nums text-muted-foreground";
+  "grid grid-cols-[1.5rem_1.5rem_minmax(0,1fr)_1.75rem] items-center gap-1.5 px-2 text-xs @min-[30rem]:grid-cols-[1.5rem_1.5rem_minmax(0,1fr)_12rem_1.75rem] [&>button]:row-span-2 @min-[30rem]:[&>button]:row-span-1";
+
+function RuleMarker({
+  first,
+  last,
+  children,
+}: {
+  first?: boolean;
+  last?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      className={cn(
+        "relative col-start-2 row-span-2 row-start-1 flex items-center justify-center self-stretch @min-[30rem]:row-span-1",
+        !first &&
+          "before:absolute before:-top-2.5 before:bottom-[calc(50%+0.75rem)] before:w-px before:bg-border/70",
+        !last &&
+          "after:absolute after:top-[calc(50%+0.75rem)] after:-bottom-2.5 after:w-px after:bg-border/70",
+      )}
+    >
+      <span className="flex size-6 items-center justify-center rounded-full border border-border/70 font-medium tabular-nums text-muted-foreground">
+        {children}
+      </span>
+    </span>
+  );
+}
 
 export function InboxSettingsPanel() {
   const gt = useGT();
   const searchable = useSearchableSetting();
-  const { settings, updateSettings, counts } = useInboxSettings();
+  const { settings, updateSettings, counts, loading, hasMore, available, partial, error } =
+    useInboxSettings();
   const { groups, rules, fallbackGroupId } = settings;
   const mode = useClientSettings((current) => current.notificationMode);
+  const notificationsEnabled = hasDesktopNotifications(mode);
+  const unavailable = !available || (error !== null && !partial);
+  const countNotice = unavailable
+    ? gt`Group counts are unavailable.`
+    : partial || hasMore
+      ? gt`Counts include only the inbox items loaded so far.`
+      : loading
+        ? gt`Loading group counts…`
+        : null;
   const changeGroup = (id: string, patch: Partial<InboxGroup>) =>
     updateSettings((current) => ({
       ...current,
@@ -313,7 +347,7 @@ export function InboxSettingsPanel() {
         }
       >
         <div className="@container flex flex-col gap-3">
-          {(!hasDesktopNotifications(mode) ||
+          {(!notificationsEnabled ||
             typeof Notification === "undefined" ||
             Notification.permission !== "granted") && (
             <Alert variant="warning" size="compact" controlAlignment="first-line">
@@ -325,11 +359,7 @@ export function InboxSettingsPanel() {
                 <span>
                   <T>
                     Enable{" "}
-                    <Link
-                      className="font-medium underline"
-                      to="/settings/general"
-                      hash="thread-notifications"
-                    >
+                    <Link className="font-medium underline" to="/settings/notifications">
                       notifications
                     </Link>{" "}
                     and allow them on this device.
@@ -337,6 +367,12 @@ export function InboxSettingsPanel() {
                 </span>
               </AlertDescription>
             </Alert>
+          )}
+          {(countNotice || error) && (
+            <div role="status" className="flex flex-col gap-1 px-3 text-xs text-muted-foreground">
+              {countNotice && <span>{countNotice}</span>}
+              {error && <span className="wrap-anywhere">{error}</span>}
+            </div>
           )}
           <SettingsGroup>
             <div
@@ -374,14 +410,17 @@ export function InboxSettingsPanel() {
                       groups={groups}
                       onSave={(name) => changeGroup(group.id, { name })}
                     />
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                      {counts.get(group.id) ?? 0}
-                    </span>
+                    {!unavailable && (countNotice === null || (counts.get(group.id) ?? 0) > 0) && (
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {counts.get(group.id)}
+                      </span>
+                    )}
                   </div>
                   <div className="flex justify-center">
                     <Switch
                       size="sm"
                       checked={group.notify}
+                      disabled={!notificationsEnabled}
                       aria-label={gt`Notify for ${{ name: group.name }}`}
                       onCheckedChange={(notify) => changeGroup(group.id, { notify })}
                     />
@@ -428,7 +467,7 @@ export function InboxSettingsPanel() {
                   label={gt`Reorder rule ${{ number: index + 1 }}`}
                   className={RULE_ROW}
                 >
-                  <span className={NUMBER}>{index + 1}</span>
+                  <RuleMarker first={index === 0}>{index + 1}</RuleMarker>
                   <InboxConditions
                     conditions={rule.conditions}
                     onChange={(conditions) => changeRule(rule.id, { conditions })}
@@ -455,10 +494,9 @@ export function InboxSettingsPanel() {
               ))}
             </SortableRows>
           )}
-          <div className="flex items-center py-1.5 ps-8">
-            <Button
-              size="sm"
-              variant="ghost-muted"
+          <div className="flex py-2 ps-9.5">
+            <InlineButton
+              tone="muted"
               onClick={() =>
                 updateSettings((current) => ({
                   ...current,
@@ -469,15 +507,19 @@ export function InboxSettingsPanel() {
                 }))
               }
             >
-              <PlusIcon />
-              <T>Add rule</T>
-            </Button>
+              <RuleMarker first={rules.length === 0}>
+                <PlusIcon className="size-3" />
+              </RuleMarker>
+              <span className="ps-1 text-xs">
+                <T>Add rule</T>
+              </span>
+            </InlineButton>
           </div>
-          <div className={cn(RULE_ROW, "py-2 text-sm")}>
-            <span className={cn(NUMBER, "col-start-2")}>
+          <div className={cn(RULE_ROW, "py-2")}>
+            <RuleMarker last>
               <CornerDownRightIcon className="size-3" />
-            </span>
-            <span>
+            </RuleMarker>
+            <span className="col-start-3 font-medium">
               <T>All other items</T>
             </span>
             <Destination
@@ -500,6 +542,7 @@ export function InboxSettingsPanel() {
       >
         <SettingsRow
           {...searchable("inbox-own-pull-requests")}
+          description={gt`Include your open pull requests from any GitHub repository.`}
           control={
             <Switch
               checked={settings.ownPullRequests}
@@ -512,6 +555,7 @@ export function InboxSettingsPanel() {
         />
         <SettingsRow
           {...searchable("inbox-own-issues")}
+          description={gt`Include your open issues from any GitHub repository.`}
           control={
             <Switch
               checked={settings.ownIssues}

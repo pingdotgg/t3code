@@ -1,4 +1,8 @@
-import { AuthSourceControlWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthSourceControlWriteScope,
+  type EnvironmentId,
+  type InboxListResult,
+} from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
@@ -46,7 +50,30 @@ function usePreferences() {
   );
 }
 
-function useInboxData(active: boolean) {
+function inboxSuggestions(results: ReadonlyArray<readonly [EnvironmentId, InboxListResult]>) {
+  const repositories = new Set<string>();
+  const organizations = new Set<string>();
+  const authors = new Set<string>();
+  const avatarUrls = new Map<string, string>();
+  for (const [, { viewer, entries }] of results) {
+    authors.add(viewer);
+    for (const { author, repository, authorAvatarUrl } of entries) {
+      if (author) authors.add(author);
+      if (author && authorAvatarUrl) avatarUrls.set(author.toLowerCase(), authorAvatarUrl);
+      repositories.add(repository);
+      const owner = repository.split("/")[0];
+      if (owner) organizations.add(owner);
+    }
+  }
+  return {
+    avatarUrls,
+    authors: [...authors].sort(),
+    organizations: [...organizations].sort(),
+    repositories: [...repositories].sort(),
+  };
+}
+
+function useInboxData(active: boolean, inSettings: boolean) {
   const gt = useGT();
   const [settings, updateSettings] = usePreferences();
   const [history, updateHistory] = useLocalStorage("t3.inbox.history", {}, InboxHistory);
@@ -78,11 +105,20 @@ function useInboxData(active: boolean) {
   const failed = new Set(query.failed.map((target) => target.environmentId));
   // A later page may still belong to the previous account while its refresh is pending.
   const accounts = new Map<EnvironmentId, string>();
+  const exhausted = new Set<EnvironmentId>();
   const results = query.values.filter(([id, result]) => {
-    if (failed.has(id)) return false;
+    if (failed.has(id) || exhausted.has(id)) return false;
+    if (!result.hasMore) exhausted.add(id);
     if (!accounts.has(id)) accounts.set(id, result.accountId);
     return accounts.get(id) === result.accountId;
   });
+  const missingNotifications = new Set<string>();
+  const incompleteAccounts = new Set<string>();
+  for (const [, result] of results) {
+    if (result.partial) incompleteAccounts.add(result.accountId);
+    if (result.partial?.notifications) missingNotifications.add(result.accountId);
+  }
+  const partial = incompleteAccounts.size > 0 || (failed.size > 0 && results.length > 0);
   const items = inboxItems(results, history);
   const rememberPings = useEffectEvent(() => {
     if (rememberInboxPings(history, items) !== history) {
@@ -97,8 +133,11 @@ function useInboxData(active: boolean) {
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [failure, setFailure] = useState<string | null>(null);
   const markDone = useAtomCommand(pullRequestEnvironment.inboxDone);
+  function canMarkDone(item: InboxItem) {
+    return item.threadId !== null || !missingNotifications.has(item.accountId);
+  }
   async function done(item: InboxItem) {
-    if (pending.has(item.id)) return;
+    if (pending.has(item.id) || !canMarkDone(item)) return;
     setFailure(null);
     if (item.threadId !== null) {
       setPending((ids) => new Set(ids).add(item.id));
@@ -124,7 +163,12 @@ function useInboxData(active: boolean) {
   function refresh() {
     if (query.isPending) return false;
     setFailure(null);
-    query.refresh();
+    if (inSettings && pages.size > 0) {
+      setPages(new Map());
+      query.refresh(targets.filter(({ input }) => input.page === 1));
+    } else {
+      query.refresh();
+    }
     return true;
   }
 
@@ -149,14 +193,38 @@ function useInboxData(active: boolean) {
       return next;
     });
   }
+  const advance = useEffectEvent(loadMore);
+  const nextCountPage =
+    inSettings &&
+    more.length > 0 &&
+    !query.isPending &&
+    !partial &&
+    results.length === targets.length
+      ? targets.length
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drain GitHub pages sequentially for settings totals, never for background polling.
+  useEffect(() => {
+    if (nextCountPage === null) return;
+    const timer = setTimeout(advance, ownIssues || ownPullRequests ? 2_000 : 250);
+    return () => clearTimeout(timer);
+  }, [nextCountPage, ownIssues, ownPullRequests]);
   const error =
     failure ??
     query.error?.message ??
+    (missingNotifications.size > 0
+      ? gt`GitHub notifications are unavailable. Refresh before marking your own items done.`
+      : partial
+        ? gt`Some GitHub data is unavailable. Refresh to retry.`
+        : null) ??
     (allowed.size === 0 && active ? gt`Connect to an environment with GitHub inbox access.` : null);
   return {
     ...sections,
     accounts: [...new Set(accounts.values())],
-    hasFailedSources: failed.size > 0,
+    hasFailedSources: failed.size > 0 || partial,
+    partial: partial || results.some(([, result]) => result.truncated),
+    incompleteAccounts,
+    canMarkDone,
+    suggestions: inboxSuggestions(inSettings ? results : []),
     pages,
     available: allowed.size > 0,
     settings,
@@ -175,10 +243,16 @@ type InboxData = ReturnType<typeof useInboxData>;
 const InboxContext = createContext<InboxData | null>(null);
 
 export function InboxProvider({ children }: { children: ReactNode }) {
-  const active = useLocation({
-    select: ({ pathname }) => /^\/(settings\/)?inbox\/?$/.test(pathname),
+  const view = useLocation({
+    select: ({ pathname }) =>
+      /^\/settings\/inbox\/?$/.test(pathname)
+        ? "settings"
+        : /^\/inbox\/?$/.test(pathname)
+          ? "inbox"
+          : null,
   });
-  const data = useInboxData(active);
+  const active = view !== null;
+  const data = useInboxData(active, view === "settings");
   const navigate = useNavigate();
   const lastSeen = useRef(new Map<string, Map<string, number>>());
   const previousPages = useRef(data.pages);
@@ -198,18 +272,23 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     // Loading more pages or changing the authored-item filters can surface old items.
     const changedPages = previousPages.current !== data.pages;
     previousPages.current = data.pages;
-    // Keep unavailable sources' baselines until their next successful refresh.
+    // An unchanged item can drop off the first page and return after another item is cleared.
     const latest = new Map(data.hasFailedSources ? lastSeen.current : undefined);
     for (const id of data.accounts) {
-      if (!latest.has(id)) latest.set(id, new Map());
+      if (!data.incompleteAccounts.has(id)) latest.set(id, lastSeen.current.get(id) ?? new Map());
     }
     for (const { group, items } of data.groups) {
       for (const item of items) {
+        const versions = latest.get(item.accountId);
+        if (!versions || data.incompleteAccounts.has(item.accountId)) continue;
         const timestamp = Date.parse(item.updatedAt);
-        const account = lastSeen.current.get(item.accountId);
-        const before = account?.get(item.id);
-        latest.get(item.accountId)?.set(item.id, Math.max(before ?? timestamp, timestamp));
-        const isNew = before === undefined ? account && !changedPages : timestamp > before;
+        const before = versions.get(item.id);
+        versions.delete(item.id);
+        versions.set(item.id, Math.max(before ?? timestamp, timestamp));
+        const isNew =
+          before === undefined
+            ? lastSeen.current.has(item.accountId) && !changedPages
+            : timestamp > before;
         if (!canNotify || !group.notify || !isNew) continue;
         try {
           const alert = new Notification(group.name, {
@@ -228,6 +307,14 @@ export function InboxProvider({ children }: { children: ReactNode }) {
         }
       }
     }
+    const limit = 5_000 + data.groups.reduce((total, { items }) => total + items.length, 0);
+    for (const versions of latest.values()) {
+      if (versions.size <= limit) continue;
+      for (const id of versions.keys()) {
+        versions.delete(id);
+        if (versions.size <= limit) break;
+      }
+    }
     lastSeen.current = latest;
   }, [
     active,
@@ -237,6 +324,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     data.settings.backgroundSync,
     data.pages,
     data.hasFailedSources,
+    data.incompleteAccounts,
     navigate,
   ]);
   return <InboxContext value={data}>{children}</InboxContext>;
@@ -249,8 +337,28 @@ export function useInbox() {
 }
 
 export function useInboxSettings() {
-  const { settings, updateSettings, counts } = useInbox();
-  return { settings, updateSettings, counts };
+  const {
+    settings,
+    updateSettings,
+    counts,
+    suggestions,
+    partial,
+    loading,
+    error,
+    available,
+    loadMore,
+  } = useInbox();
+  return {
+    settings,
+    updateSettings,
+    counts,
+    suggestions,
+    partial,
+    loading,
+    error,
+    available,
+    hasMore: !!loadMore,
+  };
 }
 
 export function useInboxNavigation() {
@@ -258,6 +366,6 @@ export function useInboxNavigation() {
   return {
     available: data?.available ?? false,
     count: data?.count ?? 0,
-    hasMore: !!data?.loadMore,
+    hasMore: !!data?.loadMore || !!data?.partial,
   };
 }

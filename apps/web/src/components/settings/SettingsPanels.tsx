@@ -2,7 +2,6 @@ import { useDesktopForkNotice } from "../desktop/useDesktopForkNotice";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
-import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import {
@@ -133,7 +132,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { NOTIFICATION_EVENTS, useSearchableSetting } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
@@ -556,8 +555,11 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Time format`]
       : []),
     ...(settings.notificationMode !== DEFAULT_UNIFIED_SETTINGS.notificationMode
-      ? [gt`Thread notifications`]
+      ? [gt`Notifications`]
       : []),
+    ...NOTIFICATION_EVENTS.flatMap(({ key, title }) =>
+      settings[key] !== DEFAULT_UNIFIED_SETTINGS[key] ? [messages(title)] : [],
+    ),
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt`In-app notifications`]
       : []),
@@ -760,6 +762,11 @@ export function useSettingsRestore(onRestored?: () => void) {
       usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
+      notifyAgentComments: DEFAULT_UNIFIED_SETTINGS.notifyAgentComments,
+      notifyCompletions: DEFAULT_UNIFIED_SETTINGS.notifyCompletions,
+      notifyFailures: DEFAULT_UNIFIED_SETTINGS.notifyFailures,
+      notifyInputRequests: DEFAULT_UNIFIED_SETTINGS.notifyInputRequests,
+      notifyApprovalRequests: DEFAULT_UNIFIED_SETTINGS.notifyApprovalRequests,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
@@ -911,26 +918,6 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="notifications" title={gt`Notifications`}>
-        <NotificationSettings />
-        <SettingsRow
-          {...setting("in-app-notifications")}
-          description={
-            <T>
-              Show a toast when another thread finishes, fails, or needs input or approval while
-              this app has focus.
-            </T>
-          }
-          control={
-            <Switch
-              checked={settings.inAppNotificationsEnabled}
-              onCheckedChange={(checked) => updateSettings({ inAppNotificationsEnabled: checked })}
-              aria-label={gt`In-app notifications`}
-            />
-          }
-        />
-      </SettingsSection>
-
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SidebarNavigationSettings />
         <SettingsRow

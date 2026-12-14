@@ -11,9 +11,16 @@ import {
 import { useState } from "react";
 
 import type { InboxCondition, InboxConditionKind } from "../inbox/inbox";
+import { useInboxSettings } from "../inbox/useInbox";
+import { PullRequestActorAvatar } from "../pullRequest/pullRequestPresentation";
+import {
+  Autocomplete,
+  AutocompleteInput,
+  AutocompleteItem,
+  AutocompleteList,
+} from "../ui/autocomplete";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 
 const ITEM_KINDS = ["org", "repo", "type", "author", "ping"] as const;
@@ -57,6 +64,79 @@ function useValueLabels(kind: InboxConditionKind) {
   }
 }
 
+function AuthorAvatar({ login }: { login: string }) {
+  const { suggestions } = useInboxSettings();
+  const key = login.toLowerCase();
+  const url = suggestions.avatarUrls.get(key);
+  let avatarUrl = url?.startsWith("https://avatars.githubusercontent.com/") ? url : null;
+  if (!avatarUrl) {
+    const author = suggestions.authors.find((value) => value.toLowerCase() === key);
+    if (author && /^[a-z0-9][a-z0-9-]{0,38}$/iu.test(author)) {
+      avatarUrl = `https://github.com/${author}.png?size=80`;
+    }
+  }
+  return <PullRequestActorAvatar actor={{ login, name: null, avatarUrl }} className="size-3.5" />;
+}
+
+function SuggestedValues({
+  kind,
+  label,
+  text,
+  onChange,
+}: {
+  kind: InboxConditionKind;
+  label: string;
+  text: string;
+  onChange: (text: string) => void;
+}) {
+  const gt = useGT();
+  const { suggestions } = useInboxSettings();
+  const options =
+    kind === "repo"
+      ? suggestions.repositories
+      : kind === "org"
+        ? suggestions.organizations
+        : suggestions.authors;
+  const split = text.lastIndexOf(",") + 1;
+  const prefix = text.slice(0, split);
+  const query = text.slice(split).trim().replace(/^@/, "").toLowerCase();
+  const selected = new Set(
+    prefix.split(",").map((value) => value.trim().replace(/^@/, "").toLowerCase()),
+  );
+  const matches = options
+    .filter((value) => value.toLowerCase().includes(query) && !selected.has(value.toLowerCase()))
+    .slice(0, 20);
+  const Icon = ICONS[kind];
+  return (
+    <Autocomplete inline open mode="none" items={matches} value={text} onValueChange={onChange}>
+      <AutocompleteInput
+        autoFocus
+        spellCheck={false}
+        aria-label={label}
+        placeholder={kind === "repo" ? gt`owner/repository` : label}
+      />
+      {matches.length > 0 && (
+        <AutocompleteList scrollAreaClassName="max-h-40">
+          {matches.map((value) => (
+            <AutocompleteItem
+              key={value}
+              value={value}
+              onClick={() => onChange(prefix ? `${prefix} ${value}` : value)}
+            >
+              {kind === "author" ? (
+                <AuthorAvatar login={value} />
+              ) : (
+                <Icon className="size-3.5 shrink-0" />
+              )}
+              <span className="truncate">{value}</span>
+            </AutocompleteItem>
+          ))}
+        </AutocompleteList>
+      )}
+    </Autocomplete>
+  );
+}
+
 function ConditionForm({
   kind,
   initial,
@@ -66,7 +146,6 @@ function ConditionForm({
   initial: readonly string[];
   onSave: (condition: InboxCondition) => void;
 }) {
-  const gt = useGT();
   const labels = useConditionLabels();
   const choices = useValueLabels(kind);
   const [checked, setChecked] = useState(initial);
@@ -111,13 +190,7 @@ function ConditionForm({
         </>
       ) : (
         <div className="flex flex-col gap-1.5">
-          <Input
-            autoFocus
-            aria-label={labels[kind]}
-            placeholder={kind === "repo" ? gt`owner/repository` : labels[kind]}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
+          <SuggestedValues kind={kind} label={labels[kind]} text={text} onChange={setText} />
           <p className="text-xs text-muted-foreground">
             <T>Separate values with commas to match any of them.</T>
           </p>
@@ -155,12 +228,19 @@ function ConditionChip({
           render={
             <InlineButton
               className="min-w-0 shrink"
-
               aria-label={gt`Edit ${{ condition: labels[kind] }} (${{ values: title }})`}
             />
           }
         >
-          <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+          {kind === "author" && values.length > 0 ? (
+            <span className="flex shrink-0 -space-x-1">
+              {values.slice(0, 3).map((login) => (
+                <AuthorAvatar key={login} login={login} />
+              ))}
+            </span>
+          ) : (
+            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+          )}
           <span className="truncate">
             {kind === "newPing" ? gt`New: ${{ values: title }}` : title}
           </span>

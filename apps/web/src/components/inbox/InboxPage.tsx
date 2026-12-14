@@ -106,11 +106,13 @@ function InboxButton({
 function InboxActions({
   item,
   pending,
+  canMarkDone,
   done,
   later,
 }: {
   item: InboxItem;
   pending: boolean;
+  canMarkDone: boolean;
   done: (item: InboxItem) => void;
   later: (item: InboxItem) => void;
 }) {
@@ -130,7 +132,7 @@ function InboxActions({
       <InboxButton
         label={doneLabel}
         aria-keyshortcuts="Shift+D"
-        disabled={pending}
+        disabled={pending || !canMarkDone}
         onClick={() => done(item)}
       >
         {pending ? <Spinner /> : <CheckIcon />}
@@ -229,7 +231,19 @@ export function InboxPage() {
   const navigate = useNavigate();
   const openLink = useOpenLink(null);
   const { environments } = useEnvironments();
-  const { groups, count, loading, error, refresh, done, later, pending, loadMore } = useInbox();
+  const {
+    groups,
+    count,
+    loading,
+    error,
+    refresh,
+    done,
+    later,
+    pending,
+    loadMore,
+    canMarkDone,
+    partial,
+  } = useInbox();
   const [cursor, setCursor] = useState<{ id: string; index: number } | null>(null);
   const [preview, setPreview] = useState(false);
   const list = useRef<HTMLDivElement>(null);
@@ -312,7 +326,14 @@ export function InboxPage() {
     const row = focused ? items.find((item) => item.id === focused) : selected;
     if (!row) return;
     if (event.shiftKey) {
-      if (key !== "d" || event.repeat || pending.has(row.id) || (!focused && !cursor)) return;
+      if (
+        key !== "d" ||
+        event.repeat ||
+        pending.has(row.id) ||
+        !canMarkDone(row) ||
+        (!focused && !cursor)
+      )
+        return;
       done(row);
     } else if (key === "j" || key === "k") {
       const from = focused ? items.indexOf(row) : cursor ? current : -1;
@@ -348,7 +369,13 @@ export function InboxPage() {
   }, []);
 
   const actions = (item: InboxItem) => (
-    <InboxActions item={item} pending={pending.has(item.id)} done={done} later={later} />
+    <InboxActions
+      item={item}
+      canMarkDone={canMarkDone(item)}
+      pending={pending.has(item.id)}
+      done={done}
+      later={later}
+    />
   );
   return (
     <SidebarInset
@@ -363,7 +390,7 @@ export function InboxPage() {
             </h1>
             <Badge variant="secondary">
               {count}
-              {loadMore && groups.some(({ group }) => group.count) ? "+" : null}
+              {(loadMore || partial) && groups.some(({ group }) => group.count) ? "+" : null}
             </Badge>
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
@@ -434,6 +461,7 @@ export function InboxPage() {
                     <span className="truncate">{group.name}</span>
                     <span className="text-xs font-normal text-muted-foreground tabular-nums">
                       {entries.length}
+                      {loadMore || partial ? "+" : null}
                     </span>
                   </h2>
                   <ul className="divide-y">

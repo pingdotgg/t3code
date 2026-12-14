@@ -7,7 +7,9 @@ import * as Shared from "../../schema/github.graphql.ts"
 export const Actor = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.Actor>()([]),
   /** The username of the actor. */
-  login: Schema.String
+  login: Schema.String,
+  /** A URL pointing to the actor's public avatar. */
+  avatarUrl: Shared.URI
 })
 export interface Actor extends Schema.Struct.Type<typeof Actor.fields> {}
 
@@ -53,7 +55,7 @@ export const InboxAuthor = GraphQL.query("InboxAuthor", {
       { name: "number", body: "Int!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{author{__typename login}}...on PullRequest{author{__typename login}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{author{__typename login avatarUrl}}...on PullRequest{author{__typename login avatarUrl}}}}"] }
     ],
     fragments: []
   },

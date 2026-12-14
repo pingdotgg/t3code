@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as RequestResolver from "effect/RequestResolver";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { GraphQLClient, type GraphQLClientError, GraphQLResolver } from "effect/graphql";
 
@@ -41,12 +42,17 @@ const notifications = Schema.decodeEffect(
 const authored = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
+      total_count: Schema.optional(Schema.Int),
+      incomplete_results: Schema.optional(Schema.Boolean),
       items: Schema.Array(
         Schema.Struct({
           number: Schema.Int,
           title: Schema.String,
           updated_at: Schema.String,
           repository_url: Schema.String,
+          user: Schema.optional(
+            Schema.NullOr(Schema.Struct({ avatar_url: Schema.optional(Schema.String) })),
+          ),
           pull_request: Schema.optional(Schema.Unknown),
         }),
       ),
@@ -95,6 +101,10 @@ function entry(input: Omit<InboxEntry, "url">): InboxEntry | null {
     title: input.title.trim(),
     url: `https://github.com/${input.repository}/${section}/${input.number}`,
   };
+}
+
+function avatar(url: string | undefined) {
+  return url?.startsWith("https://avatars.githubusercontent.com/") ? { authorAvatarUrl: url } : {};
 }
 
 const itemKey = (item: InboxEntry) => `${item.repository.toLowerCase()}/${item.number}`;
@@ -147,8 +157,7 @@ export const make = Effect.gen(function* () {
   ) {
     const entries: InboxEntry[] = [];
     // GitHub search exposes at most 1,000 results, regardless of the total count.
-    if ((!input.ownIssues && !input.ownPullRequests) || page > 1000 / pageSize)
-      return { entries, hasMore: false };
+    if ((!input.ownIssues && !input.ownPullRequests) || page > 1000 / pageSize) return null;
     const kind =
       input.ownIssues && input.ownPullRequests ? "" : input.ownIssues ? " is:issue" : " is:pr";
     const q = encodeURIComponent(`author:${viewer} is:open${kind}`);
@@ -158,7 +167,7 @@ export const make = Effect.gen(function* () {
       path: `search/issues?q=${q}&sort=updated&order=desc&per_page=${pageSize}&page=${page}`,
       allowReserve: false,
     });
-    const { items } = yield* authored(response.body);
+    const { items, total_count, incomplete_results } = yield* authored(response.body);
     for (const row of items) {
       const repository = /^https:\/\/api\.github\.com\/repos\/(.+)$/.exec(row.repository_url)?.[1];
       if (!repository) continue;
@@ -169,12 +178,17 @@ export const make = Effect.gen(function* () {
         title: row.title,
         updatedAt: row.updated_at,
         author: viewer,
+        ...avatar(row.user?.avatar_url),
         reason: null,
         threadId: null,
       });
       if (item) entries.push(item);
     }
-    return { entries, hasMore: page < 1000 / pageSize && hasNext(response) };
+    return {
+      entries,
+      hasMore: page < 1000 / pageSize && hasNext(response),
+      truncated: (total_count ?? 0) > 1000 || incomplete_results === true,
+    };
   });
 
   const list = Effect.fn("GitHubInbox.list")(
@@ -182,14 +196,18 @@ export const make = Effect.gen(function* () {
       identity.withVerifiedCredential(inboxIdentity, ({ accountId, viewer }) =>
         Effect.gen(function* () {
           const page = input.page ?? 1;
-          const [pending, own] = yield* Effect.all(
+          const [notificationsResult, authoredResult] = yield* Effect.all(
             [readNotifications(page), readAuthored(input, viewer, page)],
-            { concurrency: 2 },
+            { concurrency: 2, mode: "result" },
           );
-          const extras = new Map(own.entries.map((item) => [itemKey(item), item]));
-          const entries = yield* Effect.forEach(
-            pending.entries,
-            (item) => {
+          const pending = Result.getOrNull(notificationsResult);
+          const own = Result.getOrNull(authoredResult);
+          if (Result.isFailure(notificationsResult) && !own)
+            return yield* notificationsResult.failure;
+          const extras = new Map(own?.entries.map((item) => [itemKey(item), item]));
+          const rows = pending?.entries ?? [];
+          const enriched = yield* Effect.all(
+            rows.map((item) => {
               const key = itemKey(item);
               const extra = extras.get(key);
               if (extra) {
@@ -197,6 +215,7 @@ export const make = Effect.gen(function* () {
                 return Effect.succeed({
                   ...item,
                   author: viewer,
+                  ...avatar(extra.authorAvatarUrl),
                   updatedAt: extra.updatedAt > item.updatedAt ? extra.updatedAt : item.updatedAt,
                 });
               }
@@ -208,10 +227,13 @@ export const make = Effect.gen(function* () {
                 GitHubGraphQlClient.call({ host, operation: "inboxAuthors", allowReserve: false }),
                 Effect.map((result) => {
                   const node = result.repository?.issueOrPullRequest;
-                  return {
-                    ...item,
-                    author: node && "author" in node ? (node.author?.login ?? null) : null,
-                  };
+                  const actor = node && "author" in node ? node.author : null;
+                  if (!actor) return item;
+                  const author =
+                    actor.__typename === "Bot" && !actor.login.endsWith("[bot]")
+                      ? `${actor.login}[bot]`
+                      : actor.login;
+                  return { ...item, author, ...avatar(actor.avatarUrl) };
                 }),
                 // A transient failure must not advance the client's notification watermark.
                 Effect.catchTags({
@@ -222,14 +244,29 @@ export const make = Effect.gen(function* () {
                       : Effect.fail(error),
                 }),
               );
-            },
-            { concurrency: "unbounded" },
+            }),
+            { concurrency: "unbounded", mode: "result" },
+          );
+          const authorFailure = enriched.find(Result.isFailure);
+          const partial = {
+            ...(Result.isFailure(notificationsResult) && {
+              notifications: inboxError(notificationsResult.failure).reason,
+            }),
+            ...(Result.isFailure(authoredResult) && {
+              authored: inboxError(authoredResult.failure).reason,
+            }),
+            ...(authorFailure && { authors: inboxError(authorFailure.failure).reason }),
+          };
+          const entries = enriched.map((result, index) =>
+            Result.isSuccess(result) ? result.success : rows[index]!,
           );
           return {
             viewer,
             accountId,
             entries: [...entries, ...extras.values()],
-            hasMore: pending.hasMore || own.hasMore,
+            hasMore: Boolean(pending?.hasMore || own?.hasMore),
+            ...(own?.truncated && { truncated: true as const }),
+            ...(Object.keys(partial).length > 0 && { partial }),
           };
         }),
       ),

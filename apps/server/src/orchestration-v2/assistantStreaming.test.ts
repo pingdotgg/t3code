@@ -2,7 +2,7 @@ import { MessageId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import { assert, it } from "vite-plus/test";
-import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { hasAgentReviewComment, makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 
 type Step =
   // A snapshot at `at` ms, and the text it delivers at once (null when held back).
@@ -33,6 +33,21 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
       updatedAt: createdAt,
     },
   }) satisfies ProviderAdapter.ProviderAdapterV2Event;
+it("only flags completed agent file comments outside code examples", () => {
+  const annotation =
+    '::code-comment{title="Missing guard" body="Check the value" file="src/app.ts" start=12}';
+  const message = snapshot("review", annotation, false);
+  assert.isTrue(hasAgentReviewComment(message));
+  assert.isTrue(
+    hasAgentReviewComment(snapshot("review", "- [P1] Check the value in src/app.ts:12", false)),
+  );
+  assert.isFalse(hasAgentReviewComment(snapshot("review", annotation, true)));
+  assert.isFalse(hasAgentReviewComment(snapshot("sample", "~~~\n" + annotation + "\n~~~", false)));
+  assert.isFalse(
+    hasAgentReviewComment({ ...message, message: { ...message.message, role: "user" } }),
+  );
+});
+
 const shown = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
   event?.type === "message.updated" ? event.message.text : null;
 

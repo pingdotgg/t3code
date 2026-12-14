@@ -741,6 +741,7 @@ it.effect(
 );
 
 layer("GitHubPullRequestApi.layer", (it) => {
+  const avatarUrl = "https://avatars.githubusercontent.com/u/42?v=4";
   const inboxThread = (number: number, type: string) => ({
     id: String(100 + number),
     unread: false,
@@ -766,9 +767,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
         const work = {
           repository_url: "https://api.github.com/repos/acme/web",
           title: "Title",
+          user: { avatar_url: avatarUrl },
           updated_at: "2026-07-02T00:00:00Z",
         };
-        const author = { __typename: "User", login: "octocat" };
+        const author = { __typename: "Bot", login: "dependabot", avatarUrl };
         route(
           ["user", { id: 42, login: "me" }],
           [
@@ -783,6 +785,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           [
             "search/issues?",
             {
+              total_count: 1001,
               items: [
                 { ...work, number: 1 },
                 { ...work, number: 5, pull_request: {} },
@@ -794,7 +797,16 @@ layer("GitHubPullRequestApi.layer", (it) => {
             {
               data: {
                 _0_repository: { issueOrPullRequest: { __typename: "PullRequest", author } },
-                _1_repository: { issueOrPullRequest: { __typename: "Issue", author } },
+                _1_repository: {
+                  issueOrPullRequest: {
+                    __typename: "Issue",
+                    author: {
+                      ...author,
+                      login: "another[bot]",
+                      avatarUrl: "https://example.org/other.png",
+                    },
+                  },
+                },
               },
             },
           ],
@@ -811,25 +823,35 @@ layer("GitHubPullRequestApi.layer", (it) => {
           viewer: "me",
           accountId: "42",
           hasMore: false,
+          truncated: true,
           entries: [
             {
               number: 1,
               threadId: "101",
               author: "me",
+              authorAvatarUrl: avatarUrl,
               reason: "mention",
               updatedAt: work.updated_at,
             },
             {
               number: 2,
               threadId: "102",
-              author: "octocat",
+              author: "dependabot[bot]",
+              authorAvatarUrl: avatarUrl,
               type: "pullRequest",
               url: "https://github.com/acme/web/pull/2",
             },
-            { number: 3, threadId: "103", author: "octocat", type: "issue" },
-            { number: 5, threadId: null, author: "me", type: "pullRequest" },
+            { number: 3, threadId: "103", author: "another[bot]", type: "issue" },
+            {
+              number: 5,
+              threadId: null,
+              author: "me",
+              authorAvatarUrl: avatarUrl,
+              type: "pullRequest",
+            },
           ],
         });
+        expect(page.entries[2]).not.toHaveProperty("authorAvatarUrl");
         expect(mockedExecute.mock.calls.filter(([call]) => call.kind === "graphql")).toHaveLength(
           1,
         );
@@ -890,7 +912,100 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
-  it.effect("keeps inaccessible GitHub inbox rows but fails a transient author lookup", () =>
+  it.effect(
+    "keeps authored inbox work when notifications fail and distinguishes total failure",
+    () =>
+      Effect.gen(function* () {
+        mockedCredential.mockImplementation((host) =>
+          defaultCredential(host).pipe(
+            Effect.map((held) => ({ ...held, fingerprint: "inbox-authored-only" })),
+          ),
+        );
+        let failSearch = false;
+        mockedExecute.mockImplementation((call) => {
+          if (call.operation === "getRoutingIdentity")
+            return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+          if (call.operation === "inboxAuthored" && !failSearch)
+            return Effect.succeed(
+              output(
+                encodeJson({
+                  items: [
+                    {
+                      repository_url: "https://api.github.com/repos/acme/web",
+                      title: "An issue",
+                      number: 5,
+                      updated_at: "2026-07-02T00:00:00Z",
+                    },
+                  ],
+                }),
+                false,
+                false,
+                { link: '<next>; rel="next"' },
+              ),
+            );
+          return Effect.fail(
+            new GitHubRequestPolicy.GitHubApiResponseError({
+              host: call.host,
+              operation: call.operation,
+              status: 403,
+            }),
+          );
+        });
+        const inbox = yield* GitHubInbox.make;
+        const input = { ownIssues: true, ownPullRequests: false };
+        expect(yield* inbox.list(input)).toMatchObject({
+          accountId: "42",
+          viewer: "me",
+          hasMore: true,
+          partial: { notifications: "denied" },
+          entries: [{ number: 5, threadId: null, author: "me" }],
+        });
+        failSearch = true;
+        expect((yield* Effect.flip(inbox.list(input))).reason).toBe("denied");
+        expect((yield* Effect.flip(inbox.list({ ...input, ownIssues: false }))).reason).toBe(
+          "denied",
+        );
+        expect((yield* Effect.flip(inbox.list({ ...input, page: 11 }))).reason).toBe("denied");
+      }),
+  );
+
+  it.effect("keeps pending inbox notifications when authored search fails", () =>
+    Effect.gen(function* () {
+      mockedCredential.mockImplementation((host) =>
+        defaultCredential(host).pipe(
+          Effect.map((held) => ({ ...held, fingerprint: "inbox-notifications-only" })),
+        ),
+      );
+      route(
+        ["user", { id: 42, login: "me" }],
+        ["notifications?", [inboxThread(7, "Issue")]],
+        ["search/issues?", { items: null }],
+        [
+          "issueOrPullRequest",
+          {
+            data: {
+              _0_repository: {
+                issueOrPullRequest: {
+                  __typename: "Issue",
+                  author: { __typename: "User", login: "alice", avatarUrl },
+                },
+              },
+            },
+          },
+        ],
+      );
+      const inbox = yield* GitHubInbox.make;
+      expect(yield* inbox.list({ ownIssues: false, ownPullRequests: true })).toMatchObject({
+        accountId: "42",
+        viewer: "me",
+        hasMore: false,
+        partial: { authored: "failed" },
+        entries: [{ number: 7, threadId: "107", author: "alice" }],
+      });
+    }),
+  );
+
+  it.effect("flags transient GitHub inbox author failures and keeps inaccessible rows", () =>
     Effect.gen(function* () {
       mockedCredential.mockImplementation((host) =>
         defaultCredential(host).pipe(
@@ -902,20 +1017,34 @@ layer("GitHubPullRequestApi.layer", (it) => {
       for (const type of ["NOT_FOUND", "FORBIDDEN", "INTERNAL", "RATE_LIMITED"]) {
         route(
           ["user", { id: 42, login: "me" }],
-          ["notifications?", [inboxThread(7, "Issue")]],
+          ["notifications?", [inboxThread(7, "Issue"), inboxThread(8, "PullRequest")]],
           [
             "issueOrPullRequest",
             {
-              data: { _0_repository: null },
+              data: {
+                _0_repository: null,
+                _1_repository: {
+                  issueOrPullRequest: {
+                    __typename: "PullRequest",
+                    author: { __typename: "User", login: "alice", avatarUrl },
+                  },
+                },
+              },
               errors: [{ type, path: ["_0_repository"], message: "Lookup failed" }],
             },
           ],
         );
+        const page = yield* inbox.list(input);
+        expect(page.entries).toMatchObject([
+          { number: 7, author: null, threadId: "107" },
+          { number: 8, author: type === "RATE_LIMITED" ? null : "alice", threadId: "108" },
+        ]);
         if (type === "INTERNAL" || type === "RATE_LIMITED") {
-          const error = yield* Effect.flip(inbox.list(input));
-          expect(error.reason).toBe(type === "RATE_LIMITED" ? "rate-limited" : "failed");
+          expect(page).toMatchObject({
+            partial: { authors: type === "RATE_LIMITED" ? "rate-limited" : "failed" },
+          });
         } else {
-          expect((yield* inbox.list(input)).entries).toMatchObject([{ number: 7, author: null }]);
+          expect(page).not.toHaveProperty("partial");
         }
       }
     }),

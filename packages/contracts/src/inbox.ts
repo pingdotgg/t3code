@@ -19,20 +19,12 @@ export const InboxEntry = Schema.Struct({
   url: TrimmedNonEmptyString,
   updatedAt: IsoDateTime,
   author: Schema.NullOr(TrimmedNonEmptyString),
+  authorAvatarUrl: Schema.optionalKey(TrimmedNonEmptyString),
   reason: Schema.NullOr(TrimmedNonEmptyString),
   /** Authored work can appear before GitHub has a notification for it. */
   threadId: Schema.NullOr(NotificationThreadId),
 });
 export type InboxEntry = typeof InboxEntry.Type;
-
-export const InboxListResult = Schema.Struct({
-  viewer: TrimmedNonEmptyString,
-  accountId: TrimmedNonEmptyString,
-  projectId: Schema.NullOr(ProjectId),
-  entries: Schema.Array(InboxEntry),
-  hasMore: Schema.Boolean,
-});
-export type InboxListResult = typeof InboxListResult.Type;
 
 export const InboxDoneInput = Schema.Struct({
   expectedAccountId: TrimmedNonEmptyString,
@@ -59,3 +51,21 @@ export class InboxError extends Schema.TaggedError<InboxError>()("InboxError", {
     }
   }
 }
+
+export const InboxListResult = Schema.Struct({
+  viewer: TrimmedNonEmptyString,
+  accountId: TrimmedNonEmptyString,
+  projectId: Schema.NullOr(ProjectId),
+  entries: Schema.Array(InboxEntry),
+  hasMore: Schema.Boolean,
+  truncated: Schema.optionalKey(Schema.Literal(true)),
+  /** When notifications failed, an authored item with no thread ID may still have a notification. */
+  partial: Schema.optionalKey(
+    Schema.Struct({
+      notifications: Schema.optionalKey(InboxError.fields.reason),
+      authored: Schema.optionalKey(InboxError.fields.reason),
+      authors: Schema.optionalKey(InboxError.fields.reason),
+    }),
+  ),
+});
+export type InboxListResult = typeof InboxListResult.Type;

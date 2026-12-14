@@ -4,11 +4,13 @@ query InboxAuthor($owner: String!, $name: String!, $number: Int!) {
       ... on Issue {
         author {
           login
+          avatarUrl
         }
       }
       ... on PullRequest {
         author {
           login
+          avatarUrl
         }
       }
     }

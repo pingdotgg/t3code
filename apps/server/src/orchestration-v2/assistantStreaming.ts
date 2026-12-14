@@ -200,6 +200,34 @@ function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): Streame
   return null;
 }
 
+// Only explicit file annotations and file-scoped review findings count. A code sample
+// or a user's own instructions may contain exactly the same text.
+export function hasAgentReviewComment(event: ProviderAdapter.ProviderAdapterV2Event): boolean {
+  const message =
+    event.type === "message.updated" && event.message.role === "assistant"
+      ? event.message
+      : event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+        ? event.turnItem
+        : null;
+  if (!message || message.streaming) return false;
+  const text = message.text;
+  if (!text.includes("::code-comment{") && !text.includes("[P")) return false;
+  let fence: string | undefined;
+  for (const line of text.split("\n")) {
+    const marker = MARKDOWN_FENCE_PATTERN.exec(line)?.[2];
+    if (marker) {
+      if (!fence) fence = marker;
+      else if (marker.startsWith(fence) && line.trim() === marker) fence = undefined;
+      continue;
+    }
+    if (fence) continue;
+    if (/^ {0,3}::code-comment\{.*\bfile="[^"]+".*\}/.test(line)) return true;
+    if (/^\s*(?:[-*+]\s+)?(?:\*\*)?\[P[0-3]\]\s+/.test(line) && /\.\w+(?::\d+|#L\d+)/.test(line))
+      return true;
+  }
+  return false;
+}
+
 function withText(
   event: ProviderAdapter.ProviderAdapterV2Event,
   text: string,

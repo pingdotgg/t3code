@@ -110,7 +110,7 @@ function watchGuideRun(
         },
       });
     };
-    const mode = getClientSettings().notificationMode;
+    const { notificationMode: mode, notifyCompletions, notifyFailures } = getClientSettings();
     if (hasNotificationSound(mode)) {
       void playNotificationSound(failure === null ? "completion" : "input", () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -142,6 +142,7 @@ function watchGuideRun(
     }
     if (
       !hasDesktopNotifications(mode) ||
+      !(failure === null ? notifyCompletions : notifyFailures) ||
       typeof Notification === "undefined" ||
       Notification.permission !== "granted"
     )
