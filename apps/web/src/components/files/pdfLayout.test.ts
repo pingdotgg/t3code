@@ -57,4 +57,10 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
   });
+
+  it("finds a Turkish dotted capital I typed as a plain i", () => {
+    expect(pdfFindIncludes("İSTANBUL Şubesi", "istanbul")).toBe(true);
+    expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
+    expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
+  });
 });
