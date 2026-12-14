@@ -267,22 +267,31 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     press.settle();
   };
   const latestSetupRef = useRef(setup);
-  const latestRef = useRef({ input, clientSettings, cleanupPrepared, projectWords, session });
+  const latest = {
+    input,
+    clientSettings,
+    cleanupPrepared,
+    projectWords,
+    session,
+    destinationSession,
+  };
+  const latestRef = useRef(latest);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
   useLayoutEffect(() => {
-    latestRef.current = { input, clientSettings, cleanupPrepared, projectWords, session };
+    latestRef.current = latest;
     latestSetupRef.current = setup;
   });
   const mountedRef = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abandons this editor's pending work, and a recording that cannot outlive it, on unmount or a destination change
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate setup requests when their transcription destination changes or the editor unmounts
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       startRequestRef.current += 1;
-      session?.ownerChanged(latestRef.current.input.ownerKey);
     };
-  }, [session]);
+  }, [destinationSession]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a recording that cannot outlive its editor, even when it belongs to a previous destination
+  useEffect(() => () => session?.ownerChanged(latestRef.current.input.ownerKey), [session]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the global indicator this draft is on screen
   useEffect(
     () => (input.presented === false ? undefined : presentVoiceOwner(input.ownerKey)),
@@ -601,7 +610,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     setSetup(INITIAL_SETUP);
     const stillCurrent = () =>
       request === startRequestRef.current &&
-      latestRef.current.session === destinationSession &&
+      latestRef.current.destinationSession === destinationSession &&
       latestRef.current.input.ownerKey === owner &&
       !latestRef.current.input.disabled;
     const handleStatus = async (latestStatus: EnvironmentSpeechStatus) => {
@@ -622,8 +631,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
     if (currentStatus?.supported && currentStatus.state === "missing-model") {
       // Setup must remain usable without opening the microphone.
+      const target = destinationSession.getSnapshot().target;
+      const probeCurrent = () =>
+        stillCurrent() && destinationSession.getSnapshot().target === target;
       const latestStatus = await probeSpeechStatus(prepared, true).catch((error: unknown) => {
-        if (stillCurrent()) {
+        if (probeCurrent()) {
           toastManager.add({
             type: "error",
             title: m(msg("Could not start voice input")),
@@ -632,9 +644,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         }
         return null;
       });
-      if (!stillCurrent() || !latestStatus) return;
+      if (!probeCurrent() || !latestStatus) return;
       await handleStatus(latestStatus);
-      if (!latestStatus.supported || latestStatus.state === "missing-model" || !stillCurrent())
+      if (!latestStatus.supported || latestStatus.state === "missing-model" || !probeCurrent())
         return;
     }
 
@@ -648,11 +660,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   useEffect(() => {
     const press = grantedPressRef.current;
     // The status probe decides between recording and the model download, so the press waits for it.
-    if (!press || !grantId || !session || !prepared || status?.prepared !== prepared) return;
+    if (!press || !grantId || !destinationSession || !prepared || status?.prepared !== prepared)
+      return;
     grantedPressRef.current = null;
     if (press.owner === input.ownerKey && !input.disabled) void start().finally(press.settle);
     else press.settle();
-  }, [grantId, session, prepared, status, input.ownerKey, input.disabled, start]);
+  }, [grantId, destinationSession, prepared, status, input.ownerKey, input.disabled, start]);
 
   const destinationReady =
     grantId === null
