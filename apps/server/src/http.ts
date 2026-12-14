@@ -22,8 +22,11 @@ import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
   DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
   DESKTOP_READINESS_CHALLENGE_PARAM,
+  DESKTOP_CONTROL_PROOF_HEADER,
+  DESKTOP_CONTROL_SOCKET_PATH,
   DESKTOP_READINESS_PROOF_PATH,
   desktopReadinessProof,
+  isValidDesktopControlSocketProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
@@ -55,6 +58,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
+import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
@@ -607,6 +611,30 @@ export const layerDesktopReadinessProofRoute = HttpRouter.add(
       return HttpServerResponse.empty({ status: 404 });
     }
     return HttpServerResponse.text(yield* desktopReadinessProof(secret, challenge));
+  }),
+);
+
+// The WSL backend's update channel to its desktop app, which cannot pass it a control fd.
+export const layerDesktopControlSocketRoute = HttpRouter.add(
+  "GET",
+  DESKTOP_CONTROL_SOCKET_PATH,
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const secret = config.desktopReadinessSecret;
+    const proof = request.headers[DESKTOP_CONTROL_PROOF_HEADER];
+    if (
+      secret === undefined ||
+      config.desktopTelemetryControlFd !== undefined ||
+      proof === undefined ||
+      !(yield* isValidDesktopControlSocketProof(secret, proof))
+    ) {
+      return HttpServerResponse.empty({ status: 404 });
+    }
+    const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
+    const socket = yield* request.upgrade;
+    yield* receiver.serveDesktopControlSocket(socket).pipe(Effect.scoped);
+    return HttpServerResponse.empty();
   }),
 );
 

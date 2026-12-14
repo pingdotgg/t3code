@@ -5,6 +5,7 @@ import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapTo
 import {
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
+  desktopControlSocketProof,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -595,6 +596,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
 interface LaunchReadiness {
   readonly secret: string;
   readonly probe: Effect.Effect<DesktopBackendManager.BackendReadinessProbe>;
+  readonly controlSocketProof: string;
 }
 
 const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl")(function* (
@@ -602,6 +604,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     readonly port: number;
     readonly distro: string | null;
     readonly readiness: LaunchReadiness;
+    readonly desktopAppUpdate: boolean;
     readonly hostTailscaleServe?: DesktopBackendManager.DesktopBackendStartConfig["hostTailscaleServe"];
   },
 ): Effect.fn.Return<
@@ -632,6 +635,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     // PortSchema rejects 0 even when Tailscale Serve is disabled.
     tailscaleServeEnabled: false,
     tailscaleServePort: 443,
+    desktopAppUpdate: input.desktopAppUpdate,
     ...buildObservabilityFragment(input.observabilitySettings),
   };
 
@@ -720,6 +724,8 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     httpBaseUrl,
     // wsl.exe carries no control channel, so the backend proves over HTTP that it is this launch.
     readinessProbe: input.readiness.probe,
+    // Nor can it carry update requests, so they travel over a socket the readiness secret guards.
+    ...(input.desktopAppUpdate ? { controlSocketProof: input.readiness.controlSocketProof } : {}),
     ...(input.hostTailscaleServe === undefined
       ? {}
       : { hostTailscaleServe: input.hostTailscaleServe }),
@@ -828,7 +834,10 @@ export const make = Effect.gen(function* () {
           ),
       };
     });
-    return { secret, probe } satisfies LaunchReadiness;
+    const controlSocketProof = yield* desktopControlSocketProof(secret).pipe(
+      Effect.provideService(Mac.Mac, mac),
+    );
+    return { secret, probe, controlSocketProof } satisfies LaunchReadiness;
   });
 
   const sharedInputs = Effect.gen(function* () {
@@ -859,6 +868,7 @@ export const make = Effect.gen(function* () {
       port: backendExposure.port,
       distro: persistedSettings.wslDistro,
       readiness: yield* makeLaunchReadiness,
+      desktopAppUpdate: yield* Ref.get(desktopState.canInstallUpdates),
       hostTailscaleServe: {
         tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
         tailscaleServePort: backendExposure.tailscaleServePort,
@@ -936,7 +946,13 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const shared = yield* sharedInputs;
         const readiness = yield* makeLaunchReadiness;
-        return yield* resolveWslStartConfig({ ...shared, ...input, readiness }).pipe(
+        const desktopAppUpdate = yield* Ref.get(desktopState.canInstallUpdates);
+        return yield* resolveWslStartConfig({
+          ...shared,
+          ...input,
+          readiness,
+          desktopAppUpdate,
+        }).pipe(
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
           Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
           Effect.provideService(DesktopWslServerTree.DesktopWslServerTree, wslServerTree),
