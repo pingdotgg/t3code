@@ -10,7 +10,7 @@ import {
   type SubagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "../../lib/haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";

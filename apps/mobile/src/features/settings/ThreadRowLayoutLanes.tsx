@@ -6,7 +6,7 @@ import {
   type SidebarRowLine,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "../../lib/haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffectEvent, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { View } from "react-native";

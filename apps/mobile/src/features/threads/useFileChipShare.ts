@@ -5,7 +5,7 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "../../lib/haptics";
 import { msg, useGT } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { useEffect, useRef } from "react";

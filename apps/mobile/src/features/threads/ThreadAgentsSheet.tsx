@@ -21,7 +21,7 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "../../lib/haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { use } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
