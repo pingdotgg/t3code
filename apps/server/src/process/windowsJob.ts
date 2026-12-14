@@ -150,9 +150,15 @@ const assignDescendants = (job: bigint, rootPid: number, rootCreated: bigint) =>
 /**
  * Puts a running process and what it has started so far in a new job object. What they start
  * later joins the job and stays in it after its launching shell exits, so ending the job also
- * ends background work no tree kill reaches.
+ * ends background work no tree kill reaches. Undefined when the process could not be put in a job.
  */
-export function windowsKillJob(pid: number) {
+export interface WindowsKillJob {
+  readonly stop: () => void;
+  /** Processes in the job now, or none once it has been stopped. */
+  readonly pids: () => ReadonlyArray<number>;
+}
+
+export function windowsKillJob(pid: number): WindowsKillJob | undefined {
   try {
     const job = call("CreateJobObjectW", [0n, 0n], true) as bigint;
     if (job === 0n) return undefined;
