@@ -81,12 +81,16 @@ export function contextCompactionTokenCounts(
   };
 }
 
-export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = mFallback): string {
+export function contextCompactionLabel(
+  item: CompactionLabelItem,
+  resolve: M = mFallback,
+  locale?: string,
+): string {
   if (item.status === "failed") return resolve(msg("Context compaction failed"));
   if (item.status === "cancelled" || item.status === "interrupted")
     return resolve(msg("Context compaction stopped"));
   if (isOrchestrationV2WorkActive(item.status)) return resolve(msg("Compacting context"));
-  const tokens = contextCompactionTokenCounts(item);
+  const tokens = contextCompactionTokenCounts(item, locale);
   return tokens
     ? resolve(
         msg`Context compacted ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`,
