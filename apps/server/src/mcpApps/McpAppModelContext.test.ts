@@ -60,6 +60,57 @@ layer("McpAppModelContext", (it) => {
 
       yield* set(threadId, "item-kept", "");
       assert.deepEqual(yield* texts(threadId), []);
+
+      // A scheduled fresh-context run resolved via userMessageId does not clear earlier notes,
+      // while a non-scheduled /clear fresh-context run clears notes from earlier ordinals.
+      const sql = yield* SqlClient.SqlClient;
+      const clearThreadId = ThreadId.make("thread-context-clear");
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('run-clear-base', ${clearThreadId}, 1, 'codex', 'completed', '2026-01-01', '{}')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES ('item-before-clear', ${clearThreadId}, 'run-clear-base', 0, 'dynamic_tool', 'completed', '2026-01-01', '{}')
+      `;
+      yield* set(clearThreadId, "item-before-clear", "kept-before-clear");
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES (
+          'msg-scheduled-item', ${clearThreadId}, 'run-clear-base', 1, 'user_message', 'completed',
+          '2026-01-01', ${JSON.stringify({ messageId: "msg-scheduled", scheduledTaskId: "task-1" })}
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES (
+          'run-scheduled-fresh', ${clearThreadId}, 10, 'codex', 'completed', '2026-01-01',
+          ${JSON.stringify({ freshContext: true, startedAt: "2026-01-01", userMessageId: "msg-scheduled" })}
+        )
+      `;
+      assert.deepEqual(yield* texts(clearThreadId), ["kept-before-clear"]);
+
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES (
+          'msg-clear-item', ${clearThreadId}, 'run-clear', 2, 'user_message', 'completed',
+          '2026-01-01', ${JSON.stringify({ messageId: "msg-clear" })}
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES (
+          'run-clear', ${clearThreadId}, 11, 'codex', 'completed', '2026-01-01',
+          ${JSON.stringify({ freshContext: true, startedAt: "2026-01-01", userMessageId: "msg-clear" })}
+        )
+      `;
+      assert.deepEqual(yield* texts(clearThreadId), []);
     }),
   );
 
