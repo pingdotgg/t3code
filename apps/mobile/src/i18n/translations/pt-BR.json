@@ -1,4 +1,8 @@
 {
+  "50b334d6f70f8d11": "Áudio original",
+  "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
+  "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
+  "86e2b95d33827ca8": "Configurações de voz",
   "20bcb51b72f81d18": "Carregar mesmo assim",
   "ff043b6f11a3c75e": "Este arquivo é grande demais para a prévia.",
   "1cddd78588e82fc5": "Chats",
@@ -4126,6 +4130,7 @@
   "5012753505e77a68": "Entrada",
   "28b61d66af6934a2": "Leitura de cache",
   "8a51da6d48b38844": "Gravação de cache",
+  "df402692553d8fd4": "Outras saídas",
   "06a7fffc198abffc": "Outros",
   "3c3cbf29e6cffcaa": "Por velocidade",
   "482bf515e244b65c": [["cost"], " de adicional"],
@@ -4537,10 +4542,12 @@
     ["organization"],
     " não permite comandos de layout de worktree de projetos."
   ],
-  "7f077a6f7a5a8548": [
+  "b13dfb8a465528df": [
     "Prepara o contexto enquanto o agente trabalha com ",
     ["providers"],
-    ". Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
+    ". No ",
+    ["openCode"],
+    ", as alterações entram em vigor na próxima vez que o T3 Code iniciar o servidor. Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
   ],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
@@ -4695,6 +4702,12 @@
   "883d489d2c10e9c0": ["Aceito para ", ["machine"]],
   "9438f05ee269d191": "Recusado",
   "d507ee6caf81d7fd": "Fechado",
+  "127f416f5b8ac336": "O macOS pode incluir os agentes locais e suas ferramentas no uso de memória do T3 Code.",
+  "0720c6a62e83b5b4": [
+    "Os agentes locais e suas ferramentas usam cerca de ",
+    ["usage"],
+    ". O macOS pode incluir essa memória no total do T3 Code."
+  ],
   "cd1f04ec5213bc69": ["fechou esta issue como ", ["reason"]],
   "37e7b53aa3d58048": "fechou esta issue",
   "1dde5015333c008e": "reabriu esta issue",
@@ -4944,6 +4957,8 @@
     " precisa de um caminho em body, headers ou query e de um valor."
   ],
   "56bee13ecd65205d": "Armazenado com segurança, nunca mostrado ao agente",
+  "ae5217891f33d8de": "Acesso do agente 24 h",
+  "e2e8254c030c566c": "Oculto para o agente",
   "8e204ff0a93b163a": "Fora do chat, em um arquivo privado que os comandos deste agente podem ler por 24 horas",
   "a378af4be3c2c500": "Fora do chat, em arquivos privados que os comandos deste agente podem ler por 24 horas",
   "a5d0450a81e31cfa": "Cole o segredo",
@@ -7976,6 +7991,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Em cache",
   "37c2334897cd002b": ["Fase ", ["number"]],
   "8d8b53f61fcb4f53": [
     [
@@ -8047,6 +8063,10 @@
   "d6e16bc660376879": ["Executando · ", ["label"]],
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
+  "5caab9cd43475707": ["Aguardando você · ", ["kind"]],
+  "ece450a743ee54dc": ["Aguardando você · ", { "i": 1, "v": "v" }],
+  "3e1325a7c4923f84": "Precisa de você",
+  "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "d0a56145cb89b208": "Aguardando um subagente",
   "b20c254fc4f4c948": "Executando um subagente",
   "70e182db5b885c48": "Aguardando um comando",
@@ -12658,7 +12678,10 @@
   "7f26d39b2e4645a9": "Carregando",
   "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
   "aa485acaeb072b16": "Arraste para reordenar, fixar ou concluir. As alterações são salvas quando você solta.",
-  "f23bdd9e60895d3b": ["Abrir subagente ", ["label"]],
+  "9a471246c0b75e69": "Subagentes",
+  "9aea90dd2673afd1": "Ajustar a altura da saída do comando",
+  "a97a2bca7216d622": "Abrir aprovação",
+  "820ab9da43259b4a": "Abrir pergunta",
   "c3ae82e703d6e80b": "Nada em execução em segundo plano.",
   "67fcf7c0cfe9aba4": "Limites de uso indisponíveis",
   "a4e5eb542d6e1711": "Anexando texto colado",
@@ -12806,8 +12829,6 @@
   "d775066d1e25943a": "Não foi possível restaurar o rascunho",
   "d034ec1ac1e1d7ae": "Oculto",
   "d4c37d2d4ca7393d": "Indisponível",
-  "ec8d146a2c411dc1": ["Mostrar modelo: ", ["provider"], ", ", ["model"]],
-  "b574088365d63a31": ["Ocultar modelo: ", ["provider"], ", ", ["model"]],
   "228a4d50a9bcd113": ["Remover dos favoritos: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Adicionar aos favoritos: ", ["provider"], ", ", ["model"]],
   "fefa1d0b02f85541": [
@@ -12824,21 +12845,10 @@
   ],
   "de533f3b7a625f7b": "Modelo indisponível",
   "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
-  "eb063890f20c2cbb": "Catálogo",
-  "a146ee1d9ef69ff7": "Gerenciar modelos ocultos",
   "645c4ef157beeaf7": "Não foi possível atualizar os modelos",
   "8f650c2c0ab967fd": "Raciocínio controlado pelo prompt",
   "0492d000917ad57f": "Seu prompt contém \"ultrathink\" no texto. Remova para mudar esta opção.",
   "cd31d4062208981f": "Todos os provedores",
-  "fd0e3dabf28f6c06": "Configurações da thread",
-  "92482884b20a2264": "Cancelar configurações da thread",
-  "686ff5c5493e3e5b": "Filtros de modelos",
-  "056a7d2d40da10d3": "Somente favoritos",
-  "c1899370994a56c8": "Provedor",
-  "3810eda57e4cf9bb": "Mostrar modelos legados",
-  "6981a79a41fb2188": "Salvar",
-  "58ca2fa0558f5710": "Concluído",
-  "44e006e05711cd76": "Opção",
   "7e1628e78b2e4870": "Opções",
   "33b3a991b631fde5": ["Abrir chat paralelo ", ["title"]],
   "fb66d39aaa1fec32": ["Abrir chat paralelo ", ["title"], ", precisa de aprovação"],
@@ -13571,6 +13581,8 @@
   "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
   "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
   "305873990baf4738": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Adiadas e Concluídas ficam abaixo das pastas.",
+  "36cb362e5532a52c": "Desativar a barra lateral sem graça",
+  "2538540e3b2f58ed": "Ativar a barra lateral sem graça",
   "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
   "e383e5fef833243b": "Renomear grupo",
   "016a8894ec3445da": "Desagrupar threads",
@@ -13595,25 +13607,16 @@
   "2cec26b48868bb17": "Criar",
   "24f4b84c739c460f": ["Desagrupar ", ["name"], "?"],
   "3399ff8d8652ca56": "As threads continuam nas listas atuais.",
-  "4ae50f4e814f3569": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Toque e segure uma thread para adicioná-la a um grupo, ou o título de um grupo para renomeá-lo ou desagrupá-lo.",
+  "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
+  "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " thread com pull request"],
-        "other": [["shown"], " threads com pull request"]
-      }
-    ]
-  ],
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Mostra as threads do grupo.",
   "5de57696f3ecc2e5": "Oculta as threads do grupo.",
   "1055bdbfa8f7525f": "As threads de um grupo aparecem juntas, também entre projetos e máquinas.",
   "1d712cbfb1c36bc6": "Nome do grupo",
-  "af6b4f3907152a1f": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Crie e edite grupos na web ou no desktop.",
   "2f50aa20dc2b1bf0": "Grupos de threads",
   "d8869422c5aa73ba": "barra lateral sem graça",
   "389e6062b31e2e28": "agrupar por projeto",
@@ -14127,6 +14130,11 @@
       }
     ]
   ],
+  "bbf04c5214fca9bb": "Entrega",
+  "cb6e80b32c4159b4": "Enfileirar",
+  "a49146194dd37d55": "Espera o turno atual terminar e então inicia um novo turno.",
+  "db00c929f2ff47c0": "Direcionar ou iniciar",
+  "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa.",
   "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
   "1ea17acfdb86b419": "Usar um código de pareamento em vez disso",
   "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],
@@ -14188,5 +14196,10 @@
     ["actions"],
     "."
   ],
-  "21b356f469c39669": "Não lida"
+  "21b356f469c39669": "Não lida",
+  "32f0cde520fa2f89": "Abrir automação",
+  "280f5129804c69ed": [["label"], " (opcional)"],
+  "025dcc42eb22e58a": "Abrir conversas na sua última mensagem",
+  "3b2d9ef9d4799c03": "Abrir conversas",
+  "a4b4399b75cd2179": "Mostra sua última mensagem no topo com a resposta abaixo, em vez de pular para o fim."
 }

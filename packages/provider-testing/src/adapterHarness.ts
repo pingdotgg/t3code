@@ -202,6 +202,10 @@ export interface StartTurnOptions {
   readonly runOrdinal?: number;
   readonly providerTurnOrdinal?: number;
   readonly attachments?: ProviderAdapter.ProviderAdapterV2TurnMessage["attachments"];
+  readonly createdBy?: ProviderAdapter.ProviderAdapterV2TurnMessage["createdBy"];
+  readonly creationSource?: ProviderAdapter.ProviderAdapterV2TurnMessage["creationSource"];
+  readonly scheduledTaskId?: ProviderAdapter.ProviderAdapterV2TurnMessage["scheduledTaskId"];
+  readonly senderThreadId?: ProviderAdapter.ProviderAdapterV2TurnMessage["senderThreadId"];
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
   readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
@@ -737,6 +741,16 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             ...(turnOptions.attachments === undefined
               ? {}
               : { attachments: turnOptions.attachments }),
+            ...(turnOptions.createdBy === undefined ? {} : { createdBy: turnOptions.createdBy }),
+            ...(turnOptions.creationSource === undefined
+              ? {}
+              : { creationSource: turnOptions.creationSource }),
+            ...(turnOptions.scheduledTaskId === undefined
+              ? {}
+              : { scheduledTaskId: turnOptions.scheduledTaskId }),
+            ...(turnOptions.senderThreadId === undefined
+              ? {}
+              : { senderThreadId: turnOptions.senderThreadId }),
             ...(turnOptions.carriedSteerMessageIds === undefined
               ? {}
               : { carriedSteerMessageIds: turnOptions.carriedSteerMessageIds }),
