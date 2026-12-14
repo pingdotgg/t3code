@@ -175,7 +175,7 @@ function SwitchPlan({
                   );
                   return false;
                 }
-                return installLocalUpdate(bridge, reportError, downloadedVersion);
+                return installLocalUpdate(bridge, downloadedVersion, reportError);
               },
             },
       ),
