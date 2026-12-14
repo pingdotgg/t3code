@@ -3773,6 +3773,76 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       event.type === "turn_item.updated" ? [`${event.turnItem.type}:${event.turnItem.status}`] : [],
     );
 
+  it.effect.each(["unread", "delivered", "cancelled"] as const)(
+    "reports whether OpenCode read a steer before Stop (%s)",
+    (receipt) =>
+      Effect.gen(function* () {
+        const steerMessageId = MessageId.make("message:opencode2-adapter:steer");
+        const steerId = `msg_t3_steer_${SESSION}:${steerMessageId}`;
+        const { runtime, thread } = yield* resumed([
+          out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.started", { sessionID: SESSION }),
+          out("session.prompt", "<any>"),
+          replyData("session.prompt", {
+            id: steerId,
+            sessionID: SESSION,
+            time: { created: 2 },
+            type: "user",
+            payload: { text: "follow up" },
+            delivery: "steer",
+          }),
+          ...(receipt === "delivered"
+            ? [event("session.inbox.delivered", { sessionID: SESSION, inboxID: steerId })]
+            : []),
+          out("session.interrupt", { sessionID: SESSION }),
+          reply("session.interrupt", { interrupted: true }),
+          ...(receipt === "cancelled"
+            ? [event("session.inbox.cancelled", { sessionID: SESSION, inboxID: steerId })]
+            : []),
+          event("session.execution.interrupted", { sessionID: SESSION, reason: "user" }),
+        ]);
+        const events = yield* runtime.events.pipe(
+          Stream.takeUntil((e) => e.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        const turn = turnInput(thread);
+        yield* runtime.startTurn(turn);
+        const activeTurnId = yield* providerTurnId;
+        yield* runtime.steerTurn({
+          providerThread: thread,
+          providerTurnId: activeTurnId,
+          threadId,
+          runId: turn.runId,
+          message: {
+            ...turn.message,
+            messageId: steerMessageId,
+            text: "follow up",
+          },
+        });
+        yield* runtime.interruptTurn({
+          providerThread: thread,
+          providerTurnId: activeTurnId,
+          threadId,
+        });
+        const collected = yield* Fiber.join(events);
+        assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "interrupted" });
+        const steerEvents = collected.flatMap((e) =>
+          e.type === "steer.updated" ? [[e.messageId, e.status] as const] : [],
+        );
+        assert.deepEqual(
+          steerEvents,
+          receipt === "delivered"
+            ? [
+                [steerMessageId, "pending"],
+                [steerMessageId, "completed"],
+              ]
+            : [[steerMessageId, "pending"]],
+        );
+      }),
+  );
+
   it.effect.each(["delivered", "pending"] as const)(
     "reconciles a %s steer after reconnect without losing its execution",
     (delivery) =>
