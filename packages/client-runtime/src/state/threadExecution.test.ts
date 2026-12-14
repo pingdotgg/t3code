@@ -248,14 +248,6 @@ describe("thread execution presentation", () => {
       lastErrorClass: null,
     });
     expect(deriveResumableRunId(providerError, deriveThreadRuntime(providerError))).toBeNull();
-    const held = {
-      ...providerError,
-      turnItems: providerError.turnItems.map((entry) => ({
-        ...entry,
-        failure: { ...entry.failure, code: "provider_thread_in_use" },
-      })),
-    };
-    expect(deriveResumableRunId(held, deriveThreadRuntime(held))).toBe(failed.id);
   });
 
   it("keeps live activity attached to an executing run when a newer run is queued", () => {

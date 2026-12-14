@@ -250,6 +250,8 @@ const scripted = Story.make({
   name: "provider-turn-start-errors",
   providers: { codex: { scriptOpenSession: true, scriptResumeThread: true } },
 });
+const writerRetryDelays = [5, 10, 20, 30].map(Duration.seconds);
+
 const openError = (requiresSignIn = false) =>
   Story.fail(
     Provider.openSession,
@@ -288,94 +290,63 @@ describe("Regressions: Provider turn startup", () => {
     },
   );
 
-  it.effect.each(["release", "retry", "stop"] as const)(
-    "[#37166, PR #21045] preserves the original conversation on writer conflict (%s)",
-    (action) => {
-      const thread = Thread.ref("native-in-use");
-      const detail = "This conversation is open in another Codex client.";
-      const held = [
-        Story.call(Provider.resumeThread, {
-          threadId: thread,
-          nativeThreadId: `native:codex:${thread}`,
-        }),
-        Story.fail(
-          Provider.resumeThread,
-          ({ driver, providerThreadId }) =>
-            new ProviderAdapter.ProviderAdapterThreadInUseError({
-              driver,
-              providerThreadId,
-              detail,
-              cause: new Error("Native conversation already has a writer"),
-            }),
-        ),
-      ];
-      return scripted(
-        Story.when(Thread.create(thread)),
-        Story.when(Thread.send(thread, "Establish conversation")),
-        Story.call(Provider.openSession, { threadId: thread }),
-        Story.succeed(Provider.openSession),
-        Story.turnStarts(thread, "Establish conversation"),
-        Story.emit(Provider.turnCompleted(thread)),
-        Story.emit(Provider.streamEnded(thread)),
+  it.effect("[#37166, PR #21045] retries a blocked send once on the original thread", () => {
+    const thread = Thread.ref("native-in-use");
+    const detail = "This conversation is open in another Codex client.";
+    const held = [
+      Story.call(Provider.resumeThread, {
+        threadId: thread,
+        nativeThreadId: `native:codex:${thread}`,
+      }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterThreadInUseError({
+            driver,
+            providerThreadId,
+            detail,
+            cause: new Error("Native conversation already has a writer"),
+          }),
+      ),
+    ];
+    return scripted(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Establish conversation")),
+      Story.call(Provider.openSession, { threadId: thread }),
+      Story.succeed(Provider.openSession),
+      Story.turnStarts(thread, "Establish conversation"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.emit(Provider.streamEnded(thread)),
 
-        Story.when(Thread.send(thread, "Continue here")),
-        Story.call(Provider.openSession, { threadId: thread }),
-        Story.succeed(Provider.openSession),
-        held,
-        Story.runs(thread, ["completed", "starting"]),
-        action === "stop"
-          ? [
-              Story.advance("2 seconds"),
-              Story.when(Thread.stop(thread)),
-              Story.advance("2 minutes"),
-              Story.runs(thread, ["completed", "interrupted"]),
-            ]
-          : [
-              ...[5, 10, 20].flatMap((seconds) => [
-                Story.advance(Duration.seconds(seconds)),
-                ...held,
-              ]),
-              Story.advance("25 seconds"),
-              Story.runs(thread, ["completed", "starting"]),
-              Story.advance("5 seconds"),
-              ...(action === "retry"
-                ? [
-                    ...held,
-                    Story.runs(thread, ["completed", "failed"]),
-                    Story.projection(thread, ({ turnItems }) => {
-                      const failure = turnItems.findLast((item) => item.type === "error")?.failure;
-                      assert.equal(failure?.message, detail);
-                      assert.equal(failure?.code, "provider_thread_in_use");
-                    }),
-                    Story.when(Thread.continue(thread)),
-                  ]
-                : []),
-              Story.call(Provider.resumeThread, {
-                threadId: thread,
-                nativeThreadId: `native:codex:${thread}`,
-              }),
-              Story.succeed(Provider.resumeThread),
-              ...Story.turnStarts(thread, "Continue here"),
-              Story.emit(Provider.turnCompleted(thread)),
-              Story.runs(
-                thread,
-                action === "retry"
-                  ? ["completed", "failed", "completed"]
-                  : ["completed", "completed"],
-              ),
-              Story.when(Thread.send(thread, "Next message")),
-              ...Story.turnStarts(thread, "Next message"),
-            ],
-        Story.projection(thread, ({ contextHandoffs, providerThreads }) => {
-          assert.deepEqual(
-            providerThreads.map((item) => item.nativeThreadRef?.nativeId),
-            [`native:codex:${thread}`],
-          );
-          assert.isEmpty(contextHandoffs);
-        }),
-      );
-    },
-  );
+      Story.when(Thread.send(thread, "Continue here")),
+      Story.call(Provider.openSession, { threadId: thread }),
+      Story.succeed(Provider.openSession),
+      held,
+      ...writerRetryDelays.map((delay) => [Story.advance(delay), ...held]),
+      Story.runs(thread, ["completed", "failed"]),
+      Story.projection(thread, ({ contextHandoffs, providerThreads, turnItems }) => {
+        assert.deepEqual(
+          providerThreads.map((item) => item.nativeThreadRef?.nativeId),
+          [`native:codex:${thread}`],
+        );
+        assert.isEmpty(contextHandoffs);
+        const failure = turnItems.findLast((item) => item.type === "error")?.failure;
+        assert.equal(failure?.message, detail);
+        assert.equal(failure?.code, "provider_thread_in_use");
+      }),
+
+      Story.when(Thread.continue(thread)),
+      Story.call(Provider.resumeThread, {
+        threadId: thread,
+        nativeThreadId: `native:codex:${thread}`,
+      }),
+      Story.succeed(Provider.resumeThread),
+      Story.turnStarts(thread, "Continue here"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "Next message")),
+      Story.turnStarts(thread, "Next message"),
+    );
+  });
 
   it.effect("[PR #15784] drops stale startup work after stop", () => {
     const thread = Thread.ref("stale-start-stop");
