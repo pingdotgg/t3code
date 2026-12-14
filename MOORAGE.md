@@ -59,6 +59,7 @@ fork's file.
   - Packaging: app ID, schemes, program name, `.deb` package name and paths in
     `scripts/build-desktop-artifact.ts`, and
     `apps/desktop/resources/linux/io.github.herki18.MoorageNext.metainfo.xml`.
+- `knip.jsonc`: the script that fills the dev version.
 - `apps/server/scripts/dev-replay-agent.ts`: our example conversations, and turns that stay at work or
   fail.
 - `README.md`, `MOORAGE.md`, the second copyright line in `LICENSE`, `.local/` in `.gitignore`, and

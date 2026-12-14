@@ -37,6 +37,8 @@
         "linux-after-pack.ts",
         "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",
+        // moorage-next/dev.sh runs it.
+        "moorage-next/example-data.ts",
         "mobile-native-client.ts",
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",
