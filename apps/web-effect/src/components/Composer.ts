@@ -66,7 +66,11 @@ import {
 import { matchComposerEnvironmentItems } from "@t3tools/client-runtime/composerThreadItems";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { videoMimeType } from "@t3tools/shared/video";
-import { parseSideChatCommand, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import {
+  isTriggerAtPromptStart,
+  parseSideChatCommand,
+  serializeComposerFileLink,
+} from "@t3tools/shared/composerTrigger";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   collectProviderUsageLimits,
@@ -1999,6 +2003,10 @@ function menuStateOf(
               model.attachments.length === 0 &&
               model.draft.slice(0, trigger.rangeStart).trim() === "" &&
               model.draft.slice(trigger.rangeEnd).trim() === "",
+            slashCommandAtPromptStart:
+              trigger.kind === "slash-command" &&
+              source !== null &&
+              isTriggerAtPromptStart(source.text, trigger),
           },
           resolve,
         );

@@ -314,6 +314,8 @@ interface MenuContext {
   readonly freshContextAvailable: boolean;
   /** The provider's `/compact` can run: an idle thread and a prompt with only the command. */
   readonly compactAvailable: boolean;
+  /** shared isTriggerAtPromptStart: sending trims, so a `/` after only whitespace starts it. */
+  readonly slashCommandAtPromptStart: boolean;
 }
 
 export function buildMenuItems(
@@ -400,7 +402,7 @@ export function buildMenuItems(
     }));
   }
   if (trigger.kind !== "slash-command") return [];
-  const atStart = trigger.rangeStart === 0;
+  const atStart = context.slashCommandAtPromptStart;
   const builtins: Array<ComposerMenuItem> = [
     {
       kind: "builtin",

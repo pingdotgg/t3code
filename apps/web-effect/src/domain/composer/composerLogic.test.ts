@@ -1,3 +1,4 @@
+import { isTriggerAtPromptStart } from "@t3tools/shared/composerTrigger";
 import { assert, it } from "@effect/vitest";
 
 import { ProviderInstanceId } from "@t3tools/contracts";
@@ -81,6 +82,7 @@ it("matches slash command descriptions whose accents are decomposed, as apps/web
     settings: DEFAULT_COMPOSER_SETTINGS,
     freshContextAvailable: false,
     compactAvailable: false,
+    slashCommandAtPromptStart: true,
   });
   assert.deepStrictEqual(
     menu.map((item) => item.id),
@@ -130,6 +132,7 @@ it("matches skill names across decomposed and composed spellings, as apps/web (#
       settings: DEFAULT_COMPOSER_SETTINGS,
       freshContextAvailable: false,
       compactAvailable: false,
+      slashCommandAtPromptStart: true,
     }).map((item) => item.id);
   assert.deepStrictEqual(menuFor("$\ud55c\uae00"), ["skill:hangul-review"]);
   assert.deepStrictEqual(menuFor("$caf\u00e9"), ["skill:notes"]);
@@ -164,6 +167,7 @@ it("hides Claude's skill commands when skills are hidden from /, as apps/web", (
     settings: { ...DEFAULT_COMPOSER_SETTINGS, showSkillsInSlashMenu: false },
     freshContextAvailable: false,
     compactAvailable: false,
+    slashCommandAtPromptStart: true,
   });
   assert.deepStrictEqual(
     menu.filter((item) => item.kind !== "builtin").map((item) => item.id),
@@ -199,11 +203,49 @@ it("keeps Antigravity's native command over a skill of the same name, as apps/we
     settings: DEFAULT_COMPOSER_SETTINGS,
     freshContextAvailable: false,
     compactAvailable: false,
+    slashCommandAtPromptStart: true,
   });
   assert.deepStrictEqual(
     menu.filter((item) => item.kind !== "builtin").map((item) => item.id),
     ["provider-command:review"],
   );
+});
+
+it("offers /side and provider commands after a leading space, as apps/web (#54329)", () => {
+  const text = "  /";
+  const trigger = activeTrigger(text, text.length, null);
+  const menu = buildMenuItems(trigger, {
+    fileResults: [],
+    threadResults: [],
+    projectResults: [],
+    environmentResults: [],
+    pullRequestResults: [],
+    modelOptions: [],
+    currentThreadId: undefined,
+    sideChatAvailable: true,
+    sideChatDisabledReason: null,
+    provider: {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: "codex",
+      displayName: "Codex",
+      supportedRuntimeModes: [],
+      showInteractionModeToggle: false,
+      models: [],
+      skills: [],
+      slashCommands: [{ name: "recap" }],
+      enabled: true,
+      pickerReady: true,
+      offersSetup: false,
+      statusMessage: "",
+    },
+    settings: DEFAULT_COMPOSER_SETTINGS,
+    freshContextAvailable: false,
+    compactAvailable: false,
+    slashCommandAtPromptStart: trigger !== null && isTriggerAtPromptStart(text, trigger),
+  });
+  const ids = menu.map((item) => item.id);
+  assert.include(ids, "slash:side");
+  assert.include(ids, "provider-command:recap");
 });
 
 it("keeps a ten-digit number literal instead of continuing it as a list, as apps/web", () => {
