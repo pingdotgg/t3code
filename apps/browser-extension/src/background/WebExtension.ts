@@ -18,6 +18,7 @@ export interface BrowserTab {
   readonly windowId: number;
   readonly url?: string;
   readonly title?: string;
+  readonly favIconUrl?: string;
   readonly status?: string;
   readonly active: boolean;
 }
@@ -59,7 +60,11 @@ export interface WebExtensionApi {
     /** Firefox's capture of one tab, whatever its window shows. */
     captureTab?(tabId: number, options: { format: "png" }): Promise<string>;
     readonly onUpdated: BrowserEvent<
-      [tabId: number, change: { status?: string; url?: string; title?: string }, tab: BrowserTab]
+      [
+        tabId: number,
+        change: { status?: string; url?: string; title?: string; favIconUrl?: string },
+        tab: BrowserTab,
+      ]
     >;
     readonly onRemoved: BrowserEvent<[tabId: number, info: unknown]>;
     readonly onActivated: BrowserEvent<[info: { tabId: number; windowId: number }]>;

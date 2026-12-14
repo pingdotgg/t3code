@@ -49,6 +49,8 @@ export const AgentTab = Schema.Struct({
   threadId: ThreadId,
   url: Schema.NullOr(Schema.String),
   title: Schema.NullOr(Schema.String),
+  /** The page's icon as the browser reports it, for the popup only. */
+  favicon: Schema.optionalKey(Schema.String),
   active: Schema.Boolean,
   usedAtMs: Schema.Number,
   /** Why the tab was stopped for good. Its thread closes it and opens another. */
@@ -104,7 +106,10 @@ export const toPopupSnapshot = (
       : serves(environment)
         ? (state.connections[environment.environmentId] ?? "offline")
         : "unsupported",
-    tabs: tabSummaries(state, environment.environmentId),
+    tabs: tabSummaries(state, environment.environmentId).map((summary) => {
+      const favicon = state.tabs.find((tab) => tab.tabId === summary.tabId)?.favicon;
+      return favicon === undefined ? summary : { ...summary, favicon };
+    }),
     pendingApprovals: approvalSummaries(state, environment.environmentId),
   })),
 });

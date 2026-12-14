@@ -288,12 +288,22 @@ export const layer = Layer.effect(
     );
     yield* listen(api.tabs.onUpdated).pipe(
       Stream.runForEach(([browserTabId, change, tab]) =>
-        change.url === undefined && change.title === undefined && change.status === undefined
+        change.url === undefined &&
+        change.title === undefined &&
+        change.status === undefined &&
+        change.favIconUrl === undefined
           ? Effect.void
           : patchTab(browserTabId, (known) =>
-              known.url === (tab.url ?? null) && known.title === (tab.title ?? null)
+              known.url === (tab.url ?? null) &&
+              known.title === (tab.title ?? null) &&
+              known.favicon === tab.favIconUrl
                 ? known
-                : { ...known, url: tab.url ?? null, title: tab.title ?? null },
+                : {
+                    ...known,
+                    url: tab.url ?? null,
+                    title: tab.title ?? null,
+                    ...(tab.favIconUrl === undefined ? {} : { favicon: tab.favIconUrl }),
+                  },
             ),
       ),
       Effect.forkScoped,
