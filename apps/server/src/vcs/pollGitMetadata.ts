@@ -12,6 +12,8 @@ export function pollGitMetadata(
   directory: string,
   entry: ".git" | "HEAD" | "tables.list",
   onReady: () => void,
+  // Reftable repositories keep a placeholder HEAD whose target path runs through a regular file.
+  followSymbolicRef = entry === "HEAD",
 ) {
   return Stream.suspend(() => {
     const statStamp = (file: string) =>
@@ -65,7 +67,7 @@ export function pollGitMetadata(
     const sample = Effect.gen(function* () {
       const values = yield* Effect.all(baseStamps);
       if (values[0] === null && !(yield* fs.exists(directory))) return null;
-      if (entry === "HEAD") {
+      if (followSymbolicRef) {
         const headStamp = values[0] ?? null;
         if (headStamp !== cachedHeadStamp) {
           cachedHeadStamp = headStamp;

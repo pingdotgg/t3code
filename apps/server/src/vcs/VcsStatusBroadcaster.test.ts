@@ -1509,6 +1509,33 @@ describe("VcsStatusBroadcaster", () => {
         yield* TestClock.adjust("5 seconds");
         assert.strictEqual(reads, releasedAt);
       }).pipe(Effect.provide(layerTestFor(state)));
+
+      // Reftable keeps a placeholder HEAD and makes refs/heads a file; only tables.list moves.
+      const reftableGitDir = path.join(dir, "reftable-repo");
+      const tablesList = path.join(reftableGitDir, "reftable", "tables.list");
+      yield* fs.makeDirectory(path.join(reftableGitDir, "reftable"), { recursive: true });
+      yield* fs.makeDirectory(path.join(reftableGitDir, "refs"));
+      yield* fs.writeFileString(path.join(reftableGitDir, "refs", "heads"), "reftable\n");
+      yield* fs.writeFileString(path.join(reftableGitDir, "HEAD"), "ref: refs/heads/.invalid\n");
+      yield* fs.writeFileString(tablesList, "0x01.ref\n");
+      state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
+      state.headPath = path.join(reftableGitDir, "HEAD");
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const branches = yield* Stream.toPull(
+              broadcaster.streamBranchStatus({ cwd: reftableGitDir }),
+            );
+            assert.deepEqual(yield* branches, [{ refName: "main", isRepo: true }]);
+            state.currentLocalStatus = { ...baseLocalStatus, refName: "next" };
+            yield* fs.writeFileString(tablesList + ".lock", "0x02.ref\n");
+            yield* fs.rename(tablesList + ".lock", tablesList);
+            yield* TestClock.adjust("1 second");
+            assert.deepEqual(yield* branches, [{ refName: "next", isRepo: true }]);
+          }),
+        );
+      }).pipe(Effect.provide(layerTestFor(state)));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

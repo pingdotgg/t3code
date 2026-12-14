@@ -1319,9 +1319,10 @@ export const make = Effect.gen(function* () {
     directory: string,
     entry: ".git" | "HEAD" | "tables.list",
     onReady: () => void,
+    followSymbolicRef?: boolean,
   ): ReturnType<typeof fs.watch> =>
     pollMetadata
-      ? pollGitMetadata(fs, path, directory, entry, onReady)
+      ? pollGitMetadata(fs, path, directory, entry, onReady, followSymbolicRef)
       : fs.watch(directory, { onReady });
 
   // `git init` in the terminal calls no RPC, so a plain folder waits for its `.git` to appear.
@@ -1433,7 +1434,12 @@ export const make = Effect.gen(function* () {
         Stream.ensuring(Effect.sync(() => markReady(dir))),
       );
     // Git replaces HEAD by renaming HEAD.lock, which a watch on the file itself would lose.
-    yield* watchGitDirectory(headDirectory, "HEAD", () => markReady(headDirectory)).pipe(
+    yield* watchGitDirectory(
+      headDirectory,
+      "HEAD",
+      () => markReady(headDirectory),
+      reftableDirs.length === 0,
+    ).pipe(
       // On Windows a watch outlives its deleted directory and reports it ~150k times a second.
       Stream.takeUntilEffect((event) =>
         event._tag === "Remove"
