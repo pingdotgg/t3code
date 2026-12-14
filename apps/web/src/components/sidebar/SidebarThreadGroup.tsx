@@ -38,7 +38,7 @@ import {
   UngroupIcon,
 } from "lucide-react";
 import { cn } from "~/lib/utils";
-import { projectIconColorClassName } from "../../projectIconColors";
+import { projectIconSwatchClassName } from "../../projectIconColors";
 import { textDirection } from "~/textDirection";
 import {
   animateSidebarLayoutChanges,
@@ -348,14 +348,19 @@ export function SidebarThreadGroup(props: {
         )}
       >
         <ChevronDownIcon
-          className={cn(
-            "size-3 shrink-0",
-            projectIconColorClassName(threadGroupColor(group.id)),
-            collapsed && "-rotate-90",
-          )}
+          className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
-        <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)}>
-          {group.name}
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span
+            aria-hidden
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              projectIconSwatchClassName(threadGroupColor(group.id)),
+            )}
+          />
+          <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)}>
+            {group.name}
+          </span>
         </span>
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">

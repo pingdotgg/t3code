@@ -679,7 +679,7 @@ function ThreadGroupRail(props: {
       ? { idle: 0.2, active: 0.4 }
       : THREAD_LIST_V2_GROUP_RAIL_LIGHT_OPACITY;
   const opacity = props.groupId
-    ? { idle: baseOpacity.idle + 0.15, active: baseOpacity.active + 0.2 }
+    ? { idle: baseOpacity.idle + 0.2, active: baseOpacity.active + 0.25 }
     : baseOpacity;
   return (
     <View
@@ -744,7 +744,7 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
-  const groupTint = projectIconColorClassNames(threadGroupColor(heading.group.id)).tint;
+  const groupDot = projectIconColorClassNames(threadGroupColor(heading.group.id)).dot;
   const theme = useUniwindTheme();
   const inactiveNameColor = flattenThemeColor(
     themeColorWithAlpha(
@@ -829,21 +829,24 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
             <SymbolView
               name="chevron.down"
               size={12}
-              tintColorClassName={groupTint}
+              tintColorClassName={mutedTint}
               type="monochrome"
               style={{ transform: [{ rotate: heading.collapsed ? "-90deg" : "0deg" }] }}
             />
           </View>
-          <Text
-            className={cn(
-              "min-w-0 flex-1 text-sm font-t3-medium",
-              heading.active && (sidebarPane ? "text-drawer-foreground" : "text-foreground"),
-            )}
-            style={heading.active ? undefined : { color: inactiveNameColor }}
-            numberOfLines={1}
-          >
-            {heading.group.name}
-          </Text>
+          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+            <View className={cn("h-1.5 w-1.5 shrink-0 rounded-full", groupDot)} />
+            <Text
+              className={cn(
+                "min-w-0 flex-1 text-sm font-t3-medium",
+                heading.active && (sidebarPane ? "text-drawer-foreground" : "text-foreground"),
+              )}
+              style={heading.active ? undefined : { color: inactiveNameColor }}
+              numberOfLines={1}
+            >
+              {heading.group.name}
+            </Text>
+          </View>
           {heading.dot ? (
             <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[heading.dot])} />
           ) : null}

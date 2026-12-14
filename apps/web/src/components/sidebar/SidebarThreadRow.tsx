@@ -1840,8 +1840,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 : "text-sidebar-foreground",
               thread.group
                 ? props.activeGroup
-                  ? "opacity-60"
-                  : "opacity-35"
+                  ? "opacity-75"
+                  : "opacity-45"
                 : props.activeGroup
                   ? "opacity-40"
                   : "opacity-20",

@@ -86,6 +86,7 @@ const PROJECT_ICON_COLOR_CLASSES: Record<
     readonly tint: string;
     readonly background: string;
     readonly border: string;
+    readonly dot: string;
   }
 > = {
   gray: {
@@ -93,108 +94,126 @@ const PROJECT_ICON_COLOR_CLASSES: Record<
     tint: "accent-gray-500",
     background: "bg-gray-500/15",
     border: "border-gray-500",
+    dot: "bg-gray-500",
   },
   red: {
     text: "text-red-500",
     tint: "accent-red-500",
     background: "bg-red-500/15",
     border: "border-red-500",
+    dot: "bg-red-500",
   },
   orange: {
     text: "text-orange-500",
     tint: "accent-orange-500",
     background: "bg-orange-500/15",
     border: "border-orange-500",
+    dot: "bg-orange-500",
   },
   amber: {
     text: "text-amber-500",
     tint: "accent-amber-500",
     background: "bg-amber-500/15",
     border: "border-amber-500",
+    dot: "bg-amber-500",
   },
   yellow: {
     text: "text-yellow-500",
     tint: "accent-yellow-500",
     background: "bg-yellow-500/15",
     border: "border-yellow-500",
+    dot: "bg-yellow-500",
   },
   lime: {
     text: "text-lime-500",
     tint: "accent-lime-500",
     background: "bg-lime-500/15",
     border: "border-lime-500",
+    dot: "bg-lime-500",
   },
   green: {
     text: "text-green-500",
     tint: "accent-green-500",
     background: "bg-green-500/15",
     border: "border-green-500",
+    dot: "bg-green-500",
   },
   emerald: {
     text: "text-emerald-500",
     tint: "accent-emerald-500",
     background: "bg-emerald-500/15",
     border: "border-emerald-500",
+    dot: "bg-emerald-500",
   },
   teal: {
     text: "text-teal-500",
     tint: "accent-teal-500",
     background: "bg-teal-500/15",
     border: "border-teal-500",
+    dot: "bg-teal-500",
   },
   cyan: {
     text: "text-cyan-500",
     tint: "accent-cyan-500",
     background: "bg-cyan-500/15",
     border: "border-cyan-500",
+    dot: "bg-cyan-500",
   },
   sky: {
     text: "text-sky-500",
     tint: "accent-sky-500",
     background: "bg-sky-500/15",
     border: "border-sky-500",
+    dot: "bg-sky-500",
   },
   blue: {
     text: "text-blue-500",
     tint: "accent-blue-500",
     background: "bg-blue-500/15",
     border: "border-blue-500",
+    dot: "bg-blue-500",
   },
   indigo: {
     text: "text-indigo-500",
     tint: "accent-indigo-500",
     background: "bg-indigo-500/15",
     border: "border-indigo-500",
+    dot: "bg-indigo-500",
   },
   violet: {
     text: "text-violet-500",
     tint: "accent-violet-500",
     background: "bg-violet-500/15",
     border: "border-violet-500",
+    dot: "bg-violet-500",
   },
   purple: {
     text: "text-purple-500",
     tint: "accent-purple-500",
     background: "bg-purple-500/15",
     border: "border-purple-500",
+    dot: "bg-purple-500",
   },
   fuchsia: {
     text: "text-fuchsia-500",
     tint: "accent-fuchsia-500",
     background: "bg-fuchsia-500/15",
     border: "border-fuchsia-500",
+    dot: "bg-fuchsia-500",
   },
   pink: {
     text: "text-pink-500",
     tint: "accent-pink-500",
     background: "bg-pink-500/15",
     border: "border-pink-500",
+    dot: "bg-pink-500",
   },
   rose: {
     text: "text-rose-500",
     tint: "accent-rose-500",
     background: "bg-rose-500/15",
     border: "border-rose-500",
+    dot: "bg-rose-500",
   },
 };
 
