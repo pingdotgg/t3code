@@ -588,7 +588,22 @@ it.effect(
       yield* sink.write({ events: [{ ...change, id: EventId.make("corrupt") }] }).pipe(Effect.flip);
       assert.equal(yield* sink.latestSequence(), sequence + 2);
       assert.lengthOf(yield* sql`SELECT * FROM history_items`, 2);
-    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+    }).pipe(
+      Effect.provide(
+        Layer.unwrap(
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const dir = yield* fs.makeTempDirectoryScoped({ prefix: "item-history-" });
+            const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
+              Layer.provide(NodeCrypto.layerDigest),
+              Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"))),
+            );
+            return EventSink.layer.pipe(Layer.provideMerge(stores));
+          }),
+        ).pipe(Layer.provide(NodeServices.layer)),
+      ),
+    ),
 );
 
 it.effect(

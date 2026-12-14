@@ -26,6 +26,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type * as Statement from "effect/sql/Statement";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as RcMap from "effect/RcMap";
 import * as Semaphore from "effect/Semaphore";
@@ -761,21 +762,16 @@ const layerBase: Layer.Layer<
               [event.threadId],
             )
             .pipe(
-              // A key may become packed while this batch is waiting for the writer. The
-              // uniqueness trigger aborts the whole write before the normal path restores it.
+              // Migration 140 aborts the batch on a packed key. Another writer may already
+              // have restored the block by the time we retry, so use the trigger's error.
               Effect.catchIf(
                 (error) =>
                   event.type === "turn-item.updated" &&
                   SqlError.isSqlError(error) &&
-                  error.reason._tag === "ConstraintError",
-                (error) =>
-                  event.type === "turn-item.updated"
-                    ? sql`SELECT 1 FROM history_items WHERE turn_item_id = ${event.payload.id}`.pipe(
-                        Effect.flatMap((rows) =>
-                          rows.length ? Effect.succeed(null) : Effect.fail(error),
-                        ),
-                      )
-                    : Effect.fail(error),
+                  error.reason._tag === "ConstraintError" &&
+                  Predicate.hasProperty(error.reason.cause, "message") &&
+                  error.reason.cause.message === "turn item already stored",
+                () => Effect.succeed(null),
               ),
             );
           if (result !== null) return result;
