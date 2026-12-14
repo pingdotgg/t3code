@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a one-off generator script, not app code.
+// oxlint-disable effecttsgo/node-builtin-import -- a one-off generator script, not app code.
 // Writes the custom glyphs src/ui/Icon.tsx draws in place of SF Symbols as bundled SVGs (React
 // Nitro has no runtime SVG), from the same artwork apps/mobile uses: the Tabler icons its iOS
 // AppSymbol swaps in, its BrowserAppIcon, and the Pierre file icons of its file tree and file

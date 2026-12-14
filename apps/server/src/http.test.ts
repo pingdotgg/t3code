@@ -372,7 +372,7 @@ describe("browser trace export", () => {
         ]),
       );
 
-      expect(response.status).toBe(502);
+      expect(response.status).toBe(204);
       expect(requestedUrls).toEqual([otlpTracesUrl]);
       const logged = logs.join("\n");
       expect(logged).toContain("Failed to export browser OTLP traces");

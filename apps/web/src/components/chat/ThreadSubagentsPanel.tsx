@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import {
+  sideThreadComposer,
+  sideThreadKindOf,
+  type SideThreadOpenIntent,
+} from "@t3tools/client-runtime/side-thread";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   formatSubagentDisplayTitle,
@@ -44,6 +48,7 @@ import { createContext, Fragment, use, useState, type ReactNode } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
+import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -112,7 +117,7 @@ interface PanelCtxValue {
   readonly stoppingId: string | null;
   readonly canOperate: boolean;
   readonly canOperateWorkflow: boolean;
-  readonly openInPanel: (threadId: ThreadId) => void;
+  readonly openSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly openInMain: (threadId: ThreadId) => void;
   readonly stopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
 }
@@ -405,21 +410,7 @@ function RemoteSubagentRow(props: {
           ) : null
         }
         updatedAt={!row.active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null}
-        triggerProps={
-          opener
-            ? trigger(
-                (intent) =>
-                  opener.open(
-                    intent === "main" || intent === "alternate"
-                      ? "main"
-                      : opener.mode === "linked"
-                        ? "panel"
-                        : "primary",
-                  ),
-                { panel: opener.mode === "linked" },
-              )
-            : null
-        }
+        triggerProps={opener ? trigger(opener.open, { panel: opener.mode === "linked" }) : null}
         tooltip={
           <TooltipPopup side="left">
             <span className="block font-medium">{title}</span>
@@ -517,11 +508,7 @@ function SubagentRowItem(props: {
       ? stopTarget.input.subagentId
       : (childThreadId ?? subagent?.id ?? row.key);
   const openTrigger = (id: ThreadId | null) =>
-    id !== null
-      ? trigger((intent) =>
-          intent === "main" || intent === "alternate" ? ctx.openInMain(id) : ctx.openInPanel(id),
-        )
-      : null;
+    id !== null ? trigger((intent) => ctx.openSideThread(id, intent)) : null;
   const openDot = (id: ThreadId | null) =>
     id !== null && ctx.openSurfaceIds.has(`thread:${id}`) ? (
       <span className="size-1.5 shrink-0 rounded-full bg-primary/70" />
@@ -943,9 +930,18 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           stoppingId,
           canOperate,
           canOperateWorkflow,
-          openInPanel: (targetThreadId) => {
-            useRightPanelStore.getState().openThread(threadRef, targetThreadId);
-            focusOpenedPanelThread(threadRef, targetThreadId);
+          openSideThread: (targetThreadId, intent) => {
+            const target = openSideThread({
+              threadRef: scopeThreadRef(environmentId, targetThreadId),
+              panelRef: threadRef,
+              intent,
+              navigate: (ref) =>
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: buildThreadRouteParams(ref),
+                }),
+            });
+            if (target === "panel") focusOpenedPanelThread(threadRef, targetThreadId);
           },
           openInMain,
           stopTarget: (stopKey, target) => void stopTarget(stopKey, target),

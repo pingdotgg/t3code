@@ -9,19 +9,6 @@
     "erasableSyntaxOnly": false,
     "jsx": "react-jsx",
     "lib": ["ESNext", "DOM"],
-    "plugins": [
-      {
-        "name": "@effect/language-service",
-        // Severities deep-merge with tsconfig.effect.json; like apps/mobile, the UI has no Effect platform layer.
-        "diagnosticSeverity": {
-          "globalDate": "off",
-          "globalConsole": "off",
-          "globalRandom": "off",
-          "globalTimers": "off",
-          "globalFetch": "off"
-        }
-      }
-    ],
     "types": []
   },
   "include": ["src", "scripts"]
