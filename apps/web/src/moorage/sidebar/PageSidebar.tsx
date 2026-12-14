@@ -44,7 +44,7 @@ export function PageSidebarSwitch({ children }: { readonly children: ReactNode }
           <SidebarContent className="min-h-full">
             <div ref={setSlot} className="flex flex-col" />
           </SidebarContent>
-          <SidebarChromeFooter />
+          <SidebarChromeFooter isElectron={isElectron} />
         </>
       ) : null}
       {starting ? (

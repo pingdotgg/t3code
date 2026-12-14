@@ -26,7 +26,8 @@ import { Input } from "~/components/ui/input";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
-import { AddProjectDialog, CrumbIcon } from "./Crumbs";
+import { AddProjectDialog } from "./AddProjectDialog";
+import { CrumbIcon } from "./Crumbs";
 import type { ProductEntry, ProjectEntry } from "./data";
 import { repositoryKey, repositoryLabel } from "./repository";
 import {
