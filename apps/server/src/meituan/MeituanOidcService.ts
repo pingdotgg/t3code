@@ -141,13 +141,20 @@ function renderCallbackHtml(ok: boolean, message: string): string {
 </html>`;
 }
 
+export interface MeituanOidcSessionSnapshot {
+  readonly authenticated: boolean;
+  readonly modifiedAt: number | null;
+}
+
 export interface MeituanOidcServiceShape {
+  readonly readStatus: Effect.Effect<MeituanOidcSessionSnapshot>;
   readonly refreshRootSession: Effect.Effect<boolean>;
   readonly tokenExchange: (
     audience: string,
     options?: { readonly forceRefresh?: boolean },
   ) => Effect.Effect<string | null>;
   readonly invalidateAudience: (audience: string) => Effect.Effect<void>;
+  readonly syncMcmToken: Effect.Effect<boolean>;
   readonly startLoginSession: Effect.Effect<MeituanOidcLoginSession, MeituanOidcError, Scope.Scope>;
   readonly fetchWithMtcurl: (
     input: MeituanOidcMtcurlFetchInput,
@@ -159,9 +166,11 @@ export class MeituanOidcService extends Context.Reference<MeituanOidcServiceShap
   "t3/meituan/MeituanOidcService",
   {
     defaultValue: () => ({
+      readStatus: Effect.succeed({ authenticated: false, modifiedAt: null }),
       refreshRootSession: Effect.succeed(false),
       tokenExchange: () => Effect.succeed(null),
       invalidateAudience: () => Effect.void,
+      syncMcmToken: Effect.succeed(false),
       startLoginSession: Effect.fail(
         new MeituanOidcError({
           detail: "Meituan OIDC service is not configured on this environment.",
@@ -647,6 +656,43 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       ),
   );
 
+  const readStatus = readStored().pipe(
+    Effect.map((stored): MeituanOidcSessionSnapshot => {
+      const authenticated = Boolean(stored?.access_token?.trim() || stored?.refresh_token?.trim());
+      return {
+        authenticated,
+        modifiedAt:
+          authenticated && typeof stored?.modified_at === "number" ? stored.modified_at : null,
+      };
+    }),
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+  );
+
+  const syncMcmToken = Effect.gen(function* () {
+    const mcmPath = yield* resolveCommandPath("mcm", { env: hostEnv }).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (!mcmPath) return false;
+    const token = yield* tokenExchange(MEITUAN_OIDC_AUDIENCE_MCM, { forceRefresh: true }).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (!token) return false;
+    const invocation = yield* resolveCliNode(mcmPath, ["login", "--token", token], hostEnv).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const result = yield* runner
+      .run({
+        command: invocation?.command ?? mcmPath,
+        args: invocation?.args ?? ["login", "--token", token],
+        cwd,
+        timeout: "20 seconds",
+        ...(invocation?.env ? { env: invocation.env } : {}),
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+    return result !== null && result.code === 0 && !result.timedOut;
+  }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
+
   const keepaliveTick = Effect.fn("MeituanOidcService.keepaliveTick")(
     function* () {
       const saved = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -666,7 +712,7 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
           const invocation = yield* resolveCliNode(mcmPath, ["refresh"], hostEnv).pipe(
             Effect.orElseSucceed(() => null),
           );
-          yield* runner
+          const refreshed = yield* runner
             .run({
               command: invocation?.command ?? mcmPath,
               args: invocation?.args ?? ["refresh"],
@@ -674,7 +720,10 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
               timeout: "20 seconds",
               ...(invocation?.env ? { env: invocation.env } : {}),
             })
-            .pipe(Effect.ignoreCause({ log: true }));
+            .pipe(Effect.orElseSucceed(() => null));
+          if (!refreshed || refreshed.code !== 0 || refreshed.timedOut) {
+            yield* syncMcmToken.pipe(Effect.ignoreCause({ log: true }));
+          }
         }
       }
     },
@@ -696,9 +745,11 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
   });
 
   return {
+    readStatus,
     refreshRootSession,
     tokenExchange,
     invalidateAudience,
+    syncMcmToken,
     startLoginSession,
     fetchWithMtcurl,
     startKeepalive,

@@ -1,4 +1,5 @@
 import * as UsageLimitLogin from "./usage/UsageLimitLoginService.ts";
+import * as MeituanOidcLogin from "./meituan/MeituanOidcLoginService.ts";
 import * as WechatBridge from "./communication/WechatBridge.ts";
 import * as WechatClient from "./communication/WechatClient.ts";
 import * as DaxiangMessages from "./communication/DaxiangMessageService.ts";
@@ -1609,7 +1610,7 @@ const layerMakeServer = Layer.unwrap(
             Layer.provide(DaxiangMessages.layer),
           ),
         ),
-        Layer.provide(UsageLimitLogin.layer),
+        Layer.provide(Layer.mergeAll(UsageLimitLogin.layer, MeituanOidcLogin.layer)),
         Layer.provide(ServerBrowser.layer.pipe(Layer.provide(PreviewAgentActivity.layer))),
         Layer.provide(WebExtensionBackend.layer),
         Layer.provide(ExternalChromiumBackend.layer),

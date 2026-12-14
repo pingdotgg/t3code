@@ -321,6 +321,24 @@ it.effect("offers direct Dumbo installation using Node 20 instead of the first n
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("offers direct mtskills installation using Node 20", () =>
+  Effect.gen(function* () {
+    const { installer, bin, root, calls } = yield* fixture({ binaries: ["npm"], legacyNode: true });
+    const tool = yield* installer.inspectMeituan("mtskills");
+    assert.strictEqual(tool.status, "missing");
+    assert.isNotNull(tool.command);
+    const plan = yield* installer.inspect("mtskills");
+    assert.strictEqual(plan.executable, `${bin}/node`);
+    assert.ok(plan.args.includes(root));
+    assert.strictEqual(yield* installer.install(plan), "installed");
+    assert.ok(
+      calls
+        .find((call) => call.operation.endsWith("install"))
+        ?.args.includes("@mtfe/mtskills@2.44.0"),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("reports a nonzero installer exit without exposing process output", () =>
   Effect.gen(function* () {
     const { installer } = yield* fixture({ binaries: ["apt-get"], installExit: 17 });

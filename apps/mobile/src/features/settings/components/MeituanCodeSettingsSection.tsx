@@ -183,18 +183,20 @@ export function MeituanCodeSettingsSection(props: {
             onPress={() => void save()}
           />
           {!authenticated || pending ? (
-            <SettingsRow
-              icon="person.crop.circle"
-              label={t(pending ? "Cancel sign-in" : "Sign in")}
-              disabled={!canSignIn || busy || (!pending && item?.status !== "available")}
-              onPress={() => void request()}
-            />
+            <>
+              <SettingsRow
+                icon="person.crop.circle"
+                label={t(pending ? "Cancel sign-in" : "Sign in")}
+                disabled={!canSignIn || busy || (!pending && item?.status !== "available")}
+                onPress={() => void request()}
+              />
+              <View className="px-4 py-3">
+                <Text className="text-sm text-foreground-muted">
+                  {t("Browser SSO opens on the server. Complete sign-in on that computer.")}
+                </Text>
+              </View>
+            </>
           ) : null}
-          <View className="px-4 py-3">
-            <Text className="text-sm text-foreground-muted">
-              {t("Browser SSO opens on the server. Complete sign-in on that computer.")}
-            </Text>
-          </View>
         </>
       ) : null}
     </SettingsSection>

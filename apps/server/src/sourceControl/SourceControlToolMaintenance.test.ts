@@ -508,7 +508,7 @@ it.effect("shares overlapping scans by group but reruns an explicit refresh afte
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(refresh);
       yield* Fiber.join(mounted);
-      const ids = ["git", "github", "mcm", "meituan", "mtskills", "ones2"];
+      const ids = ["dumbo-web", "git", "github", "mcm", "meituan", "mtskills", "ones2"];
       assert.deepStrictEqual(calls.toSorted(), ids);
       yield* service.refresh;
       assert.deepStrictEqual(calls.toSorted(), [...ids, ...ids].toSorted());
@@ -589,6 +589,7 @@ it.effect("reports inspection failures as unknown rather than a missing executab
     assert.deepStrictEqual(inspected.toSorted(), ["git", "github", "meituan"]);
     const meituanResult = Option.getOrThrow(yield* Stream.runHead(service.meituanChanges));
     assert.deepStrictEqual(inspected.toSorted(), [
+      "dumbo-web",
       "git",
       "github",
       "mcm",
@@ -602,7 +603,7 @@ it.effect("reports inspection failures as unknown rather than a missing executab
     );
     assert.deepStrictEqual(
       meituanResult.map((tool) => tool.id).toSorted(),
-      ["mcm", "mtskills", "ones2"].toSorted(),
+      ["dumbo-web", "mcm", "mtskills", "ones2"].toSorted(),
     );
     assert.ok(
       [...result, ...meituanResult].every(

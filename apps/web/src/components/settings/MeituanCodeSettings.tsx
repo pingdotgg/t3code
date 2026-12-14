@@ -209,9 +209,11 @@ export function MeituanCodeSettings(props: {
           </Button>
         </div>
       </div>
-      <p className="text-xs text-muted-foreground">
-        {t("Browser SSO opens on the server. Complete sign-in on that computer.")}
-      </p>
+      {!authenticated || pending ? (
+        <p className="text-xs text-muted-foreground">
+          {t("Browser SSO opens on the server. Complete sign-in on that computer.")}
+        </p>
+      ) : null}
       {errorMessage ? (
         <p role="alert" className="text-xs text-destructive">
           {t(errorMessage)}

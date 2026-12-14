@@ -46,7 +46,7 @@ const MEITUAN_DEFINITIONS = {
 } as const;
 
 const isMeituanMaintenanceTool = (id: SourceControlToolId) =>
-  isRequirementCli(id) || id === "dumbo-web";
+  isRequirementCli(id) || id === "dumbo-web" || id === "mtskills";
 const definitionFor = (id: SourceControlToolId) =>
   isMeituanMaintenanceTool(id) ? MEITUAN_DEFINITIONS[id] : DEFINITIONS[id];
 export const sourceControlToolLabel = (id: SourceControlToolId) => definitionFor(id).label;
@@ -70,11 +70,7 @@ export function isMeituanToolEnabled(
     | undefined,
 ) {
   if (id === "mtskills") return settings?.meituanIntegrationEnabled === true;
-  if (id === "dumbo-web")
-    return (
-      isMeituanServiceEnabled(settings, "daxiang") &&
-      settings?.daxiang?.approvalMonitor?.enabled === true
-    );
+  if (id === "dumbo-web") return isMeituanServiceEnabled(settings, "daxiang");
   return isMeituanServiceEnabled(settings, "requirements");
 }
 
@@ -400,7 +396,7 @@ const make = Effect.gen(function* () {
       const binary = executable || definition.executable;
       if (isRequirementCli(id) && binary === definition.executable)
         return yield* readRequirementTool(id);
-      if (id === "dumbo-web" && binary === definition.executable)
+      if ((id === "dumbo-web" || id === "mtskills") && binary === definition.executable)
         return { ...(yield* readPlan(id)).tool, id };
       const executablePath = yield* binary.includes("/") || binary.includes("\\")
         ? resolveCommandPath(binary, { env })

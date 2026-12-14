@@ -110,6 +110,12 @@ import {
   PullRequestSendReviewLinkInput,
 } from "./communication.ts";
 import {
+  MeituanOidcMutation,
+  MeituanOidcMutationResult,
+  MeituanOidcRpcError,
+  MeituanOidcStatus,
+} from "./meituanOidc.ts";
+import {
   BranchIssuesInput,
   BranchIssuesResult,
   BranchIssueDetailInput,
@@ -948,6 +954,8 @@ export const WS_METHODS = {
   wechatSend: "wechat.send",
   daxiangApprovalSubscribe: "daxiangApproval.subscribe",
   daxiangApprovalMutate: "daxiangApproval.mutate",
+  meituanOidcSubscribe: "meituanOidc.subscribe",
+  meituanOidcMutate: "meituanOidc.mutate",
   pullRequestsLabelCandidates: "pullRequests.labelCandidates",
   pullRequestsSetLabels: "pullRequests.setLabels",
 
@@ -1954,6 +1962,17 @@ const WsDaxiangApprovalMutateRpc = Rpc.make(WS_METHODS.daxiangApprovalMutate, {
   payload: DaxiangApprovalMutation,
   success: DaxiangApprovalMutationResult,
   error: Schema.Union([DaxiangApprovalError, EnvironmentAuthorizationError]),
+});
+const WsMeituanOidcSubscribeRpc = Rpc.make(WS_METHODS.meituanOidcSubscribe, {
+  payload: Schema.Struct({}),
+  success: MeituanOidcStatus,
+  error: Schema.Union([MeituanOidcRpcError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+const WsMeituanOidcMutateRpc = Rpc.make(WS_METHODS.meituanOidcMutate, {
+  payload: MeituanOidcMutation,
+  success: MeituanOidcMutationResult,
+  error: Schema.Union([MeituanOidcRpcError, EnvironmentAuthorizationError]),
 });
 const WsPullRequestsSendReviewLinkRpc = Rpc.make(WS_METHODS.pullRequestsSendReviewLink, {
   payload: PullRequestSendReviewLinkInput,
@@ -3520,6 +3539,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsWechatSendRpc,
   WsDaxiangApprovalSubscribeRpc,
   WsDaxiangApprovalMutateRpc,
+  WsMeituanOidcSubscribeRpc,
+  WsMeituanOidcMutateRpc,
   WsPullRequestsLabelCandidatesRpc,
   WsPullRequestsSetLabelsRpc,
   WsSourceControlLookupRepositoryRpc,

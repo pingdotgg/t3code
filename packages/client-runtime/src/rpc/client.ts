@@ -14,6 +14,7 @@ import {
   type EnvironmentId,
   type ClientGuardedRpcTag,
   type DaxiangApprovalState,
+  type MeituanOidcStatus,
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -75,6 +76,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.meituanToolsSubscribe
   | typeof WS_METHODS.wechatSubscribe
   | typeof WS_METHODS.daxiangApprovalSubscribe
+  | typeof WS_METHODS.meituanOidcSubscribe
   | typeof WS_METHODS.skillsSubscribe
   | typeof WS_METHODS.providerAuthSubscribe
   | typeof WS_METHODS.providerInstallSubscribe
@@ -684,6 +686,32 @@ export const subscribeDaxiangApproval = (
         ),
       ),
     retryingDaxiangApproval,
+  );
+
+const retryingMeituanOidc: { retryValue: MeituanOidcStatus } = {
+  retryValue: {
+    status: "unauthenticated",
+    modifiedAt: null,
+    error: null,
+  },
+};
+export const subscribeMeituanOidc = (
+  input: EnvironmentRpcInput<typeof WS_METHODS.meituanOidcSubscribe>,
+) =>
+  subscribeDynamicMapped(
+    WS_METHODS.meituanOidcSubscribe,
+    () => Effect.succeed(input),
+    (session, _input, stream) =>
+      Stream.unwrap(
+        sessionCapabilities(session).pipe(
+          Effect.map((capabilities) =>
+            capabilities.meituanOidcAuth === true
+              ? stream
+              : Stream.succeed(retryingMeituanOidc.retryValue),
+          ),
+        ),
+      ),
+    retryingMeituanOidc,
   );
 
 export const subscribeVcsBranch = (
