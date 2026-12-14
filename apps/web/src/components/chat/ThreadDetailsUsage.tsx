@@ -137,13 +137,15 @@ export function ThreadDetailsUsage({
     {},
     CollapsedLimitGroups,
   );
-  // The old array implicitly marked every other visible group as open.
-  const collapsed = isLegacyCollapsed(saved)
-    ? Object.fromEntries([
-        ...groups.map(({ key }) => [key, false] as const),
-        ...saved.map((key) => [key, true] as const),
-      ])
-    : saved;
+  function collapsedGroups(value: typeof saved) {
+    if (!isLegacyCollapsed(value)) return value;
+    // The old array implicitly marked every other visible group as open.
+    return Object.fromEntries([
+      ...groups.map(({ key }) => [key, false] as const),
+      ...value.map((key) => [key, true] as const),
+    ]);
+  }
+  const collapsed = collapsedGroups(saved);
   if (!resolved && quotas.length === 0) return null;
 
   return (
@@ -190,7 +192,9 @@ export function ThreadDetailsUsage({
             <Collapsible
               key={key}
               open={!(collapsed[key] ?? Boolean(weekly))}
-              onOpenChange={(open) => setCollapsed({ ...collapsed, [key]: !open })}
+              onOpenChange={(open) =>
+                setCollapsed((current) => ({ ...collapsedGroups(current), [key]: !open }))
+              }
               className="col-span-3 min-w-0"
             >
               <CollapsibleTrigger render={<ThreadDetailsControl />} className="group/limits">
