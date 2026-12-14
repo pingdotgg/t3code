@@ -168,9 +168,7 @@ describe("presentConnectionDiagnosis", () => {
       ),
       "relay",
     );
-    expect(missingViaRelay?.headline).toBe(
-      "Cue on Mac mini did not receive this device's sign-in",
-    );
+    expect(missingViaRelay?.headline).toBe("Cue on Mac mini did not receive this device's sign-in");
     expect(missingViaRelay?.steps.join(" ")).toContain("sign out of Cue Connect and sign in again");
     expect(missingViaRelay?.steps.join(" ")).not.toContain("pair");
 
@@ -188,9 +186,7 @@ describe("presentConnectionDiagnosis", () => {
       ),
       "direct",
     );
-    expect(proofRejected?.headline).toBe(
-      "Cue on Mac mini rejected this device's sign-in proof",
-    );
+    expect(proofRejected?.headline).toBe("Cue on Mac mini rejected this device's sign-in proof");
     expect(proofRejected?.steps.join(" ")).not.toContain("expired or was revoked");
     expect(proofRejected?.steps.join(" ")).toContain("pair this device again");
 

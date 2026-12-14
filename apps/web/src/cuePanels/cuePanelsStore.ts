@@ -182,11 +182,7 @@ export function subscribeCuePanels(listener: () => void): () => void {
 }
 
 export function useCuePanelsState(): CuePanelsState {
-  const snapshot = useSyncExternalStore(
-    subscribeCuePanels,
-    getCuePanelsState,
-    () => INITIAL_STATE,
-  );
+  const snapshot = useSyncExternalStore(subscribeCuePanels, getCuePanelsState, () => INITIAL_STATE);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures initial panel snapshot loads once mounted on browser
   useEffect(() => {
     if (!snapshot.loaded) {

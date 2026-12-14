@@ -227,7 +227,10 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
       Effect.mapError(
         (cause) =>
-          new CliUpdateError({ reason: `Could not record the cue launcher at ${launcher}.`, cause }),
+          new CliUpdateError({
+            reason: `Could not record the cue launcher at ${launcher}.`,
+            cause,
+          }),
       ),
     );
 

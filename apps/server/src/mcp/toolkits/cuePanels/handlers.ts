@@ -51,13 +51,15 @@ export const layer = McpToolAccess.toLayer(CuePanelsToolkit, {
     Effect.gen(function* () {
       yield* check;
       const service = yield* CuePanels.CuePanelsService;
-      const deleted = yield* service.deletePanel(id).pipe(
-        Effect.catchTag("CuePanelValidationError", (error) =>
-          Effect.fail(
-            new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+      const deleted = yield* service
+        .deletePanel(id)
+        .pipe(
+          Effect.catchTag("CuePanelValidationError", (error) =>
+            Effect.fail(
+              new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+            ),
           ),
-        ),
-      );
+        );
       return { id, deleted };
     }),
   ),

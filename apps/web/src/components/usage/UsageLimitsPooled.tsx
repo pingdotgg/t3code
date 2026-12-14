@@ -699,8 +699,8 @@ type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
   return link.url === CHATGPT_USAGE_URL ? (
     <T>
-      Cue cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex
-      CLI subscription login to see limits here.
+      Cue cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI
+      subscription login to see limits here.
     </T>
   ) : (
     (link.message ?? null)

@@ -4249,7 +4249,10 @@ const make = Effect.gen(function* () {
       // Older linked peers send 50 s wait slices and treat invalid_request as terminal.
       const timeoutMs =
         scope.client?.linked === true
-          ? Math.min(MAX_WAIT_TIMEOUT_MS, Math.max(1, requestedTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS))
+          ? Math.min(
+              MAX_WAIT_TIMEOUT_MS,
+              Math.max(1, requestedTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
+            )
           : // Cue: Claude/Codex callers may wait up to their longer cap.
             waitCapMs > MAX_WAIT_TIMEOUT_MS &&
               requestedTimeoutMs !== undefined &&

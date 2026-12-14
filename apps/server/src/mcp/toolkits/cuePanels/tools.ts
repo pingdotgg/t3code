@@ -31,7 +31,9 @@ const CuePanelListTool = Tool.make("cue_panel_list", {
     "List Cue's custom right-sidebar panels in ~/.cue/panels and return the panel guide (AGENTS.md) and window.cue bridge TypeScript definitions. Call before `cue_panel_write`.",
   parameters: Schema.Struct({
     includeGuide: Schema.optionalKey(
-      Schema.Boolean.annotate({ description: "Include AGENTS.md and cue-panel.d.ts (default true)." }),
+      Schema.Boolean.annotate({
+        description: "Include AGENTS.md and cue-panel.d.ts (default true).",
+      }),
     ),
   }),
   success: Schema.Struct({
@@ -50,11 +52,14 @@ const CuePanelWriteTool = Tool.make("cue_panel_write", {
   description:
     "Create or update a hot-reloading custom right-sidebar panel in ~/.cue/panels/<id>/. Only call when the user asks for a custom Cue panel.",
   parameters: Schema.Struct({
-    id: Schema.String.annotate({ description: "Lowercase panel slug (/^[a-z0-9][a-z0-9-]{0,47}$/)." }),
+    id: Schema.String.annotate({
+      description: "Lowercase panel slug (/^[a-z0-9][a-z0-9-]{0,47}$/).",
+    }),
     title: Schema.String.annotate({ description: "Tab title shown in Cue's right panel." }),
     description: Schema.optionalKey(Schema.String),
     html: Schema.String.annotate({
-      description: "Self-contained index.html rendered in Cue's sandboxed panel iframe with window.cue bridge.",
+      description:
+        "Self-contained index.html rendered in Cue's sandboxed panel iframe with window.cue bridge.",
     }),
   }),
   success: PanelSummarySchema,
