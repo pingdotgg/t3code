@@ -4053,7 +4053,56 @@
       }
     ]
   ],
-  "95937b8d260b6a03": [["timeLeft"], " % des Zeitfensters übrig"],
+  "b3f11f03195b5d6b": "Wöchentlich",
+  "e55b6868eba798d4": "Sitzung",
+  "9cdef6d684681d39": "Monatlich",
+  "bc16681dd895f297": [["ready"], " von ", ["total"], " jetzt bereit"],
+  "1d3c43da6f19c73b": "Aktualisierung nötig",
+  "e3850871b1b234e2": "Unvollständige Daten",
+  "fc18083961f52b71": "Einige Modelle verfügbar",
+  "2b6ecc8373491465": ["Limit für ", ["limit"], " erreicht"],
+  "9977241166f6d901": "Jetzt bereit",
+  "8d5e528dbc9f8bd6": [["percent"], " % gesperrt"],
+  "6fbe3421e2527dd8": "Zeitpunkt der Rücksetzung unbekannt",
+  "c869bd16674a6906": [["ready"], " bereit · ", ["blocked"], " gesperrt"],
+  "c56ece1ac6850be6": [["current"], " von ", ["accounts"], " melden Daten"],
+  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " bereit"],
+  "c89b3fb569acc63f": [["current"], " von ", ["accounts"], " aktuell"],
+  "d6139ba34dc6f626": [["percent"], " % verfügbar"],
+  "ccef55b7b4072319": [["amount"], " von ", ["capacity"], " ", ["plan"], "-Einheiten"],
+  "de16fd676666f667": [["amount"], "× das volle Kontingent"],
+  "306dd5e42c1a131d": "Nach Tarif gewichtet",
+  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " aktuell"],
+  "97c571f70aed6998": "Letzte Meldung",
+  "0f0acb687c7477c6": ["Freigabe ", ["time"]],
+  "5fa0a44d11531c75": "Freigabezeit unbekannt",
+  "4bf6211e5871f29b": ["Auffüllung ", ["time"]],
+  "6bbf019322d4310a": "Limit von 0 $",
+  "bb6aa9672acc773d": "Rücksetzung später als üblich",
+  "864a3c4e018e6a72": "Wenig übrig",
+  "ee52e0a89639448b": "Verbrauch zu hoch",
+  "5cbeab7bc06cd98b": "Freigabe",
+  "9119efe941b9fc8c": "Gesperrt",
+  "276acd81f29d4716": "Vergangene Zeit",
+  "167d2f02c9a0f1d7": "Verbleibende Zeit",
+  "bf936b6d699babfd": [["provider"], " · Zeitplan"],
+  "52e452daee895624": "Zeitplan",
+  "5eb8c8980296dbfb": "Als Nächstes",
+  "1457610d73b621a6": "Ohne weiteren Verbrauch",
+  "b1f90e0f1b4b84fc": "Pool-Mittelwert",
+  "380fb413605f5c81": "Konto suchen",
+  "8f9fffc1bb483d73": [["count"], " Geräte"],
+  "194095a54a185d97": ["Neueste Daten von ", ["machine"]],
+  "ccb97879b506c43f": "Keine passenden Konten",
+  "e8a75e18a8125e39": ["Alle ", ["count"], " Konten anzeigen"],
+  "87d200a35fe8a47f": "E-Mail-Adressen ausblenden",
+  "1c398ff47bd0c86e": "E-Mail-Adressen anzeigen",
+  "77b53011404ee47b": "Verbraucht",
+  "4dfd4d0da31e7372": "Verbleibend",
+  "b56f8aa608e67c48": "Rücksetzung um",
+  "ea9e126a6642207e": "Countdown",
+  "82a7e6d3551f8e04": "Gezählt",
+  "56391cb324474b10": "Weitere Messung",
   "5994784ab1680709": "Wird verwendet…",
   "490557ab1227b83b": "Ein Reset-Guthaben verwenden?",
   "29178d667d6088bb": "Guthaben verwenden",
@@ -13185,65 +13234,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Erlauben",
   "25c7d7571a5d3ccf": "Nicht erlauben",
-  "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], " % übrig"],
-  "10dd7f02db88e9bd": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    " % übrig, ",
-    ["timeLeft"],
-    " % des Zeitfensters übrig"
-  ],
   "94cdb67e3a37baf6": "Kontodetails anzeigen",
-  "4dc2eff55b627972": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    " % übrig, ",
-    ["resetsIn"],
-    ", ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " Reset-Guthaben angespart"],
-        "other": [["credits"], " Reset-Guthaben angespart"]
-      }
-    ]
-  ],
-  "b25a746a5575150c": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    " % übrig, ",
-    ["resetsIn"]
-  ],
-  "c305b8ae86a6c84e": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    " % übrig, ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " Reset-Guthaben angespart"],
-        "other": [["credits"], " Reset-Guthaben angespart"]
-      }
-    ]
-  ],
   "d0fa717d49d42313": "Konto-E-Mail ausblenden",
   "9028c87074e02483": "Konto-E-Mail anzeigen",
   "ef6f24ec951d5f6b": [
@@ -13260,30 +13251,6 @@
       "v": "v"
     },
     " % übrig"
-  ],
-  "1d5449700a1a967e": [
-    "Zurückgesetzt",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d0c561575b60fb4c": [
-    "Gleichmäßiges Tempo: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " % sollten jetzt übrig sein"
-  ],
-  "f0dc6d49a7bbbd01": [
-    "Stellt ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " % des Kontingents wieder her"
   ],
   "427c46cf712e8cb6": "Reset-Guthaben",
   "79846f578813afa9": "Kontobezeichnung ausblenden",
@@ -14089,64 +14056,6 @@
     },
     "% verbraucht"
   ],
-  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], " % verbraucht"],
-  "97ae0f5d60afd341": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    " % verbraucht, ",
-    ["timeLeft"],
-    " % des Zeitfensters übrig"
-  ],
-  "9bf9b364249a5911": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    " % verbraucht, ",
-    ["resetsIn"],
-    ", ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " Reset-Guthaben angespart"],
-        "other": [["credits"], " Reset-Guthaben angespart"]
-      }
-    ]
-  ],
-  "de9f2cc636afcbcc": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    " % verbraucht, ",
-    ["resetsIn"]
-  ],
-  "e5335fa1b7001d1d": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    " % verbraucht, ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " Reset-Guthaben angespart"],
-        "other": [["credits"], " Reset-Guthaben angespart"]
-      }
-    ]
-  ],
   "1eeeba74738311e6": "verbrauchte nutzung anzeigen",
   "772245fdd12318ab": "nutzungsbalken",
   "71c594e13438765f": "balkenrichtung",
@@ -14156,14 +14065,6 @@
   "d3763974939986f2": "prozent",
   "0f31682a17c49180": [["used"], " % verbraucht"],
   "c7f781342da64658": ["Gleichmäßiges Tempo: jetzt ", ["elapsed"], " % verbraucht"],
-  "e38451cf750023a4": [
-    "Gleichmäßiges Tempo: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " % sollten jetzt verbraucht sein"
-  ],
   "675ace56292fd9f2": "Nach Projekt filtern",
   "291741e84bb0c0fd": "Bildanhänge skalieren",
   "602d54948e55dfc7": "Angehängte Bilder an der längsten Seite auf höchstens 2000px skalieren. Deaktivieren, um die Originalgröße bis 10 MB beizubehalten; manche Anbieter lehnen sehr große Bilder in langen Threads ab.",
