@@ -15344,5 +15344,16 @@
   "6e597eeb80483dda": "Edytuj od tego miejsca",
   "a68d5d74846411f7": "Skompaktuj kontekst",
   "5140d02126c7be94": ["Okno kontekstu: użyto ", ["used"], " tokenów"],
-  "2d6b69433d8adfb7": ["Okno kontekstu: użyto ", ["percentage"]]
+  "2d6b69433d8adfb7": ["Okno kontekstu: użyto ", ["percentage"]],
+  "bc180ba81f137d59": "Dostępna aktualizacja",
+  "a9d73a1807a251bd": [
+    "Wersja ",
+    ["version"],
+    " jest dostępna. Pobrać plik APK? Po zakończeniu pobierania otwórz go, aby zainstalować."
+  ],
+  "2efa6624aa4c15b6": [
+    "Wersja ",
+    ["version"],
+    " nie jest kompilacją forka, więc nie może sprawdzać aktualizacji."
+  ]
 }

@@ -14241,5 +14241,16 @@
   "6e597eeb80483dda": "Editar desde aquí",
   "a68d5d74846411f7": "Compactar contexto",
   "5140d02126c7be94": ["Ventana de contexto: ", ["used"], " tokens usados"],
-  "2d6b69433d8adfb7": ["Ventana de contexto: ", ["percentage"], " usado"]
+  "2d6b69433d8adfb7": ["Ventana de contexto: ", ["percentage"], " usado"],
+  "bc180ba81f137d59": "Actualización disponible",
+  "a9d73a1807a251bd": [
+    "La versión ",
+    ["version"],
+    " está disponible. ¿Descargar el APK? Ábrelo cuando termine la descarga para instalarlo."
+  ],
+  "2efa6624aa4c15b6": [
+    "La versión ",
+    ["version"],
+    " no es una compilación del fork, así que no puede buscar actualizaciones."
+  ]
 }

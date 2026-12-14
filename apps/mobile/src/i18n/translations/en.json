@@ -14008,5 +14008,16 @@
   "6e597eeb80483dda": "Edit from here",
   "a68d5d74846411f7": "Compact context",
   "5140d02126c7be94": ["Context window ", ["used"], " tokens used"],
-  "2d6b69433d8adfb7": ["Context window ", ["percentage"], " used"]
+  "2d6b69433d8adfb7": ["Context window ", ["percentage"], " used"],
+  "bc180ba81f137d59": "Update available",
+  "a9d73a1807a251bd": [
+    "Version ",
+    ["version"],
+    " is available. Download the APK? Open it when the download finishes to install it."
+  ],
+  "2efa6624aa4c15b6": [
+    "Version ",
+    ["version"],
+    " is not a fork build, so it cannot check for updates."
+  ]
 }

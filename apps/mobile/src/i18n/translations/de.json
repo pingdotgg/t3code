@@ -14278,5 +14278,16 @@
   "6e597eeb80483dda": "Ab hier bearbeiten",
   "a68d5d74846411f7": "Kontext komprimieren",
   "5140d02126c7be94": ["Kontextfenster: ", ["used"], " Tokens verwendet"],
-  "2d6b69433d8adfb7": ["Kontextfenster: ", ["percentage"], " verwendet"]
+  "2d6b69433d8adfb7": ["Kontextfenster: ", ["percentage"], " verwendet"],
+  "bc180ba81f137d59": "Update verfügbar",
+  "a9d73a1807a251bd": [
+    "Version ",
+    ["version"],
+    " ist verfügbar. APK herunterladen? Öffne sie nach dem Download, um sie zu installieren."
+  ],
+  "2efa6624aa4c15b6": [
+    "Version ",
+    ["version"],
+    " ist kein Fork-Build und kann daher nicht nach Updates suchen."
+  ]
 }
