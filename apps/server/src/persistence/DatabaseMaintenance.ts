@@ -477,7 +477,7 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  const restore = Effect.fn("DatabaseMaintenance.restore")(function* (
+  const prepareRestore = Effect.fn("DatabaseMaintenance.prepareRestore")(function* (
     sql: SqlClient.SqlClient,
     databasePath: string,
     resolved: string,
@@ -505,12 +505,17 @@ const make = Effect.gen(function* () {
       Effect.scoped,
     );
     yield* checkpoint(sql);
-    if (
-      !sameDatabase(file, yield* fs.stat(databasePath)) ||
-      !sameDatabase(file, yield* fs.stat(resolved))
-    ) {
+    // Leave WAL mode before the switch so closing this handle cannot unlink the new file's WAL.
+    yield* sql`PRAGMA journal_size_limit = 0`;
+    const [journal] = yield* sql<{ journal_mode: string }>`PRAGMA journal_mode = DELETE`;
+    if (journal?.journal_mode !== "delete")
+      return yield* new HistoryBlockError({ reason: "integrity" });
+    const source = yield* fs.stat(resolved);
+    if (!sameDatabase(file, source) || (yield* fs.exists(`${resolved}-wal`)))
       return yield* new DatabaseRepairChangedError({ path: databasePath });
-    }
+    // Exclusive WAL recovery uses a private index, so a crashed writer's shared cache
+    // can survive the switch to DELETE. The locked, checkpointed source no longer uses it.
+    yield* fs.remove(`${resolved}-shm`, { force: true });
     // Keep the original inode with its checkpointed writes. A single rename avoids a
     // missing-database window where a restart could create an empty replacement.
     const backup = `${resolved}.before${path.basename(work)}`;
@@ -523,11 +528,21 @@ const make = Effect.gen(function* () {
           );
     const publish = Effect.gen(function* () {
       yield* syncDirectory;
-      // Another program can replace a directory entry even while SQLite locks the inode.
+      // An exclusive SQLite connection can retain an empty rollback journal until close.
+      const rollback = `${resolved}-journal`;
       if (
-        !sameDatabase(file, yield* fs.stat(backup)) ||
-        !sameDatabase(file, yield* fs.stat(databasePath)) ||
-        !sameDatabase(file, yield* fs.stat(resolved))
+        (yield* fs.exists(`${resolved}-wal`)) ||
+        (yield* fs.exists(`${resolved}-shm`)) ||
+        ((yield* fs.exists(rollback)) && Number((yield* fs.stat(rollback)).size) !== 0)
+      )
+        return yield* new HistoryBlockError({ reason: "integrity" });
+      const current = yield* fs.stat(resolved);
+      if (
+        !sameDatabase(source, yield* fs.stat(backup)) ||
+        !sameDatabase(source, yield* fs.stat(databasePath)) ||
+        !sameDatabase(source, current) ||
+        source.size !== current.size ||
+        !Equal.equals(source.mtime, current.mtime)
       ) {
         return yield* new DatabaseRepairChangedError({ path: databasePath });
       }
@@ -537,15 +552,15 @@ const make = Effect.gen(function* () {
     const removeAlias = Effect.gen(function* () {
       if (sameDatabase(yield* fs.stat(backup), yield* fs.stat(resolved))) yield* fs.remove(backup);
     }).pipe(Effect.ignore);
-    yield* fs
+    return fs
       .link(resolved, backup)
       .pipe(
         Effect.andThen(publish.pipe(Effect.onError(() => removeAlias))),
         Effect.andThen(syncDirectory),
+        Effect.as(backup),
         Effect.uninterruptible,
       );
-    return backup;
-  }, Effect.scoped);
+  });
 
   const history = Effect.fn("DatabaseMaintenance.history")(
     function* (databasePath: string, target: RepairTarget, action: HistoryAction) {
@@ -565,12 +580,18 @@ const make = Effect.gen(function* () {
         }
         yield* sql`PRAGMA foreign_keys = ON`;
         if (action === "restore") {
-          return { backup: yield* restore(sql, databasePath, resolved, file) };
+          const publish = yield* prepareRestore(sql, databasePath, resolved, file);
+          // Windows refuses to replace an open SQLite file. Keep the server home locked
+          // while the connection closes, then recheck the source immediately before rename.
+          if ((yield* HostProcess.Platform) === "win32") return { publish };
+          return { backup: yield* publish };
         }
         yield* verifyHistory(sql);
         if (action === "enable") {
           const key = activationKey(file);
-          if (!key) return yield* new DatabaseRepairChangedError({ path: databasePath });
+          if (!key || !sameDatabase(file, yield* fs.stat(databasePath))) {
+            return yield* new DatabaseRepairChangedError({ path: databasePath });
+          }
           yield* fs.writeFileString(marker, key, { flag: "wx", mode: 0o600 });
           return {};
         }
@@ -592,9 +613,11 @@ const make = Effect.gen(function* () {
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
       );
+      const summary = result.publish ? { backup: yield* result.publish } : result;
       const afterBytes = Number((yield* fs.stat(databasePath)).size);
-      return { beforeBytes: Number(file.size), afterBytes, ...result };
+      return { beforeBytes: Number(file.size), afterBytes, ...summary };
     },
+    Effect.scoped,
     (effect, databasePath) =>
       effect.pipe(
         Effect.mapError((cause) =>

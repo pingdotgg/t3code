@@ -19,7 +19,7 @@ export const activationPath = (databasePath: string) => `${databasePath}.pack-hi
 
 // An opt-in belongs to one database, even if someone later replaces it at the same path.
 export const activationKey = (file: FileSystem.File.Info) =>
-  file.type === "File" && Option.isSome(file.ino)
+  file.type === "File" && Option.isSome(file.ino) && file.ino.value > 0n
     ? `v1:${file.dev}:${file.ino.value}:${Option.getOrUndefined(file.uid)}`
     : undefined;
 
@@ -36,9 +36,12 @@ export const packHistory = Effect.fn("HistoryPacking.pack")(function* <E, R>(
   betweenBlocks?: Effect.Effect<void>,
 ) {
   const cutoff = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { hours: 24 }));
-  const progress = yield* sql<{ family: Family; cursor: string }>`
+  // An offline rebuild must include runs that aged into eligibility behind a saved cursor.
+  const progress = betweenBlocks
+    ? yield* sql<{ family: Family; cursor: string }>`
       SELECT family, cursor FROM history_packing_progress WHERE family IN ('nodes', 'items')
-    `;
+    `
+    : [];
   const cursors = new Map(progress.map((row) => [row.family, row.cursor]));
   const pending = new Set<Family>(families);
   const packed = { nodes: 0, items: 0 };

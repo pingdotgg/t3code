@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
 
 import * as BootService from "../cloud/bootService.ts";
 import * as ServerConfig from "../config.ts";
@@ -251,6 +252,12 @@ export const doctorCommand = Command.make("doctor", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      if (Option.isSome(flags.history) && flags.fix) {
+        return yield* new CliError.UserError({
+          cause: "conflicting-repairs",
+          userMessage: "Run --history and --fix separately.",
+        });
+      }
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel, {
         prepareDirectories: !flags.dryRun && Option.isNone(flags.history),

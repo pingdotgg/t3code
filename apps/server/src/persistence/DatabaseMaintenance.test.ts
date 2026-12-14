@@ -372,6 +372,8 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           yield* sql`INSERT INTO orchestration_command_receipts
             (command_id,aggregate_kind,aggregate_id,accepted_at,result_sequence,status,command_type)
             VALUES ('legacy','thread','t','1960-01-01',0,'accepted','legacy')`;
+          // An earlier background scan skipped this run before it aged into eligibility.
+          yield* sql`INSERT INTO history_packing_progress VALUES ('nodes', 'r'), ('items', '{"run":"r","after":null}')`;
           return {
             nodes: yield* sql`SELECT * FROM orchestration_v2_projection_nodes`,
             items: yield* sql`SELECT * FROM orchestration_v2_projection_turn_items`,
