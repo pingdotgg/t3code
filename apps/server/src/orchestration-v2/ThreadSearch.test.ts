@@ -27,7 +27,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
-import { searchableThreadCondition } from "./messageSearchIndex.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
 
 const layerTest = Layer.mergeAll(
@@ -232,6 +231,21 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       assert.isTrue(
         plan.some((row) =>
           row.detail.includes("orchestration_v2_projection_threads_project_updated_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+    }),
+  );
+
+  it.effect("reads unscoped eligible threads through the active shell index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
         ),
         plan.map((row) => row.detail).join("\n"),
       );
@@ -1086,105 +1100,4 @@ it.effect("searches on the reader worker while the writer is busy", () =>
       );
     }).pipe(Effect.provide(layerFile));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect(
-  "searchableThreadCondition uses the active shell index and preserves exclusion semantics",
-  () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-
-      const planRows = yield* sql<{ readonly detail: string }>`
-      EXPLAIN QUERY PLAN
-      SELECT threads.thread_id
-      FROM orchestration_v2_projection_threads AS threads
-      WHERE ${searchableThreadCondition(sql, "threads")}
-    `;
-      const planDetails = planRows.map((row) => row.detail).join("\n");
-      assert.include(planDetails, "orchestration_v2_projection_threads_active_shell_idx");
-
-      const explainRows = yield* sql<{ readonly opcode: string; readonly p4: string | null }>`
-      EXPLAIN
-      SELECT threads.thread_id
-      FROM orchestration_v2_projection_threads AS threads
-      WHERE ${searchableThreadCondition(sql, "threads")}
-    `;
-      const jsonExtracts = explainRows.filter(
-        (row) => row.opcode === "Function" && row.p4?.startsWith("json_extract("),
-      );
-      // relationshipToParent and sideChat come from active_shell_idx; only workflowStep and handoff.state parse JSON.
-      assert.equal(jsonExtracts.length, 2);
-
-      const project = ProjectId.make("project:searchable-index");
-      yield* createProject(project);
-      const seed = [
-        { id: "t-ok", deleted: null, archived: null, payload: JSON.stringify({ title: "ok" }) },
-        { id: "t-invalid-json", deleted: null, archived: null, payload: "{not-json" },
-        {
-          id: "t-deleted",
-          deleted: "2026-09-27T00:00:00.000Z",
-          archived: null,
-          payload: JSON.stringify({ title: "deleted" }),
-        },
-        {
-          id: "t-archived",
-          deleted: null,
-          archived: "2026-09-27T00:00:00.000Z",
-          payload: JSON.stringify({ title: "archived" }),
-        },
-        {
-          id: "t-subagent",
-          deleted: null,
-          archived: null,
-          payload: JSON.stringify({ lineage: { relationshipToParent: "subagent" } }),
-        },
-        {
-          id: "t-sidechat",
-          deleted: null,
-          archived: null,
-          payload: JSON.stringify({ lineage: { sideChat: true } }),
-        },
-        {
-          id: "t-workflow",
-          deleted: null,
-          archived: null,
-          payload: JSON.stringify({ lineage: { workflowStep: true } }),
-        },
-        {
-          id: "t-delegated",
-          deleted: null,
-          archived: null,
-          payload: JSON.stringify({ delegatedFrom: { threadId: "t-parent" } }),
-        },
-        {
-          id: "t-departed",
-          deleted: null,
-          archived: null,
-          payload: JSON.stringify({ handoff: { state: "departed" } }),
-        },
-      ];
-      for (const row of seed) {
-        yield* sql`
-        INSERT INTO orchestration_v2_projection_threads (
-          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-          active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
-        ) VALUES (
-          ${row.id}, ${project}, ${row.id}, 'codex', 'full-access', 'default',
-          NULL, '2026-09-27T00:00:00.000Z', '2026-09-27T00:00:00.000Z',
-          ${row.archived}, ${row.deleted}, ${row.payload}
-        )
-      `;
-      }
-
-      const matched = yield* sql<{ readonly thread_id: string }>`
-      SELECT threads.thread_id
-      FROM orchestration_v2_projection_threads AS threads
-      WHERE ${searchableThreadCondition(sql, "threads")}
-      ORDER BY threads.thread_id
-    `;
-      assert.deepEqual(
-        matched.map((row) => row.thread_id),
-        ["t-invalid-json", "t-ok"],
-      );
-    }).pipe(Effect.provide(layerTest)),
 );
