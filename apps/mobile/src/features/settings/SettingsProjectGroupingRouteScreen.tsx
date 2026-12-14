@@ -75,7 +75,7 @@ function SpotlightExclusionTargetRow({
   const [saving, setSaving] = useState(false);
   const [confirmed, setConfirmed] = useState<{
     readonly environmentId: EnvironmentId;
-    readonly baseToken: typeof query.successResult;
+    readonly baseToken: number;
     readonly status: SpotlightExclusionStatus;
   } | null>(null);
 
@@ -83,7 +83,7 @@ function SpotlightExclusionTargetRow({
     environmentId,
     queryData: query.data,
     queryError: query.error,
-    queryToken: query.successResult,
+    queryToken: query.dataUpdatedAt,
     confirmed,
     saving,
     canWrite,
@@ -117,7 +117,7 @@ function SpotlightExclusionTargetRow({
 
   const handleToggle = async (nextChecked: boolean) => {
     if (controlState.mode !== "ready" || controlState.disabled) return;
-    const baseToken = query.successResult;
+    const baseToken = query.dataUpdatedAt;
     setSaving(true);
     const result = await setSpotlightExclusion({
       environmentId,

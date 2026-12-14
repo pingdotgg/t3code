@@ -2589,6 +2589,19 @@ describe("resolveSpotlightExclusionControlState", () => {
       }),
     ).toEqual({ mode: "ready", status: confirmedStatus, checked: true, disabled: false });
 
+    const refreshedStatus = { ...stale, excluded: false };
+    expect(
+      resolveSpotlightExclusionControlState({
+        environmentId: macEnv,
+        queryData: refreshedStatus,
+        queryError: null,
+        queryToken: 135,
+        confirmed,
+        saving: false,
+        canWrite: true,
+      }),
+    ).toEqual({ mode: "ready", status: refreshedStatus, checked: false, disabled: false });
+
     expect(
       resolveSpotlightExclusionControlState({
         environmentId: otherEnv,
