@@ -1,3 +1,4 @@
+import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import {
   recordCodexSteers,
   type CodexSteerState,
@@ -2386,14 +2387,16 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     fileSystem,
     idAllocator,
     serverConfig,
+    sampleUsage: yield* CodexSampleUsage.CodexSampleUsage,
     continuationRequests,
     watchCommandStops: portDiscovery.watchAgentCommandStops,
     ...hooks,
     ...(viewedIdlePolicy ? { viewedIdlePolicy } : {}),
   });
-});
+}, Effect.provide(CodexSampleUsage.layer));
 
 export interface CodexAdapterOptions {
+  readonly sampleUsage: CodexSampleUsage.CodexSampleUsage["Service"];
   readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;
   readonly instanceId: ProviderInstanceId;
   readonly settings: CodexSettings;
@@ -3022,6 +3025,25 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               prompt: PROMPT_SUGGESTION_INSTRUCTION,
               effort: "low",
             });
+            yield* adapterOptions.sampleUsage
+              .record({
+                instanceId: adapterOptions.instanceId,
+                nativeThreadId,
+                nativeTurnId,
+                model: context.input.modelSelection.model,
+                serviceTier:
+                  context.appliedServiceTier ??
+                  getCodexServiceTierOptionValue(context.input.modelSelection),
+                response,
+              })
+              .pipe(
+                Effect.catchTags({
+                  CodexSampleUsageWriteError: (error) =>
+                    Effect.logWarning("orchestration-v2.codex-sample-usage-write-failed", {
+                      error,
+                    }),
+                }),
+              );
             const suggestion = offerablePromptSuggestion(
               context.input,
               (yield* decodeCodexThreadSampleResponse(response)).text ?? "",
