@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2ThreadTodos,
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
@@ -652,6 +653,9 @@ export interface OrchestratorV2Shape {
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, OrchestratorV2Error>;
+  readonly getThreadTodos: (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<OrchestrationV2ThreadTodos, OrchestratorV2Error>;
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, OrchestratorV2Error>;
@@ -20045,6 +20049,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return projectionStore
         .getThreadLinkMetadata(threadIds)
         .pipe(Effect.mapError(shellProjectionError));
+    }),
+    getThreadTodos: Effect.fn("OrchestratorV2.getThreadTodos")(function (threadIds) {
+      return projectionStore.getThreadTodos(threadIds).pipe(Effect.mapError(shellProjectionError));
     }),
     getThreadTitles: Effect.fn("OrchestratorV2.getThreadTitles")(function (threadIds) {
       return projectionStore.getThreadTitles(threadIds).pipe(Effect.mapError(shellProjectionError));
