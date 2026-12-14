@@ -234,14 +234,14 @@ function cdOperands(script: string): Array<string> {
 function literalDirectory(operand: string, workspaceRoot: string): string | null {
   // The shell keeps a quoted `~/` as written, so only a bare one means the home folder.
   const isHome =
-    operand === "~" ||
-    operand.startsWith("~/") ||
-    (isWindowsAbsolutePath(workspaceRoot) && operand.startsWith("~\\"));
+    operand.startsWith("~/") || (isWindowsAbsolutePath(workspaceRoot) && operand.startsWith("~\\"));
   const path = /^["']/.test(operand)
     ? operand.slice(1, -1)
-    : isHome
-      ? (expandHomePath(`${operand}/`, workspaceRoot)?.replace(/[\\/]+$/, "") ?? operand)
-      : operand;
+    : operand === "~"
+      ? (expandHomePath("~/", workspaceRoot)?.slice(0, -1) ?? operand)
+      : isHome
+        ? (expandHomePath(operand, workspaceRoot) ?? operand)
+        : operand;
   // The shell would expand these, and only it knows to what.
   if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;
   // Search roots are local directories; the server stats each one.
