@@ -318,7 +318,10 @@ export function useThreadListV2(input: {
       scopes,
     ],
   );
-  useOlderSettledShelfGrowth(olderSettledShelf, layout.listedSettledThreads);
+  const olderSettledFailed = useOlderSettledShelfGrowth(
+    olderSettledShelf,
+    layout.listedSettledThreads,
+  );
   const contentOnlyThreadKeys = useKeySet([...layout.contentOnlyThreadKeys].sort().join("\n"));
   const pendingTasks = useMemo(() => {
     const scopedProjectKeys =
@@ -393,7 +396,7 @@ export function useThreadListV2(input: {
     searchQuery: input.searchQuery,
     selectedThreadKey: input.selectedThreadKey,
   });
-  return { layout, items: treeItems, contentOnlyThreadKeys, olderSettledShelf };
+  return { layout, items: treeItems, contentOnlyThreadKeys, olderSettledShelf, olderSettledFailed };
 }
 
 /** The list's scope per environment: its projects there, or every project. */
