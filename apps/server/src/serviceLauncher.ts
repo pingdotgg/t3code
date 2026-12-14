@@ -261,6 +261,8 @@ const SERVICE_UNIT_PROGRAMS = [
   /(<string>[^<]*?[\\/]runtime[\\/]versions[\\/])([^\\/<]+)([\\/]t3<\/string>\s*<string>__service-launcher<\/string>)/,
   /(<Arguments>--headless "[^"<]*?[\\/]runtime[\\/]versions[\\/])([^\\/"<]+)([\\/]t3\.exe" "__service-launcher")/,
 ] as const;
+const SERVICE_UNIT_LAUNCHER_COPY =
+  /[\\/]runtime[\\/]launcher[\\/]t3<\/string>\s*<string>__service-launcher<\/string>/;
 
 /**
  * The unit contents with their program pointed at `version`'s runtime. A unit
@@ -929,6 +931,16 @@ export async function publishServiceLauncher(
   }
 }
 
+/** Moves the launcher copy to `version` unless it is already there or newer, as for repointing. */
+async function refreshServiceLauncher(baseDir: string, version: string): Promise<void> {
+  const launcherDir = serviceLauncherDir(baseDir);
+  const current = (
+    await NodeFSP.readFile(NodePath.join(launcherDir, ".install-complete"), "utf8").catch(() => "")
+  ).trim();
+  if (isExactServiceVersion(current) && compareExactServiceVersions(current, version) >= 0) return;
+  await publishServiceLauncher(launcherDir, runtimePaths(baseDir, version).entryPath, version);
+}
+
 // An exclusive SQLite transaction, like the server's owner lock: the OS drops it when the holder dies.
 async function tryAcquireSqliteLock(
   lockPath: string,
@@ -1560,6 +1572,9 @@ export class Launcher {
           (await real(installedBaseDir)) !== (await real(this.#baseDir))
         ) {
           return;
+        }
+        if (SERVICE_UNIT_LAUNCHER_COPY.test(contents)) {
+          await refreshServiceLauncher(this.#baseDir, version);
         }
         const repointed = repointServiceUnit(contents, version);
         if (repointed !== contents) {
