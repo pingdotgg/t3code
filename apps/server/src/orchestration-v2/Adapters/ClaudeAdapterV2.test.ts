@@ -4895,6 +4895,161 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  describe("Claude final answer phases", () => {
+    it.effect.each([
+      "streamed",
+      "snapshot",
+      "late snapshot",
+      "repeated snapshot",
+      "result only",
+    ] as const)("preserves confirmed final-answer intent from %s delivery", (delivery) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Explain the result, then check your work.", {
+          attemptId: RunAttemptId.make(`answer-phase-${delivery}`),
+        });
+        const snapshot = (id: string, value: string, stopReason: string | null, suffix = "") =>
+          F.raw({
+            type: "assistant",
+            uuid: `${id}-snapshot${suffix}`,
+            parent_tool_use_id: null,
+            message: {
+              id,
+              model: "claude-sonnet-4-6",
+              stop_reason: stopReason,
+              content: value ? [{ type: "text", text: value }] : [],
+            },
+          });
+        const stream = (event: Record<string, unknown>) =>
+          F.streamDelta(event, { uuid: "answer-phase-stream" });
+        if (delivery !== "result only") {
+          yield* h.claude.emitAndWait(snapshot("progress", "Checking.", "tool_use"));
+          if (delivery === "streamed") {
+            yield* h.claude.emitAndWait(
+              stream({ type: "message_start", message: { id: "answer" } }),
+            );
+            yield* h.claude.emitAndWait(
+              stream({
+                type: "content_block_start",
+                index: 0,
+                content_block: { type: "text", text: "" },
+              }),
+            );
+            yield* h.claude.emitAndWait(
+              stream({
+                type: "content_block_delta",
+                index: 0,
+                delta: { type: "text_delta", text: "The complete answer." },
+              }),
+            );
+            yield* h.claude.emitAndWait(stream({ type: "content_block_stop", index: 0 }));
+          }
+          yield* h.claude.emitAndWait(
+            snapshot("answer", "The complete answer.", delivery === "snapshot" ? "end_turn" : null),
+          );
+          if (delivery === "streamed") {
+            yield* h.claude.emitAndWait(
+              F.raw({
+                type: "stream_event",
+                event: { type: "message_delta", delta: { stop_reason: "end_turn" } },
+                parent_tool_use_id: "unrelated-subagent",
+                uuid: "nested-completion",
+                api_message_id: "answer",
+              }),
+            );
+            yield* h.harness.awaitEventOf(
+              "turn_item.updated",
+              (e) =>
+                e.turnItem.type === "assistant_message" &&
+                e.turnItem.text === "The complete answer.",
+            );
+            const beforeRootCompletion = h.harness
+              .eventsOf("turn_item.updated")
+              .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem] : []))
+              .findLast((item) => item.text === "The complete answer.");
+            assert.isDefined(beforeRootCompletion);
+            assert.equal(beforeRootCompletion?.phase, undefined);
+            yield* h.claude.emitAndWait(
+              stream({ type: "message_start", message: { id: "next-message" } }),
+            );
+            yield* h.claude.emitAndWait(
+              F.raw({
+                type: "stream_event",
+                event: { type: "message_delta", delta: { stop_reason: "end_turn" } },
+                parent_tool_use_id: null,
+                uuid: "late-completion",
+                api_message_id: "answer",
+              }),
+            );
+          } else if (delivery === "late snapshot" || delivery === "repeated snapshot") {
+            yield* h.claude.emitAndWait(
+              delivery === "late snapshot"
+                ? snapshot("answer", "", "end_turn", "-metadata")
+                : snapshot("answer", "The complete answer.", "end_turn"),
+            );
+          }
+          yield* h.claude.emitAndWait(
+            snapshot("later-answer", "Verification finished.", "end_turn"),
+          );
+        }
+        yield* h.claude.emitAndWait(
+          F.result({
+            uuid: "answer-phase-result",
+            result: delivery === "result only" ? "The complete answer." : "Verification finished.",
+          }),
+        );
+        yield* h.awaitTerminal(1);
+        const assistantItems = h.harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem] : []));
+        const answers = assistantItems.filter((item) => item.text === "The complete answer.");
+        assert.equal(new Set(answers.map((item) => item.id)).size, 1);
+        assert.equal(answers.at(-1)?.phase, "final_answer");
+        if (delivery !== "result only") {
+          const progress = assistantItems.findLast((item) => item.text === "Checking.");
+          assert.isDefined(progress);
+          assert.equal(progress?.phase, undefined);
+          assert.equal(
+            assistantItems.findLast((item) => item.text === "Verification finished.")?.phase,
+            "final_answer",
+          );
+        }
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect.each(["tool_use", "max_tokens", "stop_sequence", null] as const)(
+      "does not confirm a reply that ended with %s",
+      (stopReason) =>
+        Effect.gen(function* () {
+          const h = yield* makeClaudeHarness();
+          yield* h.startTurn("Explain the result.", {
+            attemptId: RunAttemptId.make("unconfirmed-answer-phase"),
+          });
+          yield* h.claude.emitAndWait(
+            F.raw({
+              type: "assistant",
+              uuid: "unconfirmed-answer",
+              parent_tool_use_id: null,
+              message: {
+                id: "unconfirmed-message",
+                model: "claude-sonnet-4-6",
+                stop_reason: stopReason,
+                content: [{ type: "text", text: "Unconfirmed text." }],
+              },
+            }),
+          );
+          yield* h.claude.emitAndWait(F.result({ uuid: "unconfirmed-result", result: "" }));
+          yield* h.awaitTerminal(1);
+          const reply = h.harness
+            .eventsOf("turn_item.updated")
+            .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem] : []))
+            .findLast((item) => item.text === "Unconfirmed text.");
+          assert.isDefined(reply);
+          assert.equal(reply?.phase, undefined);
+        }).pipe(Effect.provide(layerAdapterTest)),
+    );
+  });
+
   // regression: #15892 #53514 tool non-execution metadata, failed web_search error text, Edit/Write diffs
   it.effect(
     "preserves tool non-execution metadata, WebSearch errors, and Edit/Write diff patches",
@@ -8019,6 +8174,87 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
           }),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("buffers wake answer metadata for replay and preserves prompt-cache arrival time", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+      yield* h.awaitTerminal(1);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      assert.lengthOf(h.continuationRequests, 0);
+
+      yield* h.claude.emitAndWait(wakeNotification);
+      assert.lengthOf(h.continuationRequests, 0);
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+
+      if (wakeAssistant.type !== "assistant") throw new Error("Expected assistant fixture.");
+      const requestStartedAt = yield* DateTime.now;
+      yield* h.claude.emitAndWait(
+        F.streamDelta(
+          {
+            type: "message_start",
+            message: {
+              id: wakeAssistant.message.id,
+              usage: {
+                input_tokens: 1000,
+                cache_creation_input_tokens: 500,
+                cache_read_input_tokens: 0,
+                cache_creation: {
+                  ephemeral_5m_input_tokens: 500,
+                  ephemeral_1h_input_tokens: 0,
+                },
+              },
+            },
+          },
+          { uuid: "wake-answer-start" },
+        ),
+      );
+      assert.lengthOf(h.continuationRequests, 0);
+      yield* h.claude.emit(wakeAssistant);
+      const continuation = yield* h.awaitContinuation(1);
+      assert.equal(continuation.threadId, h.threadId);
+      assert.equal(continuation.providerThreadId, h.providerThread.id);
+      assert.equal(continuation.driver, ClaudeAdapterV2.CLAUDE_PROVIDER);
+      assert.equal(continuation.detail, WAKE_SUMMARY);
+
+      yield* h.claude.emitAndWait(
+        F.streamDelta(
+          { type: "message_delta", delta: { stop_reason: "end_turn" } },
+          { uuid: "wake-answer-end" },
+        ),
+      );
+      yield* h.claude.emitAndWait(wakeResult);
+      assert.lengthOf(h.continuationRequests, 1);
+      assert.lengthOf(h.harness.terminals(), 1);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      yield* TestClock.adjust("4 minutes");
+      const wakeTurn = yield* h.startWakeTurn("Background task completed.", {
+        attemptId: RunAttemptId.make("attempt-claude-wake-buffered-answer"),
+        providerTurnOrdinal: 2,
+      });
+      yield* h.awaitTerminal(2);
+
+      const reply = h.harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem] : []))
+        .findLast((item) => item.text === WAKE_ASSISTANT_TEXT);
+      assert.equal(reply?.phase, "final_answer");
+
+      const tokenUsage = h.harness
+        .eventsOf("provider_turn.updated")
+        .findLast(
+          (e) =>
+            e.providerTurn.runAttemptId === wakeTurn.attemptId &&
+            e.providerTurn.tokenUsage !== undefined,
+        )?.providerTurn.tokenUsage;
+      assert.equal(
+        tokenUsage?.promptCacheExpiresAt,
+        DateTime.formatIso(DateTime.add(requestStartedAt, { minutes: 5 })),
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
