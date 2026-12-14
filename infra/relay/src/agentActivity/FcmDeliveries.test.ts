@@ -108,14 +108,16 @@ function harness() {
     }),
     Layer.succeed(FcmClient.FcmClient, {
       send: (input) =>
-        Effect.suspend(() =>
-          current.deliveryFailure
-            ? Effect.fail(current.deliveryFailure)
+        Effect.suspend(() => {
+          const failure = current.deliveryFailure;
+          current.deliveryFailure = null;
+          return failure
+            ? Effect.fail(failure)
             : Effect.sync(() => {
                 sent.push(input);
                 return { unregistered: false };
-              }),
-        ),
+              });
+        }),
     }),
     Layer.succeed(LiveActivities.LiveActivities, {
       register: () => Effect.void,
@@ -480,40 +482,43 @@ describe("delivery policy regressions", () => {
   });
 });
 
-describe("FCM queue message isolation", () => {
+describe("FCM queue batches", () => {
+  const message = (
+    outcomes: Map<string, "ack" | "retry">,
+    id: string,
+    body: unknown,
+  ): Cloudflare.Queues.Message<unknown> => ({
+    id,
+    body,
+    timestamp: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+    attempts: 1,
+    ack: () => {
+      if (!outcomes.has(id)) outcomes.set(id, "ack");
+    },
+    retry: () => {
+      if (!outcomes.has(id)) outcomes.set(id, "retry");
+    },
+  });
+
   it.effect.each(["invalid-job", "fcm-rejection"] as const)(
     "retries only the %s message and delivers the rest of its batch",
     (failure) => {
       const h = harness();
+      const second = { ...state, threadId: ThreadId.make("second-thread") };
+      h.current.otherStates = [second];
+      if (failure === "fcm-rejection") {
+        h.current.deliveryFailure = new FcmClient.FcmClientError({
+          operation: "send",
+          status: 400,
+        });
+      }
       const outcomes = new Map<string, "ack" | "retry">();
-      const message = (id: string, body: unknown): Cloudflare.Queues.Message<unknown> => ({
-        id,
-        body,
-        timestamp: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-        attempts: 1,
-        ack: () => {
-          if (!outcomes.has(id)) outcomes.set(id, "ack");
-        },
-        retry: () => {
-          if (!outcomes.has(id)) outcomes.set(id, "retry");
-        },
-      });
       const batch = [
-        message("failed", failure === "invalid-job" ? {} : h.job),
-        message("healthy", h.job),
+        message(outcomes, "failed", failure === "invalid-job" ? {} : h.job),
+        message(outcomes, "healthy", { ...h.job, state: second }),
       ];
       return Effect.gen(function* () {
-        yield* Stream.fromIterable(batch).pipe(
-          Stream.tap((item) =>
-            Effect.sync(() => {
-              h.current.deliveryFailure =
-                item.id === "failed" && failure === "fcm-rejection"
-                  ? new FcmClient.FcmClientError({ operation: "send", status: 400 })
-                  : null;
-            }),
-          ),
-          Stream.runForEach(FcmDeliveryQueueConsumer.processMessage),
-        );
+        yield* FcmDeliveryQueueConsumer.processBatch(Stream.fromIterable(batch));
         // Cloudflare ignores Alchemy's final batch acknowledgements for already-retried messages.
         for (const item of batch) item.ack();
         expect([...outcomes]).toEqual([
@@ -525,4 +530,21 @@ describe("FCM queue message isolation", () => {
       }).pipe(Effect.provide(h.layer));
     },
   );
+
+  it.effect("sends only the newest job for a device and thread", () => {
+    const h = harness();
+    const outcomes = new Map<string, "ack" | "retry">();
+    const batch = [
+      message(outcomes, "newest", { ...h.job, queuedAt: 2 }),
+      message(outcomes, "older", { ...h.job, queuedAt: 1 }),
+      message(outcomes, "oldest", { ...h.job, queuedAt: 0 }),
+    ];
+    return Effect.gen(function* () {
+      yield* FcmDeliveryQueueConsumer.processBatch(Stream.fromIterable(batch));
+      expect(outcomes.get("older")).toBe("ack");
+      expect(outcomes.get("oldest")).toBe("ack");
+      expect(outcomes.get("newest")).toBe("ack");
+      expect(h.sent).toHaveLength(1);
+    }).pipe(Effect.provide(h.layer));
+  });
 });
