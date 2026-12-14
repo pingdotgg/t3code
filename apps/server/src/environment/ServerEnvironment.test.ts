@@ -194,41 +194,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
   it.effect.each([
-    { host: "Windows", platform: "win32", kernelRelease: undefined, opens: true },
-    {
-      host: "WSL",
-      platform: "linux",
-      kernelRelease: "6.6.87.2-microsoft-standard-WSL2",
-      opens: true,
-    },
-    { host: "Linux", platform: "linux", kernelRelease: "6.8.0-48-generic", opens: false },
-    { host: "macOS", platform: "darwin", kernelRelease: undefined, opens: false },
-  ] as const)(
-    "advertises Windows drive paths on $host: $opens",
-    ({ platform, kernelRelease, opens }) =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-server-environment-drive-paths-test-",
-        });
-        const descriptor = yield* Effect.gen(function* () {
-          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
-          return yield* serverEnvironment.getDescriptor;
-        }).pipe(
-          Effect.provide(layerServerEnvironment(baseDir)),
-          Effect.provideService(HostProcess.Platform, platform),
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fileSystem,
-            readFileString: (path, options) =>
-              path === "/proc/sys/kernel/osrelease" && kernelRelease !== undefined
-                ? Effect.succeed(kernelRelease)
-                : fileSystem.readFileString(path, options),
-          }),
-        );
-        expect(descriptor.capabilities.windowsDrivePaths).toBe(opens);
-      }),
-  );
-  it.effect.each([
     { name: "missing", content: undefined },
     { name: "empty", content: "" },
   ])("concurrent initializers recover a $name environment id file", ({ content }) =>

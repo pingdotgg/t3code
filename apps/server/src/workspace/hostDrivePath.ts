@@ -1,7 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -40,17 +39,11 @@ export const toHostDrivePath = Effect.fnUntraced(function* (requestedPath: strin
   return linuxPath.startsWith("/") ? linuxPath : requestedPath;
 });
 
-const KERNEL_RELEASE_PATH = "/proc/sys/kernel/osrelease";
-
-// Whether `toHostDrivePath` can reach a drive path's file. Services started by systemd lack
-// WSL_DISTRO_NAME; the kernel release does not.
+// Whether `toHostDrivePath` can reach a drive path's file: on Linux, only when its translator
+// maps a drive root, whatever the kernel calls itself.
 export const opensWindowsDrivePaths = Effect.fn("opensWindowsDrivePaths")(function* () {
   const platform = yield* HostProcess.Platform;
   if (platform === "win32") return true;
   if (platform !== "linux") return false;
-  const fileSystem = yield* FileSystem.FileSystem;
-  return yield* fileSystem.readFileString(KERNEL_RELEASE_PATH).pipe(
-    Effect.map((release) => release.toLowerCase().includes("microsoft")),
-    Effect.orElseSucceed(() => false),
-  );
+  return (yield* toHostDrivePath("C:\\")).startsWith("/");
 });
