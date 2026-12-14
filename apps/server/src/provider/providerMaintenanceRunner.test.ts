@@ -353,7 +353,7 @@ describe("providerMaintenanceRunner", () => {
         maintenanceCapabilities: lifecycleFor(NATIVE_CLI_DRIVER),
       });
       const candidate = { ...baseNativeCliProvider, versionAdvisory };
-      const { registry } = yield* makeRegistry([
+      const { registry, providersRef } = yield* makeRegistry([
         candidate,
         { ...candidate, instanceId: ProviderInstanceId.make("native_work") },
         { ...baseProvider, versionAdvisory: { ...versionAdvisory, canUpdate: false } },
@@ -422,6 +422,37 @@ describe("providerMaintenanceRunner", () => {
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent", "native-agent"]);
 
+      // A newer release waits its own day, and the older release's failure is not its retry.
+      const advise = (latestVersion: string) =>
+        Ref.update(providersRef, (providers) =>
+          providers.map((provider) =>
+            provider.driver === NATIVE_CLI_DRIVER
+              ? {
+                  ...provider,
+                  versionAdvisory: createProviderVersionAdvisory({
+                    driver: NATIVE_CLI_DRIVER,
+                    currentVersion: provider.version,
+                    latestVersion,
+                    maintenanceCapabilities: lifecycleFor(NATIVE_CLI_DRIVER),
+                  }),
+                }
+              : provider,
+          ),
+        );
+      yield* advise("1.1.0");
+      yield* sweep;
+      yield* TestClock.adjust("1 day");
+      yield* sweep;
+      assert.strictEqual(installed.length, 3);
+      yield* TestClock.adjust("1 day");
+      yield* sweep;
+      assert.strictEqual(installed.length, 4);
+      // The older release coming back as the latest starts its day again.
+      yield* advise("1.0.0");
+      yield* TestClock.adjust("1 day");
+      yield* sweep;
+      assert.strictEqual(installed.length, 4);
+
       const target = { provider: NATIVE_CLI_DRIVER, instanceId: candidate.instanceId };
       // The installer's version reaches `canStart`, which can refuse a newer release.
       const offered: Array<string | null> = [];
@@ -431,8 +462,16 @@ describe("providerMaintenanceRunner", () => {
         canStart: (version) => Effect.sync(() => offered.push(version)).pipe(Effect.as(false)),
       });
       assert.deepStrictEqual(offered, ["1.0.0"]);
+      // Eligibility lost while this server's work drains still drops the install.
+      const answers = [true, false];
+      yield* runner.updateProvider({
+        provider: baseProvider.driver,
+        instanceId: baseProvider.instanceId,
+        canStart: () => Effect.sync(() => answers.shift() ?? false),
+      });
+      assert.deepStrictEqual(answers, []);
       yield* runner.updateProvider({ ...target, canStart: () => Effect.succeed(false) });
-      assert.strictEqual(installed.length, 2);
+      assert.strictEqual(installed.length, 4);
       assert.strictEqual((yield* registry.getProviders)[0]?.updateState?.status, "failed");
     }).pipe(
       Effect.provide(

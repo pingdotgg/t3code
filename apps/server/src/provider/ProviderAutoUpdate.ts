@@ -13,10 +13,10 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 const DAY_MS = 86_400_000;
 
 /**
- * Per provider release: when this server first saw it as the latest, and whether a failed install
- * of it was retried. Keyed by release, so accounts sharing one CLI share the one retry.
+ * Per provider: its latest release, when this server first saw it as the latest, and whether a
+ * failed install of it was retried. Accounts sharing one CLI share the one retry.
  */
-export type SeenReleases = Map<string, { seenAt: number; retried: boolean }>;
+export type SeenReleases = Map<string, { version: string; seenAt: number; retried: boolean }>;
 
 export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   machineBusy: Effect.Effect<boolean>,
@@ -50,22 +50,27 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       !next?.enabled ||
       next.versionAdvisory?.status !== "behind_latest" ||
       !next.versionAdvisory.canUpdate ||
-      !latest ||
-      compatibility === "broken" ||
-      compatibility === "unsupported"
+      !latest
     )
       continue;
-    const releaseKey = `${next.driver}\0${latest}`;
-    let release = seen.get(releaseKey);
-    if (release === undefined) {
-      release = { seenAt: now, retried: false };
-      seen.set(releaseKey, release);
+    if (compatibility === "broken" || compatibility === "unsupported") {
+      seen.delete(next.driver);
+      continue;
+    }
+    // Whenever the latest release changes, or comes back, its day starts again.
+    let release = seen.get(next.driver);
+    if (release?.version !== latest) {
+      release = { version: latest, seenAt: now, retried: false };
+      seen.set(next.driver, release);
     }
     // Compatibility ranges are open-ended, so a release must stay the latest for a day before it
     // is installed: one that is pulled or marked broken in that time never is.
     if (now - release.seenAt < DAY_MS) continue;
     const state = next.updateState;
-    const retrying = state?.status === "failed" || state?.status === "unchanged";
+    // Only a failure since this release became the latest counts as its attempt.
+    const retrying =
+      (state?.status === "failed" || state?.status === "unchanged") &&
+      Date.parse(state.finishedAt ?? "") >= release.seenAt;
     // One retry a day after a failure; after that, the next release.
     if (retrying && (release.retried || Date.parse(state?.finishedAt ?? "") > now - DAY_MS)) {
       continue;
