@@ -146,8 +146,8 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
             headers: { Range: `bytes=0-${LARGE_TEXT_MAX_BYTES}` },
             cache: "no-store",
           });
+  if (!response.ok) void response.body?.cancel().catch(() => undefined);
   if (response.status === 416 && response.headers.get("content-range") === "bytes */0") {
-    await response.body?.cancel();
     response = new Response(new Blob([]));
   }
   if (!response.ok || !response.body) throw new PreviewError({ code: "file-load-failed" });
@@ -155,7 +155,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     response.headers.get("content-range")?.split("/")[1] ?? response.headers.get("content-length"),
   );
   if (total > LARGE_TEXT_MAX_BYTES) {
-    await response.body.cancel();
+    void response.body.cancel().catch(() => undefined);
     throw new PreviewError({ code: "text-too-large" });
   }
   const reader = response.body.getReader();
@@ -297,7 +297,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     meta();
     await page(0);
   } finally {
-    await reader.cancel();
+    void reader.cancel().catch(() => undefined);
   }
 }
 self.addEventListener("message", (event: MessageEvent<TextPreviewRequest>) => {
