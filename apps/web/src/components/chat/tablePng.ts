@@ -215,6 +215,8 @@ function paintOps(
 export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
   // A detached table measures 0 x 0 and would copy an empty image over the clipboard.
   if (!table.isConnected) throw new Error("The table left the page before it was drawn.");
+  // A thread pop-out is another window, whose nodes fail this window's `instanceof` checks.
+  const view = table.ownerDocument.defaultView ?? window;
   const bounds = table.getBoundingClientRect();
   const width = bounds.width + MARGIN * 2;
   const height = bounds.height + MARGIN * 2;
@@ -570,17 +572,17 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     const alpha = (parent?.alpha ?? 1) * (Number.parseFloat(style.opacity) || 0);
     if (alpha <= 0) return;
     const visible = style.visibility === "visible";
-    if (element instanceof SVGSVGElement) {
+    if (element instanceof view.SVGSVGElement) {
       if (visible) visitSvg(element, style, alpha);
       return;
     }
     // Shapes inside an SVG belong to its root; MathML still descends to its text.
-    if (element instanceof SVGElement) return;
-    if (element instanceof HTMLImageElement) {
+    if (element instanceof view.SVGElement) return;
+    if (element instanceof view.HTMLImageElement) {
       if (visible) visitImage(element, style, alpha);
       return;
     }
-    const isCheckbox = element instanceof HTMLInputElement && element.type === "checkbox";
+    const isCheckbox = element instanceof view.HTMLInputElement && element.type === "checkbox";
     if (isCheckbox && style.appearance !== "none") {
       const box = toBox(element.getBoundingClientRect());
       const size = Math.min(box.width, box.height);
@@ -639,8 +641,8 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       ellipsis,
     };
     for (const child of element.childNodes) {
-      if (child instanceof Element) visitElement(child, scope);
-      else if (child instanceof Text) visitText(child, scope);
+      if (child instanceof view.Element) visitElement(child, scope);
+      else if (child instanceof view.Text) visitText(child, scope);
     }
     if (clip) {
       blockOps.push({ kind: "unclip" });
