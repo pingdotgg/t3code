@@ -741,9 +741,10 @@ const make = Effect.gen(function* () {
     }
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
     // unless it is another branch's.
+    const links = threadPullRequestsOf(thread);
     const opened =
       thread.branchPullRequest === null || thread.branchPullRequest === undefined
-        ? threadPullRequestsOf(thread).findLast(
+        ? links.findLast(
             (link) =>
               link.source === "created" &&
               (link.snapshot === null || link.snapshot.headBranch === thread.branch),
@@ -754,12 +755,37 @@ const make = Effect.gen(function* () {
       project.repositoryIdentity == null
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
+    const targetRepository = input.repository ?? branchRepository;
+    const matchedLinks =
+      input.number === undefined
+        ? []
+        : links.filter(
+            (link) =>
+              link.number === input.number &&
+              (targetRepository === undefined ||
+                link.repository.toLowerCase() === targetRepository.toLowerCase()),
+          );
+    const linkedMatch = matchedLinks.length === 1 ? matchedLinks[0] : undefined;
     const named =
       input.number !== undefined
-        ? { number: input.number, repository: input.repository ?? branchRepository }
+        ? linkedMatch !== undefined
+          ? {
+              number: linkedMatch.number,
+              repository: linkedMatch.repository,
+              host: linkedMatch.host,
+              url: linkedMatch.url,
+            }
+          : { number: input.number, repository: targetRepository }
         : branchPullRequest === null
           ? null
-          : { number: branchPullRequest.number, repository: branchPullRequest.repository };
+          : {
+              number: branchPullRequest.number,
+              repository: branchPullRequest.repository,
+              ...(branchPullRequest.url ? { url: branchPullRequest.url } : {}),
+              ...("host" in branchPullRequest && branchPullRequest.host !== undefined
+                ? { host: branchPullRequest.host }
+                : {}),
+            };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
     const target = yield* resolveTarget(named, project);
     const ref: PullRequestRef = {

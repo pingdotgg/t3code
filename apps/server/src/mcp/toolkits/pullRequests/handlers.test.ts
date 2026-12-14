@@ -826,6 +826,50 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("reads a linked PR by number in a project without a git remote", () =>
+    Effect.gen(function* () {
+      const asked: Array<PullRequestRef> = [];
+      const linked = {
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 55282,
+        url: "https://github.com/pingdotgg/t3code/pull/55282",
+        source: "agent" as const,
+        linkedAt: "2026-12-13T00:00:00Z",
+        snapshot: null,
+        stack: null,
+      };
+      const harness = yield* makeHarness({
+        project: { ...makeProject(), repositoryIdentity: null },
+        thread: makeThread([linked]),
+        pullRequests: {
+          detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+          activity: () => Effect.succeed(activity),
+        },
+      });
+      const byRepoAndNumber = yield* harness.call("pull_request_read", {
+        repository: "pingdotgg/t3code",
+        number: 55282,
+      });
+      expect(byRepoAndNumber).toMatchObject({
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 55282,
+        url: linked.url,
+      });
+      const byNumberOnly = yield* harness.call("pull_request_read", { number: 55282 });
+      expect(byNumberOnly).toMatchObject({
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 55282,
+      });
+      expect(asked).toMatchObject([
+        { host: "github.com", repository: "pingdotgg/t3code", number: 55282 },
+        { host: "github.com", repository: "pingdotgg/t3code", number: 55282 },
+      ]);
+    }),
+  );
+
   it.effect("pages a long conversation and the PR list through the cursors they return", () =>
     Effect.gen(function* () {
       const comment = (body: string) =>
