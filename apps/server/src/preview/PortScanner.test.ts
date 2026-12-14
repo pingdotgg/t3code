@@ -583,7 +583,7 @@ const nativeWindowsHost =
   HostProcess.Platform.defaultValue() === "win32" &&
   ["x64", "arm64"].includes(HostProcess.Architecture.defaultValue());
 
-effectIt.live.skipIf(!nativeWindowsHost)(
+effectIt.effect.skipIf(!nativeWindowsHost)(
   "resolves Windows server process names via FFI without spawning tasklist",
   () => {
     const pid = process.pid;
