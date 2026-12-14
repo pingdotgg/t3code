@@ -1446,7 +1446,7 @@ describe("provider-bound HTTP quota accounts", () => {
     const olderWithUnbound = {
       ...sharedSource(checkedAt, [{ ...window, usedPercent: 40 }]),
       quotaAccounts: [
-        ...sharedSource(checkedAt, [{ ...window, usedPercent: 40 }]).quotaAccounts,
+        { id: "primary", label: "Team", windows: [window] },
         { id: "old-unbound", label: "Legacy", windows: [window] },
       ],
     };
@@ -1463,6 +1463,15 @@ describe("provider-bound HTTP quota accounts", () => {
     expect(fresher).toHaveLength(1);
     expect(fresher[0]?.limits.windows[0]?.usedPercent).toBe(65);
     expect(collectHttpQuotaSources(fresherMap)).toEqual([]);
+
+    const unbound = new Map([
+      env("env-a", "Laptop", [copilot], [sharedSource(checkedAt, [window])]),
+      env("env-b", "Desktop", [], [{ ...olderWithUnbound, checkedAt: "2026-09-03T11:30:00.000Z" }]),
+    ]);
+    expect(collectLimitAccounts(unbound)).toEqual([]);
+    expect(collectHttpQuotaSources(unbound)[0]?.quotaAccounts).toEqual(
+      olderWithUnbound.quotaAccounts,
+    );
 
     // Newer successful source with empty windows clears stale readings.
     expect(
@@ -1558,13 +1567,34 @@ describe("provider-bound HTTP quota accounts", () => {
         },
       ],
     };
-    const multi = collectLimitAccounts(
+    const separateSources = multiAccountSource.quotaAccounts.map(({ id, windows }) => ({
+      ...sharedSource(checkedAt, windows, cursorA.instanceId),
+      id: UsageLimitSourceId.make(id),
+      endpoint: `https://example.com/${id}`,
+    }));
+    const mixed = collectLimitAccounts(
       new Map([
-        env("env-a", "Laptop", [cursorAFallback], [multiAccountSource]),
-        env("env-b", "Desktop", [cursorAFallback], [multiAccountSource]),
+        env("env-a", "Laptop", [cursorA], separateSources.slice(0, 1)),
+        env("env-b", "Desktop", [cursorAFallback], separateSources.slice(1)),
       ]),
     );
-    expect(multi.map((account) => account.limits.windows[0]?.id)).toEqual(["credits", "requests"]);
-    expect(multi.every((account) => account.environments.length === 2)).toBe(true);
+    expect(mixed.map((account) => account.limits.windows[0]?.id)).toEqual([window.id, "requests"]);
+
+    const codexFallback = { ...cursorAFallback, driver: ProviderDriverKind.make("codex") };
+    for (const sources of [[multiAccountSource], separateSources]) {
+      const input = new Map([
+        env("env-a", "Laptop", [codexFallback], sources),
+        env("env-b", "Desktop", [codexFallback], sources),
+      ]);
+      const multi = collectLimitAccounts(input);
+      expect(multi.map((account) => account.limits.windows[0]?.id)).toEqual([
+        "credits",
+        "requests",
+      ]);
+      expect(new Set(multi.map((account) => account.key)).size).toBe(2);
+      expect(multi.every((account) => account.environments.length === 2)).toBe(true);
+      expect(collectHttpQuotaSources(input)).toEqual([]);
+      expect(collectLimitPools(multi, now)[0]?.windows).toHaveLength(2);
+    }
   });
 });
