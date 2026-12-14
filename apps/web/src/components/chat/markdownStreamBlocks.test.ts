@@ -64,6 +64,15 @@ describe("splitMarkdownBlocks", () => {
     ]);
   });
 
+  it("keeps finished paragraphs split while HTML streams into a code block", () => {
+    const intro = "Here's the accessible version of the navigation.\n\n";
+    const tip = "Keep the skip link before the menu.\n\n";
+    const plain = "```html\nSkip to content";
+    const tag = '```html\n<a href="#main">Skip to content</a>';
+    expect(splitMarkdownBlocks(intro + tip + plain)).toEqual([intro, tip, plain]);
+    expect(splitMarkdownBlocks(intro + tip + tag)).toEqual([intro, tip, tag]);
+  });
+
   it("splits only between closed blocks", () => {
     expect(splitMarkdownBlocks("a\n\n```\nb\n\nc\n```\n\n- d\n\n- e\n\nf")).toEqual([
       "a\n\n",
