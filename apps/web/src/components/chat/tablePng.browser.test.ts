@@ -105,4 +105,18 @@ describe("renderTablePng", () => {
     const done = table.querySelectorAll("td")[1]!.getBoundingClientRect();
     expect(pixels.hasInk(new DOMRect(done.left, done.top, 20, done.height))).toBe(false);
   });
+
+  it("draws the cell text of a table in a popped-out chat window", async () => {
+    // A thread pop-out is another window: its nodes come from that window's constructors.
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "width: 400px; height: 200px; border: 0";
+    document.body.append(frame);
+    using _frame = { [Symbol.dispose]: () => frame.remove() };
+    const popoutDoc = frame.contentDocument!;
+    popoutDoc.body.style.margin = "0";
+    popoutDoc.body.innerHTML = `<div style="background: rgb(${BACKDROP.join(",")}); color: white; padding: 40px; font: 14px/20px sans-serif;"><table style="border-collapse: collapse"><tbody><tr><td style="padding: 8px">Name</td></tr></tbody></table></div>`;
+    const table = popoutDoc.querySelector("table")!;
+    const pixels = await readPng(await renderTablePng(table), table);
+    expect(pixels.hasInk(textRects(table.querySelector("td")!)[0]!)).toBe(true);
+  });
 });
