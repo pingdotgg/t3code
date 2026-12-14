@@ -50,6 +50,7 @@ import { expect, vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as WindowsProcessTable from "../process/windowsProcessTable.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -1388,8 +1389,45 @@ it.layer(
       processKillGraceMs: 0,
     }).pipe(
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
+      Effect.provideService(WindowsProcessTable.NativeBinding, null),
       Effect.provide(layerWithHostPlatform(platform)),
     );
+
+  const nativeWindowsHost =
+    HostProcess.Platform.defaultValue() === "win32" &&
+    ["x64", "arm64"].includes(HostProcess.Architecture.defaultValue());
+
+  it.effect.skipIf(!nativeWindowsHost)(
+    "reads the Windows process table via Toolhelp32 FFI without spawning PowerShell",
+    () =>
+      Effect.gen(function* () {
+        const processes = yield* WindowsProcessTable.readWindowsProcessTableNative();
+        expect(processes).not.toBeNull();
+        const self = processes!.find((entry) => entry.pid === process.pid);
+        expect(self).toBeDefined();
+        expect(self?.ppid).toBe(process.ppid);
+        expect(self?.name.toLowerCase()).toBe(process.execPath.split(/[\\/]/).pop()!.toLowerCase());
+
+        let runnerCalls = 0;
+        const { manager } = yield* createManager(5, {
+          processTable: null,
+          subprocessPollIntervalMs: 60_000,
+        }).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: () =>
+              Effect.sync(() => {
+                runnerCalls += 1;
+                throw new Error("native Toolhelp32 FFI is available; PowerShell must not run");
+              }),
+          }),
+          Effect.provide(layerWithHostPlatform("win32")),
+        );
+        yield* manager.open(openInput());
+        expect(yield* manager.hasActiveSubprocess({ threadId: "thread-1" })).toBe(false);
+        expect(runnerCalls).toBe(0);
+        yield* manager.close({ threadId: "thread-1" });
+      }),
+  );
 
   it.effect.each([["linux", 1_000]] as const)(
     "bounds closeIdle's %s query so other operations on the thread still run",
