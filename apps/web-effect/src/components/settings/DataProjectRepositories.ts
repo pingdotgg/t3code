@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Query, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -455,7 +456,10 @@ function memberRows(
       : folders.map((folder) =>
           Settings.Row(h, {
             title: h.span.class("flex min-w-0 items-center gap-2").children(
-              h.span.class("min-w-0 truncate").children(folder.name),
+              h.span
+                .class("min-w-0 truncate")
+                .attr("dir", textDirection(folder.name))
+                .children(folder.name),
               folder.state === undefined
                 ? null
                 : Badge(h, {
@@ -487,7 +491,10 @@ function memberRows(
         title: h.span
           .class("flex min-w-0 items-center gap-2")
           .children(
-            h.span.class("min-w-0 truncate text-muted-foreground").children(folder.name),
+            h.span
+              .class("min-w-0 truncate text-muted-foreground")
+              .attr("dir", textDirection(folder.name))
+              .children(folder.name),
             Badge(h, { size: "sm", variant: "outline" }).children(m(msg("In workspace file"))),
           ),
         description: folderPath(folder.path),
@@ -601,7 +608,10 @@ function AddFolderDialog(
                       .class(BROWSE_ROW)
                       .children(
                         folderIcon(),
-                        h.span.class("min-w-0 truncate").children(entry.name),
+                        h.span
+                          .class("min-w-0 truncate")
+                          .attr("dir", textDirection(entry.name))
+                          .children(entry.name),
                       ),
                   ),
                   browseError !== null
