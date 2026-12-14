@@ -916,13 +916,9 @@ export function createThreadOutboxDelivery(): {
         },
       });
       if (AsyncResult.isFailure(runtimeResult)) {
+        const m = yield* Effect.promise(() => getMessages());
         if (!hasAccess()) return;
-        const failure = reportCommandFailure(
-          queuedMessage,
-          runtimeResult,
-          "settings-sync",
-          initialMessages,
-        );
+        const failure = reportCommandFailure(queuedMessage, runtimeResult, "settings-sync", m);
         if (failure?.action === "restore") {
           return yield* restoreQueuedMessage(queuedMessage, failure.message);
         }
@@ -942,13 +938,9 @@ export function createThreadOutboxDelivery(): {
         },
       });
       if (AsyncResult.isFailure(interactionResult)) {
+        const m = yield* Effect.promise(() => getMessages());
         if (!hasAccess()) return;
-        const failure = reportCommandFailure(
-          queuedMessage,
-          interactionResult,
-          "settings-sync",
-          initialMessages,
-        );
+        const failure = reportCommandFailure(queuedMessage, interactionResult, "settings-sync", m);
         if (failure?.action === "restore") {
           return yield* restoreQueuedMessage(queuedMessage, failure.message);
         }
@@ -1140,7 +1132,7 @@ export function createThreadOutboxDelivery(): {
     );
     if (Exit.isFailure(preparedExit) && Cause.hasInterruptsOnly(preparedExit.cause))
       return yield* Effect.interrupt;
-    const m = yield* Effect.promise(() => getMessages());
+    let m = yield* Effect.promise(() => getMessages());
     if (Exit.isFailure(preparedExit)) {
       const error = Cause.squash(preparedExit.cause);
       if (!hasAccess()) return;
@@ -1190,6 +1182,7 @@ export function createThreadOutboxDelivery(): {
         environmentId: queuedMessage.environmentId,
         input: { cwd: projectCwd, reference: creation.pullRequestReference, mode: "worktree" },
       });
+      m = yield* Effect.promise(() => getMessages());
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision) || !hasAccess())
         return;
       if (isEditingQueuedMessage(queuedMessage.messageId)) {

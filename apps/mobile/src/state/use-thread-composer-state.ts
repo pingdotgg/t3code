@@ -138,7 +138,7 @@ import {
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
-import { type M, msg, useLocale, useMessages, plural, part } from "gt-react-native";
+import { type M, getMessages, msg, useLocale, useMessages, plural, part } from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import {
@@ -817,9 +817,10 @@ export function useThreadComposerState(input: {
           appendComposerDraftAttachments(threadKey, attachments, { restore: true });
           if (AsyncResult.isFailure(started)) {
             const error = squashAtomCommandFailure(started);
+            const m = await getMessages();
             Dialog.alert(
-              resolve(msg("Side chat not started")),
-              error instanceof Error ? error.message : resolve(msg("Could not start a side chat.")),
+              m(msg("Side chat not started")),
+              errorDisplayMessage(error, m) ?? m(msg("Could not start a side chat.")),
             );
           }
         }
