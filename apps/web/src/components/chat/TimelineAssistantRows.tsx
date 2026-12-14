@@ -1,4 +1,4 @@
-import { MadeHere } from "../../moorage/artifacts/Artifacts";
+import { MadeHere } from "../../moorage/artifacts/thread/MadeHere";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -91,7 +91,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               onImageExpand={ctx.onImageExpand}
             />
           </AssistantCitationSource>
-          <MadeHere threadRef={ctx.threadRef ?? undefined} />
         </div>
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
@@ -99,6 +98,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
           </div>
+        ) : null}
+        {row.showAssistantMeta ? (
+          <MadeHere threadRef={ctx.threadRef} runId={row.message.runId} />
         ) : null}
         {row.showAssistantMeta ? (
           <AssistantMessageMeta
@@ -205,8 +207,10 @@ export function AssistantMetaTimelineRow({
 }: {
   row: Extract<TimelineRow, { kind: "assistant-meta" }>;
 }) {
+  const { threadRef } = use(TimelineRowCtx);
   return (
     <div className="px-1">
+      <MadeHere threadRef={threadRef} runId={row.message.runId} />
       <AssistantMessageMeta
         className="mt-0.5"
         projectedItem={row.projectedItem}

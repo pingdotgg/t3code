@@ -10,6 +10,8 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
   { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
   { id: "repositories", label: msg("Repositories"), defaultVisible: true },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- prototype copy, English only
+  { id: "artifacts", label: "Artifacts", defaultVisible: true },
   {
     id: "changes",
     label: msg({ context: "thread details item: version control changes" })`Changes`,
@@ -90,6 +92,8 @@ export const THREAD_DETAILS_BLOCKS = [
   { id: "branch", group: "versionControl", label: msg("Branch and pull request") },
   { id: "git", group: "versionControl", label: msg("Git actions") },
   { id: "repositories", group: "versionControl", label: msg("Repositories") },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- prototype copy, English only
+  { id: "artifacts", group: null, label: "Artifacts" },
   {
     id: "servers",
     group: null,

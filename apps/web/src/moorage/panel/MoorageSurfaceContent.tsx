@@ -16,8 +16,7 @@ import {
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
-import { ArtifactView, openArtifactBeside, ThreadArtifacts } from "../artifacts/Artifacts";
-import { ARTIFACTS, inThread } from "../artifacts/sample";
+import { ThreadArtifactsPanel } from "../artifacts/thread/ThreadArtifactsPanel";
 import { goalAddress, type GoalView } from "../goals/goal";
 import { productScope } from "../products/data";
 import type { WorkRowView } from "../products/model";
@@ -262,16 +261,8 @@ export function MoorageSurfaceContent({
   readonly surface: MoorageSurface;
   readonly threadRef: ScopedThreadRef;
 }) {
-  if (surface.view === "artifacts") return <ThreadArtifacts threadRef={threadRef} />;
-  if (surface.view === "artifact")
-    return (
-      <ArtifactView
-        artifact={ARTIFACTS.find((entry) => String(entry.number) === surface.key)!}
-        list={inThread}
-        onMove={(next) => openArtifactBeside(threadRef, next)}
-        onClose={() => useRightPanelStore.getState().closeSurface(threadRef, surface.id)}
-      />
-    );
+  if (surface.view.startsWith("artifact"))
+    return <ThreadArtifactsPanel surface={surface} threadRef={threadRef} />;
   if (surface.view === "work-item")
     return <WorkItemSurface surface={surface} threadRef={threadRef} />;
   if (surface.view === "milestone")
