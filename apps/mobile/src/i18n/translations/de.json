@@ -8426,6 +8426,7 @@
   "f1a5c9265c6696b0": "Befehl abgelehnt",
   "0e2fac3a29f00795": "Befehl gestoppt",
   "88a050751d858e0e": "Befehl ausgeführt",
+  "0cfbaaa7b9cc0a58": "Dateien geändert",
   "c86bded629290a45": [
     [
       "count",
@@ -8477,6 +8478,13 @@
     ]
   ],
   "87c10abe82b4aaef": "Dateien durchsucht",
+  "bb83060b761c8f25": "Immer erlauben",
+  "53ba69bbc26f9ad6": "Für diesen Thread erlauben",
+  "bf587ec07350b1ba": "In dieser Sitzung immer erlauben",
+  "a33947f17a81a235": "Genehmigen",
+  "b4707ca271ed6492": "Ablehnen",
+  "9b21cb7d12ee73d7": "Ablehnen",
+  "c4a614427d045f96": "Abbrechen",
   "7701f3e9568afec7": [
     [
       "count",

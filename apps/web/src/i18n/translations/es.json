@@ -3926,6 +3926,7 @@
   "f1a5c9265c6696b0": "Comando rechazado",
   "0e2fac3a29f00795": "Comando detenido",
   "88a050751d858e0e": "Comando ejecutado",
+  "0cfbaaa7b9cc0a58": "Archivos modificados",
   "c86bded629290a45": [
     [
       "count",
@@ -3977,6 +3978,9 @@
     ]
   ],
   "87c10abe82b4aaef": "Archivos buscados",
+  "47e42d183b693f86": "Permitir una vez",
+  "bb83060b761c8f25": "Permitir siempre",
+  "53ba69bbc26f9ad6": "Permitir en este hilo",
   "7701f3e9568afec7": [
     [
       "count",
@@ -9644,6 +9648,7 @@
   "1ed68d1bf9db2d7a": "Sin niveles de esfuerzo",
   "c4a614427d045f96": "Cancelar",
   "b4707ca271ed6492": "Rechazar",
+  "9b21cb7d12ee73d7": "Denegar",
   "bf587ec07350b1ba": "Permitir siempre en esta sesión",
   "a33947f17a81a235": "Aprobar",
   "a8175464e9a87042": "Más opciones de aprobación",

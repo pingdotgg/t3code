@@ -6,7 +6,9 @@ import type {
 } from "@t3tools/contracts";
 import {
   type ApprovalTextPart,
+  approvalDetail,
   approvalTextParts,
+  localizeApprovalOptions,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
@@ -32,22 +34,24 @@ export interface PendingApprovalCardProps {
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
-  const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
-    { decision: "accept", label: gt`Allow once` },
-    { decision: "acceptForSession", label: gt`Allow session` },
-    {
-      decision: "decline",
-      label: gt({ context: "verb, rejects the approval request" })`Decline`,
-    },
-  ];
+  const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options
+    ? localizeApprovalOptions(props.approval.options, m)
+    : [
+        { decision: "accept", label: gt`Allow once` },
+        { decision: "acceptForSession", label: gt`Allow session` },
+        {
+          decision: "decline",
+          label: gt({ context: "verb, rejects the approval request" })`Decline`,
+        },
+      ];
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
-  const detail =
-    !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
+  const detailText = pushHooks ? undefined : approvalDetail(props.approval, m);
+  const detail = detailText ? approvalTextParts(detailText) : null;
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
       <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">

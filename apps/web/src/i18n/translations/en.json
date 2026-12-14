@@ -3827,6 +3827,7 @@
   "f1a5c9265c6696b0": "Declined command",
   "0e2fac3a29f00795": "Stopped command",
   "88a050751d858e0e": "Ran command",
+  "0cfbaaa7b9cc0a58": "Changed files",
   "c86bded629290a45": [
     [
       "count",
@@ -3878,6 +3879,9 @@
     ]
   ],
   "87c10abe82b4aaef": "Searched files",
+  "47e42d183b693f86": "Allow once",
+  "bb83060b761c8f25": "Always allow",
+  "53ba69bbc26f9ad6": "Allow for this thread",
   "7701f3e9568afec7": [
     [
       "count",
@@ -9501,6 +9505,7 @@
   "1ed68d1bf9db2d7a": "No effort levels",
   "c4a614427d045f96": "Cancel",
   "b4707ca271ed6492": "Decline",
+  "9b21cb7d12ee73d7": "Deny",
   "bf587ec07350b1ba": "Always allow this session",
   "a33947f17a81a235": "Approve",
   "a8175464e9a87042": "More approval options",
