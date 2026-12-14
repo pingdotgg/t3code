@@ -46,12 +46,18 @@ function selectChoices(
     readonly name: string;
     readonly description?: string | null | undefined;
   }>,
+  currentValue: string | undefined,
 ): ReadonlyArray<ProviderOptionChoice> {
   const seen = new Set<string>();
   const choices: Array<ProviderOptionChoice> = [];
   for (const candidate of candidates) {
     const id = acpChoiceId(candidate.value);
     if (id === undefined || seen.has(id)) continue;
+    // After the cap only the active choice can displace the last row.
+    if (choices.length === MAX_OPTION_CHOICES) {
+      if (id !== currentValue) continue;
+      choices.pop();
+    }
     seen.add(id);
     const description = boundedText(candidate.description, MAX_DESCRIPTION_LENGTH);
     choices.push({
@@ -59,7 +65,11 @@ function selectChoices(
       label: boundedText(candidate.name, MAX_TEXT_LENGTH) || candidate.value || id,
       ...(description ? { description } : {}),
     });
-    if (choices.length === MAX_OPTION_CHOICES) break;
+    if (
+      choices.length === MAX_OPTION_CHOICES &&
+      (currentValue === undefined || seen.has(currentValue))
+    )
+      break;
   }
   return choices;
 }
@@ -98,7 +108,8 @@ export function acpProviderOptionDescriptors(input: {
       if (descriptors.length === MAX_OPTION_DESCRIPTORS) return descriptors;
       continue;
     }
-    const choices = selectChoices(flattenSelectChoices(option.options));
+    const currentValue = acpChoiceId(option.currentValue);
+    const choices = selectChoices(flattenSelectChoices(option.options), currentValue);
     if (choices.length === 0) {
       seen.delete(id);
       continue;
@@ -108,7 +119,6 @@ export function acpProviderOptionDescriptors(input: {
     if (isThoughtLevel) {
       mirroredModeChoiceSets.push(new Set(choices.map((choice) => choice.id)));
     }
-    const currentValue = acpChoiceId(option.currentValue);
     descriptors.push({
       ...base,
       type: "select",
@@ -127,14 +137,15 @@ export function acpProviderOptionDescriptors(input: {
 
   const modeState = input.modeState;
   if (modeState !== undefined && !hasModeCategory) {
+    const currentValue = acpChoiceId(modeState.currentModeId);
     const choices = selectChoices(
       modeState.availableModes.map((mode) => ({
         value: mode.id,
         name: mode.name,
         description: mode.description,
       })),
+      currentValue,
     );
-    const currentValue = acpChoiceId(modeState.currentModeId);
     // Some agents duplicate modes in config options; show each control once.
     const duplicatesKnownModeDescriptor = mirroredModeChoiceSets.some(
       (choiceIds) =>
