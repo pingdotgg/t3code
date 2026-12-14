@@ -40,6 +40,11 @@ export function isUsageCostUnknown({ records, unpricedRecords }: UsageCostTotals
   return records > 0 && unpricedRecords >= records;
 }
 
+export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenTotals) {
+  const thinking = Math.min(outputTokens, reasoningTokens);
+  return { thinking, otherOutput: outputTokens - thinking };
+}
+
 export interface PeriodProviderTotals extends UsageCostTotals {
   readonly totalTokens: number;
 }

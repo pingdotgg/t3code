@@ -203,11 +203,13 @@ import {
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
     "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.\n\nSources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.";
-  await using _screen = await render(
+  const reply = (isStreaming: boolean) => (
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} />
-    </div>,
+      <ChatMarkdown cwd={undefined} text={markdown} streamingId="reply" isStreaming={isStreaming} />
+    </div>
   );
+  await using screen = await render(reply(true));
+  await screen.rerender(reply(false));
   const reading = readAloudController.start("reply", markdown, {
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
@@ -939,6 +941,22 @@ describe("ChatMarkdown copy", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
   });
 
+  it("copies a compact raw HTML definition list with each term and definition on its own line", async () => {
+    setup();
+    await using screen = await renderText(
+      "<dl><dt>Term</dt><dd>Meaning</dd><dt>Other</dt><dd>Second</dd></dl>",
+    );
+    expect(screen.container.querySelector("dl dt + dd")).not.toBeNull();
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+      "Term\n\nMeaning\n\nOther\n\nSecond",
+    );
+  });
+
   it.each([
     ["<blockquote>Lead<ul><li>Item</li></ul></blockquote>", "> Lead\n>\n> - Item"],
     ["<blockquote>Lead<p>Details</p></blockquote>", "> Lead\n>\n> Details"],
@@ -949,6 +967,54 @@ describe("ChatMarkdown copy", () => {
     expect(
       screen.container.querySelector("blockquote ul, blockquote p, blockquote h3"),
     ).not.toBeNull();
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+  });
+
+  it.each([
+    [
+      "<ul><li>Sizes<table><tr><th>Name</th></tr><tr><td>a</td></tr></table></li></ul>",
+      "- Sizes\n  | Name |\n  | --- |\n  | a |",
+    ],
+    [
+      "<blockquote>Sizes<table><tr><th>Name</th></tr><tr><td>a</td></tr></table></blockquote>",
+      "> Sizes\n>\n> | Name |\n> | --- |\n> | a |",
+    ],
+    [
+      '<ul><li>Run<pre><code class="language-ts">const x = 1;</code></pre></li></ul>',
+      "- Run\n  const x = 1;",
+    ],
+  ])(
+    "copies a wrapped table or code block after text in compact raw HTML %s on its own line",
+    async (source, copy) => {
+      setup();
+      // Chat tables and highlighted code render inside wrappers, not as a bare table or pre.
+      await using screen = await renderText(source);
+      expect(
+        screen.container.querySelector(".chat-markdown-table-container table, [data-language]"),
+      ).not.toBeNull();
+      const range = document.createRange();
+      range.selectNodeContents(screen.container);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      // Highlighted code fills in after the first paint.
+      await vi.waitFor(() => expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy));
+    },
+  );
+
+  it.each([
+    ["<ul><li>Intro<div>Block</div></li></ul>", "- Intro\n  Block"],
+    ["<blockquote>Intro<div>Block</div></blockquote>", "> Intro\n>\n> Block"],
+    ["<div>Intro<section>Block</section></div>", "Intro\n\nBlock"],
+  ])("copies a compact raw HTML block after text in %s on its own line", async (source, copy) => {
+    setup();
+    await using screen = await renderText(source);
+    expect(screen.container.textContent).toContain("IntroBlock");
     const range = document.createRange();
     range.selectNodeContents(screen.container);
     const selection = window.getSelection()!;

@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a sync probe decides which real-shell suites run.
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -301,8 +304,14 @@ describe("ProjectSetupScriptRunner", () => {
   );
 });
 
-const runObservedSetup = Effect.fnUntraced(function* (command: string) {
-  const { writes, outputLines, emit, completion } = yield* setup({ command });
+const runObservedSetup = Effect.fnUntraced(function* (
+  command: string,
+  shell: "bash" | "pwsh" = "bash",
+) {
+  const { writes, outputLines, emit, completion } = yield* setup({
+    command,
+    ...(shell === "pwsh" ? { shell: "pwsh" } : {}),
+  });
   yield* emit({ ...event, type: "output", data: "\x1b[?2004h" });
   const submitted = yield* Queue.take(writes);
   const shellInput = submitted.replace("\x1b[200~", "").replace("\x1b[201~", "");
@@ -315,8 +324,16 @@ const runObservedSetup = Effect.fnUntraced(function* (command: string) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(
       ChildProcess.make(
-        "/bin/bash",
-        ["--noprofile", "--norc", "-c", shellInput.replaceAll("\r", "\n")],
+        shell === "pwsh" ? "pwsh" : "/bin/bash",
+        shell === "pwsh"
+          ? [
+              "-NoLogo",
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              shellInput.replaceAll("\r", "\n"),
+            ]
+          : ["--noprofile", "--norc", "-c", shellInput.replaceAll("\r", "\n")],
         {
           cwd,
           env: { PATH: env.PATH },
@@ -374,5 +391,50 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
         const result = yield* runObservedSetup(command);
         assert.equal(result.exitCode, exitCode);
       }),
+  );
+});
+
+const pwshAvailable =
+  NodeChildProcess.spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]).status === 0;
+
+describe.skipIf(!pwshAvailable)("PowerShell setup completion", () => {
+  it.live.each([
+    { name: "a failed cmdlet", command: "Get-Item ./.t3-missing-path", exitCode: 1 },
+    { name: "a missing command", command: "t3-missing-command", exitCode: 1 },
+    { name: "a throw", command: "Write-Output started\r\nthrow 'boom'", exitCode: 1 },
+    { name: "a syntax error", command: "if (", exitCode: 1 },
+    { name: "a native exit code", command: "pwsh -NoProfile -Command 'exit 7'", exitCode: 7 },
+    {
+      name: "a failed cmdlet after a native success",
+      command: "pwsh -NoProfile -Command 'exit 0'\r\nGet-Item ./.t3-missing-path",
+      exitCode: 1,
+    },
+    {
+      name: "a successful statement after a native failure",
+      command: "pwsh -NoProfile -Command 'exit 3'\r\nWrite-Output ok",
+      exitCode: 3,
+    },
+    {
+      name: "a failed cmdlet in a named block",
+      command: "end {\r\n  Get-Item ./.t3-missing-path\r\n}",
+      exitCode: 1,
+    },
+    { name: "a script of named blocks", command: "end {\r\n  Write-Output ok\r\n}", exitCode: 0 },
+  ])("reports $exitCode for $name", ({ command, exitCode }) =>
+    Effect.gen(function* () {
+      const result = yield* runObservedSetup(command, "pwsh");
+      assert.equal(result.exitCode, exitCode);
+    }),
+  );
+
+  it.live("runs a multiline script with literal apostrophes", () =>
+    Effect.gen(function* () {
+      const result = yield* runObservedSetup(
+        ['Write-Output "it\'s ready"', "Write-Output 'it\u2019\u2019s $literal'"].join("\r\n"),
+        "pwsh",
+      );
+      assert.deepEqual(result.lines, ["it's ready", "it\u2019s $literal"]);
+      assert.equal(result.exitCode, 0);
+    }),
   );
 });

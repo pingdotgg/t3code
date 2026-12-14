@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
 import { type EnvironmentId, type UsageProviderKind } from "@t3tools/contracts";
 import {
@@ -16,7 +17,7 @@ import {
 import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
-import type { DailyTotals, MergedUsage } from "@t3tools/shared/usageMerge";
+import { splitOutputTokens, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
@@ -27,7 +28,7 @@ import { type MessageResolver, useFormattingLocale, useMessages } from "../../i1
 import { environmentPresentations } from "../../state/environments.ts";
 import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
@@ -40,7 +41,7 @@ import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
-import { PROVIDER_LABEL } from "./usageProviders.ts";
+import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type UsageView = UsageChartMetric | "limits";
@@ -94,9 +95,13 @@ export function UsageScreen() {
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
+  const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
+    () => new Set(),
+  );
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
+    hiddenProviders,
   );
   const isFocused = useIsFocused();
   const showingLimits = view === "limits";
@@ -165,17 +170,38 @@ export function UsageScreen() {
         on: selectedEnvironmentIds === null,
       },
       ...environments.map((environment) => ({
-        id: environment.environmentId,
+        id: `environment:${environment.environmentId}`,
         title: environment.label,
         group: m(msg("Environments")),
         on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
       })),
     ],
-    onSelect: (id: string) =>
-      selectEnvironment(
-        environments.find((environment) => environment.environmentId === id)?.environmentId ?? null,
-      ),
+    select: (id: string) => {
+      const environment = environments.find((entry) => `environment:${entry.environmentId}` === id);
+      if (id !== "all" && !environment) return false;
+      selectEnvironment(environment?.environmentId ?? null);
+      return true;
+    },
   };
+  const providerFilter = {
+    items: [null, ...PROVIDER_ORDER].map((provider) => ({
+      id: `provider:${provider ?? "all"}`,
+      title: provider === null ? m(msg("All providers")) : PROVIDER_LABEL[provider],
+      group: m(msg("Providers")),
+      on: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
+    })),
+    select: (id: string) => {
+      const provider = PROVIDER_ORDER.find((entry) => `provider:${entry}` === id);
+      if (id !== "provider:all" && !provider) return false;
+      setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider ?? null));
+      return true;
+    },
+  };
+
+  const filters = [
+    ...(showEnvironmentFilter ? [environmentFilter] : []),
+    ...(!showingLimits && environments.length > 0 ? [providerFilter] : []),
+  ];
 
   const blocks: { key: string; node: ReactNode }[] = [];
   const add = (key: string, node: ReactNode) => blocks.push({ key, node });
@@ -216,7 +242,9 @@ export function UsageScreen() {
         />
       </View>,
     );
-    add("chatgpt", <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />);
+    if (!hiddenProviders.has("codex")) {
+      add("chatgpt", <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />);
+    }
     if (merged.duplicateSources.length > 0) {
       add(
         "duplicates",
@@ -253,6 +281,13 @@ export function UsageScreen() {
           ))}
         </View>,
       );
+    } else if (
+      hiddenProviders.size > 0 &&
+      merged.providers.length === 0 &&
+      sourceMessages.length === 0 &&
+      progress.label === null
+    ) {
+      muted("empty", m(msg("No activity matches these filters.")));
     } else {
       for (const message of sourceMessages) {
         add(
@@ -313,7 +348,7 @@ export function UsageScreen() {
       <NavigationBar
         title={{ text: m(msg({ context: "screen title" })`Usage`) }}
         railCompose
-        {...(showEnvironmentFilter ? { filters: environmentFilter } : {})}
+        {...(filters.length > 0 ? { filters: filterMenu(filters) } : {})}
       />
       <List
         dataSource={rows}
@@ -606,7 +641,7 @@ function UsageRows(props: {
 function MetricCell(props: {
   readonly label: string;
   readonly value: string;
-  readonly detail: string;
+  readonly detail: string | null;
 }) {
   const theme = useTheme();
   return (
@@ -617,9 +652,11 @@ function MetricCell(props: {
       <Text fontSize={20} fontWeight="medium" color={theme.foreground}>
         {props.value}
       </Text>
-      <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
-        {props.detail}
-      </Text>
+      {props.detail ? (
+        <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
+          {props.detail}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -634,6 +671,7 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
   const periodAverage = activePeriods === 0 ? 0 : merged.totalTokens / activePeriods;
   const observedInput = merged.uncachedInputTokens + merged.cachedInputTokens;
   const cachedShare = observedInput === 0 ? 0 : merged.cachedInputTokens / observedInput;
+  const { thinking } = splitOutputTokens(merged);
   const cells = [
     {
       label: m(msg("Processed tokens")),
@@ -674,7 +712,8 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
     {
       label: m(msg({ context: "output tokens" })`Output`),
       value: formatTokens(merged.outputTokens, locale),
-      detail: m(msg`incl. ${{ tokens: formatTokens(merged.reasoningTokens, locale) }} reasoning`),
+      detail:
+        thinking > 0 ? m(msg`incl. ${{ tokens: formatTokens(thinking, locale) }} reasoning`) : null,
     },
     {
       label: m(msg({ context: "share of usage records with no known price" })`Unpriced`),
@@ -760,6 +799,7 @@ function BreakdownSection(props: {
 }) {
   const { merged, metric } = props;
   const { categoryCost, speedCost } = merged;
+  const { thinking, otherOutput } = splitOutputTokens(merged);
   const tokens = metric === "tokens";
   const colors = useUsageMixColors();
   const m = useMessages();
@@ -787,8 +827,16 @@ function BreakdownSection(props: {
             color: colors.cacheWrite,
           },
           {
-            label: m(msg({ context: "output tokens" })`Output`),
-            value: tokens ? merged.outputTokens : categoryCost.output,
+            label: m(msg("Thinking")),
+            value: tokens ? thinking : 0,
+            color: colors.other,
+          },
+          {
+            label:
+              tokens && thinking > 0
+                ? m(msg("Other output"))
+                : m(msg({ context: "output tokens" })`Output`),
+            value: tokens ? otherOutput : categoryCost.output,
             color: colors.output,
           },
           // Reported cost with no rates to split it, or from older servers. Below a cent it is rounding.

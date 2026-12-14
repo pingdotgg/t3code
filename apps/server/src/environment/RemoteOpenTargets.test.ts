@@ -19,6 +19,7 @@ afterEach(() => {
 
 const encoder = new TextEncoder();
 const LAN_ADDRESS = "192.168.10.20";
+const LINK_LOCAL_ADDRESS = "fe80::1";
 
 const TAILSCALE_STATUS_JSON = JSON.stringify({
   Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
@@ -68,12 +69,15 @@ const layerNet = (input: {
     probeListenOnHost: () => Effect.succeed(true),
     isPortAvailableOnLoopback: () => Effect.succeed(true),
     hasListenerOnHost: (_port, host) =>
-      Effect.succeed(
-        (host === "127.0.0.1" && input.ipv4) ||
-          (host === "::1" && input.ipv6) ||
-          ((host === LAN_ADDRESS || host === "bb-1.local") && input.lan === true) ||
-          ((host === "100.64.1.2" || host === "bb-1.tail1234.ts.net") && input.tailnet === true),
-      ),
+      host === LINK_LOCAL_ADDRESS
+        ? Effect.die(new Error("Dialed a link-local address without its zone"))
+        : Effect.succeed(
+            (host === "127.0.0.1" && input.ipv4) ||
+              (host === "::1" && input.ipv6) ||
+              ((host === LAN_ADDRESS || host === "bb-1.local") && input.lan === true) ||
+              ((host === "100.64.1.2" || host === "bb-1.tail1234.ts.net") &&
+                input.tailnet === true),
+          ),
     reserveLoopbackPort: () => Effect.succeed(40_000),
     findAvailablePort: (preferred) => Effect.succeed(preferred),
   });
@@ -91,7 +95,7 @@ const resolveTargets = (input: {
     Effect.provideService(HostProcess.Hostname, input.hostname),
     Effect.provideService(
       HostProcess.Addresses,
-      Effect.succeed(new Set(["127.0.0.1", "::1", LAN_ADDRESS])),
+      Effect.succeed(new Set(["127.0.0.1", "::1", LAN_ADDRESS, LINK_LOCAL_ADDRESS])),
     ),
     Effect.provide(
       RemoteOpenTargets.layer.pipe(
