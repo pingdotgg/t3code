@@ -67,7 +67,7 @@ module.exports = {
       const fiber = yield* Effect.forkChild(
         readWindowsFixedDrivesNative().pipe(Effect.provide(layer)),
       );
-      // Time out only after the worker is inside the stalled call, as a real stuck query would be.
+      // Time out only after the worker has started the stalled call, as a real stuck query would have.
       yield* Effect.promise(() => stalled);
       yield* TestClock.adjust("2 seconds");
       const first = yield* Fiber.join(fiber);
