@@ -114,6 +114,9 @@ export const pruneRuntimes = Effect.fn("cloud.server_self_update.prune")(functio
   const removed = yield* prunePinnedRuntimes({
     baseDir: input.baseDir,
     keep: input.staged === undefined ? [packageJson.version] : [packageJson.version, input.staged],
+    ...(input.managed && input.staged === undefined
+      ? { preserveUpdateFor: packageJson.version }
+      : {}),
     references,
   });
   if (removed.length > 0) {
