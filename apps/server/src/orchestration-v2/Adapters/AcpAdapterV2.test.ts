@@ -4268,6 +4268,83 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "keeps a named pre-tool assistant message out of final_answer when a new named reply follows",
+    () =>
+      Effect.gen(function* () {
+        const events = yield* runScriptedTextTurn([
+          answer("msg-pre-tool", "Neither follow-up has landed on main yet. Checking the branch."),
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "tool-1",
+            title: "jj status",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { command: "jj status" },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tool-1",
+            status: "completed",
+          },
+          answer("msg-post-tool", "Both follow-ups are ready to merge."),
+        ]);
+        const latestById = new Map<string, OrchestrationV2TurnItem>();
+        for (const event of events) {
+          if (event.type !== "turn_item.updated") continue;
+          latestById.set(String(event.turnItem.id), event.turnItem);
+        }
+        const ordered = [...latestById.values()].toSorted((a, b) => a.ordinal - b.ordinal);
+        const assistants = ordered.flatMap((item) =>
+          item.type === "assistant_message" ? [item] : [],
+        );
+        assert.equal(assistants.length, 2);
+        assert.equal(assistants[0]?.phase, undefined);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "reopens a named assistant message intact when an interleaved tool call runs mid-message",
+    () =>
+      Effect.gen(function* () {
+        const events = yield* runScriptedTextTurn([
+          answer("msg-same", "First part. "),
+          { advance: "1 second" as const },
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "interleaved-1",
+            title: "ls",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { command: "ls" },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "interleaved-1",
+            status: "completed",
+          },
+          answer("msg-same", "Second part."),
+        ]);
+        const history = new Map<
+          string,
+          Array<Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>>
+        >();
+        for (const event of events) {
+          if (event.type !== "turn_item.updated" || event.turnItem.type !== "assistant_message") {
+            continue;
+          }
+          const key = String(event.turnItem.id);
+          history.set(key, [...(history.get(key) ?? []), event.turnItem]);
+        }
+        assert.equal(history.size, 1);
+        const snaps = [...history.values()][0]!;
+        assert.equal(new Set(snaps.map((item) => item.ordinal)).size, 1);
+        assert.equal(new Set(snaps.map((item) => DateTime.formatIso(item.startedAt!))).size, 1);
+        assert.equal(snaps.at(-1)?.text, "First part. Second part.");
+        assert.equal(snaps.at(-1)?.status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("replaces and removes identified ACP plans across turns", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-cross-turn-plans");
