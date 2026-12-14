@@ -18,7 +18,7 @@ Upstream's copy says "T3 Code". Don't edit it: every edited string conflicts wit
 
 - The web app (and the desktop window, which runs it) is rewritten at build time by `apps/web/vite/installIdentityBranding.ts`. It runs after GT has hashed each message, so every language keeps its translations.
 - The desktop's own menus and dialogs go through `m` in `apps/desktop/src/i18n/messages.ts`, which renames what it returns. Plain strings in the desktop main process that skip `m`, mostly error text, still say T3 Code.
-- Server messages, the CLI and the mobile app are not renamed.
+- Server messages, the CLI and the mobile app's in-app copy are not renamed. The mobile app's store identity (name, bundle and package IDs, App Groups, Apple team, version) comes from the TruCode block in `apps/mobile/app.config.ts`.
 
 ## App icon
 
