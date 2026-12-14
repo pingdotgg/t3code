@@ -1556,19 +1556,6 @@ export const layer = Layer.effect(
           boundThreadId === null
             ? yield* Effect.exit(
                 resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
-                  // Nobody is there to choose, so a run takes what the default would leave out.
-                  Effect.filterOrElse(
-                    (strategy) =>
-                      strategy.type !== "worktree" || strategy.repositories !== undefined,
-                    (strategy) =>
-                      threadLaunch
-                        .unattendedWorktreeRepositories(active.projectId)
-                        .pipe(
-                          Effect.map((repositories) =>
-                            repositories === undefined ? strategy : { ...strategy, repositories },
-                          ),
-                        ),
-                  ),
                   Effect.flatMap((workspaceStrategy) =>
                     threadLaunch.launch({
                       commandId,

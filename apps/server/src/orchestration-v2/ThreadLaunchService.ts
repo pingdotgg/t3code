@@ -307,14 +307,6 @@ export class ThreadLaunchService extends Context.Service<
       readonly parentWorktreePath: string | null;
     }) => Effect.Effect<ReadonlyArray<{ readonly path: string }> | undefined, TaskFolderError>;
     /**
-     * The repositories a worktree run nobody chose for gets: every tracked one when the default
-     * would take none because the project tracks too many, as choosing all of them would.
-     * Undefined leaves the default.
-     */
-    readonly unattendedWorktreeRepositories: (
-      projectId: ProjectId,
-    ) => Effect.Effect<ReadonlyArray<{ readonly path: string }> | undefined, TaskFolderError>;
-    /**
      * A person's worktree request runs in the folder when the project is a plain folder with no
      * repository to check out; agents keep the not-a-repository error from `checkWorktreeBase`.
      */
@@ -813,7 +805,12 @@ const make = Effect.gen(function* () {
       if (branchName !== null) stopBranchName = Fiber.interrupt(branchName);
       if (input.workspaceStrategy.type === "worktree") {
         const taskPlan = yield* taskFolders
-          .plan({ projectId: project.id, repositories: input.workspaceStrategy.repositories })
+          .plan({
+            projectId: project.id,
+            repositories: input.workspaceStrategy.repositories,
+            // Nobody is there to choose repositories for a scheduled run.
+            uncapped: input.initialMessage?.scheduledTaskId !== undefined,
+          })
           .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
         // A plain project folder has no branch of its own to fetch or start from.
         const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
@@ -1974,6 +1971,9 @@ const make = Effect.gen(function* () {
               initialMessage: {
                 text: message.text,
                 attachments: message.attachments,
+                ...(message.scheduledTaskId === undefined
+                  ? {}
+                  : { scheduledTaskId: message.scheduledTaskId }),
                 ...(message.context ? { context: message.context } : {}),
                 ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
               },
@@ -2035,20 +2035,11 @@ const make = Effect.gen(function* () {
       return repositories;
     });
 
-  const unattendedWorktreeRepositories: ThreadLaunchService["Service"]["unattendedWorktreeRepositories"] =
-    Effect.fn("ThreadLaunchService.unattendedWorktreeRepositories")(function* (projectId) {
-      const plan = yield* taskFolders.plan({ projectId });
-      return plan !== null && plan.repositories.length === 0 && plan.trackedRepositories.length > 0
-        ? plan.trackedRepositories.map((path) => ({ path }))
-        : undefined;
-    });
-
   return ThreadLaunchService.of({
     launch,
     checkWorktreeBase,
     isNonGitProject,
     childWorktreeRepositories,
-    unattendedWorktreeRepositories,
     resolveClientWorkspaceStrategy,
     retryPreparation,
     prepareRun,
