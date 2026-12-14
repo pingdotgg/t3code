@@ -212,17 +212,28 @@ export function hasAgentReviewComment(event: ProviderAdapter.ProviderAdapterV2Ev
   if (!message || message.streaming) return false;
   const text = message.text;
   if (!text.includes("::code-comment{") && !text.includes("[P")) return false;
-  let fence: string | undefined;
-  for (const line of text.split("\n")) {
+  let fence: { marker: string; indent: number } | null = null;
+  for (const line of text.split(/\r\n?|\n/)) {
+    if (
+      fence &&
+      fence.indent > 0 &&
+      !BLANK_LINE_PATTERN.test(line) &&
+      leadingIndent(line) < fence.indent
+    ) {
+      fence = null;
+    }
     const marker = MARKDOWN_FENCE_PATTERN.exec(line)?.[2];
-    if (marker) {
-      if (!fence) fence = marker;
-      else if (marker.startsWith(fence) && line.trim() === marker) fence = undefined;
+    if (fence) {
+      if (marker?.startsWith(fence.marker) && line.trim() === marker) fence = null;
       continue;
     }
+    fence = marker ? { marker, indent: 0 } : matchListItemFence(line);
     if (fence) continue;
     if (/^ {0,3}::code-comment\{.*\bfile="[^"]+".*\}/.test(line)) return true;
-    if (/^\s*(?:[-*+]\s+)?(?:\*\*)?\[P[0-3]\]\s+/.test(line) && /\.\w+(?::\d+|#L\d+)/.test(line))
+    if (
+      /^\s*(?:[-*+]\s+)?(?:\*\*)?\[P[0-3]\](?:\*\*)?\s+/.test(line) &&
+      /\.\w+(?::\d+|#L\d+)/.test(line)
+    )
       return true;
   }
   return false;

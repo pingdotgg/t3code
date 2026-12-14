@@ -1006,6 +1006,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           accountId: "42",
           viewer: "me",
           hasMore: true,
+          notificationsHaveMore: false,
           partial: { notifications: "denied" },
           entries: [{ number: 5, threadId: null, author: "me" }],
         });
@@ -1016,6 +1017,27 @@ layer("GitHubPullRequestApi.layer", (it) => {
         );
         expect((yield* Effect.flip(inbox.list({ ...input, page: 11 }))).reason).toBe("denied");
       }),
+  );
+
+  it.effect("distinguishes later notification pages from later authored inbox pages", () =>
+    Effect.gen(function* () {
+      const inbox = yield* GitHubInbox.make;
+      for (const next of ["inboxNotifications", "inboxAuthored"]) {
+        mockedExecute.mockImplementation((call) => {
+          if (call.operation === "getRoutingIdentity")
+            return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+          const body = call.operation === "inboxNotifications" ? "[]" : encodeJson({ items: [] });
+          const headers = call.operation === next ? { link: '<next>; rel="next"' } : {};
+          return Effect.succeed(output(body, false, false, headers));
+        });
+        const page = yield* inbox.list({ ownIssues: true, ownPullRequests: false });
+        expect(page).toMatchObject({
+          hasMore: true,
+          notificationsHaveMore: next === "inboxNotifications",
+        });
+        expect(page).not.toHaveProperty("partial");
+      }
+    }),
   );
 
   it.effect("keeps pending inbox notifications when authored search fails", () =>

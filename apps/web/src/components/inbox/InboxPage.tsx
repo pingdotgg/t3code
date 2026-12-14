@@ -10,6 +10,7 @@ import {
   FileDiffIcon,
   MessageSquareIcon,
   InboxIcon,
+  ListPlusIcon,
   Maximize2Icon,
   PanelRightIcon,
   RefreshCwIcon,
@@ -109,12 +110,14 @@ function InboxActions({
   item,
   pending,
   canMarkDone,
+  loadNotifications,
   done,
   later,
 }: {
   item: InboxItem;
   pending: boolean;
   canMarkDone: boolean;
+  loadNotifications: (() => void) | null;
   done: (item: InboxItem) => void;
   later: (item: InboxItem) => void;
 }) {
@@ -131,14 +134,23 @@ function InboxActions({
       >
         {item.later ? <Undo2Icon /> : <ClockIcon />}
       </InboxButton>
-      <InboxButton
-        label={doneLabel}
-        aria-keyshortcuts="Shift+D"
-        disabled={pending || !canMarkDone}
-        onClick={() => done(item)}
-      >
-        {pending ? <Spinner /> : <CheckIcon />}
-      </InboxButton>
+      {loadNotifications ? (
+        <InboxButton
+          label={gt`Load more notifications before marking this item done.`}
+          onClick={loadNotifications}
+        >
+          <ListPlusIcon />
+        </InboxButton>
+      ) : (
+        <InboxButton
+          label={doneLabel}
+          aria-keyshortcuts="Shift+D"
+          disabled={pending || !canMarkDone}
+          onClick={() => done(item)}
+        >
+          {pending ? <Spinner /> : <CheckIcon />}
+        </InboxButton>
+      )}
     </div>
   );
 }
@@ -392,6 +404,7 @@ export function InboxPage() {
     <InboxActions
       item={item}
       canMarkDone={canMarkDone(item)}
+      loadNotifications={!error && !loading && !canMarkDone(item) ? loadMore : null}
       pending={pending.has(item.id)}
       done={done}
       later={later}

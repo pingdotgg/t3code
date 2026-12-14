@@ -62,6 +62,8 @@ export const InboxListResult = Schema.Struct({
   projectId: Schema.NullOr(ProjectId),
   entries: Schema.Array(InboxEntry),
   hasMore: Schema.Boolean,
+  /** An authored item may match a notification on a later page. */
+  notificationsHaveMore: Schema.optionalKey(Schema.Boolean),
   truncated: Schema.optionalKey(Schema.Literal(true)),
   /** When notifications failed, an authored item with no thread ID may still have a notification. */
   partial: Schema.optionalKey(

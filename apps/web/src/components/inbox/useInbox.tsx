@@ -112,9 +112,10 @@ function useInboxData(active: boolean, inSettings: boolean) {
   const exhausted = new Set<EnvironmentId>();
   const live = query.values.filter(([id, result]) => {
     if (failed.has(id) || exhausted.has(id)) return false;
-    if (!result.hasMore) exhausted.add(id);
     if (!accounts.has(id)) accounts.set(id, result.accountId);
-    return accounts.get(id) === result.accountId;
+    if (accounts.get(id) !== result.accountId) return false;
+    if (!result.hasMore) exhausted.add(id);
+    return true;
   });
   const offline = backgroundSync && networkStatus === "offline" && !live.length;
   const [saved, setSaved] = useState<typeof live>([]);
@@ -130,6 +131,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
   const results = offline
     ? saved.filter(([id]) => environments.some(({ environmentId }) => environmentId === id))
     : live;
+  const lastPages = new Map(results);
   const missingNotifications = new Set<string>();
   const incompleteAccounts = new Set<string>();
   for (const [, result] of results) {
@@ -153,7 +155,16 @@ function useInboxData(active: boolean, inSettings: boolean) {
   const [failure, setFailure] = useState<string | null>(null);
   const markDone = useAtomCommand(pullRequestEnvironment.inboxDone);
   function canMarkDone(item: InboxItem) {
-    return !offline && (item.threadId !== null || !missingNotifications.has(item.accountId));
+    if (offline) return false;
+    if (item.threadId !== null) return true;
+    // An authored result can precede its GitHub notification by several pages.
+    const last = lastPages.get(item.environmentId);
+    return (
+      !!last &&
+      !query.isPending &&
+      !missingNotifications.has(item.accountId) &&
+      !(last.notificationsHaveMore ?? last.hasMore)
+    );
   }
   async function done(item: InboxItem) {
     if (pending.has(item.id) || !canMarkDone(item)) return;
@@ -208,7 +219,6 @@ function useInboxData(active: boolean, inSettings: boolean) {
     return () => clearInterval(timer);
   }, [backgroundSync]);
 
-  const lastPages = new Map(results);
   const more = offline
     ? []
     : [...lastPages].filter(([id, page]) => page.hasMore && (pages.get(id) ?? 1) < 1000);
@@ -226,7 +236,8 @@ function useInboxData(active: boolean, inSettings: boolean) {
     more.length > 0 &&
     !query.isPending &&
     !partial &&
-    results.length === targets.length
+    query.values.length === targets.length &&
+    query.values.every(([id, page]) => exhausted.has(id) || accounts.get(id) === page.accountId)
       ? targets.length
       : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drain GitHub pages sequentially for settings totals, never for background polling.

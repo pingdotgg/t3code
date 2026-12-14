@@ -294,6 +294,7 @@ export const make = Effect.gen(function* () {
             accountId,
             entries,
             hasMore: Boolean(pending?.hasMore || own?.hasMore),
+            notificationsHaveMore: pending?.hasMore ?? false,
             ...(own?.truncated && { truncated: true as const }),
             ...(Object.keys(partial).length > 0 && { partial }),
           };

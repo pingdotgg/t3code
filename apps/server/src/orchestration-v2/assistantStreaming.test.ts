@@ -48,6 +48,18 @@ it("only flags completed agent file comments outside code examples", () => {
   );
 });
 
+it.each([
+  ["- ```text\n  - [P1] Example in src/app.ts:12\n  ```", false],
+  ["1. - ~~~text\n     [P2] Example in src/app.ts:12\n     ~~~", false],
+  ["- ```text\n  Example\n  ```\n- [P1] Fix src/app.ts:12", true],
+  ["- ```text\n  Example\n- [P1] Fix src/app.ts:12", true],
+  ["**[P1]** Fix src/app.ts:12", true],
+  ["**[P1] Fix src/app.ts:12**", true],
+  ["**[P1]** Fix the issue", false],
+])("recognizes file findings outside fenced examples in %j", (text, expected) => {
+  assert.equal(hasAgentReviewComment(snapshot("review", text, false)), expected);
+});
+
 const shown = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
   event?.type === "message.updated" ? event.message.text : null;
 
