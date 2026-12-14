@@ -219,7 +219,7 @@ export function ServerUpdatesAction({
           (await requestConfirmDialog(
             gt`Update the T3 Code desktop apps on ${{ servers: desktopTargets.map((target) => target.serverLabel).join(", ") }}? They will close and relaunch on those machines.`,
             { initialFocus: "confirm" },
-          )) ?? true;
+          )) ?? false;
         if (!confirmed) return;
       }
       await Promise.all(available.map((target) => update(target)));
@@ -341,7 +341,7 @@ export function ServerUpdateAction({
         (await requestConfirmDialog(
           gt`Update the T3 Code desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`,
           { initialFocus: "confirm" },
-        )) ?? true;
+        )) ?? false;
       if (!confirmed) {
         return;
       }
