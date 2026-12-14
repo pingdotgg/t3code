@@ -8,14 +8,18 @@ import {
   MessageId,
   type ModelSelection,
   NodeId,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
   type OrchestratorMcpThreadReadInput,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  ProviderTurnId,
   type Project,
   type RepositoryIdentity,
+  RunAttemptId,
   RunId,
   type ServerProvider,
   ThreadId,
@@ -27,7 +31,6 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -39,12 +42,18 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -52,26 +61,17 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
-import * as PeerLinkRequests from "./PeerLinkRequests.ts";
-import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 
 // The laptop's agent delegates a task to the box through a link. The box is
 // its real /mcp behind real OAuth, with one thread the test finishes; the
@@ -267,49 +267,83 @@ const boxToolkitLayer = (thread: BoxThread) => {
         ...(linkOrigin === null ? {} : { linkOrigin }),
       };
     });
-  const runOf = (status: OrchestrationV2Run["status"]) =>
-    ({
-      id: runId,
-      threadId: ThreadId.make("thread:box"),
-      ordinal: 1,
-      status,
-      modelSelection,
-      activeAttemptId: "attempt:box",
-      requestedAt: DateTime.makeUnsafe(0),
-      startedAt: DateTime.makeUnsafe(0),
-      completedAt: null,
-    }) as unknown as OrchestrationV2Run;
+  const runOf = (
+    status: OrchestrationV2Run["status"],
+    id: RunId = runId,
+    ordinal = 1,
+    userMessageId: MessageId = MessageId.make(`msg:${id}`),
+  ): OrchestrationV2Run => ({
+    id,
+    threadId: ThreadId.make("thread:box"),
+    ordinal,
+    providerInstanceId: modelSelection.instanceId,
+    modelSelection,
+    providerThreadId: null,
+    userMessageId,
+    rootNodeId: null,
+    activeAttemptId: RunAttemptId.make("attempt:box"),
+    status,
+    requestedAt: DateTime.makeUnsafe(0),
+    startedAt: DateTime.makeUnsafe(0),
+    completedAt: null,
+    checkpointId: null,
+    contextHandoffId: null,
+  });
+  const providerTurnOf = (model: string): OrchestrationV2ProviderTurn => ({
+    id: ProviderTurnId.make("turn:box"),
+    providerThreadId: ProviderThreadId.make("provider-thread:box"),
+    nodeId: NodeId.make("node:box"),
+    runAttemptId: RunAttemptId.make("attempt:box"),
+    nativeTurnRef: null,
+    ordinal: 1,
+    status: "completed",
+    startedAt: DateTime.makeUnsafe(0),
+    completedAt: DateTime.makeUnsafe(0),
+    model,
+  });
   const projectionOf = (threadId: ThreadId) =>
     Effect.gen(function* () {
       const shell = yield* shellOf(threadId);
+      if (shell === null) return null;
       const status = yield* Ref.get(thread.status);
       const runless = yield* Ref.get(thread.runless);
       const model = yield* Ref.get(thread.executedModel);
       const sent = yield* Ref.get(thread.sent);
       const laterEnded = yield* Deferred.isDone(thread.laterFinished);
-      return shell === null
-        ? (null as never)
-        : {
-            ...idleThreadProjection(shell),
-            runs: runless
-              ? []
-              : [
-                  runOf(status),
-                  ...(sent.length === 0
-                    ? []
-                    : [
-                        {
-                          ...runOf(laterEnded ? "completed" : "running"),
-                          id: boxLaterRunId,
-                          ordinal: 2,
-                        },
-                      ]),
-                ],
-            providerTurns: (model === null
-              ? []
-              : [{ runAttemptId: "attempt:box", ordinal: 1, model }]) as never,
-          };
+      return {
+        ...idleThreadProjection(shell),
+        runs: runless
+          ? []
+          : [
+              runOf(status),
+              ...(sent.length === 0
+                ? []
+                : [runOf(laterEnded ? "completed" : "running", boxLaterRunId, 2)]),
+            ],
+        providerTurns: model === null ? [] : [providerTurnOf(model)],
+      };
     });
+  const requireThreadRecords = (threadId: ThreadId) =>
+    projectionOf(threadId).pipe(
+      Effect.filterOrFail(
+        (projection): projection is NonNullable<typeof projection> => projection !== null,
+        () => new Orchestrator.OrchestratorProjectionError({ threadId }),
+      ),
+    );
+  const requireProjectThreadRecords = (input: {
+    readonly projectId: ProjectId;
+    readonly threadId: ThreadId;
+  }) =>
+    projectionOf(input.threadId).pipe(
+      Effect.filterOrFail(
+        (projection): projection is NonNullable<typeof projection> => projection !== null,
+        () =>
+          new ThreadManagement.ThreadManagementThreadNotFoundError({
+            projectId: input.projectId,
+            threadId: input.threadId,
+          }),
+      ),
+    );
   // One record per command id, as its receipt replays a repeat.
   const recordStop = (commandId: string, kind: "interrupt" | "thread.stop" | "delegated-tasks") =>
     Effect.gen(function* () {
@@ -335,10 +369,10 @@ const boxToolkitLayer = (thread: BoxThread) => {
   let queuedStartSeen = false;
   const mocked = {
     getThreadShell: shellOf,
-    getProjectThreadRecords: (input) => projectionOf(input.threadId),
-    getThreadRecords: (threadId) => projectionOf(threadId),
+    getProjectThreadRecords: (input) => requireProjectThreadRecords(input),
+    getThreadRecords: (threadId) => requireThreadRecords(threadId),
     getRunCount: (threadId) =>
-      projectionOf(threadId).pipe(Effect.map((projection) => projection.runs.length)),
+      requireThreadRecords(threadId).pipe(Effect.map((projection) => projection.runs.length)),
     waitForThread: (input) =>
       Effect.gen(function* () {
         yield* Ref.update(thread.waitedFor, (seen) => [...seen, input.runId]);
@@ -359,7 +393,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
           queuedStartSeen = true;
           return {
             threadId: input.threadId,
-            run: { id: boxQueuedRunId, status: "running" } as OrchestrationV2Run,
+            run: runOf("running", boxQueuedRunId),
             timedOut: true,
           };
         }
@@ -385,17 +419,11 @@ const boxToolkitLayer = (thread: BoxThread) => {
           const latest = (runId: RunId) => (runId === restarted ? continuationOf(runId) : runId);
           return {
             threadId: input.threadId,
-            run: {
-              id: latest(boxLaterRunId),
-              status: Option.isSome(laterDone) ? "completed" : "running",
-            } as OrchestrationV2Run,
+            run: runOf(Option.isSome(laterDone) ? "completed" : "running", latest(boxLaterRunId)),
             timedOut: Option.isNone(laterDone),
             ...(woke
               ? {
-                  resultRun: {
-                    id: latest(yield* Ref.get(thread.nestedRunId)),
-                    status: "completed",
-                  } as OrchestrationV2Run,
+                  resultRun: runOf("completed", latest(yield* Ref.get(thread.nestedRunId))),
                 }
               : {}),
           };
@@ -415,21 +443,19 @@ const boxToolkitLayer = (thread: BoxThread) => {
           );
           return {
             threadId: input.threadId,
-            run: { id: runId, status: yield* Ref.get(thread.status) } as OrchestrationV2Run,
+            run: runOf(yield* Ref.get(thread.status), runId),
             timedOut: Option.isNone(settled),
-            ...(Option.isSome(settled)
-              ? { resultRun: { id: boxLaterRunId, status: "completed" } as OrchestrationV2Run }
-              : {}),
+            ...(Option.isSome(settled) ? { resultRun: runOf("completed", boxLaterRunId) } : {}),
           };
         }
         // Unpinned, a wait reports the latest run: a later one once there is one.
         const later = input.runId === undefined && (yield* Ref.get(thread.laterReply)) !== null;
         return {
           threadId: input.threadId,
-          run: {
-            id: later ? boxLaterRunId : runId,
-            status: later ? "completed" : yield* Ref.get(thread.status),
-          } as OrchestrationV2Run,
+          run: runOf(
+            later ? "completed" : yield* Ref.get(thread.status),
+            later ? boxLaterRunId : runId,
+          ),
           timedOut: Option.isNone(done),
         };
       }),
@@ -522,12 +548,8 @@ const boxToolkitLayer = (thread: BoxThread) => {
           .filter((entry) => entry.position > (options.afterPosition ?? -1))
           .slice(0, yield* Ref.get(thread.pageSize));
         return {
-          items: matching.map(({ id, runId: itemRunId, text, position, type }) => ({
-            position,
-            visibility: "local" as const,
-            sourceThreadId: threadId,
-            sourceItemId: id,
-            item: {
+          items: matching.map(({ id, runId: itemRunId, text, position, type }) => {
+            const baseItem = {
               id,
               threadId,
               runId: itemRunId,
@@ -542,16 +564,34 @@ const boxToolkitLayer = (thread: BoxThread) => {
               startedAt: DateTime.makeUnsafe(0),
               completedAt: DateTime.makeUnsafe(0),
               updatedAt: DateTime.makeUnsafe(0),
-              ...(type === "error"
-                ? { type, failure: { message: text } }
+            };
+            const item: OrchestrationV2TurnItem =
+              type === "error"
+                ? {
+                    ...baseItem,
+                    type: "error",
+                    failure: {
+                      class: "provider_error",
+                      message: text,
+                      code: null,
+                      retryable: null,
+                    },
+                  }
                 : {
-                    type: "assistant_message" as const,
+                    ...baseItem,
+                    type: "assistant_message",
                     messageId: MessageId.make(`message:${id}`),
                     text,
                     streaming: false,
-                  }),
-            } as never,
-          })),
+                  };
+            return {
+              position,
+              visibility: "local" as const,
+              sourceThreadId: threadId,
+              sourceItemId: id,
+              item,
+            };
+          }),
           totalItems: replies.length + 1,
           hasMore:
             options.itemId === undefined &&
@@ -562,7 +602,11 @@ const boxToolkitLayer = (thread: BoxThread) => {
       }),
     interruptThread: (input) =>
       recordStop(input.commandId, "interrupt").pipe(
-        Effect.as({ type: "interrupt_requested", run: runOf("running") } as never),
+        Effect.as({
+          type: "interrupt_requested" as const,
+          run: runOf("running"),
+          dispatch: { sequence: 0, storedEvents: [] },
+        }),
       ),
     dispatch: (command) =>
       command.type === "thread.stop"
@@ -574,160 +618,224 @@ const boxToolkitLayer = (thread: BoxThread) => {
                 yield* Deferred.await(thread.releaseStop);
               }),
             ),
-            Effect.as({ sequence: 0, storedEvents: [] } as never),
+            Effect.as({ sequence: 0, storedEvents: [] }),
           )
         : Effect.die(`The box does not expect ${command.type}`),
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
     sendToThread: (input) =>
       Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
-        Effect.as(
-          (input.mode === "queue"
-            ? { run: { id: boxQueuedRunId, status: "queued" }, delivery: "queued" }
-            : { run: { id: boxLaterRunId, status: "running" }, delivery: "started" }) as never,
-        ),
+        Effect.as({
+          dispatch: { sequence: 0, storedEvents: [] },
+          message: {
+            id: input.messageId,
+            threadId: input.threadId,
+            runId: input.mode === "queue" ? boxQueuedRunId : boxLaterRunId,
+            nodeId: null,
+            createdBy: "agent" as const,
+            creationSource: "mcp" as const,
+            role: "user" as const,
+            text: input.text,
+            attachments: [],
+            turnId: null,
+            streaming: false,
+            createdAt: DateTime.makeUnsafe(0),
+            updatedAt: DateTime.makeUnsafe(0),
+          },
+          run:
+            input.mode === "queue"
+              ? runOf("queued", boxQueuedRunId, 2, input.messageId)
+              : runOf("running", boxLaterRunId, 2, input.messageId),
+          turnItem: null,
+          delivery: input.mode === "queue" ? ("queued" as const) : ("started" as const),
+        }),
       ),
   } satisfies Partial<Threads>;
-  const layerBoxThreads = Layer.mock(ThreadManagement.ThreadManagementService)({
-    getThreadShell: (threadId) =>
-      there(mocked.getThreadShell(threadId), (real) => real.getThreadShell(threadId)),
-    getProjectThreadRecords: ((...args: Parameters<Threads["getProjectThreadRecords"]>) =>
-      there(mocked.getProjectThreadRecords(args[0]), (real) =>
-        real.getProjectThreadRecords(...args),
-      )) as never,
-    getThreadRecords: ((...args: Parameters<Threads["getThreadRecords"]>) =>
-      there(mocked.getThreadRecords(args[0]), (real) => real.getThreadRecords(...args))) as never,
-    getRunCount: (threadId) =>
-      there(mocked.getRunCount(threadId), (real) => real.getRunCount(threadId)),
-    waitForThread: (input) =>
-      there(mocked.waitForThread(input), (real) => real.waitForThread(input)),
-    getTimelinePage: (threadId, options) =>
-      there(mocked.getTimelinePage(threadId, options), (real) =>
-        real.getTimelinePage(threadId, options),
-      ),
-    getMessagesById: (threadId, ids) =>
-      there(Effect.succeed(new Map()), (real) => real.getMessagesById(threadId, ids)),
-    interruptThread: (input) =>
-      there(mocked.interruptThread(input), (real) => real.interruptThread(input)),
-    dispatch: (command) =>
-      there(mocked.dispatch(command), (real) =>
-        recordStop(command.commandId, "thread.stop").pipe(
-          Effect.when(Effect.succeed(command.type === "thread.stop")),
-          Effect.andThen(real.dispatch(command)),
+  const layerBoxCore = (() => {
+    const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+    const layerStores = Layer.mergeAll(
+      layerDatabase,
+      EventStore.layer.pipe(Layer.provide(layerDatabase)),
+      ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
+    );
+    const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+      { name: "remote-delegation-box" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      {
+        databaseLayer: layerDatabase,
+        runEffectWorker: false,
+        continuationRequests: Layer.succeed(
+          ProviderContinuationRequests.ProviderContinuationRequests,
+          { offer: () => Effect.void, take: Effect.never },
         ),
-      ),
-    stopDelegatedTasks: (input) =>
-      there(mocked.stopDelegatedTasks(input), (real) =>
-        recordStop(input.commandId, "delegated-tasks").pipe(
-          Effect.andThen(real.stopDelegatedTasks(input)),
-        ),
-      ),
-    sendToThread: (input) => there(mocked.sendToThread(input), (real) => real.sendToThread(input)),
-  });
-  const layerBoxLaunches = Layer.mock(ThreadLaunch.ThreadLaunchService)({
-    launch: (input) =>
-      Ref.get(thread.runless).pipe(
-        Effect.flatMap((runless) =>
-          Ref.set(thread.launched, input.threadId!).pipe(
-            Effect.andThen(Ref.set(thread.linkOrigin, input.linkOrigin ?? null)),
-            Effect.andThen(Ref.set(thread.delegatedFrom, input.delegatedFrom ?? null)),
-            Effect.andThen(Ref.set(thread.message, input.initialMessage?.text ?? null)),
-            Effect.andThen(
-              Ref.set(thread.launchedWith, {
-                modelSelection: input.modelSelection,
-                runtimeMode: input.runtimeMode,
-                interactionMode: input.interactionMode,
-              }),
-            ),
-            Effect.andThen(Effect.flatten(Ref.get(thread.afterLaunch))),
-            Effect.as({
-              threadId: input.threadId,
-              projection: {
-                thread: {
-                  id: input.threadId,
-                  projectId: input.projectId,
-                  title: input.title,
-                  modelSelection: input.modelSelection,
-                },
-                runs:
-                  input.initialMessage?.messageId && !runless
-                    ? [
-                        {
-                          id: runId,
-                          status: "running",
-                          userMessageId: input.initialMessage.messageId,
-                        },
-                      ]
-                    : [],
-              },
-              resumed: false,
-            } as unknown as ThreadLaunch.ThreadLaunchResult),
+      },
+    );
+    const layerConfig = ServerConfig.layerTest(process.cwd(), {
+      prefix: "t3-remote-delegation-box-",
+    }).pipe(Layer.provide(NodeServices.layer));
+    const layerBoxSecrets = ServerSecretStore.layer.pipe(
+      Layer.provideMerge(layerConfig),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    return ThreadManagement.layer.pipe(
+      Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+      Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+      Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
+      Layer.provideMerge(layerStores),
+      Layer.provideMerge(layerBoxSecrets),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+  })();
+  const layerBoxThreads = Layer.effect(
+    ThreadManagement.ThreadManagementService,
+    Effect.map(ThreadManagement.ThreadManagementService, (base) =>
+      ThreadManagement.ThreadManagementService.of({
+        ...base,
+        getThreadShell: (threadId) =>
+          there(mocked.getThreadShell(threadId), (real) => real.getThreadShell(threadId)),
+        getProjectThreadRecords: (input, kinds, options) =>
+          there(requireProjectThreadRecords(input), (real) =>
+            real.getProjectThreadRecords(input, kinds, options),
           ),
-        ),
-      ),
+        getThreadRecords: (threadId, kinds, options) =>
+          there(requireThreadRecords(threadId), (real) =>
+            real.getThreadRecords(threadId, kinds, options),
+          ),
+        getRunCount: (threadId) =>
+          there(mocked.getRunCount(threadId), (real) => real.getRunCount(threadId)),
+        waitForThread: (input) =>
+          there(mocked.waitForThread(input), (real) => real.waitForThread(input)),
+        getTimelinePage: (threadId, options) =>
+          there(mocked.getTimelinePage(threadId, options), (real) =>
+            real.getTimelinePage(threadId, options),
+          ),
+        getMessagesById: (threadId, ids) =>
+          there(Effect.succeed(new Map()), (real) => real.getMessagesById(threadId, ids)),
+        interruptThread: (input) =>
+          there(mocked.interruptThread(input), (real) => real.interruptThread(input)),
+        dispatch: (command) =>
+          there(mocked.dispatch(command), (real) =>
+            recordStop(command.commandId, "thread.stop").pipe(
+              Effect.when(Effect.succeed(command.type === "thread.stop")),
+              Effect.andThen(real.dispatch(command)),
+            ),
+          ),
+        stopDelegatedTasks: (input) =>
+          there(mocked.stopDelegatedTasks(input), (real) =>
+            recordStop(input.commandId, "delegated-tasks").pipe(
+              Effect.andThen(real.stopDelegatedTasks(input)),
+            ),
+          ),
+        sendToThread: (input) =>
+          there(mocked.sendToThread(input), (real) => real.sendToThread(input)),
+      }),
+    ),
+  );
+  const layerBoxLaunches = Layer.effect(
+    ThreadLaunch.ThreadLaunchService,
+    Effect.map(ThreadLaunch.ThreadLaunchService, (real) =>
+      ThreadLaunch.ThreadLaunchService.of({
+        ...real,
+        launch: (input) =>
+          Ref.get(thread.runless).pipe(
+            Effect.flatMap((runless) =>
+              Ref.set(thread.launched, input.threadId!).pipe(
+                Effect.andThen(Ref.set(thread.linkOrigin, input.linkOrigin ?? null)),
+                Effect.andThen(Ref.set(thread.delegatedFrom, input.delegatedFrom ?? null)),
+                Effect.andThen(Ref.set(thread.message, input.initialMessage?.text ?? null)),
+                Effect.andThen(
+                  Ref.set(thread.launchedWith, {
+                    modelSelection: input.modelSelection,
+                    runtimeMode: input.runtimeMode,
+                    interactionMode: input.interactionMode,
+                  }),
+                ),
+                Effect.andThen(Effect.flatten(Ref.get(thread.afterLaunch))),
+                Effect.as({
+                  threadId: input.threadId!,
+                  projection: {
+                    ...idleThreadProjection({
+                      ...liveThreadShell(input.threadId!, {
+                        runtimeMode: input.runtimeMode,
+                        interactionMode: input.interactionMode,
+                      }),
+                      projectId: input.projectId,
+                      title: input.title,
+                      modelSelection: input.modelSelection ?? modelSelection,
+                    }),
+                    runs:
+                      input.initialMessage?.messageId && !runless
+                        ? [runOf("running", runId, 1, input.initialMessage.messageId)]
+                        : [],
+                  },
+                  resumed: false,
+                }),
+              ),
+            ),
+          ),
+      }),
+    ),
+  );
+  const boxClaudeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    instanceId: boxClaude.instanceId,
+    driver: boxClaude.driver,
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+    openSession: () => Effect.die("No provider process needed"),
+  };
+  const layerBoxEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
+    getEnvironmentId: Effect.succeed(box.environmentId),
+    getDescriptor: Effect.succeed(box),
   });
+  const layerBoxPeerLinks = PeerMcpClient.layer.pipe(
+    Layer.provideMerge(PeerLinks.layer),
+    Layer.provide(FetchHttpClient.layer),
+  );
+  const layerBoxSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
+    Layer.provide(layerBoxPeerLinks),
+    Layer.provide(layerBoxEnv),
+    Layer.provide(FetchHttpClient.layer),
+  );
   return Layer.mergeAll(
     McpHttpServer.layerOrchestratorToolkit,
     McpHttpServer.layerThreadToolkit,
     McpHttpServer.layerProjectRegistration,
   ).pipe(
-    Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
-    Layer.provide(NodeCrypto.layer),
+    Layer.provide(DocumentText.layer),
     Layer.provide(layerBoxThreads),
     Layer.provide(layerBoxLaunches),
-    Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
-    Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
     Layer.provide(
-      Layer.merge(
-        Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-        Layer.merge(
-          Layer.mock(ThreadImportService.ThreadImportService)({}),
-          HandoffTestkit.layerUnused,
+      Layer.effect(
+        ManagedProjectFolders.ManagedProjectFolders,
+        Effect.map(ManagedProjectFolders.ManagedProjectFolders, (real) =>
+          ManagedProjectFolders.ManagedProjectFolders.of({ ...real, namedProjectsRoot: "/p" }),
         ),
       ),
     ),
-    Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
+    Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
     Layer.provide(
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
-    ),
-    Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-    Layer.provide(Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({})),
-    Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-remote-delegation-box-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-    ),
-    Layer.provide(
-      Layer.mock(ProviderRegistry.ProviderRegistry)({
-        getProviders: Effect.succeed([boxClaude]),
-      }),
-    ),
-    Layer.provide(
-      Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-        list: () => Effect.succeed([boxClaude.instanceId]),
-      }),
-    ),
-    Layer.provide(
-      Layer.merge(
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        Layer.mock(ThreadSearch.ThreadSearch)({}),
-      ),
-    ),
-    Layer.provide(
-      Layer.mock(ProjectService.ProjectService)({
-        getById: (id) =>
-          Effect.succeed(Option.fromNullishOr(boxProjects.find((project) => project.id === id))),
-        // More than a page, so finding the project with this repository pages.
-        listPage: ({ cursor, limit }) =>
-          Effect.succeed({
-            projects: boxProjects.slice(cursor, cursor + limit),
-            nextCursor: cursor + limit < boxProjects.length ? cursor + limit : null,
+      Layer.effect(
+        ProjectService.ProjectService,
+        Effect.map(ProjectService.ProjectService, (real) =>
+          ProjectService.ProjectService.of({
+            ...real,
+            getById: (id) =>
+              Effect.succeed(
+                Option.fromNullishOr(boxProjects.find((project) => project.id === id)),
+              ),
+            // More than a page, so finding the project with this repository pages.
+            listPage: ({ cursor, limit }) =>
+              Effect.succeed({
+                projects: boxProjects.slice(cursor, cursor + limit),
+                nextCursor: cursor + limit < boxProjects.length ? cursor + limit : null,
+              }),
           }),
-      }),
+        ),
+      ),
     ),
-    Layer.provide(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({})),
-    Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-    Layer.provide(ServerSettings.layerTest()),
-    Layer.provide(NodeServices.layer),
+    Layer.provide(layerBoxSupport),
+    Layer.provide(layerBoxCore),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 };
 
@@ -808,9 +916,29 @@ const makeLaptop = (
       ),
     );
     const layerThreads = ThreadManagement.layer.pipe(
-      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+      Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
     );
+    const laptopProject: Project = {
+      id: ProjectId.make("project:laptop"),
+      title: "app",
+      workspaceRoot: "/home/me/app",
+      // A cold enrichment cache: the project itself reports no identity yet.
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-10-01T00:00:00.000Z",
+      updatedAt: "2026-10-01T00:00:00.000Z",
+      deletedAt: null,
+    };
+    const laptopRepoIdentity: RepositoryIdentity = {
+      canonicalKey: "github.com/acme/app",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "git@github.com:acme/app.git",
+      },
+    };
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
@@ -830,47 +958,41 @@ const makeLaptop = (
           ),
           Layer.provideMerge(PeerForwarding.layer),
           Layer.provide(
-            Layer.mock(ProjectService.ProjectService)({
-              // A cold enrichment cache: the project itself reports no identity yet.
-              getById: () =>
-                Effect.succeedSome({
-                  workspaceRoot: "/home/me/app",
-                  repositoryIdentity: null,
-                } as never),
-            }),
+            Layer.effect(
+              ProjectService.ProjectService,
+              Effect.map(ProjectService.ProjectService, (real) =>
+                ProjectService.ProjectService.of({
+                  ...real,
+                  getById: () => Effect.succeedSome(laptopProject),
+                }),
+              ),
+            ),
           ),
           Layer.provide(
-            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-              resolve: (cwd) =>
-                Effect.succeed(
-                  cwd === "/home/me/app"
-                    ? ({ canonicalKey: "github.com/acme/app" } as RepositoryIdentity)
-                    : null,
-                ),
-            }),
+            Layer.effect(
+              RepositoryIdentityResolver.RepositoryIdentityResolver,
+              Effect.map(RepositoryIdentityResolver.RepositoryIdentityResolver, (real) =>
+                RepositoryIdentityResolver.RepositoryIdentityResolver.of({
+                  ...real,
+                  resolve: (cwd) =>
+                    Effect.succeed(cwd === "/home/me/app" ? laptopRepoIdentity : null),
+                }),
+              ),
+            ),
           ),
         ),
       ),
+      Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
+      Layer.provide(FetchHttpClient.layer),
       Layer.provide(Layer.succeedContext(linking)),
-      Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-      Layer.provide(
-        Layer.merge(
-          Layer.mock(ThreadImportService.ThreadImportService)({}),
-          HandoffTestkit.layerUnused,
-        ),
-      ),
       Layer.provide(NodeCrypto.layer),
       Layer.provideMerge(layerThreads),
       Layer.provide(
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-remote-delegation-laptop-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
       ),
-      Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-      Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-      Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-      Layer.provide(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({})),
-      Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-      Layer.provide(Layer.mock(ThreadLaunch.ThreadLaunchService)({})),
-      Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+      Layer.provide(NodeServices.layer),
       Layer.fresh,
     );
     const here = yield* Layer.build(layerHere);
