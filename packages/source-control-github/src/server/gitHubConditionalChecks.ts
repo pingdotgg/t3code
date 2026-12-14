@@ -59,8 +59,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
         gate: Semaphore.makeUnsafe(1),
         validators: new Map<string, Validator>(),
         head: null as typeof HeadSchema.Type | null,
-        value: null as PullRequestChecks | null,
-        readAt: 0,
+        value: null as (PullRequestChecks & { readonly observedAt: number }) | null,
         supported: true,
       })),
     { capacity: 128, timeToLive: () => "30 minutes" },
@@ -69,7 +68,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
     input: ProviderRepositoryRef & { readonly number: number },
     read: Effect.Effect<
       Pick<GitHubPullRequestDetail, "state" | "checks" | "headSha"> &
-        Pick<PullRequestChecks, "workflowApprovalsRequired" | "viewerPermissions">,
+        Pick<PullRequestChecks, "observedAt" | "workflowApprovalsRequired" | "viewerPermissions">,
       GitHubPullRequestApiError
     >,
   ) =>
@@ -169,7 +168,9 @@ export const makeChecksRevalidator = Effect.gen(function* () {
           );
           if (!available) return yield* read;
           const now = yield* Clock.currentTimeMillis;
-          if (entry.value !== null && now - entry.readAt < 5 * 60_000) return entry.value;
+          if (entry.value !== null && now - entry.value.observedAt < 5 * 60_000) {
+            return entry.value;
+          }
           const pages = runPages.map((endpoint) =>
             decodeWorkflowRuns(entry.validators.get(endpoint)?.body ?? ""),
           );
@@ -181,14 +182,14 @@ export const makeChecksRevalidator = Effect.gen(function* () {
                 ),
               }
             : null;
-          const { headSha, ...value } = yield* read.pipe(
+          const { headSha, ...checks } = yield* read.pipe(
             Effect.provideService(KnownWorkflowRuns, known),
           );
+          const value = { ...checks, observedAt: now };
           entry.value =
             value.workflowApprovalsRequired !== undefined && headSha === head.head.sha
               ? value
               : null;
-          entry.readAt = now;
           return value;
         }),
       );

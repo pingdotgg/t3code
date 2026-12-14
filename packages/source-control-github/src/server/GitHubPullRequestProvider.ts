@@ -581,12 +581,15 @@ export const make = Effect.gen(function* () {
           ),
         )
         .pipe(
-          Effect.map(({ state, checks, workflowApprovalsRequired, viewerPermissions }) => ({
-            state,
-            checks,
-            ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
-            ...(viewerPermissions === undefined ? {} : { viewerPermissions }),
-          })),
+          Effect.map(
+            ({ state, checks, observedAt, workflowApprovalsRequired, viewerPermissions }) => ({
+              state,
+              checks,
+              ...(observedAt === undefined ? {} : { observedAt }),
+              ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
+              ...(viewerPermissions === undefined ? {} : { viewerPermissions }),
+            }),
+          ),
           Effect.mapError(fail("getChangeRequestChecks")),
         ),
 

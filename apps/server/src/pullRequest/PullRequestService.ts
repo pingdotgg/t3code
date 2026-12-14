@@ -3781,10 +3781,13 @@ export const make = Effect.gen(function* () {
                     ({
                       value,
                       observedAt,
-                    }): PullRequestChecks & { readonly observedAt: number } => ({
-                      ...value,
-                      checks: value.checks.map(({ nativeId: _, ...check }) => check),
-                      observedAt,
+                    }): { readonly value: PullRequestChecks; readonly readStartedAt: number } => ({
+                      value: {
+                        ...value,
+                        checks: value.checks.map(({ nativeId: _, ...check }) => check),
+                        observedAt: value.observedAt ?? observedAt,
+                      },
+                      readStartedAt: observedAt,
                     }),
                   ),
                 ),
@@ -3793,7 +3796,7 @@ export const make = Effect.gen(function* () {
     },
     {
       capacity: DETAIL_CACHE_CAPACITY,
-      // Expire from the read's start so checks seeded from a slow detail read keep their age.
+      // Cached provider data keeps its observation time; expiry follows this cache's read.
       timeToLive: (exit) =>
         !Exit.isSuccess(exit)
           ? Duration.zero
@@ -3802,7 +3805,7 @@ export const make = Effect.gen(function* () {
             : Duration.millis(
                 Math.max(
                   0,
-                  exit.value.observedAt +
+                  exit.value.readStartedAt +
                     Duration.toMillis(CHECKS_CACHE_TTL) -
                     clock.currentTimeMillisUnsafe(),
                 ),
@@ -3850,13 +3853,16 @@ export const make = Effect.gen(function* () {
               !(yield* Cache.has(checksCache, key))
             ) {
               yield* Cache.set(checksCache, key, {
-                state: value.state,
-                checks: value.checks,
-                observedAt: value.observedAt,
-                viewerPermissions: value.viewerPermissions,
-                ...(value.workflowApprovalsRequired === undefined
-                  ? {}
-                  : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
+                value: {
+                  state: value.state,
+                  checks: value.checks,
+                  observedAt: value.observedAt,
+                  viewerPermissions: value.viewerPermissions,
+                  ...(value.workflowApprovalsRequired === undefined
+                    ? {}
+                    : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
+                },
+                readStartedAt: value.observedAt,
               });
             }
             recordStats(
@@ -4671,11 +4677,11 @@ export const make = Effect.gen(function* () {
       host: project.host,
       number: input.number,
     };
-    const { checks } = yield* (
-      project.api.getChangeRequestChecks === undefined
-        ? project.api.getChangeRequest(ref)
-        : project.api.getChangeRequestChecks(ref)
-    ).pipe(Effect.mapError(toPullRequestError(operation)));
+    const read: Effect.Effect<
+      Pick<ProviderChangeRequestDetail, "checks">,
+      PullRequestProviderError
+    > = project.api.getChangeRequestChecks?.(ref) ?? project.api.getChangeRequest(ref);
+    const { checks } = yield* read.pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
     const matches =
       named === undefined
@@ -4976,7 +4982,9 @@ export const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    checks: credentialCached((input) =>
+      Cache.get(checksCache, refCacheKey(input)).pipe(Effect.map((entry) => entry?.value ?? null)),
+    ),
     watchFingerprint: credentialCached((input) =>
       Cache.get(watchFingerprintCache, refCacheKey(input)),
     ),
