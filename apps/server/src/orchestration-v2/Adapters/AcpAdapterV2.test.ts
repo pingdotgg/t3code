@@ -1789,15 +1789,30 @@ describe("AcpAdapterV2", () => {
               u.tc("stdout", "Read report", "other", "in_progress"),
               u.tc("shell", "Run build", "execute", "in_progress"),
             );
+            yield* emit(
+              ctrl,
+              u.term("big-term", { command: "build", cwd: process.cwd() }),
+              u.termChunk("big-term", "a".repeat(160 * 1024)),
+              u.termChunk("big-term", "b".repeat(160 * 1024)),
+            );
             for (let i = 0; i < chunks; i++) {
-              yield* emit(ctrl, u.tcc("stdout", "abcd"), u.tcc("shell", "abcd"));
+              yield* emit(
+                ctrl,
+                u.tcc("stdout", "abcd"),
+                u.tcc("shell", "abcd"),
+                u.termChunk("big-term", `line ${i}\n`),
+              );
               yield* TestClock.adjust("100 millis");
             }
             yield* emit(
               ctrl,
+              u.tcu("shell", {
+                content: [{ type: "content", content: { type: "text", text: "ready" } }],
+              }),
               u.tcc("stdout", "tail"),
               u.done("stdout"),
               u.done("shell"),
+              u.term("big-term", { exitStatus: { exitCode: 0 } }),
               ...Array.from({ length: 5 }, (_, i) =>
                 u.tcu("ticker", {
                   title: "Watch ticks",
@@ -1842,15 +1857,33 @@ describe("AcpAdapterV2", () => {
       assert.equal(output.at(-1)?.status, "completed");
       assert.include(encodeJson(output.at(-1)), full + "tail");
       const shell = items.filter((i) => i.nativeItemRef?.nativeId === "shell");
-      // Start and first output are stored; appends after that go only to the live channel.
+      // Start, first output and the rewrite are stored; appends go only to the live channel.
       assert.deepEqual(
         shell.map((i) => i.status),
-        ["running", "running", "completed"],
+        ["running", "running", "running", "completed"],
       );
-      assert.include(encodeJson(shell.at(-1)), full);
+      assert.include(encodeJson(shell.at(-1)), "ready");
       const deltas = acp.eventsOf("command_output.delta").filter((d) => d.itemId === shell[0]?.id);
-      assert.equal(deltas.map((d) => d.chunk).join(""), full);
       assert.equal(deltas[0]?.replace, true);
+      assert.equal(
+        deltas
+          .slice(0, -1)
+          .map((d) => d.chunk)
+          .join(""),
+        full,
+      );
+      // The live tail wins over stored rows, so a running rewrite must reach it.
+      assert.deepInclude(deltas.at(-1), { chunk: "ready", replace: true });
+      const terminal = items.filter((i) => i.nativeItemRef?.nativeId?.endsWith("big-term"));
+      assert.isAtMost(terminal.length, 4);
+      assert.equal(terminal.at(-1)?.status, "completed");
+      const terminalDeltas = acp
+        .eventsOf("command_output.delta")
+        .filter((d) => d.itemId === terminal[0]?.id);
+      // Past the retained tail's cap, each line still streams as just its own suffix.
+      assert.isAtLeast(terminalDeltas.length, chunks);
+      assert.equal(terminalDeltas.at(-1)?.chunk, `line ${chunks - 1}\n`);
+      assert.isUndefined(terminalDeltas.at(-1)?.replace);
       for (const id of ["root-write", "child-write"]) {
         const writes = items.filter((i) => i.nativeItemRef?.nativeId?.endsWith(id));
         assert.isAtLeast(writes.length, chunks / 10, id);

@@ -55,6 +55,8 @@ export interface AcpToolCallState {
   readonly changedPaths?: AcpChangedPaths;
   /** Full verbatim command kept in memory for ID-only approval cards while `data.rawInput` stays bounded. */
   readonly approvalCommand?: string;
+  /** Characters a sliding output tail (an agent terminal) dropped before its retained text. */
+  readonly outputStart?: number;
 }
 
 export interface AcpAgentTerminalState {
@@ -63,6 +65,8 @@ export interface AcpAgentTerminalState {
   readonly output: string;
   /** UTF-8 byte length of `output`, so appending a chunk never re-encodes the buffer. */
   readonly outputBytes: number;
+  /** Characters trimmed from the front of the stream since output was last replaced. */
+  readonly outputStart?: number;
   readonly exitStatus?: EffectAcpSchema.TerminalExitStatus;
   readonly pendingOutputBytes?: Uint8Array;
 }
@@ -136,15 +140,26 @@ function appendTerminalOutput(
   output: string,
   outputBytes: number,
   text: string,
-): Pick<AcpAgentTerminalState, "output" | "outputBytes"> {
+  outputStart = 0,
+): Pick<AcpAgentTerminalState, "output" | "outputBytes" | "outputStart"> {
   const combined = `${output}${text}`;
   const combinedBytes = outputBytes + Buffer.byteLength(text, "utf8");
   const excess = combinedBytes - MAX_ACP_TERMINAL_OUTPUT_BYTES;
-  if (excess <= 0) return { output: combined, outputBytes: combinedBytes };
+  if (excess <= 0) {
+    return {
+      output: combined,
+      outputBytes: combinedBytes,
+      ...(outputStart ? { outputStart } : {}),
+    };
+  }
   // Bytes equal code units only for ASCII, where every unit is one byte.
   if (combinedBytes === combined.length) {
     const start = excess + ACP_TERMINAL_OUTPUT_TRIM_BYTES;
-    return { output: combined.slice(start), outputBytes: combinedBytes - start };
+    return {
+      output: combined.slice(start),
+      outputBytes: combinedBytes - start,
+      outputStart: outputStart + start,
+    };
   }
   let start = 0;
   let dropped = 0;
@@ -153,7 +168,11 @@ function appendTerminalOutput(
     dropped += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
     start += codePoint < 0x10000 ? 1 : 2;
   }
-  return { output: combined.slice(start), outputBytes: combinedBytes - dropped };
+  return {
+    output: combined.slice(start),
+    outputBytes: combinedBytes - dropped,
+    outputStart: outputStart + start,
+  };
 }
 
 export function applyAcpAgentTerminalUpdate(
@@ -167,7 +186,12 @@ export function applyAcpAgentTerminalUpdate(
     const { pendingOutputBytes: _pendingOutputBytes, ...withoutPendingOutputBytes } = current;
     return {
       ...withoutPendingOutputBytes,
-      ...appendTerminalOutput(current.output, current.outputBytes, decoded.text),
+      ...appendTerminalOutput(
+        current.output,
+        current.outputBytes,
+        decoded.text,
+        current.outputStart,
+      ),
       ...(decoded.pendingOutputBytes === undefined
         ? {}
         : { pendingOutputBytes: decoded.pendingOutputBytes }),
@@ -192,7 +216,11 @@ export function applyAcpAgentTerminalUpdate(
         ? { text: "" }
         : decodeTerminalOutputChunk(undefined, update.output.data);
     if (decoded !== undefined) {
-      const { pendingOutputBytes: _pendingOutputBytes, ...withoutPendingOutputBytes } = next;
+      const {
+        pendingOutputBytes: _pendingOutputBytes,
+        outputStart: _outputStart,
+        ...withoutPendingOutputBytes
+      } = next;
       next = {
         ...withoutPendingOutputBytes,
         ...appendTerminalOutput("", 0, decoded.text),
@@ -213,7 +241,7 @@ export function applyAcpAgentTerminalUpdate(
     const { pendingOutputBytes: _pendingOutputBytes, ...withoutPendingOutputBytes } = next;
     next = {
       ...withoutPendingOutputBytes,
-      ...appendTerminalOutput(next.output, next.outputBytes, pendingText),
+      ...appendTerminalOutput(next.output, next.outputBytes, pendingText, next.outputStart),
       exitStatus: update.exitStatus,
     };
   }
@@ -983,6 +1011,7 @@ export function mergeToolCallState(
       ? next.approvalCommand
       : (next.approvalCommand ?? previous?.approvalCommand);
   const data = mergeToolActivityData(previous?.data, next.data) ?? next.data;
+  const outputStart = next.data.rawOutput === undefined ? previous?.outputStart : next.outputStart;
   return {
     toolCallId: next.toolCallId,
     ...(kind ? { kind } : {}),
@@ -991,6 +1020,7 @@ export function mergeToolCallState(
     ...(command ? { command } : {}),
     ...(detail ? { detail } : {}),
     ...(approvalCommand ? { approvalCommand } : {}),
+    ...(outputStart === undefined ? {} : { outputStart }),
     data,
     ...changedPathsField(mergeAcpChangedPaths(previous?.changedPaths, next.changedPaths)),
   };
@@ -1064,13 +1094,20 @@ function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallS
 
 const STREAMED_OUTPUT_FIELDS = ["text", ...RAW_OUTPUT_TEXT_FIELDS];
 
-function extendsText(before: unknown, after: unknown): boolean {
+/** `after` continues `before`, where each may be a tail that starts `*Start` characters in. */
+export function extendsText(
+  before: unknown,
+  after: unknown,
+  beforeStart = 0,
+  afterStart = 0,
+): boolean {
+  if (typeof before !== "string" || typeof after !== "string" || before.length === 0) return false;
+  const shift = afterStart - beforeStart;
   return (
-    typeof before === "string" &&
-    before.length > 0 &&
-    typeof after === "string" &&
-    after.length > before.length &&
-    after.startsWith(before)
+    shift >= 0 &&
+    shift < before.length &&
+    afterStart + after.length > beforeStart + before.length &&
+    after.startsWith(shift === 0 ? before : before.slice(shift))
   );
 }
 
@@ -1093,7 +1130,9 @@ export function toolCallOutputChange(
     return "append";
   if (before !== after || previous.detail !== next.detail) return "replace";
   if (from === to) return "unchanged";
-  if (extendsText(from, to)) return "append";
+  const fromStart = previous.outputStart ?? 0;
+  const toStart = next.outputStart ?? 0;
+  if (extendsText(from, to, fromStart, toStart)) return "append";
   if (isRecord(from) && isRecord(to)) {
     const fields = Object.keys(from);
     const changed = fields.filter((field) => from[field] !== to[field]);
@@ -1101,7 +1140,9 @@ export function toolCallOutputChange(
       changed.length > 0 &&
       fields.length === Object.keys(to).length &&
       changed.every(
-        (field) => STREAMED_OUTPUT_FIELDS.includes(field) && extendsText(from[field], to[field]),
+        (field) =>
+          STREAMED_OUTPUT_FIELDS.includes(field) &&
+          extendsText(from[field], to[field], fromStart, toStart),
       )
     )
       return "append";

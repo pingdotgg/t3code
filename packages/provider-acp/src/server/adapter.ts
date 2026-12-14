@@ -107,6 +107,7 @@ import {
   parsePermissionRequest,
   parseSessionUpdateEvent,
   sessionUpdateIsReplay,
+  extendsText,
   toolCallOutputChange,
   toolCallOutputSize,
   unreadToolCallUpdate,
@@ -3750,7 +3751,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // Each running tool snapshot carries all output so far and is stored as its own row.
         // Command appends stream to CommandOutputHub; other tools store one when output doubles.
         const toolOutputStored = new Map<OrchestrationV2TurnItem["id"], number>();
-        const commandOutputStreamed = new Map<OrchestrationV2TurnItem["id"], string>();
+        const commandOutputStreamed = new Map<
+          OrchestrationV2TurnItem["id"],
+          { readonly output: string; readonly start: number }
+        >();
         const publishToolItem = Effect.fnUntraced(function* (
           delivery: "emit" | "append",
           toolCall: AcpToolCallState,
@@ -3758,29 +3762,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           const item = event.turnItem;
           const size = toolCallOutputSize(toolCall);
-          if (delivery === "append" && item.type === "command_execution") {
+          if (item.type === "command_execution" && isOrchestrationV2WorkActive(item.status)) {
             const output = item.output ?? "";
+            const start = toolCall.outputStart ?? 0;
             const streamed = commandOutputStreamed.get(item.id);
-            commandOutputStreamed.set(item.id, output);
-            // The hub's tail replaces the stored output, so its first chunk carries all of it.
-            if (streamed !== undefined && output.startsWith(streamed)) {
-              if (output.length === streamed.length) return;
-              return yield* emitProviderEvent({
+            // Once the hub holds a live tail it wins over the stored row, so every running
+            // change must reach it too, rewrites and clears included.
+            const changed =
+              streamed === undefined || streamed.output !== output || streamed.start !== start;
+            if (changed && (delivery === "append" || streamed !== undefined)) {
+              commandOutputStreamed.set(item.id, { output, start });
+              yield* emitProviderEvent({
                 type: "command_output.delta",
                 driver,
                 threadId: item.threadId,
                 itemId: item.id,
-                chunk: output.slice(streamed.length),
+                ...(streamed !== undefined &&
+                extendsText(streamed.output, output, streamed.start, start)
+                  ? { chunk: output.slice(streamed.start + streamed.output.length - start) }
+                  : { chunk: output, replace: true }),
               });
             }
-            return yield* emitProviderEvent({
-              type: "command_output.delta",
-              driver,
-              threadId: item.threadId,
-              itemId: item.id,
-              chunk: output,
-              replace: true,
-            });
+            if (delivery === "append") return;
           }
           if (delivery === "append" && size < 2 * (toolOutputStored.get(item.id) ?? 0)) return;
           if (isOrchestrationV2WorkActive(item.status)) {
@@ -6395,8 +6398,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return textFromUnknown(toolCall.data.rawOutput) ?? "";
         };
 
-        const setToolOutputText = (toolCall: AcpToolCallState, text: string): AcpToolCallState => ({
+        const setToolOutputText = (
+          { outputStart: _outputStart, ...toolCall }: AcpToolCallState,
+          text: string,
+          outputStart?: number,
+        ): AcpToolCallState => ({
           ...toolCall,
+          ...(outputStart === undefined ? {} : { outputStart }),
           data: {
             ...toolCall.data,
             rawOutput: {
@@ -8118,6 +8126,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ? [...embeddedToolCallIds]
             : [`acp-agent-terminal:${update.terminalId}`];
           const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+          const outputStart = (next.outputStart ?? 0) + next.output.length - output.length;
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
             const seeded: AcpToolCallState =
@@ -8140,6 +8149,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ...(next.command === undefined ? {} : { command: next.command }),
                 },
                 output,
+                outputStart,
               ),
             );
           }
