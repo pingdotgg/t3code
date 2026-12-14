@@ -156,7 +156,10 @@ function StatusMenu(props: { readonly pr: PullRequestDetail }) {
 function BranchName(props: { readonly name: string }) {
   const theme = useTheme();
   return (
-    <Pressable onPress={() => copyText(props.name)} layout={{ flexShrink: 1 }}>
+    <Pressable
+      onPress={() => void copyText(props.name).catch(() => undefined)}
+      layout={{ flexShrink: 1 }}
+    >
       <Text fontSize={11} color={theme.secondary} numberOfLines={0}>
         {props.name}
       </Text>

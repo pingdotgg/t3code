@@ -282,7 +282,7 @@ Trace ID: ${{ traceId }}`)
         : message,
       traceId ? [{ title: mNow(msg("Copy trace ID")) }, ok] : [ok],
     );
-    if (traceId && choice === 0) copyText(traceId);
+    if (traceId && choice === 0) void copyText(traceId).catch(() => undefined);
   };
 
   const openActions = async (environment: RelayClientEnvironmentRecord) => {
@@ -325,7 +325,7 @@ Trace ID: ${{ traceId }}`)
     );
     if (errorTraceId !== null) {
       rows.push(
-        <Pressable key="trace" onPress={() => copyText(errorTraceId)}>
+        <Pressable key="trace" onPress={() => void copyText(errorTraceId).catch(() => undefined)}>
           <ClerkCell>
             <Text fontSize={16} fontWeight="semibold" color={theme.clerkForeground}>
               {m(msg("Copy trace ID"))}

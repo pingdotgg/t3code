@@ -508,7 +508,7 @@ function AppSignInRow(props: {
   const [pending, setPending] = useState<SourceControlSignInPrompt | "starting" | null>(null);
 
   const showCode = (prompt: SourceControlSignInPrompt) => {
-    copyText(prompt.userCode);
+    void copyText(prompt.userCode).catch(() => undefined);
     void showAlert(
       prompt.userCode,
       mNow(

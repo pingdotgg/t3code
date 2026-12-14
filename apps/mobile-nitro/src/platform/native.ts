@@ -42,9 +42,9 @@ export function notifyClipboardWriteStart(): void {
 }
 
 /** Copies `text` with a success haptic, like apps/mobile's copyTextWithHaptic. */
-export function copyText(text: string): void {
+export async function copyText(text: string) {
   notifyClipboardWriteStart();
-  t3Platform().copyText(text);
+  await t3Platform().copyText(text);
 }
 
 /** Opens a web link in Safari (or the app that claims it). */

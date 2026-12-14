@@ -612,7 +612,7 @@ export function DiagnosticsScreen() {
           title={copiedCrash ? m(msg("Copied")) : m(msg("Copy crash report"))}
           disabled={crashState.status !== "ready"}
           onPress={() => {
-            copyText(crashReportText());
+            void copyText(crashReportText()).catch(() => undefined);
             setCopiedCrash(true);
           }}
         />
@@ -672,7 +672,7 @@ export function DiagnosticsScreen() {
           icon="doc.on.doc"
           title={m(msg("Copy report"))}
           tint={theme.primary}
-          onPress={() => copyText(hitchRecorder.report())}
+          onPress={() => void copyText(hitchRecorder.report()).catch(() => undefined)}
         />
         <GroupedRow
           icon="trash"

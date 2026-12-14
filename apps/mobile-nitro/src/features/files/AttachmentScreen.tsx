@@ -218,7 +218,7 @@ function AttachmentText(props: {
             id: "copy",
             title: content.truncated ? m(msg("Copy preview")) : m(msg("Copy contents")),
             icon: "doc.on.doc",
-            onPress: () => copyText(content.text),
+            onPress: () => void copyText(content.text).catch(() => undefined),
           },
         ]),
     ...urlMenuItems(props.url, m),

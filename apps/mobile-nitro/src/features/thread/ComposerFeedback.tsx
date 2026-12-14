@@ -64,7 +64,7 @@ function FeedbackCard(props: {
       ) : null}
       {submission.status === "sent" ? (
         <Pressable
-          onPress={() => copyText(submission.feedbackId)}
+          onPress={() => void copyText(submission.feedbackId).catch(() => undefined)}
           layout={{ minHeight: 36, justifyContent: "center", alignItems: "center" }}
         >
           <Text fontSize={15} fontWeight="medium" color={theme.primaryText}>

@@ -644,7 +644,7 @@ function ZipEntryPreview(props: {
             <Button
               label={m(msg("Copy path"))}
               tone="secondary"
-              onPress={() => copyText(entry.path)}
+              onPress={() => void copyText(entry.path).catch(() => undefined)}
             />
           </View>
         </View>

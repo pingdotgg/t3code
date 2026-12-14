@@ -184,7 +184,7 @@ export function selectPullRequestRowAction(
       void act(navigation, entry, id, splitRole);
       return;
     case "copy":
-      copyText(entry.url);
+      void copyText(entry.url).catch(() => undefined);
       return;
     case "share":
       shareUrl(entry.url);

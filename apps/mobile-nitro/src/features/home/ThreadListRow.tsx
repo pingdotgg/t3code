@@ -1301,17 +1301,17 @@ function ThreadListRowView(props: ThreadRowData) {
         selectSplitDetail<DetailRoutes, "NewChat">(navigation, splitRole, "NewChat", undefined);
         return;
       case "copy-thread":
-        copyText(
+        void copyText(
           threadChipCopyTarget(
             { environmentId: thread.environmentId, threadId: thread.id },
             thread.title,
             undefined,
             m,
           ).value,
-        );
+        ).catch(() => undefined);
         return;
       case "copy-thread-id":
-        copyText(thread.id);
+        void copyText(thread.id).catch(() => undefined);
         return;
       case "settle":
         return Actions.settleThread(thread);

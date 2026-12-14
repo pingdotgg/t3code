@@ -95,7 +95,7 @@ async function offerPageCopy({ text, host }: PreviewStreamCopyOffer) {
   ]);
   if (index !== 1) return;
   try {
-    copyText(text);
+    await copyText(text);
   } catch {
     void showAlert(m(msg("Could not copy the text")), "");
   }
@@ -394,7 +394,7 @@ function PreviewStreamDocumentView(
         current.onScrollDirection?.(message.direction);
         return;
       case "clipboard":
-        copyText(message.text);
+        void copyText(message.text).catch(() => undefined);
         return;
       case "copyOffer":
         void offerPageCopy(message);
@@ -520,7 +520,7 @@ function PreviewStreamDocumentView(
           )}
           {status === "error" && hostSetup && !compact ? (
             <Pressable
-              onPress={() => copyText(hostSetup.command)}
+              onPress={() => void copyText(hostSetup.command).catch(() => undefined)}
               layout={{
                 alignSelf: "stretch",
                 flexDirection: "row",

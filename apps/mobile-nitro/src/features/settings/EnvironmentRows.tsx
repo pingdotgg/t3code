@@ -188,7 +188,9 @@ export function ConnectionDiagnosisDetails(props: {
         icon="doc.on.doc"
         title={m(msg("Copy diagnostics"))}
         tone="secondary"
-        onPress={() => copyText(connectionDiagnosisText(props.hostLabel, diagnosis))}
+        onPress={() =>
+          void copyText(connectionDiagnosisText(props.hostLabel, diagnosis)).catch(() => undefined)
+        }
       />
       {diagnosis.moreInfoUrl ? (
         <PillButton
@@ -468,7 +470,7 @@ export function ConnectionEnvironmentRow(props: {
               icon="doc.on.doc"
               title={m(msg("Copy trace ID"))}
               tone="secondary"
-              onPress={() => copyText(traceId)}
+              onPress={() => void copyText(traceId).catch(() => undefined)}
             />
           )}
           {relay ? (
@@ -820,7 +822,7 @@ export function CloudEnvironmentRows(props: {
               icon="doc.on.doc"
               title={m(msg("Copy trace ID"))}
               tone="secondary"
-              onPress={() => copyText(discoveryError.traceId!)}
+              onPress={() => void copyText(discoveryError.traceId!).catch(() => undefined)}
             />
           ) : null}
           <PillButton

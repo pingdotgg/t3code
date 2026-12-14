@@ -156,7 +156,7 @@ export declare class T3Platform extends HybridObject {
   openAppSettings(): void;
 
   /** Puts `text` on the clipboard, with a success haptic like apps/mobile's copyTextWithHaptic. */
-  copyText(text: string): void;
+  copyText(text: string): Promise<void>;
 
   /** The clipboard's text, or undefined when it holds none (iOS may ask the user first). */
   pastedText(): Promise<string | undefined>;
