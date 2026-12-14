@@ -52,6 +52,7 @@ import {
 } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m } from "~/i18n/messages";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -422,6 +423,7 @@ export function PullRequestDetailPanel({
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const environmentConfigs = useServerConfigs();
   const projects = useProjects();
   const project = projects.find(
@@ -1955,18 +1957,19 @@ export function PullRequestDetailPanel({
                         "{count, plural, one {{formatted} changed file} other {{formatted} changed files}}",
                         {
                           count: detail.changedFiles,
-                          formatted: detail.changedFiles.toLocaleString(),
+                          formatted: formatCount(detail.changedFiles),
                         },
                       )}
                     >
                       <FileDiffIcon aria-hidden className="size-3 self-center" />
-                      {detail.changedFiles.toLocaleString()}
+                      {formatCount(detail.changedFiles)}
                     </span>
                     <PullRequestChangeBreakdownStat
                       environmentId={environmentId}
                       reference={reference}
                       additions={detail.additions}
                       deletions={detail.deletions}
+                      formatCount={formatCount}
                       className="shrink-0 font-mono text-2xs"
                       eager
                     />
@@ -2077,7 +2080,7 @@ export function PullRequestDetailPanel({
                 }
                 files={gt("{count, plural, one {{formatted} file} other {{formatted} files}}", {
                   count: detail.changedFiles,
-                  formatted: detail.changedFiles.toLocaleString(),
+                  formatted: formatCount(detail.changedFiles),
                 })}
                 diffStat={
                   <PullRequestChangeBreakdownStat
@@ -2085,6 +2088,7 @@ export function PullRequestDetailPanel({
                     reference={reference}
                     additions={detail.additions}
                     deletions={detail.deletions}
+                    formatCount={formatCount}
                     className="shrink-0 font-mono text-xs"
                     eager
                   />
