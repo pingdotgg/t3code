@@ -55,6 +55,7 @@ import {
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -315,7 +316,11 @@ function pendingMessageEntry(
       text:
         pending.text.trim().length > 0
           ? pending.text
-          : pending.attachments.map((attachment) => attachment.name).join(", "),
+          : pending.attachments
+              .map((attachment) =>
+                voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
+              )
+              .join(", "),
       attachments: [],
       runId: null,
       streaming: false,

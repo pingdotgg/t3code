@@ -16,7 +16,6 @@ import {
   createDraft,
   editDraft,
   hasScheduledTaskDraftChanges,
-  moveDraftToThread,
   rebaseScheduledTaskEditorSession,
   scheduledTaskDefaultModel,
   unbindDraftFromThread,
@@ -67,17 +66,11 @@ describe("scheduledTaskDraft", () => {
     expect(draft.runtimeMode).toBe("full-access");
   });
 
-  it("binds a thread and switches new_thread mode to continue", () => {
-    const draft = createDraft(projectA, selection);
-    const bound = moveDraftToThread(draft, { id: thread1, projectId: projectB });
-    expect(bound.threadId).toBe(thread1);
-    expect(bound.projectId).toBe(projectB);
-    expect(bound.threadMode).toBe("continue");
-  });
-
   it("unbinds a thread and moves root checkouts back to a fresh worktree", () => {
     const bound = {
-      ...moveDraftToThread(createDraft(projectA, selection), { id: thread1, projectId: projectA }),
+      ...createDraft(projectA, selection),
+      threadId: thread1,
+      threadMode: "continue" as const,
       workspace: "root" as const,
       startFromOrigin: false,
     };
@@ -89,7 +82,9 @@ describe("scheduledTaskDraft", () => {
 
   it("clears branch, checkout path, and thread when changing projects", () => {
     const draft = {
-      ...moveDraftToThread(createDraft(projectA, selection), { id: thread1, projectId: projectA }),
+      ...createDraft(projectA, selection),
+      threadId: thread1,
+      threadMode: "continue" as const,
       baseRef: "develop",
       checkoutPath: "/repo/wt",
     };
