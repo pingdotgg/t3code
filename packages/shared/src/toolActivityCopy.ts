@@ -341,13 +341,13 @@ export function claudeToolIcon(
   return claudeTool(toolName)?.icon;
 }
 
-/** The group line for `count` calls of a Claude tool; undefined for any other tool. */
+/** The group line for `count` finished calls of a Claude tool; undefined for other tools or none. */
 export function claudeToolGroupLabel(
   toolName: string | null | undefined,
   count: number,
   resolve: M = mSource,
 ): string | undefined {
-  return claudeTool(toolName)?.grouped(count, resolve);
+  return count > 0 ? claudeTool(toolName)?.grouped(count, resolve) : undefined;
 }
 
 /** @public Pass the call's lifecycle `status` so a Claude tool reads as running or done. */
