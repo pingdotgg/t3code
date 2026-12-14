@@ -310,8 +310,13 @@ const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(functio
 const checkpoint = Effect.fn("DatabaseMaintenance.checkpoint")(function* (
   sql: SqlClient.SqlClient,
 ) {
-  const [result] = yield* sql<{ busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
-  if (result?.busy !== 0) return yield* new HistoryBlockError({ reason: "integrity" });
+  const [result] = yield* sql<{ busy: number; log: number; checkpointed: number }>`
+    PRAGMA wal_checkpoint(TRUNCATE)
+  `.pipe(Effect.provideService(SqlClient.SafeIntegers, false));
+  // A database in rollback journal mode reports -1 for both frame counts.
+  if (result?.busy !== 0 || result.log > 0 || result.checkpointed > 0) {
+    return yield* new HistoryBlockError({ reason: "integrity" });
+  }
 });
 
 const rewriteDatabase = Effect.fn("DatabaseMaintenance.rewrite")(function* (
@@ -495,6 +500,10 @@ const make = Effect.gen(function* () {
       destination,
       handlers: { nodes: restoreHistoryNodes, items: restoreHistoryItems },
     });
+    yield* fs.open(destination, { flag: "r+" }).pipe(
+      Effect.flatMap((handle) => handle.sync),
+      Effect.scoped,
+    );
     yield* checkpoint(sql);
     if (
       !sameDatabase(file, yield* fs.stat(databasePath)) ||
@@ -512,16 +521,29 @@ const make = Effect.gen(function* () {
             Effect.flatMap((handle) => handle.sync),
             Effect.scoped,
           );
-    yield* Effect.uninterruptible(
-      Effect.gen(function* () {
-        yield* fs.link(resolved, backup);
-        yield* syncDirectory.pipe(
-          Effect.andThen(fs.rename(destination, resolved)),
-          Effect.onError(() => fs.remove(backup).pipe(Effect.ignore)),
-        );
-        yield* syncDirectory;
-      }),
-    );
+    const publish = Effect.gen(function* () {
+      yield* syncDirectory;
+      // Another program can replace a directory entry even while SQLite locks the inode.
+      if (
+        !sameDatabase(file, yield* fs.stat(backup)) ||
+        !sameDatabase(file, yield* fs.stat(databasePath)) ||
+        !sameDatabase(file, yield* fs.stat(resolved))
+      ) {
+        return yield* new DatabaseRepairChangedError({ path: databasePath });
+      }
+      yield* fs.rename(destination, resolved);
+    });
+    // A failed rename must not leave a second name for the active SQLite file.
+    const removeAlias = Effect.gen(function* () {
+      if (sameDatabase(yield* fs.stat(backup), yield* fs.stat(resolved))) yield* fs.remove(backup);
+    }).pipe(Effect.ignore);
+    yield* fs
+      .link(resolved, backup)
+      .pipe(
+        Effect.andThen(publish.pipe(Effect.onError(() => removeAlias))),
+        Effect.andThen(syncDirectory),
+        Effect.uninterruptible,
+      );
     return backup;
   }, Effect.scoped);
 
