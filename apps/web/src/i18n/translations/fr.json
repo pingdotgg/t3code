@@ -11016,6 +11016,11 @@
   "ad7ed8b0d622f0f2": "A réorienté le tour actif",
   "5661986afecc9e5e": "Réorientation · en attente de lecture",
   "7aed2deab99c1f43": "Réorientation",
+  "969d4abd33745dad": "Rechercher une consigne précédente…",
+  "5a03a74ad400fb5c": "Terminez le tour en cours avant de revenir en arrière.",
+  "b229d70ca243386d": "Aucune consigne modifiable correspondante dans l’historique chargé.",
+  "239e02315a53e240": "Message",
+  "4a39e8043f7eb01d": "Choisissez un message pour voir les options de retour. Rien ne change sans confirmation.",
   "6e597eeb80483dda": "Modifier à partir d’ici",
   "5b30ae788fdc4fd0": "Envoi…",
   "835b802a3c6cb7ef": [
@@ -23613,10 +23618,5 @@
   "a20c235845dc6f7e": "Idées et statut",
   "f98a3eced4876b0c": "Loisirs et vie",
   "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monogramme",
-  "969d4abd33745dad": "Rechercher une consigne précédente…",
-  "5a03a74ad400fb5c": "Terminez le tour en cours avant de revenir en arrière.",
-  "b229d70ca243386d": "Aucune consigne modifiable correspondante dans l’historique chargé.",
-  "239e02315a53e240": "Message",
-  "4a39e8043f7eb01d": "Choisissez un message pour voir les options de retour. Rien ne change sans confirmation."
+  "9f218771174cc38d": "Monogramme"
 }

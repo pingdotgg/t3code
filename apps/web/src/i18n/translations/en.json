@@ -10778,6 +10778,11 @@
   "ad7ed8b0d622f0f2": "Steered the active turn",
   "5661986afecc9e5e": "Steer · waiting to be read",
   "7aed2deab99c1f43": "Steer",
+  "969d4abd33745dad": "Find an earlier prompt…",
+  "5a03a74ad400fb5c": "Finish the current turn before rewinding.",
+  "b229d70ca243386d": "No matching editable prompts in the loaded history.",
+  "239e02315a53e240": "Message",
+  "4a39e8043f7eb01d": "Choose a message to review rewind options. Nothing changes until you confirm.",
   "6e597eeb80483dda": "Edit from here",
   "5b30ae788fdc4fd0": "Sending…",
   "835b802a3c6cb7ef": [
@@ -23201,10 +23206,5 @@
   "a20c235845dc6f7e": "Ideas and status",
   "f98a3eced4876b0c": "Fun and life",
   "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monogram",
-  "969d4abd33745dad": "Find an earlier prompt…",
-  "5a03a74ad400fb5c": "Finish the current turn before rewinding.",
-  "b229d70ca243386d": "No matching editable prompts in the loaded history.",
-  "239e02315a53e240": "Message",
-  "4a39e8043f7eb01d": "Choose a message to review rewind options. Nothing changes until you confirm."
+  "9f218771174cc38d": "Monogram"
 }

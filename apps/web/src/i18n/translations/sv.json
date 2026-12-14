@@ -10904,6 +10904,11 @@
   "ad7ed8b0d622f0f2": "Styrde om den aktiva omgången",
   "5661986afecc9e5e": "Omstyrning · väntar på att läsas",
   "7aed2deab99c1f43": "Omstyrning",
+  "969d4abd33745dad": "Hitta en tidigare instruktion…",
+  "5a03a74ad400fb5c": "Avsluta den aktuella turen innan du går tillbaka.",
+  "b229d70ca243386d": "Inga matchande redigerbara instruktioner i den inlästa historiken.",
+  "239e02315a53e240": "Meddelande",
+  "4a39e8043f7eb01d": "Välj ett meddelande för att se alternativen för att gå tillbaka. Inget ändras förrän du bekräftar.",
   "6e597eeb80483dda": "Redigera härifrån",
   "5b30ae788fdc4fd0": "Skickar…",
   "835b802a3c6cb7ef": [
@@ -23342,10 +23347,5 @@
   "a20c235845dc6f7e": "Idéer och status",
   "f98a3eced4876b0c": "Fritid och liv",
   "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monogram",
-  "969d4abd33745dad": "Hitta en tidigare instruktion…",
-  "5a03a74ad400fb5c": "Avsluta den aktuella turen innan du går tillbaka.",
-  "b229d70ca243386d": "Inga matchande redigerbara instruktioner i den inlästa historiken.",
-  "239e02315a53e240": "Meddelande",
-  "4a39e8043f7eb01d": "Välj ett meddelande för att se alternativen för att gå tillbaka. Inget ändras förrän du bekräftar."
+  "9f218771174cc38d": "Monogram"
 }

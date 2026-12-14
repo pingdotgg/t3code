@@ -10935,6 +10935,11 @@
   "ad7ed8b0d622f0f2": "Redirigió el turno activo",
   "5661986afecc9e5e": "Redirección · esperando a que se lea",
   "7aed2deab99c1f43": "Redirección",
+  "969d4abd33745dad": "Buscar una instrucción anterior…",
+  "5a03a74ad400fb5c": "Termina el turno actual antes de retroceder.",
+  "b229d70ca243386d": "No hay instrucciones editables que coincidan en el historial cargado.",
+  "239e02315a53e240": "Mensaje",
+  "4a39e8043f7eb01d": "Elige un mensaje para revisar las opciones de retroceso. Nada cambiará hasta que confirmes.",
   "6e597eeb80483dda": "Editar desde aquí",
   "5b30ae788fdc4fd0": "Enviando…",
   "835b802a3c6cb7ef": [
@@ -23505,10 +23510,5 @@
   "a20c235845dc6f7e": "Ideas y estado",
   "f98a3eced4876b0c": "Ocio y vida",
   "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monograma",
-  "969d4abd33745dad": "Buscar una instrucción anterior…",
-  "5a03a74ad400fb5c": "Termina el turno actual antes de retroceder.",
-  "b229d70ca243386d": "No hay instrucciones editables que coincidan en el historial cargado.",
-  "239e02315a53e240": "Mensaje",
-  "4a39e8043f7eb01d": "Elige un mensaje para revisar las opciones de retroceso. Nada cambiará hasta que confirmes."
+  "9f218771174cc38d": "Monograma"
 }
