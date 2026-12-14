@@ -54,6 +54,7 @@ import {
 } from "../../orchestration-v2/testkit/CapturingCodexAdapter.ts";
 import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as PipelineService from "../../pipelines/PipelineService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
@@ -215,6 +216,7 @@ const layerOrchestration = (
 const unusedServices = Layer.mergeAll(
   Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
   Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({ list: () => Effect.succeed([]) }),
+  Layer.mock(PipelineService.PipelineService)({}),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
   Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
@@ -721,16 +723,16 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         branch: "sub/bisect",
         worktreePath: own,
       });
-      const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
-        ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
+      // The stop note wakes the thread, which clears the task. Let that turn end before moving.
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.id !== asked.id && run.status === "running"),
+      );
+      yield* Queue.offer(releases, undefined);
+      const [stopped] = (yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => projection.subagents[0]?.completionDelivery?.state === "delivered",
       )).subagents;
-      // Nothing here delivers the stop note to the thread, which is what clears the task.
-      yield* a.orchestrator.dispatch({
-        type: "delegated_task.completion-delivery.dispose",
-        commandId: CommandId.make("command:delegate:laptop-login:dispose"),
-        parentThreadId: threadId,
-        taskId: stopped!.id,
-      });
       // The newest result alone exceeds one report chunk. Older reports exhaust both budgets.
       const newest = "結果".repeat(3900) + " NEWEST_RESULT";
       yield* a.sink.write({
