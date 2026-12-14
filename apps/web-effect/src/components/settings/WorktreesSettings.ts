@@ -879,6 +879,7 @@ export const WorktreesSettings = Html.component({
                   children: [
                     Textarea(h, { size: "sm" })
                       .attr("aria-label", m(msg("Branch naming instructions")))
+                      .attr("dir", "auto")
                       .attr("rows", "4")
                       .attr(
                         "placeholder",
