@@ -455,7 +455,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
     | undefined;
   let nextRequestId = 0;
-  // Materialize nested savepoints with the next statement; empty jobs need no worker round trip.
+  // Materialize nested savepoints, and a reader's BEGIN, with the next statement; empty jobs need
+  // no worker round trip.
   const pendingSavepoints: string[] = [];
   // A replacement writer would lose the pragmas callers set on it, such as foreign_keys.
   let writerStopped: string | undefined;
@@ -526,7 +527,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     worker.on("error", (cause) => stop(`${label} failed: ${cause.message}`));
     worker.on("exit", (code) => stop(`${label} exited with code ${code}`));
 
-    const request = (input: WorkerRequest) =>
+    // `detached` resumes once the request is posted: the worker runs a connection's requests in
+    // order, so whoever takes the connection next is queued behind it anyway.
+    const request = (input: WorkerRequest, detached = false) =>
       Effect.withFiber<ReadonlyArray<any>, SqlError>((fiber) => {
         // A COMMIT that never reached a writer must fail; only its ROLLBACK is moot.
         const endsTransaction =
@@ -547,6 +550,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             received,
             rows: [],
             resume: (reply) => {
+              if (detached) return;
               if ("error" in reply)
                 return resume(Effect.fail(failedWith(reply.error, reply.error.operation)));
               if (!reply.counts) return resume(Effect.succeed(reply.rows));
@@ -582,6 +586,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;
+          if (detached) return resume(Effect.succeed([]));
           if (options.role === "writer") return;
           return Effect.sync(() => {
             Atomics.store(received, 1, 1);
@@ -651,14 +656,21 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
               return Effect.succeed([]);
             }
           }
-          if (statement === "COMMIT" || statement === "ROLLBACK") pendingSavepoints.length = 0;
-          return request({
-            sql: statement,
-            params: params ?? [],
-            cached: false,
-            values: false,
-            raw: false,
-          });
+          if (readOnly && statement === "BEGIN") {
+            pendingSavepoints.push(statement);
+            return Effect.succeed([]);
+          }
+          if (statement === "COMMIT" || statement === "ROLLBACK") {
+            // A read transaction that ran no statement never began.
+            const begun = !(readOnly && pendingSavepoints.includes("BEGIN"));
+            pendingSavepoints.length = 0;
+            if (!begun) return Effect.succeed([]);
+          }
+          return request(
+            { sql: statement, params: params ?? [], cached: false, values: false, raw: false },
+            // Ending a read snapshot changes nothing, and stopping its worker ends it too.
+            readOnly && statement === "COMMIT",
+          );
         });
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
       },

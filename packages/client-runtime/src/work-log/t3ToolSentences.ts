@@ -513,6 +513,40 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "List\nListing\nListed\ndelegated tasks",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing delegated tasks",
+            completed: "Listed delegated tasks",
+            failed: "Failed to list delegated tasks",
+            declined: "Declined to list delegated tasks",
+            stopped: "Stopped listing delegated tasks",
+            other: "Listing delegated tasks",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Cancel\nCanceling\nRequested cancellation of\ndelegated tasks",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Canceling delegated tasks",
+            completed: "Requested cancellation of delegated tasks",
+            failed: "Failed to cancel delegated tasks",
+            declined: "Declined to cancel delegated tasks",
+            stopped: "Stopped canceling delegated tasks",
+            other: "Canceling delegated tasks",
+          },
+        )}`,
+    },
+  ],
+  [
     "Schedule\nScheduling\nScheduled\na task",
     {
       detail: ({ status }: { status: string }) =>

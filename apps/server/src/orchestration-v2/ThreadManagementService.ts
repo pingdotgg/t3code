@@ -31,6 +31,7 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadTranscript,
@@ -530,7 +531,17 @@ export interface ThreadManagementServiceShape {
     readonly instanceId: ProviderInstanceId;
   }) => Effect.Effect<boolean>;
   /** Receipt replays start no work; skip enablement checks with the same command id so settings cannot reject accepted retries. */
-  readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
+  readonly hasReceipt: (commandId: CommandId, status?: "accepted") => Effect.Effect<boolean>;
+  /**
+   * Records the ids a request chose under its command id, before it acts on them. A retry under
+   * the same id gets back the recorded ids among `candidates`, not `ids`.
+   */
+  readonly recordSelection: <Id extends string>(input: {
+    readonly commandId: CommandId;
+    readonly threadId: ThreadId;
+    readonly ids: ReadonlyArray<Id>;
+    readonly candidates: ReadonlyArray<Id>;
+  }) => Effect.Effect<ReadonlyArray<Id>, CommandReceiptStore.CommandReceiptStoreV2Error>;
   readonly waitForThread: (
     input: ThreadManagementWaitInput,
   ) => Effect.Effect<ThreadManagementWaitResult, ThreadManagementError>;
@@ -573,6 +584,8 @@ export interface ThreadManagementServiceShape {
     ThreadManagementBackgroundWaitError
   >;
   readonly stopDelegatedTasks: (input: {
+    /** Bulk stops collect linked runs under the locks and confirm them after release. */
+    readonly linkedTasks?: Array<OrchestrationV2Subagent> | undefined;
     readonly remoteDispatch?: Orchestrator.OrchestratorV2["Service"]["dispatch"];
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
@@ -584,6 +597,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
+  readonly cancelDelegatedTasks: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTasks"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
@@ -701,11 +715,48 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  const hasReceipt: ThreadManagementServiceShape["hasReceipt"] = (commandId) =>
+  const hasReceipt: ThreadManagementServiceShape["hasReceipt"] = (commandId, status) =>
     receipts.getByCommandId(commandId).pipe(
       Effect.orElseSucceed(() => Option.none()),
-      Effect.map(Option.isSome),
+      Effect.map(
+        (receipt) =>
+          Option.isSome(receipt) && (status === undefined || receipt.value.status === status),
+      ),
     );
+
+  const recordSelection: ThreadManagementServiceShape["recordSelection"] = Effect.fn(
+    "ThreadManagementService.recordSelection",
+  )(
+    function* <Id extends string>(input: {
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+      readonly ids: ReadonlyArray<Id>;
+      readonly candidates: ReadonlyArray<Id>;
+    }) {
+      const marker = (id: string) => CommandId.make(`${input.commandId}:${id}`);
+      // A failed read fails the request, so a retry restores the first selection, not a new one.
+      const recorded = (commandId: CommandId) =>
+        receipts.getByCommandId(commandId).pipe(Effect.map(Option.isSome));
+      if (yield* recorded(input.commandId)) {
+        return yield* Effect.filter(input.candidates, (id) => recorded(marker(id)));
+      }
+      const acceptedAt = yield* DateTime.now;
+      const receipt = (commandId: CommandId) =>
+        receipts.insertIfAbsent({
+          commandId,
+          threadId: input.threadId,
+          commandType: "selection",
+          acceptedAt,
+          resultSequence: 0,
+          status: "accepted",
+          error: null,
+        });
+      yield* Effect.forEach(input.ids, (id) => receipt(marker(id)), { discard: true });
+      yield* receipt(input.commandId);
+      return input.ids;
+    },
+    (work, input) => receipts.withTransaction(input.commandId, work),
+  );
 
   const ensureLegacyTranscript = Effect.fn(
     "orchestrationV2.threadManagement.ensureLegacyTranscript",
@@ -1268,11 +1319,21 @@ const make = Effect.gen(function* () {
         }
       }
       for (const run of laterRuns) {
-        if (run.restartContinuationOfRunId !== undefined) {
-          if (dropped.has(run.restartContinuationOfRunId)) dropped.add(run.id);
+        const source = run.restartContinuationOfRunId ?? run.selfQueuedByRunId;
+        if (source !== undefined) {
+          if (dropped.has(source)) dropped.add(run.id);
+          else if (run.selfQueuedByRunId !== undefined && !isTerminalRunStatus(run.status))
+            return undefined;
           continue;
         }
         const own = messagesByRun.get(run.id) ?? [];
+        // A thread can queue its own next step. It has no source run on older messages,
+        // so we cannot confirm settlement while that step is still open.
+        if (
+          !isTerminalRunStatus(run.status) &&
+          own.some((message) => message.senderThreadId === input.threadId)
+        )
+          return undefined;
         const wakes = own.flatMap((message) => {
           if (message.delegatedCompletion !== undefined) {
             return [message.delegatedCompletion.parentRunId];
@@ -1327,7 +1388,11 @@ const make = Effect.gen(function* () {
         return { ...current, resultRun: undefined };
       }
       // A named run removed before it started has no work; another run's reply is not its answer.
-      if (input.runId !== undefined && neverStarted(current.run)) {
+      if (
+        input.runId !== undefined &&
+        current.run.status === "cancelled" &&
+        neverStarted(current.run)
+      ) {
         return { ...current, resultRun: current.run };
       }
       const resultRun = yield* delegatedWorkResult;
@@ -1628,6 +1693,7 @@ const make = Effect.gen(function* () {
       commandId: input.commandId,
       threadId: input.threadId,
       runId: interruptibleRun.id,
+      ...(explicitRun === undefined ? {} : { protectOtherRuns: true }),
       ...(input.reason === undefined ? {} : { reason: input.reason }),
     });
     return { type: "interrupt_requested", run: interruptibleRun, dispatch } as const;
@@ -2037,7 +2103,9 @@ const make = Effect.gen(function* () {
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
-    const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
+    const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"], {
+      omitSubagentPrompts: true,
+    });
     const failures: Array<
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
     > = [];
@@ -2054,9 +2122,13 @@ const make = Effect.gen(function* () {
     for (const task of subagents) {
       if (task.origin !== "app_owned") continue;
       if (task.childThreadId === null) {
+        if (task.remoteChild === undefined) continue;
+        if (input.linkedTasks !== undefined) {
+          if (task.result === null) input.linkedTasks.push(task);
+          continue;
+        }
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
-        if (task.remoteChild === undefined) continue;
         const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
         yield* (input.remoteDispatch ?? dispatch)(
           task.result === null
@@ -2119,7 +2191,12 @@ const make = Effect.gen(function* () {
           });
         }
         if (hasAppOwnedChildren) {
-          yield* stopDelegatedTasks({ threadId, commandId: input.commandId, reason: input.reason });
+          yield* stopDelegatedTasks({
+            threadId,
+            commandId: input.commandId,
+            reason: input.reason,
+            linkedTasks: input.linkedTasks,
+          });
         }
       }).pipe(
         Effect.catch((error) =>
@@ -2239,6 +2316,7 @@ const make = Effect.gen(function* () {
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,
+    recordSelection,
     waitForThread,
     settleAfterRun,
     settleThread,
@@ -2250,6 +2328,7 @@ const make = Effect.gen(function* () {
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
+    cancelDelegatedTasks: orchestrator.cancelDelegatedTasks,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,

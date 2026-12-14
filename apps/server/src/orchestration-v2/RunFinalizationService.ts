@@ -1,5 +1,7 @@
 import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
@@ -16,6 +18,8 @@ import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
+// Turns in one folder end in bursts during a fan-out; one display read this often serves them all.
+const LOCAL_REFRESH_SPACING_MS = 1_000;
 
 export class RunFinalizationError extends Schema.TaggedError<RunFinalizationError>()(
   "RunFinalizationError",
@@ -157,6 +161,45 @@ export const layerObserver = Layer.effect(
           ),
         ),
     );
+    // A read scheduled but not started yet, which later turn ends in the folder join, and when the
+    // folder's last read started.
+    const pendingLocalRefreshes = new Map<
+      string,
+      Deferred.Deferred<
+        Effect.Success<ReturnType<typeof vcsStatus.refreshLocalStatus>>,
+        Effect.Error<ReturnType<typeof vcsStatus.refreshLocalStatus>>
+      >
+    >();
+    const localRefreshStartedAt = new Map<string, number>();
+    const refreshLocal = Effect.fnUntraced(function* (cwd: string) {
+      const pending = pendingLocalRefreshes.get(cwd);
+      if (pending !== undefined) return yield* Deferred.await(pending);
+      const result = yield* Deferred.make<
+        Effect.Success<ReturnType<typeof vcsStatus.refreshLocalStatus>>,
+        Effect.Error<ReturnType<typeof vcsStatus.refreshLocalStatus>>
+      >();
+      pendingLocalRefreshes.set(cwd, result);
+      const now = yield* Clock.currentTimeMillis;
+      const wait = (localRefreshStartedAt.get(cwd) ?? -Infinity) + LOCAL_REFRESH_SPACING_MS - now;
+      const read = Effect.gen(function* () {
+        if (wait > 0) yield* Effect.sleep(wait);
+        pendingLocalRefreshes.delete(cwd);
+        localRefreshStartedAt.set(cwd, yield* Clock.currentTimeMillis);
+        const [, local] = yield* Effect.all(
+          [workspaceEntries.refresh(cwd, "passive"), vcsStatus.refreshLocalStatus(cwd)],
+          { concurrency: "unbounded" },
+        );
+        return local;
+      });
+      return yield* read.pipe(
+        Effect.onExit((exit) =>
+          Effect.suspend(() => {
+            if (pendingLocalRefreshes.get(cwd) === result) pendingLocalRefreshes.delete(cwd);
+            return Deferred.done(result, exit);
+          }),
+        ),
+      );
+    });
     return {
       refreshAfterTurn: pullRequests.refreshAfterTurn,
       // A project can track dozens of repositories, so the next turn must not wait for them all.
@@ -182,27 +225,24 @@ export const layerObserver = Layer.effect(
       }),
       refresh: Effect.fn("RunFinalizationService.refresh")(
         function* ({ cwd, threadId, runId }) {
-          const [, local] = yield* Effect.all(
-            [workspaceEntries.refresh(cwd, "passive"), vcsStatus.refreshLocalStatus(cwd)],
-            { concurrency: "unbounded" },
-          );
-          const thread = yield* projections.getThreadShell(threadId);
+          const local = yield* refreshLocal(cwd);
+          const thread = yield* projections.findThread(threadId);
           if (!thread) return;
           // Forge discovery probes can take seconds; like the PR lookup, the next turn must not wait.
           yield* refreshMissingRepositoryIdentity(thread.projectId).pipe(
             FiberMap.run(identityRefreshes, thread.projectId),
           );
-          if (
-            !shouldRefreshPullRequestStatus({
+          // Which run is active comes from the shell, which only a branch with a lookup needs.
+          const wanted = (activeRunId: RunId | null) =>
+            shouldRefreshPullRequestStatus({
               refName: local.refName,
               isDefaultRef: local.isDefaultRef,
               threadBranch: thread.branch,
-              activeRunId: thread.activeRunId,
+              activeRunId,
               completedRunId: runId,
-            })
-          ) {
-            return;
-          }
+            });
+          if (!wanted(null)) return;
+          if (!wanted((yield* projections.getThreadShell(threadId))?.activeRunId ?? null)) return;
           // The forge CLI can take minutes, so the next turn must not wait for it. A newer
           // turn's lookup replaces a running one instead of queueing behind the cwd's lock.
           yield* vcsStatus.refreshPullRequestStatus(cwd).pipe(

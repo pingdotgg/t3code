@@ -18,9 +18,11 @@ import {
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -88,7 +90,7 @@ const makeLayer = (options?: {
           ),
     ),
   );
-  const base = Layer.mergeAll(layerCore, layerReceipts, layerSettings, layerMgmt).pipe(
+  const base = Layer.mergeAll(layerCore, layerReceipts, layerSettings, layerMgmt, layerDb).pipe(
     Layer.provideMerge(NodeCrypto.layer),
   );
   return options?.agentScope === undefined ? base : base.pipe(Layer.provide(options.agentScope));
@@ -137,6 +139,65 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
 });
+
+it.effect("overlapping selections under one command id both return the first one stored", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const select = (ids: ReadonlyArray<string>) =>
+      threads.recordSelection({
+        commandId: CommandId.make("command:thread-management:selection-race"),
+        threadId: ThreadId.make("thread:thread-management:chokepoint"),
+        ids,
+        candidates: ["a", "b", "c"],
+      });
+    // Both calls queue behind a busy writer, as a retry overlapping its first call can.
+    const sql = yield* SqlClient.SqlClient;
+    const held = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const writer = yield* sql
+      .withTransaction(
+        Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      )
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(held);
+    const selections = yield* Effect.all([select(["a", "b"]), select(["c"])], {
+      concurrency: "unbounded",
+    }).pipe(Effect.forkChild);
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(writer);
+    const [first, second] = yield* Fiber.join(selections);
+    expect(second).toEqual(first);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
+  "a failed selection rolls back every pick and a retry never expands the committed set",
+  () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const commandId = CommandId.make("command:thread-management:selection-unreadable");
+      const select = (ids: ReadonlyArray<string>) =>
+        threads.recordSelection({
+          commandId,
+          threadId: ThreadId.make("thread:thread-management:chokepoint"),
+          ids,
+          candidates: ["a", "b", "c"],
+        });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TRIGGER fail_second_pick BEFORE INSERT ON orchestration_command_receipts
+        WHEN NEW.command_id LIKE '%:b' BEGIN SELECT RAISE(ABORT, 'second pick failed'); END`;
+      expect(yield* Effect.flip(select(["a", "b"]))).toBeInstanceOf(
+        CommandReceiptStore.CommandReceiptStoreWriteError,
+      );
+      yield* sql`DROP TRIGGER fail_second_pick`;
+      expect(yield* select(["c"])).toEqual(["c"]);
+      expect(yield* select(["a", "b", "c"])).toEqual(["c"]);
+      yield* sql`UPDATE orchestration_command_receipts SET accepted_at = 'unreadable' WHERE command_id = ${commandId}`;
+      const error = yield* Effect.flip(select(["a", "b", "c"]));
+      expect(error).toBeInstanceOf(CommandReceiptStore.CommandReceiptStoreReadError);
+    }).pipe(Effect.provide(makeLayer())),
+);
 
 it.effect(
   "refuses continuation dispatch on a project-disabled instance but allows replaying an accepted command",

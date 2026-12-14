@@ -52,4 +52,22 @@ describe("summarizeT3ToolCalls", () => {
       failedCount: 0,
     });
   });
+
+  it("counts tasks a bulk task_cancel could not stop as failed", () => {
+    const refusal = (taskId: string) => ({ taskId, code: "task_not_found", message: "gone" });
+    expect(
+      summarizeT3ToolCalls("task-cancel", [
+        completed(
+          { taskIds: ["task-a", "task-b", "task-c"] },
+          { matched: 3, cancelRequested: 1, failed: [refusal("task-b"), refusal("task-c")] },
+        ),
+        completed({ all: true }, { matched: 2, cancelRequested: 1, failed: [refusal("task-d")] }),
+      ]),
+    ).toEqual({ label: "Requested cancellation of 2 tasks", failedCount: 3 });
+    expect(
+      summarizeT3ToolCalls("task-cancel", [
+        completed({ all: true }, { matched: 2, failed: [refusal("task-a"), refusal("task-b")] }),
+      ]),
+    ).toEqual({ label: "Tried to cancel 2 tasks", failedCount: 2 });
+  });
 });
