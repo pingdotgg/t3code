@@ -198,7 +198,9 @@ export function botUpsertInput(
     ...(selectedProjectId !== undefined
       ? {
           projectId: selectedProjectId,
-          workspaceStrategy: draft.workspaceStrategy,
+          // A stored strategy belongs to the bot's own project; brain bots store their folder here.
+          workspaceStrategy:
+            selectedProjectId === draft.projectId ? draft.workspaceStrategy : { type: "root" },
         }
       : {}),
     toolPolicy: {

@@ -216,6 +216,7 @@ const personalBot: Bot = {
   name: "Scribe",
   instructions: "Write things down.",
   brainPath: "/bots/scribe",
+  workspaceStrategy: { type: "existing_worktree", worktreePath: "/bots/scribe" },
   runtimeMode: "full-access",
   toolPolicy: { mcpServers: [], allow: DEFAULT_ALLOW_GLOBS, deny: [] },
   wake: { mentions: true, directMessages: true, routines: true },
