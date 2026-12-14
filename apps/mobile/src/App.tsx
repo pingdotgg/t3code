@@ -70,8 +70,6 @@ import {
 } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
-import { useControlTheme } from "./components/ui/useControlTheme";
-import { preloadWelcomeArt } from "./components/ui/WelcomeIntro";
 import {
   consumeInitialAppURL,
   restoreDraftLinkState,
@@ -99,12 +97,6 @@ import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
-import {
-  holdLaunchSplashForWelcome,
-  launchSplashWelcomeHeld,
-  markLaunchSplashHidden,
-  useLaunchSplashWelcomeHeld,
-} from "./lib/launch-splash";
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
@@ -306,8 +298,6 @@ disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.ho
 // Cached shells are local reads that end in a fraction of this time; the limit keeps a failed
 // read, or a list that does not lay out, from holding the splash screen.
 const SPLASH_WAIT_MS = 1_500;
-// Bundled images decode in a few frames; Welcome must open before the splash hold ends.
-const WELCOME_PRELOAD_MS = 1_500;
 
 function ConnectLaunch() {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
@@ -316,7 +306,6 @@ function ConnectLaunch() {
   );
   const pending = !isSignedIn && (empty === undefined || (empty && !isLoaded));
   const decided = useRef(false);
-  const { colorScheme } = useControlTheme();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Choose the first route once, even when account restoration outlasts the native splash.
   useLayoutEffect(() => {
@@ -327,19 +316,9 @@ function ConnectLaunch() {
       // A notification or link already chose its own destination.
       const routes = rootNavigationRef.getRootState()?.routes;
       if (routes?.length !== 1 || routes[0]?.name !== "Home") return;
-      holdLaunchSplashForWelcome();
-      // Welcome opens over the splash, so its first frame must already hold the decoded artwork.
-      void Promise.race([
-        preloadWelcomeArt(colorScheme).catch(() => {}),
-        new Promise((resolve) => setTimeout(resolve, WELCOME_PRELOAD_MS)),
-      ]).then(() => {
-        const current = rootNavigationRef.getRootState()?.routes;
-        if (current?.length === 1 && current[0]?.name === "Home") {
-          rootNavigationRef.navigate("Welcome");
-        }
-      });
+      rootNavigationRef.navigate("Welcome");
     });
-  }, [colorScheme, pending, empty, isSignedIn]);
+  }, [pending, empty, isSignedIn]);
 
   return <SplashScreenCoordinator welcomePending={pending} />;
 }
@@ -353,7 +332,6 @@ function SplashScreenCoordinator({
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
   const homeRowsPending = useLaunchSplashHomeRowsPending();
   const [waitEnded, setWaitEnded] = useState(false);
-  const welcomeHeld = useLaunchSplashWelcomeHeld();
   const hidden = useRef(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the limit on how long the native splash screen waits for cached shells and their rows
@@ -373,15 +351,12 @@ function SplashScreenCoordinator({
       waitEnded,
     });
     if (!canHide || hidden.current || (welcomePending && !waitEnded)) return;
-    // Launch chose Welcome in a layout effect of this commit; wait for it to draw frame 0.
-    if (welcomeHeld || launchSplashWelcomeHeld()) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
-    markLaunchSplashHidden();
     // hide() lets Android draw. Give the first frame a chance to paint before other startup work.
     requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomeHeld, welcomePending]);
+  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomePending]);
 
   return null;
 }

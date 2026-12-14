@@ -8582,5 +8582,11 @@
   "92a87c41f8368428": "T3 Code nie może ustalić, czy to urządzenie, którego używasz. Aby je unieważnić, otwórz jedno z tych środowisk.",
   "24c2ed79ad9fe161": ["Unieważnić wszystkich innych klientów w ", ["environment"], "?"],
   "bd119eaca90fe559": ["Zostaną wylogowani: ", ["clients"], "."],
-  "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać."
+  "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać.",
+  "500f1a4e69bb3c98": "Ostatnio używane",
+  "0bf62ec4a057e34d": "Nie udało się zalogować",
+  "857c613f1c7bb186": ["Kontynuuj z ", ["provider"]],
+  "5cc8a72654d365e9": "Kontynuuj przez e-mail",
+  "daa1b999ef958e7c": ["Zaloguj się", " ", { "t": "Text", "i": 1, "c": "kontem ze swojego komputera." }],
+  "4bc83d5eb5fc22c3": "Spróbuj ponownie lub połącz się lokalnie."
 }

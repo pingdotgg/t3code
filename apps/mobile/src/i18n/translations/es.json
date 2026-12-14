@@ -7970,5 +7970,11 @@
   "92a87c41f8368428": "T3 Code no puede saber si este es el dispositivo que estás usando. Para revocarlo, abre uno de estos entornos.",
   "24c2ed79ad9fe161": ["¿Revocar todos los demás clientes en ", ["environment"], "?"],
   "bd119eaca90fe559": ["Se cerrará la sesión de: ", ["clients"], "."],
-  "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar."
+  "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar.",
+  "500f1a4e69bb3c98": "Usado por última vez",
+  "0bf62ec4a057e34d": "No se pudo iniciar sesión",
+  "857c613f1c7bb186": ["Continuar con ", ["provider"]],
+  "5cc8a72654d365e9": "Continuar con correo electrónico",
+  "daa1b999ef958e7c": ["Inicia sesión", " ", { "t": "Text", "i": 1, "c": "con la cuenta de tu ordenador." }],
+  "4bc83d5eb5fc22c3": "Inténtalo de nuevo o conéctate localmente."
 }

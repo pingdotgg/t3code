@@ -7478,5 +7478,11 @@
   "92a87c41f8368428": "T3 Code can't tell whether this is the device you're using. To revoke it, open one of these environments.",
   "24c2ed79ad9fe161": ["Revoke all other clients on ", ["environment"], "?"],
   "bd119eaca90fe559": ["This signs out: ", ["clients"], "."],
-  "33a463528e3f883a": "Unused pairing links stop working too."
+  "33a463528e3f883a": "Unused pairing links stop working too.",
+  "500f1a4e69bb3c98": "Last used",
+  "0bf62ec4a057e34d": "Could not sign in",
+  "857c613f1c7bb186": ["Continue with ", ["provider"]],
+  "5cc8a72654d365e9": "Continue with email",
+  "daa1b999ef958e7c": ["Sign in", " ", { "t": "Text", "i": 1, "c": "with the account on your computer." }],
+  "4bc83d5eb5fc22c3": "Try again, or connect locally instead."
 }

@@ -24,16 +24,24 @@ export function CompactBrandTitle(
     readonly accessibilityLabel?: string;
     /** Fills the row and hides the stage badge when the full title does not fit. */
     readonly fit?: boolean;
+    /** Multiplies the header size, for a screen where the brand stands alone. */
+    readonly size?: number;
+    /** Matches bold display headlines such as Welcome's title. */
+    readonly bold?: boolean;
+    /** Shows the dev/preview stage pill when present. Defaults to true. */
+    readonly showStage?: boolean;
   } = {},
 ) {
   const gt = useGT();
   const stageLabel = resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant);
   const titleOffset = brandTitleOffset();
-  const { scale } = useAndroidControlSizing();
+  const { scale: controlScale } = useAndroidControlSizing();
+  const scale = controlScale * (props.size ?? 1);
   const [availableWidth, setAvailableWidth] = useState<number | null>(null);
   // Measured only while the badge shows, so hiding it does not make it look like it fits.
   const [fullWidth, setFullWidth] = useState<number | null>(null);
   const showStage =
+    props.showStage !== false &&
     stageLabel !== null &&
     (!props.fit || availableWidth === null || fullWidth === null || fullWidth <= availableWidth);
 
@@ -58,8 +66,13 @@ export function CompactBrandTitle(
       <Text
         allowFontScaling={props.allowFontScaling}
         maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-        className="font-t3-medium text-foreground-muted"
-        style={{ fontSize: 21 * scale, letterSpacing: -0.5 * scale }}
+        className={
+          props.bold ? "font-t3-bold text-foreground-muted" : "font-t3-medium text-foreground-muted"
+        }
+        style={{
+          fontSize: 21 * scale,
+          letterSpacing: props.bold ? -1 : -0.5 * scale,
+        }}
       >
         {WORDMARK_SUFFIX}
       </Text>

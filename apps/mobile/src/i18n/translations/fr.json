@@ -7990,5 +7990,11 @@
   "92a87c41f8368428": "T3 Code ne peut pas déterminer si vous utilisez actuellement cet appareil. Pour le révoquer, ouvrez l’un de ces environnements.",
   "24c2ed79ad9fe161": ["Révoquer tous les autres clients sur ", ["environment"], " ?"],
   "bd119eaca90fe559": ["Seront déconnectés : ", ["clients"], "."],
-  "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner."
+  "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner.",
+  "500f1a4e69bb3c98": "Utilisé récemment",
+  "0bf62ec4a057e34d": "Connexion impossible",
+  "857c613f1c7bb186": ["Continuer avec ", ["provider"]],
+  "5cc8a72654d365e9": "Continuer avec une adresse e-mail",
+  "daa1b999ef958e7c": ["Connectez-vous", " ", { "t": "Text", "i": 1, "c": "avec le compte de votre ordinateur." }],
+  "4bc83d5eb5fc22c3": "Réessayez ou connectez-vous localement."
 }
