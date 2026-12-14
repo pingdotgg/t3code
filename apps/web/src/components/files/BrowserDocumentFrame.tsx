@@ -48,6 +48,7 @@ import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
@@ -236,6 +237,7 @@ function FileDocument(props: {
         frames.shown.key === props.documentKey ? null : { key: props.documentKey, src: props.src },
     });
   }
+  const view = useOwnerWindow();
   const { next } = frames;
   const shownFrame = useRef<HTMLIFrameElement>(null);
   const nextFrame = useRef<HTMLIFrameElement>(null);
@@ -244,7 +246,9 @@ function FileDocument(props: {
   const scroll = useRef<FilePreviewScroll | null>(null);
   // Two frames let the browser paint the incoming page before it is uncovered.
   const reveal = (revision: FileDocumentRevision) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => setFrames(showRevision(revision))));
+    view.requestAnimationFrame(() =>
+      view.requestAnimationFrame(() => setFrames(showRevision(revision))),
+    );
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
     const position = readFilePreviewScroll(event.data);
     if (position !== undefined) {
@@ -260,9 +264,9 @@ function FileDocument(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the frames' scroll reports
   useEffect(() => {
     const onMessage = (event: MessageEvent) => onFrameMessage(event);
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, []);
+    view.addEventListener("message", onMessage);
+    return () => view.removeEventListener("message", onMessage);
+  }, [view]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- swaps in a revision whose load event never arrives
   useEffect(() => {
     if (next === null) return;
