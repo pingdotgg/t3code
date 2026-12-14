@@ -39,14 +39,22 @@ describe("threadMenuEntries", () => {
       ids({ configLoaded: false, supportsAutoSettleOptOut: false, canFind: false }).map(
         (item) => item.id,
       ),
-      ["new-thread-on-branch", "rename", "copy", "project-settings", "archive", "delete"],
+      [
+        "new-thread-on-branch",
+        "rename",
+        "copy-thread",
+        "copy",
+        "project-settings",
+        "archive",
+        "delete",
+      ],
     );
     // A session that may not change threads keeps finding, copying and settings only.
     assert.deepStrictEqual(
       ids({ canOperate: false })
         .filter((item) => item.disabled !== true)
         .map((item) => item.id),
-      ["find", "new-thread-on-branch", "copy", "project-settings"],
+      ["find", "new-thread-on-branch", "copy-thread", "copy", "project-settings"],
     );
   });
 
