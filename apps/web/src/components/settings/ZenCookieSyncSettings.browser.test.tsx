@@ -4,6 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
+import { toastManager } from "../ui/toast";
 import { ZenCookieAutoSyncBridge } from "./ZenCookieAutoSyncBridge";
 import { ZenCookieSyncSettings } from "./ZenCookieSyncSettings";
 
@@ -12,6 +13,7 @@ const status = (): ZenCookieAutoSyncStatus => ({
   syncing: false,
   lastSyncedAt: null,
   lastImported: 0,
+  totalSynced: 0,
   lastError: null,
 });
 
@@ -41,7 +43,7 @@ const state = vi.hoisted(() => ({
   configure: vi.fn(() => Promise.resolve()),
   status: vi.fn(() => Promise.resolve(status())),
   listSources: vi.fn(() => Promise.resolve(sources())),
-  syncNow: vi.fn(() => Promise.resolve({ imported: 0, skipped: 0, syncedAt: "" })),
+  syncNow: vi.fn(() => Promise.resolve({ imported: 0, totalSynced: 0, skipped: 0, syncedAt: "" })),
 }));
 
 vi.mock(import("~/state/managedPolicy"), async (original) => ({
@@ -113,10 +115,14 @@ const reset = () => {
   state.policy = undefined;
   state.permitted = true;
   state.updateSettings.mockClear();
-  state.configure.mockClear();
-  state.status.mockClear();
+  state.configure.mockReset().mockImplementation(() => Promise.resolve());
+  state.status.mockReset().mockImplementation(() => Promise.resolve(status()));
   state.listSources.mockClear();
-  state.syncNow.mockClear();
+  state.syncNow
+    .mockReset()
+    .mockImplementation(() =>
+      Promise.resolve({ imported: 0, totalSynced: 0, skipped: 0, syncedAt: "" }),
+    );
 };
 
 describe("ZenCookieSyncSettings", () => {
@@ -217,6 +223,22 @@ describe("ZenCookieSyncSettings", () => {
     state.configure.mockClear();
     state.syncNow.mockClear();
 
+    using toastAdd = vi.spyOn(toastManager, "add");
+    state.syncNow.mockResolvedValueOnce({
+      imported: 2,
+      totalSynced: 458,
+      skipped: 0,
+      syncedAt: "2026-12-14T10:00:00.000Z",
+    });
+    state.status.mockResolvedValueOnce({
+      enabled: true,
+      syncing: false,
+      lastSyncedAt: "2026-12-14T10:00:00.000Z",
+      lastImported: 2,
+      totalSynced: 458,
+      lastError: null,
+    });
+
     await userEvent.click(page.getByRole("button", { name: "Sync now" }));
 
     await vi.waitFor(() => expect(state.syncNow).toHaveBeenCalledTimes(1));
@@ -235,6 +257,295 @@ describe("ZenCookieSyncSettings", () => {
     // The bridge's effect may not have reached the main process yet; Sync now must configure first.
     expect(state.configure.mock.invocationCallOrder[0]).toBeLessThan(
       state.syncNow.mock.invocationCallOrder[0]!,
+    );
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith({
+        type: "success",
+        title: "2 cookies added or updated",
+        description: "458 cookies synced in total",
+      }),
+    );
+    await expect.element(page.getByText(/458 cookies synced/)).toBeVisible();
+
+    toastAdd.mockClear();
+    state.syncNow.mockResolvedValueOnce({
+      imported: 0,
+      totalSynced: 458,
+      skipped: 1,
+      syncedAt: "2026-12-14T10:05:00.000Z",
+    });
+    state.status.mockResolvedValueOnce({
+      enabled: true,
+      syncing: false,
+      lastSyncedAt: "2026-12-14T10:05:00.000Z",
+      lastImported: 0,
+      totalSynced: 458,
+      lastError: null,
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Sync now" }));
+
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith({
+        type: "warning",
+        title: "No new or updated cookies",
+        description: "458 cookies synced in total · 1 skipped",
+      }),
+    );
+
+    toastAdd.mockClear();
+    state.syncNow.mockResolvedValueOnce({
+      imported: 0,
+      totalSynced: 458,
+      skipped: 0,
+      syncedAt: "2026-12-14T10:06:00.000Z",
+    });
+    state.status.mockResolvedValueOnce({
+      enabled: true,
+      syncing: false,
+      lastSyncedAt: "2026-12-14T10:05:00.000Z",
+      lastImported: 0,
+      totalSynced: 458,
+      lastError: "Could not read Firefox cookies.",
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Sync now" }));
+
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith({
+        type: "error",
+        title: "Cookie sync failed",
+        description: "Could not read Firefox cookies.",
+      }),
+    );
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Could not read Firefox cookies.");
+
+    toastAdd.mockClear();
+    state.syncNow.mockResolvedValueOnce({
+      imported: 2,
+      totalSynced: 458,
+      skipped: 1,
+      syncedAt: "2026-12-14T10:07:00.000Z",
+    });
+    state.status.mockResolvedValueOnce({
+      enabled: true,
+      syncing: false,
+      lastSyncedAt: "2026-12-14T10:05:00.000Z",
+      lastImported: 0,
+      totalSynced: 458,
+      lastError: "Work profile unreadable.",
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Sync now" }));
+
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith({
+        type: "warning",
+        title: "2 cookies added or updated",
+        description: "458 cookies synced in total · 1 skipped · Work profile unreadable.",
+      }),
+    );
+  });
+
+  it("refreshes status after mapping changes and resets when all mappings are removed", async () => {
+    reset();
+    const firstMapping = {
+      sourceId: "zen",
+      sourceProfileDirectory: "Profiles/zen.default",
+      sourceContainerId: 0,
+      targetProfileId: "profile-work",
+    };
+    const secondMapping = {
+      sourceId: "zen",
+      sourceProfileDirectory: "Profiles/zen.default",
+      sourceContainerId: 1,
+      targetProfileId: "profile-work",
+    };
+    state.zen = { enabled: true, mappings: [firstMapping, secondMapping] };
+    state.status.mockResolvedValue({
+      enabled: true,
+      syncing: false,
+      lastSyncedAt: "2026-12-14T10:00:00.000Z",
+      lastImported: 458,
+      totalSynced: 458,
+      lastError: null,
+    });
+    await using screen = await render(
+      <>
+        <ZenCookieSyncSettings />
+        <ZenCookieAutoSyncBridge />
+      </>,
+    );
+
+    await expect.element(page.getByText(/458 cookies synced/)).toBeVisible();
+
+    let finishConfigure: (() => void) | undefined;
+    state.configure.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishConfigure = resolve;
+        }),
+    );
+    state.status.mockResolvedValue({
+      enabled: true,
+      syncing: false,
+      lastSyncedAt: "2026-12-14T10:02:00.000Z",
+      lastImported: 300,
+      totalSynced: 300,
+      lastError: null,
+    });
+
+    state.zen = { enabled: true, mappings: [firstMapping] };
+    await screen.rerender(
+      <>
+        <ZenCookieSyncSettings />
+        <ZenCookieAutoSyncBridge />
+      </>,
+    );
+    await vi.waitFor(() => expect(finishConfigure).toBeDefined());
+    // Wait until the bridge's configure finishes before reading the updated count.
+    await expect.element(page.getByText(/458 cookies synced/)).toBeVisible();
+
+    finishConfigure!();
+    await expect.element(page.getByText(/300 cookies synced/)).toBeVisible();
+
+    state.zen = { enabled: true, mappings: [] };
+    await screen.rerender(
+      <>
+        <ZenCookieSyncSettings />
+        <ZenCookieAutoSyncBridge />
+      </>,
+    );
+    await expect.element(page.getByText("Not synced yet")).toBeVisible();
+  });
+
+  it("renders Chinese incremental and total synced counts", async () => {
+    reset();
+    state.zen = {
+      enabled: true,
+      mappings: [
+        {
+          sourceId: "zen",
+          sourceProfileDirectory: "Profiles/zen.default",
+          sourceContainerId: 0,
+          targetProfileId: "profile-work",
+        },
+      ],
+    };
+    await using _screen = await render(
+      <>
+        <ZenCookieSyncSettings />
+        <ZenCookieAutoSyncBridge />
+      </>,
+      { locale: "zh" },
+    );
+
+    await vi.waitFor(() => expect(state.configure).toHaveBeenCalled());
+    using toastAdd = vi.spyOn(toastManager, "add");
+    state.syncNow.mockResolvedValueOnce({
+      imported: 2,
+      totalSynced: 458,
+      skipped: 0,
+      syncedAt: "2026-12-14T10:00:00.000Z",
+    });
+    state.status.mockResolvedValueOnce({
+      enabled: true,
+      syncing: false,
+      lastSyncedAt: "2026-12-14T10:00:00.000Z",
+      lastImported: 2,
+      totalSynced: 458,
+      lastError: null,
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "立即同步" }));
+
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith({
+        type: "success",
+        title: "本次新增/更新 2 个 Cookie",
+        description: "已同步总数：458 个 Cookie",
+      }),
+    );
+    await expect.element(page.getByText(/已同步 458 个 Cookie/)).toBeVisible();
+
+    toastAdd.mockClear();
+    state.syncNow.mockResolvedValueOnce({
+      imported: 0,
+      totalSynced: 458,
+      skipped: 1,
+      syncedAt: "2026-12-14T10:05:00.000Z",
+    });
+    state.status.mockResolvedValueOnce({
+      enabled: true,
+      syncing: false,
+      lastSyncedAt: "2026-12-14T10:05:00.000Z",
+      lastImported: 0,
+      totalSynced: 458,
+      lastError: null,
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "立即同步" }));
+
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith({
+        type: "warning",
+        title: "本次无新增/更新 Cookie",
+        description: "已同步总数：458 个 Cookie · 跳过 1 个",
+      }),
+    );
+
+    toastAdd.mockClear();
+    state.syncNow.mockResolvedValueOnce({
+      imported: 2,
+      totalSynced: 458,
+      skipped: 0,
+      syncedAt: "2026-12-14T10:06:00.000Z",
+    });
+    state.status.mockResolvedValueOnce({
+      enabled: true,
+      syncing: false,
+      lastSyncedAt: "2026-12-14T10:05:00.000Z",
+      lastImported: 0,
+      totalSynced: 458,
+      lastError: "Work profile unreadable.",
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "立即同步" }));
+
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith({
+        type: "warning",
+        title: "本次新增/更新 2 个 Cookie",
+        description: "已同步总数：458 个 Cookie · Work profile unreadable.",
+      }),
+    );
+
+    toastAdd.mockClear();
+    state.syncNow.mockResolvedValueOnce({
+      imported: 2,
+      totalSynced: 458,
+      skipped: 1,
+      syncedAt: "2026-12-14T10:07:00.000Z",
+    });
+    state.status.mockResolvedValueOnce({
+      enabled: true,
+      syncing: false,
+      lastSyncedAt: "2026-12-14T10:05:00.000Z",
+      lastImported: 0,
+      totalSynced: 458,
+      lastError: "Work profile unreadable.",
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "立即同步" }));
+
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith({
+        type: "warning",
+        title: "本次新增/更新 2 个 Cookie",
+        description: "已同步总数：458 个 Cookie · 跳过 1 个 · Work profile unreadable.",
+      }),
     );
   });
 

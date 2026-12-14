@@ -1276,12 +1276,18 @@ describe("DesktopBrowserHost", () => {
               configure,
               syncBeforeNavigate,
               syncNow: () =>
-                Effect.succeed({ imported: 0, skipped: 0, syncedAt: "2026-12-11T00:00:00.000Z" }),
+                Effect.succeed({
+                  imported: 0,
+                  totalSynced: 0,
+                  skipped: 0,
+                  syncedAt: "2026-12-11T00:00:00.000Z",
+                }),
               getStatus: Effect.succeed({
                 enabled: synced,
                 syncing: false,
                 lastSyncedAt: null,
                 lastImported: 0,
+                totalSynced: 0,
                 lastError: null,
               }),
             }),

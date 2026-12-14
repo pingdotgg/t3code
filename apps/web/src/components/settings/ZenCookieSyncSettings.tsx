@@ -26,7 +26,11 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
-import { mappingSignature } from "./ZenCookieAutoSyncBridge";
+import {
+  awaitZenCookieAutoSyncConfigured,
+  mappingSignature,
+  subscribeZenCookieAutoSyncConfigured,
+} from "./ZenCookieAutoSyncBridge";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -63,6 +67,8 @@ export function ZenCookieSyncSettings() {
   const writeDisabled = denial !== undefined || environmentId === null || !canWriteSettings;
   const bridge = previewBridge;
   const canLoad = bridge !== null && current.enabled && denial === undefined;
+  const hasMappings = current.mappings.length > 0;
+  const visibleStatus = hasMappings ? status : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reads the desktop browser profiles over IPC, which has no React atom, only while the opt-in setting is on.
   useEffect(() => {
@@ -81,20 +87,38 @@ export function ZenCookieSyncSettings() {
     };
   }, [canLoad]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Polls the desktop sync status over IPC, which has no React atom, only while the opt-in setting is on.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reads the desktop sync status over IPC, which has no React atom, on mount and whenever the bridge finishes applying a mapping change.
   useEffect(() => {
-    if (!canLoad) return;
+    if (!canLoad || !hasMappings) return;
     let active = true;
-    void bridge!
-      .getZenCookieAutoSyncStatus()
-      .then((next) => {
-        if (active) setStatus(next);
-      })
-      .catch(() => undefined);
+    let requestId = 0;
+    let settledConfigure: Promise<void> | null = null;
+    const refresh = () => {
+      const id = requestId + 1;
+      requestId = id;
+      void bridge!
+        .getZenCookieAutoSyncStatus()
+        .then((next) => {
+          if (active && id === requestId) setStatus(next);
+        })
+        .catch(() => undefined);
+    };
+    const unsubscribe = subscribeZenCookieAutoSyncConfigured((completed) => {
+      if (completed === settledConfigure) return;
+      settledConfigure = completed;
+      refresh();
+    });
+    const initialConfigure = awaitZenCookieAutoSyncConfigured();
+    void initialConfigure.then(() => {
+      if (!active || initialConfigure === settledConfigure) return;
+      settledConfigure = initialConfigure;
+      refresh();
+    });
     return () => {
       active = false;
+      unsubscribe();
     };
-  }, [canLoad]);
+  }, [canLoad, hasMappings]);
 
   if (bridge === null) return null;
 
@@ -142,7 +166,9 @@ export function ZenCookieSyncSettings() {
   };
 
   const removeMapping = (index: number) => {
-    persist({ ...current, mappings: current.mappings.filter((_, at) => at !== index) });
+    const nextMappings = current.mappings.filter((_, at) => at !== index);
+    if (nextMappings.length === 0) setStatus(null);
+    persist({ ...current, mappings: nextMappings });
   };
 
   const syncNow = async () => {
@@ -163,14 +189,70 @@ export function ZenCookieSyncSettings() {
         (cause: unknown) => ({ ok: false as const, cause }),
       );
       if (outcome.ok) {
-        setStatus(await bridge.getZenCookieAutoSyncStatus());
-        toastManager.add({
-          type: outcome.result.skipped > 0 ? "warning" : "success",
-          title:
-            outcome.result.imported > 0
-              ? gt`${plural({ count: outcome.result.imported }, { one: part`${{ count: outcome.result.imported }} cookie imported`, other: part`${{ count: outcome.result.imported }} cookies imported` })}`
-              : gt`No new cookies to sync`,
-        });
+        const nextStatus = await bridge.getZenCookieAutoSyncStatus();
+        setStatus(nextStatus);
+        const { imported, totalSynced, skipped } = outcome.result;
+        const addedOrUpdatedTitle =
+          imported > 0
+            ? gt`${plural(
+                { count: imported },
+                {
+                  one: part`${{ count: imported }} cookie added or updated`,
+                  other: part`${{ count: imported }} cookies added or updated`,
+                },
+              )}`
+            : gt`No new or updated cookies`;
+        if (nextStatus.lastError !== null) {
+          if (imported === 0) {
+            toastManager.add({
+              type: "error",
+              title: gt`Cookie sync failed`,
+              description: nextStatus.lastError,
+            });
+          } else {
+            toastManager.add({
+              type: "warning",
+              title: addedOrUpdatedTitle,
+              description:
+                skipped > 0
+                  ? gt`${plural(
+                      { total: totalSynced },
+                      {
+                        one: part`${{ total: totalSynced }} cookie synced in total`,
+                        other: part`${{ total: totalSynced }} cookies synced in total`,
+                      },
+                    )} · ${{ skipped }} skipped · ${{ error: nextStatus.lastError }}`
+                  : gt`${plural(
+                      { total: totalSynced },
+                      {
+                        one: part`${{ total: totalSynced }} cookie synced in total`,
+                        other: part`${{ total: totalSynced }} cookies synced in total`,
+                      },
+                    )} · ${{ error: nextStatus.lastError }}`,
+            });
+          }
+        } else {
+          toastManager.add({
+            type: skipped > 0 ? "warning" : "success",
+            title: addedOrUpdatedTitle,
+            description:
+              skipped > 0
+                ? gt`${plural(
+                    { total: totalSynced },
+                    {
+                      one: part`${{ total: totalSynced }} cookie synced in total`,
+                      other: part`${{ total: totalSynced }} cookies synced in total`,
+                    },
+                  )} · ${{ skipped }} skipped`
+                : gt`${plural(
+                    { total: totalSynced },
+                    {
+                      one: part`${{ total: totalSynced }} cookie synced in total`,
+                      other: part`${{ total: totalSynced }} cookies synced in total`,
+                    },
+                  )}`,
+          });
+        }
       } else {
         toastManager.add({
           type: "error",
@@ -357,14 +439,22 @@ export function ZenCookieSyncSettings() {
               {syncing ? gt`Syncing…` : gt`Sync now`}
             </Button>
             <span className="text-xs text-muted-foreground">
-              {status?.lastSyncedAt
-                ? gt`Last synced ${{ time: formatDateTimeTimestamp(status.lastSyncedAt, timestampFormat) }}`
+              {visibleStatus?.lastSyncedAt
+                ? gt`Last synced ${{
+                    time: formatDateTimeTimestamp(visibleStatus.lastSyncedAt, timestampFormat),
+                  }} · ${plural(
+                    { count: visibleStatus.totalSynced },
+                    {
+                      one: part`${{ count: visibleStatus.totalSynced }} cookie synced`,
+                      other: part`${{ count: visibleStatus.totalSynced }} cookies synced`,
+                    },
+                  )}`
                 : gt`Not synced yet`}
             </span>
           </div>
-          {status?.lastError ? (
+          {visibleStatus?.lastError ? (
             <p role="alert" className="text-sm text-destructive">
-              {status.lastError}
+              {visibleStatus.lastError}
             </p>
           ) : null}
         </div>

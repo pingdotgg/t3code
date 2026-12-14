@@ -237,15 +237,17 @@ describe("ZenCookieAutoSync", () => {
           Effect.gen(function* () {
             yield* service.configure({ environmentId: "env1", enabled: true, mappings: [mapping] });
             assert.isTrue((yield* service.getStatus).enabled);
+            assert.equal((yield* service.getStatus).totalSynced, 2);
             // Enabling copies the cookies already in the database.
             assert.lengthOf(fake.written, 2);
             assert.equal(fake.flushes(), 1);
 
             const first = yield* service.syncNow();
             assert.deepEqual(
-              { imported: first.imported, skipped: first.skipped },
+              { imported: first.imported, totalSynced: first.totalSynced, skipped: first.skipped },
               {
                 imported: 0,
+                totalSynced: 2,
                 skipped: 0,
               },
             );
@@ -253,6 +255,7 @@ describe("ZenCookieAutoSync", () => {
 
             const second = yield* service.syncNow();
             assert.equal(second.imported, 0);
+            assert.equal(second.totalSynced, 2);
             assert.lengthOf(fake.written, 2);
 
             const syncedAt = (yield* service.getStatus).lastSyncedAt;
@@ -261,6 +264,7 @@ describe("ZenCookieAutoSync", () => {
 
             yield* insertCookies(fixture.database, [{ name: "three", value: "v3" }]);
             yield* service.syncBeforeNavigate("env1");
+            assert.equal((yield* service.getStatus).totalSynced, 3);
             assert.lengthOf(fake.written, 3);
             assert.deepEqual(fake.written.map((cookie) => cookie.name).sort(), [
               "one",
@@ -268,10 +272,25 @@ describe("ZenCookieAutoSync", () => {
               "two",
             ]);
 
+            yield* insertCookies(fixture.database, [{ name: "four", value: "v4" }]);
+            const incremental = yield* service.syncNow();
+            assert.deepEqual(
+              {
+                imported: incremental.imported,
+                totalSynced: incremental.totalSynced,
+                skipped: incremental.skipped,
+              },
+              { imported: 1, totalSynced: 4, skipped: 0 },
+            );
+            assert.equal((yield* service.getStatus).totalSynced, 4);
+
             yield* service.configure({ environmentId: "env1", enabled: false, mappings: [] });
             assert.isFalse((yield* service.getStatus).enabled);
-            assert.equal((yield* service.syncNow()).imported, 0);
-            assert.lengthOf(fake.written, 3);
+            assert.equal((yield* service.getStatus).totalSynced, 0);
+            const disabled = yield* service.syncNow();
+            assert.equal(disabled.imported, 0);
+            assert.equal(disabled.totalSynced, 0);
+            assert.lengthOf(fake.written, 4);
           }),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -347,14 +366,61 @@ describe("ZenCookieAutoSync", () => {
             yield* service.configure({
               environmentId: "env1",
               enabled: true,
-              mappings: [mapping, { ...mapping, sourceProfileDirectory: "Profiles/zen.work" }],
+              mappings: [
+                mapping,
+                { ...mapping },
+                { ...mapping, sourceProfileDirectory: "Profiles/zen.work" },
+              ],
             });
-            // A later mapping that imports fewer cookies must not replace the aggregate.
-            assert.equal((yield* service.getStatus).lastImported, 3);
-            assert.equal((yield* service.syncNow()).imported, 0);
+            // Duplicate mappings are deduplicated and a later mapping must not replace the aggregate.
+            const initialStatus = yield* service.getStatus;
+            assert.equal(initialStatus.lastImported, 3);
+            assert.equal(initialStatus.totalSynced, 3);
+            const noChange = yield* service.syncNow();
+            assert.equal(noChange.imported, 0);
+            assert.equal(noChange.totalSynced, 3);
+
+            // Removing one mapping keeps the surviving mapping's tracked cookies without re-importing.
+            yield* service.configure({
+              environmentId: "env1",
+              enabled: true,
+              mappings: [mapping],
+            });
+            assert.equal((yield* service.getStatus).totalSynced, 2);
+            const afterRemoval = yield* service.syncNow();
+            assert.equal(afterRemoval.imported, 0);
+            assert.equal(afterRemoval.totalSynced, 2);
           }),
       );
       assert.lengthOf(fake.written, 3);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("updates totalSynced during initialSync when another mapping fails", () =>
+    Effect.gen(function* () {
+      const fixture = yield* zenTwoProfileFixture();
+      const fileSystem = yield* FileSystem.FileSystem;
+      yield* fileSystem.writeFileString(
+        `${fixture.home}/Library/Application Support/zen/Profiles/zen.work/cookies.sqlite`,
+        "corrupt-sqlite-database",
+      );
+      const fake = cookieSession();
+      yield* withService(
+        { home: fixture.home, session: fake.session, policy: allow() },
+        (service) =>
+          Effect.gen(function* () {
+            yield* service.configure({
+              environmentId: "env1",
+              enabled: true,
+              mappings: [mapping, { ...mapping, sourceProfileDirectory: "Profiles/zen.work" }],
+            });
+            const status = yield* service.getStatus;
+            assert.isTrue(status.enabled);
+            assert.equal(status.totalSynced, 2);
+            assert.isNotNull(status.lastError);
+          }),
+      );
+      assert.lengthOf(fake.written, 2);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

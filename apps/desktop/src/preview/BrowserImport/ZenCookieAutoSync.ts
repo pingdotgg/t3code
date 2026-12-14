@@ -67,10 +67,24 @@ interface ManagedMapping {
 }
 
 const cookieKey = (cookie: ImportedCookie) =>
-  `${cookie.url}\u0000${cookie.name}\u0000${cookie.path}`;
+  `${cookie.url}\u0000${cookie.domain ?? ""}\u0000${cookie.name}\u0000${cookie.path}`;
 
 const mappingSignature = (mapping: ZenCookieAutoSyncMapping) =>
   `${mapping.sourceId}\u0000${mapping.sourceProfileDirectory}\u0000${mapping.sourceContainerId}\u0000${mapping.targetProfileId}`;
+
+const deduplicateMappings = (
+  mappings: ReadonlyArray<ZenCookieAutoSyncMapping>,
+): ReadonlyArray<ZenCookieAutoSyncMapping> => {
+  const seen = new Set<string>();
+  const unique: Array<ZenCookieAutoSyncMapping> = [];
+  for (const mapping of mappings) {
+    const signature = mappingSignature(mapping);
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    unique.push(mapping);
+  }
+  return unique;
+};
 
 /** A repeat of the active configuration must not tear down and rebuild every watcher. */
 const configureSignature = (input: ZenCookieAutoSyncConfigureInput) =>
@@ -126,6 +140,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
     syncing: false,
     lastSyncedAt: null,
     lastImported: 0,
+    totalSynced: 0,
     lastError: null,
   });
 
@@ -145,8 +160,11 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
     syncing: false,
     lastSyncedAt: null,
     lastImported: 0,
+    totalSynced: 0,
     lastError: null,
   });
+
+  const totalSyncedCookies = () => mappings.reduce((sum, entry) => sum + entry.cookies.size, 0);
 
   const stopAll = () => {
     for (const entry of mappings) {
@@ -310,6 +328,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
       ...status,
       lastSyncedAt: nowIso(),
       lastImported: imported,
+      totalSynced: totalSyncedCookies(),
       lastError: null,
     }));
 
@@ -335,6 +354,12 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
     if (outcome.ok) {
       if (record && (outcome.result.changed || force))
         yield* recordSuccess(outcome.result.imported);
+      else if (record) {
+        const totalSynced = totalSyncedCookies();
+        yield* Ref.update(statusRef, (status) =>
+          status.totalSynced === totalSynced ? status : { ...status, totalSynced },
+        );
+      }
       return { ...outcome.result, failed: false };
     }
     yield* recordFailure(outcome.cause);
@@ -439,6 +464,11 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
       failed ||= result.failed;
     }
     if (!failed) yield* recordSuccess(imported);
+    else
+      yield* Ref.update(statusRef, (status) => ({
+        ...status,
+        totalSynced: totalSyncedCookies(),
+      }));
   });
 
   const configure = Effect.fn("ZenCookieAutoSync.configure")(function* (
@@ -449,34 +479,47 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
       yield* Ref.set(statusRef, disabledStatus());
       return;
     }
-    const signature = configureSignature(input);
+    const uniqueMappings = deduplicateMappings(input.mappings);
+    const signature = configureSignature({ ...input, mappings: uniqueMappings });
     // The bridge can repeat the active settings after an unrelated update; keep the watchers and
     // skip a second initial import.
     if (signature === activeSignature) return;
-    const previousMappings = new Set(mappings.map((entry) => mappingSignature(entry.mapping)));
+    const previousBySignature = new Map(
+      mappings.map((entry) => [mappingSignature(entry.mapping), entry] as const),
+    );
     const environmentChanged = activeEnvironmentId !== input.environmentId;
+    const previousStatus = yield* Ref.get(statusRef);
     stopAll();
     environmentId = input.environmentId;
-    settings = { enabled: true, mappings: input.mappings };
-    mappings = yield* Effect.forEach(input.mappings, (mapping) =>
+    settings = { enabled: true, mappings: uniqueMappings };
+    mappings = yield* Effect.forEach(uniqueMappings, (mapping) =>
       Semaphore.make(1).pipe(
-        Effect.map((semaphore): ManagedMapping => ({
-          mapping,
-          watcher: null,
-          fileWatchers: new Map(),
-          timer: null,
-          fileFingerprint: null,
-          cookies: new Map(),
-          semaphore,
-          cancelled: false,
-        })),
+        Effect.map((semaphore): ManagedMapping => {
+          const previous = environmentChanged
+            ? undefined
+            : previousBySignature.get(mappingSignature(mapping));
+          return {
+            mapping,
+            watcher: null,
+            fileWatchers: new Map(),
+            timer: null,
+            fileFingerprint: previous?.fileFingerprint ?? null,
+            cookies: previous === undefined ? new Map() : new Map(previous.cookies),
+            semaphore,
+            cancelled: false,
+          };
+        }),
       ),
     );
+    const hasSurvivingMappings =
+      !environmentChanged &&
+      mappings.some((entry) => previousBySignature.has(mappingSignature(entry.mapping)));
     yield* Ref.set(statusRef, {
       enabled: true,
       syncing: false,
-      lastSyncedAt: null,
-      lastImported: 0,
+      lastSyncedAt: hasSurvivingMappings ? previousStatus.lastSyncedAt : null,
+      lastImported: hasSurvivingMappings ? previousStatus.lastImported : 0,
+      totalSynced: totalSyncedCookies(),
       lastError: null,
     });
     yield* Effect.forEach(mappings, watchEntry, { concurrency: 1 }).pipe(
@@ -488,7 +531,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
     // environment starts with an empty session, so those need one forced pass before the first
     // file event.
     const targets = mappings.filter(
-      (entry) => environmentChanged || !previousMappings.has(mappingSignature(entry.mapping)),
+      (entry) => environmentChanged || !previousBySignature.has(mappingSignature(entry.mapping)),
     );
     if (targets.length > 0) yield* initialSync(targets).pipe(Effect.provide(platformContext));
   }, configureLock.withPermits(1));
@@ -525,11 +568,11 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
 
   const syncNow = Effect.fn("ZenCookieAutoSync.syncNow")(function* () {
     if (!settings.enabled || mappings.length === 0)
-      return { imported: 0, skipped: 0, syncedAt: nowIso() };
+      return { imported: 0, totalSynced: 0, skipped: 0, syncedAt: nowIso() };
     if (!(yield* policyAllowed)) {
       stopAll();
       yield* Ref.set(statusRef, disabledStatus());
-      return { imported: 0, skipped: 0, syncedAt: nowIso() };
+      return { imported: 0, totalSynced: 0, skipped: 0, syncedAt: nowIso() };
     }
     yield* Ref.update(statusRef, (status) => ({ ...status, syncing: true }));
     let imported = 0;
@@ -541,12 +584,14 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
       skipped += result.skipped;
       failed ||= result.failed;
     }
+    const totalSynced = totalSyncedCookies();
     // One aggregate write: a later mapping that imports nothing must not zero an earlier count,
     // and a failed mapping keeps its recorded error instead of a success clearing it.
     if (!failed) yield* recordSuccess(imported);
+    else yield* Ref.update(statusRef, (status) => ({ ...status, totalSynced }));
     const syncedAt = nowIso();
     yield* Ref.update(statusRef, (status) => ({ ...status, syncing: false }));
-    return { imported, skipped, syncedAt };
+    return { imported, totalSynced, skipped, syncedAt };
   });
 
   yield* Effect.addFinalizer(() => Effect.sync(stopAll));
