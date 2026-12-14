@@ -9,8 +9,16 @@ import { Tool } from "effect/ai";
 
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
-import { advertisedJsonSchema, unknownArguments } from "./advertisedJsonSchema.ts";
+import {
+  advertisedJsonSchema,
+  argumentLocation,
+  inputCheckSchema,
+  unknownArgumentDetails,
+} from "./advertisedJsonSchema.ts";
 import { MCP_TOOLKITS } from "./toolkits.testkit.ts";
+
+const unknownArguments = (schema: unknown, value: unknown) =>
+  unknownArgumentDetails(schema, value).map((entry) => entry.path);
 
 /** Each description written on a decoded schema, one of its checks or a key, at any depth. */
 const writtenDescriptions = (root: SchemaAST.AST): ReadonlySet<string> => {
@@ -19,6 +27,9 @@ const writtenDescriptions = (root: SchemaAST.AST): ReadonlySet<string> => {
   const visit = (ast: SchemaAST.AST): void => {
     if (seen.has(ast)) return;
     seen.add(ast);
+    // A form sent only as JSON text, such as a linked peer's Auto preview, is never advertised.
+    const encoded = ast.encoding?.at(-1)?.to;
+    if (encoded !== undefined && SchemaAST.isString(encoded) && !SchemaAST.isString(ast)) return;
     for (const annotations of [
       ast.annotations,
       ast.context?.annotations,
@@ -231,4 +242,143 @@ it("advertises only string enum values, which Gemini requires", () => {
   collect(advertisedJsonSchema(ThemeToolkit.tools.t3_theme_set));
 
   expect(enumValues.filter((value) => typeof value !== "string")).toEqual([]);
+});
+
+it("finds unknown keys inside an argument sent as JSON text, keeping merged tagged-union keys", () => {
+  const delegate = inputCheckSchema(
+    Tool.make("delegate_task", { parameters: OrchestratorMcpDelegateTaskInput }),
+  );
+  const schedule = inputCheckSchema(
+    Tool.make("schedule_task", { parameters: OrchestratorMcpSaveScheduledTaskInput }),
+  );
+  const launch = inputCheckSchema(ProjectToolkit.tools.t3_thread_launch);
+
+  expect(
+    unknownArguments(delegate, { target: JSON.stringify({ model: "gpt-5", modl: "gpt-5" }) }),
+  ).toEqual(["target.modl"]);
+  // A key of another tag decodes as before: dropped, not refused.
+  expect(
+    unknownArguments(schedule, {
+      schedule: JSON.stringify({ type: "interval", everyMs: 60_000, timeOfDay: "09:00" }),
+    }),
+  ).toEqual([]);
+  expect(
+    unknownArguments(schedule, { schedule: JSON.stringify({ type: "interval", every: 60_000 }) }),
+  ).toEqual(["schedule.every"]);
+  expect(
+    unknownArguments(launch, {
+      auto: JSON.stringify({
+        quotaAware: "preview",
+        seat: { participant: { id: "a", model: "x" } },
+      }),
+    }),
+  ).toEqual(["auto.seat.participant.model"]);
+  // Text that is not JSON is decoding's to refuse.
+  expect(unknownArguments(delegate, { target: "{not json" })).toEqual([]);
+  // Arrays no shape takes are not walked, however deep.
+  const deep = "[".repeat(20_000) + "]".repeat(20_000);
+  expect(unknownArguments(delegate, { target: deep })).toEqual([]);
+  expect(unknownArguments(delegate, { target: JSON.parse(deep) })).toEqual([]);
+  // A peer sees only the advertised schema, which has no JSON-string forms to read.
+  expect(
+    unknownArguments(advertisedJsonSchema(ProjectToolkit.tools.t3_thread_launch), {
+      auto: JSON.stringify({ quotaAware: "preview", extra: true }),
+    }),
+  ).toEqual([]);
+});
+
+/**
+ * Each struct position in `schema`, JSON-string forms included, with the arguments that send a
+ * key no struct takes there. Records and other shapes that keep any key get no probe, but a struct
+ * in a record's values or a tuple gets one the check cannot see, since it walks neither.
+ */
+const structProbes = (
+  schema: unknown,
+  place: (value: unknown) => unknown = (value) => value,
+  at = "",
+): Array<{ readonly path: string; readonly args: unknown }> => {
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return [];
+  const node = schema as Record<string, unknown>;
+  const branches = [node.anyOf, node.oneOf, node.allOf].flatMap((list) =>
+    Array.isArray(list) ? list : [],
+  );
+  const own: Array<{ readonly path: string; readonly args: unknown }> = [];
+  if (typeof node.$ref === "string") own.push({ path: at, args: place({ [PROBE]: true }) });
+  if (node.contentMediaType === "application/json") {
+    own.push(...structProbes(node.contentSchema, (value) => place(JSON.stringify(value)), at));
+  }
+  if (typeof node.properties === "object" && node.properties !== null) {
+    if (typeof node.additionalProperties !== "object") {
+      own.push({ path: at === "" ? PROBE : `${at}.${PROBE}`, args: place({ [PROBE]: true }) });
+    }
+    for (const [name, property] of Object.entries(node.properties)) {
+      own.push(
+        ...structProbes(
+          property,
+          (value) => place({ [name]: value }),
+          at === "" ? name : `${at}.${name}`,
+        ),
+      );
+    }
+  }
+  if (node.items !== undefined) {
+    own.push(...structProbes(node.items, (value) => place([value]), `${at}[0]`));
+  }
+  const unwalked = [
+    ...(Array.isArray(node.prefixItems) ? node.prefixItems : []),
+    ...(typeof node.additionalProperties === "object" ? [node.additionalProperties] : []),
+    ...(typeof node.patternProperties === "object" && node.patternProperties !== null
+      ? Object.values(node.patternProperties)
+      : []),
+  ];
+  for (const value of unwalked) own.push(...structProbes(value, () => undefined, `${at}.*`));
+  return [...own, ...branches.flatMap((branch) => structProbes(branch, place, at))];
+};
+const PROBE = "notAnArgument";
+
+/** The struct positions in `tool`'s input where the check would let an unknown key through. */
+const uncheckedStructs = (tool: Tool.Any) => {
+  const schema = inputCheckSchema(tool);
+  return structProbes(schema).flatMap(({ path, args }) =>
+    unknownArguments(schema, args).includes(path) ? [] : [`${tool.name}: ${path}`],
+  );
+};
+
+// A `$ref`, `allOf` or another keyword the check cannot read would silently stop it from
+// refusing unknown keys under that struct, as `Schema.fromJsonString` forms did.
+it("refuses an unknown key at every struct of every served tool's input", () => {
+  const unchecked = MCP_TOOLKITS.flatMap((toolkit): ReadonlyArray<Tool.Any> =>
+    Object.values(toolkit.tools),
+  ).flatMap(uncheckedStructs);
+
+  expect(unchecked).toEqual([]);
+});
+
+it("reports a struct the check cannot reach, such as one in a record's values", () => {
+  const byName = Tool.make("by_name", {
+    parameters: Schema.Struct({
+      byName: Schema.Record(Schema.String, Schema.Struct({ id: Schema.String })),
+    }),
+  });
+
+  expect(uncheckedStructs(byName)).toEqual(["by_name: byName.*.notAnArgument"]);
+});
+
+it("finds the object that takes a misplaced key nearest to where it was sent", () => {
+  const delegate = advertisedJsonSchema(
+    Tool.make("delegate_task", { parameters: OrchestratorMcpDelegateTaskInput }),
+  );
+  const launch = advertisedJsonSchema(ProjectToolkit.tools.t3_thread_launch);
+
+  expect(
+    argumentLocation(delegate, "model", ["workflowParticipation", "rounds", 1, "participants", 2]),
+  ).toEqual(["workflowParticipation", "rounds", 1, "participants", 2, "targets", 0]);
+  expect(argumentLocation(delegate, "model", [])).toEqual(["target"]);
+  expect(argumentLocation(delegate, "task", ["target"])).toEqual([]);
+  // Only an unrelated object takes it, so it says nothing.
+  expect(argumentLocation(delegate, "participants", ["target"])).toBeUndefined();
+  expect(argumentLocation(delegate, "nowhere", [])).toBeUndefined();
+  // Only a linked peer's JSON-only Auto preview takes these, which the agent never sees.
+  expect(argumentLocation(launch, "seat", ["auto"])).toBeUndefined();
+  expect(argumentLocation(launch, "binding", [])).toBeUndefined();
 });

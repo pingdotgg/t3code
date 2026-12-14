@@ -651,6 +651,17 @@ it.effect("refuses arguments the peer's version does not take, listing its tools
       expect(yield* configure({ snooze: true, includePrompt: true }, ["includePrompt"])).toEqual({
         modes: '{"snooze":true}',
       });
+      // Only a whole top-level argument can be left out, so a nested one still refuses.
+      const nestedIgnorable = yield* Effect.flip(
+        configure({ workspace: { type: "root", startFromOrigin: true } }, [
+          "workspace.startFromOrigin",
+        ]),
+      );
+      expect(nestedIgnorable).toMatchObject({
+        code: "invalid_request",
+        message:
+          "Box runs T3.CodeShip 0.0.0-test, whose configure does not take workspace.startFromOrigin. Update T3.CodeShip on Box to use it, or leave it out.",
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

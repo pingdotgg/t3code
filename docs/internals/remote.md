@@ -50,17 +50,21 @@ Unlinking on the linking side only forgets the token.
   header only from a link client and only as a well-formed demand id; without
   one (an older peer, or a call made outside any thread) the receiving side
   starts a demand of its own.
-- **A call refuses arguments the peer's version does not take**, because the
-  receiving `/mcp` decodes parameters with unknown keys ignored and would run
-  the call without them. [`PeerMcpClient`](../../apps/server/src/peer/PeerMcpClient.ts)
+- **A call refuses arguments the peer's version does not take**, because an
+  older peer's `/mcp` decodes parameters with unknown keys ignored and would
+  run the call without them. [`PeerMcpClient`](../../apps/server/src/peer/PeerMcpClient.ts)
   checks the arguments against the input schemas the peer's `tools/list`
   advertises, listed once per session and version and again before a refusal.
   A session renewed after a 404 belongs to a peer that may run other code, so
   the call is checked again in it before it is sent, and a list answered in a
   session replaced meanwhile is neither cached nor grounds for a refusal.
-  `unknownArguments` walks only closed structs, so a new field is caught only
-  under a struct; records, `allOf` and untyped values are not checked. An
-  argument an older version satisfies anyway goes in `ignorableArguments`.
+  `unknownArgumentDetails` walks only closed structs, so a new field is caught
+  only under a struct; records, `allOf` and untyped values are not checked,
+  nor is an argument the peer takes only as JSON text, since `tools/list`
+  leaves those forms out: a peer on this version refuses unknown keys inside
+  it, and an older one drops them. A top-level argument an older version
+  satisfies anyway goes in `ignorableArguments`; a nested one always refuses,
+  since leaving it out would still send its object.
 - **A descriptor's environment id filters addresses; it does not prove
   identity.** The token goes only to an address that reports the linked id, so
   a LAN address that now reports another machine's never receives it. Anything can

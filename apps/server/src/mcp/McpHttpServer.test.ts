@@ -839,9 +839,72 @@ it.effect(
         'Accepted arguments for "workflowParticipation.rounds[0].participants[0]":',
       );
       expect(guessedParticipantModel.message).toContain("targets");
+      expect(guessedParticipantModel.message).toContain(
+        '"model" belongs inside "workflowParticipation.rounds[0].participants[0].targets[0]".',
+      );
     }).pipe(Effect.provide(layerRecordingTools(calls)));
   },
 );
+
+it.effect("rejects an unknown key inside an argument sent as JSON text", () => {
+  const calls: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const error = yield* Effect.flip(
+      callTool("delegate_task", {
+        task: "Inspect",
+        target: JSON.stringify({ providerInstanceId: "codex", modl: "gpt-6.2-sol" }),
+      }),
+    );
+
+    expect(calls).toEqual([]);
+    expect(error).toBeInstanceOf(McpSchema.InvalidParams);
+    expect(error.message).toContain('Unknown argument "target.modl"');
+    expect(error.message).toContain('Did you mean "target.model" instead of "target.modl"?');
+    expect(error.message).not.toContain("gpt-6.2-sol");
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
+
+it.effect("says where a misplaced argument belongs", () => {
+  const calls: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const tooHigh = yield* Effect.flip(
+      callTool("delegate_task", { task: "Inspect", model: "gpt-6.2-sol" }),
+    );
+    const tooDeep = yield* Effect.flip(
+      callTool("delegate_task", { target: { providerInstanceId: "codex", task: "Inspect" } }),
+    );
+    const misspelled = yield* Effect.flip(callTool("delegate_task", { tasks: "Inspect" }));
+
+    expect(calls).toEqual([]);
+    expect(tooHigh.message).toContain('Unknown argument "model". Accepted arguments: ');
+    expect(tooHigh.message).toContain('"model" belongs inside "target".');
+    expect(tooDeep.message).toContain('Unknown argument "target.task"');
+    expect(tooDeep.message).toContain('"task" belongs at the top level.');
+    expect(misspelled.message).toContain('Did you mean "task" instead of "tasks"?');
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
+
+it.effect("lists the accepted keys of each object that holds an unknown argument", () => {
+  const calls: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const error = yield* Effect.flip(
+      callTool("delegate_task", {
+        task: "Brainstorm round 1",
+        target: { providerInstanceId: "codex", modl: "gpt-6.2-sol" },
+        workflowParticipation: { participant: "p1", declaredRounds: [] },
+      }),
+    );
+
+    expect(calls).toEqual([]);
+    expect(error.message).toContain(
+      'Unknown arguments "target.modl", "workflowParticipation.declaredRounds".',
+    );
+    expect(error.message).toMatch(/Accepted arguments for "target": [^.]*\bmodel\b/);
+    expect(error.message).toMatch(
+      /Accepted arguments for "workflowParticipation": [^.]*\brounds\b/,
+    );
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
 
 it.effect(
   "clamps t3_thread_read page sizes above their maximum instead of rejecting the call",

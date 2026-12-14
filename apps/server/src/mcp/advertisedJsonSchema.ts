@@ -1,4 +1,6 @@
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
 type Json = unknown;
@@ -104,11 +106,14 @@ const isReadOnly = (value: Json) =>
     (Array.isArray(value.allOf) &&
       value.allOf.some((part) => Predicate.isObject(part) && part.readOnly === true)));
 
-const compact = (schema: Json, optional: boolean): Json => {
-  if (Array.isArray(schema)) return schema.map((item) => compact(item, false));
+type JsonStringForms = "drop" | "keep";
+
+const compact = (schema: Json, optional: boolean, jsonStrings: JsonStringForms): Json => {
+  if (Array.isArray(schema)) return schema.map((item) => compact(item, false, jsonStrings));
   if (!Predicate.isObject(schema)) return schema;
   const required = new Set(Array.isArray(schema.required) ? schema.required : []);
   let result: JsonObject = {};
+  let jsonTextForms: Array<Json> = [];
   for (const [key, value] of Object.entries(schema)) {
     if (key === "additionalProperties" && value === true) continue;
     if (SAFE_INTEGER_BOUNDS[key] === value) continue;
@@ -118,14 +123,19 @@ const compact = (schema: Json, optional: boolean): Json => {
         ? Object.fromEntries(
             Object.entries(value)
               .filter(([name, property]) => required.has(name) || !isReadOnly(property))
-              .map(([name, property]) => [name, compact(property, !required.has(name))]),
+              .map(([name, property]) => [
+                name,
+                compact(property, !required.has(name), jsonStrings),
+              ]),
           )
-        : compact(value, false);
+        : compact(value, false, jsonStrings);
   }
   if (Array.isArray(result.anyOf)) {
-    const branches = result.anyOf
+    const all = result.anyOf
       .flatMap((branch) => (isBareAnyOf(branch) ? branch.anyOf : [branch]))
-      .filter((branch) => !(optional && isNullSchema(branch)) && !isJsonStringSchema(branch));
+      .filter((branch) => !(optional && isNullSchema(branch)));
+    jsonTextForms = all.filter(isJsonStringSchema);
+    const branches = all.filter((branch) => !isJsonStringSchema(branch));
     const { anyOf: _anyOf, ...rest } = result;
     const only = branches.length === 1 ? branches[0] : mergeTaggedObjects(branches);
     if (Predicate.isObject(only)) result = { ...only, ...rest };
@@ -157,7 +167,9 @@ const compact = (schema: Json, optional: boolean): Json => {
   ) {
     delete result.type;
   }
-  return result;
+  return jsonStrings === "keep" && jsonTextForms.length > 0
+    ? { anyOf: [result, ...jsonTextForms] }
+    : result;
 };
 
 /**
@@ -167,7 +179,14 @@ const compact = (schema: Json, optional: boolean): Json => {
  * applies each tag's own schema.
  */
 export const advertisedJsonSchema = (tool: Tool.Any) =>
-  compact(Tool.getJsonSchema(tool), false) as ReturnType<typeof Tool.getJsonSchema>;
+  compact(Tool.getJsonSchema(tool), false, "drop") as ReturnType<typeof Tool.getJsonSchema>;
+
+/**
+ * The advertised schema with each JSON-string form beside the shape it encodes, so
+ * `unknownArgumentDetails` reads the keys inside an argument sent as JSON text.
+ */
+export const inputCheckSchema = (tool: Tool.Any) =>
+  compact(Tool.getJsonSchema(tool), false, "keep") as ReturnType<typeof Tool.getJsonSchema>;
 
 /** The shapes a value may take: each `anyOf` or `oneOf` branch, `true` as a shape that takes anything. */
 const alternatives = (schema: Json): ReadonlyArray<JsonObject> => {
@@ -204,30 +223,63 @@ const closedProperties = (shape: JsonObject): JsonObject | undefined => {
     : undefined;
 };
 
-interface UnknownArgument {
+/** One step into an argument: a property name, or an index into an array. */
+type PathStep = string | number;
+
+/** `steps` as messages name an argument, such as `rounds[0].participants[1].targets`. */
+export const formatArgumentPath = (steps: ReadonlyArray<PathStep>) =>
+  steps.reduce<string>(
+    (path, step) =>
+      typeof step === "number" ? `${path}[${step}]` : path === "" ? step : `${path}.${step}`,
+    "",
+  );
+
+export interface UnknownArgument {
   readonly path: string;
+  /** The key the schema does not take there, the last step of `path`. */
+  readonly key: string;
+  readonly parent: ReadonlyArray<PathStep>;
   readonly parentPath: string;
   readonly accepted: ReadonlyArray<string>;
 }
 
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
 /**
- * The paths in `value` that `schema`, an advertised input schema, has no property for, along with
- * their parent path and the keys accepted there. Nothing is reported under a shape that may keep
- * other keys or that this cannot read.
+ * The value inside `text` and the schemas of the JSON-string forms that take it, when `schema`
+ * takes a string only as JSON text. Text that is not JSON gets none: decoding refuses it.
  */
-export const unknownArgumentDetails = (
+const jsonTextContent = (schema: Json, text: string) => {
+  const shapes = alternatives(schema);
+  const contents = shapes.flatMap((shape) =>
+    isJsonStringSchema(shape) && shape.contentSchema !== undefined ? [shape.contentSchema] : [],
+  );
+  if (
+    contents.length === 0 ||
+    shapes.some((shape) => !isJsonStringSchema(shape) && takes(shape, "string"))
+  ) {
+    return Option.none();
+  }
+  return Option.map(decodeJsonText(text), (value) => ({ schema: { anyOf: contents }, value }));
+};
+
+const unknownAt = (
   schema: Json,
   value: unknown,
-  path = "",
+  at: ReadonlyArray<PathStep>,
 ): Array<UnknownArgument> => {
+  if (typeof value === "string") {
+    return Option.match(jsonTextContent(schema, value), {
+      onNone: () => [],
+      onSome: (content) => unknownAt(content.schema, content.value, at),
+    });
+  }
   if (Array.isArray(value)) {
     const items = alternatives(schema)
       .filter((shape) => takes(shape, "array"))
       .map((shape) => shape.items);
-    if (!items.every(Predicate.isObject)) return [];
-    return value.flatMap((item, index) =>
-      unknownArgumentDetails({ anyOf: items }, item, `${path}[${index}]`),
-    );
+    if (items.length === 0 || !items.every(Predicate.isObject)) return [];
+    return value.flatMap((item, index) => unknownAt({ anyOf: items }, item, [...at, index]));
   }
   if (!Predicate.isObject(value)) return [];
   const shapes = alternatives(schema)
@@ -239,20 +291,85 @@ export const unknownArgumentDetails = (
   ];
   return Object.entries(value).flatMap(([key, item]) => {
     if (item === undefined) return [];
-    const at = path === "" ? key : `${path}.${key}`;
     const properties = shapes.flatMap((kept) =>
       kept !== undefined && Object.hasOwn(kept, key) ? [kept[key]] : [],
     );
     return properties.length === 0
-      ? [{ path: at, parentPath: path, accepted }]
-      : unknownArgumentDetails({ anyOf: properties }, item, at);
+      ? [
+          {
+            path: formatArgumentPath([...at, key]),
+            key,
+            parent: at,
+            parentPath: formatArgumentPath(at),
+            accepted,
+          },
+        ]
+      : unknownAt({ anyOf: properties }, item, [...at, key]);
   });
 };
 
 /**
- * The paths in `value` that `schema`, an advertised input schema, has no property for, such as
- * `providerAccounts` or `workspaceStrategy.startFromOrigin`. A server drops them while decoding.
- * Nothing is reported under a shape that may keep other keys or that this cannot read.
+ * The paths in `value` that `schema`, an advertised input schema, has no property for, along with
+ * their parent path and the keys accepted there. Keys inside an argument sent as JSON text count
+ * where the schema keeps its JSON-string form (`inputCheckSchema`). Nothing is reported under a
+ * shape that may keep other keys or that this cannot read.
  */
-export const unknownArguments = (schema: Json, value: unknown, path = ""): Array<string> =>
-  unknownArgumentDetails(schema, value, path).map((entry) => entry.path);
+export const unknownArgumentDetails = (schema: Json, value: unknown): Array<UnknownArgument> =>
+  unknownAt(schema, value, []);
+
+// Served tools have a few hundred positions; this bounds the search in any other schema.
+const MAX_LOCATION_POSITIONS = 4_096;
+
+/** How many first steps `location`, whose array steps are any index, shares with `parent`. */
+const sharedSteps = (location: ReadonlyArray<PathStep>, parent: ReadonlyArray<PathStep>) => {
+  let shared = 0;
+  while (
+    shared < location.length &&
+    shared < parent.length &&
+    (location[shared] === parent[shared] ||
+      (typeof location[shared] === "number" && typeof parent[shared] === "number"))
+  ) {
+    shared++;
+  }
+  return shared;
+};
+
+/**
+ * The object in `schema`, an advertised input schema, that takes `key` nearest to `parent`, where
+ * an argument named `key` was refused: the one sharing the most steps with `parent`, then the
+ * shallowest, with `parent`'s indexes where they share them. None when only `parent` itself or
+ * objects unrelated to it take `key`.
+ */
+export const argumentLocation = (
+  schema: Json,
+  key: string,
+  parent: ReadonlyArray<PathStep>,
+): ReadonlyArray<PathStep> | undefined => {
+  let best: { readonly at: ReadonlyArray<PathStep>; readonly shared: number } | undefined;
+  const queue: Array<{ readonly schema: Json; readonly at: ReadonlyArray<PathStep> }> = [
+    { schema, at: [] },
+  ];
+  for (let index = 0; index < queue.length && index < MAX_LOCATION_POSITIONS; index++) {
+    const { schema: node, at } = queue[index]!;
+    for (const shape of alternatives(node)) {
+      if (takes(shape, "array") && Predicate.isObject(shape.items)) {
+        queue.push({ schema: shape.items, at: [...at, 0] });
+      }
+      if (!Predicate.isObject(shape.properties)) continue;
+      const shared = sharedSteps(at, parent);
+      if (
+        Object.hasOwn(shape.properties, key) &&
+        (shared > 0 || at.length === 0 || parent.length === 0) &&
+        (shared < parent.length || at.length > parent.length) &&
+        (best === undefined || shared > best.shared)
+      ) {
+        best = { at, shared };
+      }
+      for (const [name, property] of Object.entries(shape.properties)) {
+        queue.push({ schema: property, at: [...at, name] });
+      }
+    }
+  }
+  const found = best;
+  return found?.at.map((step, index) => (index < found.shared ? parent[index]! : step));
+};

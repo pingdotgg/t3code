@@ -22,7 +22,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { unknownArguments } from "../mcp/advertisedJsonSchema.ts";
+import { unknownArgumentDetails } from "../mcp/advertisedJsonSchema.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import {
   classifyPeerFailure,
@@ -93,8 +93,8 @@ interface PeerCallInput<S extends Schema.Decoder<unknown>> extends PeerRequestOp
   readonly sender?: OrchestrationV2LinkedSender;
   /**
    * Top-level arguments a peer may lack because its version already does what they ask; a peer
-   * that lacks one is called without it. Any other argument its tool's schema lacks refuses the
-   * call here, naming the peer's version.
+   * that lacks one is called without it. Any other argument its tool's schema lacks, and any
+   * nested one, refuses the call here, naming the peer's version.
    */
   readonly ignorableArguments?: ReadonlyArray<string>;
 }
@@ -749,12 +749,20 @@ const make = Effect.gen(function* () {
     const ignorable = new Set(input.ignorableArguments);
     const fitTo = (schemas: ReadonlyMap<string, unknown>) => {
       const lacked = schemas.has(input.tool)
-        ? unknownArguments(schemas.get(input.tool), input.arguments)
+        ? unknownArgumentDetails(schemas.get(input.tool), input.arguments)
         : [];
+      // Only a whole top-level argument can be left out: a nested one would reach the peer.
+      const leftOut = new Set(
+        lacked.flatMap((entry) =>
+          entry.parentPath === "" && ignorable.has(entry.key) ? [entry.key] : [],
+        ),
+      );
       return {
-        unknown: lacked.filter((key) => !ignorable.has(key)),
+        unknown: lacked.flatMap((entry) =>
+          entry.parentPath === "" && leftOut.has(entry.key) ? [] : [entry.path],
+        ),
         toolArguments: Object.fromEntries(
-          Object.entries(input.arguments).filter(([key]) => !lacked.includes(key)),
+          Object.entries(input.arguments).filter(([key]) => !leftOut.has(key)),
         ),
       };
     };

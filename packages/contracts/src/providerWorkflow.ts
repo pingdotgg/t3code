@@ -10,12 +10,14 @@ const Target = Schema.Struct({
   anyCompatible: Schema.optional(Schema.Literal(true)),
   driverKind: Schema.optional(ProviderDriverKind),
   providerInstanceId: Schema.optional(ProviderInstanceId),
-  /** An instance ID belongs to its environment. Omit this field for a local instance. */
-  environmentId: Schema.optional(EnvironmentId),
+  environmentId: Schema.optional(EnvironmentId).annotate({
+    description: "The instance ID's environment. Omit for a local instance.",
+  }),
   model: Schema.optional(TrimmedNonEmptyString),
   options: Schema.optional(Schema.Array(ProviderOptionSelection).check(Schema.isMaxLength(32))),
-  /** Earlier declared participants whose adapter must differ for this choice. */
-  differentDriverFrom: Schema.optional(Schema.Array(Name).check(Schema.isMaxLength(32))),
+  differentDriverFrom: Schema.optional(Schema.Array(Name).check(Schema.isMaxLength(32))).annotate({
+    description: "Earlier participant IDs whose provider must differ from this target's.",
+  }),
 }).check(
   Schema.makeFilter(
     (target) =>
@@ -33,8 +35,9 @@ const Participant = Schema.Struct({
   id: Name,
   role: Schema.optional(DelegatedTaskRole),
   maySkip: Schema.optional(Schema.Boolean),
-  /** In preference order. An omitted list accepts any otherwise compatible route. */
-  targets: Schema.optional(Schema.NonEmptyArray(Target).check(Schema.isMaxLength(32))),
+  targets: Schema.optional(Schema.NonEmptyArray(Target).check(Schema.isMaxLength(32))).annotate({
+    description: "Preference order. Omit to accept any compatible route.",
+  }),
 });
 export type ProviderWorkflowParticipant = typeof Participant.Type;
 
