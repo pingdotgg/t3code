@@ -70,6 +70,7 @@ export const DELETED_THREAD_TITLE = "Deleted thread";
 // provider turns, run attempts, context transfers) stays with it. Storage cleanup removes the
 // checkpoint rows itself, once the refs they name are gone.
 export const DELETED_THREAD_CONTENT_TABLES = [
+  "history_blocks",
   "orchestration_v2_turn_item_positions",
   "orchestration_v2_projection_turn_items",
   "orchestration_v2_projection_messages",
@@ -301,7 +302,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     // A run fork shows its source's history without copying it, through any chain of forks, and a
     // pending merge-back still reads its source. Such a deleted thread keeps its content until
     // every live thread that shows it is deleted too.
-    const purgeableThreads = (deletedThreadId: ThreadId | undefined) =>
+    const purgeableThreads = (
+      deletedThreadId: ThreadId | undefined,
+      tables: ReadonlyArray<(typeof DELETED_THREAD_CONTENT_TABLES)[number]>,
+    ) =>
       sql<{
         readonly thread_id: string;
       }>`
@@ -395,7 +399,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                       OR (effect.status = 'failed' AND effect.last_error IS NOT NULL)
                     )
                 )`,
-                ...DELETED_THREAD_CONTENT_TABLES.map(
+                ...tables.map(
                   (table) =>
                     sql`EXISTS (SELECT 1 FROM ${sql(table)} WHERE thread_id = thread.thread_id)`,
                 ),
@@ -407,19 +411,26 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       deletedThreadId: ThreadId | undefined,
       betweenPages: Effect.Effect<void>,
     ) {
-      const threads = yield* purgeableThreads(deletedThreadId);
+      // Offline doctor also runs on databases that have not migrated to history blocks yet.
+      const blocks = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'history_blocks'`;
+      const tables =
+        blocks.length > 0
+          ? DELETED_THREAD_CONTENT_TABLES
+          : DELETED_THREAD_CONTENT_TABLES.filter((table) => table !== "history_blocks");
+      const threads = yield* purgeableThreads(deletedThreadId, tables);
       const now = DateTime.formatIso(yield* DateTime.now);
       let purged = 0;
       // Each statement commits on its own, so a huge thread never holds the writer for long.
       const drain = Effect.fnUntraced(function* (
         deleteBatch: Effect.Effect<ReadonlyArray<unknown>, SqlError.SqlError>,
+        batchSize = PURGE_BATCH_SIZE,
       ) {
         for (;;) {
           const rows = yield* deleteBatch;
           purged += rows.length;
           yield* Effect.yieldNow;
           yield* betweenPages;
-          if (rows.length < PURGE_BATCH_SIZE) return;
+          if (rows.length < batchSize) return;
         }
       });
       for (const { thread_id: threadId } of threads) {
@@ -462,15 +473,20 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             )
             AND ${stillDeleted}
         `;
-        for (const table of DELETED_THREAD_CONTENT_TABLES) {
-          yield* drain(sql`
+        for (const table of tables) {
+          // Each block can cascade to hundreds of lookup rows and their count triggers.
+          const batchSize = table === "history_blocks" ? 1 : PURGE_BATCH_SIZE;
+          yield* drain(
+            sql`
             DELETE FROM ${sql(table)}
             WHERE rowid IN (
-              SELECT rowid FROM ${sql(table)} WHERE thread_id = ${threadId} LIMIT ${PURGE_BATCH_SIZE}
+              SELECT rowid FROM ${sql(table)} WHERE thread_id = ${threadId} LIMIT ${batchSize}
             )
               AND ${stillDeleted}
             RETURNING 1 AS purged
-          `);
+          `,
+            batchSize,
+          );
         }
         // Keep only what the pruner keeps for any stream: replay still delivers the deletion.
         yield* drain(sql`

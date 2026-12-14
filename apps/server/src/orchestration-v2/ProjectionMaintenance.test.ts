@@ -464,15 +464,25 @@ it.effect("a deleted run-fork source stays until its last live fork is deleted",
     };
     yield* writeThread(source, now);
     yield* writeThread(fork, now);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO history_blocks
+        (family, thread_id, run_id, version, codec, row_count, raw_bytes, compressed_bytes, checksum, payload)
+      VALUES ('nodes', ${source.id}, 'run', 1, 'zstd', 1, 1, 1, zeroblob(32), zeroblob(1))
+    `;
+    yield* sql`INSERT INTO history_node_groups VALUES (last_insert_rowid(), NULL, 'root')`;
+    yield* sql`INSERT INTO history_nodes VALUES (last_insert_rowid(), 0, 'leaf', NULL)`;
 
     yield* deleteThread(source, now);
     assert.equal(yield* maintenance.purgeDeletedThread(source.id), 0);
     assert.isAbove(yield* contentRowCount(source.id), 0);
+    assert.lengthOf(yield* sql`SELECT 1 FROM history_nodes`, 1);
 
     yield* deleteThread(fork, now);
     yield* maintenance.purgeDeletedThread(fork.id);
     assert.equal(yield* contentRowCount(source.id), 0);
     assert.equal(yield* contentRowCount(fork.id), 0);
+    assert.deepEqual(yield* sql`SELECT 1 FROM history_nodes`, []);
   }).pipe(Effect.provide(layerTest)),
 );
 
