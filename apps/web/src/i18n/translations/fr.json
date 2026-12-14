@@ -23444,6 +23444,7 @@
   "37369a29116b293b": "Retour aux sous-agents",
   "8d085c9ed0273724": "Arrêter tout le flux de travail",
   "e7f34f4a3a1ad8ad": "Arrêter le sous-agent",
+  "dff03ea9a1e7f90c": "Fermer le panneau de droite",
   "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
   "ab3eb29c2afd79f9": "Réponse requise",
   "bb587c71ad619254": "Impossible de charger les sous-agents",
@@ -23609,6 +23610,14 @@
   "7396d44bd1e6a2d7": "Effacer la recherche",
   "17465962a6b31078": "Aucun fil archivé correspondant",
   "bf48d23c0e9359d6": "Essayez un autre titre, projet ou environnement.",
+  "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
+  "c38ec1ad5100c82e": "Mise à jour manuelle requise",
+  "bfd4ecb7c3b3287e": "Voir les téléchargements",
+  "f463760dbdf1e4fa": [
+    "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
+    ["version"],
+    "."
+  ],
   "f863c4bfc0ca0aec": "Update this server to collaborate with a team of models.",
   "024d5355bf507366": "Compare needs a new draft thread in a Git project.",
   "98f049078256055a": "Update this server to compare models in separate worktrees.",
