@@ -10405,6 +10405,32 @@ it.effect("reuses defaultBranchCache in statusDetailsRemote across repeated read
       assert.strictEqual(remote.hasPrimaryRemote, true);
       assert.strictEqual(remote.defaultBranch, "main");
       assert.strictEqual(defaultBranchSpawns(), 0);
+
+      // A linked worktree with extensions.worktreeConfig preserves its own remote overrides.
+      yield* git(cwd, ["config", "extensions.worktreeConfig", "true"]);
+      const linkedParent = yield* makeTmpDir();
+      const linkedCwd = `${linkedParent}/wt`;
+      yield* git(cwd, ["worktree", "add", "-b", "feature-wt", linkedCwd]);
+      yield* git(cwd, ["remote", "rename", "origin", "upstream"]);
+      yield* git(linkedCwd, ["config", "--worktree", "remote.origin.url", remoteDir]);
+      const linked = yield* driver.statusDetailsRemote(linkedCwd, { refreshUpstream: false });
+      assert.strictEqual(linked.hasPrimaryRemote, true);
+      assert.strictEqual(linked.defaultBranch, null);
+
+      // A missing default target is not cached as null after the ref is restored.
+      const danglingCwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(danglingCwd);
+      yield* git(danglingCwd, ["remote", "add", "origin", remoteDir]);
+      yield* git(danglingCwd, [
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+      ]);
+      const missing = yield* driver.statusDetailsRemote(danglingCwd, { refreshUpstream: false });
+      assert.strictEqual(missing.defaultBranch, null);
+      yield* git(danglingCwd, ["fetch", "origin", "main:refs/remotes/origin/main"]);
+      const restored = yield* driver.statusDetailsRemote(danglingCwd, { refreshUpstream: false });
+      assert.strictEqual(restored.defaultBranch, "main");
     }),
   ).pipe(Effect.provide(layerTest)),
 );

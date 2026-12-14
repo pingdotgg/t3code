@@ -2771,7 +2771,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     {
       capacity: 2_048,
       timeToLive: Exit.match({
-        onSuccess: () => STATUS_DEFAULT_BRANCH_CACHE_TTL,
+        onSuccess: (branch) => (branch === null ? Duration.zero : STATUS_DEFAULT_BRANCH_CACHE_TTL),
         onFailure: () => Duration.zero,
       }),
     },
@@ -3767,14 +3767,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const repositoryPaths = yield* resolveRepositoryPaths(cwd).pipe(
       Effect.orElseSucceed(() => null),
     );
+    const canShareCommonDirCache =
+      repositoryPaths !== null &&
+      repositoryPaths.worktreeRoot !== null &&
+      (path.resolve(repositoryPaths.gitCommonDir) ===
+        path.resolve(repositoryPaths.worktreeRoot, ".git") ||
+        (yield* fileSystem.readFileString(path.join(repositoryPaths.worktreeRoot, ".git")).pipe(
+          Effect.flatMap((content) => {
+            const match = /^gitdir:\s*(.+)$/m.exec(content);
+            if (!match?.[1]) return Effect.succeed(false);
+            const worktreeGitDir = path.resolve(repositoryPaths.worktreeRoot!, match[1].trim());
+            return fileSystem
+              .exists(path.join(worktreeGitDir, "config.worktree"))
+              .pipe(Effect.map((exists) => !exists));
+          }),
+          Effect.orElseSucceed(() => false),
+        )));
+    const sharedCacheKey = canShareCommonDirCache ? repositoryPaths.gitCommonDir : null;
     const hasPrimaryRemote =
-      repositoryPaths === null
+      sharedCacheKey === null
         ? yield* listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
-        : yield* Cache.get(primaryRemoteExistsCache, repositoryPaths.gitCommonDir);
+        : yield* Cache.get(primaryRemoteExistsCache, sharedCacheKey);
     const defaultBranch = hasPrimaryRemote
-      ? repositoryPaths === null
+      ? sharedCacheKey === null
         ? yield* resolvePrimaryDefaultBranchName(cwd)
-        : yield* Cache.get(defaultBranchCache, repositoryPaths.gitCommonDir)
+        : yield* Cache.get(defaultBranchCache, sharedCacheKey)
       : null;
     const isDefaultBranch =
       branch !== null &&
