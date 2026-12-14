@@ -138,6 +138,13 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
         enabled: 1,
         status: "failed",
       },
+      {
+        id: "future-expanded-year",
+        next: "+010000-01-01T00:00:00.000Z",
+        enabled: 1,
+        status: "never",
+        scheduleJson: '{"type":"interval","everyMs":251613345600000}',
+      },
       { id: "due-bad-date", next: "", enabled: 1, status: "never" },
       {
         id: "due-corrupt",
