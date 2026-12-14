@@ -3728,7 +3728,7 @@ export const make = Effect.gen(function* () {
     key: string,
     fresh: boolean,
     read: Effect.Effect<string | null, E>,
-    memoized?: RememberedPrLookupValue,
+    getMemoized?: () => RememberedPrLookupValue | undefined,
   ) {
     const entryKey = `${cwd}\u0000${key}`;
     const now = yield* Clock.currentTimeMillis;
@@ -3743,6 +3743,7 @@ export const make = Effect.gen(function* () {
     // invalidateStatus bumps the epoch. A read that started before a T3 git
     // action, or before a newer read finished, must not replace their state.
     const epoch = prLookupEpoch(cwd);
+    const memoized = getMemoized?.();
     const useMemoized =
       memoized !== undefined &&
       (remembered === undefined || remembered.readAtMs <= memoized.readAtMs);
@@ -3792,7 +3793,7 @@ export const make = Effect.gen(function* () {
             `config\u0000${key}`,
             fresh,
             gitCore.readConfigValue(cwd, key),
-            canReuseMemo(shared) ? shared.configValues.get(key) : undefined,
+            () => (canReuseMemo(shared) ? shared.configValues.get(key) : undefined),
           ),
         ).pipe(Effect.orElseSucceed(() => null));
       const readRemoteUrlKey = (remoteName: string | null) =>
@@ -3804,7 +3805,7 @@ export const make = Effect.gen(function* () {
                 `remoteUrl\u0000${remoteName}`,
                 fresh,
                 readRemoteUrl(cwd, remoteName),
-                canReuseMemo(shared) ? shared.remoteUrls.get(remoteName) : undefined,
+                () => (canReuseMemo(shared) ? shared.remoteUrls.get(remoteName) : undefined),
               ),
             ).pipe(
               Effect.orElseSucceed(() => null),
