@@ -1,4 +1,5 @@
 import { pipe } from "effect/Function";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ProviderReplayEntry, ProviderReplayTranscript } from "@t3tools/contracts";
 import * as Console from "effect/Console";
@@ -17,17 +18,17 @@ import {
   PI_REPLAY_ANY,
   PI_RPC_REPLAY_PROTOCOL,
   PiOrchestratorReplayHarness,
-} from "../src/orchestration-v2/Adapters/PiAdapterV2.testkit.ts";
-import * as PiAdapterV2Testkit from "../src/orchestration-v2/Adapters/PiAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/PiAdapter.testkit.ts";
+import * as PiAdapterTestkit from "../src/orchestration-v2/Adapters/PiAdapter.testkit.ts";
 import { PI_PROVIDER } from "@t3tools/provider-pi/server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
-import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
-import { materializeFixtureInput } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
+import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
+import { ORCHESTRATOR_REPLAY_FIXTURES } from "../testkit/fixtures/index.ts";
+import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";
 import {
   enabledInstanceSettings,
   runOrchestratorV2ProviderReplayScenario,
-} from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+} from "../testkit/ProviderReplayHarness.ts";
 import {
   checkpointWorkspace,
   makeCheckpointWorkspace,
@@ -254,7 +255,7 @@ const record = Effect.gen(function* () {
         driver: PI_PROVIDER,
         decodeTranscript: Effect.succeed,
         makeProviderAdapterRegistryLayer: () =>
-          PiAdapterV2Testkit.layer({
+          PiAdapterTestkit.layer({
             scenario: fixture.name,
             binaryPath: piBinary,
             launchArgs,
@@ -309,4 +310,9 @@ const record = Effect.gen(function* () {
   yield* Console.log(`Wrote ${transcript.entries.length} Pi RPC replay entries to ${outputPath}`);
 });
 
-await Effect.runPromise(record.pipe(Effect.scoped, Effect.provide(NodeServices.layer)));
+await Effect.runPromise(
+  record.pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom)),
+  ),
+);

@@ -6,17 +6,22 @@ import {
   CommandId,
   ContextTransferId,
   EnvironmentId,
+  EventId,
   MessageId,
   NodeId,
   type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   type ThreadGroup,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -26,7 +31,7 @@ import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -35,7 +40,7 @@ import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentP
 import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -66,10 +71,10 @@ const projectId = ProjectId.make("project:link-origin");
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for these commands"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerOrchestrator = Layer.mergeAll(
   layerDatabase,
@@ -547,6 +552,14 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       yield* setGroup(parent, moved);
       assert.equal(yield* launch(agent(true), "First worker", retry), first);
       assert.equal(yield* groupOf(first), null);
+      // An agent sets the icon, and a rename that leaves it out keeps it.
+      const icon = { kind: "lucide", name: "rocket", color: "violet" } as const;
+      yield* call(agent(true), "t3_thread_group", { action: "group", group: { ...moved, icon } });
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: moved.id, name: "Shipped" },
+      });
+      assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
 
       // An ungrouped parent joins a new group with its next launch. Earlier ones stay put.
       yield* setGroup(parent, null);
@@ -689,6 +702,116 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         const changed = yield* call(trusted, name, args);
         assert.equal(changed.isError, false, `${name}: ${JSON.stringify(changed.content)}`);
       }
+    }),
+  );
+
+  it.effect("records an agent's answer to a live question as the agent's, not the user's", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:live-question-agent-answer");
+      const sessionId = ProviderSessionId.make("session:live-question-agent-answer");
+      const requestId = RuntimeRequestId.make("request:live-question-agent-answer");
+      const nodeId = NodeId.make("node:live-question-agent-answer");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:live-question-agent-answer"),
+        threadId,
+        projectId,
+        title: "Live question",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const event = { threadId, occurredAt: now };
+      yield* projections.apply({
+        ...event,
+        id: EventId.make("live-question-agent-answer:session"),
+        type: "provider-session.attached",
+        payload: {
+          id: sessionId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: "/repo",
+          model: "gpt-5",
+          capabilities: CodexProviderCapabilities,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      });
+      yield* projections.apply({
+        ...event,
+        id: EventId.make("live-question-agent-answer:request"),
+        type: "runtime-request.updated",
+        payload: {
+          id: requestId,
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "live", providerSessionId: sessionId },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      });
+      yield* projections.apply({
+        ...event,
+        id: EventId.make("live-question-agent-answer:item"),
+        type: "turn-item.updated",
+        payload: {
+          id: TurnItemId.make("item:live-question-agent-answer"),
+          threadId,
+          runId: null,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "waiting",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          type: "user_input_request",
+          requestId,
+          questions: [
+            {
+              id: "colour",
+              header: "Colour",
+              question: "Which colour?",
+              options: [
+                { label: "Red", description: "Red" },
+                { label: "Green", description: "Green" },
+              ],
+              multiSelect: false,
+            },
+          ],
+        },
+      });
+
+      const answered = yield* call(trusted, "t3_pending_request", {
+        action: "respond",
+        threadId,
+        requestId,
+        answers: { colour: "Green" },
+      });
+      assert.equal(answered.isError, false, JSON.stringify(answered.content));
+
+      const reply = (yield* projections.getThreadProjection(threadId)).messages.find(
+        (message) => message.role === "user",
+      );
+      assert.equal(reply?.text, "Which colour?\nGreen");
+      assert.equal(reply?.createdBy, "agent");
+      assert.equal(reply?.creationSource, "mcp");
     }),
   );
 });

@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
+  ctrlShiftPunctuationKey,
   duplicateSymbolLetterKey,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
@@ -497,6 +498,8 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "thread.steerQueuedMessage": msg("Queue: Send First Queued Message"),
   "thread.editQueuedMessage": msg("Queue: Edit Last Queued Message"),
   "thread.copyReference": msg("Copy Link: Right Panel or Thread"),
+  "thread.recent.next": msg("Recent Threads: Next"),
+  "thread.recent.previous": msg("Recent Threads: Previous"),
   "sidebar.toggle": msg("Sidebar: Toggle"),
   "navigation.back": msg("Navigation: Back"),
   "navigation.forward": msg("Navigation: Forward"),
@@ -540,6 +543,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "chat.newLocal": msg("Chat: New Local"),
   "chat.newWithoutProject": msg("Chat: New Without Project"),
   "chat.find": msg("Chat: Find"),
+  "chat.citeSelection": msg("Chat: Cite Selection"),
   "editor.openFavorite": msg("Editor: Open Favorite"),
   "modelPicker.toggle": msg("Model Picker: Toggle"),
   "modelPicker.previousProvider": msg("Model Picker: Previous Provider"),
@@ -549,6 +553,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "thread.next": msg("Thread: Next"),
   "thread.settle": msg("Thread: Settle"),
   "thread.pin": msg("Thread: Pin"),
+  "thread.popout": msg("Thread: Pop Out into Window"),
   "thread.regenerateTitle": msg("Thread: Regenerate Title"),
   "thread.undo": msg("Thread: Undo"),
 };
@@ -606,13 +611,13 @@ function titleCaseCommandSegment(segment: string): string {
 }
 
 function recordedLayoutShortcutKey(
-  event: Pick<KeyboardEvent, "key" | "code" | "shiftKey" | "altKey">,
+  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
   platform: string,
 ): string {
   const letterKey = duplicateSymbolLetterKey(event, getKeyboardLayoutMap());
   if (letterKey) return letterKey;
   const physicalKey = shortcutKeyFromEvent(event, platform);
-  const layoutKey = event.key.toLowerCase();
+  const layoutKey = ctrlShiftPunctuationKey(event) ?? event.key.toLowerCase();
   if (layoutKey.length !== 1 || (event.altKey && isMacPlatform(platform))) return physicalKey;
   // A non-Latin letter (Cyrillic, Greek, ...) stops matching once the user switches to a Latin layout.
   if (/^\p{L}$/u.test(layoutKey) && !/\p{Script=Latin}/u.test(layoutKey)) {

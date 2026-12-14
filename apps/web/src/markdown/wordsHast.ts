@@ -119,6 +119,7 @@ const isRuby = (node: Root | Element) => node.type === "element" && node.tagName
 // Where implicit cell and row closing stops, so a table inside a cell keeps its own.
 const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
 const TABLE_SECTIONS = new Set(["thead", "tbody", "tfoot"]);
+const TABLE_PARTS = new Set("caption col colgroup tbody td tfoot th thead tr".split(" "));
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 
@@ -252,6 +253,14 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       continue;
     }
     const inSvg = svgDepth > 0 || tagName === "svg";
+    // Table parts outside a table are ignored, as in an HTML parser; keeping them traps </p>.
+    if (
+      !inSvg &&
+      TABLE_PARTS.has(tagName) &&
+      !stack.some((node) => node.type === "element" && node.tagName === "table")
+    ) {
+      continue;
+    }
     if (!inSvg && (tagName === "li" || tagName === "dd" || tagName === "dt")) {
       for (let index = stack.length - 1; index > 0; index--) {
         const openTag = (stack[index] as Element).tagName;
@@ -447,11 +456,16 @@ function openParagraph(stack: ReadonlyArray<Root | Element>): number {
 }
 
 /** parse5 puts a raw HTML table's rows in a `<tbody>`; Words' own tables start with `<thead>`. */
-function normalizeRawTables(node: Root | Element) {
-  for (const child of node.children) {
-    if (child.type === "element") normalizeRawTables(child);
+function normalizeRawTables(root: Root) {
+  // A loop, not recursion: raw HTML can nest deeper than the call stack.
+  const pending: Array<Root | Element> = [root];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    for (const child of node.children) if (child.type === "element") pending.push(child);
+    if (node.type === "element" && node.tagName === "table") normalizeRawTable(node);
   }
-  if (node.type !== "element" || node.tagName !== "table") return;
+}
+
+function normalizeRawTable(node: Element) {
   const first = node.children.findIndex((child) => isElement(child, "tr"));
   if (first < 0) return;
   const children = node.children.slice(0, first);
@@ -661,7 +675,7 @@ function stripPositions(node: ElementContent) {
  */
 function recoverIndentedCode(
   item: Element,
-  list: Root | Element,
+  loose: () => boolean,
   walk: Walk,
   inLink: boolean,
   inCode: boolean,
@@ -699,7 +713,7 @@ function recoverIndentedCode(
   blocks.forEach(stripPositions);
   let at = item.children.indexOf(code);
   let remove = 1;
-  if (!isLooseList(list, walk.source)) {
+  if (!loose()) {
     // A tight item shows its text bare, as remark-rehype unwraps its paragraphs.
     blocks = blocks.flatMap((block, index) => [
       ...(index > 0 ? [{ type: "text", value: "\n" } as Text] : []),
@@ -792,6 +806,8 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
 }
 
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
+  let loose: boolean | undefined;
+  const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
   const children = node.children as ElementContent[];
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
@@ -873,8 +889,20 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     } else if (tagName === "ol" && walk.options.extensions.userMessage) {
       keepListNumbers(child, walk.source);
     } else if (tagName === "li") {
+      // A block directive can become a paragraph during transform, making a tight list loose.
+      if (
+        loose !== undefined &&
+        child.children.some(
+          (part) => isElementNode(part) && part.properties.dataDirective !== undefined,
+        )
+      ) {
+        loose = undefined;
+      }
       const firstBlock = child.children.find(isElementNode);
-      if (isElement(firstBlock, "pre") && recoverIndentedCode(child, node, walk, inLink, inCode)) {
+      if (
+        isElement(firstBlock, "pre") &&
+        recoverIndentedCode(child, listIsLoose, walk, inLink, inCode)
+      ) {
         continue;
       }
       // Tight items put the checkbox directly in `<li>`, loose ones inside its first `<p>`.

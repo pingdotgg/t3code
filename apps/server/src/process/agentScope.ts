@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 
 import {
   type AgentControlGroups,
+  type AgentProcess,
   AgentScope,
   agentScopeCommand,
   type AgentScopeShape,
@@ -11,6 +12,7 @@ import {
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -20,7 +22,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { windowsKillJob } from "./windowsJob.ts";
+import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
 const AGENT_SLICE = "app-t3code-agents.slice";
 // Owns every agent slice and competes with the server's unit or scope under app.slice.
@@ -106,22 +108,23 @@ const unitName = (name: string, suffix: string) =>
 
 // A job is created only once the agent runs, so a unit that is never held costs nothing.
 function makeWindows(): AgentScopeShape {
-  const endJobByUnit = new Map<string, () => void>();
+  const jobs = new Map<string, WindowsKillJob>();
   return {
     ...AgentScope.defaultValue(),
     wrap: ({ command, args, name }) =>
       Effect.sync(() => ({ command, args, unit: unitName(name, "job") })),
     hold: (unit, pid) =>
       Effect.sync(() => {
-        if (endJobByUnit.has(unit)) return;
-        const endJob = windowsKillJob(pid);
-        if (endJob !== undefined) endJobByUnit.set(unit, endJob);
+        if (jobs.has(unit)) return;
+        const job = windowsKillJob(pid);
+        if (job !== undefined) jobs.set(unit, job);
       }),
+    windowsJobPids: (unit) => jobs.get(unit)?.pids() ?? [],
     stop: (unit) =>
       Effect.sync(() => {
-        const endJob = endJobByUnit.get(unit);
-        endJobByUnit.delete(unit);
-        endJob?.();
+        const job = jobs.get(unit);
+        jobs.delete(unit);
+        job?.stop();
       }),
   };
 }
@@ -129,6 +132,23 @@ function makeWindows(): AgentScopeShape {
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   if (platform === "win32") return makeWindows();
+  if (platform === "darwin") {
+    const clock = yield* Clock.Clock;
+    const roots = new Map<number, AgentProcess>();
+    return {
+      ...AgentScope.defaultValue(),
+      processes: {
+        roots,
+        register(pid, agent, threadId) {
+          const entry = { agent, threadId, registeredAt: clock.currentTimeMillisUnsafe() };
+          roots.set(pid, entry);
+          return () => {
+            if (roots.get(pid) === entry) roots.delete(pid);
+          };
+        },
+      },
+    } satisfies AgentScopeShape;
+  }
   if (platform !== "linux") return AgentScope.defaultValue();
 
   const runner = yield* ProcessRunner.ProcessRunner;

@@ -63,7 +63,7 @@ export interface SettingsSearchItem {
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
-  /** Shown only where the Labs MCP gateway is on. */
+  /** Shown when Tools is available on a connected environment. */
   readonly mcpGatewayOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
@@ -183,7 +183,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 
 /**
  * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools only when some environment has the Labs MCP gateway on.
+ * Tools when an environment has MCP servers to manage or the Labs gateway on.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
@@ -564,7 +564,17 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread groups"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [msg("beta group related threads sidebar machines")],
+    searchTerms: [
+      msg(
+        "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
+      ),
+    ],
+  },
+  {
+    id: "thread-group-tint",
+    title: msg("Group color background"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
   },
   {
     id: "boring-sidebar-multiline",
@@ -582,6 +592,12 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
 
+  {
+    id: "open-threads-at-last-user-message",
+    title: msg("Open threads at your last message"),
+    to: "/settings/chat",
+    searchTerms: [msg("scroll position anchor jump bottom end last message reply start reading")],
+  },
   {
     id: "tool-call-visibility",
     title: msg("Tool calls in chat"),
@@ -634,6 +650,15 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "workflows-beta",
     scope: "environment-defaults",
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
+  },
+  {
+    id: "background-compaction-beta",
+    title: msg("Background compaction"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("beta compact compaction context window summarize pause codex claude pi opencode"),
+    ],
   },
   {
     id: "mcp-gateway-beta",
@@ -746,6 +771,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Cleanup"),
       msg("speech transcription polish clean provider prompt post-processing"),
+    ],
+  },
+  {
+    id: "voice-raw-audio",
+    title: msg("Raw audio"),
+    to: "/settings/voice",
+    searchTerms: [
+      msg("Attach a recording instead of transcribing it when the model supports audio."),
     ],
   },
   {
@@ -911,6 +944,14 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Send shortcut"),
     to: "/settings/chat",
     searchTerms: [msg("enter return command ctrl multiline prompt new line composer")],
+  },
+  {
+    id: "resize-image-attachments",
+    title: msg("Resize image attachments"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("downscale scale 2000px original full resolution photo screenshot upload composer"),
+    ],
   },
   {
     id: "follow-up-behavior",

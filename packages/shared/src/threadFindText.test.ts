@@ -9,6 +9,14 @@ it("skips the footnotes label that only screen readers get", () => {
   ]);
 });
 
+it("searches an alert marker that an insight callout shows as text", () => {
+  const text = "★ Insight ─────\n[!NOTE]\nCache keys include the theme.\n─────";
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "[!NOTE]",
+    " Cache keys include the theme.",
+  ]);
+});
+
 it("excludes review attachments rendered as context chips", () => {
   const text = [
     "Before **review**",
@@ -24,6 +32,16 @@ it("excludes review attachments rendered as context chips", () => {
     "Before review",
     " After review",
   ]);
+});
+
+it("preserves leading spaces on quoted alert markers with inline content on the same line", () => {
+  expect(
+    searchableMessageSegments({
+      role: "user",
+      text: ">   [!TIP]*not alert*\n>   line 2",
+      streaming: false,
+    }),
+  ).toEqual(["  [!TIP]not alert", "   line 2"]);
 });
 
 it("excludes structured context chips without joining text across them", () => {
@@ -132,6 +150,12 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
       "/repo",
     ),
   ).toEqual(["page.tsx · repo/a<b &c and page.tsx · repo/d<e &f"]);
+  expect(
+    assistantSegments(
+      '<a href="https://example.com">outer <a> [inner](https://other.com) tail</a> /tmp/demo-app/src/app.ts:42',
+      "/tmp/demo-app",
+    ),
+  ).toEqual(["outer <a> inner tail app.ts · L42"]);
 });
 
 it.each([
@@ -223,4 +247,56 @@ it("searches skill chip labels inside table cells as the chat renders them", () 
       { name: "design", displayName: "Design" },
     ]),
   ).toEqual(["Design", "Use Design"]);
+});
+
+it.each([
+  "- Cache the result\n★ Insight ─────\nThe cache is warm.\n─────",
+  "1. Cache the result\n   ★ Insight ─────\n   The cache is warm.\n   ─────",
+])("hides insight fences that follow a list item: %j", (text) => {
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "Cache the result",
+    "The cache is warm.",
+  ]);
+});
+
+it("matches plain-text paragraph and line-break splitting across user and assistant messages", () => {
+  expect(searchableMessageSegments({ role: "user", text: "", streaming: false })).toEqual([]);
+  expect(
+    searchableMessageSegments({
+      role: "user",
+      text: "\nFirst line\nSecond line\n\n\nNext paragraph: 10:30\n",
+      streaming: false,
+    }),
+  ).toEqual(["First line", " Second line", "Next paragraph: 10:30"]);
+  expect(
+    searchableMessageSegments({
+      role: "assistant",
+      text: "First line\nSecond line\n\nNext paragraph.",
+      streaming: false,
+    }),
+  ).toEqual(["First line Second line", "Next paragraph."]);
+  expect(
+    searchableMessageSegments(
+      {
+        role: "assistant",
+        text: "Use $design now",
+        streaming: false,
+      },
+      undefined,
+      [{ name: "design", displayName: "Design" }],
+    ),
+  ).toEqual(["Use Design now"]);
+  expect(
+    searchableMessageSegments({
+      role: "assistant",
+      text: "First\n\t\nSecond\n\n1.\tItem",
+      streaming: false,
+    }),
+  ).toEqual(["First", "Second", "Item"]);
+});
+
+it("skips the hidden delimiter row of a one-column table without pipes", () => {
+  expect(
+    searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),
+  ).toEqual(["Name", "Ada"]);
 });
