@@ -396,6 +396,14 @@ it("a thread's first open here shows the tabs apps/web had open for it, and save
         }),
       },
     });
+    // apps/web's Copy path on a file tab copies the full path, not the relative one.
+    s.resolve(PersistStoredValue, Component.noop)
+      .send(DiffViewMessage.RightClickedTab({ id: "file:README.md", x: 10, y: 10 }))
+      .send(DiffViewMessage.PickedTabMenuItem({ value: "copy-path" }));
+    assert.deepInclude(pendingOf(s), {
+      name: "CopyText",
+      args: { text: "/repo/codething-mvp/README.md" },
+    });
   } finally {
     vi.unstubAllGlobals();
   }

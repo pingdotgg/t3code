@@ -1,3 +1,4 @@
+import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { Command, Component, Mount, Renderer, Router, Subscription, UiSchema } from "effect/ui";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -1854,7 +1855,14 @@ export const DiffViewNoDeps = Html.component({
         case "copy-path":
           return surface.kind === "file" && surface.attachment === undefined
             ? step.run(
-                CopyText.make({ text: formatFilePathForClipboard(surface.path, $.props.cwd) }),
+                CopyText.make({
+                  text: formatFilePathForClipboard(
+                    $.props.cwd
+                      ? resolveWorkspaceFilePath(surface.path, $.props.cwd)
+                      : surface.path,
+                    $.props.cwd,
+                  ),
+                }),
               )
             : step;
         case "rename":
