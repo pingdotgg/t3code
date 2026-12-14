@@ -1769,6 +1769,37 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each(["unread", "delivered", "cancelled"] as const)(
+    "reports whether OpenCode read a steer before Stop (%s)",
+    (receipt) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          ...steerSeq(STEER_ID, "follow up"),
+          ...(receipt === "delivered" ? [delivered(STEER_ID)] : []),
+          ...interruptSeq(),
+          ...(receipt === "cancelled"
+            ? [ev("session.inbox.cancelled", { sessionID: SESSION, inboxID: STEER_ID })]
+            : []),
+          execInt(),
+        ]);
+        const turn = yield* thread.startTurn("hi");
+        const messageId = yield* turn.steer("follow up");
+        yield* turn.interrupt();
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        assert.deepEqual(
+          harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+          receipt === "delivered"
+            ? [
+                [messageId, "pending"],
+                [messageId, "completed"],
+              ]
+            : [[messageId, "pending"]],
+        );
+      }),
+  );
+
   it.effect.each(["delivered", "pending"] as const)(
     "reconciles a %s steer after reconnect without losing its execution",
     (delivery) =>
@@ -1803,6 +1834,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const turn = yield* thread.startTurn("hi");
         yield* turn.steer("steered");
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(
+          harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+          [
+            [STEER_MSG_ID, "pending"],
+            [STEER_MSG_ID, "completed"],
+          ],
+        );
         if (delivery === "pending") assert.include(asstTexts(harness), "Steer processed");
       }),
   );
