@@ -203,12 +203,13 @@ export function resolveTranscriptCommit(
   if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
     const auto = language === "auto";
     // Auto has no resolved locale: space known word-separated scripts without changing CJK.
+    // Bengali vowel signs are both Script=Bengali and \p{M}; (?!\p{M}) keeps the base match linear.
     let leftBase = start;
     while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
     const left = text.slice(Math.max(0, leftBase - 2), start);
     const right = text.slice(start, start + 2);
     const leftEdge = auto
-      ? /(?:[\p{Script=Latin}\p{Script=Bengali}0-9]\p{M}*|[.!?,:;)\]}'"])$/u
+      ? /(?:(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}0-9]\p{M}*|[.!?,:;)\]}'"])$/u
       : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"])$/u;
     const rightEdge = auto
       ? /^[\p{Script=Latin}\p{Script=Bengali}0-9([{'"]/u
@@ -218,7 +219,7 @@ export function resolveTranscriptCommit(
       leftEdge.test(left) &&
       (!right || /^\s/.test(right));
     const rightNeedsBoundary =
-      (!auto || /[\p{Script=Latin}\p{Script=Bengali}\p{N}]\p{M}*$/u.test(replacement)) &&
+      (!auto || /(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{N}]\p{M}*$/u.test(replacement)) &&
       rightEdge.test(right) &&
       (!left || /\s$/.test(left));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
