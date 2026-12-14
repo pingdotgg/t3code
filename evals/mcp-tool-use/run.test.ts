@@ -163,6 +163,31 @@ const failed = (expect: Parameters<typeof gradeSample>[0], run: SampleRun) =>
     .filter((check) => !check.pass)
     .map((check) => check.check);
 
+it("checks the saved HTML and its link independently of the chat visual", () => {
+  const cwd = "/home/user/app";
+  const file = "guide.html";
+  const check = (calls: SampleRun["calls"], href = file) =>
+    failed(
+      { savedHtml: `${cwd}/${file}` },
+      { calls, cwd, stopReason: "end_turn", text: "", finalText: `[Guide](${href})` },
+    );
+  const write = (css: string) => ({
+    step: 0,
+    tool: "Write",
+    input: { file_path: `${cwd}/${file}`, content: `<html><style>${css}</style></html>` },
+    failed: false,
+  });
+  const local = write(":root{--card:white}body{background:var(--card)}");
+  assert.deepEqual(check([local]), []);
+  assert.deepEqual(check([write("body{color:var(--muted-foreground,gray)}")]), []);
+  assert.isNotEmpty(check([local, write("body{color:var(--muted-foreground)}")]));
+  assert.isNotEmpty(check([local], "other.html"));
+  assert.isNotEmpty(check([{ ...local, failed: true }]));
+  const preview = (html: string) => ({ step: 1, tool: "html_preview", input: { html } });
+  assert.isNotEmpty(check([local, preview(local.input.content)]));
+  assert.deepEqual(check([local, preview("<p>Diagram</p>")]), []);
+});
+
 it("passes a good run and names every rule a bad run breaks", () => {
   const expect = {
     calls: [{ tool: "delegate_task", args: { task: "~FINDING", "target.options": "~max" } }],

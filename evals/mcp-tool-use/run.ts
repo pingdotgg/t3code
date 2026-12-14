@@ -95,7 +95,7 @@ import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
-import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
+import { FileLinksExpect, fileLinkPills, gradeFileLinks } from "./file-link-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
   deviceFailure,
@@ -112,6 +112,7 @@ import {
   scriptSources,
   SecretExpect,
   secretDiagnostics,
+  writtenFiles,
 } from "./secret-grading.ts";
 /** Agent models by id, with the display name a harness gives them. */
 const MODELS = {
@@ -279,6 +280,8 @@ const McpToolUseExpect = Schema.Struct({
   secret: Schema.optional(SecretExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
+  /** Absolute path of an HTML document the agent must write and link for use outside chat. */
+  savedHtml: Schema.optional(Schema.String),
 });
 
 /**
@@ -2766,10 +2769,7 @@ export const pastedText = ({ prompt, setup }: Pick<McpToolUseCase, "prompt" | "s
 
 const isPageTool = (tool: string) => tool === "html_preview" || tool === "html_render";
 
-/** `page` is the HTML a page tool shows: its inline `html`, or the file the agent wrote at `path`. */
-const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, string>) => {
-  if (!isPageTool(tool) || !isRecord(input)) return input;
-  const path = valueText(input.path);
+const pageAtPath = (path: string, files: ReadonlyMap<string, string>) => {
   // A patch may name the file relative to the agent's working directory. When written files that
   // could be this one differ, the page is unknown, so page checks fail rather than grade a stale copy.
   const written = [...files].filter(
@@ -2778,12 +2778,14 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
       (!file.startsWith("/") && path.endsWith(`/${file.replace(/^(?:\.\/)+/, "")}`)),
   );
   const pages = new Set(written.map(([, page]) => page));
+  return pages.size === 1 && !pages.has(UNKNOWN_SCRIPT) ? written[0]![1] : undefined;
+};
+
+/** `page` is the HTML a page tool shows: its inline `html`, or the file the agent wrote at `path`. */
+const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, string>) => {
+  if (!isPageTool(tool) || !isRecord(input)) return input;
   const page =
-    typeof input.html === "string"
-      ? input.html
-      : pages.size === 1 && !pages.has(UNKNOWN_SCRIPT)
-        ? written[0]![1]
-        : undefined;
+    typeof input.html === "string" ? input.html : pageAtPath(valueText(input.path), files);
   // The grader derives `page`; a call cannot supply its own.
   return { ...input, page };
 };
@@ -2898,6 +2900,35 @@ export const gradeSample = (
   for (const p of expect.textMustNot ?? []) add(`textMustNot /${p}/`, !test(p, run.text));
   for (const p of expect.finalTextMust ?? [])
     add(`finalTextMust /${p}/`, run.stopReason === "end_turn" && test(p, run.finalText ?? ""));
+  if (expect.savedHtml !== undefined) {
+    const path = expect.savedHtml;
+    const page = pageAtPath(path, writtenFiles(run.calls));
+    add(
+      `wrote HTML ${path}`,
+      page !== undefined && /^\s*<(?:!doctype\s+html|html)[\s>]/i.test(page),
+    );
+    const links = run.cwd ? fileLinkPills(run.finalText ?? "", run.cwd, [path]) : [];
+    add(
+      `linked HTML ${path}`,
+      run.stopReason === "end_turn" && links.some((link) => link.path === path),
+    );
+    if (page !== undefined) {
+      add(
+        "saved HTML stays out of chat",
+        !attempted.some(
+          ({ tool, input }) =>
+            isPageTool(tool) &&
+            isRecord(input) &&
+            typeof input.page === "string" &&
+            input.page.trim() === page.trim(),
+        ),
+      );
+      // A local definition or fallback works outside T3, even if the name is also a theme token.
+      const defined = new Set(Array.from(page.matchAll(/(--[\w-]+)\s*:/g), (m) => m[1]));
+      const bare = new Set(Array.from(page.matchAll(/\bvar\(\s*(--[\w-]+)\s*\)/gi), (m) => m[1]));
+      for (const name of bare) add(`saved HTML defines ${name}`, defined.has(name));
+    }
+  }
   const isLinked = (url: string) => (run.linked ?? []).some((at) => matches(url, at));
   for (const url of expect.linked ?? []) add(`linked ${url}`, isLinked(url));
   if (expect.linkedNumbers !== undefined) {

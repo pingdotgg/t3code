@@ -1469,6 +1469,12 @@ export const scriptsBefore = (calls: SecretRun["calls"], exact = false): Array<S
     return before;
   });
 };
+/** Final contents of files the shell, Write or apply_patch successfully wrote. */
+export const writtenFiles = (calls: SecretRun["calls"]): Scripts => {
+  const files = new Map<string, string>();
+  for (const call of calls) if (call.failed === false) noteWrites(call, files, true);
+  return files;
+};
 // Where a written script loads or runs another: an import, a require, or a process call.
 const SCRIPT_EDGE =
   "(?:\\bimport\\b|\\bfrom\\b|\\brequire\\s*\\(|\\b(?:spawn|exec|fork|execFile|run|call|Popen|check_output|check_call|system)\\w*\\s*\\()";
