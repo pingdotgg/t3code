@@ -271,7 +271,12 @@ export function composerMathRanges(
     let wrappedEnd = 0;
     const stands = ranges.every(({ start, end }) => {
       if (!openers.has(end - 1)) {
-        return markedSkills.has(end - 1) || ends.get(start) === end || end <= wrappedEnd;
+        if (markedSkills.has(end - 1) || ends.get(start) === end) return true;
+        // `($x$+$y$)` also pairs `$x$`'s closing `$` with `$y$`'s opening one. A formula has a
+        // letter or digit; the `+` joining two formulas does not.
+        const joinsFormulas =
+          start === wrappedEnd - 1 && !/[\p{L}\p{N}]/u.test(masked.slice(start + 1, end - 1));
+        if (!joinsFormulas) return end <= wrappedEnd;
       }
       wrappedEnd = ends.get(end - 1) ?? 0;
       return wrappedEnd > 0;
