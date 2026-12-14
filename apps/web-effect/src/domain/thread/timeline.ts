@@ -139,6 +139,7 @@ import {
   secretRequestDisplay,
   secretRequestInputs,
   secretRequestReasonParts,
+  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import {
@@ -705,6 +706,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
       }),
     ),
     privacyNote: Schema.String,
+    /** The privacy note's short form, on the card's one-line header. */
+    privacyLabel: Schema.String,
     ...RequestState,
   },
   FeedbackRequest: {
@@ -3279,6 +3282,7 @@ export function projectThreadSnapshot(
                   : "pending",
             inputs: secretRequestInputs(item, encode),
             privacyNote: secretRequestPrivacyNote(item, encode),
+            privacyLabel: secretRequestPrivacyLabel(item, encode),
             pending: display.kind === "pending",
             statusLabel: display.kind === "pending" ? "" : display.label,
           }),

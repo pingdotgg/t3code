@@ -34,6 +34,7 @@ const row = {
   outcome: "pending" as const,
   inputs: [{ key: "", label: "OPENAI_API_KEY", placeholder: "Value", secret: true }],
   privacyNote: "Stored on the server.",
+  privacyLabel: "Hidden from agent",
   pending: true,
   statusLabel: "",
 };
@@ -55,6 +56,21 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: "Save securely" })).toBeDisabled();
       yield* play.click(HtmlLocator.role("button", { name: "Show OPENAI_API_KEY" }));
       yield* play.expect(HtmlLocator.label("OPENAI_API_KEY")).toHaveAttribute("type", "text");
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "a secret request keeps its header on one line, its privacy note behind a short label, as apps/web (#55206)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(SecretRequestCard), row);
+      const privacy = HtmlLocator.role("button", { name: "Hidden from agent" });
+      yield* play.expect(privacy).toHaveAttribute("aria-describedby", /privacy/);
+      yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
+      yield* play.click(privacy);
+      yield* play
+        .expect(HtmlLocator.role("dialog", { name: "OPENAI_API_KEY" }))
+        .toHaveText(/Stored on the server\./);
     }).pipe(Effect.provide(testLayer)),
 );
 

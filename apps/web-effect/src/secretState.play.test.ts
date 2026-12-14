@@ -64,6 +64,7 @@ const SecretForms = Html.component({
               outcome: "pending",
               inputs: [{ key: "", label: "API token", placeholder: "Token", secret: true }],
               privacyNote: "Stored on the server.",
+              privacyLabel: "Hidden from agent",
               pending: true,
               statusLabel: "",
             },

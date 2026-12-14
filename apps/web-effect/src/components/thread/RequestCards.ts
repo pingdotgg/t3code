@@ -68,6 +68,7 @@ import {
   LucideIcon,
   type LucideIconNode,
   NativeSelect,
+  Popover,
   Switch,
   Tooltip,
 } from "../../ui/index.ts";
@@ -92,6 +93,7 @@ export const SecretCardMessage = UiSchema.TaggedEnum({
   /** A click on the card outside its controls that ends no text selection. */
   ClickedCard: {},
   ToggledReveal: { key: Schema.String },
+  ToggledPrivacy: { open: Schema.Boolean },
   PressedSave: {},
   PressedDecline: {},
   ...answerCases,
@@ -447,6 +449,7 @@ export const SecretRequestCard = Html.component({
     /** The secret provider the answer reads from; null for a typed value. */
     provider: Schema.NullOr(SecretProviderId),
     reference: Schema.String,
+    privacyOpen: Schema.Boolean,
   }),
   message: SecretCardMessage,
   reads: { i18n: I18n },
@@ -470,7 +473,14 @@ export const SecretRequestCard = Html.component({
   },
 })
   .make({
-    init: () => ({ values: {}, revealed: [], error: null, provider: null, reference: "" }),
+    init: () => ({
+      values: {},
+      revealed: [],
+      error: null,
+      provider: null,
+      reference: "",
+      privacyOpen: false,
+    }),
     update: {
       UpdatedValue: ($, { key, value }) =>
         $.evolve({ values: (v) => ({ ...v, [key]: value }), error: null }),
@@ -489,6 +499,7 @@ export const SecretRequestCard = Html.component({
           HtmlCommand.focus(SecretFieldRef.at(String(Math.max(empty, 0))), () => Component.noop),
         );
       },
+      ToggledPrivacy: ($, { open }) => $.evolve({ privacyOpen: () => open }),
       ToggledReveal: ($, { key }) =>
         $.evolve({
           revealed: (keys) =>
@@ -654,7 +665,7 @@ export const SecretRequestCard = Html.component({
               )
           : control;
       };
-      const titleClass = "min-w-0 grow basis-36 text-sm font-medium wrap-anywhere text-foreground";
+      const titleClass = "flex-1 truncate text-sm font-medium text-foreground";
       return h.div
         .attr("role", "group")
         .attr("aria-label", m(msg`Secret request: ${{ label: row.label }}`))
@@ -662,25 +673,51 @@ export const SecretRequestCard = Html.component({
         .class("flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1")
         .onMount(WatchCardClick({}).pipe(Mount.map(() => SecretCardMessage.ClickedCard())))
         .children(
-          h.div
-            .class("flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5")
-            .children(
-              LucideIcon(h, KeyRound)
-                .attr("aria-hidden", "true")
-                .attr("class", "size-4 shrink-0 text-warning"),
-              multiple
-                ? h.p.class(titleClass).children(row.label)
-                : h.label.attr("for", inputId(0)).class(titleClass).children(row.label),
-              h.p
-                .attr("id", privacyId)
-                .class("ms-auto flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground")
-                .children(
-                  LucideIcon(h, ShieldCheck)
-                    .attr("aria-hidden", "true")
-                    .attr("class", "size-3.5 shrink-0"),
-                  m(row.privacyNote),
+          h.div.class("flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5").children(
+            LucideIcon(h, KeyRound)
+              .attr("aria-hidden", "true")
+              .attr("class", "size-4 shrink-0 text-warning"),
+            multiple
+              ? h.p.class(titleClass).children(row.label)
+              : h.label.attr("for", inputId(0)).class(titleClass).children(row.label),
+            h.span.attr("id", privacyId).class("sr-only").children(m(row.privacyNote)),
+            Popover.Root(h, {
+              key: "privacy",
+              props: { open: model.privacyOpen, side: "top", align: "end" },
+              onEmit: Popover.events(h, {
+                onOpen: () => SecretCardMessage.ToggledPrivacy({ open: true }),
+                onClose: () => SecretCardMessage.ToggledPrivacy({ open: false }),
+              }),
+              view: (popover) =>
+                h.span.class("contents").children(
+                  popover
+                    .trigger({ element: h.button, openOnHover: true })
+                    .attr("type", "button")
+                    .attr("aria-describedby", privacyId)
+                    .class("-mx-1 max-w-3/5")
+                    .children(
+                      h.span
+                        .class(
+                          "flex min-h-6 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground",
+                        )
+                        .children(
+                          LucideIcon(h, ShieldCheck)
+                            .attr("aria-hidden", "true")
+                            .attr("class", "size-3.5 shrink-0"),
+                          h.span.class("truncate").children(m(row.privacyLabel)),
+                        ),
+                    ),
+                  Popover.Content(h, popover, {
+                    popupClass: "w-64 max-w-[calc(100vw-2rem)]",
+                    popupAttributes: { "aria-label": row.label },
+                    children: [
+                      h.p.class("text-sm font-medium wrap-anywhere").children(row.label),
+                      h.p.class("text-xs text-muted-foreground").children(m(row.privacyNote)),
+                    ],
+                  }),
                 ),
-            ),
+            }),
+          ),
           h.div
             .class(
               "flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5",
