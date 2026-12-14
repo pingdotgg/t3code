@@ -504,9 +504,7 @@ function unavailableRequirement(
   const requirement = requirementOf(error.provider);
   if (requirement === undefined) return undefined;
   if (error.reason === "missing-tool") return requirement.missing;
-  return typeof requirement.unauthenticated === "function"
-    ? requirement.unauthenticated(error)
-    : requirement.unauthenticated;
+  return requirement.unauthenticated ?? error.detail;
 }
 
 function providerDetail(
