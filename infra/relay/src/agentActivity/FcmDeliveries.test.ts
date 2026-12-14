@@ -531,20 +531,26 @@ describe("FCM queue batches", () => {
     },
   );
 
-  it.effect("sends only the newest job for a device and thread", () => {
+  it.effect("sends only the newest state's job for a device and thread", () => {
     const h = harness();
+    const completed = {
+      ...state,
+      phase: "completed" as const,
+      updatedAt: "1970-01-01T00:00:01.000Z",
+    };
+    h.current.state = completed;
     const outcomes = new Map<string, "ack" | "retry">();
     const batch = [
-      message(outcomes, "newest", { ...h.job, queuedAt: 2 }),
-      message(outcomes, "older", { ...h.job, queuedAt: 1 }),
-      message(outcomes, "oldest", { ...h.job, queuedAt: 0 }),
+      message(outcomes, "running", { ...h.job, queuedAt: 1 }),
+      message(outcomes, "completed", { ...h.job, state: completed, queuedAt: 2 }),
+      // Enqueued last but carries the older state, as when publishes race.
+      message(outcomes, "stale", { ...h.job, queuedAt: 3 }),
     ];
     return Effect.gen(function* () {
       yield* FcmDeliveryQueueConsumer.processBatch(Stream.fromIterable(batch));
-      expect(outcomes.get("older")).toBe("ack");
-      expect(outcomes.get("oldest")).toBe("ack");
-      expect(outcomes.get("newest")).toBe("ack");
+      expect([...outcomes.values()]).toEqual(["ack", "ack", "ack"]);
       expect(h.sent).toHaveLength(1);
+      expect(h.sent[0]?.alert).toBe(true);
     }).pipe(Effect.provide(h.layer));
   });
 });

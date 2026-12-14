@@ -33,16 +33,16 @@ export const processMessage = Effect.fn("relay.fcm_delivery_queue.process_messag
 
 // Processing re-reads the device's current card and thread state, so an older job for the same
 // device and thread would only resend what the newest one sends. Skipping it saves its queries.
+// Newest means the latest thread state; enqueue order can differ when publishes race.
 function newestPerDeviceThread(messages: ReadonlyArray<Message>) {
-  const newest = new Map<string, { readonly message: Message; readonly queuedAt: number }>();
-  const superseded: Message[] = [];
-  const undecodable: Message[] = [];
+  const newest = new Map<
+    string,
+    { readonly message: Message; readonly updatedAt: string; readonly queuedAt: number }
+  >();
+  const superseded = new Set<Message>();
   for (const message of messages) {
     const job = decodeJob(message.body);
-    if (Option.isNone(job)) {
-      undecodable.push(message);
-      continue;
-    }
+    if (Option.isNone(job)) continue;
     const { userId, deviceId, token, state, replay, queuedAt } = job.value;
     const key = JSON.stringify([
       userId,
@@ -50,17 +50,22 @@ function newestPerDeviceThread(messages: ReadonlyArray<Message>) {
       token,
       state ? [state.environmentId, state.threadId] : replay === true,
     ]);
+    const updatedAt = state?.updatedAt ?? "";
     const previous = newest.get(key);
-    if (previous && previous.queuedAt > queuedAt) {
-      superseded.push(message);
+    if (
+      previous &&
+      (previous.updatedAt > updatedAt ||
+        (previous.updatedAt === updatedAt && previous.queuedAt > queuedAt))
+    ) {
+      superseded.add(message);
       continue;
     }
-    if (previous) superseded.push(previous.message);
-    newest.set(key, { message, queuedAt });
+    if (previous) superseded.add(previous.message);
+    newest.set(key, { message, updatedAt, queuedAt });
   }
   return {
-    pending: [...undecodable, ...Array.from(newest.values(), (entry) => entry.message)],
-    superseded,
+    pending: messages.filter((message) => !superseded.has(message)),
+    superseded: [...superseded],
   };
 }
 
