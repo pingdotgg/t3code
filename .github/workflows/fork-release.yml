@@ -6,6 +6,9 @@ name: J4 Code release
 #   gh workflow run fork-release.yml -R DIGIMONDO-GmbH/j4code
 
 on:
+  # Sent by fork-update.yml.
+  repository_dispatch:
+    types: [j4-release]
   workflow_dispatch:
     inputs:
       force:
