@@ -171,7 +171,7 @@ export function GoalChart({
   };
 
   return (
-    <figure aria-label={`${goal.name}: the last weeks`}>
+    <figure aria-label={`${goal.name}: the last weeks`} className="@container/chart">
       <div aria-hidden>
         {shortUnit ? null : <p className="mb-3 text-3xs text-muted-foreground">In{measure.unit}</p>}
         <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2">
@@ -317,7 +317,10 @@ export function GoalChart({
           >
             <span>{ago(start)}</span>
             {middle === null ? null : (
-              <span className="absolute -translate-x-1/2" style={{ left: percent(left(middle)) }}>
+              <span
+                className="absolute -translate-x-1/2 @max-[16rem]/chart:hidden"
+                style={{ left: percent(left(middle)) }}
+              >
                 {ago(middle)}
               </span>
             )}
