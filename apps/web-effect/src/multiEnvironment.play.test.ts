@@ -610,3 +610,39 @@ it.effect("the settings scope lists pinned environments in the registry's order,
     yield* play.expect(firstRow).toHaveText(/Build box/);
   }).pipe(Effect.provide(twoPinnedMachines)),
 );
+
+const hebrewMachine = LayersFixtures.makeTest({
+  url: "/",
+  environments: [
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    {
+      environmentId: EnvironmentId.make("remote-env"),
+      label: "שרת בנייה",
+      primary: false,
+      phase: "connected",
+      error: null,
+      address: "https://build-box.example",
+    },
+  ],
+  seeds: {
+    "remote-env": {
+      shell: shellOn(EnvironmentId.make("remote-env"), "proj-box", "t3code-box", "Box thread"),
+    },
+  },
+  server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+});
+
+it.effect("a right-to-left machine name reads in order in the Run on picker, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.expect(Locator.text("Local thread")).toExist();
+    yield* router.push(AppRoute.NewThread());
+    yield* play.click(HtmlLocator.role("button", { name: "Run on" }));
+    yield* play
+      .expect(
+        Locator.inside(HtmlLocator.role("menu", { name: "Run on" }), Locator.text("שרת בנייה")),
+      )
+      .toHaveAttribute("dir", "rtl");
+  }).pipe(Effect.provide(hebrewMachine)),
+);

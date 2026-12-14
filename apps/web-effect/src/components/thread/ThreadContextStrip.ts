@@ -53,6 +53,7 @@ import {
 import { pullRequestBadge } from "../sidebar/sidebarPullRequestBadge.ts";
 import { BranchMenu } from "./details/BranchMenu.ts";
 import { SwitchThreadRefArgs, threadRefSwitcher } from "./details/switchThreadRef.ts";
+import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
 
 // apps/web's BranchToolbar on a started thread (Settings → Appearance → Composer context): the
 // machine and checkout it runs in, its pull request and linked issues, and its branch.
@@ -290,7 +291,7 @@ export const ThreadContextStrip = Html.component({
       // apps/web: a project on one machine still names it when it can be added to another.
       const machine = props.machine ?? (addTargets.length > 0 ? (addTo?.source ?? null) : null);
       if (!isRepo && machine === null) return h.div.class("hidden");
-      const stripLabel = (label: string) =>
+      const stripLabel = (label: string, dir?: TextDirection) =>
         h.span
           .attr("data-composer-label", "")
           .class("min-w-0 max-w-[240px] group-data-[compact]/composer-context:max-w-0")
@@ -300,6 +301,7 @@ export const ThreadContextStrip = Html.component({
               .class(
                 "block w-full min-w-0 max-w-[240px] truncate transition-opacity duration-180 ease-drawer motion-reduce:transition-none group-data-[compact]/composer-context:opacity-0",
               )
+              .attr("dir", dir)
               .children(label),
           );
       const locked = (key: string, label: string, icon: View.Content<StripMessage>) =>
@@ -347,7 +349,7 @@ export const ThreadContextStrip = Html.component({
                   .class(STRIP_CONTROL, "min-w-0 max-w-full justify-start")
                   .children(
                     MachineIcon(h, current.kind ?? "server", 12),
-                    stripLabel(current.label),
+                    stripLabel(current.label, textDirection(current.label)),
                   ),
               }),
               Menu.Popup(h, menu).children(
@@ -361,7 +363,10 @@ export const ThreadContextStrip = Html.component({
                           .class("col-start-2 flex min-w-0 items-center gap-1.5")
                           .children(
                             MachineIcon(h, current.kind ?? "server", 12),
-                            h.span.class("min-w-0 flex-1 truncate").children(current.label),
+                            h.span
+                              .class("min-w-0 flex-1 truncate")
+                              .attr("dir", textDirection(current.label))
+                              .children(current.label),
                           ),
                       ),
                   ),
@@ -416,7 +421,10 @@ export const ThreadContextStrip = Html.component({
                                   .class("flex min-w-0 items-center gap-1.5")
                                   .children(
                                     MachineIcon(h, target.machine, 12),
-                                    h.span.class("min-w-0 truncate").children(target.label),
+                                    h.span
+                                      .class("min-w-0 truncate")
+                                      .attr("dir", textDirection(target.label))
+                                      .children(target.label),
                                   ),
                               ),
                           ),

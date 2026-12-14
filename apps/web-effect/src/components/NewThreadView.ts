@@ -98,6 +98,7 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { isElectron } from "../lib/desktop.ts";
+import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
 import { AddHandoff } from "./composer/reviewComments.ts";
 import { PullRequestHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import {
@@ -3659,7 +3660,7 @@ export const NewThreadViewNoDeps = Html.component({
 
     // apps/web's ComposerContextLabel: once the labels stop fitting, the strip
     // (`CollapseContextStripLabels`) keeps only its controls' icons.
-    const stripLabel = (text: string) =>
+    const stripLabel = (text: string, dir?: TextDirection) =>
       h.span
         .attr("data-composer-label", "")
         .class("min-w-0 max-w-[240px] group-data-[compact]/composer-context:max-w-0")
@@ -3669,6 +3670,7 @@ export const NewThreadViewNoDeps = Html.component({
             .class(
               "block w-full min-w-0 max-w-[240px] truncate transition-opacity duration-180 ease-drawer motion-reduce:transition-none group-data-[compact]/composer-context:opacity-0",
             )
+            .attr("dir", dir)
             .children(text),
         );
 
@@ -3690,6 +3692,9 @@ export const NewThreadViewNoDeps = Html.component({
 
     const environmentLabel =
       autoLabel ?? activeOption?.label ?? environment?.label ?? m(msg("Run on"));
+    const machineLabel =
+      autoLabel === null ? (activeOption?.label ?? environment?.label) : undefined;
+    const environmentDir = machineLabel === undefined ? undefined : textDirection(machineLabel);
     const environmentIcon =
       autoLabel === null
         ? MachineIcon(h, activeOption?.machine ?? "server", 12)
@@ -3775,7 +3780,10 @@ export const NewThreadViewNoDeps = Html.component({
                       .class("col-start-2 flex min-w-0 items-center gap-1.5")
                       .children(
                         MachineIcon(h, env.machine, 12),
-                        h.span.class("min-w-0 flex-1 truncate").children(env.label),
+                        h.span
+                          .class("min-w-0 flex-1 truncate")
+                          .attr("dir", textDirection(env.label))
+                          .children(env.label),
                       ),
                   ),
                 environmentPinButton(env),
@@ -3810,7 +3818,7 @@ export const NewThreadViewNoDeps = Html.component({
                   .trigger({ element: h.button.attr("type", "button") })
                   .attr("aria-label", m(msg("Run on")))
                   .class(STRIP_CONTROL, "min-w-0 max-w-full")
-                  .children(environmentIcon, stripLabel(environmentLabel)),
+                  .children(environmentIcon, stripLabel(environmentLabel, environmentDir)),
               }),
               Menu.Popup(h, menu)
                 .attr("aria-label", m(msg("Run on")))
