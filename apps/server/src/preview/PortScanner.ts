@@ -984,46 +984,34 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const expiresAtMillis = nowMillis + WINDOWS_PROCESS_NAME_TTL_MS;
     const missingPids = [...pids].filter((pid) => !cachedPids.has(pid));
     const nativeNames = yield* WindowsProcessNames.readWindowsProcessNamesNative(missingPids);
-    const nativeEntries = [...nativeNames].map(
-      ([pid, name]) => [pid, { name, expiresAtMillis }] as const,
+    const tasklist = windowsSystem32Path(yield* HostProcess.Environment, "tasklist.exe");
+    const fetched = yield* Effect.forEach(
+      missingPids.filter((pid) => !nativeNames.has(pid)),
+      (pid) =>
+        processRunner
+          .run({
+            command: tasklist,
+            args: ["/FO", "CSV", "/NH", "/FI", `PID eq ${pid}`],
+            timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
+            maxOutputBytes: 64 * 1024,
+          })
+          .pipe(
+            Effect.map((result) =>
+              exitedWithError(result)
+                ? []
+                : [
+                    [
+                      pid,
+                      { name: parseTasklistProcessName(result.stdout, pid), expiresAtMillis },
+                    ] as const,
+                  ],
+            ),
+            Effect.orElseSucceed(() => []),
+          ),
+      { concurrency: WINDOWS_PROCESS_NAME_CONCURRENCY },
     );
-    const fallbackPids = missingPids.filter((pid) => !nativeNames.has(pid));
-    const tasklist =
-      fallbackPids.length > 0
-        ? windowsSystem32Path(yield* HostProcess.Environment, "tasklist.exe")
-        : "";
-    const fetched =
-      fallbackPids.length === 0
-        ? []
-        : yield* Effect.forEach(
-            fallbackPids,
-            (pid) =>
-              processRunner
-                .run({
-                  command: tasklist,
-                  args: ["/FO", "CSV", "/NH", "/FI", `PID eq ${pid}`],
-                  timeout: Duration.millis(WINDOWS_LISTENER_TIMEOUT_MS),
-                  maxOutputBytes: 64 * 1024,
-                })
-                .pipe(
-                  Effect.map((result) =>
-                    exitedWithError(result)
-                      ? []
-                      : [
-                          [
-                            pid,
-                            {
-                              name: parseTasklistProcessName(result.stdout, pid),
-                              expiresAtMillis,
-                            },
-                          ] as const,
-                        ],
-                  ),
-                  Effect.orElseSucceed(() => []),
-                ),
-            { concurrency: WINDOWS_PROCESS_NAME_CONCURRENCY },
-          );
-    const names = new Map([...cached, ...nativeEntries, ...fetched.flat()]);
+    const native = [...nativeNames].map(([pid, name]) => [pid, { name, expiresAtMillis }] as const);
+    const names = new Map([...cached, ...native, ...fetched.flat()]);
     yield* Ref.set(windowsProcessNamesRef, names);
     const withName = (server: DiscoveredLocalServer): DiscoveredLocalServer =>
       server.pid === null || server.processName !== null
