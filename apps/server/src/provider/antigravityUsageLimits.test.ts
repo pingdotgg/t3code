@@ -60,6 +60,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly unified?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -71,6 +72,11 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
       "instance-token",
     );
+  }
+  if (input.unified) {
+    const token = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token-unified");
+    yield* fs.writeFileString(token, JSON.stringify({ id_token_email: "active@example.com" }));
+    yield* fs.writeFileString(`${token}-session`, "");
   }
   const executablePath = path.join(root, "agy");
   yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
@@ -94,7 +100,7 @@ describe("Antigravity usage limits", () => {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({
           script: [
-            `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
@@ -136,7 +142,8 @@ describe("Antigravity usage limits", () => {
           signedIn: false,
           script: [
             `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
-            `if [ "$1 $2" = "login --status" ]; then echo 'Signed in as person@x.com (Google OAuth).'; exit 0; fi`,
+            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
+            `echo 'I1213 18:43:30.899282       1 server_oauth.go:314] applyAuthResult: email=person@x.com, authMethod=consumer, quotaProject=' > "$2"`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
@@ -146,6 +153,25 @@ describe("Antigravity usage limits", () => {
         expect(yield* usage.accountEmail).toBe("person@x.com");
         yield* usage.clear;
         expect(yield* usage.accountEmail).toBeUndefined();
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("uses the active unified sign-in even when the old account is still on disk", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const usage = yield* probeWith({
+          unified: true,
+          version: "1.5.30",
+          script: [
+            `token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
+            `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 ] || exit 1`,
+            `[ -f "$token-unified-session" ] && [ ! -e "$token" ] || exit 1`,
+            `grep -q 'active@example.com' "$token-unified" || exit 1`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect((yield* usage.probe).windows).toHaveLength(3);
+        expect(yield* usage.accountEmail).toBe("active@example.com");
       }).pipe(Effect.scoped),
     );
 
