@@ -744,6 +744,52 @@ it("a closed browser tab stays closed while the server close is in flight, as ap
   assert.deepStrictEqual(tabs(), ["browser:tab-2"]);
 });
 
+it("a failed browser tab close selects that tab again only while its fallback is in front, as apps/web (#55253)", () => {
+  const session = (tabId: string) =>
+    ({
+      threadId: props.threadId,
+      tabId,
+      navStatus: { _tag: "Success", url: `http://localhost:5173/${tabId}`, title: tabId },
+      canGoBack: false,
+      canGoForward: false,
+      runtime: "server",
+      updatedAt: "2026-12-02T00:00:00.000Z",
+    }) as const;
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.ListedPreviews({ sessions: [session("tab-1"), session("tab-2")] }))
+    .emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "tab-1" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.PressedCloseTab({ id: "browser:tab-1" }))
+    .keepPending(ClosePreview)
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true);
+  assert.strictEqual(s.current.model.activeId, "browser:tab-2");
+  s.send(
+    DiffViewMessage.FailedClosePreview({
+      tabId: "tab-1",
+      message: "Could not close",
+      fallbackId: "browser:tab-2",
+    }),
+  );
+  assert.strictEqual(s.current.model.activeId, "browser:tab-1");
+  // A background close that fails leaves the selection alone.
+  s.send(DiffViewMessage.PressedCloseTab({ id: "browser:tab-2" }))
+    .keepPending(ClosePreview)
+    .resolve(PersistStoredValue, Component.noop)
+    .send(
+      DiffViewMessage.FailedClosePreview({
+        tabId: "tab-2",
+        message: "Could not close",
+        fallbackId: null,
+      }),
+    );
+  assert.strictEqual(s.current.model.activeId, "browser:tab-1");
+});
+
 it("a pull request opened on Guide keeps the tab it was left on, as apps/web's detailTab", () => {
   const s = Story.start(DiffViewNoDeps, props)
     .keepPending("config")

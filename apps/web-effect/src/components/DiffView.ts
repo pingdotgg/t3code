@@ -469,7 +469,12 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   FailedTabFavicon: { src: Schema.String },
   ChangedEnvironmentHostname: { hostname: Schema.NullOr(Schema.String) },
   FailedPreviewCommand: { message: Schema.String },
-  FailedClosePreview: { tabId: Schema.String, message: Schema.String },
+  FailedClosePreview: {
+    tabId: Schema.String,
+    message: Schema.String,
+    /** The tab the close put in front of this one; null when it closed in the background. */
+    fallbackId: Schema.NullOr(Schema.String),
+  },
   SucceededClosePreview: { lastTab: Schema.Boolean, remember: Schema.NullOr(ClosedView) },
   /** Reopening put closed views back into this panel. */
   ReceivedPanelRestores: { views: Schema.Array(ClosedView) },
@@ -799,13 +804,14 @@ export class ClosePreview extends Command.Service<ClosePreview>()("t3/panel/Clos
     lastTab: Schema.Boolean,
     /** apps/web's closePreviewSession: the closed session, remembered once the close lands. */
     remember: Schema.NullOr(ClosedView),
+    fallbackId: Schema.NullOr(Schema.String),
   },
   success: DiffViewMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const preview = yield* PreviewApi.PreviewApi;
-      return ({ lastTab, remember, ...input }) =>
+      return ({ lastTab, remember, fallbackId, ...input }) =>
         preview.close(input).pipe(
           Effect.match({
             onSuccess: () => DiffViewMessage.SucceededClosePreview({ lastTab, remember }),
@@ -813,6 +819,7 @@ export class ClosePreview extends Command.Service<ClosePreview>()("t3/panel/Clos
               DiffViewMessage.FailedClosePreview({
                 tabId: input.tabId,
                 message: PreviewApi.previewErrorText(error),
+                fallbackId,
               }),
           }),
         );
@@ -1165,6 +1172,7 @@ function closeSurfaces(
         threadId,
         tabId: surface.path,
         lastTab: surfaces.length === 0 && index === previews.length - 1,
+        fallbackId: surface.id === $.model.activeId ? activeId : null,
         remember: (() => {
           const snapshot = $.model.sessions[surface.path];
           return snapshot === undefined ? null : closedBrowser($.props, snapshot);
@@ -2190,12 +2198,20 @@ export const DiffViewNoDeps = Html.component({
     },
     FailedPreviewCommand: ($, { message }) => $.evolve({ panelError: message }),
     // apps/web's cancelPreviewSessionClose: a tab whose close failed comes back.
-    FailedClosePreview: ($, { tabId, message }) => {
+    FailedClosePreview: ($, { tabId, message, fallbackId }) => {
       const closingTabIds = $.model.closingTabIds.filter((id) => id !== tabId);
+      const surfaces = reconcilePreviewTabs($.model.surfaces, $.model.sessions, closingTabIds);
+      const restored = previewSurfaceId(tabId);
+      // Only undo the selection this close made; the user may have picked another tab since.
+      const reselect =
+        fallbackId !== null &&
+        $.model.activeId === fallbackId &&
+        surfaces.some((surface) => surface.id === restored);
       return $.evolve({
         panelError: message,
         closingTabIds,
-        surfaces: reconcilePreviewTabs($.model.surfaces, $.model.sessions, closingTabIds),
+        surfaces,
+        ...(reselect ? { activeId: restored } : {}),
       });
     },
     SucceededClosePreview: ($, { lastTab, remember }) => {
