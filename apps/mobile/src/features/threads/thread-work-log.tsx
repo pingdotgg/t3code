@@ -87,7 +87,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   isJsonToolText,
-  threadReadTarget,
+  workLogThreadTarget,
   toolArgumentLanguage,
   toolCallLines,
   turnItemOutputImages,
@@ -1025,7 +1025,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const messages = useMessages();
   const serverIcon = useMcpServerIcon(row.workEntry.toolSource?.key);
   const openLinkedThread = useOpenLinkedThread();
-  const readTarget = threadReadTarget(row.projectedItem.item, props.environmentId);
+  const readTarget = workLogThreadTarget(row.projectedItem.item, props.environmentId);
   const readRef = readTarget?.ref ?? null;
   const remoteRead = readRef !== null && readRef.environmentId !== props.environmentId;
   const targetConnectionPhase = useAtomValue(

@@ -180,7 +180,7 @@ function Harness(props: {
       canOperateThread
       pendingAction={null}
       isRunning={false}
-      canInterrupt={false}
+      stopTarget={null}
       isSendBusy={result.isSaving}
       sendDisabledReason={null}
       isEnvironmentUnavailable={false}

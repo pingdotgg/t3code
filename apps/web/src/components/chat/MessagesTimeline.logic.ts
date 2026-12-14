@@ -42,6 +42,7 @@ import {
   type ToolGroupSummaryKind,
   type ViewedImage,
   hidesToolActivity,
+  showDeferredConversation,
   workEntryInConversation,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
@@ -1696,8 +1697,16 @@ function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
 
 const supersededReasoningEntries = new WeakMap<TimelineEntry, TimelineEntry>();
 
-function settleSupersededReasoning(entries: ReadonlyArray<TimelineEntry>) {
-  return entries.map((entry, index) => {
+function presentTimelineEntries(entries: ReadonlyArray<TimelineEntry>, hideActivity: boolean) {
+  return entries.map((entry, index): TimelineEntry => {
+    // Keep the destination card out of tool groups, including before the final reply.
+    if (
+      hideActivity &&
+      entry.kind === "work" &&
+      entry.entry.projectedItem?.item.type === "thread_created"
+    ) {
+      return { ...entry, kind: "event", projectedItem: entry.entry.projectedItem };
+    }
     if (
       index === entries.length - 1 ||
       entry.kind !== "work" ||
@@ -1800,7 +1809,7 @@ function timelineRowEntries(
     return (
       workEntryInConversation(entry.entry, visibility) ||
       (item?.type === "approval_request" && input.pendingApprovalRequestIds?.has(item.requestId)) ||
-      (visibility !== "zen" && item?.deferredWork?.deferredTurn === true)
+      showDeferredConversation(item, visibility)
     );
   };
   if (visibility === "zen") {
@@ -1837,7 +1846,9 @@ function timelineRowEntries(
         entry.entry.projectedItem?.item.deferredWork?.deferredTurn === true,
     );
   }
-  return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
+  return withoutSubagentDelegationRows(
+    presentTimelineEntries(shown, hidesToolActivity(visibility)),
+  );
 }
 
 function deriveTimelineTurnFolds(
@@ -1946,7 +1957,8 @@ export function deriveMessagesTimelineRows(
     [...supersededFoldsByAnchorEntryId.values()].flatMap((fold) => fold.deferredWorkItemIds),
   );
   const activeVisualResponseRunIds = deriveActiveVisualResponseRunIds({
-    timelineEntries: timelineEntries,
+    // A hidden wake notification still starts a new response.
+    timelineEntries: hideActivity ? input.timelineEntries : timelineEntries,
     unsettledRunId,
     isWorking: input.isWorking,
   });
@@ -1955,11 +1967,11 @@ export function deriveMessagesTimelineRows(
     input.latestRun ?? null,
     activeVisualResponseRunIds,
   );
-  // A deferred turn can include earlier messages. Keep its disclosure until they load.
   const foldEntries = hideActivity
     ? timelineEntries.filter(
         (entry) =>
-          entry.kind === "work" && entry.entry.projectedItem?.item.deferredWork?.deferredTurn,
+          entry.kind === "work" &&
+          showDeferredConversation(entry.entry.projectedItem?.item, input.toolCallVisibility),
       )
     : timelineEntries;
   const turnGroups =
@@ -2100,7 +2112,7 @@ export function deriveMessagesTimelineRows(
   const isHiddenDeferredTurnAnchor = (entry: WorkLogEntry) =>
     input.toolCallVisibility !== undefined &&
     input.toolCallVisibility !== "showAll" &&
-    ((entry.projectedItem?.item.deferredWork?.deferredTurn === true && hideActivity) ||
+    (showDeferredConversation(entry.projectedItem?.item, input.toolCallVisibility) ||
       workEntryHiddenByToolCallVisibility(entry, input.toolCallVisibility));
 
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
@@ -2682,6 +2694,7 @@ export function deriveMessagesTimelineRows(
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         projectedItem: timelineEntry.projectedItem,
+        resourceSummary: hideActivity && timelineEntry.projectedItem.item.type === "thread_created",
         agentDisclosure: agentDisclosures.get(timelineEntry.id),
       });
       continue;
@@ -2937,7 +2950,7 @@ function attachCreatedThreadSummaries(
       const terminalIndex = runId === null ? undefined : terminalIndexes.get(runId);
       if (
         terminalIndex !== undefined &&
-        (collapsedFoldMemberIds.has(row.id) || index > terminalIndex)
+        (row.resourceSummary || collapsedFoldMemberIds.has(row.id) || index > terminalIndex)
       )
         return [];
     }

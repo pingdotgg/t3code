@@ -2801,6 +2801,30 @@ describe("linked timeline resources", () => {
     expect(collapsed.find((row) => row.id === "summary:created")).toMatchObject({
       resourceSummary: true,
     });
+    const created = event("created", "thread_created");
+    const work = {
+      ...created,
+      kind: "work" as const,
+      entry: {
+        ...created,
+        runId,
+        label: "Created thread",
+        tone: "tool" as const,
+        itemType: "thread_created" as const,
+      },
+    };
+    for (const toolCallVisibility of ["hideAll", "thinkingOnly", "zen"] as const) {
+      const quiet = deriveMessagesTimelineRows({
+        ...common,
+        toolCallVisibility,
+        timelineEntries: [work, timelineEntries[2]!],
+      });
+      expect(quiet.map((row) => row.id)).toEqual([
+        "final",
+        "summary:created",
+        "assistant-meta:final",
+      ]);
+    }
     const expanded = deriveMessagesTimelineRows({
       ...common,
       timelineEntries,
@@ -3898,7 +3922,7 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     });
   };
 
-  it.each(["hideAll", "hideSuccessful"] as const)(
+  it.each(["hideAll", "thinkingOnly", "hideSuccessful"] as const)(
     "keeps a deferredTurn fold reachable under %s without leaking the hidden tool row",
     (toolCallVisibility) => {
       const timelineEntries = makeEntries(true);
@@ -3949,7 +3973,35 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       });
       expect(expanded.some((row) => row.kind === "work" || row.kind === "work-toggle")).toBe(false);
 
-      // Legacy tool-only deferredWork without deferredTurn remains hidden under hideAll/hideSuccessful.
+      const wakeRunId = RunId.make("wake");
+      const waking = deriveMessagesTimelineRows({
+        timelineEntries: [
+          ...timelineEntries,
+          {
+            kind: "work",
+            id: "wake",
+            createdAt: DateTime.formatIso(at(11)),
+            entry: {
+              id: "wake",
+              runId: wakeRunId,
+              createdAt: DateTime.formatIso(at(11)),
+              label: "Wake",
+              tone: "info",
+              itemType: "notification",
+            },
+          },
+        ],
+        runningRunId: wakeRunId,
+        isWorking: true,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
+      });
+      expect(waking).toContainEqual(expect.objectContaining({ id: `turn-fold:${run1}` }));
+      if (toolCallVisibility !== "hideSuccessful") {
+        expect(waking.some((row) => row.id === "wake")).toBe(false);
+      }
+
       const legacyCollapsed = deriveMessagesTimelineRows({
         timelineEntries: makeEntries(false),
         latestRun: {
@@ -3963,7 +4015,9 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
         supportsConversationRollback: false,
         toolCallVisibility,
       });
-      expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
+      expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(
+        toolCallVisibility === "thinkingOnly",
+      );
     },
   );
 });

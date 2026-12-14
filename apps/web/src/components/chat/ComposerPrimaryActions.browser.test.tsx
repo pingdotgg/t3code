@@ -13,7 +13,11 @@ vi.mock("../SidebarStageBackdrop", () => ({
   useSidebarStageBackdropVariant: () => null,
 }));
 
-import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
+import {
+  CollapsedComposerStopAction,
+  ComposerPrimaryActions,
+  type ComposerStopTarget,
+} from "./ComposerPrimaryActions";
 
 function setup() {
   return {
@@ -21,7 +25,7 @@ function setup() {
     canOperateThread: true,
     pendingAction: null,
     isRunning: true,
-    canInterrupt: true,
+    stopTarget: "run",
     canResume: false,
     isSendBusy: false,
     sendDisabledReason: null,
@@ -80,7 +84,7 @@ it.each(["resume", "draft", "question"] as const)(
     await screen.rerender(
       view({
         isRunning: false,
-        canInterrupt: false,
+        stopTarget: null,
         canResume: true,
         hasSendableContent: mode === "draft",
       }),
@@ -124,7 +128,7 @@ it("allows retry after ten seconds and protects a late stop", async () => {
     ).click(),
   );
   await screen.rerender(
-    <ComposerPrimaryActions {...props} isRunning={false} canInterrupt={false} canResume />,
+    <ComposerPrimaryActions {...props} isRunning={false} stopTarget={null} canResume />,
   );
   await act(() =>
     (screen.getByRole("button", { name: "Resume thread" }).element() as HTMLButtonElement).click(),
@@ -150,12 +154,18 @@ it("keeps a pending stop when the run id clears and resets it for a different ru
 it("swaps the collapsed composer's send button for Stop while a turn can be stopped", async () => {
   const onInterrupt = vi.fn();
   const onSend = vi.fn();
-  const collapsed = (overrides: { canInterrupt?: boolean; hasSendableContent?: boolean } = {}) => (
+  const collapsed = ({
+    stopTarget = "run",
+    hasSendableContent = false,
+  }: {
+    stopTarget?: ComposerStopTarget;
+    hasSendableContent?: boolean;
+  } = {}) => (
     <CollapsedComposerStopAction
       canOperateThread
-      canInterrupt={overrides.canInterrupt ?? true}
+      stopTarget={stopTarget}
       runId="run"
-      hasSendableContent={overrides.hasSendableContent ?? false}
+      hasSendableContent={hasSendableContent}
       isEditingQueuedMessage={false}
       onInterrupt={onInterrupt}
     >
@@ -166,6 +176,10 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
   );
   await using screen = await render(collapsed({ hasSendableContent: true }));
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Stop generation" }).query()).toBeNull();
+  await screen.rerender(collapsed({ stopTarget: "background", hasSendableContent: true }));
+  await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeVisible();
   await screen.rerender(collapsed());
   using _timers = fakeTimers();
   await act(() =>
@@ -175,7 +189,7 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
   );
   expect(onInterrupt).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
-  await screen.rerender(collapsed({ canInterrupt: false }));
+  await screen.rerender(collapsed({ stopTarget: null }));
   const send = screen.getByRole("button", { name: "Send message" }).element() as HTMLButtonElement;
   await act(() => send.click());
   await act(() => vi.advanceTimersByTime(499));

@@ -39,6 +39,8 @@ interface PendingActionState {
   isComplete: boolean;
 }
 
+export type ComposerStopTarget = "run" | "background" | null;
+
 interface ComposerPrimaryActionsProps {
   /** Footer controls (dictation) that always sit right before the primary button. */
   children?: ReactNode;
@@ -46,7 +48,7 @@ interface ComposerPrimaryActionsProps {
   canOperateThread: boolean;
   pendingAction: PendingActionState | null;
   isRunning: boolean;
-  canInterrupt: boolean;
+  stopTarget: ComposerStopTarget;
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
@@ -194,12 +196,11 @@ function StopGenerationButton({
   );
 }
 
-/** The collapsed mobile composer's Stop, shown in place of `children` while a turn can be stopped. */
 export function CollapsedComposerStopAction({
   children,
   stopShortcutLabel = null,
   canOperateThread,
-  canInterrupt,
+  stopTarget,
   runId,
   hasSendableContent,
   isEditingQueuedMessage,
@@ -208,19 +209,20 @@ export function CollapsedComposerStopAction({
   children: ReactNode;
   stopShortcutLabel?: string | null;
   canOperateThread: boolean;
-  canInterrupt: boolean;
+  stopTarget: ComposerStopTarget;
   runId: string | null;
   hasSendableContent: boolean;
   isEditingQueuedMessage: boolean;
   onInterrupt: () => void;
 }) {
+  const canInterrupt = stopTarget !== null;
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
   const guardLandedClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
-    hasSendableContent ||
+    (hasSendableContent && stopTarget !== "background") ||
     isEditingQueuedMessage
   ) {
     return (
@@ -233,8 +235,9 @@ export function CollapsedComposerStopAction({
     <span
       data-chat-composer-transition-actions="true"
       data-chat-composer-collapsed-controls="true"
-      className="flex shrink-0"
+      className="flex shrink-0 items-center gap-2"
     >
+      {hasSendableContent ? children : null}
       <StopGenerationButton
         stopPhase={stopPhase}
         canOperateThread={canOperateThread}
@@ -254,7 +257,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   canOperateThread,
   pendingAction,
   isRunning,
-  canInterrupt,
+  stopTarget,
   runId = null,
   followUpBehavior = "steer",
   canSteer = true,
@@ -282,6 +285,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
+  const canInterrupt = stopTarget !== null;
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
@@ -319,7 +323,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const withStopButton = (action: ReactNode) => (
     <>
       {action}
-      {stopPhase === "pending" || stopPhase === "timedOut"
+      {stopTarget === "background" || stopPhase === "pending" || stopPhase === "timedOut"
         ? renderStopGenerationButton(false)
         : null}
     </>

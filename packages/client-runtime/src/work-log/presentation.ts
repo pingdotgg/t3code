@@ -423,6 +423,15 @@ export function hidesToolActivity(visibility: ToolCallVisibility | undefined): b
   return visibility === "hideAll" || visibility === "zen" || visibility === "thinkingOnly";
 }
 
+export function showDeferredConversation(
+  item: OrchestrationV2TurnItem | undefined,
+  visibility: ToolCallVisibility | undefined,
+): boolean {
+  // A work-only range can contain reasoning even when its first item is a command.
+  if (visibility === "thinkingOnly") return item?.deferredWork !== undefined;
+  return visibility === "hideAll" && item?.deferredWork?.deferredTurn === true;
+}
+
 export function workEntryInConversation(
   entry: WorkLogPresentationEntry,
   visibility: ToolCallVisibility,
@@ -446,6 +455,7 @@ export function workEntryInConversation(
     case "proposed_plan":
     case "fork":
     case "handoff":
+    case "thread_created":
     case "run_interrupt_result":
       return true;
     default:

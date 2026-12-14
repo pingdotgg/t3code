@@ -3649,7 +3649,7 @@ describe("createWorkRowCopyCoordinator", () => {
   });
 });
 
-it.each(["hideAll", "hideSuccessful"] as const)(
+it.each(["hideAll", "thinkingOnly", "hideSuccessful"] as const)(
   "keeps a deferredTurn run-fold reachable under %s without leaking the hidden tool row",
   (toolCallVisibility) => {
     const makeFeed = (deferredTurn: boolean) => {
@@ -3732,6 +3732,8 @@ it.each(["hideAll", "hideSuccessful"] as const)(
       undefined,
       { toolCallVisibility, revealedMessageId: null },
     );
-    expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
+    expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(
+      toolCallVisibility === "thinkingOnly",
+    );
   },
 );

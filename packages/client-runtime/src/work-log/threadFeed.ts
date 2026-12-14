@@ -27,6 +27,7 @@ import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
   hidesToolActivity,
+  showDeferredConversation,
   workEntryInConversation,
   contextCompactionLabel,
   liveThoughtLine,
@@ -1989,7 +1990,7 @@ function activityGroupForVisibility(
   const activities = entry.activities.filter((activity) =>
     hidesToolActivity(visibility)
       ? workEntryInConversation(activity.workEntry, visibility) ||
-        (visibility !== "zen" && activity.projectedItem.item.deferredWork?.deferredTurn === true)
+        showDeferredConversation(activity.projectedItem.item, visibility)
       : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
         // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
         activity.projectedItem.item.deferredWork?.deferredTurn === true,
@@ -2345,13 +2346,12 @@ export function deriveThreadFeedPresentation(
       compactionItemRunIds.add(entry.runId);
     }
   }
-  // Deferred turns may still hold messages. Only keep their disclosure until they load.
   const foldEntries = hideActivity
     ? sourceFeed.filter(
         (entry) =>
           entry.type === "activity-group" &&
-          entry.activities.some(
-            (activity) => activity.projectedItem.item.deferredWork?.deferredTurn,
+          entry.activities.some((activity) =>
+            showDeferredConversation(activity.projectedItem.item, toolCallVisibility),
           ),
       )
     : sourceFeed;

@@ -20,7 +20,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import {
   isJsonToolText,
-  threadReadTarget,
+  workLogThreadTarget,
   toolCallLines,
   turnItemDetailRevision,
   turnItemOutputText,
@@ -1425,7 +1425,7 @@ const WorkRow = memo(function WorkRow(props: {
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const tool = resolveWorkEntryToolPresentation(row.workEntry);
   // apps/mobile's thread-read row: named after the thread it read, with an arrow that opens it.
-  const readTarget = threadReadTarget(item, threadRef.environmentId);
+  const readTarget = workLogThreadTarget(item, threadRef.environmentId);
   const readTitle =
     readTarget === null
       ? null
