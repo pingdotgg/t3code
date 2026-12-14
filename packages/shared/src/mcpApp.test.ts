@@ -51,6 +51,7 @@ describe("injectMcpAppDocumentBootstrap", () => {
     const listeners = new Map<string, (event: Event) => void>();
     const delivered: Array<unknown> = [];
     const replies: Array<unknown> = [];
+    const parent = { postMessage: () => {} };
     let closes = 0;
     const port = {
       onmessage: undefined as ((event: { data: unknown }) => void) | undefined,
@@ -64,6 +65,8 @@ describe("injectMcpAppDocumentBootstrap", () => {
       MessageEvent: class {
         readonly data: unknown;
         constructor(_type: string, init: { data: unknown }) {
+          // Firefox rejects the sandboxed frame's cross-origin parent as `source`.
+          if ("source" in init) throw new TypeError("'source' member of MessageEventInit");
           this.data = init.data;
         }
       },
@@ -72,9 +75,12 @@ describe("injectMcpAppDocumentBootstrap", () => {
         port2 = {};
       },
       window: {
-        parent: { postMessage: () => {} },
+        parent,
         addEventListener: () => {},
-        dispatchEvent: (event: { data: unknown }) => delivered.push(event.data),
+        dispatchEvent: (event: { data: unknown; source: unknown }) => {
+          expect(event.source).toBe(parent);
+          delivered.push(event.data);
+        },
       },
       document: {
         currentScript: { remove: () => {} },

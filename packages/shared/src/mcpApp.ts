@@ -283,8 +283,11 @@ port.onmessage=function(event){
   confirmed=false;
   checkDocument(check);
   if(!confirmed){stop();return;}
-  if("alive" in data)post({alive:data.alive});
-  else window.dispatchEvent(new MessageEvent("message",{data:data.message,origin:data.origin,source:host}));
+  if("alive" in data){post({alive:data.alive});return;}
+  // Firefox rejects a cross-origin parent as MessageEventInit.source.
+  var forwarded=new MessageEvent("message",{data:data.message,origin:data.origin});
+  Object.defineProperty(forwarded,"source",{value:host});
+  window.dispatchEvent(forwarded);
 };
 host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
 })();</script>`;
