@@ -89,3 +89,84 @@ it.effect(
       expect(yield* KeepAwake.hasActiveWork).toBe(true);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("a provider thread with background tasks still running keeps the machine awake", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const at = "2026-09-01T00:00:00.000Z";
+    const insertProviderThread = (id: string, pendingBackgroundTasks: ReadonlyArray<object>) =>
+      sql`
+        INSERT INTO orchestration_v2_projection_provider_threads (
+          provider_thread_id, thread_id, provider, status, updated_at, payload_json
+        ) VALUES (
+          ${id}, ${`thread-${id}`}, 'claudeAgent', 'idle', ${at},
+          ${JSON.stringify({ status: "idle", pendingBackgroundTasks })}
+        )
+      `;
+
+    yield* insertProviderThread("finished", []);
+    // A background command the agent does not wait on is usually a dev server.
+    yield* insertProviderThread("dev-server", [
+      { kind: "command", taskId: "task-0", command: "vp run dev" },
+    ]);
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+
+    yield* insertProviderThread("awaited-command", [
+      { kind: "command", taskId: "task-2", command: "sleep 240", awaited: true },
+    ]);
+    expect(yield* KeepAwake.hasActiveWork).toBe(true);
+    yield* sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id = 'awaited-command'`;
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+
+    // A deleted thread's tasks are never cleared, since restart recovery skips deleted threads.
+    yield* sql`INSERT INTO orchestration_v2_projection_threads (
+      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+      created_at, updated_at, deleted_at, payload_json
+    ) VALUES ('thread-deleted-owner', 'project-1', 'deleted', 'claudeAgent', 'full-access',
+      'default', ${at}, ${at}, ${at}, '{}')`;
+    yield* insertProviderThread("deleted-owner", [
+      { kind: "subagent", taskId: "task-3", itemId: "item-3", runId: "run-3" },
+    ]);
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+
+    // The turn has ended (no run), but a Claude background subagent is still running.
+    yield* insertProviderThread("background-agent", [
+      {
+        kind: "subagent",
+        taskId: "task-1",
+        itemId: "item-1",
+        runId: "run-1",
+        description: "Background agent",
+      },
+    ]);
+    expect(yield* KeepAwake.hasActiveWork).toBe(true);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("only preparing, starting, and running runs keep the machine awake", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const at = "2026-09-01T00:00:00.000Z";
+    const insertRun = (id: string, ordinal: number, status: string) =>
+      sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+        ) VALUES (
+          ${id}, 'thread-1', ${ordinal}, 'codex', ${status}, ${at}, '{}'
+        )
+      `;
+
+    yield* insertRun("run-completed", 1, "completed");
+    yield* insertRun("run-queued", 2, "queued");
+    yield* insertRun("run-waiting", 3, "waiting");
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+
+    for (const [index, status] of (["preparing", "starting", "running"] as const).entries()) {
+      const id = `run-${status}`;
+      yield* insertRun(id, 4 + index, status);
+      expect(yield* KeepAwake.hasActiveWork).toBe(true);
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = ${id}`;
+      expect(yield* KeepAwake.hasActiveWork).toBe(false);
+    }
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

@@ -49,6 +49,9 @@ export const TERMINAL_OUTPUT_TAIL_CHARS = 64 * 1024;
 
 const LIVE_LINES = 64;
 
+// Bound the temporary split even for a flood of blank lines.
+const MAX_PLAIN_LINES = 65_536;
+
 const MAX_PENDING_ESCAPE = 64;
 
 const ESC = "\u001b";
@@ -584,14 +587,14 @@ class Terminal {
 
   scrollOut(): number {
     const line = this.lines.shift()!;
-    this.settle(line);
+    this.settle(serializeLine(line));
     this.row -= 1;
     if (this.saved !== null) this.saved = { ...this.saved, row: Math.max(0, this.saved.row - 1) };
     return lineLength(line);
   }
 
-  settle(line: Line): void {
-    this.settledTail += `${serializeLine(line)}\n`;
+  settle(text: string): void {
+    this.settledTail += `${text}\n`;
     if (this.settledHead.length + this.settledTail.length > 2 * this.maxChars) {
       [this.settledHead, this.settledTail = ""] = terminalOutputTailParts(
         [this.settledHead, this.settledTail],
@@ -698,8 +701,39 @@ class Terminal {
     return true;
   }
 
+  private feedPlainLines(input: string): boolean {
+    const lines = input.split(input.includes("\r") ? /\r?\n/ : "\n", MAX_PLAIN_LINES);
+    if (lines.length === MAX_PLAIN_LINES || lines.some((line) => line.length > this.maxChars)) {
+      return false;
+    }
+
+    // Only the first line can overwrite existing cells.
+    if (lines[0]) this.write(lines[0]);
+    const overflow = Math.max(0, this.lines.length + lines.length - 1 - LIVE_LINES);
+    for (const line of this.lines.splice(0, overflow)) this.settle(serializeLine(line));
+    for (let i = 1; i < lines.length; i += 1) {
+      const text = lines[i]!;
+      if (i < lines.length - LIVE_LINES) this.settle(text);
+      else this.lines.push(text === "" ? [] : [{ pen: "", text }]);
+    }
+    this.row = this.lines.length - 1;
+    this.col = lineWidth(this.lines[this.row]!);
+    return true;
+  }
+
   /** Applies `input`; returns the unfinished escape left at its end. */
   feed(input: string): string {
+    if (
+      this.pen === "" &&
+      this.saved === null &&
+      this.row === this.lines.length - 1 &&
+      input.includes("\n") &&
+      // CR before LF is redundant. Leave lone CR and a pending high surrogate to the parser.
+      !/[^\t\n\r -~\xa0-\u{10ffff}]|\r(?!\n)|[\ud800-\udbff]$/u.test(input) &&
+      this.feedPlainLines(input)
+    ) {
+      return "";
+    }
     let printable = 0;
     const flush = (end: number) => {
       if (end > printable) this.write(input.slice(printable, end));
@@ -1251,6 +1285,12 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     col = next;
   };
 
+  const restoreColumn = () => {
+    if (savedCol === undefined) return;
+    if (savedCol !== col) plainParts = undefined;
+    moveTo(savedCol);
+  };
+
   const clearBoundary = (at: number) => {
     if (columns[at] !== 1) return;
     suffixes.delete(at - 1);
@@ -1328,7 +1368,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
         } else if (command === "s") savedCol = col;
-        else if (command === "u" && savedCol !== undefined) moveTo(savedCol);
+        else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
         else if ("CDGHf".includes(command!)) {
           if ("CDG".includes(command!)) plainParts = undefined;
@@ -1366,7 +1406,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
           terminator?.[0] === ESC ? terminator.index : terminator ? end.lastIndex : line.length;
       } else if (esc) {
         if (replayEdits && introducer === "7") savedCol = col;
-        else if (replayEdits && introducer === "8" && savedCol !== undefined) moveTo(savedCol);
+        else if (replayEdits && introducer === "8") restoreColumn();
         const escapeStart = introducerIndex - 1;
         const size = escapeLength(line, escapeStart);
         index = size === -1 ? line.length : escapeStart + size;

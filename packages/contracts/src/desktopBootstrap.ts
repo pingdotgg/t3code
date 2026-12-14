@@ -6,6 +6,8 @@ import { PortSchema, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts
 export const SERVER_EXIT_CODE_STATE_DIR_OWNED = 78;
 // A server the managed policy refused, so the desktop app blames the policy rather than the release.
 export const SERVER_EXIT_CODE_MANAGED_POLICY = 77;
+// The bundled server rejected the database's migration history. Retrying the same build cannot help.
+export const SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE = 76;
 
 export const DesktopBackendBootstrap = Schema.Struct({
   mode: Schema.Literal("desktop"),

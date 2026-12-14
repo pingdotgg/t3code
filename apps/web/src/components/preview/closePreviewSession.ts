@@ -39,14 +39,15 @@ export async function closePreviewSession<E>(
     readEnvironmentHasDesktopBrowser(primaryEnvironmentId),
     input.snapshot,
   );
+  let fallbackTabId: string | undefined;
   if (keepMounted) markPreviewSessionClosing(input.threadRef, input.tabId);
-  else beginPreviewSessionClose(input.threadRef, input.tabId);
+  else fallbackTabId = beginPreviewSessionClose(input.threadRef, input.tabId);
   const result = await input.closePreview({
     environmentId: input.threadRef.environmentId,
     input: { threadId: input.threadRef.threadId, tabId: input.tabId },
   });
   if (result._tag === "Failure") {
-    cancelPreviewSessionClose(input.threadRef, input.snapshot, input.tabId);
+    cancelPreviewSessionClose(input.threadRef, input.snapshot, input.tabId, fallbackTabId);
     return result;
   }
   if (keepMounted) beginPreviewSessionClose(input.threadRef, input.tabId);

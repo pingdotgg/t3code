@@ -519,6 +519,10 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
   return { thread: page.thread, items };
 });
 
+// After a reconnect, the provider's withdrawn draft can sort after the reply that replaced it.
+const isWithdrawnReply = (item: OrchestratorMcpThreadTimelineItem) =>
+  item.type === "assistant_message" && item.status === "cancelled" && item.text === "";
+
 /**
  * The latest `count` user and assistant messages, oldest first. Positions
  * count every timeline item, so the read starts near the end and widens
@@ -534,6 +538,7 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
     { threadId, limit: 1, runLimit: 1 },
     OrchestratorMcpThreadReadResult,
   );
+  if (count === 0) return { thread, messages: [] };
   let messages: Array<OrchestratorMcpThreadTimelineItem> = [];
   // The newest window has no upper bound, so items added since the first
   // read are still shown.
@@ -563,6 +568,7 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
         ...page.items.filter(
           (item) =>
             (item.type === "user_message" || item.type === "assistant_message") &&
+            !isWithdrawnReply(item) &&
             (end === undefined || item.position < end),
         ),
       );
@@ -618,7 +624,10 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
     threadId,
     type === "assistant_message" ? "messages" : "activity",
   );
-  const item = items.findLast((candidate) => candidate.runId === runId && candidate.type === type);
+  const item = items.findLast(
+    (candidate) =>
+      candidate.runId === runId && candidate.type === type && !isWithdrawnReply(candidate),
+  );
   return item === undefined ? null : yield* readFullText(tools, threadId, item);
 });
 

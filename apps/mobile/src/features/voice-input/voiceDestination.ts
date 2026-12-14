@@ -94,6 +94,15 @@ const native = requireOptionalNativeModule<{
 }>("T3VoiceTranscription");
 export const hasEnvironmentVoiceCapture = typeof native?.decodeRecording === "function";
 
+export function decodeRecording(uri: string) {
+  if (!native?.decodeRecording)
+    throw new VoiceTranscriptionError({
+      code: "unavailable",
+      message: m(msg("Update T3 Code to transcribe on an environment.")),
+    });
+  return native.decodeRecording(uri);
+}
+
 const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>
   Atom.family((id: EnvironmentId) =>
     Atom.make((get) => {
@@ -139,6 +148,7 @@ export function runSpeech<A, E>(
     { signal },
   );
 }
+
 /** The granted environment's connection while it can load a local speech model. */
 export const voicePrewarmConnectionAtom = Atom.make((get) => {
   const grant = get(voiceGrantAtom);
@@ -148,8 +158,12 @@ export const voicePrewarmConnectionAtom = Atom.make((get) => {
 });
 
 /** Loads the granted environment's model while a composer's mic is on screen. */
-export function prewarmVoiceDestination(prepared: PreparedConnection) {
-  prewarmEnvironmentSpeech(prepared, (effect) => runSpeech(effect));
+export function prewarmVoiceDestination(prepared: PreparedConnection, canStart: () => boolean) {
+  prewarmEnvironmentSpeech(
+    prepared,
+    (effect) => runSpeech(effect),
+    () => canStart() && appAtomRegistry.get(voicePrewarmConnectionAtom) === prepared,
+  );
 }
 
 function environmentTranscriber(
@@ -188,14 +202,7 @@ function environmentTranscriber(
           )
         : "auto";
     },
-    decode: (uri) => {
-      if (!native?.decodeRecording)
-        throw new VoiceTranscriptionError({
-          code: "unavailable",
-          message: m(msg("Update T3 Code to transcribe on an environment.")),
-        });
-      return native.decodeRecording(uri);
-    },
+    decode: decodeRecording,
     upload: async (pcm, signal) =>
       (
         await runSpeech(

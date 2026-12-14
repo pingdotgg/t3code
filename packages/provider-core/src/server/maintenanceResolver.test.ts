@@ -1347,6 +1347,120 @@ it.layer(
     }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "prefers a brew wrapper on PATH only when it owns the keg's prefix",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-homebrew-wrapper-brew");
+        const kegBrewPath = NodePath.join(tempDir, "bin", "brew");
+        writeExecutable(kegBrewPath);
+        const wrapperDir = NodePath.join(tempDir, "wrapper");
+        const wrapperBrewPath = NodePath.join(wrapperDir, "brew");
+        writeExecutable(wrapperBrewPath);
+        const kegBinary = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0", "bin", "tool");
+        writeExecutable(kegBinary);
+
+        const resolveWithWrapperPrefix = (wrapperPrefix: string) =>
+          resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+            binaryPath: kegBinary,
+            env: { PATH: wrapperDir },
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              stdoutSpawner((command, args) =>
+                args[0] === "--prefix"
+                  ? `${command === wrapperBrewPath ? wrapperPrefix : tempDir}\n`
+                  : "{}",
+              ),
+            ),
+          );
+
+        expect((yield* resolveWithWrapperPrefix(tempDir)).update?.executable).toBe(wrapperBrewPath);
+        expect((yield* resolveWithWrapperPrefix("/elsewhere")).update?.executable).toBe(
+          kegBrewPath,
+        );
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "finds a Homebrew release that local metadata has not fetched yet",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-homebrew-stale-metadata");
+        writeExecutable(NodePath.join(tempDir, "bin", "brew"));
+        const kegBinary = NodePath.join(tempDir, "Caskroom", "package-tool", "1.0.0", "tool");
+        writeExecutable(kegBinary);
+        // Like Homebrew, `brew info` reads cached metadata; only `brew update` refreshes it.
+        let metadataRefreshed = false;
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          packageToolUpdate,
+          { binaryPath: kegBinary, env: { PATH: "" } },
+        ).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner((_command, args) => {
+              if (args[0] === "--prefix") return `${tempDir}\n`;
+              if (args[0] === "update") {
+                metadataRefreshed = true;
+                return "";
+              }
+              const version = metadataRefreshed ? "1.1.0" : "1.0.0";
+              return JSON.stringify({ formulae: [], casks: [{ version }] });
+            }),
+          ),
+        );
+
+        // A status probe only reads; the refresh an explicit check runs is what fetches.
+        expect(yield* capabilities.lookupLatestVersion!).toBe("1.0.0");
+        expect(metadataRefreshed).toBe(false);
+        yield* capabilities.refreshLatestVersionSource!.run;
+        expect(yield* capabilities.lookupLatestVersion!).toBe("1.1.0");
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "shares one Homebrew refresh between kegs and skips it when auto-update is off",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-homebrew-refresh-opt-out");
+        writeExecutable(NodePath.join(tempDir, "bin", "brew"));
+        const subcommands: Array<string | undefined> = [];
+        let brewConfig = "HOMEBREW_PREFIX: /opt/homebrew\n";
+        const resolveKeg = (name: string) => {
+          const kegBinary = NodePath.join(tempDir, "Caskroom", name, "1.0.0", "tool");
+          writeExecutable(kegBinary);
+          return resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+            binaryPath: kegBinary,
+            env: { PATH: "" },
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              stdoutSpawner((_command, args) => {
+                if (args[0] === "--prefix") return `${tempDir}\n`;
+                subcommands.push(args[0]);
+                return args[0] === "config" ? brewConfig : "";
+              }),
+            ),
+          );
+        };
+        const refresh = (yield* resolveKeg("package-tool")).refreshLatestVersionSource!;
+        // Both kegs take the same update lock, so an explicit check runs one refresh for them.
+        expect((yield* resolveKeg("other-tool")).refreshLatestVersionSource!.key).toBe(refresh.key);
+
+        yield* refresh.run;
+        expect(subcommands).toEqual(["config", "update"]);
+
+        // Set in the environment or in brew.env, Homebrew's own opt-out shows up here.
+        brewConfig += "HOMEBREW_NO_AUTO_UPDATE: set\n";
+        subcommands.length = 0;
+        yield* refresh.run;
+        expect(subcommands).toEqual(["config"]);
+      }),
+  );
+
   it.effect("resolves again after the first read is interrupted", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
