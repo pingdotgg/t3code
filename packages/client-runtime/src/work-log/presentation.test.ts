@@ -269,6 +269,48 @@ describe("summarizeToolGroup read counts", () => {
   });
 });
 
+describe("summarizeToolGroup Claude tools", () => {
+  const call = (id: string, toolName: string): WorkLogPresentationEntry => ({
+    id,
+    createdAt: "2026-11-27T00:00:00.000Z",
+    label: toolName,
+    tone: "tool",
+    itemType: "dynamic_tool",
+    toolTitle: toolName,
+    toolLifecycleStatus: "completed",
+    structuredPayload: {
+      id: TurnItemId.make(id),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: null,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-11-27T00:00:00.000Z"),
+      type: "dynamic_tool",
+      toolName,
+      input: {},
+    },
+  });
+
+  it("names each tool's calls together instead of counting them as other actions", () => {
+    expect(
+      summarizeToolGroup([
+        call("t1", "TaskCreate"),
+        call("a", "advisor"),
+        call("t2", "TaskCreate"),
+        call("t3", "TaskCreate"),
+      ]).summary,
+    ).toBe("Added 3 tasks and asked advisor");
+  });
+});
+
 describe("summarizeToolGroup follow-on clauses", () => {
   const entry = (id: string, itemType: "command_execution" | "file_search", title: string) =>
     ({

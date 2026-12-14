@@ -741,7 +741,7 @@ function itemSummary(
   if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
   const title =
     (item.type === "dynamic_tool"
-      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
+      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve, itemLifecycleStatus(item))
       : undefined) ?? item.title?.trim();
   if (item.type === "subagent")
     return formatSubagentDisplayTitle(title || resolve(msg("Subagent")));
