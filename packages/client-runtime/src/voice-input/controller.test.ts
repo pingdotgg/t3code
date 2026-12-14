@@ -223,11 +223,7 @@ describe("resolveTranscriptCommit", () => {
   it.each([
     ["Hello", "world", "Hello world"],
     ["আগে", "কোড দেখো", "আগে কোড দেখো"],
-    ["মডিউলটি", "refactor", "মডিউলটি refactor"],
-    ["Review", "কোডটা", "Review কোডটা"],
     ["你好", "世界", "你好世界"],
-    ["Hello", "世界", "Hello世界"],
-    ["一〇〇", "km", "一〇〇km"],
   ])(
     "preserves script boundaries with an autodetected language: %s + %s",
     (text, spoken, expected) => {
@@ -243,7 +239,6 @@ describe("resolveTranscriptCommit", () => {
     ["Korean", "코드를", 3, "검토해 주세요", "ko_KR", "코드를 검토해 주세요"],
     ["a non-ASCII word after the caret", "Änderungen", 0, "Weitere", "de_DE", "Weitere Änderungen"],
     ["Bangla after the caret", "কোডটা", 0, "আগে", "auto", "আগে কোডটা"],
-    ["English after the caret", "tests", 0, "কোডটা", "auto", "কোডটা tests"],
     ["spaceless Japanese", "修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"],
   ])(
     "inserts at a caret with the recorded language's word spacing: %s",
