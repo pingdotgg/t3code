@@ -1105,10 +1105,12 @@ const make = Effect.gen(function* () {
     ]);
     const steerableRun = latestSteerableRun(target);
     // Early exits only; the orchestrator decides again under the thread lock.
+    if (steerableRun === undefined) return false;
+    const turns = providerTurnCapabilities(target, steerableRun);
     if (
-      steerableRun === undefined ||
+      turns?.supportsActiveSteering !== true ||
+      turns.activeSteeringInterruptsTools === true ||
       target.runtimeRequests.some((request) => request.status === "pending") ||
-      providerTurnCapabilities(target, steerableRun)?.supportsActiveSteering !== true ||
       !(yield* isProviderInstanceEnabledForProject({
         projectId: target.thread.projectId,
         instanceId: steerableRun.providerInstanceId,
