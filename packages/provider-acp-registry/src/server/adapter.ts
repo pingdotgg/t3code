@@ -134,6 +134,29 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   });
 }
 
+/**
+ * Per-turn usage flavor for the agents whose PromptResponse.usage counters a live probe has
+ * verified. glm-acp-agent reports per-turn counters; Kilo Code does too, and its counters
+ * leave cache reads out of input and reasoning out of output, so it also takes the
+ * gemini-shaped mapping.
+ */
+export function acpRegistryPromptUsageFlavor(
+  settings: AcpRegistrySettings,
+): Pick<AcpAdapterV2Flavor, "reportsPerTurnPromptUsage" | "geminiPromptUsage"> {
+  const registryAgentId = settings.source === "local" ? "" : settings.agentId;
+  const commandName = settings.commandPath.split(/[\\/]/).pop() ?? "";
+  const isGlm =
+    registryAgentId === "glm-acp-agent" ||
+    (settings.source === "local" && /^glm(?:-acp-agent)?(\.exe|\.cmd)?$/i.test(commandName));
+  const isKilo =
+    registryAgentId === "kilo" ||
+    (settings.source === "local" && /^kilo(\.exe|\.cmd)?$/i.test(commandName));
+  return {
+    ...(isGlm || isKilo ? { reportsPerTurnPromptUsage: true } : {}),
+    ...(isKilo ? { geminiPromptUsage: true } : {}),
+  };
+}
+
 function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterV2Options,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
@@ -231,12 +254,6 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       /^(?:factory-)?droid(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
-  const isGlm =
-    registryAgentId === "glm-acp-agent" ||
-    (options.settings.source === "local" &&
-      /^glm(?:-acp-agent)?(\.exe|\.cmd)?$/i.test(
-        options.settings.commandPath.split(/[\\/]/).pop() ?? "",
-      ));
   const isVibe =
     registryAgentId === "mistral-vibe" ||
     (options.settings.source === "local" &&
@@ -285,8 +302,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
         : isOpenCode
           ? { extractElicitationForm: extractOpenCodeElicitationForm }
           : {}),
-    // glm-acp-agent is the one agent whose per-turn usage a live probe has verified.
-    ...(isGlm ? { reportsPerTurnPromptUsage: true } : {}),
+    ...acpRegistryPromptUsageFlavor(options.settings),
     ...(watchKimiPromptOutcome === undefined
       ? {}
       : {
