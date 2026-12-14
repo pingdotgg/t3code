@@ -26,7 +26,17 @@ function decodedHeading(node: PhrasingContent, source: string): string {
 }
 
 function* planHeadings(lines: readonly string[]) {
-  for (const node of planParser.parse(lines.join("\n")).children) {
+  const first = lines[0] ?? "";
+  // Only link references can need later definitions in an ATX title. The body
+  // handles ATX summaries itself, but an underlined Summary needs the parser.
+  const titleOnly =
+    headingText(first) &&
+    !first.includes("[") &&
+    lines
+      .find((line, index) => index > 0 && line.trim())
+      ?.trim()
+      .toLowerCase() !== "summary";
+  for (const node of planParser.parse(titleOnly ? first : lines.join("\n")).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
     const end = node.position.end.line - 1;
