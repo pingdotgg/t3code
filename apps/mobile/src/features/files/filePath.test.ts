@@ -9,7 +9,13 @@ import {
 
 describe("resolveFileLinkPath", () => {
   it.each([
-    ["/home/maria/project", "~/.agents/AGENTS.md", "/home/maria/.agents/AGENTS.md", "/home/maria"],
+    ["/home/maria/project", "~/.agents/AGENTS.md", "/home/maria/.agents/AGENTS.md"],
+    [
+      "/home/acme/maria/project",
+      "~/.agents/AGENTS.md",
+      "/home/acme/maria/.agents/AGENTS.md",
+      "/home/acme/maria",
+    ],
     ["C:\\Users\\maria\\project", "~\\.agents\\AGENTS.md", "C:\\Users\\maria\\.agents\\AGENTS.md"],
   ])("expands a home link from %s", (cwd, path, expected, home?: string) => {
     expect(resolveFileLinkPath(cwd, path, home)).toBe(expected);

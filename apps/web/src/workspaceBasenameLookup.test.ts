@@ -74,7 +74,6 @@ describe("agentWorkingDirectories", () => {
       })),
       { sourceThreadId: "thread", sourceItemId: `item-${commands.length}` },
       "/home/user/project",
-      "/home/user",
     );
 
   it("lists the folders commands above the reply changed into, the latest first", () => {

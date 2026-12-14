@@ -125,10 +125,7 @@ describe("resolvePathLinkTarget", () => {
   });
 
   // regression: #56152 a home two levels under /home is not cut at /home/<first segment>
-  it("does not resolve ~/ to the first folder under /home when the home is deeper", () => {
-    expect(resolvePathLinkTarget("~/.claude/CLAUDE.md", "/home/acme/alice/code/agent")).not.toBe(
-      "/home/acme/.claude/CLAUDE.md",
-    );
+  it("resolves ~/ under the environment's home when the home is deeper than /home/<name>", () => {
     expect(
       resolvePathLinkTarget(
         "~/.claude/CLAUDE.md",

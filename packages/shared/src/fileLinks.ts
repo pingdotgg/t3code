@@ -104,6 +104,11 @@ function inferHomeFromCwd(cwd: string): string | undefined {
     return `/Users/${posixUser[1]}`;
   }
 
+  const posixHome = cwd.match(/^\/home\/([^/]+)/);
+  if (posixHome?.[1]) {
+    return `/home/${posixHome[1]}`;
+  }
+
   if (cwd === "/root" || cwd.startsWith("/root/")) {
     return "/root";
   }
@@ -117,8 +122,8 @@ function inferHomeFromCwd(cwd: string): string | undefined {
 }
 
 /**
- * `~/rest` under `home`, the environment's own home folder. Without it, under the one `cwd` names,
- * or undefined: a `/home/...` cwd cannot say whether the home is `/home/acme` or `/home/acme/alice`.
+ * `~/rest` under `home`, the environment's own home folder. Older servers do not send it; then the
+ * home is guessed from `cwd`, which cuts a nested home such as `/home/acme/alice` to `/home/acme`.
  */
 export function expandHomePath(path: string, cwd: string, home?: string): string | undefined {
   home ||= inferHomeFromCwd(cwd);
