@@ -73,11 +73,19 @@ const encodeSettingsFingerprint = (value: unknown) => JSON.stringify(value);
 const LIMIT_FAILURE_WINDOW_MS = 10 * 60_000;
 const MAX_CAPACITY_WAIT_MS = 5 * 60 * 60_000;
 
-/** Limit recovery will resume this failed run on its own account once the limit resets. */
-const resumesAtReset = (thread: OrchestrationV2ThreadShell) =>
-  thread.limitRecovery?.autoResume === true &&
-  thread.limitRecovery.runId === thread.latestRunId &&
-  thread.limitRecovery.resetAt === thread.usageLimitResetAt;
+/** The limit-recovery choice for this failed run's reset, if one was made. */
+const recoveryOf = (thread: OrchestrationV2ThreadShell) => {
+  const recovery = thread.limitRecovery;
+  return recovery != null &&
+    recovery.runId === thread.latestRunId &&
+    recovery.resetAt === thread.usageLimitResetAt
+    ? recovery
+    : null;
+};
+
+/** Armed by a recovery sweep (`limitRecoveryCommand`), not by a person or Stop. */
+const sweepArmed = (recovery: { readonly requestId?: string | undefined }) =>
+  recovery.requestId?.startsWith("limit-arm:") === true;
 
 interface Move {
   readonly runId: RunId;
@@ -243,21 +251,36 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   // Limit recovery owns the wait: it resumes at the reset, shows the wait, and Stop disarms it.
   const waitForReset = Effect.fnUntraced(function* (
     thread: OrchestrationV2ThreadShell,
+    settings: ServerSettingsData,
     nowMs: number,
   ) {
-    const arm = limitRecoveryCommand(thread, true, nowMs);
-    if (arm?.type !== "thread.metadata.update" || arm.limitRecovery == null) return;
-    yield* engine
-      .autoArmLimitRecovery({
-        commandId: arm.commandId,
-        threadId: arm.threadId,
-        limitRecovery: arm.limitRecovery,
-      })
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("placement.limit-arm-failed", { threadId: thread.id, cause }),
-        ),
-      );
+    const recovery = recoveryOf(thread);
+    const command = limitRecoveryCommand(
+      { ...thread, limitRecovery: null },
+      true,
+      nowMs,
+      settings.snoozeLimitedThreads,
+    );
+    if (command?.type !== "thread.metadata.update" || command.limitRecovery == null) return;
+    const { commandId, limitRecovery } = command;
+    const armed = Effect.gen(function* () {
+      if (recovery === null) {
+        yield* engine.autoArmLimitRecovery({ commandId, threadId: thread.id, limitRecovery });
+      } else if (recovery.snooze === true && !recovery.autoResume && sweepArmed(recovery)) {
+        // With auto-resume off, the recovery sweep armed a snooze that never resumes.
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`placement-${commandId}`),
+          threadId: thread.id,
+          limitRecovery: { runId: recovery.runId, resetAt: recovery.resetAt, autoResume: true },
+        });
+      }
+    });
+    yield* armed.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement.limit-arm-failed", { threadId: thread.id, cause }),
+      ),
+    );
   });
 
   const restartRefusalReason = Effect.fnUntraced(function* (
@@ -641,10 +664,14 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       });
       return false;
     }
-    if (outcome.type === "waiting_for_reset") yield* waitForReset(thread, nowMs);
+    if (outcome.type === "waiting_for_reset") yield* waitForReset(thread, settings, nowMs);
+    if (outcome.type !== "restart") return false;
+    // Limit recovery resumes it on this account, or a person chose not to.
+    const recovery = recoveryOf(thread);
     if (
-      outcome.type !== "restart" ||
-      (sameEntry(outcome.to, thread.modelSelection) && resumesAtReset(thread))
+      sameEntry(outcome.to, thread.modelSelection) &&
+      recovery !== null &&
+      (recovery.autoResume || !sweepArmed(recovery))
     ) {
       return false;
     }
@@ -881,7 +908,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           resetAtMs: Date.parse(thread.usageLimitResetAt ?? ""),
         })
       ) {
-        yield* waitForReset(thread, nowMs);
+        yield* waitForReset(thread, settings, nowMs);
         continue;
       }
 

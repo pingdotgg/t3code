@@ -852,6 +852,40 @@ describe("local placement worker", () => {
     }),
   );
 
+  it.effect("turns the recovery sweep's snooze for a near reset into a resume", () =>
+    Effect.gen(function* () {
+      const failedAt = 1_000_000;
+      const resetAt = DateTime.formatIso(DateTime.makeUnsafe(failedAt + 10 * 60_000));
+      const { worker, dispatched, arms } = yield* harness({
+        thread: profileThread({
+          status: "failed",
+          activityRunStatus: undefined,
+          activeRunId: null,
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: resetAt,
+          latestRunCompletedAt: DateTime.makeUnsafe(failedAt),
+          limitRecovery: {
+            runId: "run-active",
+            resetAt,
+            autoResume: false,
+            snooze: true,
+            requestId: "limit-arm:thr-q",
+          },
+        }),
+        settings: { ...codingSettings(), snoozeLimitedThreads: true },
+        nowMs: () => failedAt + 1_000,
+      });
+      yield* worker.sweep();
+      expect(arms).toHaveLength(0);
+      expect(dispatched).toEqual([
+        expect.objectContaining({
+          type: "thread.metadata.update",
+          limitRecovery: { runId: "run-active", resetAt, autoResume: true },
+        }),
+      ]);
+    }),
+  );
+
   it.effect("asks for a usage reading while it holds a refusal a reading could end", () =>
     Effect.gen(function* () {
       let now = Date.parse("2026-11-21T18:10:00.000Z");
@@ -1353,6 +1387,30 @@ describe("delegate auto-restart", () => {
         yield* worker.sweep();
         expect(dispatched).toHaveLength(0);
       }),
+  );
+
+  it.effect("does not restart a delegate on its account after a person cancelled its resume", () =>
+    Effect.gen(function* () {
+      const resetAt = DateTime.formatIso(DateTime.makeUnsafe(failedAt + 10 * 60_000));
+      const { worker, dispatched } = yield* harness({
+        thread: delegate({
+          lastErrorClass: "usage_limit",
+          lastError: null,
+          usageLimitResetAt: resetAt,
+          limitRecovery: {
+            runId: "run-fail-1",
+            resetAt,
+            autoResume: false,
+            snooze: false,
+            requestId: "cancel-resume",
+          },
+        }),
+        settings: codingSettings(),
+        nowMs: () => failedAt + 11 * 60_000,
+      });
+      yield* worker.sweep();
+      expect(dispatched).toHaveLength(0);
+    }),
   );
 
   it.effect("hands a delegate's usage limit to its parent when no other account takes it", () =>
