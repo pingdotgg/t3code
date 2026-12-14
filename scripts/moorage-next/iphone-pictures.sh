@@ -114,6 +114,8 @@ for runtime in sorted(runtimes, key=lambda r: [int(n) for n in re.findall(r"\d+"
   if [ "$name" = iphone ]; then tap "Back"; fi
   tap "Milestones"
   picture "3-milestones"
+  tap "Share a trip"
+  picture "4-milestone"
   xcrun simctl shutdown "$udid"
 }
 

@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import {
   isOpenWork,
   type Milestone,
@@ -103,6 +104,7 @@ export function MilestoneRowView({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={`${milestone.title}, ${done} of ${members.length} done`}
       onPress={onPress}
       className="flex-row items-center gap-3 px-4 active:bg-row-hover"
     >

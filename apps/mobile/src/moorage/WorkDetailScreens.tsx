@@ -43,7 +43,10 @@ function Page({
         onBack={layout.usesSplitView ? undefined : goBack}
       />
       <ScreenContent>
-        <NativeScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+        <NativeScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={{ paddingBottom: 24 }}
+        >
           {children}
         </NativeScrollView>
         {action ? (
