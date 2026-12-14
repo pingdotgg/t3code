@@ -14225,5 +14225,16 @@
   "6e597eeb80483dda": "Editar a partir daqui",
   "a68d5d74846411f7": "Compactar contexto",
   "5140d02126c7be94": ["Janela de contexto: ", ["used"], " tokens usados"],
-  "2d6b69433d8adfb7": ["Janela de contexto: ", ["percentage"], " usada"]
+  "2d6b69433d8adfb7": ["Janela de contexto: ", ["percentage"], " usada"],
+  "bc180ba81f137d59": "Atualização disponível",
+  "a9d73a1807a251bd": [
+    "A versão ",
+    ["version"],
+    " está disponível. Baixar o APK? Abra-o quando o download terminar para instalar."
+  ],
+  "2efa6624aa4c15b6": [
+    "A versão ",
+    ["version"],
+    " não é um build do fork, então não pode verificar atualizações."
+  ]
 }

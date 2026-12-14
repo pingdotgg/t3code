@@ -14098,5 +14098,16 @@
   "6e597eeb80483dda": "Redigera härifrån",
   "a68d5d74846411f7": "Komprimera kontext",
   "5140d02126c7be94": ["Kontextfönster: ", ["used"], " tokens använda"],
-  "2d6b69433d8adfb7": ["Kontextfönster: ", ["percentage"], " använt"]
+  "2d6b69433d8adfb7": ["Kontextfönster: ", ["percentage"], " använt"],
+  "bc180ba81f137d59": "Uppdatering tillgänglig",
+  "a9d73a1807a251bd": [
+    "Version ",
+    ["version"],
+    " är tillgänglig. Vill du ladda ned APK-filen? Öppna den när nedladdningen är klar för att installera den."
+  ],
+  "2efa6624aa4c15b6": [
+    "Version ",
+    ["version"],
+    " är inte en fork-build och kan därför inte söka efter uppdateringar."
+  ]
 }

@@ -1,7 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Updates from "expo-updates";
 // Metro namespace imports evaluate unrelated React Native getters, including unavailable native modules.
-import { AppState } from "react-native";
+import { AppState, Linking, Platform } from "react-native";
 import { msg } from "gt-react-native";
 
 import {
@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { m } from "../../i18n/messages";
+import { findNewerForkApk } from "./fork-apk-updates";
 
 export type AppUpdateCheckState =
   | "idle"
@@ -89,10 +90,17 @@ const UPDATE_CHECK_UNAVAILABLE_ERROR_CODES = new Set([
   "ERR_UPDATES_DISABLED",
 ]);
 let appUpdateCheckInFlight: AppUpdateCheckInFlight | undefined;
+let offeredForkApkVersion: string | undefined;
 
 /** Expo's development launcher reports updates as enabled even though its OTA APIs reject. */
 export function isAppUpdateCheckAvailable(client: Pick<AppUpdateClient, "isEnabled"> = Updates) {
-  return client.isEnabled && !(typeof __DEV__ !== "undefined" && __DEV__);
+  return (
+    (client.isEnabled || usesForkApkUpdates(client)) && !(typeof __DEV__ !== "undefined" && __DEV__)
+  );
+}
+
+function usesForkApkUpdates(client: Pick<AppUpdateClient, "isEnabled">): boolean {
+  return !client.isEnabled && Platform.OS === "android";
 }
 
 export function registerHiddenUpdateTap(count: number): {
@@ -147,7 +155,7 @@ export async function runAppUpdateCheck(options: AppUpdateCheckOptions = {}): Pr
   // Publish the operation before any state listener can synchronously re-enter.
   appUpdateCheckInFlight = inFlight;
 
-  const execution = performAppUpdateCheck(client, {
+  const checkOptions: AppUpdateCheckOptions = {
     applyMode: options.applyMode,
     deferral: options.deferral,
     environment: options.environment,
@@ -159,7 +167,10 @@ export async function runAppUpdateCheck(options: AppUpdateCheckOptions = {}): Pr
       progress.state = state;
       notifyListeners(stateListeners, state);
     },
-  });
+  };
+  const execution = usesForkApkUpdates(client)
+    ? performForkApkUpdateCheck(checkOptions)
+    : performAppUpdateCheck(client, checkOptions);
   void execution.then(deferred.resolve, deferred.reject);
 
   try {
@@ -267,6 +278,51 @@ async function performAppUpdateCheck(
 
   setState("ready");
   armDeferredAppUpdateInstall(client, environment, deferral);
+}
+
+async function performForkApkUpdateCheck(options: AppUpdateCheckOptions): Promise<void> {
+  const setState = options.onStateChange ?? (() => {});
+  setState("checking");
+  const check = await settlePromise(async () => {
+    const { nativeApplicationVersion } = await import("expo-application");
+    return findNewerForkApk(nativeApplicationVersion ?? "");
+  });
+  if (check._tag === "Failure") {
+    reportUpdateFailure(check, m(msg("Could not check for updates.")), options.onFailure);
+    setState("idle");
+    return;
+  }
+  const apk = check.value;
+  if (apk === null) {
+    setState("current");
+    return;
+  }
+  setState("idle");
+  if (options.applyMode !== "immediate" && offeredForkApkVersion === apk.version) return;
+  offeredForkApkVersion = apk.version;
+  const download = await settlePromise(() => confirmForkApkDownload(apk.version));
+  if (download._tag !== "Success" || !download.value) return;
+  const opened = await settlePromise(() => Linking.openURL(apk.downloadUrl));
+  if (opened._tag === "Failure") {
+    reportUpdateFailure(opened, m(msg("Could not open link")), options.onFailure);
+  }
+}
+
+async function confirmForkApkDownload(version: string): Promise<boolean> {
+  const Dialog = await import("../../components/ui/Dialog");
+  return new Promise<boolean>((resolve) => {
+    Dialog.alert(
+      m(msg("Update available")),
+      m(
+        msg`Version ${{ version }} is available. Download the APK? Open it when the download finishes to install it.`,
+      ),
+      [
+        { onPress: () => resolve(false), style: "cancel", text: m(msg("Later")) },
+        { onPress: () => resolve(true), text: m(msg({ context: "verb" })`Download`) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
 }
 
 type AppUpdateInstallOutcome = "installed" | "flush-failed" | "restart-failed";

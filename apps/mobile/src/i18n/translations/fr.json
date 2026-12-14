@@ -14286,5 +14286,16 @@
   "6e597eeb80483dda": "Modifier à partir d’ici",
   "a68d5d74846411f7": "Compacter le contexte",
   "5140d02126c7be94": ["Fenêtre de contexte : ", ["used"], " tokens utilisés"],
-  "2d6b69433d8adfb7": ["Fenêtre de contexte : ", ["percentage"], " utilisée"]
+  "2d6b69433d8adfb7": ["Fenêtre de contexte : ", ["percentage"], " utilisée"],
+  "bc180ba81f137d59": "Mise à jour disponible",
+  "a9d73a1807a251bd": [
+    "La version ",
+    ["version"],
+    " est disponible. Télécharger l’APK ? Ouvrez-le une fois le téléchargement terminé pour l’installer."
+  ],
+  "2efa6624aa4c15b6": [
+    "La version ",
+    ["version"],
+    " n’est pas un build du fork, elle ne peut donc pas rechercher de mises à jour."
+  ]
 }
