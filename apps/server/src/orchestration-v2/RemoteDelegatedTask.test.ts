@@ -334,13 +334,14 @@ it.effect("keeps a remotely delegated worker open until its restart continuation
       title: "Parent",
     });
     const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-    const effectId = `effect:restart-continuation:${runId}`;
+    const continuationId = RunId.make("run:continuation");
+    const effectId = `effect:restart-continuation:${continuationId}`;
     yield* outbox.enqueue([
       {
         id: effectId,
         commandId: CommandId.make("command:restart-prepare"),
         threadId,
-        request: { type: "provider-runtime.continue", sourceRunId: runId },
+        request: { type: "provider-runtime.continue", sourceRunId: continuationId },
       },
     ]);
     const now = yield* DateTime.now;
@@ -353,6 +354,25 @@ it.effect("keeps a remotely delegated worker open until its restart continuation
           runId,
           occurredAt: now,
           payload: { ...run, status: "cancelled", completedAt: now },
+        },
+        // A second restart cancelled the continuation before its provider started.
+        {
+          id: EventId.make("event:second-shutdown"),
+          type: "run.updated",
+          threadId,
+          runId: continuationId,
+          occurredAt: now,
+          payload: {
+            ...run,
+            id: continuationId,
+            ordinal: 2,
+            userMessageId: MessageId.make("message:continuation"),
+            rootNodeId: null,
+            restartContinuationOfRunId: runId,
+            status: "cancelled",
+            startedAt: null,
+            completedAt: now,
+          },
         },
       ],
     });
