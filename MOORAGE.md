@@ -102,7 +102,9 @@ than a server built from source.
 A server started by its service launcher (`t3 service install`) looks for a newer release every ten
 minutes and installs it once no agent is working. The launcher backs the database up, tries the new
 version, and goes back to the old version and data if it does not start; that release is then not
-tried again. **Settings > Maintenance > Update Moorage Next automatically** turns this off.
+tried again. **Settings > Maintenance > Update Moorage Next automatically** turns this off. Only a
+server installed from a release updates itself: one built from source has `package.json`'s version,
+which belongs to T3 Code's stable track, and no release is published on that track here.
 
 - To withdraw a bad release, delete it on GitHub. Servers that already run it stay on it until a newer
   one is published, so publish a fix.

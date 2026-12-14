@@ -3,10 +3,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpClient } from "effect/http";
 
+import { ServerSelfUpdateError } from "@t3tools/contracts";
 import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -65,6 +67,40 @@ export const layer = Layer.effectDiscard(
       Effect.map((busy) => !busy),
     );
 
+    // The update checks the downloaded release against the database before it stops the server, which
+    // takes long enough for an agent to start. "installing" is reported right before the stop.
+    const installUnlessBusy = Effect.fn("AutomaticUpdates.installUnlessBusy")(function* (
+      targetVersion: string,
+    ) {
+      const stopped = yield* Ref.make(false);
+      return yield* selfUpdate
+        .update({ targetVersion }, (stage) =>
+          stage !== "installing"
+            ? Effect.void
+            : Effect.gen(function* () {
+                if (yield* idle.pipe(Effect.orElseSucceed(() => false))) {
+                  yield* Effect.logInfo("Installing a newer release by itself.", {
+                    currentVersion,
+                    targetVersion,
+                  });
+                  return;
+                }
+                yield* Ref.set(stopped, true);
+                return yield* new ServerSelfUpdateError({ reason: "An agent started working." });
+              }),
+        )
+        .pipe(
+          Effect.as(true),
+          Effect.catchIf(
+            () => true,
+            (error) =>
+              Ref.get(stopped).pipe(
+                Effect.flatMap((busy) => (busy ? Effect.succeed(false) : Effect.fail(error))),
+              ),
+          ),
+        );
+    });
+
     const check = Effect.gen(function* () {
       if (!(yield* enabled)) return;
       const targetVersion = yield* resolveNewestVersion(cliReleaseChannelOf(currentVersion)).pipe(
@@ -72,19 +108,15 @@ export const layer = Layer.effectDiscard(
       );
       if (compareExactServiceVersions(targetVersion, currentVersion) <= 0) return;
       if (yield* alreadyFailed(targetVersion)) return;
-      // Downloaded first, so nothing can start working between the last look and the restart
-      // while a download runs.
+      // Downloaded first, so the wait for the agents is all that is left.
       yield* selfUpdate.update({ targetVersion, stageOnly: true });
-      for (let poll = 0; !(yield* idle); poll += 1) {
-        if (poll === IDLE_POLLS) return;
+      for (let poll = 0; poll < IDLE_POLLS; poll += 1) {
+        if (yield* idle) {
+          if (!(yield* enabled)) return;
+          if (yield* installUnlessBusy(targetVersion)) return;
+        }
         yield* Effect.sleep(IDLE_POLL_INTERVAL);
       }
-      if (!(yield* enabled)) return;
-      yield* Effect.logInfo("Installing a newer release by itself.", {
-        currentVersion,
-        targetVersion,
-      });
-      yield* selfUpdate.update({ targetVersion });
     }).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Automatic update check failed", { cause })),
     );
