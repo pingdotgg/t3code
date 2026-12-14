@@ -104,6 +104,7 @@ const MAX_GIT_FILE_BYTES = 1024 * 1024;
 // Reads run concurrently, so each phase waits one deadline per batch of this
 // many blocked files rather than one per blocked file.
 const GIT_FILE_READ_CONCURRENCY = 16;
+const DISCOVERY_STAT_CONCURRENCY = 16;
 // A blocked path is skipped for a while, then read again in case it was fixed.
 const BLOCKED_GIT_FILE_RETRY_MS = 5 * 60 * 1000;
 const MAX_BLOCKED_GIT_FILE_PATHS = 1024;
@@ -1201,9 +1202,14 @@ export const make = Effect.gen(function* () {
       worktreeGitDir: string | null;
     }> = [];
     const pointers: Array<{ directory: string; gitPath: string }> = [];
-    for (const directory of directories) {
-      const gitPath = path.join(directory, ".git");
-      const gitStats = yield* statOption(gitPath);
+    const gitPaths = directories.map((directory) => path.join(directory, ".git"));
+    const gitStatsList = yield* Effect.forEach(gitPaths, statOption, {
+      concurrency: DISCOVERY_STAT_CONCURRENCY,
+    });
+    for (let index = 0; index < directories.length; index++) {
+      const directory = directories[index]!;
+      const gitPath = gitPaths[index]!;
+      const gitStats = gitStatsList[index]!;
       if (Option.isNone(gitStats)) identities.set(directory, { _tag: "NotGit" });
       else if (gitStats.value.type === "Directory") {
         repositories.push({ directory, gitDir: gitPath, worktreeGitDir: null });
@@ -1272,11 +1278,13 @@ export const make = Effect.gen(function* () {
   const resolveDirectoryProjects = Effect.fn("AgentSessionScanner.resolveDirectoryProjects")(
     function* (resolvedDirectories: ReadonlyArray<string>) {
       // Stat every directory first so one batch reads all git identities.
-      const directories = new Map<string, Option.Option<FileSystem.File.Info>>();
-      for (const resolved of resolvedDirectories) {
-        if (directories.has(resolved)) continue;
-        directories.set(resolved, yield* projectDirectoryStats(resolved));
-      }
+      const uniqueDirectories = Array.from(new Set(resolvedDirectories));
+      const directoryStatsList = yield* Effect.forEach(uniqueDirectories, projectDirectoryStats, {
+        concurrency: DISCOVERY_STAT_CONCURRENCY,
+      });
+      const directories = new Map<string, Option.Option<FileSystem.File.Info>>(
+        uniqueDirectories.map((resolved, index) => [resolved, directoryStatsList[index]!]),
+      );
       const directoryGitIdentities = yield* readGitIdentities(
         Array.from(directories).flatMap(([directory, stats]) =>
           Option.isSome(stats) ? [directory] : [],
@@ -1655,18 +1663,21 @@ export const make = Effect.gen(function* () {
       // Folder names carry no date, so read the newest folders first: a budget that runs out
       // then drops the oldest sessions. Dating has its own allowance, apart from the reads.
       let datesRemaining = operationBudget;
+      const projectNames = yield* readDirectory(projectsDir);
+      const namesToDate = projectNames.slice(0, datesRemaining);
+      const undated = projectNames.slice(namesToDate.length);
+      datesRemaining -= namesToDate.length;
+      const projectDirStats = yield* Effect.forEach(
+        namesToDate,
+        (name) => statOption(path.join(projectsDir, name)),
+        { concurrency: DISCOVERY_STAT_CONCURRENCY },
+      );
       const dated: Array<{ readonly name: string; readonly mtimeMs: number }> = [];
-      const undated: Array<string> = [];
-      for (const name of yield* readDirectory(projectsDir)) {
-        if (datesRemaining <= 0) {
-          undated.push(name);
-          continue;
-        }
-        datesRemaining -= 1;
-        const stats = yield* statOption(path.join(projectsDir, name));
+      for (let index = 0; index < namesToDate.length; index++) {
+        const stats = projectDirStats[index]!;
         if (Option.isNone(stats) || stats.value.type !== "Directory") continue;
         dated.push({
-          name,
+          name: namesToDate[index]!,
           mtimeMs: Option.match(stats.value.mtime, {
             onNone: () => 0,
             onSome: (mtime) => mtime.getTime(),
@@ -1693,13 +1704,17 @@ export const make = Effect.gen(function* () {
           .filter((entry) => entry.endsWith(".jsonl"))
           .map((entry) => path.join(directory, entry));
 
-        for (const filePath of directoryTranscripts) {
-          if (operationsRemaining <= 0) {
-            truncated = true;
-            break;
-          }
-          operationsRemaining -= 1;
-          const stats = yield* statOption(filePath);
+        const filesToStat = directoryTranscripts.slice(0, operationsRemaining);
+        if (filesToStat.length < directoryTranscripts.length) {
+          truncated = true;
+        }
+        operationsRemaining -= filesToStat.length;
+        const fileStatsList = yield* Effect.forEach(filesToStat, statOption, {
+          concurrency: DISCOVERY_STAT_CONCURRENCY,
+        });
+        for (let index = 0; index < filesToStat.length; index++) {
+          const filePath = filesToStat[index]!;
+          const stats = fileStatsList[index]!;
           if (
             Option.isNone(stats) ||
             stats.value.type !== "File" ||
@@ -1801,20 +1816,26 @@ export const make = Effect.gen(function* () {
               break;
             }
             const directory = path.join(sessionsDir, year, month, day);
-            for (const entry of (yield* readDirectory(directory)).toSorted().toReversed()) {
-              if (
-                !entry.startsWith("rollout-") ||
-                !(entry.endsWith(".jsonl") || isCompressedTranscript(entry))
-              ) {
-                continue;
-              }
-              if (operationsRemaining <= 0) {
-                truncated = true;
-                break;
-              }
-              const filePath = path.join(directory, entry);
-              operationsRemaining -= 1;
-              const stats = yield* statOption(filePath);
+            const eligibleFiles = (yield* readDirectory(directory))
+              .toSorted()
+              .toReversed()
+              .filter(
+                (entry) =>
+                  entry.startsWith("rollout-") &&
+                  (entry.endsWith(".jsonl") || isCompressedTranscript(entry)),
+              )
+              .map((entry) => path.join(directory, entry));
+            const filesToStat = eligibleFiles.slice(0, operationsRemaining);
+            if (filesToStat.length < eligibleFiles.length) {
+              truncated = true;
+            }
+            operationsRemaining -= filesToStat.length;
+            const fileStatsList = yield* Effect.forEach(filesToStat, statOption, {
+              concurrency: DISCOVERY_STAT_CONCURRENCY,
+            });
+            for (let index = 0; index < filesToStat.length; index++) {
+              const filePath = filesToStat[index]!;
+              const stats = fileStatsList[index]!;
               if (
                 Option.isSome(stats) &&
                 stats.value.type === "File" &&
@@ -1874,13 +1895,17 @@ export const make = Effect.gen(function* () {
             .filter((nested) => nested.endsWith(".jsonl"))
             .map((nested) => path.join(entryPath, nested));
 
-      for (const filePath of filePaths) {
-        if (operationsRemaining <= 0) {
-          truncated = true;
-          break;
-        }
-        operationsRemaining -= 1;
-        const stats = yield* statOption(filePath);
+      const filesToStat = filePaths.slice(0, operationsRemaining);
+      if (filesToStat.length < filePaths.length) {
+        truncated = true;
+      }
+      operationsRemaining -= filesToStat.length;
+      const fileStatsList = yield* Effect.forEach(filesToStat, statOption, {
+        concurrency: DISCOVERY_STAT_CONCURRENCY,
+      });
+      for (let index = 0; index < filesToStat.length; index++) {
+        const filePath = filesToStat[index]!;
+        const stats = fileStatsList[index]!;
         if (
           Option.isSome(stats) &&
           stats.value.type === "File" &&
