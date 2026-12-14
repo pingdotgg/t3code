@@ -200,6 +200,7 @@ interface VibeProbeResult {
   readonly models: ReadonlyArray<ServerProviderModel>;
   readonly installed: boolean;
   readonly message?: string;
+  readonly account?: VibeAccountStatus | undefined;
 }
 
 export interface VibeAccountStatus {
@@ -258,10 +259,39 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
         Effect.gen(function* () {
           version = serverInfo.version;
           const config = yield* client.configRead();
+          // `account/read` only answers for a session; an ephemeral one is deleted right after.
+          const account = yield* client
+            .sessionStart({
+              kind: "ephemeral",
+              agentConfig: {
+                cwd: probeCwd,
+                headless: true,
+                agent: "ask",
+                autoApprove: false,
+                disabledTools: ["*"],
+                trustWorkspace: false,
+              },
+              sessionOnly: true,
+            })
+            .pipe(
+              Effect.flatMap(({ state }) =>
+                readVibeAccountStatus(client, state.session.id).pipe(
+                  Effect.ensuring(
+                    client
+                      .sessionDelete(state.session.id)
+                      .pipe(Effect.timeoutOption("2 seconds"), Effect.ignore),
+                  ),
+                ),
+              ),
+              Effect.timeoutOption("5 seconds"),
+              Effect.map(Option.getOrUndefined),
+              Effect.orElseSucceed(() => undefined),
+            );
           return {
             version,
             models: vibeModelsFromConfig(config, fallbackModels),
             installed: true,
+            account,
           } satisfies VibeProbeResult;
         }),
     ),
@@ -301,7 +331,7 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
   }
   const probe = yield* probeVibeAppServer(settings, environment, probeCwd);
   // Read after the probe: a usage refresh may have published a newer account while it ran.
-  const account = yield* cachedAccount;
+  const account = (yield* cachedAccount) ?? probe.account;
   const models = providerModelsFromSettings(
     probe.models,
     settings.customModels,

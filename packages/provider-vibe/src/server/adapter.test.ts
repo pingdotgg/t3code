@@ -460,55 +460,67 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       }),
   );
 
-  it.effect("probes models without starting a session and preserves the initialized version", () =>
-    Effect.gen(function* () {
-      const methods: string[] = [];
-      let configFails = true;
-      let signedIn = false;
-      const { withSpawner } = yield* fakeVibeProcess((method) => {
-        methods.push(method);
-        if (method === "config/read") {
-          // A usage refresh publishes a newer account while the probe waits for this reply.
-          signedIn = !configFails;
-          return configFails
-            ? { error: { code: "internal_error", message: "Configuration unavailable" } }
-            : { result: { config: {} } };
+  it.effect(
+    "probes models and the allowance through a deleted session and preserves the initialized version",
+    () =>
+      Effect.gen(function* () {
+        const methods: string[] = [];
+        let configFails = true;
+        let signedIn = false;
+        const { withSpawner } = yield* fakeVibeProcess((method) => {
+          methods.push(method);
+          if (method === "config/read") {
+            // A usage refresh publishes a newer account while the probe waits for this reply.
+            signedIn = !configFails;
+            return configFails
+              ? { error: { code: "internal_error", message: "Configuration unavailable" } }
+              : { result: { config: {} } };
+          }
+          return undefined;
+        });
+        const settings = decodeSettings({
+          enabled: true,
+          localModelEnabled: true,
+          localModelId: "devstral-custom",
+        });
+        const initial = yield* buildInitialVibeProviderSnapshot(settings);
+        const status = yield* checkVibeProviderStatus(settings, {}, process.cwd()).pipe(
+          withSpawner,
+        );
+        expect(methods).toEqual(["initialize", "config/read"]);
+        for (const snapshot of [initial, status]) {
+          expect(snapshot.models).toMatchObject([
+            { slug: "local", name: "devstral-custom", isDefault: true },
+          ]);
         }
-        return undefined;
-      });
-      const settings = decodeSettings({
-        enabled: true,
-        localModelEnabled: true,
-        localModelId: "devstral-custom",
-      });
-      const initial = yield* buildInitialVibeProviderSnapshot(settings);
-      const status = yield* checkVibeProviderStatus(settings, {}, process.cwd()).pipe(withSpawner);
-      expect(methods).toEqual(["initialize", "config/read"]);
-      for (const snapshot of [initial, status]) {
-        expect(snapshot.models).toMatchObject([
-          { slug: "local", name: "devstral-custom", isDefault: true },
+        expect(status).toMatchObject({
+          installed: true,
+          version: "3.1.0",
+          status: "warning",
+          auth: { status: "unknown" },
+          showInteractionModeToggle: false,
+        });
+        configFails = false;
+        const healthy = yield* checkVibeProviderStatus(
+          settings,
+          {},
+          process.cwd(),
+          Effect.sync(() => ({
+            auth: { status: signedIn ? ("authenticated" as const) : ("unauthenticated" as const) },
+            usageLimits: undefined,
+          })),
+        ).pipe(withSpawner);
+        expect(healthy).toMatchObject({ status: "ready", auth: { status: "authenticated" } });
+        expect(methods).toEqual([
+          "initialize",
+          "config/read",
+          "initialize",
+          "config/read",
+          "session/start",
+          "account/read",
+          "session/delete",
         ]);
-      }
-      expect(status).toMatchObject({
-        installed: true,
-        version: "3.1.0",
-        status: "warning",
-        auth: { status: "unknown" },
-        showInteractionModeToggle: false,
-      });
-      configFails = false;
-      const healthy = yield* checkVibeProviderStatus(
-        settings,
-        {},
-        process.cwd(),
-        Effect.sync(() => ({
-          auth: { status: signedIn ? ("authenticated" as const) : ("unauthenticated" as const) },
-          usageLimits: undefined,
-        })),
-      ).pipe(withSpawner);
-      expect(healthy).toMatchObject({ status: "ready", auth: { status: "authenticated" } });
-      expect(methods).toEqual(["initialize", "config/read", "initialize", "config/read"]);
-    }),
+      }),
   );
 
   it.effect("says why Vibe is unavailable when it is missing or exits while starting", () =>
@@ -549,7 +561,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       const { withSpawner } = yield* fakeVibeProcess((method, params) => {
         if (method === "session/start") {
           if (signInRequired) return { error: { code: "unauthorized", message: "Missing key" } };
-          sessionStarts++;
+          if (params["kind"] !== "ephemeral") sessionStarts++;
         }
         if (method === "config/read") {
           configReads++;

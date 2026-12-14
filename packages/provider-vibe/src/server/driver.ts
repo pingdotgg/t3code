@@ -1,6 +1,4 @@
 import { VibeSettings } from "../settings.ts";
-import { ServerProviderUsageLimits } from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -47,9 +45,6 @@ import { VIBE_PROVIDER, resolveVibeInstanceEnvironment } from "./appServerSuppor
 import { vibeUsageReader, type VibeUsageEnv } from "./usage.ts";
 
 const decodeVibeSettings = Schema.decodeSync(VibeSettings);
-const decodeSavedAllowance = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(ServerProviderUsageLimits),
-);
 const DRIVER_KIND = VIBE_PROVIDER;
 
 export type VibeDriverEnv =
@@ -124,29 +119,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
 
-    // Vibe reports the allowance only through a live session, so keep the last reading across restarts.
-    const allowancePath = path.join(
-      host.paths.providerStatusCacheDir,
-      `vibe-allowance-${encodeURIComponent(instanceId)}.json`,
-    );
-    const savedAllowance = yield* fileSystem.readFileString(allowancePath).pipe(
-      Effect.flatMap(decodeSavedAllowance),
-      Effect.orElseSucceed(() => undefined),
-    );
-    const account = yield* Ref.make<VibeAccountStatus | undefined>(
-      savedAllowance && { auth: { status: "unknown" }, usageLimits: savedAllowance },
-    );
-    const saveAllowance = (usageLimits: ServerProviderUsageLimits | undefined) =>
-      usageLimits === undefined
-        ? Effect.void
-        : writeFileStringAtomically({
-            filePath: allowancePath,
-            contents: JSON.stringify(usageLimits),
-          }).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-            Effect.ignore,
-          );
+    const account = yield* Ref.make<VibeAccountStatus | undefined>(undefined);
     const providerScope = yield* Effect.scope;
     const attachedSessions = new Map<VibeAppServerClient, () => string | undefined>();
     const accountReadLock = yield* Semaphore.make(1);
@@ -174,7 +147,6 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
           ? { ...status.value, usageLimits: previous?.usageLimits }
           : status.value;
         yield* Ref.set(account, sample);
-        yield* saveAllowance(sample.usageLimits);
         return sample;
       }
       return undefined;
