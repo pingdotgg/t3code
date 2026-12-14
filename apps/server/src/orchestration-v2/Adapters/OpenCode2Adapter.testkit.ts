@@ -28,7 +28,7 @@ import { OPENCODE_PROVIDER } from "@t3tools/provider-opencode/testing";
 import {
   OpenCodeReplayController,
   OpenCodeReplayTranscriptDecodeError,
-} from "./OpenCodeAdapterV2.testkit.ts";
+} from "./OpenCodeAdapter.testkit.ts";
 import * as OpenCode2Adapter from "@t3tools/provider-opencode/server/v2/adapter";
 
 export const OPENCODE2_HTTP_PROTOCOL = "opencode2-http.sse" as const;
