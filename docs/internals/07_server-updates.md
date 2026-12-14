@@ -34,6 +34,9 @@ database and fix forward. Restoring the trial snapshot would discard accepted wo
 can miss the startup version check if it already has the database open or predates that check.
 [SQLite blocks its fallback launch commands](../../apps/server/src/persistence/Migrations/138_LaunchReceipts.ts)
 because a missing run event after cleanup does not prove the original launch was empty.
+This also blocks a first prompt that requests a worktree on an existing draft through an older
+server. The old process can already be preparing that checkout without a record in SQLite.
+Reconnect to the upgraded server to send the prompt. Older clients can use that server.
 
 Retry on the upgraded server with the original command ID. If the outcome of a pre-upgrade launch
 is unknown, inspect the thread and its runs before sending another prompt. A new ID requests new work.

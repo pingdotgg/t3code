@@ -749,7 +749,7 @@ const make = Effect.gen(function* () {
 
   const retryPreparationWrite = <A, E>(
     write: Effect.Effect<A, E>,
-    retryable: (error: E) => boolean = () => true,
+    retryable: (error: E) => boolean | Effect.Effect<boolean> = () => true,
   ) =>
     // oxlint-disable-next-line t3code/no-unbounded-retry -- setup holds the thread until storage recovers, ownership changes or the service stops
     Effect.retry(write, {
@@ -1375,13 +1375,22 @@ const make = Effect.gen(function* () {
         if (runId === null) yield* startAgent;
         yield* releaseWorkspace;
       }).pipe(Effect.uninterruptible);
-      yield* retryPreparationWrite(
-        completeSetup,
-        (error) =>
+      let completionFailures = 0;
+      yield* retryPreparationWrite(completeSetup, (error) => {
+        const retry =
           error._tag === "CommandReceiptStoreWriteError" ||
           Orchestrator.isPreparedRunReleaseReadError(error) ||
-          (error._tag === "OrchestratorDispatchError" && isEventSinkWriteError(error.cause)),
-      ).pipe(Effect.mapError(mapError(input, "release-run", threadId)));
+          (error._tag === "OrchestratorDispatchError" && isEventSinkWriteError(error.cause));
+        // After delays of 1, 2, 4, 8 and 16 seconds, warn once when retries reach the cap.
+        if (!retry || ++completionFailures !== 6) return retry;
+        return Effect.as(
+          Effect.logWarning(
+            "Waiting for the database to record workspace setup. Retrying every 30 seconds.",
+            { threadId },
+          ),
+          true,
+        );
+      }).pipe(Effect.mapError(mapError(input, "release-run", threadId)));
       yield* setupTracker.stageStatus(threadId, "agent", "done");
       yield* awaitAsyncSetup;
       yield* setupTracker.finish(threadId, "done");

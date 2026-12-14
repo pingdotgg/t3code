@@ -9,8 +9,8 @@ export default Effect.gen(function* () {
   // The same run can be prepared by its launch or by a separate retry command.
   yield* sql`ALTER TABLE orchestration_v2_projection_runs ADD COLUMN workspace_setup TEXT`;
 
-  // Older servers can miss the startup version check. After pruning they retry a
-  // launch under one of these second keys. Abort their reservation before any work commits.
+  // Older servers use the same keys for a fresh draft and a launch whose run event
+  // was pruned. They can also start setup before SQLite has any record of it.
   // A command id may contain NUL. SQLite GLOB stops there, so compare the caller's suffix as bytes.
   yield* sql`
     CREATE TRIGGER reject_legacy_launch_retry
