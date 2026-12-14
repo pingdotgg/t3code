@@ -26,10 +26,6 @@ export {
   type GitActionIconName,
 } from "@t3tools/client-runtime/state/vcs";
 
-// Git failures show their detail, as the branch picker's toasts do, not the
-// internal operation name and folder that lead the error's message.
-export { toBranchActionErrorMessage as gitActionErrorMessage } from "./BranchToolbar.logic";
-
 export interface GitActionMenuItem {
   id: "commit" | "push" | "pr";
   label: string;
