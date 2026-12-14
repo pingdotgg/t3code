@@ -447,9 +447,13 @@ export function HtmlRenderDocument(props: {
   }
   const shortcuts = [...shortcutsByKey.values()];
   const postShortcuts = () => {
-    frameRef.current?.contentWindow?.postMessage(
+    const frame = frameRef.current;
+    const page = frame?.contentWindow;
+    if (!frame || !page) return;
+    postMessageFrom(
+      frame.ownerDocument.defaultView ?? window,
+      page,
       htmlRenderShortcutsMessage(shortcuts, blocked),
-      "*",
     );
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
@@ -511,7 +515,7 @@ export function HtmlRenderDocument(props: {
       props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
       return;
     }
-    const active = document.activeElement;
+    const active = frame.ownerDocument.activeElement;
     if (props.onCite) {
       const selected = readHtmlRenderSelection(event.data);
       if (selected !== undefined) {
@@ -528,7 +532,8 @@ export function HtmlRenderDocument(props: {
       if (expandedImage === null) props.onUnhandledEscape?.();
       return;
     }
-    if (navigator.userActivation?.isActive === false) return;
+    const view = frame.ownerDocument.defaultView ?? window;
+    if (view.navigator.userActivation?.isActive === false) return;
     const linkRequest = readHtmlRenderLinkRequest(event.data);
     if (linkRequest !== undefined) {
       open(linkRequest.url, linkRequest);
@@ -544,7 +549,7 @@ export function HtmlRenderDocument(props: {
           return;
         }
         frame.dispatchEvent(
-          new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true }),
+          new view.KeyboardEvent("keydown", { ...key, view, bubbles: true, cancelable: true }),
         );
       }
       return;
@@ -562,8 +567,10 @@ export function HtmlRenderDocument(props: {
     const onMessage = (event: MessageEvent) => {
       if (event.source === frame.contentWindow) onFrameMessage(frame, event);
     };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    // A frame in a popped-out panel posts to that window.
+    const view = frame.ownerDocument.defaultView ?? window;
+    view.addEventListener("message", onMessage);
+    return () => view.removeEventListener("message", onMessage);
   }, [frameRef]);
   return (
     <>
@@ -582,7 +589,10 @@ export function HtmlRenderDocument(props: {
           report("hasLoaded");
           const frame = event.currentTarget;
           // A navigation can leave the frame element focused while keys still go to the old document.
-          if (props.onUnhandledEscape !== undefined && document.activeElement === frame) {
+          if (
+            props.onUnhandledEscape !== undefined &&
+            frame.ownerDocument.activeElement === frame
+          ) {
             frame.contentWindow?.focus();
           }
           // Covers a theme change that landed while the page was loading.
