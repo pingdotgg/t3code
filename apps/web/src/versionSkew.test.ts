@@ -59,4 +59,18 @@ describe("versionSkew", () => {
       });
     },
   );
+
+  it("compares full versions when both client and server are S3 builds on the same base", () => {
+    branding.APP_VERSION = "0.1.16-s3.10";
+
+    expect(resolveVersionMismatch("0.1.16-s3.8")).toEqual({
+      clientVersion: "0.1.16-s3.10",
+      serverVersion: "0.1.16-s3.8",
+      hint: MISMATCH_HINT,
+    });
+    expect(resolveVersionMismatch("0.1.16-s3.10")).toBeNull();
+
+    branding.APP_VERSION = "0.1.16-s3.8";
+    expect(resolveVersionMismatch("0.1.16-s3.10")).toBeNull();
+  });
 });

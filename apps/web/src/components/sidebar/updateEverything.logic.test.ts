@@ -69,6 +69,8 @@ describe("resolveFleetTargetVersion", () => {
     expect(resolveFleetTargetVersion(offered, "0.1.14-nightly.20261201.5530")).toBe(offered);
     expect(resolveFleetTargetVersion(offered, "0.1.15")).toBe(offered);
     expect(resolveFleetTargetVersion(offered, null)).toBe(offered);
+    expect(resolveFleetTargetVersion("0.1.16-s3.8", "0.1.16")).toBe("0.1.16-s3.8");
+    expect(resolveFleetTargetVersion("0.1.16-s3.8", "0.1.17")).toBe("0.1.16-s3.8");
   });
 });
 
@@ -112,6 +114,21 @@ describe("collectServerUpdateTargets", () => {
       ["manual", "needs a manual update"],
       ["wsl-backend", "update S3 Code on that machine"],
     ]);
+  });
+
+  it("targets behind S3 Code builds on the same base version and skips current ones", () => {
+    const { targets, skipped } = collectServerUpdateTargets(
+      [
+        machine("s3-behind", "0.1.16-s3.4", "boot-service"),
+        machine("s3-current", "0.1.16-s3.8", "boot-service"),
+      ],
+      "0.1.16-s3.8",
+    );
+
+    expect(targets.map((target) => [target.serverLabel, target.targetVersion])).toEqual([
+      ["s3-behind", "0.1.16-s3.8"],
+    ]);
+    expect(skipped).toEqual([]);
   });
 });
 
