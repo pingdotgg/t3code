@@ -44,6 +44,15 @@ describe.each(["shiki-wasm", "highlights"] as const)(
             );
           }
           highlight.dispose();
+          // A streaming fence ends its open line with a newline, as the chat's markdown does.
+          const fenced = createIncrementalHighlightedDocument(highlighter, language, theme);
+          for (let end = 0; end <= code.length; end++) {
+            const text = code.slice(0, end).replace(/(?<!\n)$/, "\n");
+            expect(toHtml(fenced(text)), `${theme}, fenced prefix ${end}`).toBe(
+              highlighter.codeToHtml(text, { lang: language, theme }),
+            );
+          }
+          fenced.dispose();
         }
       },
     );
