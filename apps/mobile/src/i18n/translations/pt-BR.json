@@ -8110,6 +8110,10 @@
   "d6e16bc660376879": ["Executando · ", ["label"]],
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
+  "5caab9cd43475707": ["Aguardando você · ", ["kind"]],
+  "ece450a743ee54dc": ["Aguardando você · ", { "i": 1, "v": "v" }],
+  "3e1325a7c4923f84": "Precisa de você",
+  "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "d0a56145cb89b208": "Aguardando um subagente",
   "b20c254fc4f4c948": "Executando um subagente",
   "70e182db5b885c48": "Aguardando um comando",
@@ -14091,5 +14095,8 @@
   ],
   "21b356f469c39669": "Não lida",
   "32f0cde520fa2f89": "Abrir automação",
-  "280f5129804c69ed": [["label"], " (opcional)"]
+  "280f5129804c69ed": [["label"], " (opcional)"],
+  "025dcc42eb22e58a": "Abrir conversas na sua última mensagem",
+  "3b2d9ef9d4799c03": "Abrir conversas",
+  "a4b4399b75cd2179": "Mostra sua última mensagem no topo com a resposta abaixo, em vez de pular para o fim."
 }
