@@ -81,7 +81,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const executablePath = path.join(root, "agy");
   yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
   yield* fs.chmod(executablePath, 0o755);
-  const usage = yield* makeAntigravityUsageProbe({
+  return yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
@@ -90,7 +90,6 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
-  return yield* usage.probe;
 });
 
 // The fake agy is a POSIX shell script.
@@ -99,19 +98,20 @@ describe("Antigravity usage limits", () => {
     it.effect("reads `agy usage --json` with the instance's sign-in", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const limits = yield* probeWith({
+        const usage = yield* probeWith({
           script: [
             `[ "$1 $2" = "usage --json" ] || exit 9`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
+        const limits = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toEqual([
           {
             id: "gemini-5h",
             kind: "session",
-            label: "Gemini Models · 5-hour",
+            label: "Session",
             usedPercent: 100,
             resetsAt: "2026-12-02T20:37:12.000Z",
             windowDurationMins: 300,
@@ -119,7 +119,7 @@ describe("Antigravity usage limits", () => {
           {
             id: "gemini-weekly",
             kind: "weekly",
-            label: "Gemini Models · Weekly",
+            label: "Weekly",
             usedPercent: expect.closeTo(56.72, 2),
             resetsAt: "2026-12-08T06:54:52.000Z",
             windowDurationMins: 10080,
@@ -127,7 +127,7 @@ describe("Antigravity usage limits", () => {
           {
             id: "3p-5h",
             kind: "session",
-            label: "Claude and GPT models · 5-hour",
+            label: "Claude and GPT session",
             usedPercent: 0,
             windowDurationMins: 300,
           },
@@ -138,15 +138,20 @@ describe("Antigravity usage limits", () => {
     it.effect("reads the CLI's own sign-in from the user's home without a profile token", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const limits = yield* probeWith({
+        const usage = yield* probeWith({
           signedIn: false,
           script: [
             `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
+            `if [ "$1 $2" = "login --status" ]; then echo 'Signed in as person@x.com (Google OAuth).'; exit 0; fi`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
+        const limits = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);
+        expect(yield* usage.accountEmail).toBe("person@x.com");
+        yield* usage.clear;
+        expect(yield* usage.accountEmail).toBeUndefined();
       }).pipe(Effect.scoped),
     );
 
@@ -183,14 +188,15 @@ describe("Antigravity usage limits", () => {
             },
           },
         };
-        const limits = yield* probeWith({
+        const usage = yield* probeWith({
           script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
         });
+        const limits = yield* usage.probe;
         expect(limits.windows.map((window) => [window.id, window.label])).toEqual([
-          ["gemini-5h", "Gemini Models · 5-hour"],
-          ["gemini-weekly", "Gemini Models · Weekly"],
-          ["3p-5h", "Claude and GPT models · 5-hour"],
-          ["3p-weekly", "Claude and GPT models · Weekly"],
+          ["gemini-5h", "Session"],
+          ["gemini-weekly", "Weekly"],
+          ["3p-5h", "Claude and GPT session"],
+          ["3p-weekly", "Claude and GPT weekly"],
         ]);
       }).pipe(Effect.scoped),
     );
@@ -226,7 +232,8 @@ describe("Antigravity usage limits", () => {
     ])("reports $name as unavailable", ({ script, version, expected }) =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const limits = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
+        const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
+        const limits = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
       }).pipe(Effect.scoped),
@@ -273,73 +280,126 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("honors T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS past the 30-second default", () =>
-      Effect.gen(function* () {
-        if (yield* HostProcess.isWindows) return;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-timeout-" });
-        const profileDirectory = path.join(root, "profile");
-        yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), {
-          recursive: true,
-        });
-        yield* fs.writeFileString(
-          path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
-          "instance-token",
-        );
+    it.effect.each([
+      {
+        label: "token-backed 35s probe succeeds",
+        signedIn: true,
+        delay: "35 seconds" as const,
+        expectedStatusCalls: 0,
+        expectedCliEmail: undefined,
+      },
+      {
+        label: "keychain 31s probe preserves cliEmail dedup",
+        signedIn: false,
+        delay: "31 seconds" as const,
+        expectedStatusCalls: 2,
+        expectedCliEmail: "person@x.com",
+      },
+      {
+        label: "keychain 56s probe skips trailing login --status cleanly",
+        signedIn: false,
+        delay: "56 seconds" as const,
+        expectedStatusCalls: 1,
+        expectedCliEmail: undefined,
+      },
+    ])(
+      "honors T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS past the 30-second default ($label)",
+      ({ signedIn, delay, expectedStatusCalls, expectedCliEmail }) =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-timeout-" });
+          const profileDirectory = path.join(root, "profile");
+          if (signedIn) {
+            yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), {
+              recursive: true,
+            });
+            yield* fs.writeFileString(
+              path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+              "instance-token",
+            );
+          }
 
-        const spawned = yield* Deferred.make<void>();
-        const slowSpawner = ChildProcessSpawner.make(() =>
-          Deferred.succeed(spawned, undefined).pipe(
-            Effect.as(
-              ChildProcessSpawner.makeHandle({
-                pid: ChildProcessSpawner.ProcessId(1002),
-                stdin: Sink.drain,
-                stdout: Stream.fromEffect(
-                  Effect.sleep("35 seconds").pipe(
-                    Effect.as(new TextEncoder().encode(JSON.stringify(USAGE_OUTPUT))),
+          let statusCalls = 0;
+          const spawned = yield* Deferred.make<void>();
+          const slowSpawner = ChildProcessSpawner.make((command) => {
+            if (command._tag !== "StandardCommand") return Effect.die("unexpected command");
+            if (command.args[0] === "login") {
+              statusCalls += 1;
+              return Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(1001),
+                  stdin: Sink.drain,
+                  stdout: Stream.fromIterable([
+                    new TextEncoder().encode("Signed in as person@x.com (Google OAuth).\n"),
+                  ]),
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited" as const,
+                    code: ChildProcessSpawner.ExitCode(0),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              );
+            }
+            return Deferred.succeed(spawned, undefined).pipe(
+              Effect.as(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(1002),
+                  stdin: Sink.drain,
+                  stdout: Stream.fromEffect(
+                    Effect.sleep(delay).pipe(
+                      Effect.as(new TextEncoder().encode(JSON.stringify(USAGE_OUTPUT))),
+                    ),
                   ),
-                ),
-                stderr: Stream.empty,
-                all: Stream.empty,
-                exitCode: Effect.sleep("35 seconds").pipe(
-                  Effect.as(ChildProcessSpawner.ExitCode(0)),
-                ),
-                exitStatus: Effect.sleep("35 seconds").pipe(
-                  Effect.as({ _tag: "Exited" as const, code: ChildProcessSpawner.ExitCode(0) }),
-                ),
-                isRunning: Effect.succeed(false),
-                kill: () => Effect.void,
-                unref: Effect.succeed(Effect.void),
-                getInputFd: () => Sink.drain,
-                getOutputFd: () => Stream.empty,
-              }),
-            ),
-          ),
-        );
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  exitCode: Effect.sleep(delay).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+                  exitStatus: Effect.sleep(delay).pipe(
+                    Effect.as({ _tag: "Exited" as const, code: ChildProcessSpawner.ExitCode(0) }),
+                  ),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              ),
+            );
+          });
 
-        const usage = yield* makeAntigravityUsageProbe({
-          profileDirectory,
-          authMethod: "oauth-personal",
-          environment: {
-            PATH: "/usr/bin:/bin",
-            T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS: "60000",
-          },
-          executable: Effect.succeed({
-            executablePath: path.join(root, "agy"),
-            version: "1.5.22",
-          }),
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, slowSpawner));
+          const usage = yield* makeAntigravityUsageProbe({
+            profileDirectory,
+            authMethod: "oauth-personal",
+            environment: {
+              PATH: "/usr/bin:/bin",
+              T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS: "60000",
+            },
+            executable: Effect.succeed({
+              executablePath: path.join(root, "agy"),
+              version: "1.5.22",
+            }),
+          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, slowSpawner));
 
-        const probeFiber = yield* usage.probe.pipe(Effect.forkScoped);
-        yield* Deferred.await(spawned);
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("35 seconds");
+          const probeFiber = yield* usage.probe.pipe(Effect.forkScoped);
+          yield* Deferred.await(spawned);
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust(delay);
 
-        const limits = yield* Fiber.join(probeFiber);
-        expect(limits.unavailable).toBeUndefined();
-        expect(limits.windows).toHaveLength(3);
-      }).pipe(Effect.scoped),
+          const limits = yield* Fiber.join(probeFiber);
+          expect(limits.unavailable).toBeUndefined();
+          expect(limits.windows).toHaveLength(3);
+          expect(statusCalls).toBe(expectedStatusCalls);
+          expect("cliEmail" in limits ? limits.cliEmail : undefined).toBe(expectedCliEmail);
+          expect(yield* usage.accountEmail).toBe(expectedCliEmail);
+        }).pipe(Effect.scoped),
     );
   });
 });

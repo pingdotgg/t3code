@@ -60,6 +60,7 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
     key: string,
     paths: ReadonlyArray<string>,
     answer: ProviderFileRevisions,
+    freshness: "held" | "fresh",
   ) =>
     Effect.map(Clock.currentTimeMillis, (at) => {
       const held = heldFileRevisions.get(key);
@@ -77,6 +78,9 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
         if (revision !== undefined) {
           revisions.delete(path);
           revisions.set(path, revision);
+        } else if (freshness === "fresh") {
+          // A press cannot use a carried revision as the baseline for an unanswered path.
+          revisions.delete(path);
         }
       }
       for (const path of asked) {
@@ -127,7 +131,7 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
         paths,
       }).pipe(
         Effect.mapError(toPullRequestError(operation)),
-        Effect.flatMap((answer) => recordFileRevisions(key, paths, answer)),
+        Effect.flatMap((answer) => recordFileRevisions(key, paths, answer, freshness)),
       );
     });
     return Effect.flatMap(Clock.currentTimeMillis, (now) => {
