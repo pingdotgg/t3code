@@ -18,10 +18,12 @@ const entries = [
 ];
 
 const staticFiles = [
-  ["manifest.firefox.json", "manifest.json"],
   ["src/popup/popup.html", "popup.html"],
   ["src/popup/popup.css", "popup.css"],
 ];
+
+const GECKO_ID_PATTERN =
+  /^(\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}|[a-zA-Z0-9-._]*@[a-zA-Z0-9-._]+)$/;
 
 await NodeFSP.rm(dist, { recursive: true, force: true });
 await NodeFSP.mkdir(dist, { recursive: true });
@@ -34,7 +36,7 @@ for (const [entry, outfile] of entries) {
     bundle: true,
     format: "iife",
     platform: "browser",
-    target: "firefox139",
+    target: "firefox140",
     sourcemap: false,
     minify: false,
     legalComments: "none",
@@ -46,10 +48,37 @@ for (const [source, target] of staticFiles) {
   await NodeFSP.copyFile(NodePath.join(packageRoot, source), NodePath.join(dist, target));
 }
 
-const manifest = JSON.parse(await NodeFSP.readFile(NodePath.join(dist, "manifest.json"), "utf8"));
+const manifest = JSON.parse(
+  await NodeFSP.readFile(NodePath.join(packageRoot, "manifest.firefox.json"), "utf8"),
+);
+const versionOverride = process.env.EXTENSION_VERSION?.trim();
+if (versionOverride) manifest.version = versionOverride;
+const geckoIdOverride = process.env.EXTENSION_GECKO_ID?.trim();
+if (geckoIdOverride) {
+  manifest.browser_specific_settings = {
+    ...manifest.browser_specific_settings,
+    gecko: {
+      ...manifest.browser_specific_settings?.gecko,
+      id: geckoIdOverride,
+    },
+  };
+}
+await NodeFSP.writeFile(
+  NodePath.join(dist, "manifest.json"),
+  `${JSON.stringify(manifest, null, 2)}\n`,
+);
+
 if (manifest.manifest_version !== 3) throw new Error("manifest.json must be MV3");
-if (manifest.browser_specific_settings?.gecko?.id !== "browser-bridge@t3.codes") {
-  throw new Error("manifest.json must carry the T3 bridge id");
+const geckoId = manifest.browser_specific_settings?.gecko?.id;
+if (typeof geckoId !== "string" || !GECKO_ID_PATTERN.test(geckoId)) {
+  throw new Error(`manifest.json has an invalid gecko id: ${String(geckoId)}`);
+}
+const requiredData =
+  manifest.browser_specific_settings?.gecko?.data_collection_permissions?.required;
+if (!Array.isArray(requiredData) || requiredData.length === 0) {
+  throw new Error("manifest.json must declare gecko.data_collection_permissions.required for AMO");
 }
 
-console.log(`Built ${entries.length} bundles and ${staticFiles.length} static files in dist/`);
+console.log(
+  `Built ${entries.length} bundles and ${staticFiles.length + 1} static files in dist/ (${geckoId} v${manifest.version})`,
+);

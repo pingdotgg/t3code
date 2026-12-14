@@ -47,6 +47,25 @@ describe("extension manifest CSP audit", () => {
     expect(extensionPages).not.toContain("unsafe-eval");
     expect(extensionPages).not.toContain("unsafe-inline");
   });
+
+  it("declares AMO-required gecko metadata and data_collection_permissions", async () => {
+    const manifestPath = NodePath.join(sourceRoot, "..", "manifest.firefox.json");
+    const manifest = JSON.parse(await NodeFSP.readFile(manifestPath, "utf8")) as {
+      browser_specific_settings?: {
+        gecko?: {
+          id?: unknown;
+          strict_min_version?: unknown;
+          data_collection_permissions?: { required?: unknown };
+        };
+      };
+    };
+
+    const gecko = manifest.browser_specific_settings?.gecko;
+    expect(typeof gecko?.id).toBe("string");
+    expect(Number.parseFloat(String(gecko?.strict_min_version ?? "0"))).toBeGreaterThanOrEqual(140);
+    const requiredData = gecko?.data_collection_permissions?.required;
+    expect(Array.isArray(requiredData) ? requiredData.length : 0).toBeGreaterThan(0);
+  });
 });
 
 describe("extension source security audit", () => {
