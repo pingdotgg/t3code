@@ -463,6 +463,7 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
         if (!next || (next.nodeType !== Node.COMMENT_NODE && next.nodeType !== Node.TEXT_NODE))
           return after;
         after += serializeNode(next, inTableCell);
+        if (/[ \t\r\n</]/.test(after)) return after;
         node = next;
       }
     });

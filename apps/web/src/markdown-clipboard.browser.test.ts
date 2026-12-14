@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { restorePastedMarkdownLinks } from "./markdown-clipboard";
+import {
+  restorePastedMarkdownLinks,
+  serializeRenderedMarkdownFragment,
+} from "./markdown-clipboard";
 
 describe("restoring pasted Markdown links", () => {
   it.each([
@@ -38,5 +41,16 @@ describe("restoring pasted Markdown links", () => {
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
+  });
+});
+
+describe("copying rendered links", () => {
+  it("keeps query-like text after chat's link wrapper outside the URL", () => {
+    const container = document.createElement("div");
+    container.innerHTML =
+      '<p>See <span><a href="https://example.com/api/">https://example.com/api/</a></span>?view=full</p>';
+    expect(serializeRenderedMarkdownFragment(container)).toBe(
+      "See [https://example.com/api/](https://example.com/api/)?view=full",
+    );
   });
 });
