@@ -2,7 +2,7 @@ import { teamRelayConversationKey } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { T, useGT, useMessages } from "gt-react";
 import { Columns2Icon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import {
@@ -38,6 +38,27 @@ import { paneTargetKey, type PaneTarget } from "./paneTargets";
 
 const PICKER_LIMIT = 60;
 
+interface SplitPickerListener {
+  readonly anchorPaneId: string | undefined;
+  readonly open: () => boolean;
+}
+
+const splitPickerListeners = new Set<SplitPickerListener>();
+
+/**
+ * Opens the mounted SplitViewButton for `anchorPaneId` (or the focused/only picker).
+ * Returns true if a mounted SplitViewButton handled the request.
+ */
+export function requestOpenSplitPicker(anchorPaneId?: string): boolean {
+  const listeners = [...splitPickerListeners];
+  const exact = anchorPaneId
+    ? listeners.find((listener) => listener.anchorPaneId === anchorPaneId)
+    : undefined;
+  if (exact && exact.open()) return true;
+  const fallback = listeners.at(-1);
+  return fallback ? fallback.open() : false;
+}
+
 interface UniversalSplitPickerItem {
   readonly key: string;
   readonly target: PaneTarget;
@@ -60,6 +81,27 @@ export function SplitViewButton(props: {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const columns = useSplitViewStore((state) => state.columns);
+  const full = countSplitPanes(columns) >= MAX_TOTAL_PANES;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this mounted split picker so Mod+Alt+\ can open it imperatively
+  useEffect(() => {
+    if (!visible) return;
+    const listener: SplitPickerListener = {
+      anchorPaneId: props.anchorPaneId,
+      open: () => {
+        if (countSplitPanes(useSplitViewStore.getState().columns) >= MAX_TOTAL_PANES) {
+          return false;
+        }
+        setQuery("");
+        setOpen(true);
+        return true;
+      },
+    };
+    splitPickerListeners.add(listener);
+    return () => {
+      splitPickerListeners.delete(listener);
+    };
+  }, [props.anchorPaneId, visible]);
   const threads = useVisibleThreadShells(open);
   const projects = useProjects();
   const relayEnvId = useTeamRelayChatEnvironmentId();
@@ -197,7 +239,6 @@ export function SplitViewButton(props: {
   }
 
   const visibleItems = items.slice(0, PICKER_LIMIT);
-  const full = countSplitPanes(columns) >= MAX_TOTAL_PANES;
   const label = full ? gt`Maximum 4 split panes open` : gt`Open in split view`;
 
   return (

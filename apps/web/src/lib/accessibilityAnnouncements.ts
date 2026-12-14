@@ -74,3 +74,27 @@ export function announceSplitPaneRestored(totalPanes: number) {
 export function announceSplitPaneClosed(paneNumber: number, nextTitle: string) {
   announcePolite(m(msg`Closed pane ${{ paneNumber }}; focus moved to ${{ nextTitle }}`));
 }
+
+export function announceSplitPaneMoved(title: string, paneNumber: number, totalPanes: number) {
+  announcePolite(m(msg`Moved ${{ title }} to pane ${{ paneNumber }} of ${{ totalPanes }}`));
+}
+
+export function announceSplitPanesSwapped(sourceTitle: string, targetTitle: string) {
+  announcePolite(m(msg`Swapped ${{ sourceTitle }} and ${{ targetTitle }}`));
+}
+
+export function announceSplitPaneReplaced(title: string, paneNumber: number) {
+  announcePolite(m(msg`Opened ${{ title }} in pane ${{ paneNumber }}`));
+}
+
+export function announceSplitPanesBalanced() {
+  announcePolite(m(msg("Balanced split pane sizes")));
+}
+
+export function announceSplitOtherPanesClosed(closedCount: number, keptTitle: string) {
+  announcePolite(m(msg`Closed ${{ closedCount }} other panes; keeping ${{ keptTitle }}`));
+}
+
+export function announceSplitPaneCapReached() {
+  announcePolite(m(msg("Maximum 4 split panes open; drop in center to replace a pane")));
+}

@@ -28,6 +28,7 @@ import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailabilit
 import { SidebarInset } from "../ui/sidebar";
 import { hrefToPaneTarget, paneTargetKey, paneTargetToHref, type PaneTarget } from "./paneTargets";
 import { PaneSwitcherStrip } from "./PaneSwitcherStrip";
+import { SplitDropOverlay } from "./SplitDropOverlay";
 import { SplitPaneDivider } from "./SplitPaneDivider";
 import { WorkspacePaneFrame } from "./WorkspacePaneFrame";
 
@@ -316,7 +317,7 @@ export function WorkspaceSplitHost({
         ref={setHostElement}
         data-workspace-split-host=""
         data-split-view-row={splitActive || undefined}
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
       >
         {isIntermediate && totalPanes > 1 ? (
           <PaneSwitcherStrip
@@ -473,6 +474,7 @@ export function WorkspaceSplitHost({
             );
           })}
         </div>
+        {isWide ? <SplitDropOverlay hostElement={hostElement} totalPanes={totalPanes} /> : null}
       </div>
     </SidebarInset>
   );

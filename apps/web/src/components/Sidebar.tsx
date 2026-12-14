@@ -196,7 +196,21 @@ import {
   paneCurrentTarget,
   useSplitViewStore,
 } from "../splitViewStore";
-import { openTargetBeside } from "./split/openInSplit";
+import {
+  buildSplitContextMenuItems,
+  isSplitContextAction,
+  openTargetBeside,
+  runSplitContextMenuAction,
+} from "./split/openInSplit";
+import {
+  canSplitDropInViewport,
+  commitSplitDrop,
+  endSplitDrag,
+  isPointPastSidebarSplitThreshold,
+  isSplitDragActive,
+  moveSplitDrag,
+  readSidebarRightEdge,
+} from "./split/useSplitDrag";
 import { appSectionForPaneTarget } from "./split/paneTargets";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
@@ -303,6 +317,7 @@ import {
   activateSidebarMode,
   registerSidebarListFocusHandler,
   registerSidebarScrollReader,
+  registerSidebarSearchFocusHandler,
   useSidebarModeStore,
 } from "../sidebarModeStore";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -1764,7 +1779,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (event.key === "Enter") {
       event.preventDefault();
       const result = threadSearchResults[activeSearchResultIndex];
-      if (result) selectThreadSearchResult(result);
+      if (!result) return;
+      if (event.altKey && isSplitPaneThread(result)) {
+        openTargetBeside(
+          { kind: "thread", environmentId: result.environmentId, threadId: result.id },
+          { position: event.shiftKey ? "bottom" : "right", title: result.title },
+        );
+        return;
+      }
+      selectThreadSearchResult(result);
     }
   };
 
@@ -2032,6 +2055,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const scroll = dragScrollRef.current;
     dragScrollRef.current = null;
     endThreadContextDrag();
+    endSplitDrag();
     if (started) {
       listMotionRef.current?.release(scroll && !scroll.outside ? scroll.labelHeight : 0);
       setDragState(null);
@@ -2072,8 +2096,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const pointerOutsideThreadList = (point: { x: number; y: number }) => {
     // Search results replace the thread list, so only one of them is mounted.
-    const bounds = (threadListRef.current ?? searchResultsListRef.current)?.getBoundingClientRect();
-    return bounds !== undefined && (point.x < bounds.left || point.x > bounds.right);
+    const listEl = threadListRef.current ?? searchResultsListRef.current;
+    const bounds = listEl?.getBoundingClientRect();
+    if (bounds === undefined) return false;
+    const sidebarRight = readSidebarRightEdge(sidebarContentRef.current ?? listEl);
+    if (point.x < bounds.left) return true;
+    return isPointPastSidebarSplitThreshold(
+      point.x,
+      sidebarRight ?? bounds.right,
+      isSplitDragActive(),
+    );
   };
   // The path out of the list often crosses dnd-kit's edge zone, which autoscrolls the sidebar.
   const restoreDragScroll = () => {
@@ -2083,6 +2115,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
+    const listEl = threadListRef.current ?? searchResultsListRef.current;
+    const sidebarRight = readSidebarRightEdge(sidebarContentRef.current ?? listEl);
+    const pastSidebarThreshold = isPointPastSidebarSplitThreshold(
+      point.x,
+      sidebarRight,
+      isSplitDragActive(),
+    );
     // Search results cannot reorder, so their context preview starts inside the list.
     const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
     setDragState((current) =>
@@ -2097,20 +2136,52 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         scroll.viewport.scrollTop = scroll.top + scroll.labelHeight;
       }
       endThreadContextDrag();
+      endSplitDrag();
       return false;
     }
     restoreDragScroll();
     const threads = contextDragThreads();
     const dragKey = contextDragKeyRef.current ?? "";
     const threadRef = parseScopedThreadKey(dragKey);
+    const draggedShell = threadRef ? readThreadShell(threadRef) : null;
     const title =
-      groupDragThreads(dragKey)[0]?.group?.name ||
-      (threadRef && readThreadShell(threadRef)?.title.trim()) ||
-      gt`Thread`;
+      groupDragThreads(dragKey)[0]?.group?.name || draggedShell?.title.trim() || gt`Thread`;
+
+    // Crossing x > sidebarEdge + 12px for a single splittable thread activates Split Drop Mode.
+    const canSplitDrop =
+      pastSidebarThreshold &&
+      threads.length === 1 &&
+      threadRef !== null &&
+      groupDragThreads(dragKey).length === 0 &&
+      (draggedShell === null || isSplitPaneThread(draggedShell)) &&
+      canSplitDropInViewport() &&
+      document.querySelector("[data-workspace-split-host]") !== null;
+
+    if (canSplitDrop) {
+      endThreadContextDrag();
+      moveSplitDrag(point, {
+        kind: "target",
+        target: {
+          kind: "thread",
+          environmentId: threadRef.environmentId,
+          threadId: threadRef.threadId,
+        },
+        title,
+      });
+      return true;
+    }
+
+    endSplitDrag();
     moveThreadContextDragGhost(point, { title, count: threads.length });
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
+    if (isSplitDragActive()) {
+      restoreDragScroll();
+      commitSplitDrop();
+      endSplitDrag();
+      return true;
+    }
     if (!pointerOutsideThreadList(point)) return false;
     restoreDragScroll();
     dropThreadContext(point, contextDragThreads());
@@ -3142,18 +3213,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const workspacePath =
           session.worktreePath ??
           projectByKey.get(`${session.environmentId}:${session.projectId}`)?.workspaceRoot;
+        const draftTarget = { kind: "draft", draftId } as const;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildDraftActionMenuItems({
               hasPath: Boolean(workspacePath),
               hasBranch: Boolean(session.branch),
               hasProject: projectGroup != null,
+              splitMenuItems: buildSplitContextMenuItems(draftTarget),
             }),
             position,
             source,
           ),
         );
-        if (clicked._tag === "Failure") return;
+        if (clicked._tag === "Failure" || clicked.value === null) return;
+        if (isSplitContextAction(clicked.value)) {
+          runSplitContextMenuAction(clicked.value, draftTarget);
+          return;
+        }
         switch (clicked.value) {
           case "project-settings":
             if (projectGroup)
@@ -3221,6 +3298,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
+        const threadSplitTarget = {
+          kind: "thread",
+          environmentId: threadRef.environmentId,
+          threadId: threadRef.threadId,
+        } as const;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildSidebarThreadMenuItems({
@@ -3229,6 +3311,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 AuthOrchestrationOperateScope,
               ),
               canTriage: threadTriagePermitted(threadRef.environmentId),
+              splitMenuItems: isSplitPaneThread(thread)
+                ? buildSplitContextMenuItems(threadSplitTarget)
+                : [],
               ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
                 ? { grouped: !!thread.group }
                 : {}),
@@ -3274,6 +3359,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
+        if (isSplitContextAction(clicked.value)) {
+          runSplitContextMenuAction(clicked.value, threadSplitTarget, thread.title);
+          return;
+        }
         if (
           threadActionRequiresOperate(clicked.value) &&
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
@@ -3587,6 +3676,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pendingFocusModeRef.current = mode;
       focusSidebarListForMode(sidebarContentRef.current, mode);
     });
+    const unregisterSearchFocusHandler = registerSidebarSearchFocusHandler(() => {
+      const container = sidebarContentRef.current?.closest<HTMLElement>(
+        '[data-slot="sidebar-container"], [data-slot="sidebar"]',
+      );
+      const input =
+        container?.querySelector<HTMLInputElement>("[data-sidebar-search-input]") ??
+        threadSearchInputRef.current;
+      input?.focus();
+      input?.select();
+    });
     const viewport = readViewport();
     const onScroll = () => {
       if (!viewport) return;
@@ -3598,6 +3697,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return () => {
       unregisterScrollReader();
       unregisterFocusHandler();
+      unregisterSearchFocusHandler();
       viewport?.removeEventListener("scroll", onScroll);
     };
   }, []);
@@ -3632,11 +3732,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     moveWorkspaceFocus(1);
   };
 
-  const handleBotSearchEnter = () => {
+  const handleBotSearchEnter = (options?: { readonly split?: "right" | "bottom" }) => {
     const firstBotLink = sidebarContentRef.current?.querySelector<HTMLElement>(
       '[data-sidebar-row^="bot:"], [data-sidebar-row^="org-bot:"]',
     );
-    firstBotLink?.click();
+    if (!firstBotLink) return;
+    if (options?.split) {
+      firstBotLink.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          altKey: true,
+          shiftKey: options.split === "bottom",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      return;
+    }
+    firstBotLink.click();
   };
 
   return (

@@ -66,9 +66,11 @@ import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailabilit
 import {
   handleSplitAltClick,
   handleSplitAuxClick,
+  handleSplitKeyDown,
   openTargetBeside,
   showSplitContextMenu,
 } from "../split/openInSplit";
+import { splitDragSourceProps } from "../split/useSplitDrag";
 import type { PaneTarget } from "../split/paneTargets";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
@@ -96,7 +98,7 @@ export function SidebarBotsHeader({
   readonly searchQuery: string;
   readonly onSearchQueryChange: (value: string) => void;
   readonly onNewBot: () => void;
-  readonly onSearchEnter?: () => void;
+  readonly onSearchEnter?: (options?: { readonly split?: "right" | "bottom" }) => void;
 }) {
   const gt = useGT();
   return (
@@ -106,7 +108,7 @@ export function SidebarBotsHeader({
       onKeyDown={(event) => {
         if (event.key === "Enter" && onSearchEnter) {
           event.preventDefault();
-          onSearchEnter();
+          onSearchEnter(event.altKey ? { split: event.shiftKey ? "bottom" : "right" } : undefined);
         }
       }}
       placeholder={gt({ context: "search bots placeholder" })`Search bots`}
@@ -452,6 +454,13 @@ function SidebarBotRow({
       ? `${modelLabel} · ${providerEntry.displayName}`
       : modelLabel;
 
+  const splitTarget: PaneTarget = {
+    kind: "bot-hub",
+    scope: "local",
+    environmentId,
+    botId: bot.id,
+  };
+
   return (
     <SidebarMenuItem>
       <div
@@ -468,31 +477,19 @@ function SidebarBotRow({
           to="/bots/$environmentId/$botId"
           params={buildBotRouteParams(environmentId, bot.id)}
           data-sidebar-row={`bot:${environmentId}:${bot.id}`}
+          {...splitDragSourceProps({ kind: "target", target: splitTarget, title: bot.name })}
           onClick={(event) => {
-            const splitTarget: PaneTarget = {
-              kind: "bot-hub",
-              scope: "local",
-              environmentId,
-              botId: bot.id,
-            };
-            if (handleSplitAltClick(event, splitTarget)) return;
+            if (handleSplitAltClick(event, splitTarget, bot.name)) return;
             onSelect();
           }}
           onAuxClick={(event) => {
-            handleSplitAuxClick(event, {
-              kind: "bot-hub",
-              scope: "local",
-              environmentId,
-              botId: bot.id,
-            });
+            handleSplitAuxClick(event, splitTarget, bot.name);
+          }}
+          onKeyDown={(event) => {
+            handleSplitKeyDown(event, splitTarget, bot.name);
           }}
           onContextMenu={(event) => {
-            void showSplitContextMenu(event, {
-              kind: "bot-hub",
-              scope: "local",
-              environmentId,
-              botId: bot.id,
-            });
+            void showSplitContextMenu(event, splitTarget, bot.name);
           }}
           className="block w-full text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
@@ -883,6 +880,11 @@ function OrgRelayBotsSection({
               type="button"
               data-sidebar-row={`org-bot:${bot.pubkey}`}
               disabled={!canMessage}
+              {...splitDragSourceProps({
+                kind: "target",
+                target: { kind: "bot-org", tab: "bots" },
+                title: bot.name,
+              })}
               onClick={(event) => {
                 if (event.altKey) {
                   event.preventDefault();
@@ -897,8 +899,15 @@ function OrgRelayBotsSection({
                   void openDm(bot, true);
                 }
               }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && event.altKey && !event.metaKey && !event.ctrlKey) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void openDm(bot, true);
+                }
+              }}
               onContextMenu={(event) => {
-                void showSplitContextMenu(event, { kind: "bot-org", tab: "bots" });
+                void showSplitContextMenu(event, { kind: "bot-org", tab: "bots" }, bot.name);
               }}
               className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover disabled:cursor-not-allowed disabled:opacity-50"
             >

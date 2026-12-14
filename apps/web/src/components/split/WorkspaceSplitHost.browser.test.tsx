@@ -164,14 +164,14 @@ describe("WorkspaceSplitHost (Stream S2)", () => {
     expect(useSplitViewStore.getState().columns).toHaveLength(2);
     expect(useSplitViewStore.getState().focusedPaneId).toBe(secondPaneId);
 
-    // Context menu "Open beside" on Manage -> People (uses real HTML context menu fallback)
+    // Context menu "Open in split view" on Manage -> People (uses real HTML context menu fallback)
     const peopleRow = screen.container.querySelector<HTMLElement>(
       '[data-sidebar-row="manage:people"]',
     )!;
     peopleRow.dispatchEvent(
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 80 }),
     );
-    const openBesideItem = page.getByRole("menuitem", { name: "Open beside" });
+    const openBesideItem = page.getByRole("menuitem", { name: "Open in split view" });
     await expect.element(openBesideItem).toBeVisible();
     await userEvent.click(openBesideItem);
     await expect

@@ -12,6 +12,7 @@ import {
   type EnvironmentShellState,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  AuthOrchestrationOperateScope,
   BotId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -453,7 +454,16 @@ export function createSidebarTestRegistry(
   overrideProp(stack, botsEnvironment, "list", (() => localBotsAtom) as never);
   overrideProp(stack, serverEnvironment, "scheduledTasksLive", (() => tasksAtom) as never);
   overrideProp(stack, serverEnvironment, "configValueAtom", (() => configAtom) as never);
+  const sessionStateAtom = Atom.make(
+    AsyncResult.success({
+      authenticated: true,
+      auth: serverConfig.auth,
+      sessionId: "test-session",
+      permissions: [AuthOrchestrationOperateScope],
+    }),
+  );
   overrideProp(stack, environmentSession, "initialConfigValueAtom", (() => configAtom) as never);
+  overrideProp(stack, environmentSession, "sessionStateAtom", (() => sessionStateAtom) as never);
   const liveShellStatusAtom = Atom.make("live" as const);
   const disconnectedShellStatusAtom = Atom.make("disconnected" as const);
   overrideProp(stack, environmentShell, "stateAtom", (() => shellStateAtom) as never);

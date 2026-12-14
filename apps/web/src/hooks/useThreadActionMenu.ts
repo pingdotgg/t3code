@@ -53,7 +53,12 @@ import {
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
-import { isSplitPaneThread, useSplitViewStore } from "../splitViewStore";
+import { isSplitPaneThread } from "../splitViewStore";
+import {
+  buildSplitContextMenuItems,
+  isSplitContextAction,
+  runSplitContextMenuAction,
+} from "../components/split/openInSplit";
 import { settleAndAdvance, snoozeAndAdvance } from "../settleAndAdvance";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
@@ -164,6 +169,16 @@ export function useThreadActionMenu(input: {
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
       canOpenInSplit: canOpenInSplitViewport() && isSplitPaneThread(thread),
+      splitMenuItems: isSplitPaneThread(thread)
+        ? buildSplitContextMenuItems(
+            {
+              kind: "thread",
+              environmentId: threadRef.environmentId,
+              threadId: threadRef.threadId,
+            },
+            { includeIcons: true },
+          )
+        : [],
       canRename: onStartRename !== undefined,
       ...(groups ? { grouped: !!thread.group, groups } : {}),
       branch: thread.branch ?? null,
@@ -246,11 +261,21 @@ export function useThreadActionMenu(input: {
           onFind?.(threadRef);
           return;
         case "open-in-split":
-          useSplitViewStore.getState().openBeside({
-            kind: "thread",
-            environmentId: threadRef.environmentId,
-            threadId: threadRef.threadId,
-          });
+        case "open-in-split-below":
+        case "replace-focused-pane":
+        case "focus-split-pane":
+        case "close-split-pane":
+          if (isSplitContextAction(action)) {
+            runSplitContextMenuAction(
+              action,
+              {
+                kind: "thread",
+                environmentId: threadRef.environmentId,
+                threadId: threadRef.threadId,
+              },
+              thread.title,
+            );
+          }
           return;
         case "project-settings": {
           const project = projects.find(

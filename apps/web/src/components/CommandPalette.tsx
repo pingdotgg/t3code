@@ -63,17 +63,23 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   AppWindowIcon,
+  ArrowDownIcon,
   ArrowLeftIcon,
+  ArrowLeftRightIcon,
+  ArrowRightIcon,
+  ArrowUpIcon,
   BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
+  Columns2Icon,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  Maximize2Icon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -81,6 +87,7 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   ShieldIcon,
+  SlidersHorizontalIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -92,6 +99,7 @@ import {
   MessagesSquareIcon,
   WorkflowIcon,
   UsersIcon,
+  XIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
@@ -105,6 +113,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import type { LegendListRef } from "@legendapp/list/react";
@@ -301,6 +310,17 @@ import { openTeamRelayShareDialog } from "./teamRelay/teamRelayShareDialogState"
 import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
 import { useCommsTabs } from "./comms/useCommsTabs";
 import { activateSidebarMode, syncSidebarModeForSection } from "../sidebarModeStore";
+import {
+  countSplitPanes,
+  flattenSplitPanes,
+  isSplitPaneThread,
+  MAX_TOTAL_PANES,
+  paneCurrentTarget,
+  useSplitViewStore,
+} from "../splitViewStore";
+import { canOpenTargetInSplit, openTargetBeside } from "./split/openInSplit";
+import { paneTargetKey, type PaneTarget } from "./split/paneTargets";
+import { PaneTargetIcon } from "./split/paneDisplay";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -327,6 +347,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
+const SPLIT_PICKER_GROUP = "split-picker";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
@@ -349,6 +370,13 @@ function openIntentView(
       return {
         addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
         groups: [{ value: "themes", label: resolve(msg("Change theme")), items: [] }],
+      };
+    case "open-split-picker":
+      return {
+        addonIcon: <Columns2Icon className={ADDON_ICON_CLASS} />,
+        groups: [
+          { value: SPLIT_PICKER_GROUP, label: resolve(msg("Open in split view")), items: [] },
+        ],
       };
     case "search":
     case "change-workspace-folder":
@@ -615,7 +643,12 @@ function OpenCommandPaletteDialog(props: {
   const canShareActiveThreadOnTeamRelay = useAtomValue(
     canShareOnTeamRelayAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
   );
-  const commsTabs = useCommsTabs(useTeamRelayChatEnvironmentId()).tabs;
+  const teamRelayEnvId = useTeamRelayChatEnvironmentId();
+  const commsTabs = useCommsTabs(teamRelayEnvId).tabs;
+  const splitColumns = useSplitViewStore((state) => state.columns);
+  const splitFocusedPaneId = useSplitViewStore((state) => state.focusedPaneId);
+  const splitTotalPanes = countSplitPanes(splitColumns);
+  const splitActive = splitTotalPanes > 1;
   const botsEnabledEnvironmentIds = useBotsEnabledEnvironmentIds();
   const activeThreadReferenceCopyTarget = useActiveCopyReferenceTarget({
     panelRef: referencePanelRef,
@@ -1991,6 +2024,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:pull-requests",
+      splitTarget: { kind: "utility", page: "pull-requests" },
       searchTerms: [
         ...new Set(
           sourceControlClients.definitions.flatMap((definition) => {
@@ -2023,6 +2057,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:issues",
+      splitTarget: { kind: "utility", page: "issues" },
       searchTerms: ["issues", "issue", "bugs", "tracker", "github", "triage"],
       title: gt`Open issues`,
       icon: <IssueGlyph.issue className={ITEM_ICON_CLASS} />,
@@ -2064,6 +2099,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:workflows",
+      splitTarget: { kind: "utility", page: "workflows" },
       searchTerms: ["workflows", "workflow", "runs", "automation", "definitions", "schedule"],
       title: gt`Open workflows`,
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
@@ -2123,6 +2159,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:new-bot",
+      splitTarget: { kind: "bot-new" },
       searchTerms: ["new bot", "create bot", "bot"],
       title: gt`New bot`,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
@@ -2137,6 +2174,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:comms-bots",
+      splitTarget: { kind: "bot-org", tab: "bots" },
       searchTerms: ["org", "team", "bots", "bot", "directory", "approve", "approvals", "comms"],
       title: gt`Open org team bots`,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
@@ -2150,6 +2188,15 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:comms-people",
+      ...(teamRelayEnvId
+        ? {
+            splitTarget: {
+              kind: "messaging-manage",
+              environmentId: teamRelayEnvId,
+              tab: "people",
+            } as const,
+          }
+        : {}),
       searchTerms: [
         "messaging",
         "comms",
@@ -2172,6 +2219,15 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:comms-org",
+      ...(teamRelayEnvId
+        ? {
+            splitTarget: {
+              kind: "messaging-manage",
+              environmentId: teamRelayEnvId,
+              tab: "org",
+            } as const,
+          }
+        : {}),
       searchTerms: [
         "messaging",
         "comms",
@@ -2194,6 +2250,15 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:comms-compliance",
+      ...(teamRelayEnvId
+        ? {
+            splitTarget: {
+              kind: "messaging-manage",
+              environmentId: teamRelayEnvId,
+              tab: "compliance",
+            } as const,
+          }
+        : {}),
       searchTerms: [
         "messaging",
         "comms",
@@ -2215,6 +2280,7 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:usage",
+    splitTarget: { kind: "utility", page: "usage" },
     searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
     title: gt`Open usage`,
     icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
@@ -2243,6 +2309,7 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:settings",
+    splitTarget: { kind: "settings", section: "general" },
     searchTerms: ["settings", "preferences", "configuration", "keybindings"],
     title: gt`Open settings`,
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
@@ -2307,6 +2374,264 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  const splitPickerGroups = (): CommandPaletteGroup[] => {
+    const shownKeys = new Set<string>();
+    for (const pane of flattenSplitPanes(splitColumns)) {
+      const target = paneCurrentTarget(pane);
+      if (target !== null) shownKeys.add(paneTargetKey(target));
+    }
+    const items: CommandPaletteActionItem[] = [];
+    const pushTarget = (
+      target: PaneTarget,
+      title: string,
+      description: string,
+      terms: string[],
+    ) => {
+      const key = paneTargetKey(target);
+      if (shownKeys.has(key)) return;
+      items.push({
+        kind: "action",
+        value: `split-pick:${key}`,
+        splitTarget: target,
+        title,
+        searchTitle: title,
+        description,
+        searchTerms: [title, description, ...terms],
+        icon: <PaneTargetIcon target={target} />,
+        run: async () => {
+          openTargetBeside(target, { title });
+        },
+      });
+    };
+
+    for (const thread of threads
+      .filter(
+        (candidate) =>
+          candidate.archivedAt === null &&
+          candidate.deletedAt == null &&
+          isSplitPaneThread(candidate),
+      )
+      .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 30)) {
+      const projectTitle =
+        projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.title ?? gt`Code`;
+      pushTarget(
+        { kind: "thread", environmentId: thread.environmentId, threadId: thread.id },
+        thread.title,
+        projectTitle,
+        ["thread", "code"],
+      );
+    }
+    if (teamRelayEnvId !== null) {
+      if (commsTabs.includes("people")) {
+        pushTarget(
+          { kind: "messaging-manage", environmentId: teamRelayEnvId, tab: "people" },
+          gt`People`,
+          gt`Manage`,
+          ["messaging", "people"],
+        );
+      }
+      if (commsTabs.includes("org")) {
+        pushTarget(
+          { kind: "messaging-manage", environmentId: teamRelayEnvId, tab: "org" },
+          gt`Org & migration`,
+          gt`Manage`,
+          ["messaging", "org"],
+        );
+      }
+      if (commsTabs.includes("compliance")) {
+        pushTarget(
+          { kind: "messaging-manage", environmentId: teamRelayEnvId, tab: "compliance" },
+          gt`Compliance`,
+          gt`Manage`,
+          ["messaging", "compliance"],
+        );
+      }
+    }
+    if (commsTabs.includes("bots")) {
+      pushTarget({ kind: "bot-org", tab: "bots" }, gt`Org team bots`, gt`Bots`, ["bots", "org"]);
+    }
+    pushTarget({ kind: "settings", section: "general" }, gt`Settings`, gt`App`, ["settings"]);
+    pushTarget({ kind: "utility", page: "pull-requests" }, gt`Pull requests`, gt`Utility`, [
+      "pull requests",
+      "prs",
+    ]);
+    pushTarget({ kind: "utility", page: "issues" }, gt`Issues`, gt`Utility`, ["issues"]);
+    pushTarget({ kind: "utility", page: "usage" }, gt`Usage`, gt`Utility`, ["usage"]);
+    return [{ value: SPLIT_PICKER_GROUP, label: gt`Open in split view`, items }];
+  };
+
+  if (canOpenTargetInSplit()) {
+    actionItems.push({
+      kind: "submenu",
+      value: "action:split-open-picker",
+      searchTerms: ["split", "pane", "beside", "open", "side by side"],
+      title: gt`Split: Open item beside…`,
+      icon: <Columns2Icon className={ITEM_ICON_CLASS} />,
+      addonIcon: <Columns2Icon className={ADDON_ICON_CLASS} />,
+      shortcutCommand: "split.openPicker",
+      disabled: splitTotalPanes >= MAX_TOTAL_PANES,
+      groups: splitPickerGroups(),
+    });
+  }
+
+  if (splitActive) {
+    const allPanes = flattenSplitPanes(splitColumns);
+    const primaryPaneId = allPanes[0]?.id ?? null;
+    const cyclePaneFocus = (step: 1 | -1) => {
+      const panes = flattenSplitPanes(useSplitViewStore.getState().columns);
+      if (panes.length <= 1) return;
+      const currentIdx = panes.findIndex(
+        (pane) => pane.id === useSplitViewStore.getState().focusedPaneId,
+      );
+      const nextIdx = ((currentIdx === -1 ? 0 : currentIdx) + step + panes.length) % panes.length;
+      const target = panes[nextIdx];
+      if (target) useSplitViewStore.getState().focusPane(target.id, { announce: true });
+    };
+
+    actionItems.push(
+      {
+        kind: "action",
+        value: "action:split-focus-next",
+        searchTerms: ["split", "pane", "focus", "next"],
+        title: gt`Split: Focus next pane`,
+        icon: <ArrowRightIcon className={ITEM_ICON_CLASS} />,
+        run: async () => cyclePaneFocus(1),
+      },
+      {
+        kind: "action",
+        value: "action:split-focus-previous",
+        searchTerms: ["split", "pane", "focus", "previous", "prev"],
+        title: gt`Split: Focus previous pane`,
+        icon: <ArrowLeftIcon className={ITEM_ICON_CLASS} />,
+        run: async () => cyclePaneFocus(-1),
+      },
+      {
+        kind: "action",
+        value: "action:split-focus-left",
+        searchTerms: ["split", "pane", "focus", "left"],
+        title: gt`Split: Focus pane left`,
+        icon: <ArrowLeftIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "split.focusLeft",
+        run: async () => {
+          useSplitViewStore.getState().focusDirection("left");
+        },
+      },
+      {
+        kind: "action",
+        value: "action:split-focus-right",
+        searchTerms: ["split", "pane", "focus", "right"],
+        title: gt`Split: Focus pane right`,
+        icon: <ArrowRightIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "split.focusRight",
+        run: async () => {
+          useSplitViewStore.getState().focusDirection("right");
+        },
+      },
+      {
+        kind: "action",
+        value: "action:split-focus-up",
+        searchTerms: ["split", "pane", "focus", "up", "above"],
+        title: gt`Split: Focus pane above`,
+        icon: <ArrowUpIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "split.focusUp",
+        run: async () => {
+          useSplitViewStore.getState().focusDirection("up");
+        },
+      },
+      {
+        kind: "action",
+        value: "action:split-focus-down",
+        searchTerms: ["split", "pane", "focus", "down", "below"],
+        title: gt`Split: Focus pane below`,
+        icon: <ArrowDownIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "split.focusDown",
+        run: async () => {
+          useSplitViewStore.getState().focusDirection("down");
+        },
+      },
+      {
+        kind: "action",
+        value: "action:split-move-left",
+        searchTerms: ["split", "pane", "move", "swap", "left"],
+        title: gt`Split: Move pane left`,
+        icon: <ArrowLeftIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "split.moveLeft",
+        run: async () => {
+          useSplitViewStore.getState().shiftFocusedPane("left");
+        },
+      },
+      {
+        kind: "action",
+        value: "action:split-move-right",
+        searchTerms: ["split", "pane", "move", "swap", "right"],
+        title: gt`Split: Move pane right`,
+        icon: <ArrowRightIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "split.moveRight",
+        run: async () => {
+          useSplitViewStore.getState().shiftFocusedPane("right");
+        },
+      },
+      {
+        kind: "action",
+        value: "action:split-swap-primary",
+        searchTerms: ["split", "pane", "swap", "primary", "main"],
+        title: gt`Split: Swap with primary`,
+        icon: <ArrowLeftRightIcon className={ITEM_ICON_CLASS} />,
+        disabled: primaryPaneId === null || splitFocusedPaneId === primaryPaneId,
+        run: async () => {
+          const state = useSplitViewStore.getState();
+          state.swapWithPrimary(state.focusedPaneId);
+        },
+      },
+      {
+        kind: "action",
+        value: "action:split-toggle-maximize",
+        searchTerms: ["split", "pane", "maximize", "restore", "zoom", "expand"],
+        title: gt`Split: Toggle maximize`,
+        icon: <Maximize2Icon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "split.toggleMaximize",
+        run: async () => {
+          useSplitViewStore.getState().toggleMaximize();
+        },
+      },
+      {
+        kind: "action",
+        value: "action:split-balance",
+        searchTerms: ["split", "pane", "balance", "reset", "equal", "sizes"],
+        title: gt`Split: Balance pane sizes`,
+        icon: <SlidersHorizontalIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "split.balance",
+        run: async () => {
+          useSplitViewStore.getState().balanceAll();
+        },
+      },
+      {
+        kind: "action",
+        value: "action:split-close-focused",
+        searchTerms: ["split", "pane", "close", "focused"],
+        title: gt`Split: Close focused pane`,
+        icon: <XIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "split.closePane",
+        run: async () => {
+          const state = useSplitViewStore.getState();
+          state.closePane(state.focusedPaneId);
+        },
+      },
+      {
+        kind: "action",
+        value: "action:split-close-others",
+        searchTerms: ["split", "pane", "close", "other", "panes", "single"],
+        title: gt`Split: Close other panes`,
+        icon: <XIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          const state = useSplitViewStore.getState();
+          state.closeOtherPanes(state.focusedPaneId);
+        },
+      },
+    );
+  }
+
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
@@ -2337,7 +2662,9 @@ function OpenCommandPaletteDialog(props: {
                 ? changeThemeItem.groups
                 : currentView?.groups[0]?.value === "appearance"
                   ? changeAppearanceItem.groups
-                  : (currentView?.groups ?? rootGroups);
+                  : currentView?.groups[0]?.value === SPLIT_PICKER_GROUP
+                    ? splitPickerGroups()
+                    : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
@@ -3377,6 +3704,40 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
+    if (
+      event.key === "Enter" &&
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229
+    ) {
+      const firstSplitItemValue = autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined;
+      const highlightedItem = findHighlightedCommandPaletteItem(
+        displayedGroups,
+        highlightedItemValue ?? firstSplitItemValue ?? null,
+      );
+      if (
+        highlightedItem?.kind === "action" &&
+        highlightedItem.splitTarget !== undefined &&
+        !highlightedItem.disabled &&
+        canOpenTargetInSplit()
+      ) {
+        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        const splitTitle =
+          highlightedItem.searchTitle ??
+          (typeof highlightedItem.title === "string" ? highlightedItem.title : undefined);
+        openTargetBeside(highlightedItem.splitTarget, {
+          position: event.shiftKey ? "bottom" : "right",
+          ...(splitTitle ? { title: splitTitle } : {}),
+        });
+        return;
+      }
+    }
+
     if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
 
     if (
@@ -3460,8 +3821,29 @@ function OpenCommandPaletteDialog(props: {
     }
   }
 
-  function executeItem(item: CommandPaletteActionItem | CommandPaletteSubmenuItem): void {
+  function executeItem(
+    item: CommandPaletteActionItem | CommandPaletteSubmenuItem,
+    event?: ReactMouseEvent<HTMLElement>,
+  ): void {
     if (item.disabled) {
+      return;
+    }
+
+    if (
+      event?.altKey &&
+      item.kind === "action" &&
+      item.splitTarget !== undefined &&
+      canOpenTargetInSplit()
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      const splitTitle =
+        item.searchTitle ?? (typeof item.title === "string" ? item.title : undefined);
+      openTargetBeside(item.splitTarget, {
+        position: event.shiftKey ? "bottom" : "right",
+        ...(splitTitle ? { title: splitTitle } : {}),
+      });
       return;
     }
 
@@ -3834,7 +4216,10 @@ function OpenCommandPaletteDialog(props: {
         <CommandPaletteVirtualizedResults
           rows={resultRows.rows}
           listRef={resultListRef}
-          highlightedItemValue={highlightedItemValue}
+          highlightedItemValue={
+            highlightedItemValue ??
+            (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null)
+          }
           isActionsOnly={isActionsOnly}
           keybindings={keybindings}
           onExecuteItem={executeItem}

@@ -58,6 +58,7 @@ export function SidebarSearchRow({
           ref={inputRef}
           nativeInput
           type="search"
+          data-sidebar-search-input=""
           value={value}
           onChange={(event) => onChange(event.currentTarget.value)}
           onKeyDown={onKeyDown}

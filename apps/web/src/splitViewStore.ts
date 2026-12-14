@@ -12,11 +12,16 @@ import {
   type PaneTarget,
 } from "./components/split/paneTargets";
 import {
+  announceSplitOtherPanesClosed,
   announceSplitPaneClosed,
   announceSplitPaneFocused,
   announceSplitPaneMaximized,
+  announceSplitPaneMoved,
   announceSplitPaneOpened,
+  announceSplitPaneReplaced,
   announceSplitPaneRestored,
+  announceSplitPanesBalanced,
+  announceSplitPanesSwapped,
 } from "./lib/accessibilityAnnouncements";
 import { createMemoryStorage, resolveStorage, type StateStorage } from "./lib/storage";
 
@@ -94,6 +99,7 @@ export interface SplitViewStateV2 {
     options?: {
       readonly anchorPaneId?: string;
       readonly position?: SplitDropPosition;
+      readonly title?: string;
     },
   ) => void;
   readonly movePane: (
@@ -101,6 +107,7 @@ export interface SplitViewStateV2 {
     targetPaneId: string,
     position: SplitDropPosition,
   ) => void;
+  readonly movePaneToEdge: (sourcePaneId: string, side: "left" | "right") => void;
   readonly swapWithPrimary: (paneId: string) => void;
   readonly shiftFocusedPane: (dir: "left" | "right") => void;
   readonly goBack: (paneId?: string) => boolean;
@@ -729,12 +736,15 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
 
     openBeside: (target, options) => {
       const position: SplitDropPosition = options?.position ?? "right";
+      const displayTitle = options?.title?.trim() || paneTargetFallbackTitle(target);
       let openedAnnouncement: {
         readonly title: string;
         readonly paneNumber: number;
         readonly totalPanes: number;
       } | null = null;
       let focusedAnnouncement: { readonly paneNumber: number; readonly title: string } | null =
+        null;
+      let replacedAnnouncement: { readonly paneNumber: number; readonly title: string } | null =
         null;
 
       commit((state) => {
@@ -756,7 +766,7 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
           if (loc !== null) {
             focusedAnnouncement = {
               paneNumber: loc.paneIndex + 1,
-              title: paneTargetFallbackTitle(target),
+              title: displayTitle,
             };
           }
           const updated = pushPaneTarget(existing, target);
@@ -784,6 +794,10 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
 
         if (position === "center") {
           const updated = pushPaneTarget(anchorLoc.pane, target);
+          replacedAnnouncement = {
+            paneNumber: anchorLoc.paneIndex + 1,
+            title: displayTitle,
+          };
           return {
             columns: state.columns.map((column) => ({
               ...column,
@@ -822,7 +836,7 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
         const newLoc = findPaneLocation(nextColumns, newPane.id);
         if (newLoc !== null) {
           openedAnnouncement = {
-            title: paneTargetFallbackTitle(target),
+            title: displayTitle,
             paneNumber: newLoc.paneIndex + 1,
             totalPanes: countSplitPanes(nextColumns),
           };
@@ -840,6 +854,9 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
       if (openedAnnouncement !== null) {
         const { title, paneNumber, totalPanes } = openedAnnouncement;
         announceSplitPaneOpened(title, paneNumber, totalPanes);
+      } else if (replacedAnnouncement !== null) {
+        const { title, paneNumber } = replacedAnnouncement;
+        announceSplitPaneReplaced(title, paneNumber);
       } else if (focusedAnnouncement !== null) {
         const { paneNumber, title } = focusedAnnouncement;
         announceSplitPaneFocused(paneNumber, title);
@@ -848,10 +865,19 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
 
     movePane: (sourcePaneId, targetPaneId, position) => {
       if (sourcePaneId === targetPaneId) return;
+      let swapped: { readonly sourceTitle: string; readonly targetTitle: string } | null = null;
+      let moved: {
+        readonly title: string;
+        readonly paneNumber: number;
+        readonly totalPanes: number;
+      } | null = null;
+
       commit((state) => {
         const sourceLoc = findPaneLocation(state.columns, sourcePaneId);
         const targetLoc = findPaneLocation(state.columns, targetPaneId);
         if (sourceLoc === null || targetLoc === null) return null;
+        const sourceTarget = paneCurrentTarget(sourceLoc.pane);
+        const targetTarget = paneCurrentTarget(targetLoc.pane);
 
         if (position === "center") {
           // Swap the two panes in place while preserving column & row ratios.
@@ -863,6 +889,12 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
               return pane;
             }),
           }));
+          if (sourceTarget !== null && targetTarget !== null) {
+            swapped = {
+              sourceTitle: paneTargetFallbackTitle(sourceTarget),
+              targetTitle: paneTargetFallbackTitle(targetTarget),
+            };
+          }
           return { columns: nextColumns, focusedPaneId: sourcePaneId };
         }
 
@@ -882,6 +914,14 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
                 : [...column.panes, sourceLoc.pane];
             return { ...column, panes, rowRatios: [] };
           });
+          const newLoc = findPaneLocation(nextColumns, sourcePaneId);
+          if (sourceTarget !== null && newLoc !== null) {
+            moved = {
+              title: paneTargetFallbackTitle(sourceTarget),
+              paneNumber: newLoc.paneIndex + 1,
+              totalPanes: countSplitPanes(nextColumns),
+            };
+          }
           return {
             columns: nextColumns,
             columnRatios: stripped.columnCountChanged ? [] : state.columnRatios,
@@ -899,12 +939,67 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
           createColumn([sourceLoc.pane]),
           ...stripped.columns.slice(insertAt),
         ];
+        const newLoc = findPaneLocation(nextColumns, sourcePaneId);
+        if (sourceTarget !== null && newLoc !== null) {
+          moved = {
+            title: paneTargetFallbackTitle(sourceTarget),
+            paneNumber: newLoc.paneIndex + 1,
+            totalPanes: countSplitPanes(nextColumns),
+          };
+        }
         return {
           columns: nextColumns,
           columnRatios: nextColumns.length === state.columns.length ? state.columnRatios : [],
           focusedPaneId: sourcePaneId,
         };
       });
+
+      if (swapped !== null) {
+        const { sourceTitle, targetTitle } = swapped;
+        announceSplitPanesSwapped(sourceTitle, targetTitle);
+      } else if (moved !== null) {
+        const { title, paneNumber, totalPanes } = moved;
+        announceSplitPaneMoved(title, paneNumber, totalPanes);
+      }
+    },
+
+    movePaneToEdge: (sourcePaneId, side) => {
+      let moved: {
+        readonly title: string;
+        readonly paneNumber: number;
+        readonly totalPanes: number;
+      } | null = null;
+      commit((state) => {
+        const sourceLoc = findPaneLocation(state.columns, sourcePaneId);
+        if (sourceLoc === null || countSplitPanes(state.columns) <= 1) return null;
+        const alreadyFullEdge =
+          sourceLoc.column.panes.length === 1 &&
+          ((side === "left" && sourceLoc.columnIndex === 0) ||
+            (side === "right" && sourceLoc.columnIndex === state.columns.length - 1));
+        if (alreadyFullEdge) return null;
+        const stripped = removePaneFromColumns(state.columns, sourcePaneId);
+        const newColumn = createColumn([sourceLoc.pane]);
+        const nextColumns =
+          side === "left" ? [newColumn, ...stripped.columns] : [...stripped.columns, newColumn];
+        const sourceTarget = paneCurrentTarget(sourceLoc.pane);
+        const newLoc = findPaneLocation(nextColumns, sourcePaneId);
+        if (sourceTarget !== null && newLoc !== null) {
+          moved = {
+            title: paneTargetFallbackTitle(sourceTarget),
+            paneNumber: newLoc.paneIndex + 1,
+            totalPanes: countSplitPanes(nextColumns),
+          };
+        }
+        return {
+          columns: nextColumns,
+          columnRatios: nextColumns.length === state.columns.length ? state.columnRatios : [],
+          focusedPaneId: sourcePaneId,
+        };
+      });
+      if (moved !== null) {
+        const { title, paneNumber, totalPanes } = moved;
+        announceSplitPaneMoved(title, paneNumber, totalPanes);
+      }
     },
 
     swapWithPrimary: (paneId) => {
@@ -914,6 +1009,11 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
     },
 
     shiftFocusedPane: (dir) => {
+      let moved: {
+        readonly title: string;
+        readonly paneNumber: number;
+        readonly totalPanes: number;
+      } | null = null;
       commit((state) => {
         const loc = findPaneLocation(state.columns, state.focusedPaneId);
         if (loc === null) return null;
@@ -930,8 +1030,21 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
           nextRatios[loc.columnIndex] = nextRatios[targetColIndex]!;
           nextRatios[targetColIndex] = currentRatio;
         }
+        const sourceTarget = paneCurrentTarget(loc.pane);
+        const newLoc = findPaneLocation(nextColumns, loc.pane.id);
+        if (sourceTarget !== null && newLoc !== null) {
+          moved = {
+            title: paneTargetFallbackTitle(sourceTarget),
+            paneNumber: newLoc.paneIndex + 1,
+            totalPanes: countSplitPanes(nextColumns),
+          };
+        }
         return { columns: nextColumns, columnRatios: nextRatios };
       });
+      if (moved !== null) {
+        const { title, paneNumber, totalPanes } = moved;
+        announceSplitPaneMoved(title, paneNumber, totalPanes);
+      }
     },
 
     goBack: (paneId) => {
@@ -1116,9 +1229,12 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
 
     closeOtherPanes: (keepPaneId) => {
       const closedSnapshots: ClosedSplitPaneSnapshot[] = [];
+      let keptTitle: string | null = null;
       commit((state) => {
         const keepLoc = findPaneLocation(state.columns, keepPaneId);
         if (keepLoc === null || countSplitPanes(state.columns) <= 1) return null;
+        const keepTarget = paneCurrentTarget(keepLoc.pane);
+        keptTitle = keepTarget ? paneTargetFallbackTitle(keepTarget) : null;
         for (let colIndex = 0; colIndex < state.columns.length; colIndex += 1) {
           const column = state.columns[colIndex]!;
           for (let rowIndex = 0; rowIndex < column.panes.length; rowIndex += 1) {
@@ -1154,6 +1270,9 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
           columnIndex: snapshot.columnIndex,
           rowIndex: snapshot.rowIndex,
         });
+      }
+      if (closedSnapshots.length > 0 && keptTitle !== null) {
+        announceSplitOtherPanesClosed(closedSnapshots.length, keptTitle);
       }
     },
 
@@ -1223,12 +1342,15 @@ export const useSplitViewStore = create<SplitViewStateV2>()((set, get) => {
     },
 
     balanceAll: () => {
-      commit((state) => ({
+      const changed = commit((state) => ({
         columnRatios: [],
         columns: state.columns.map((column) =>
           column.rowRatios.length === 0 ? column : { ...column, rowRatios: [] },
         ),
       }));
+      if (changed && countSplitPanes(get().columns) > 1) {
+        announceSplitPanesBalanced();
+      }
     },
 
     claimNoVncStream: (paneId) => {

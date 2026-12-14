@@ -4,11 +4,12 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronRightIcon } from "lucide-react";
-import { type RefObject, useState } from "react";
-import { T } from "gt-react";
-import { cn } from "~/lib/utils";
+import { type MouseEvent as ReactMouseEvent, type RefObject, useState } from "react";
+import { T, useGT } from "gt-react";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { shortcutLabelForCommand } from "../keybindings";
+import { canOpenTargetInSplit } from "./split/openInSplit";
 import {
   type CommandPaletteActionItem,
   type CommandPaletteGroup,
@@ -36,7 +37,10 @@ interface CommandPaletteResultsProps {
   highlightedItemValue?: string | null;
   isActionsOnly: boolean;
   keybindings: ResolvedKeybindingsConfig;
-  onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
+  onExecuteItem: (
+    item: CommandPaletteActionItem | CommandPaletteSubmenuItem,
+    event?: ReactMouseEvent<HTMLElement>,
+  ) => void;
 }
 
 function CommandPaletteEmptyState(props: { emptyStateMessage?: string; isActionsOnly: boolean }) {
@@ -278,11 +282,23 @@ function CommandPaletteResultRow(props: {
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
   isActive: boolean;
   keybindings: ResolvedKeybindingsConfig;
-  onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
+  onExecuteItem: (
+    item: CommandPaletteActionItem | CommandPaletteSubmenuItem,
+    event?: ReactMouseEvent<HTMLElement>,
+  ) => void;
 }) {
+  const gt = useGT();
   const shortcutLabel = props.item.shortcutCommand
-    ? shortcutLabelForCommand(props.keybindings, props.item.shortcutCommand)
+    ? shortcutLabelForCommand(
+        props.keybindings,
+        props.item.shortcutCommand,
+        props.item.shortcutCommand.startsWith("split.")
+          ? { context: { splitViewActive: true } }
+          : undefined,
+      )
     : null;
+  const showSplitHint =
+    props.isActive && props.item.splitTarget !== undefined && canOpenTargetInSplit();
 
   return (
     <CommandItem
@@ -305,8 +321,8 @@ function CommandPaletteResultRow(props: {
       onMouseDown={(event) => {
         event.preventDefault();
       }}
-      onClick={() => {
-        props.onExecuteItem(props.item);
+      onClick={(event) => {
+        props.onExecuteItem(props.item, event);
       }}
     >
       <CommandPaletteResultContent item={props.item} />
@@ -319,6 +335,14 @@ function CommandPaletteResultRow(props: {
           shortcutLabel={shortcutLabelForCommand(props.keybindings, "thread.pin")}
           active={props.isActive}
         />
+      ) : null}
+      {showSplitHint ? (
+        <span
+          data-palette-split-hint=""
+          className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground"
+        >
+          {isMacPlatform(navigator.platform) ? gt`⌥↵ Split` : gt`Alt+↵ Split`}
+        </span>
       ) : null}
       {props.item.timestamp ? (
         <span className="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70">
