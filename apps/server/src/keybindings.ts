@@ -384,7 +384,7 @@ const make = Effect.gen(function* () {
           typeof command !== "string" || command.trim() === ""
             ? `Missing or invalid command in ${position}. This shortcut was skipped.`
             : !isKeybindingCommand(command)
-              ? `Unknown command ${JSON.stringify(command.slice(0, 80))} in ${position}. This shortcut was skipped.`
+              ? `Unknown command "${command.slice(0, 80).replace(/\s+/g, " ")}" in ${position}. This shortcut was skipped.`
               : Cause.pretty(decodedRule.cause);
         issues.push(invalidEntryIssue(index, detail));
         yield* Effect.logWarning("ignoring invalid keybinding entry", {
