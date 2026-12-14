@@ -1163,7 +1163,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   const draftStatus = isDraft ? (
     <View className="flex-row items-center gap-1" style={{ minHeight: metrics.titleLineHeight }}>
       <SymbolView
-        name="pencil.circle.fill"
+        name="square.and.pencil"
         size={13}
         tintColorClassName={
           selected ? selectedThreadRowColors.iconTintClassName : "accent-adaptive-amber-700-300"

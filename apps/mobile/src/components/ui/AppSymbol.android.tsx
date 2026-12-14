@@ -66,7 +66,6 @@ import IconPlusMinus from "@tabler/icons-react-native/IconPlusMinus";
 import IconDotsVertical from "@tabler/icons-react-native/IconDotsVertical";
 import IconDotsCircleHorizontal from "@tabler/icons-react-native/IconDotsCircleHorizontal";
 import IconEdit from "@tabler/icons-react-native/IconEdit";
-import IconPencilFilled from "@tabler/icons-react-native/IconPencilFilled";
 import IconExternalLink from "@tabler/icons-react-native/IconExternalLink";
 import IconEyeOff from "@tabler/icons-react-native/IconEyeOff";
 import IconEye from "@tabler/icons-react-native/IconEye";
@@ -266,7 +265,6 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   paintbrush: IconPalette,
   pencil: IconPencil,
   "pencil.circle": IconPencil,
-  "pencil.circle.fill": IconPencilFilled,
   "person.crop.circle": IconUserCircle,
   "person.crop.circle.badge.exclamationmark.fill": IconUserExclamation,
   "person.fill": IconUserFilled,
