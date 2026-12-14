@@ -52,6 +52,8 @@ import {
   dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
+  scoreNativeCommandSkill,
+  type ProviderSlashMenuCommand,
   isProviderSkillUserInvocable,
   providerSkillSearchText,
   resolveProviderSkillsForCwd,
@@ -128,7 +130,10 @@ export function buildComposerSlashCommandItems(
     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
     readonly offersFreshSession?: boolean;
     readonly offersSideChat?: boolean;
-    readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
+    readonly selectedProviderStatus: {
+      readonly driver: ServerProvider["driver"];
+      readonly slashCommands: ReadonlyArray<ProviderSlashMenuCommand>;
+    } | null;
   },
   resolve: MessageResolver = m,
 ): ComposerCommandItem[] {
@@ -173,7 +178,12 @@ export function buildComposerSlashCommandItems(
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
-    if (!command.name.toLowerCase().includes(query)) continue;
+    if (
+      !command.name.toLowerCase().includes(query) &&
+      scoreNativeCommandSkill(command, query, scoreSlashSkillQuery) === null
+    ) {
+      continue;
+    }
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {

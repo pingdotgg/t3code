@@ -58,6 +58,20 @@ export function getProviderSkillsForSlashMenu(
     : [];
 }
 
+export type ProviderSlashMenuCommand = ServerProviderSlashCommand & {
+  readonly menuSkill?: ServerProviderSkill;
+};
+
+/** Only implicit searches can promote a skill match to its native command. */
+export function scoreNativeCommandSkill(
+  command: ProviderSlashMenuCommand,
+  query: string,
+  scoreSkill: (skill: ServerProviderSkill, query: string) => number | null,
+): number | null {
+  if (!command.menuSkill || query === "skill" || query.startsWith("skill:")) return null;
+  return scoreSkill(command.menuSkill, query);
+}
+
 /**
  * Claude Code lists each user-invocable skill as a native command too; those stay hidden even when skills are.
  * Providers whose same-named commands run natively keep them, and `dedupeSlashMenuItems` drops the skill instead.
@@ -67,15 +81,31 @@ export function getProviderSlashCommandsForSlashMenu(
   skills: ReadonlyArray<ServerProviderSkill>,
   driver: ServerProvider["driver"],
   showSkillsInSlashMenu = true,
-): ReadonlyArray<ServerProviderSlashCommand> {
-  if (showSkillsInSlashMenu && getProviderClient(driver)?.nativeCommandsShadowSkills) {
-    return slashCommands;
+): ReadonlyArray<ProviderSlashMenuCommand> {
+  const byName = new Map(
+    getProviderSkillsForSlashMenu(skills, true).map((skill) => [
+      skill.name.trim().toLowerCase(),
+      skill,
+    ]),
+  );
+  if (!showSkillsInSlashMenu || !getProviderClient(driver)?.nativeCommandsShadowSkills) {
+    return slashCommands.filter((command) => !byName.has(command.name.trim().toLowerCase()));
   }
 
-  const skillNames = new Set(
-    skills.filter(isProviderSkillUserInvocable).map((skill) => skill.name.trim().toLowerCase()),
-  );
-  return slashCommands.filter((command) => !skillNames.has(command.name.trim().toLowerCase()));
+  // Search runs before deduplication. Keep the plugin label searchable on the native row too.
+  return slashCommands.map((command) => {
+    const menuSkill = byName.get(command.name.trim().toLowerCase());
+    if (!menuSkill) return command;
+    const label = menuSkill.displayName;
+    const detail = command.description ?? command.input?.hint;
+    return {
+      ...command,
+      menuSkill,
+      ...(label && label !== menuSkill.name && !detail?.includes(label)
+        ? { description: detail ? `${label} · ${detail}` : label }
+        : {}),
+    };
+  });
 }
 
 export function dedupeSlashMenuItems<

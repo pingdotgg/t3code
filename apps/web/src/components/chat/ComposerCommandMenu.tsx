@@ -3,6 +3,7 @@ import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/thr
 import {
   resolveProviderSkillSourceKind,
   type ProviderSkillSourceKind,
+  type ProviderSlashMenuCommand,
 } from "@t3tools/client-runtime/providerSkills";
 import {
   type EnvironmentId,
@@ -13,7 +14,6 @@ import {
   type PullRequestContextMetadata,
   type ScopedThreadRef,
   type ServerProviderSkill,
-  type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import {
   BlocksIcon,
@@ -60,7 +60,7 @@ export type ComposerCommandItem =
       id: string;
       type: "provider-slash-command";
       provider: ProviderDriverKind;
-      command: ServerProviderSlashCommand;
+      command: ProviderSlashMenuCommand;
       label: string;
       description: string;
     }

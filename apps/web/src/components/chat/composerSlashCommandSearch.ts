@@ -1,3 +1,4 @@
+import { scoreNativeCommandSkill } from "@t3tools/client-runtime/providerSkills";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -51,6 +52,9 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
   const commandQuery = query.normalize("NFC");
 
   const scores = [
+    item.type === "provider-slash-command"
+      ? scoreNativeCommandSkill(item.command, query, scoreProviderSkill)
+      : null,
     scoreQueryMatch({
       value: primaryValue,
       query: commandQuery,

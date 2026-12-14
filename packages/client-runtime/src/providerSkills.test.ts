@@ -3,6 +3,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderSkill,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -17,6 +18,7 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
+  scoreNativeCommandSkill,
 } from "./providerSkills.ts";
 
 const provider = {
@@ -82,12 +84,23 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
 
   it("prefers a matching native Antigravity command and keeps the skill as a fallback", () => {
     const driver = ProviderDriverKind.make("antigravity");
-    const skill = { name: "review", path: "/review/SKILL.md", enabled: true };
+    const skill = {
+      name: "review",
+      displayName: "tools:review",
+      path: "/review/SKILL.md",
+      enabled: true,
+    };
     const command = { name: "Review" };
     const skillItem = { type: "skill", skill };
     const commandItem = { type: "provider-slash-command", command };
 
-    expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver)).toEqual([command]);
+    const [native] = getProviderSlashCommandsForSlashMenu([command], [skill], driver);
+    expect(native?.description).toBe("tools:review");
+    const score = (candidate: ServerProviderSkill, query: string) =>
+      candidate.displayName?.includes(query) ? 1 : null;
+    expect(scoreNativeCommandSkill(native!, "tool", score)).toBe(1);
+    expect(scoreNativeCommandSkill(native!, "skill:", () => 1)).toBeNull();
+    expect(scoreNativeCommandSkill(native!, "skill:tools:review", () => 1)).toBeNull();
     expect(dedupeSlashMenuItems([skillItem, commandItem])).toEqual([commandItem]);
     expect(dedupeSlashMenuItems([skillItem])).toEqual([skillItem]);
     expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver, false)).toEqual([]);
