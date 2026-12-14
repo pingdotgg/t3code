@@ -1,3 +1,4 @@
+import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
 import * as NodeFSP from "node:fs/promises";
@@ -513,6 +514,72 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect("counts Codex samples once across refreshes, native copies, and cache restarts", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      yield* TestClock.setTime(Date.parse("2026-08-01T10:00:00Z"));
+      yield* Effect.gen(function* () {
+        const receipts = yield* CodexSampleUsage.CodexSampleUsage.pipe(
+          Effect.provide(CodexSampleUsage.layer),
+        );
+        const sample = {
+          nativeThreadId: "sample-session",
+          nativeTurnId: "sample-turn",
+          model: "gpt-6-astra",
+          serviceTier: "priority",
+          response: {
+            responseId: "sample-response",
+            inputTokens: 100,
+            cachedInputTokens: 80,
+            outputTokens: 17,
+            text: null,
+          },
+        };
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 0);
+        // A sample that emits no suggestion still consumes tokens.
+        yield* receipts.record(sample);
+        const first = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(first), 17);
+        const bucket = first.buckets.find((item) => item.provider === "codex");
+        assert.ok(bucket);
+        assert.strictEqual(bucket.totals.uncachedInputTokens, 20);
+        assert.strictEqual(bucket.totals.cachedInputTokens, 80);
+        assert.strictEqual(bucket.costUsd, 34);
+        assert.strictEqual(bucket.fastCostUsd, 34);
+        yield* receipts.record(sample);
+        const fs = yield* FileSystem.FileSystem;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const receipt = yield* fs.readFileString(
+          NodePath.join(stateDir, "usage", CodexSampleUsage.DIRECTORY, "sample-session.jsonl"),
+        );
+        const sessions = NodePath.join(home, "codex", "sessions");
+        yield* fs.makeDirectory(sessions, { recursive: true });
+        yield* fs.writeFileString(NodePath.join(sessions, "native-copy.jsonl"), receipt);
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 17);
+        yield* service.awaitPersisted;
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 17);
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "sample-usage",
+            home,
+            settings,
+            ratesDocument: {
+              "gpt-6-astra": {
+                input_cost_per_token: 0,
+                output_cost_per_token: 1,
+                input_cost_per_token_priority: 0,
+                output_cost_per_token_priority: 2,
+              },
+            },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("counts compressed Codex rollouts across refresh, rewrites, and cache restarts", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;

@@ -1,3 +1,5 @@
+import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
+import { ServerConfig } from "../../config.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
@@ -646,6 +648,7 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
     readonly compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"];
     readonly onUsageLimits?: CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"];
     readonly models?: CodexAdapterV2.CodexAdapterV2Options["models"];
+    readonly sampleUsage?: CodexAdapterV2.CodexAdapterV2Options["sampleUsage"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
     readonly backgroundCompaction?: Effect.Effect<boolean>;
     readonly attachmentsDir?: string;
@@ -684,6 +687,12 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
     serverConfig,
+    sampleUsage:
+      options.sampleUsage ??
+      (yield* CodexSampleUsage.CodexSampleUsage.pipe(
+        Effect.provide(CodexSampleUsage.layer),
+        Effect.provideService(ServerConfig, serverConfig),
+      )),
     continuationRequests: {
       offer: (request) =>
         Effect.sync(() => {
@@ -1714,23 +1723,25 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
   it.effect("samples a next-prompt suggestion only when enabled for the turn", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
-      const { harness, thread, controller } = yield* openCodexHarness({
-        scenario: "prompt-suggestion",
-        promptSuggestions: Ref.get(enabled),
-        client: {
-          onRequest: (method, params, _ctrl, fallback) =>
-            method === "thread/sample"
-              ? Effect.succeed({
-                  sourceTurnId: (params as { readonly expectedTurnId: string }).expectedTurnId,
-                  responseId: "resp-suggest",
-                  text: "  add tests for subtract\n",
-                  inputTokens: 11448,
-                  cachedInputTokens: 11264,
-                  outputTokens: 16,
-                })
-              : fallback(),
+      const { harness, thread, controller, serverConfig, nativeThreadId } = yield* openCodexHarness(
+        {
+          scenario: "prompt-suggestion",
+          promptSuggestions: Ref.get(enabled),
+          client: {
+            onRequest: (method, params, _ctrl, fallback) =>
+              method === "thread/sample"
+                ? Effect.succeed({
+                    sourceTurnId: (params as { readonly expectedTurnId: string }).expectedTurnId,
+                    responseId: "resp-suggest",
+                    text: "  add tests for subtract\n",
+                    inputTokens: 11448,
+                    cachedInputTokens: 11264,
+                    outputTokens: 16,
+                  })
+                : fallback(),
+          },
         },
-      });
+      );
       const { turn: first } = yield* thread.turn("Add a subtract function.");
       const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
       assert.deepEqual(suggestion, {
@@ -1740,6 +1751,14 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
         runId: first.runId,
         text: "add tests for subtract",
       });
+
+      const fs = yield* FileSystem.FileSystem;
+      const receipt = yield* fs.readFileString(
+        `${serverConfig.stateDir}/usage/codex-samples/${encodeURIComponent(nativeThreadId())}.jsonl`,
+      );
+      assert.include(receipt, '"response_id":"resp-suggest"');
+      assert.include(receipt, '"cached_input_tokens":11264');
+      assert.notInclude(receipt, "add tests for subtract");
 
       yield* Ref.set(enabled, false);
       yield* thread.turn("Continue the task.");
@@ -1751,6 +1770,56 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
         (sampleRequests[0]?.params as { readonly prompt?: string })?.prompt,
         PROMPT_SUGGESTION_INSTRUCTION,
       );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps suggestions when recording usage fails", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "suggestion-usage-failure",
+        promptSuggestions: Effect.succeed(true),
+        sampleUsage: {
+          record: () =>
+            Effect.fail(
+              new CodexSampleUsage.CodexSampleUsageWriteError({
+                stage: "usage.append",
+                cause: "disk unavailable",
+              }),
+            ),
+        },
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/sample" ? Effect.succeed({ text: "Add tests" }) : fallback(),
+        },
+      });
+      yield* thread.turn("Continue the task.");
+      assert.equal((yield* harness.awaitEventOf("prompt_suggestion.updated")).text, "Add tests");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([null, ""])("records sample usage with empty text %s", (text) =>
+    Effect.gen(function* () {
+      const recorded = yield* Deferred.make<unknown>();
+      const response = {
+        text,
+        responseId: "empty-sample",
+        inputTokens: 100,
+        cachedInputTokens: 80,
+        outputTokens: 5,
+      };
+      const { thread } = yield* openCodexHarness({
+        scenario: "empty-suggestion",
+        promptSuggestions: Effect.succeed(true),
+        sampleUsage: {
+          record: (sample) => Deferred.succeed(recorded, sample.response).pipe(Effect.asVoid),
+        },
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/sample" ? Effect.succeed(response) : fallback(),
+        },
+      });
+      yield* thread.turn("Continue the task.");
+      assert.deepEqual(yield* Deferred.await(recorded), response);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
