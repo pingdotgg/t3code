@@ -84,7 +84,9 @@ export function FoldedSettingsSection({
               <span className="min-w-0 truncate text-xs text-muted-foreground">{summary}</span>
             ) : null}
           </CollapsibleTrigger>
-          {control ? <div className="flex max-w-full items-center py-1.5">{control}</div> : null}
+          {control ? (
+            <div className="ms-auto flex max-w-full items-center py-1.5">{control}</div>
+          ) : null}
         </div>
         {!open && collapsedContent ? (
           <div className="border-t border-border/50 empty:hidden">{collapsedContent}</div>
