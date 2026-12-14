@@ -30,6 +30,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import type { TeamRelayImagePreviewSource } from "./TeamRelayAttachments";
 import { TeamRelayChannelInfoDialog } from "./TeamRelayChannelDialogs";
 import {
   TeamRelayComposer,
@@ -53,6 +54,10 @@ import {
   pendingRequests,
   saveBase64File,
 } from "./teamRelayChat.logic";
+import {
+  cachedTeamRelayImagePreview,
+  loadTeamRelayImagePreview,
+} from "./teamRelayImagePreview.logic";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 
 export interface TeamRelayJump {
@@ -260,6 +265,27 @@ export function TeamRelayConversationPane({
     return ok;
   };
 
+  // Previews use their own runner: a failed one falls back to the card, with no error banner.
+  const previewDownload = useAtomCommand(teamRelayEnvironment.chatAction, {
+    label: "Messaging image preview",
+    reportFailure: false,
+  });
+  const imagePreviews: TeamRelayImagePreviewSource = {
+    cached: (attachment) => cachedTeamRelayImagePreview(`${environmentId}:${attachment.sha256}`),
+    load: (attachment) =>
+      loadTeamRelayImagePreview(
+        `${environmentId}:${attachment.sha256}`,
+        attachment,
+        async ({ sha256 }) => {
+          const result = await previewDownload({
+            environmentId,
+            input: { _tag: "download", sha256 },
+          });
+          return result._tag === "Success" ? (result.value.file ?? null) : null;
+        },
+      ),
+  };
+
   const download = async (attachment: TeamRelayAttachment) => {
     const result = await act({ _tag: "download", sha256: attachment.sha256 });
     if (result?.file) saveBase64File(attachment.name, result.file.mime, result.file.dataBase64);
@@ -315,6 +341,7 @@ export function TeamRelayConversationPane({
       });
     },
     onDownload: (attachment) => void download(attachment),
+    imagePreviews,
     onAnswer: (approval, decision) =>
       void act({
         _tag: "threadAction",
