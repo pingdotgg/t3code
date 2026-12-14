@@ -1105,6 +1105,48 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)("discovers and launches OpenIDEA from its macOS app bundle", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-openidea-" });
+    const systemBin = path.join(home, "system-bin");
+    const executable = path.join(systemBin, "OpenIDEA.app/Contents/Resources/bin/openidea");
+    yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+    yield* fs.writeFileString(executable, "#!/bin/sh\n");
+    yield* fs.chmod(executable, 0o755);
+
+    const spawned: ChildProcess.StandardCommand[] = [];
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      assert.include(yield* launcher.resolveAvailableEditors(), "openidea");
+      yield* launcher.launchEditor({ editor: "openidea", cwd: "/workspace with spaces" });
+      yield* launcher.launchEditor({
+        editor: "openidea",
+        cwd: "/workspace with spaces/file.ts",
+        position: { line: 12, column: 4 },
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "darwin",
+          env: { HOME: home, PATH: path.join(home, "empty") },
+          path: withSystemBin(path, systemBin),
+          onSpawn: (command) => spawned.push(command),
+        }),
+      ),
+    );
+
+    assert.deepEqual(
+      spawned.map(({ command, args }) => [command, args]),
+      [
+        [executable, ["/workspace with spaces"]],
+        [executable, ["/workspace with spaces/file.ts:12:4"]],
+      ],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const writeKiroScripts = Effect.fn(function* (files: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

@@ -219,6 +219,23 @@ describe("previewed file targets", () => {
   });
 });
 
+describe("OpenIDEA", () => {
+  it("offers OpenIDEA and remembers it as the preferred editor", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, menuItems, click } = fixture;
+    state.allowed.add(selected);
+
+    await renderPicker(["openidea"]);
+    await click(byLabel("Choose editor"));
+
+    const openIdeaItem = menuItems().find((item) => item.textContent?.includes("OpenIDEA"));
+    expect(openIdeaItem).toBeDefined();
+    await click(openIdeaItem!);
+
+    expect(state.setPreferred).toHaveBeenCalledWith("openidea");
+  });
+});
+
 describe("no detected editor", () => {
   it("keeps an icon on the compact open button", async () => {
     await using fixture = await setup();

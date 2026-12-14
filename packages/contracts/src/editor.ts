@@ -54,6 +54,7 @@ export const EDITORS = [
     launchStyle: "direct-path",
     remoteScheme: "zed",
   },
+  { id: "openidea", label: "OpenIDEA", commands: ["openidea"], launchStyle: "direct-path" },
   {
     id: "antigravity",
     label: "Antigravity",
