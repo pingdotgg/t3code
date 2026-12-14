@@ -531,6 +531,13 @@ describe("handoffKey", () => {
     expect(overflow("1,100,000", "ba4b7378-234f-424e-bc1c-6be1b87a4ec0")).toBe(
       overflow("1,200,000", "1c76165f-0d9e-4a5b-9f3e-2a7c1e0b9d44"),
     );
+    expect(overflow("999,999,999", "ba4b7378")).toBe(overflow("1,000,000,000", "1c76165f"));
+  });
+
+  it("tells exit codes apart", () => {
+    expect(handoffKey("merge", "abc", "resolver failed: native exit 1")).not.toBe(
+      handoffKey("merge", "abc", "resolver failed: native exit 2"),
+    );
   });
 });
 
