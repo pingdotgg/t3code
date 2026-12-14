@@ -684,17 +684,18 @@ describe("markdownParts", () => {
 
   it("retains table image references across outside-image splits", () => {
     const mixed =
-      "- Results\n\n  | First | Second |\n  | --- | --- |\n  | ![First][a] | ![Second][b] |\n\n![Outside](./outside.png)\n\n<details>\n[a]: ./R&D.png\n</details>\n\n[b]: ./R&amp;amp;D.png";
+      "- Results\n\n  | First | Second |\n  | --- | --- |\n  | ![First][a] | ![Second][b] |\n\n![Outside](./outside.png)\n\n<details>\n[a]: //cdn.test/R&D.png\n</details>\n\n[b]: //cdn.test/R&amp;amp;D.png";
     const repaired = markdownParts(mixed)[0];
     if (repaired?.kind !== "markdown") throw new Error("Missing mixed table");
     expect(repaired.images).toEqual([
-      { alt: "First", url: "./R&D.png" },
-      { alt: "Second", url: "./R&amp;D.png" },
+      { alt: "First", url: "//cdn.test/R&D.png" },
+      { alt: "Second", url: "//cdn.test/R&amp;D.png" },
     ]);
     const repairedDoc = nativeMarkdownDocument(repaired.text);
-    for (const href of ["./R&D.png", "./R&amp;D.png"])
+    for (const href of ["//cdn.test/R&D.png", "//cdn.test/R&amp;D.png"])
       expect(
-        repaired.imageHrefByUrl?.get(href) ?? repairedDoc.imageHrefByUrl.get(href) ?? href,
+        repaired.imageHrefByUrl?.get(`https:${href}`) ??
+          repairedDoc.canonicalImageHrefByUrl.get(`https:${href}`),
       ).toBe(href);
 
     for (const destination of [

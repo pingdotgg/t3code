@@ -1678,6 +1678,31 @@ private constructor(
         while (at >= 0 && markdown[at] != '\r' && markdown[at] != '\n') at--
         return at + 1
       }
+      val ownerContentByLine by lazy {
+        val content = HashMap<Int, Int>()
+        val owners = ArrayList<TableMarker>()
+        var offset = 0
+        var quoteDepth = -1
+        for (raw in markdown.split("\r\n", "\r", "\n")) {
+          val start = offset
+          offset += raw.length
+          offset += if (markdown.getOrNull(offset) == '\r' && markdown.getOrNull(offset + 1) == '\n') 2 else 1
+          if (raw.isBlank()) continue
+          val depth = TASK_QUOTE_PREFIX_RE.find(raw)!!.value.count { it == '>' }
+          if (depth != quoteDepth) owners.clear()
+          quoteDepth = depth
+          val body = withoutQuoteMarkers(raw)
+          if (body.isBlank()) continue
+          val indent = indentation(body)
+          while (owners.lastOrNull()?.let { it.content > indent } == true) owners.removeAt(owners.lastIndex)
+          content[start] = owners.lastOrNull()?.content ?: 0
+          for (marker in tableHeader(body)?.markers.orEmpty()) {
+            while (owners.lastOrNull()?.let { it.column >= marker.column } == true) owners.removeAt(owners.lastIndex)
+            owners.add(marker)
+          }
+        }
+        content
+      }
       fun tailTableContent(headerStart: Int, headerEnd: Int, delimiterStart: Int, delimiterEnd: Int): Int? {
         val rawHeader = markdown.substring(headerStart, headerEnd)
         val headerPrefix = TASK_QUOTE_PREFIX_RE.find(rawHeader)!!.value
@@ -1688,30 +1713,7 @@ private constructor(
         val delimiter = withoutQuoteMarkers(rawDelimiter)
         val parsed = tableHeader(header) ?: return null
         if (!isTableSyntax(parsed.text, delimiter.trim())) return null
-        var ownerContent = 0
-        if (parsed.markers.isEmpty()) {
-          val quoteDepth = TASK_QUOTE_PREFIX_RE.find(rawHeader)!!.value.count { it == '>' }
-          var minimumIndent = indentation(header)
-          var cursor = headerStart
-          while (cursor > 0 && minimumIndent > 0) {
-            var previousEnd = cursor - 1
-            if (previousEnd > 0 && markdown[previousEnd] == '\n' && markdown[previousEnd - 1] == '\r') previousEnd--
-            val previousStart = lineStart(previousEnd - 1)
-            val raw = markdown.substring(previousStart, previousEnd)
-            cursor = previousStart
-            if (raw.isBlank()) continue
-            val prefix = TASK_QUOTE_PREFIX_RE.find(raw)!!.value
-            if (prefix.count { it == '>' } != quoteDepth) break
-            val body = withoutQuoteMarkers(raw)
-            if (body.isBlank()) continue
-            val marker = tableHeader(body)?.markers?.lastOrNull { it.content <= minimumIndent }
-            if (marker != null) {
-              ownerContent = marker.content
-              break
-            }
-            minimumIndent = minOf(minimumIndent, indentation(body))
-          }
-        }
+        val ownerContent = if (parsed.markers.isEmpty()) ownerContentByLine[headerStart] ?: 0 else 0
         return if (startsTable(listOf(header, delimiter), 0, ownerContent)) {
           parsed.markers.lastOrNull()?.content ?: ownerContent
         } else null

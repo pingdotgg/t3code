@@ -776,7 +776,7 @@ function splitParagraphLineImages(
  * The document split around block & trailing images outside code, the ones apps/mobile draws
  * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
  */
-export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
+const splitMarkdownParts = cachedByFileLink((markdown, fileLink): ReadonlyArray<MarkdownPart> => {
   if (!markdown.includes("![") && !/<img(?=[\s/>])/i.test(markdown)) {
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
@@ -784,7 +784,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(markdown)
     : new Map<string, string>();
-  const rewritten = nativeMarkdownDocument(markdown);
+  const rewritten = preparedNativeMarkdown(markdown, fileLink);
   const tableLines = markdownTableLineRanges(rewritten.tableSource);
   let tableIndex = 0;
   const parts: MarkdownPart[] = [];
@@ -875,6 +875,9 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   return parts;
 });
 
+export const markdownParts = (markdown: string, windowsDrivePaths?: boolean) =>
+  splitMarkdownParts(markdown, inlineCodeFileLinkRegexFor(windowsDrivePaths));
+
 /**
  * Extracts inline markdown image destinations that remained inside a markdown text part
  * (e.g. inside bullet lists, blockquotes, tables, or mid-sentence prose), outside fenced code.
@@ -937,7 +940,8 @@ function fileImageLabel(url: string, alt: string): string | undefined {
   const basename = fileBasename(file.path);
   const extension = /\.[^./\\]+$/.exec(basename)?.[0];
   return file.line !== undefined ||
-    (extension !== undefined && mediaMimeTypeFromExtension(extension) === null)
+    extension === undefined ||
+    mediaMimeTypeFromExtension(extension) === null
     ? alt || basename
     : undefined;
 }

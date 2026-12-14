@@ -34,7 +34,7 @@ static BOOL T3MarkdownBytesStart(const unsigned char *bytes, NSUInteger length, 
   return index + count <= length && memcmp(bytes + index, literal, count) == 0;
 }
 
-static NSUInteger T3MarkdownSVGRootEnd(const unsigned char *bytes, NSUInteger length)
+static NSUInteger T3MarkdownSVGDocumentEnd(const unsigned char *bytes, NSUInteger length)
 {
   NSUInteger cursor = 0;
   NSInteger depth = 0;
@@ -64,6 +64,11 @@ static NSUInteger T3MarkdownSVGRootEnd(const unsigned char *bytes, NSUInteger le
         if (close == NSNotFound) return NSNotFound;
         end = close + 3;
         continue;
+      } else if (declaration && T3MarkdownBytesStart(bytes, length, end, "<?")) {
+        NSUInteger close = T3MarkdownFindBytes(bytes, length, end + 2, "?>");
+        if (close == NSNotFound) return NSNotFound;
+        end = close + 2;
+        continue;
       } else if (declaration && byte == '[') brackets++;
       else if (declaration && byte == ']') brackets--;
       else if (byte == '>' && brackets == 0) break;
@@ -76,7 +81,18 @@ static NSUInteger T3MarkdownSVGRootEnd(const unsigned char *bytes, NSUInteger le
     if (start + 1 < length && bytes[start + 1] == '/') depth--;
     else if (end > start && bytes[end - 1] != '/') depth++;
     if (depth < 0) return NSNotFound;
-    if (depth == 0) return cursor;
+    if (depth == 0) {
+      while (cursor < length) {
+        while (cursor < length && strchr(" \t\r\n", bytes[cursor]) != NULL && bytes[cursor] != 0) cursor++;
+        const char *close = T3MarkdownBytesStart(bytes, length, cursor, "<!--") ? "-->"
+          : T3MarkdownBytesStart(bytes, length, cursor, "<?") ? "?>" : NULL;
+        if (close == NULL) return cursor;
+        NSUInteger end = T3MarkdownFindBytes(bytes, length, cursor + 2, close);
+        if (end == NSNotFound) return NSNotFound;
+        cursor = end + strlen(close);
+      }
+      return cursor;
+    }
   }
   return NSNotFound;
 }
@@ -107,7 +123,7 @@ static NSData *T3MarkdownDataImagePayload(NSString *payload, BOOL literalPercent
   }
   decoded.length = written;
   if (literalHashes.count > 0) {
-    NSUInteger rootEnd = T3MarkdownSVGRootEnd((const unsigned char *)decoded.bytes, decoded.length);
+    NSUInteger rootEnd = T3MarkdownSVGDocumentEnd((const unsigned char *)decoded.bytes, decoded.length);
     if (rootEnd != NSNotFound) {
       NSUInteger fragment = [literalHashes indexGreaterThanOrEqualToIndex:rootEnd];
       if (fragment != NSNotFound) decoded.length = fragment;

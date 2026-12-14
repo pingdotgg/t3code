@@ -846,6 +846,12 @@ internal class TableView(context: Context) : ViewGroup(context) {
     requestLayout()
   }
 
+  fun unbind() {
+    segment = null
+    pendingScrollX = 0
+    gridView.grid = null
+  }
+
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     val shown = segment?.grid
     val natural = shown?.width ?: 0
@@ -945,7 +951,10 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
         textPool.addLast(view)
       }
       is CodeBlockView -> if (codePool.size < POOL_LIMIT) codePool.addLast(view)
-      is TableView -> if (tablePool.size < POOL_LIMIT) tablePool.addLast(view)
+      is TableView -> if (tablePool.size < POOL_LIMIT) {
+        view.unbind()
+        tablePool.addLast(view)
+      }
     }
   }
 

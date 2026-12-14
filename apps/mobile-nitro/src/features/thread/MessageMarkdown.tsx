@@ -810,7 +810,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
 
   const { gallery, inlineAssets } = useMemo(() => {
-    const parts = markdownParts(text);
+    const parts = markdownParts(text, windowsDrivePaths);
     const images: MarkdownImage[] = [];
     const nestedAssets: InlineAssetEntry[] = [];
     const seenNested = new Set<string>();

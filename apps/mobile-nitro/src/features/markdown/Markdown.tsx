@@ -91,7 +91,7 @@ export function prewarmMarkdown(
   const fileColor = fileLinkColor(theme);
   const width = options?.width ?? 0;
   if (options?.splitImages) {
-    const parts = markdownParts(text);
+    const parts = markdownParts(text, windowsDrivePaths);
     for (const part of parts) {
       if (part.kind !== "markdown") continue;
       const source = parts.length === 1 ? text : part.text;
@@ -157,7 +157,7 @@ const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
 
 /** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
-  const parts = props.renderImage ? markdownParts(props.text) : null;
+  const parts = props.renderImage ? markdownParts(props.text, props.windowsDrivePaths) : null;
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
