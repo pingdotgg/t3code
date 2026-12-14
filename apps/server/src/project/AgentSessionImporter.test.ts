@@ -683,12 +683,9 @@ it.effect("appends an exchange made outside T3 once, after the last T3 turn", ()
             threadId,
             index,
             messageId: MessageId.make(`${runId}:${index}`),
+            runId,
             message: { role: index === 1 ? "assistant" : "user", text, createdAt: timestamp },
-          }).map((event) =>
-            event.type === "turn-item.updated"
-              ? { ...event, payload: { ...event.payload, runId } }
-              : event,
-          ),
+          }),
         ),
       ];
     };
