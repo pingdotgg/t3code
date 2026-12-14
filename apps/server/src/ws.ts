@@ -168,6 +168,7 @@ import * as RoutineImportService from "./bots/routineImport/RoutineImportService
 import * as BotRoutines from "./bots/BotRoutines.ts";
 import * as BotSafety from "./bots/BotSafety.ts";
 import * as BotSecretRequests from "./bots/BotSecretRequests.ts";
+import * as BotBundles from "./bots/BotBundles.ts";
 import * as BotSkills from "./bots/BotSkills.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2083,6 +2084,7 @@ export const layerWsRpc = (
       const botRoutines = yield* BotRoutines.BotRoutines;
       const botSafety = yield* BotSafety.BotSafety;
       const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
+      const botBundles = yield* BotBundles.BotBundles;
       const botSkills = yield* BotSkills.BotSkills;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -3262,6 +3264,8 @@ export const layerWsRpc = (
             ...input,
             viewerPersonId: BotSecretRequests.OWNER_PERSON_ID,
           }),
+        [WS_METHODS.botsBundleExport]: (input) => botBundles.export(input),
+        [WS_METHODS.botsBundleImport]: (input) => botBundles.import(input),
         [WS_METHODS.botsDelete]: (input) => bots.delete(input),
         [WS_METHODS.botsMessage]: (input) => bots.message(input),
         [WS_METHODS.botsBrainFiles]: (input) => bots.brainFiles(input),
@@ -4831,6 +4835,7 @@ export const layer = Layer.unwrap(
     const routineImport = yield* RoutineImportService.RoutineImportService;
     const botSafety = yield* BotSafety.BotSafety;
     const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
+    const botBundles = yield* BotBundles.BotBundles;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4946,6 +4951,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(RoutineImportService.RoutineImportService, routineImport),
                   Layer.succeed(BotSafety.BotSafety, botSafety),
                   Layer.succeed(BotSecretRequests.BotSecretRequests, botSecretRequests),
+                  Layer.succeed(BotBundles.BotBundles, botBundles),
                 ),
               ),
               Layer.provide(OtlpEndpointCheck.layer),

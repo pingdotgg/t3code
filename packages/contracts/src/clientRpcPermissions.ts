@@ -99,6 +99,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Saving a credential a bot sends to a host is a settings-level write.
   [WS_METHODS.botsSecretRequestAnswer]: AuthSettingsWriteScope,
   [WS_METHODS.botsSecretRequestCancel]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsBundleImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsMessage]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsPlanRoutineImport]: AuthOrchestrationOperateScope,

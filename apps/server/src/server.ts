@@ -85,6 +85,7 @@ import * as TeamRelayBots from "./teamRelay/TeamRelayBots.ts";
 import * as SlackBots from "./slack/SlackBots.ts";
 import * as BotSafety from "./bots/BotSafety.ts";
 import * as BotSecretRequests from "./bots/BotSecretRequests.ts";
+import * as BotBundles from "./bots/BotBundles.ts";
 import * as RoutineEventRouter from "./routineTriggers/RoutineEventRouter.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
@@ -1059,6 +1060,7 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.mergeAll(
       BotSafety.layer,
       BotSecretRequests.layer,
+      BotBundles.layer,
       // Reads the relay sign-in's email from the Team Relay layers below.
       TruSphereGateway.layerSweeping.pipe(Layer.provide(KevBinding.layerLive)),
     ).pipe(

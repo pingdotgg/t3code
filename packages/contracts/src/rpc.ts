@@ -524,6 +524,12 @@ import {
   BotSecretRequestResult,
 } from "./botLifecycle.ts";
 import {
+  BotBundleExportInput,
+  BotBundleExportResult,
+  BotBundleImportInput,
+  BotBundleImportResult,
+} from "./botBundle.ts";
+import {
   BotAuditListInput,
   BotAuditListResult,
   BotDeleteInput,
@@ -799,6 +805,8 @@ export const WS_METHODS = {
   botsSecretRequestList: "bots.secretRequestList",
   botsSecretRequestAnswer: "bots.secretRequestAnswer",
   botsSecretRequestCancel: "bots.secretRequestCancel",
+  botsBundleExport: "bots.bundleExport",
+  botsBundleImport: "bots.bundleImport",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2898,6 +2906,18 @@ const WsBotsSecretRequestAnswerRpc = Rpc.make(WS_METHODS.botsSecretRequestAnswer
   error: Schema.Union([BotSecretRequestError, BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsBundleExportRpc = Rpc.make(WS_METHODS.botsBundleExport, {
+  payload: BotBundleExportInput,
+  success: BotBundleExportResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsBundleImportRpc = Rpc.make(WS_METHODS.botsBundleImport, {
+  payload: BotBundleImportInput,
+  success: BotBundleImportResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsSecretRequestCancelRpc = Rpc.make(WS_METHODS.botsSecretRequestCancel, {
   payload: BotSecretRequestCancelInput,
   success: BotSecretRequestResult,
@@ -3235,6 +3255,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsSecretRequestListRpc,
   WsBotsSecretRequestAnswerRpc,
   WsBotsSecretRequestCancelRpc,
+  WsBotsBundleExportRpc,
+  WsBotsBundleImportRpc,
   WsBotsDeleteRpc,
   WsBotsMessageRpc,
   WsBotsPlanRoutineImportRpc,
