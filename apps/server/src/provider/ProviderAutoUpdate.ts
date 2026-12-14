@@ -22,13 +22,11 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   if (!(yield* isEligible)) return;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
-  for (const { instanceId } of yield* registry.refresh()) {
-    // Re-read: an update above also brings instances sharing its installation current.
-    const next = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
-    const latest = next?.versionAdvisory?.latestVersion;
-    const compatibility = next?.compatibilityAdvisory?.latestVersionStatus;
+  for (const { driver: provider, instanceId, ...next } of yield* registry.refresh()) {
+    const latest = next.versionAdvisory?.latestVersion;
+    const compatibility = next.compatibilityAdvisory?.latestVersionStatus;
     if (
-      !next?.enabled ||
+      !next.enabled ||
       next.versionAdvisory?.status !== "behind_latest" ||
       !next.versionAdvisory.canUpdate ||
       !latest ||
@@ -38,13 +36,14 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       continue;
     const capabilities = yield* registry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
-      next.driver,
+      provider,
     );
-    const key = ProviderMaintenanceRunner.installationTargetKey(next.driver, capabilities);
+    // Keyed by installation, so instances sharing a binary update once per release.
+    const key = ProviderMaintenanceRunner.installationTargetKey(provider, capabilities);
     if (!key || attempted.get(key) === latest) continue;
     if (!(yield* isEligible)) return;
     attempted.set(key, latest);
-    yield* runner.updateProvider({ provider: next.driver, instanceId }).pipe(Effect.ignore);
+    yield* runner.updateProvider({ provider, instanceId }).pipe(Effect.ignore);
   }
 });
 
