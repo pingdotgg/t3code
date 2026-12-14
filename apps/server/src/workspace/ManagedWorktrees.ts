@@ -308,8 +308,6 @@ const make = Effect.gen(function* () {
     if (uniquePaths.length === 0) {
       return { groups: [], threads };
     }
-    const normalizePathKey = (target: string) =>
-      platform === "win32" ? target.toLowerCase() : target;
     const parent = Array.from({ length: uniquePaths.length }, (_, index) => index);
     const rank = new Int32Array(uniquePaths.length);
     const find = (node: number): number => {
@@ -340,18 +338,12 @@ const make = Effect.gen(function* () {
     };
     const pathToIndex = new Map<string, number>();
     for (let idx = 0; idx < uniquePaths.length; idx += 1) {
-      const key = normalizePathKey(uniquePaths[idx]!);
-      const existing = pathToIndex.get(key);
-      if (existing !== undefined) {
-        union(idx, existing);
-      } else {
-        pathToIndex.set(key, idx);
-      }
+      pathToIndex.set(uniquePaths[idx]!, idx);
     }
     for (const entry of threadEntries) {
-      const firstIdx = pathToIndex.get(normalizePathKey(entry.paths[0]!))!;
+      const firstIdx = pathToIndex.get(entry.paths[0]!)!;
       for (let i = 1; i < entry.paths.length; i += 1) {
-        union(firstIdx, pathToIndex.get(normalizePathKey(entry.paths[i]!))!);
+        union(firstIdx, pathToIndex.get(entry.paths[i]!)!);
       }
     }
     for (let idx = 0; idx < uniquePaths.length; idx += 1) {
@@ -360,7 +352,7 @@ const make = Effect.gen(function* () {
       while (true) {
         const parentDir = path.dirname(cur);
         if (parentDir === cur) break;
-        const ancIdx = pathToIndex.get(normalizePathKey(parentDir));
+        const ancIdx = pathToIndex.get(parentDir);
         if (ancIdx !== undefined && contains(uniquePaths[ancIdx]!, target)) {
           union(idx, ancIdx);
           break;
@@ -379,7 +371,7 @@ const make = Effect.gen(function* () {
       group.paths.push(uniquePaths[idx]!);
     }
     for (const entry of threadEntries) {
-      const root = find(pathToIndex.get(normalizePathKey(entry.paths[0]!))!);
+      const root = find(pathToIndex.get(entry.paths[0]!)!);
       grouped.get(root)!.threads.push(entry.thread);
     }
     const rawGroups = [...grouped.values()].map((group) => ({
