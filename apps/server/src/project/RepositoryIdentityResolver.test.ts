@@ -127,6 +127,36 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
+  it.effect("follows Git past remote URLs that an empty url value cleared", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-cleared-url-test-",
+      });
+
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, ["remote", "add", "origin", "https://github.com/old-owner/old-repo.git"]);
+      yield* git(cwd, ["config", "--add", "remote.origin.url", ""]);
+      yield* git(cwd, [
+        "config",
+        "--add",
+        "remote.origin.url",
+        "https://github.com/T3Tools/t3code.git",
+      ]);
+      yield* git(cwd, ["config", "url.https://mirror.example/.insteadOf", "https://github.com/"]);
+      // Git 2.46+ treats the empty value as a reset; older Git still fetches from the first URL.
+      const fetchUrl = (yield* git(cwd, ["remote", "get-url", "origin"])).stdout;
+
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const identity = yield* resolver.resolve(cwd);
+      expect(identity?.canonicalKey).toBe(
+        fetchUrl.includes("/old-owner/")
+          ? "github.com/old-owner/old-repo"
+          : "github.com/t3tools/t3code",
+      );
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
   it.effect.each(["repo"])(
     "returns the git top-level root path when resolving from a nested workspace in %j",
     (rootName) =>
