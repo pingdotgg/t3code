@@ -113,7 +113,69 @@ function resolveAppVariant(value: string | undefined): AppVariant {
   }
 }
 
-const variant = VARIANT_CONFIG[APP_VARIANT];
+// ── TruCode identity (fork): overlays upstream's VARIANT_CONFIG and `config` so merges stay easy.
+// Extension and App Group IDs derive from the bundle ID. Builds run in TruSphere, not EAS: no
+// Expo owner or project, no OTA updates. Push config (APNs, google-services.json) is injected
+// at build time; nothing secret lives here.
+const TRUCODE_APPLE_TEAM_ID = "KB5THR54XV";
+const TRUCODE_VARIANTS = {
+  development: {
+    appName: `${INSTALL_IDENTITY.productName} Dev`,
+    applicationId: `${INSTALL_IDENTITY.appId}.dev`,
+  },
+  preview: {
+    appName: `${INSTALL_IDENTITY.productName} Preview`,
+    applicationId: `${INSTALL_IDENTITY.appId}.preview`,
+  },
+  production: { appName: INSTALL_IDENTITY.productName, applicationId: INSTALL_IDENTITY.appId },
+} as const satisfies Record<AppVariant, { appName: string; applicationId: string }>;
+
+// Set by TruSphere's release workflow: the `x.y.z` input and the run number.
+const TRUCODE_APP_VERSION = readTruCodeEnv("TRUCODE_APP_VERSION", /^\d+\.\d+\.\d+$/, "x.y.z");
+const TRUCODE_BUILD_NUMBER = readTruCodeEnv("TRUCODE_BUILD_NUMBER", /^[1-9]\d{0,8}$/, "an integer");
+
+function readTruCodeEnv(name: string, pattern: RegExp, shape: string): string | undefined {
+  const value = process.env[name]?.trim();
+  if (!value) return undefined;
+  if (!pattern.test(value))
+    throw new Error(`${name} must be ${shape}, got ${JSON.stringify(value)}.`);
+  return value;
+}
+
+function withTruCodeVariant<T extends object>(
+  upstream: T,
+): T & { appName: string; iosBundleIdentifier: string; androidPackage: string } {
+  const truCode = TRUCODE_VARIANTS[APP_VARIANT];
+  return {
+    ...upstream,
+    appName: truCode.appName,
+    iosBundleIdentifier: truCode.applicationId,
+    androidPackage: truCode.applicationId,
+  };
+}
+
+function withTruCodeIdentity(upstream: ExpoConfig): ExpoConfig {
+  const { owner: _upstreamOwner, ...rest } = upstream;
+  const { projectId: _upstreamProjectId, ...eas } = upstream.extra?.eas ?? {};
+  return {
+    ...rest,
+    version: TRUCODE_APP_VERSION ?? upstream.version,
+    updates: { enabled: false },
+    ios: {
+      ...upstream.ios,
+      appleTeamId: TRUCODE_APPLE_TEAM_ID,
+      ...(TRUCODE_BUILD_NUMBER ? { buildNumber: TRUCODE_BUILD_NUMBER } : {}),
+    },
+    android: {
+      ...upstream.android,
+      ...(TRUCODE_BUILD_NUMBER ? { versionCode: Number(TRUCODE_BUILD_NUMBER) } : {}),
+    },
+    extra: { ...upstream.extra, eas },
+  };
+}
+// ── end TruCode identity ────────────────────────────────────────────────────────────────────
+
+const variant = withTruCodeVariant(VARIANT_CONFIG[APP_VARIANT]);
 // TruCode's own scheme per variant, for TruSphere's code-only sign-in return
 // (`<scheme>://auth/trusphere-return?code=&state=`). Upstream's stays first: native code reads it.
 const TRUCODE_SCHEME = {
@@ -523,4 +585,4 @@ const config: ExpoConfig = {
   },
 };
 
-export default config;
+export default withTruCodeIdentity(config);

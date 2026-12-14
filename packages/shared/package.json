@@ -754,7 +754,8 @@
     },
     "./installIdentity": {
       "types": "./src/installIdentity.ts",
-      "import": "./src/installIdentity.ts"
+      "import": "./src/installIdentity.ts",
+      "default": "./src/installIdentity.ts"
     }
   },
   "scripts": {
