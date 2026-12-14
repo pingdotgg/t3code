@@ -153,26 +153,21 @@ function makeTestGitManager(
 function layerTestFor(state: {
   currentLocalStatus: VcsStatusLocalResult;
   currentRemoteStatus: VcsStatusRemoteResult | null;
-  currentDivergence?: Pick<VcsStatusRemoteResult, "aheadCount" | "behindCount">;
   localStatusCalls: number;
   remoteStatusCalls: number;
   localInvalidationCalls: number;
   remoteInvalidationCalls: number;
   remoteStatusRefreshUpstreamValues?: Array<boolean | undefined>;
-  remoteStatusReusedDetails?: Array<boolean>;
   localStatusBranchChanges?: Array<boolean>;
   refSnapshot?: string | null;
   worktreeStamp?: string | null;
   recheckPollStamp?: Effect.Effect<string | null>;
-  refsGeneration?: number;
   digestReads?: Array<string | undefined>;
   remoteStatusError?: GitManagerError;
   backgroundWorkEnabled?: boolean;
   automaticFetchInterval?: Effect.Effect<Duration.Duration>;
   beforeRemoteStatus?: Effect.Effect<void, GitManagerError>;
   beforeLocalStatus?: Effect.Effect<void>;
-  beforeCurrentBranch?: Effect.Effect<void>;
-  beforeInvalidate?: Effect.Effect<void>;
   branchRead?: () => Effect.Effect<string | null, GitCommandError>;
   fileSystem?: FileSystem.FileSystem;
   headPath?: string;
@@ -227,9 +222,7 @@ function layerTestFor(state: {
           currentBranch: () =>
             state.branchRead
               ? state.branchRead()
-              : (state.beforeCurrentBranch ?? Effect.void).pipe(
-                  Effect.andThen(Effect.sync(() => state.currentLocalStatus.refName)),
-                ),
+              : Effect.sync(() => state.currentLocalStatus.refName),
           readStatusRefreshRefs: () =>
             Effect.sync(() => (state.refSnapshot === undefined ? "refs" : state.refSnapshot)),
           readStatusPoll: (_cwd, branch) =>
@@ -240,7 +233,7 @@ function layerTestFor(state: {
                     inputStamp: state.refSnapshot ?? "refs",
                     inputStampAfterLookup:
                       state.recheckPollStamp ?? Effect.succeed(state.refSnapshot ?? "refs"),
-                    refsGeneration: state.refsGeneration ?? 1,
+                    refsGeneration: 1,
                     details: {
                       isRepo: state.currentLocalStatus.isRepo,
                       branch,
@@ -268,8 +261,7 @@ function layerTestFor(state: {
             Effect.sync(() => {
               const refName = state.currentLocalStatus.refName;
               if (!state.currentRemoteStatus?.hasUpstream || refName === null) return null;
-              const { aheadCount, behindCount } =
-                state.currentDivergence ?? state.currentRemoteStatus;
+              const { aheadCount, behindCount } = state.currentRemoteStatus;
               return {
                 refName,
                 aheadCount,
@@ -295,7 +287,6 @@ function layerTestFor(state: {
                   Effect.sync(() => {
                     state.remoteStatusCalls += 1;
                     state.remoteStatusRefreshUpstreamValues?.push(options?.refreshUpstream);
-                    state.remoteStatusReusedDetails?.push(options?.statusDetails !== undefined);
                     return state.currentRemoteStatus;
                   }),
                 ),
@@ -307,7 +298,7 @@ function layerTestFor(state: {
           invalidateLocalStatus: () =>
             Effect.sync(() => {
               state.localInvalidationCalls += 1;
-            }).pipe(Effect.andThen(state.beforeInvalidate ?? Effect.void)),
+            }),
           invalidateRemoteStatus: () =>
             Effect.sync(() => {
               state.remoteInvalidationCalls += 1;
@@ -845,9 +836,6 @@ describe("VcsStatusBroadcaster", () => {
               readStatusPoll: () => Effect.succeed(null),
               readRefSnapshot: () => Effect.succeed("refs"),
               remoteStatus: () => Effect.succeed(remoteStatus),
-              invalidateLocalStatus: () => Effect.void,
-              invalidateRemoteStatus: () => Effect.void,
-              invalidateStatus: () => Effect.void,
               autoPullDefaultBranch: (_cwd, expectedBranch) =>
                 Effect.sync(() => {
                   assert.equal(expectedBranch, "main");
@@ -991,9 +979,6 @@ describe("VcsStatusBroadcaster", () => {
                     behindCount,
                   })),
                 ),
-              invalidateLocalStatus: () => Effect.void,
-              invalidateRemoteStatus: () => Effect.void,
-              invalidateStatus: () => Effect.void,
             }),
           ),
         ),
@@ -1842,7 +1827,6 @@ describe("VcsStatusBroadcaster", () => {
       const closed = yield* Deferred.make<void>();
       const refreshEntered = yield* Deferred.make<void>();
       const refreshGate = yield* Deferred.make<void>();
-      const sawRemoved = yield* Deferred.make<void>();
       let gitDirExists = true;
       let blockBranchReads = false;
       const state: Parameters<typeof layerTestFor>[0] = {
@@ -1862,10 +1846,7 @@ describe("VcsStatusBroadcaster", () => {
             : Effect.succeed("main"),
         fileSystem: FileSystem.makeNoop({
           realPath: (target) => Effect.succeed(target),
-          exists: (target) =>
-            target === gitDir && !gitDirExists
-              ? Deferred.succeed(sawRemoved, undefined).pipe(Effect.as(false))
-              : Effect.succeed(true),
+          exists: (target) => Effect.succeed(target !== gitDir || gitDirExists),
           watch: (_target, options) =>
             Stream.fromQueue(events).pipe(
               Stream.onStart(Effect.sync(() => options?.onReady?.())),
@@ -1887,11 +1868,8 @@ describe("VcsStatusBroadcaster", () => {
         // The directory goes while that refresh is in flight; Windows keeps reporting it until closed.
         gitDirExists = false;
         yield* Queue.offer(events, { _tag: "Remove", path: gitDir });
-        yield* Deferred.await(sawRemoved);
-        for (let i = 0; i < 100; i++) yield* Effect.yieldNow;
-        const closedBeforeRefreshFinished = yield* Deferred.isDone(closed);
+        yield* Deferred.await(closed);
         yield* Deferred.succeed(refreshGate, undefined);
-        assert.isTrue(closedBeforeRefreshFinished);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }),
   );

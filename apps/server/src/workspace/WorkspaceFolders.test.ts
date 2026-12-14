@@ -65,15 +65,14 @@ const layerFor = (project?: {
   );
 };
 
-/** A real repository at `folder`, with one commit unless `unborn`. */
-const gitRepository = Effect.fnUntraced(function* (folder: string, unborn = false) {
+/** A real repository at `folder` with one initial commit. */
+const gitRepository = Effect.fnUntraced(function* (folder: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const run = (...args: ReadonlyArray<string>) =>
     git.execute({ operation: "workspace-folders-test", cwd: folder, args });
   yield* fileSystem.makeDirectory(folder, { recursive: true });
   yield* run("init", "-b", "main");
-  if (unborn) return;
   yield* run(
     "-c",
     "user.name=Workspace folders",

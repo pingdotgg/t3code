@@ -160,7 +160,7 @@ function makeRegistry(input: {
   );
 }
 
-const signedIn = (host: string) => () =>
+const signedIn = (host: string) =>
   Effect.succeed(TestSourceControlHost.processOutput(`  ✓ Logged in to ${host} as user\n`));
 
 it.effect("routes an unknown remote to the integration that claims its server", () =>
@@ -170,7 +170,7 @@ it.effect("routes an unknown remote to the integration that claims its server", 
       remotes: [{ name: "origin", url: "git@self-hosted.example.test:group/project.git" }],
       run: (input) => {
         asked.push([input.command, ...input.args].join(" "));
-        return signedIn("self-hosted.example.test")();
+        return signedIn("self-hosted.example.test");
       },
     });
 
@@ -203,7 +203,7 @@ it.effect("asks only the host that claims a remote to place it", () =>
       ],
       run: (input) => {
         asked.push(input.command);
-        return signedIn("codeberg.org")();
+        return signedIn("codeberg.org");
       },
     });
 
@@ -233,17 +233,16 @@ it.effect("leaves an unknown remote at its server's address without running a mi
   }).pipe(Effect.provideService(SpawnExecutableResolution, () => undefined)),
 );
 
-it.effect.each([["github.com:team/project.git", "github"]] as const)(
-  "reads the host of an SSH remote that leaves its user to ssh config: %s",
-  ([url, expected]) =>
-    Effect.gen(function* () {
-      const registry = yield* makeRegistry({ remotes: [{ name: "origin", url }] });
+it.effect("reads the host of an SSH remote that leaves its user to ssh config", () =>
+  Effect.gen(function* () {
+    const url = "github.com:team/project.git";
+    const registry = yield* makeRegistry({ remotes: [{ name: "origin", url }] });
 
-      const handle = yield* registry.resolveHandle({ cwd: "/repo" });
+    const handle = yield* registry.resolveHandle({ cwd: "/repo" });
 
-      assert.strictEqual(handle.provider.kind, kind(expected));
-      assert.strictEqual(handle.context?.remoteUrl, url);
-    }),
+    assert.strictEqual(handle.provider.kind, kind("github"));
+    assert.strictEqual(handle.context?.remoteUrl, url);
+  }),
 );
 
 it.effect("falls back to a non-origin remote when origin is not configured", () =>

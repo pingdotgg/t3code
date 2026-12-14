@@ -91,13 +91,13 @@ const project = (id: string, workspaceRoot: string) => ({
   updatedAt: TIMESTAMP,
   deletedAt: null,
 });
-const launched = (threadId = "thread-1", runId: string | null = "turn-1") => ({
-  threadId,
+const launched = {
+  threadId: "thread-1",
   projectId: "p-app",
   modelSelection: { provider: "codex", instanceId: "codex", model: "gpt-5" },
-  runId,
+  runId: "turn-1",
   status: "running",
-});
+};
 const threadDetail = {
   threadId: "thread-1",
   projectId: "p-app",
@@ -141,17 +141,12 @@ const threadRun = (runId: string, status: string, ordinal = 1) => ({
 const readPage = (overrides: {
   readonly recentRuns?: ReadonlyArray<ReturnType<typeof threadRun>>;
   readonly items?: ReadonlyArray<ReturnType<typeof assistant>>;
-  readonly earlierPosition?: number | null | undefined;
-  readonly hasMore?: boolean;
   readonly nextPosition?: number | null;
 }) => ({
   thread: threadDetail,
   recentRuns: overrides.recentRuns ?? [],
   items: overrides.items ?? [],
-  ...(overrides.earlierPosition === undefined
-    ? {}
-    : { earlierPosition: overrides.earlierPosition }),
-  hasMore: overrides.hasMore ?? false,
+  hasMore: false,
   nextPosition:
     overrides.nextPosition === undefined
       ? (overrides.items?.at(-1)?.position ?? null)
@@ -186,11 +181,6 @@ const assistant = (
   ...(overrides.nextTextOffset === undefined ? {} : { nextTextOffset: overrides.nextTextOffset }),
   updatedAt: TIMESTAMP,
 });
-const page = (
-  items: ReadonlyArray<ReturnType<typeof assistant>>,
-  earlierPosition?: number | null,
-  hasMore = false,
-) => readPage({ items, earlierPosition, hasMore });
 
 it.effect("starts a thread there by the project's folder, with the step's key as the request", () =>
   Effect.gen(function* () {
@@ -199,7 +189,7 @@ it.effect("starts a thread there by the project's folder, with the step's key as
         { projects: [project("p-other", "/work/other")], nextCursor: 1 },
         { projects: [project("p-app", "/work/app")], nextCursor: null },
       ],
-      t3_thread_launch: [launched()],
+      t3_thread_launch: [launched],
     });
     const options = {
       workspace: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
@@ -255,7 +245,7 @@ it.effect("registers a folder that is not a project there yet", () =>
       const there = peer({
         t3_project_list: [{ projects: [], nextCursor: null }],
         t3_project_create: [project("p-new", projectPath)],
-        t3_thread_launch: [launched()],
+        t3_thread_launch: [launched],
       });
       yield* Effect.provide(
         Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -350,7 +340,7 @@ it.effect("a restarted turn there gives the result of the turn that continued it
         ],
         t3_thread_read: [
           readPage({ recentRuns: history.slice(0, 50) }),
-          page([assistant(3, "turn-2", "Done, pushed.")]),
+          readPage({ items: [assistant(3, "turn-2", "Done, pushed.")] }),
         ],
       });
       const result = yield* Effect.provide(
