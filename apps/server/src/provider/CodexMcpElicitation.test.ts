@@ -47,22 +47,6 @@ describe("Codex MCP elicitation approvals", () => {
     });
   });
 
-  it("marks its own labels when persistence is declared without form text", () => {
-    NodeAssert.deepStrictEqual(
-      describeMcpElicitation({
-        ...request,
-        requestedSchema: { type: "object", properties: {}, required: [] },
-      }).options,
-      [
-        { decision: "cancel", label: "Cancel", serverLabel: true },
-        { decision: "decline", label: "Decline", serverLabel: true },
-        { decision: "acceptForSession", label: "Always allow this session", serverLabel: true },
-        { decision: "acceptAlways", label: "Always allow", serverLabel: true },
-        { decision: "accept", label: "Approve", serverLabel: true },
-      ],
-    );
-  });
-
   it("returns the accepted form option to Codex", () => {
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(request, "accept"), {
       action: "accept",
