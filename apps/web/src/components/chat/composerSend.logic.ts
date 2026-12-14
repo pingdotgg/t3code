@@ -50,6 +50,25 @@ export function readsEveryThread(
   );
 }
 
+/** Why a send stops when the machine it goes to cannot read an attached thread. */
+export function strandedThreadWarning(
+  thread: ThreadContextRecord,
+  owner: string | null,
+  resolve: MessageResolver = m,
+) {
+  return {
+    title: resolve(msg("Attached thread is on another machine")),
+    description:
+      owner === null
+        ? resolve(
+            msg`This machine's agent can't read "${{ title: thread.title }}". Remove it, or switch back to its machine to send.`,
+          )
+        : resolve(
+            msg`This machine's agent can't read "${{ title: thread.title }}". Remove it, or switch back to ${{ owner }} to send.`,
+          ),
+  };
+}
+
 /** Why a send waits for the user to pick a machine when no machine was chosen automatically. */
 export function loadBalancingSendWarning(
   input: {

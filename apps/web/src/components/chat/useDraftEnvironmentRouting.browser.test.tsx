@@ -29,6 +29,7 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { toastManager } from "../ui/toast";
 
 const resources = vi.hoisted(() => ({
   projects: [] as EnvironmentProject[],
@@ -380,6 +381,7 @@ it.each(["manual", "attachments", "promoted"] as const)(
 it("blocks an attachment-pinned send when its machine cannot read an attached thread", async () => {
   const { a, b, draftId, input, store } = setup();
   const onPrepared = vi.fn<(ready: boolean | null) => void>();
+  const addToast = vi.spyOn(toastManager, "add");
   const pinned = {
     ...input,
     composerHasAttachments: true,
@@ -392,6 +394,13 @@ it("blocks an attachment-pinned send when its machine cannot read an attached th
   await vi.waitFor(() => expect(onPrepared).toHaveBeenCalled());
   expect(onPrepared).toHaveBeenCalledWith(false);
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  expect(addToast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      title: "Attached thread is on another machine",
+      description: `This machine's agent can't read "On B". Remove it, or switch back to ${b} to send.`,
+    }),
+  );
+  addToast.mockRestore();
 });
 
 function fanoutSetup() {

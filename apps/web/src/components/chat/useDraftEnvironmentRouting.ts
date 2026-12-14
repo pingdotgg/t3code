@@ -38,7 +38,11 @@ import { readProject, readProjects, subscribeProjects, useProjects } from "../..
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { DraftSessionState } from "../../composerDraftStore";
-import { loadBalancingSendWarning, readsEveryThread } from "./composerSend.logic";
+import {
+  loadBalancingSendWarning,
+  readsEveryThread,
+  strandedThreadWarning,
+} from "./composerSend.logic";
 import { useLinkedEnvironmentsByEnvironment } from "../../state/peerLinks";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
@@ -242,16 +246,19 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     if (composerHasAttachments) {
       // Attachments pin the draft to its machine, which must still read every attached thread.
       const pinnedId = draftThread.loadBalancedEnvironmentId;
-      if (readsEveryThread(pinnedId, referencedThreadContexts, linkedEnvironments)) return null;
-      toastManager.add({
-        type: "warning",
-        ...loadBalancingSendWarning({
-          pending: false,
-          threadContexts: referencedThreadContexts,
-          candidateEnvironmentIds: [pinnedId],
-          linkedEnvironments,
+      const strandedThread = referencedThreadContexts.find(
+        (record) => !readsEveryThread(pinnedId, [record], linkedEnvironments),
+      );
+      if (!strandedThread) return null;
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          ...strandedThreadWarning(
+            strandedThread,
+            environmentById.get(strandedThread.environmentId)?.entry.target.label ?? null,
+          ),
         }),
-      });
+      );
       return Promise.resolve(false);
     }
     const originalDraft = getDraftSession(draftId);

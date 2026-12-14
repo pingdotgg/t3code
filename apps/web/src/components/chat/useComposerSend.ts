@@ -118,6 +118,7 @@ import {
   approvalRedirectNotice,
   composerDraftContentChanged,
   loadBalancingSendWarning,
+  strandedThreadWarning,
   multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
@@ -637,20 +638,13 @@ export function useComposerSend(input: ComposerSendInput) {
         linkedEnvironments,
       })[0];
       if (!strandedThread) return false;
-      const owner =
-        readEnvironmentPresentation(strandedThread.environmentId)?.entry.target.label ?? null;
       toastManager.add(
         stackedThreadToast({
           type: "warning",
-          title: m(msg("Attached thread is on another machine")),
-          description:
-            owner === null
-              ? m(
-                  msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to its machine to send.`,
-                )
-              : m(
-                  msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to ${{ owner }} to send.`,
-                ),
+          ...strandedThreadWarning(
+            strandedThread,
+            readEnvironmentPresentation(strandedThread.environmentId)?.entry.target.label ?? null,
+          ),
         }),
       );
       return true;
