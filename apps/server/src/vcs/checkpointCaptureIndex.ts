@@ -105,7 +105,7 @@ const statSignature = (fileSystem: FileSystem.FileSystem, file: string) =>
   );
 
 export const make = (
-  execute: VcsDriver.VcsDriver["Service"]["execute"],
+  defaultExecute: VcsDriver.VcsDriver["Service"]["execute"],
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
 ) => {
@@ -123,6 +123,8 @@ export const make = (
   };
   type Location = ReturnType<typeof locate>;
   let lastSaved: Location | undefined;
+
+  const withExecute = (execute: VcsDriver.VcsDriver["Service"]["execute"]) => {
 
   /**
    * What decides the blob `git add` records for a file whose stat is unchanged, outside the files
@@ -705,5 +707,8 @@ export const make = (
       ),
   );
 
-  return { locate, fingerprint, claim, unchanged, attributesChanged, save };
+    return { locate, fingerprint, claim, unchanged, attributesChanged, save };
+  };
+
+  return { ...withExecute(defaultExecute), withExecute };
 };

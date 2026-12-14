@@ -1379,6 +1379,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     else if (indexKey !== null) unflaggedIndexes.set(cwd, indexKey);
     return flagged;
   });
+  const rootCaptureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
   // Scratch split-index writes can expire sharedindex files still used by the real index.
   const indexConfig = [
     "-c",
@@ -1442,10 +1443,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
       const { gitCommonDir, indexPath, topLevel, prefix, headExists, head, binding } =
         yield* resolveCaptureRepository(input.cwd);
-      const captureIndexes = CheckpointCaptureIndex.make(
-        (request) => execute({ ...request, env: { ...request.env, ...binding } }),
-        fileSystem,
-        path,
+      const captureIndexes = rootCaptureIndexes.withExecute((request) =>
+        execute({ ...request, env: { ...request.env, ...binding } }),
       );
       // git add rejects a pathspec naming an ignored folder, and skips that folder anyway.
       const exclusionPathspecs = excludedPathspecs(
@@ -2461,10 +2460,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
       const from = input.fromCheckpointRef;
       const binding = yield* bindWorkTree(operation, input.cwd);
-      const captureIndexes = CheckpointCaptureIndex.make(
-        (request) => execute({ ...request, env: { ...request.env, ...binding } }),
-        fileSystem,
-        path,
+      const captureIndexes = rootCaptureIndexes.withExecute((request) =>
+        execute({ ...request, env: { ...request.env, ...binding } }),
       );
       // A checkpoint's first parent is the HEAD it was captured on; one without has no kept index.
       const resolved = yield* execute({

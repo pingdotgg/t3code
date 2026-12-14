@@ -283,6 +283,7 @@ describe("OrchestrationV2 checkpoint safety, guest share, command policy & secre
                         threads: [otherShell] as never,
                         archivedThreads: [],
                       }),
+                    getCheckpointScopeCwds: () => Effect.succeed(new Map()),
                     getThreadRecords: () =>
                       Effect.succeed({
                         turnItems: sideChatBusy
