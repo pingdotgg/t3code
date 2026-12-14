@@ -1,7 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@t3tools/contracts";
-import { KiroSettings } from "@t3tools/provider-kiro/settings";
+import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,14 +20,28 @@ import {
   decodeAcpReplayTranscript,
   makeAcpReplayCompletenessAssertion,
   makeAcpReplayRuntime,
-} from "./AcpAdapterV2.testkit.ts";
-import { KIRO_PROVIDER, makeKiroAdapterV2 } from "@t3tools/provider-kiro/testing";
+} from "./AcpAdapter.testkit.ts";
+import {
+  ACP_REGISTRY_DEFAULT_INSTANCE_ID,
+  ACP_REGISTRY_PROVIDER,
+  makeAcpRegistryAdapter,
+} from "@t3tools/provider-acp-registry/testing";
+import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 
-const KIRO_REPLAY_SETTINGS = Schema.decodeSync(KiroSettings)({ enabled: true });
+const REPLAY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
+  agentId: "replay-agent",
+  authMethodId: "replay",
+});
 
-function layerKiroProviderAdapterRegistryReplay(
+export function layerAcpRegistryProviderAdapterRegistryReplay(
   transcript: AcpReplayTranscript,
-  options: { readonly replayGate?: ProviderReplayGate } = {},
+  options: {
+    readonly replayGate?: ProviderReplayGate;
+    /** The server always supplies these; the adapter follows ACP v2 work state only with them. */
+    readonly continuationRequests?: Parameters<
+      typeof makeAcpRegistryAdapter
+    >[0]["continuationRequests"];
+  } = {},
 ) {
   const layerHost = TestProviderHost.layer().pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -39,25 +52,31 @@ function layerKiroProviderAdapterRegistryReplay(
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const replayGate = options.replayGate;
       const replayDir = yield* fileSystem
-        .makeTempDirectory({ prefix: `t3-orchestration-v2-kiro-replay-${transcript.scenario}-` })
+        .makeTempDirectoryScoped({
+          prefix: `t3-orchestration-v2-acp-registry-replay-${transcript.scenario}-`,
+        })
         .pipe(Effect.orDie);
       const statusPath = path.join(replayDir, "status.json");
       const scriptPath = yield* path
         .fromFileUrl(new URL("../../../scripts/acp-replay-agent.ts", import.meta.url))
         .pipe(Effect.orDie);
-      const adapter = yield* makeKiroAdapterV2({
-        instanceId: ProviderInstanceId.make("kiro"),
-        settings: KIRO_REPLAY_SETTINGS,
+      const adapter = yield* makeAcpRegistryAdapter({
+        instanceId: ACP_REGISTRY_DEFAULT_INSTANCE_ID,
+        settings: REPLAY_SETTINGS,
         environment: {},
         selfInvocation: yield* resolveSelfInvocation(),
+        ...(options.continuationRequests === undefined
+          ? {}
+          : { continuationRequests: options.continuationRequests }),
         makeRuntime: makeAcpReplayRuntime({
           transcript,
           statusPath,
           scriptPath,
           childProcessSpawner,
           fileSystem,
-          ...(options.replayGate === undefined ? {} : { replayGate: options.replayGate }),
+          ...(replayGate === undefined ? {} : { replayGate }),
         }),
         assertComplete: makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript),
       });
@@ -65,9 +84,13 @@ function layerKiroProviderAdapterRegistryReplay(
     }),
   ).pipe(
     Layer.provide(
-      Layer.mergeAll(layerHost, IdAllocator.layer).pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
+      Layer.mergeAll(
+        layerHost,
+        IdAllocator.layer,
+        Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
+          resolve: () => Effect.die("ACP registry resolver must not run during replay"),
+        }),
+      ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
     // Held inbound lines must not outlive the scenario and wedge teardown.
     Layer.merge(
@@ -78,11 +101,14 @@ function layerKiroProviderAdapterRegistryReplay(
   );
 }
 
-export const KiroOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
+export const AcpRegistryOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
   AcpReplayTranscript,
   AcpReplayTranscriptDecodeError
 > = {
-  driver: KIRO_PROVIDER,
-  decodeTranscript: (transcript) => decodeAcpReplayTranscript(transcript, KIRO_PROVIDER),
-  makeProviderAdapterRegistryLayer: layerKiroProviderAdapterRegistryReplay,
+  driver: ACP_REGISTRY_PROVIDER,
+  decodeTranscript: (transcript) =>
+    decodeAcpReplayTranscript(transcript, ACP_REGISTRY_PROVIDER, {
+      retargetProvider: true,
+    }),
+  makeProviderAdapterRegistryLayer: layerAcpRegistryProviderAdapterRegistryReplay,
 };
