@@ -32,7 +32,7 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 - **Manual compaction**: Send `/compact` in chat.
 - **Idle compaction (>200k tokens)**: Configure **Settings → Providers → Advanced → Compact idle threads** (overridable per instance):
   - **When you return** (default): Shows a **Compact** chip next to Send once Claude's prompt cache expires (~1 hour on subscriptions, 5 min on API/Bedrock/Vertex). Click it to switch to **Keep** if you want full history.
-  - **Before the cache expires (beta)**: Automatically sends `/compact` shortly before the cache expires while history is still cached (falls back to **When you return** if missed).
+  - **Before the cache expires (beta)**: Automatically sends `/compact` in eligible threads shortly before the cache expires (falls back to **When you return** if missed). Side chats are not compacted automatically before the cache expires.
   - **Never**: Disables idle compaction prompts.
   - **Scheduled tasks**: A task that continues the same thread sends `/compact` right after its run when its next run comes after the cache expires. **Never** turns this off.
 
