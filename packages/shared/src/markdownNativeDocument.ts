@@ -215,13 +215,14 @@ type AnchorState = { readonly pending: string[]; next: number; open: number };
 
 // Code spans keep their text; an odd trailing backslash would escape the closing "]".
 function escapeLinkLabel(text: string): string {
-  return text
-    .replace(/(`+)[\s\S]*?\1|\\*[[\]]/g, (match) =>
-      match.startsWith("`") || match.length % 2 === 0
-        ? match
-        : `${match.slice(0, -1)}\\${match.slice(-1)}`,
-    )
-    .replace(/\\+$/, (slashes) => (slashes.length % 2 ? `${slashes}\\` : slashes));
+  return text.replace(/(`+)[\s\S]*?\1|\\+[[\]]?|[[\]]/g, (part, _ticks, offset: number) => {
+    if (part.startsWith("`")) return part;
+    const last = part.at(-1);
+    if (last === "[" || last === "]") {
+      return part.length % 2 === 0 ? part : part.slice(0, -1) + "\\" + last;
+    }
+    return offset + part.length === text.length && part.length % 2 !== 0 ? part + "\\" : part;
+  });
 }
 
 // An unescaped "!" before the inserted "[" would turn the link into an image.
@@ -908,7 +909,7 @@ function transformNativeMarkdown(
             [];
           const firstCell = source.slice(start.offset, lineStart + prefix.length + header.length);
           const headerNeedsPipe =
-            firstCell.includes("|") &&
+            tablePipeOffset(firstCell) >= 0 &&
             (/^(?:\d+[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(firstCell) || /^`{3,}/.test(firstCell));
           if (previous?.type === "paragraph" && previous.position?.end.line === start.line - 1) {
             // Replace only the container prefix, leaving cell edits disjoint from the table break.
@@ -954,9 +955,7 @@ function transformNativeMarkdown(
             if (rowStart === undefined || rowEnd === undefined) continue;
             const raw = source.slice(rowStart, rowEnd);
             const trimmed = raw.trimEnd();
-            let separator = raw.indexOf("|");
-            while (separator >= 0 && isEscaped(raw, separator))
-              separator = raw.indexOf("|", separator + 1);
+            const separator = tablePipeOffset(raw);
             if (separator < 0 || (row !== child.children[0] && !raw.startsWith("|"))) {
               tableEdits.push({ start: rowStart, end: rowStart, content: "| " });
               // A terminal body row can still be streaming; its leading pipe is enough when settled.
@@ -1134,6 +1133,12 @@ export function markdownLinkLabelRanges(
   };
   visit(parse(source));
   return ranges;
+}
+
+function tablePipeOffset(line: string): number {
+  let separator = line.indexOf("|");
+  while (separator >= 0 && isEscaped(line, separator)) separator = line.indexOf("|", separator + 1);
+  return separator;
 }
 
 /** Keep tables and their containing list items together when splitting around images. */

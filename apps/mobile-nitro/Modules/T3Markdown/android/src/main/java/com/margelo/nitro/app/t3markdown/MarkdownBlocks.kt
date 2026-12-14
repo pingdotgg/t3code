@@ -657,7 +657,7 @@ internal class TableGridView(context: Context) : View(context) {
       }
   }
 
-  private fun sameCells(previous: TableGrid, next: TableGrid): Boolean {
+  fun sameCells(previous: TableGrid, next: TableGrid): Boolean {
     val columns = previous.columnWidths.size
     if (columns != next.columnWidths.size || previous.rowHeights.size != next.rowHeights.size) return false
     for (row in previous.rowHeights.indices) {
@@ -824,6 +824,7 @@ internal class TableView(context: Context) : ViewGroup(context) {
   private val gridView = TableGridView(context)
   private val scrollView = BlockScrollView(context)
   private var segment: TableSegment? = null
+  private var pendingScrollX: Int? = null
 
   init {
     scrollView.addView(gridView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
@@ -833,12 +834,15 @@ internal class TableView(context: Context) : ViewGroup(context) {
   fun bind(next: TableSegment, style: MarkdownStyle, callbacks: MarkdownCallbacks) {
     gridView.callbacks = callbacks
     if (segment === next && gridView.tableStyle === style) return
+    val previousGrid = gridView.grid
+    pendingScrollX = if (previousGrid != null && gridView.sameCells(previousGrid, next.grid)) {
+      pendingScrollX ?: scrollView.scrollX
+    } else 0
     segment = next
     gridView.tableStyle = style
     gridView.grid = next.grid
     gridView.requestLayout()
     gridView.invalidate()
-    if (gridView.keyboardFocusBounds() == null) scrollView.scrollTo(0, 0)
     requestLayout()
   }
 
@@ -859,6 +863,10 @@ internal class TableView(context: Context) : ViewGroup(context) {
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     scrollView.layout(0, 0, r - l, b - t)
+    pendingScrollX?.let { offset ->
+      scrollView.scrollTo(offset.coerceIn(0, (gridView.width - scrollView.width).coerceAtLeast(0)), 0)
+    }
+    pendingScrollX = null
     gridView.revealKeyboardFocus()
   }
 }

@@ -27,7 +27,6 @@ import {
 } from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
@@ -83,7 +82,6 @@ import {
   buildMessageImageGallery,
   type MessageImageContext,
   type MessageImageGallery,
-  type ResolvedMessageMedia,
   resolveMessageMedia,
 } from "./messageImageSource.ts";
 import {

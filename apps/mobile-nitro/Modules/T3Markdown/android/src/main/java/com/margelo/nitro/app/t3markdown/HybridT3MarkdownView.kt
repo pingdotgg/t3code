@@ -836,9 +836,22 @@ private constructor(
     private fun withoutQuoteMarkers(lines: List<String>): List<String> = lines.map(::withoutQuoteMarkers)
 
     private fun withoutQuoteMarkers(line: String): String {
-      var body = line
-      while (body.trimStart().startsWith(">")) body = quoteBody(body)
-      return body
+      if (!line.trimStart().startsWith(">")) return line
+      var end = 0
+      var column = 0
+      var lastQuote = -1
+      var lastColumn = 0
+      while (end < line.length) {
+        val char = line[end]
+        if (char == '>') {
+          lastQuote = end
+          lastColumn = column
+        } else if (!char.isWhitespace()) break
+        column += if (char == '\t') 4 - column % 4 else 1
+        end++
+      }
+      if (lastQuote < 0) return line
+      return quoteBody(" ".repeat(lastColumn % 4) + line.substring(lastQuote))
     }
 
     private fun collectReferences(source: List<String>): Map<String, String> {
@@ -1123,7 +1136,6 @@ private constructor(
           val end = closingFence(lines, index)
           if (end >= lines.lastIndex) return true
           index = end + 1
-          owners.clear()
           continue
         }
         if (trimmed.startsWith(">")) {

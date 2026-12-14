@@ -471,6 +471,7 @@ interface ParsedImageToken {
   readonly destStart: number;
   readonly destEnd: number;
   readonly angled: boolean;
+  readonly title?: readonly [start: number, end: number];
   readonly image: MarkdownImage;
 }
 
@@ -581,12 +582,14 @@ function parseMarkdownImageAt(
     const destEnd = angled ? syntax.nextClose(">", destStart) : syntax.bareEnds[pos];
     if (destEnd === undefined || destEnd <= destStart || destEnd >= text.length) return null;
     pos = syntax.afterSpace(destEnd + (angled ? 1 : 0));
+    let title: ParsedImageToken["title"];
     if (text[pos] !== ")") {
       const quote = text[pos];
       const closeQuote = quote === '"' || quote === "'" ? quote : quote === "(" ? ")" : undefined;
       if (closeQuote === undefined) return null;
       const close = syntax.nextClose(closeQuote, pos + 1);
       if (close === undefined) return null;
+      title = [pos + 1, close];
       pos = syntax.afterSpace(close + 1);
     }
     if (text[pos] !== ")") return null;
@@ -599,6 +602,7 @@ function parseMarkdownImageAt(
       destStart,
       destEnd,
       angled,
+      ...(title ? { title } : {}),
       image: { alt: unescapeMarkdownText(text.slice(start + 2, altEnd)), url },
     };
   }
@@ -1047,7 +1051,7 @@ function rewriteImageUrls(
             out += line.slice(cursor, parsed.start + 2);
             out += line
               .slice(parsed.start + 2, label.end)
-              .replace(/\\.|[\[\]]/g, (part) => (part.startsWith("\\") ? part : "\\" + part));
+              .replace(/\\.|[[\]]/g, (part) => (part.startsWith("\\") ? part : "\\" + part));
             cursor = label.end;
             changed = true;
           }
@@ -1083,6 +1087,16 @@ function rewriteImageUrls(
               out += line.slice(cursor, parsed.start);
               out += `![${escapedAlt}](<${replacement}>)`;
               cursor = parsed.end;
+            }
+          }
+          if (normalizeForNative && parsed.title !== undefined) {
+            const [start, end] = parsed.title;
+            const title = line.slice(start, end);
+            const escaped = title.replace(/\\.|\|/g, (part) => (part === "|" ? "\\|" : part));
+            if (escaped !== title) {
+              out += line.slice(cursor, start) + escaped;
+              cursor = end;
+              changed = true;
             }
           }
           pos = parsed.end;
