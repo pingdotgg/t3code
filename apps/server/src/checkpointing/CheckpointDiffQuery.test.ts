@@ -38,7 +38,7 @@ import {
   checkpointStoreTestLayer,
   makeCheckpoint,
   makeCheckpointScope,
-} from "../orchestration-v2/testkit/checkpointFixtures.ts";
+} from "../orchestration-v2/testkit/CheckpointFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
