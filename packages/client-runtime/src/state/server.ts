@@ -2201,6 +2201,13 @@ export function createServerEnvironmentAtoms<R, E>(
         });
       },
     }),
+    // Fork: the machines this server links to, which the bot forms offer as places a bot runs (fork/workflows/BOTS.md).
+    yourMachines: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:fork:your-machines",
+      tag: WS_METHODS.yourMachinesList,
+      // Listing asks every linked machine, so a list stays fresh briefly.
+      staleTimeMs: 10_000,
+    }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,

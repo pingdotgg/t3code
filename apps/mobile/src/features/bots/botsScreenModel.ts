@@ -1,5 +1,9 @@
 /* oxlint-disable t3code/no-untranslated-copy -- the fork's Bots UI stays English until its words join the catalogs (FORK.md) */
-import { botsUnsupportedByServer, roomScheduleTitle } from "@t3tools/client-runtime/bots";
+import {
+  type BotMachineChoice,
+  botsUnsupportedByServer,
+  roomScheduleTitle,
+} from "@t3tools/client-runtime/bots";
 import type { BotsListResult, ProjectId, ThreadId } from "@t3tools/contracts";
 
 import type { ScheduledTaskDraft } from "../settings/scheduledTaskDraft";
@@ -156,4 +160,12 @@ export function roomScheduleEditorDraft(
     threadMode: "continue",
     workspace: "root",
   };
+}
+
+/** What a machine row in the bot form says about where the bot's runs go (fork/workflows/BOTS.md, "Placement"). */
+export function machineRowDescription(choice: BotMachineChoice): string {
+  if (choice.value === "auto")
+    return "Invincible picks the machine that has the project and the most room.";
+  if (choice.value === "here") return "Always this server.";
+  return `Only ${choice.label}: a run it can't take is refused, never sent elsewhere.`;
 }

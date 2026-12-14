@@ -1,14 +1,19 @@
 /* oxlint-disable t3code/no-untranslated-copy -- the fork's Bots UI stays English until its words join the catalogs (FORK.md) */
 import { useAtomValue } from "@effect/atom-react";
 import {
-  botsCeilingSignature,
   botDraftToRecordInput,
+  type BotFormDraft,
+  botMachineChoices,
+  type BotPlacementForm,
+  botPlacementForm,
+  botPlacementFromForm,
+  botPlacementNote,
   botProviderSupport,
+  type BotProviderSupportOptions,
+  botsCeilingSignature,
   draftFromBotRecord,
   emptyBotDraft,
   isStaleBotSave,
-  type BotFormDraft,
-  type BotProviderSupportOptions,
 } from "@t3tools/client-runtime/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -38,13 +43,19 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { botFormState } from "./botsScreenModel";
+import { botFormState, machineRowDescription } from "./botsScreenModel";
 
 export type BotFormParams = {
   readonly environmentId: string;
   readonly project: string;
   /** The bot to edit; a new one without it. */
   readonly name?: string;
+};
+
+const RUNS_ON_LABELS: Record<BotPlacementForm["runsOn"], string> = {
+  any: "Any",
+  macos: "macOS",
+  linux: "Linux",
 };
 
 const DELIVERIES: ReadonlyArray<{
@@ -161,6 +172,19 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
     if (draft === null) setOpenedRevision(listedRevision);
     setDraftState({ ...current, ...patch });
   };
+  // Where its runs go (fork/workflows/BOTS.md, "Placement"): the best machine, this server, or a linked machine.
+  const machines = useEnvironmentQuery(
+    serverEnvironment.yourMachines({ environmentId, input: {} }),
+  );
+  const placement = botPlacementForm(current.placement);
+  const machineChoices = botMachineChoices(
+    machines.data?.machines ?? [],
+    current.placement?.machine,
+  );
+  const machineChoice = machineChoices.find((choice) => choice.value === placement.machine);
+  const placementNote = botPlacementNote(placement, current.deliver, current.tools !== undefined);
+  const setPlacement = (patch: Partial<BotPlacementForm>) =>
+    update({ placement: botPlacementFromForm({ ...placement, ...patch }) });
   const reload = () => {
     setDraftState(null);
     setOpenedRevision(undefined);
@@ -355,6 +379,37 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
                 />
               ))}
             </ListSection>
+            <ListSection title="Runs on" footer={placementNote ?? undefined}>
+              {machineChoices.map((choice) => (
+                <ListChoiceRow
+                  key={choice.value}
+                  label={choice.label}
+                  description={machineRowDescription(choice)}
+                  selected={placement.machine === choice.value}
+                  onPress={() => setPlacement({ machine: choice.value, pushFromPin: false })}
+                />
+              ))}
+            </ListSection>
+            <ListSection title="Platform">
+              {(["any", "macos", "linux"] as const).map((value) => (
+                <ListChoiceRow
+                  key={value}
+                  label={RUNS_ON_LABELS[value]}
+                  selected={placement.runsOn === value}
+                  onPress={() => setPlacement({ runsOn: value })}
+                />
+              ))}
+            </ListSection>
+            {current.deliver === "pr" && machineChoice?.linked === true ? (
+              <ListSection>
+                <ListToggleRow
+                  label={`Open pull requests from ${machineChoice.label}`}
+                  description="Its branch is pushed and its pull request opened there, with that machine's accounts."
+                  value={placement.pushFromPin}
+                  onValueChange={(value) => setPlacement({ pushFromPin: value })}
+                />
+              </ListSection>
+            ) : null}
             <Field
               label="Base branch"
               value={current.base}

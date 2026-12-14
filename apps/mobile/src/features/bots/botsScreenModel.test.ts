@@ -6,6 +6,7 @@ import {
   botFormState,
   botsRouteProject,
   botsScreenState,
+  machineRowDescription,
   roomScheduleEditorDraft,
   roomSentSummary,
 } from "./botsScreenModel";
@@ -324,5 +325,19 @@ describe("a scheduled message to the room", () => {
       threadMode: "continue",
       workspace: "root",
     });
+  });
+});
+
+describe("the bot form's machine rows", () => {
+  it("say what each choice means for where the bot's runs go", () => {
+    expect(machineRowDescription({ value: "auto", label: "Best machine", linked: false })).toBe(
+      "Invincible picks the machine that has the project and the most room.",
+    );
+    expect(machineRowDescription({ value: "here", label: "This server", linked: false })).toBe(
+      "Always this server.",
+    );
+    expect(machineRowDescription({ value: "env-ultra", label: "Ultra", linked: true })).toBe(
+      "Only Ultra: a run it can't take is refused, never sent elsewhere.",
+    );
   });
 });
