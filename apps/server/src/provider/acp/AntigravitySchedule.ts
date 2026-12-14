@@ -66,9 +66,9 @@ const isNativeKind = (kind: string | null | undefined, expected: string) =>
   kind === undefined || kind === null || kind === expected;
 
 /**
- * Names the native tool a call runs, reading the most specific evidence first: T3's own `_meta`
- * tag, the native step name, the arguments' shape, then the title agy shows. MCP tools that share
- * the name are not native, and a daemon command is never a schedule.
+ * Names the native tool a call runs, reading the most specific evidence first: the native step
+ * name, the arguments' shape, then the title agy shows. MCP tools that share the name are not
+ * native, and a daemon command is never a schedule.
  */
 export function identifyAntigravityScheduleCall(call: {
   readonly kind?: string | null | undefined;
@@ -82,8 +82,6 @@ export function identifyAntigravityScheduleCall(call: {
   const input = Predicate.isObject(call.rawInput) ? call.rawInput : undefined;
   if (input?.IsDaemon === true) return isNativeKind(call.kind, "execute") ? "daemon" : undefined;
   if (!isNativeKind(call.kind, "other")) return undefined;
-  const tagged = Predicate.isObject(meta?.antigravity) ? meta.antigravity.tool : undefined;
-  if (typeof tagged === "string") return tagged === "schedule" ? "schedule" : undefined;
   if (call.name !== undefined) return call.name === "schedule" ? "schedule" : undefined;
   if (
     input !== undefined &&

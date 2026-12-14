@@ -280,7 +280,10 @@ function turnFailure(
   anchor: DateTime.Utc | undefined,
   model: string,
 ): AntigravityTurnFailure | undefined {
-  const errorText = step === undefined ? undefined : new TextDecoder().decode(step.payload);
+  const errorText =
+    step === undefined
+      ? undefined
+      : new TextDecoder().decode(step.payload.subarray(0, ERROR_TEXT_SLICE_BYTES));
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";

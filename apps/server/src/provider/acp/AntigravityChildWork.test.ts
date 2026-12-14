@@ -1182,21 +1182,27 @@ const detachedProfile = Effect.fn("detachedProfile")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-live-" });
+  const at = (atMs: number) => DateTime.toDateUtc(DateTime.makeUnsafe(atMs));
+  // A directory changes when an entry is added; reads see the fixture's time, not the test's.
+  const directoryTimes = new Map<string, number>();
   const write = (segments: ReadonlyArray<string>, body: string, atMs: number) => {
     const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+    const directory = path.dirname(file);
+    directoryTimes.set(directory, Math.max(directoryTimes.get(directory) ?? atMs, atMs));
     return fs
-      .makeDirectory(path.dirname(file), { recursive: true })
+      .makeDirectory(directory, { recursive: true })
       .pipe(
         Effect.andThen(fs.writeFileString(file, body)),
-        Effect.andThen(
-          fs.utimes(
-            file,
-            DateTime.toDateUtc(DateTime.makeUnsafe(atMs)),
-            DateTime.toDateUtc(DateTime.makeUnsafe(atMs)),
-          ),
-        ),
+        Effect.andThen(fs.utimes(file, at(atMs), at(atMs))),
       );
   };
+  const settle = Effect.suspend(() =>
+    Effect.forEach(
+      directoryTimes,
+      ([directory, atMs]) => fs.utimes(directory, at(atMs), at(atMs)),
+      { discard: true },
+    ),
+  );
   const message = (sender: string, toolCall?: { readonly id: string; readonly name: string }) =>
     JSON.stringify({
       sender,
@@ -1204,14 +1210,14 @@ const detachedProfile = Effect.fn("detachedProfile")(function* () {
       sourceMetadata:
         toolCall === undefined ? undefined : { tool: { conversationId: ROOT, toolCall } },
     });
-  const child = (conversationId: string, callId: string) =>
+  const child = (conversationId: string, callId: string, state = "SUBAGENT_STATE_ALIVE") =>
     Effect.all([
       write(
         [ROOT, ".system_generated", "subagents", `${conversationId}.json`],
         JSON.stringify({
           conversationId,
           subagentDescriptor: { typeName: "research", role: LAUNCH.role },
-          state: "SUBAGENT_STATE_ALIVE",
+          state,
         }),
         T0,
       ),
@@ -1239,12 +1245,21 @@ const detachedProfile = Effect.fn("detachedProfile")(function* () {
       lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
       atMs,
     );
-  const list = listActiveDetachedAntigravityChildren({
-    profileDirectory: profile,
-    rootSessionId: ROOT,
-  });
+  const list = settle.pipe(
+    Effect.andThen(
+      listActiveDetachedAntigravityChildren({ profileDirectory: profile, rootSessionId: ROOT }),
+    ),
+  );
   const atWork = (toolCallIds: ReadonlyArray<string>) =>
-    readAntigravityChildrenAtWork({ profileDirectory: profile, rootSessionId: ROOT, toolCallIds });
+    settle.pipe(
+      Effect.andThen(
+        readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds,
+        }),
+      ),
+    );
   return { write, message, child, report, ask, transcript, list, atWork };
 });
 
@@ -1293,7 +1308,7 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
     }),
   );
 
-  it.effect("treats more children or messages than it reads as possibly at work", () =>
+  it.effect("treats more active children or messages than it reads as possibly at work", () =>
     Effect.gen(function* () {
       const crowded = yield* detachedProfile();
       yield* Effect.forEach(
@@ -1301,6 +1316,7 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
         (id) => crowded.child(id, `call_${id}`),
         { concurrency: 16, discard: true },
       );
+      yield* TestClock.setTime(T0 + 60 * SECOND);
       expect(yield* crowded.list).toEqual({ _tag: "bounded_unknown" });
       expect(yield* crowded.atWork(["call_a", "call_b"])).toEqual(["call_a", "call_b"]);
 
@@ -1313,15 +1329,88 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
         { concurrency: 16, discard: true },
       );
       expect(yield* busyChild.list).toEqual({ _tag: "bounded_unknown" });
+    }),
+  );
 
-      const busyRoot = yield* detachedProfile();
-      yield* busyRoot.child(CHILD, "call_child");
+  it.effect("lets children quiet past the activity window end the turn", () =>
+    Effect.gen(function* () {
+      const profile = yield* detachedProfile();
+      // Never reported: crashed, or a record left from an older turn.
       yield* Effect.forEach(
-        Array.from({ length: 1025 }, (_, index) => `report-${index}`),
-        (name) => busyRoot.report(CHILD, name, T0 + 60 * SECOND),
+        Array.from({ length: 70 }, (_, index) => `child-${index}`),
+        (id) => profile.child(id, `call_${id}`),
         { concurrency: 16, discard: true },
       );
-      expect(yield* busyRoot.list).toEqual({ _tag: "bounded_unknown" });
+      yield* TestClock.setTime(T0 + 5 * 60 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "bounded_unknown" });
+
+      yield* TestClock.setTime(T0 + 30 * 60 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+    }),
+  );
+
+  it.effect("counts a message into a quiet child's inbox as activity", () =>
+    Effect.gen(function* () {
+      const profile = yield* detachedProfile();
+      yield* profile.child(CHILD, "call_child");
+      yield* TestClock.setTime(T0 + 30 * 60 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+
+      yield* profile.ask(CHILD, "followup", T0 + 29 * 60 * SECOND);
+      expect(yield* profile.list).toEqual({
+        _tag: "active",
+        children: [{ conversationId: CHILD, launchCallIds: ["call_child"] }],
+      });
+    }),
+  );
+
+  it.effect("skips killed children before counting them against the bound", () =>
+    Effect.gen(function* () {
+      const profile = yield* detachedProfile();
+      yield* Effect.forEach(
+        Array.from({ length: 65 }, (_, index) => `child-${index}`),
+        (id) => profile.child(id, `call_${id}`, "SUBAGENT_STATE_KILLED"),
+        { concurrency: 16, discard: true },
+      );
+      yield* profile.child(CHILD, "call_child");
+      yield* profile.transcript(CHILD, [FINISHED], T0 + 30 * SECOND);
+      yield* profile.report(CHILD, "report", T0 + 60 * SECOND);
+      yield* TestClock.setTime(T0 + 120 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+    }),
+  );
+
+  it.effect("reads the root's newest reports past its file bound", () =>
+    Effect.gen(function* () {
+      const profile = yield* detachedProfile();
+      yield* profile.child(CHILD, "call_child");
+      yield* Effect.forEach(
+        Array.from({ length: 1025 }, (_, index) => `report-${index}`),
+        (name) => profile.report(CHILD, name, T0 + 60 * SECOND),
+        { concurrency: 16, discard: true },
+      );
+      yield* TestClock.setTime(T0 + 120 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+    }),
+  );
+
+  it.effect("skips messages it cannot decode instead of holding the turn", () =>
+    Effect.gen(function* () {
+      const profile = yield* detachedProfile();
+      yield* profile.child(CHILD, "call_child");
+      yield* profile.report(CHILD, "report", T0 + 60 * SECOND);
+      yield* profile.write(
+        [ROOT, ".system_generated", "messages", "torn.json"],
+        "{",
+        T0 + 61 * SECOND,
+      );
+      yield* profile.write(
+        [CHILD, ".system_generated", "messages", "unsent.json"],
+        JSON.stringify({ content: "no sender" }),
+        T0 + 61 * SECOND,
+      );
+      yield* TestClock.setTime(T0 + 120 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
     }),
   );
 });

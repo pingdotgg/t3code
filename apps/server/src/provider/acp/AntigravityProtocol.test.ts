@@ -646,27 +646,6 @@ describe("Antigravity tool results", () => {
         rawInput: { CronExpression: "*/20 * * * *", Prompt: "check" },
       }),
     ).toBe(true);
-    // T3's own tag outranks both.
-    expect(
-      isAntigravityScheduleToolUpdate({
-        sessionUpdate: "tool_call",
-        toolCallId: "call_tagged",
-        title: "Wake later",
-        status: "in_progress",
-        _meta: { antigravity: { tool: "schedule" } },
-      }),
-    ).toBe(true);
-    expect(
-      isAntigravityScheduleToolUpdate({
-        sessionUpdate: "tool_call",
-        toolCallId: "call_tagged_other",
-        kind: "other",
-        title: "Run schedule",
-        status: "in_progress",
-        rawInput: { DurationSeconds: 30 },
-        _meta: { antigravity: { tool: "list_dir" } },
-      }),
-    ).toBe(false);
     // A daemon command is never a schedule, whatever its title.
     expect(
       isAntigravityScheduleToolUpdate({

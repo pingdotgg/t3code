@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
@@ -56,6 +57,8 @@ const MAX_MESSAGE_FILES = 256;
 // Every child reports into the root's inbox, every turn, so it outgrows a child's.
 const MAX_ROOT_MESSAGE_FILES = 1024;
 const MAX_INBOX_BYTES = 32 * 1024 * 1024;
+// Child records a listing stats; only children active within the window are read in full.
+const MAX_CHILD_RECORDS = 1024;
 const MAX_DETACHED_CHILDREN = 64;
 
 /** T3's title for a batch whose launch text it never saw. */
@@ -1256,39 +1259,73 @@ const decodeDetachedSubagent = Schema.decodeUnknownOption(
   ),
 );
 
-/** A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven. */
+const generatedSegments = (conversationId: string, ...rest: ReadonlyArray<string>) => [
+  "antigravity-acp",
+  "brain",
+  conversationId,
+  ".system_generated",
+  ...rest,
+];
+const inboxSegments = (conversationId: string) => generatedSegments(conversationId, "messages");
+const transcriptSegments = (conversationId: string) =>
+  generatedSegments(conversationId, "logs", "transcript.jsonl");
+const childRecordSegments = (rootSessionId: string, childId: string) =>
+  generatedSegments(rootSessionId, "subagents", `${childId}.json`);
+
+/**
+ * A conversation's newest messages, within `maxFiles` and `MAX_INBOX_BYTES`. `complete` is false
+ * when a file was left out past a bound, linked, oversized or unreadable. A file that reads but
+ * does not decode as a message says nothing this reader uses.
+ */
 async function readInbox(
   profileRoot: string,
   conversationId: string,
   maxFiles: number = MAX_MESSAGE_FILES,
 ) {
-  const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
-  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
-  if (inbox === undefined) return [];
+  const inbox = await antigravityManagedPath(
+    profileRoot,
+    inboxSegments(conversationId),
+    "directory",
+  );
+  if (inbox === undefined) return { messages: [], complete: true };
   // `read.json` is the runtime's read receipts, not a message.
   const names = (await NodeFSP.readdir(inbox.path)).filter(
     (name) => name.endsWith(".json") && name !== "read.json",
   );
-  if (names.length > maxFiles) throw new Error("Too many messages");
-  const files = await Promise.all(
-    names.map(async (name) => {
-      const file = await antigravityManagedPath(profileRoot, [...directory, name], "file");
-      if (file === undefined || file.info.size > MAX_STEP_BYTES) throw new Error("Unreadable");
-      return file;
-    }),
-  );
-  if (files.reduce((total, file) => total + file.info.size, 0) > MAX_INBOX_BYTES) {
-    throw new Error("Inbox too large");
+  // The directory is proven unlinked, so an entry that is itself a plain file is too.
+  const files = (
+    await Promise.all(
+      names.map(async (name) => {
+        const path = NodePath.join(inbox.path, name);
+        const info = await NodeFSP.lstat(path).catch(() => undefined);
+        return info?.isFile() === true && info.size <= MAX_STEP_BYTES ? { path, info } : undefined;
+      }),
+    )
+  )
+    .filter(Predicate.isNotUndefined)
+    .sort((left, right) => right.info.mtimeMs - left.info.mtimeMs);
+  const newest: typeof files = [];
+  let bytes = 0;
+  for (const file of files) {
+    if (newest.length === maxFiles || bytes + file.info.size > MAX_INBOX_BYTES) break;
+    bytes += file.info.size;
+    newest.push(file);
   }
-  return Promise.all(
-    files.map(async (file) => ({
-      ...Option.getOrThrow(decodeChildMessage(await NodeFSP.readFile(file.path, "utf8"))),
-      receivedAtMs: file.info.mtimeMs,
+  const read = await Promise.all(
+    newest.map(async (file) => ({
+      file,
+      raw: await NodeFSP.readFile(file.path, "utf8").catch(() => undefined),
     })),
   );
+  const messages = read.flatMap(({ file, raw }) => {
+    const message = raw === undefined ? undefined : Option.getOrUndefined(decodeChildMessage(raw));
+    return message === undefined ? [] : [{ ...message, receivedAtMs: file.info.mtimeMs }];
+  });
+  const complete = newest.length === names.length && read.every(({ raw }) => raw !== undefined);
+  return { messages, complete };
 }
 
-type ChildMessage = Awaited<ReturnType<typeof readInbox>>[number];
+type ChildMessage = Awaited<ReturnType<typeof readInbox>>["messages"][number];
 
 async function listDetachedChildIds(
   profileRoot: string,
@@ -1296,7 +1333,7 @@ async function listDetachedChildIds(
 ): Promise<ReadonlyArray<string> | "absent" | "unbounded"> {
   const children = await antigravityManagedPath(
     profileRoot,
-    ["antigravity-acp", "brain", rootSessionId, ".system_generated", "subagents"],
+    generatedSegments(rootSessionId, "subagents"),
     "directory",
   );
   if (children === undefined) return "absent";
@@ -1305,7 +1342,7 @@ async function listDetachedChildIds(
   const childIds = entries.flatMap((name) =>
     name.endsWith(".json") && NATIVE_ID.test(name.slice(0, -5)) ? [name.slice(0, -5)] : [],
   );
-  return childIds.length > MAX_DETACHED_CHILDREN ? "unbounded" : childIds;
+  return childIds.length > MAX_CHILD_RECORDS ? "unbounded" : childIds;
 }
 
 function detachedLaunchCall(message: ChildMessage, rootSessionId: string) {
@@ -1381,14 +1418,7 @@ async function readDiskSwarmMembersByConversationId(
 async function readDetachedSubagent(profileRoot: string, rootSessionId: string, childId: string) {
   const file = await antigravityManagedPath(
     profileRoot,
-    [
-      "antigravity-acp",
-      "brain",
-      rootSessionId,
-      ".system_generated",
-      "subagents",
-      `${childId}.json`,
-    ],
+    childRecordSegments(rootSessionId, childId),
     "file",
   );
   if (file === undefined || file.info.size > MAX_STEP_BYTES) return undefined;
@@ -1411,13 +1441,19 @@ async function findDetachedInvokeRecord(
   nativeTaskId: string,
 ): Promise<InvokeRecord | undefined> {
   const childIds = await listDetachedChildIds(profileRoot, rootSessionId);
-  if (typeof childIds === "string" || childIds.length === 0) return undefined;
+  if (
+    typeof childIds === "string" ||
+    childIds.length === 0 ||
+    childIds.length > MAX_DETACHED_CHILDREN
+  ) {
+    return undefined;
+  }
   const matches: Array<InvokeRecord & { readonly isSwarm: boolean }> = [];
   for (const childId of childIds) {
-    const messages = await readInbox(profileRoot, childId).catch(() => undefined);
-    // An unreadable or oversized sibling inbox could also claim this id, so uniqueness is unproven.
-    if (messages === undefined) return undefined;
-    const launchMessage = messages.find(
+    const inbox = await readInbox(profileRoot, childId).catch(() => undefined);
+    // A sibling inbox not read whole could also claim this id, so uniqueness is unproven.
+    if (inbox === undefined || !inbox.complete) return undefined;
+    const launchMessage = inbox.messages.find(
       (message) => detachedLaunchCall(message, rootSessionId)?.id === nativeTaskId,
     );
     if (launchMessage === undefined) continue;
@@ -1490,7 +1526,7 @@ async function hasUnreadWakingInboxMessage(
   profileRoot: string,
   sessionId: string,
 ): Promise<boolean> {
-  const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
+  const directory = inboxSegments(sessionId);
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
   if (inbox === undefined) return false;
   const entries = await NodeFSP.readdir(inbox.path).catch(() => undefined);
@@ -1532,7 +1568,7 @@ async function readLastTranscriptLine(
 ): Promise<Schema.Schema.Type<typeof TranscriptLine> | undefined> {
   const transcript = await antigravityManagedPath(
     profileRoot,
-    ["antigravity-acp", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl"],
+    transcriptSegments(sessionId),
     "file",
   );
   if (transcript === undefined) return undefined;
@@ -1594,9 +1630,9 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
   },
 );
 
-// A child that wrote its transcript after its last report is still working until it has been
-// quiet this long: a child that crashed mid-turn never reports.
-const TRANSCRIPT_ACTIVITY_WINDOW_MS = 10 * 60 * 1_000;
+// A child that changed none of its files for this long is no longer at work, as a prompt silent
+// that long is stalled: one that crashed never reports, and a dead one keeps its record.
+const CHILD_ACTIVITY_WINDOW_MS = 10 * 60 * 1_000;
 
 export type AntigravityDetachedChildren =
   | {
@@ -1608,18 +1644,41 @@ export type AntigravityDetachedChildren =
     }
   /** `recorded`: the runtime keeps detached-child records, so their absence proves no child runs. */
   | { readonly _tag: "none"; readonly recorded: boolean }
-  /** Past a bound or unreadable: callers treat every child as possibly at work. */
+  /** More active children, or an active child's messages, than it reads: any may be at work. */
   | { readonly _tag: "bounded_unknown" };
 
 const latest = (times: ReadonlyArray<number>) =>
   times.length === 0 ? undefined : Math.max(...times);
 
+/** When the child last wrote its record, a message into its inbox, or its transcript. */
+async function childActivity(profileRoot: string, rootSessionId: string, childId: string) {
+  const [record, inbox, transcript] = await Promise.all([
+    antigravityManagedPath(profileRoot, childRecordSegments(rootSessionId, childId), "file"),
+    antigravityManagedPath(profileRoot, inboxSegments(childId), "directory"),
+    antigravityManagedPath(profileRoot, transcriptSegments(childId), "file"),
+  ]);
+  return {
+    childId,
+    activeAtMs: latest(
+      [record, inbox, transcript].flatMap((entry) =>
+        entry === undefined ? [] : [entry.info.mtimeMs],
+      ),
+    ),
+    transcriptWrittenAtMs: transcript?.info.mtimeMs,
+  };
+}
+
+/**
+ * A classic child owes a reply until it reports into the root's inbox, and again after each
+ * `send_message` the root sends it; past its report it works while its transcript grows.
+ */
 async function classicChildIsWorking(input: {
   readonly profileRoot: string;
   readonly rootSessionId: string;
   readonly childId: string;
   readonly childInbox: ReadonlyArray<ChildMessage>;
   readonly rootInbox: ReadonlyArray<ChildMessage>;
+  readonly transcriptWrittenAtMs: number | undefined;
   readonly nowMs: number;
 }): Promise<boolean> {
   const { profileRoot, rootSessionId, childId } = input;
@@ -1629,23 +1688,17 @@ async function classicChildIsWorking(input: {
     ),
   );
   if (reportedAtMs === undefined) return true;
-  // `send_message` to a child that reported starts another turn of its work.
   const askedAtMs = latest(
     input.childInbox.flatMap((message) =>
       message.sender === rootSessionId ? [message.receivedAtMs] : [],
     ),
   );
   if (askedAtMs !== undefined && askedAtMs > reportedAtMs) return true;
-  const transcript = await antigravityManagedPath(
-    profileRoot,
-    ["antigravity-acp", "brain", childId, ".system_generated", "logs", "transcript.jsonl"],
-    "file",
-  );
-  const writtenAtMs = transcript?.info.mtimeMs;
+  const writtenAtMs = input.transcriptWrittenAtMs;
   if (
     writtenAtMs === undefined ||
     writtenAtMs <= reportedAtMs ||
-    input.nowMs - writtenAtMs > TRANSCRIPT_ACTIVITY_WINDOW_MS
+    input.nowMs - writtenAtMs > CHILD_ACTIVITY_WINDOW_MS
   ) {
     return false;
   }
@@ -1659,9 +1712,9 @@ async function classicChildIsWorking(input: {
 
 /**
  * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them.
- * A classic child works until it reports into the root's inbox, again after each `send_message`
- * the root sends it, and while its transcript grows past its report; a swarm member works until
- * parked or killed. Killed records never report.
+ * Only a child that changed one of its files within the activity window can be at work: a
+ * classic child while it owes a reply or its transcript grows past its report, a swarm member
+ * until parked or killed. Killed records never report.
  */
 export const listActiveDetachedAntigravityChildren = Effect.fn(
   "listActiveDetachedAntigravityChildren",
@@ -1677,30 +1730,51 @@ export const listActiveDetachedAntigravityChildren = Effect.fn(
     const childIds = await listDetachedChildIds(profileRoot, rootSessionId);
     if (childIds === "absent") return { _tag: "none", recorded: false };
     if (childIds === "unbounded") return { _tag: "bounded_unknown" };
-    if (childIds.length === 0) return { _tag: "none", recorded: true };
-    const rootInbox = await readInbox(profileRoot, rootSessionId, MAX_ROOT_MESSAGE_FILES);
-    const swarmMembers = await readDiskSwarmMembersByConversationId(profileRoot, rootSessionId);
-    const children: Array<{ conversationId: string; launchCallIds: ReadonlyArray<string> }> = [];
-    for (const childId of childIds) {
+    const recent = (
+      await Promise.all(
+        childIds.map((childId) => childActivity(profileRoot, rootSessionId, childId)),
+      )
+    ).filter(
+      (child) =>
+        child.activeAtMs !== undefined && nowMs - child.activeAtMs <= CHILD_ACTIVITY_WINDOW_MS,
+    );
+    const swarmMembers =
+      recent.length === 0
+        ? new Map<string, DiskSwarmMember>()
+        : await readDiskSwarmMembersByConversationId(profileRoot, rootSessionId);
+    const live: Array<(typeof recent)[number] & { readonly swarmMember?: DiskSwarmMember }> = [];
+    for (const child of recent) {
       // `manage_subagents` kill only marks the record.
-      const subagent = await readDetachedSubagent(profileRoot, rootSessionId, childId);
+      const subagent = await readDetachedSubagent(profileRoot, rootSessionId, child.childId);
       if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
-      const swarmMember = swarmMembers.get(childId);
+      const swarmMember = swarmMembers.get(child.childId);
       if (swarmMember?.killed === true || swarmMember?.parked === true) continue;
+      live.push(swarmMember === undefined ? child : { ...child, swarmMember });
+    }
+    if (live.length === 0) return { _tag: "none", recorded: true };
+    if (live.length > MAX_DETACHED_CHILDREN) return { _tag: "bounded_unknown" };
+    // The newest reports hold each active child's latest one.
+    const rootInbox = (await readInbox(profileRoot, rootSessionId, MAX_ROOT_MESSAGE_FILES))
+      .messages;
+    const children: Array<{ conversationId: string; launchCallIds: ReadonlyArray<string> }> = [];
+    for (const { childId, swarmMember, transcriptWrittenAtMs } of live) {
       const childInbox = await readInbox(profileRoot, childId);
+      // Its launch and the asks it owes a reply for are in there.
+      if (!childInbox.complete) return { _tag: "bounded_unknown" };
       const working =
         swarmMember !== undefined ||
         (await classicChildIsWorking({
           profileRoot,
           rootSessionId,
           childId,
-          childInbox,
+          childInbox: childInbox.messages,
           rootInbox,
+          transcriptWrittenAtMs,
           nowMs,
         }));
       if (!working) continue;
       const launchCallIds = new Set(
-        childInbox.flatMap((message) => {
+        childInbox.messages.flatMap((message) => {
           const launch = detachedLaunchCall(message, rootSessionId);
           return launch === undefined ? [] : [launch.id];
         }),
