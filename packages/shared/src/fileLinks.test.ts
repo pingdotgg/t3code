@@ -124,6 +124,13 @@ describe("resolvePathLinkTarget", () => {
     expect(resolvePathLinkTarget(path, cwd)).toBe(expected);
   });
 
+  // regression: #56152 a home two levels under /home is not cut at /home/<first segment>
+  it("does not resolve ~/ to the first folder under /home when the home is deeper", () => {
+    expect(resolvePathLinkTarget("~/.claude/CLAUDE.md", "/home/acme/alice/code/agent")).not.toBe(
+      "/home/acme/.claude/CLAUDE.md",
+    );
+  });
+
   it("keeps Windows absolute paths with forward slashes unchanged", () => {
     expect(
       resolvePathLinkTarget("C:/Users/julius/project/src/main.ts:12", "C:\\Users\\julius\\project"),
