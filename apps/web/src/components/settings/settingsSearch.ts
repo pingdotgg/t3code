@@ -280,6 +280,32 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
 
 const SETTINGS_SEARCH_ITEMS = [
   {
+    id: "products",
+    title: msg("Products"),
+    to: "/settings/products",
+    searchTerms: [msg("add rename remove product project repository")],
+  },
+  {
+    id: "product-areas",
+    title: msg("Areas"),
+    to: "/settings/products",
+    searchTerms: [msg("parts of a product")],
+  },
+  { id: "project-repository", title: msg("Repository"), to: "/settings/products" },
+  { id: "project-delivery-branch", title: msg("Delivery branch"), to: "/settings/products" },
+  {
+    id: "project-setup-command",
+    title: msg("Setup command"),
+    to: "/settings/products",
+    searchTerms: [msg("runs in a new folder or worktree before work starts")],
+  },
+  {
+    id: "project-checks",
+    title: msg("Checks"),
+    to: "/settings/products",
+    searchTerms: [msg("tests run before a pull request opens")],
+  },
+  {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
     title: msg("Keep worktrees with local changes"),

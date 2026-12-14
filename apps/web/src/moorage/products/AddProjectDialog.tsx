@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -19,8 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
-import { repositoryKey } from "./repository";
-import { addProject, useProducts } from "./store";
+import { addProject, projectWithRepository, repositoryProblem, useProducts } from "./store";
 
 export function AddProjectDialog({
   open,
@@ -34,22 +33,39 @@ export function AddProjectDialog({
   readonly onAdded: (slug: string) => void;
 }) {
   const products = useProducts();
+  const errorId = useId();
   const [repository, setRepository] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
+  const [tried, setTried] = useState(false);
   const product = picked ?? defaultProduct;
+  const written = repository.trim();
+  const taken = projectWithRepository(written) !== undefined;
+  // A half-typed address is no mistake yet; one that another product has is.
+  const problem = taken || tried ? repositoryProblem(written) : null;
   const close = () => {
     setRepository("");
     setPicked(null);
+    setTried(false);
     onOpenChange(false);
   };
-  const valid = repositoryKey(repository) !== null;
+  const add = () => {
+    if (!written) return;
+    if (repositoryProblem(written) !== null) {
+      setTried(true);
+      return;
+    }
+    const added = addProject({ product, repository: written });
+    close();
+    onAdded(added.slug);
+  };
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Add project</DialogTitle>
           <DialogDescription>
-            Name its repository. The checkout is made for you the first time you start work on it.
+            A project is one repository. Moorage Next makes its folder the first time you start work
+            on it.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -58,12 +74,31 @@ export function AddProjectDialog({
               <span className="text-muted-foreground">Repository</span>
               <Input
                 autoFocus
+                dir="auto"
                 placeholder="github.com/owner/repository"
                 value={repository}
-                onChange={(event) => setRepository(event.target.value)}
+                aria-invalid={problem !== null}
+                aria-describedby={problem === null ? undefined : errorId}
+                onChange={(event) => {
+                  setRepository(event.target.value);
+                  setTried(false);
+                }}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.key === "Enter") add();
+                }}
               />
+              {problem === null ? null : (
+                <span
+                  id={errorId}
+                  role="alert"
+                  className="text-xs wrap-anywhere text-destructive-foreground"
+                >
+                  {problem}
+                </span>
+              )}
             </label>
-            <div className="flex flex-col gap-1 text-sm">
+            <div className="flex min-w-0 flex-col gap-1 text-sm">
               <span className="text-muted-foreground">Product</span>
               <Select value={product} onValueChange={setPicked}>
                 <SelectTrigger aria-label="Product">
@@ -72,7 +107,7 @@ export function AddProjectDialog({
                 <SelectPopup align="start" alignItemWithTrigger={false}>
                   {products.map((entry) => (
                     <SelectItem key={entry.slug} hideIndicator value={entry.name}>
-                      {entry.name}
+                      <span className="truncate">{entry.name}</span>
                     </SelectItem>
                   ))}
                 </SelectPopup>
@@ -84,15 +119,7 @@ export function AddProjectDialog({
           <Button size="sm" variant="outline" onClick={close}>
             Cancel
           </Button>
-          <Button
-            size="sm"
-            disabled={!valid}
-            onClick={() => {
-              const added = addProject({ product, repository: repository.trim() });
-              close();
-              onAdded(added.slug);
-            }}
-          >
+          <Button size="sm" disabled={!written || problem !== null} onClick={add}>
             Add project
           </Button>
         </DialogFooter>

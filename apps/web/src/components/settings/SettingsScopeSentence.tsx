@@ -225,7 +225,7 @@ function ScopeOptionLabel({
   );
 }
 
-export function ScopeMenu({
+function ScopeMenu({
   ariaLabel,
   icon,
   label,
