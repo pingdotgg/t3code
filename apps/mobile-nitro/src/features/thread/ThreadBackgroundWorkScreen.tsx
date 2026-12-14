@@ -9,6 +9,7 @@ import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type PendingBackgroundWorkItem,
   presentPendingBackgroundWork,
+  splitPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
@@ -140,18 +141,23 @@ export function ThreadBackgroundWorkScreen() {
 
 /**
  * apps/mobile's background status line above the composer: what still runs, opening the list,
- * and Stop. An accepted Stop stays pending while those tasks are listed, for a while.
+ * and Stop. An accepted Stop stays pending while those tasks are listed, for a while. Work only
+ * the user can finish is its own `userAction` line, kept apart from the rest.
  */
 export function BackgroundWorkLine(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly part: "userAction" | "background";
   readonly canOperate: boolean;
   readonly visible: boolean;
+  /** One Stop interrupts the whole run, so only one line offers it. */
+  readonly showStop: boolean;
   readonly onClose: (() => void) | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { tasks, presentation } = usePendingBackgroundWork(props.threadRef, m);
+  const { tasks } = usePendingBackgroundWork(props.threadRef, m);
+  const presentation = splitPendingBackgroundWork(tasks, m)[props.part];
   const [stop, setStop] = useState<{
     readonly taskIds: ReadonlyArray<string>;
     readonly accepted: boolean;
@@ -221,7 +227,13 @@ export function BackgroundWorkLine(props: {
         layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
       >
         <Icon
-          name={presentation.waiting ? "person.2" : "terminal"}
+          name={
+            props.part === "userAction"
+              ? "person.crop.circle"
+              : presentation.waiting
+                ? "person.2"
+                : "terminal"
+          }
           size={13}
           color={theme.foreground}
         />
@@ -236,19 +248,21 @@ export function BackgroundWorkLine(props: {
           {presentation.title}
         </Text>
       </Pressable>
-      <Pressable
-        onPress={() => void runStop()}
-        layout={{ height: 32, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
-        style={{
-          background: theme.secondaryButton,
-          cornerRadius: 16,
-          opacity: !props.canOperate || pending ? 0.4 : 1,
-        }}
-      >
-        <Text fontSize={13} fontWeight="medium" color={theme.secondaryButtonForeground}>
-          {pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
-        </Text>
-      </Pressable>
+      {props.showStop ? (
+        <Pressable
+          onPress={() => void runStop()}
+          layout={{ height: 32, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
+          style={{
+            background: theme.secondaryButton,
+            cornerRadius: 16,
+            opacity: !props.canOperate || pending ? 0.4 : 1,
+          }}
+        >
+          <Text fontSize={13} fontWeight="medium" color={theme.secondaryButtonForeground}>
+            {pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
+          </Text>
+        </Pressable>
+      ) : null}
     </GlassSurface>
   );
 }

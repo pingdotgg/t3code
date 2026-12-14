@@ -56,7 +56,6 @@ import {
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -731,8 +730,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
   const hasComposer = !isProviderSubagent && !handoffClosesComposer;
-  const backgroundNeedsAction = backgroundWorkNeedsUserAction(backgroundTasks);
-  const canShowBackground = hasComposer && backgroundTasks.length > 0 && !backgroundNeedsAction;
+  // Work waiting on the user always shows its own line; the toggle is for the rest.
+  const canShowBackground =
+    hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = hasComposer && sideChats.length > pendingSideChats.length;
   const [accessory, setAccessory] = useState<"side-chats" | "background" | null>(null);
   if (
@@ -1762,8 +1762,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   />
                   <BackgroundWorkLine
                     threadRef={threadRef}
+                    part="userAction"
                     canOperate={canOperate}
-                    visible={backgroundNeedsAction || accessory === "background"}
+                    visible
+                    showStop={accessory !== "background"}
+                    onClose={null}
+                  />
+                  <BackgroundWorkLine
+                    threadRef={threadRef}
+                    part="background"
+                    canOperate={canOperate}
+                    visible={accessory === "background"}
+                    showStop
                     onClose={accessory === "background" ? hideAccessory : null}
                   />
                   <ThreadInlineWorkflowCards threadRef={threadRef} />
