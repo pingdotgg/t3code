@@ -1747,6 +1747,11 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
                   (state.activeTurn !== undefined &&
                     !state.deferredTerminals.has(state.activeTurn.nativeTurnId)) ||
                   state.startingRun !== undefined);
+              // A failed callback replay has already failed `termination`; the connection is unusable.
+              if (Deferred.isDoneUnsafe(termination)) {
+                yield* retireConnection(connection);
+                return;
+              }
               if (!recovered || unresolvedOpen || outcomes.some((settled) => !settled)) {
                 yield* retireConnection(connection);
                 yield* Deferred.fail(

@@ -466,10 +466,18 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       Effect.gen(function* () {
         const methods: string[] = [];
         let configFails = true;
+        let accountFails = false;
+        let cached: {
+          auth: { status: "authenticated" | "unauthenticated" };
+          usageLimits: undefined;
+        } = { auth: { status: "unauthenticated" }, usageLimits: undefined };
         const probeSessions: unknown[] = [];
         const { withSpawner } = yield* fakeVibeProcess((method, params) => {
           methods.push(method);
           if (method === "config/read") {
+            // A usage refresh publishes a newer account while the probe waits for this reply.
+            if (accountFails)
+              cached = { auth: { status: "authenticated" }, usageLimits: undefined };
             return configFails
               ? { error: { code: "internal_error", message: "Configuration unavailable" } }
               : { result: { config: {} } };
@@ -477,6 +485,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           if (method === "session/start") probeSessions.push(params["kind"]);
           if (method === "session/delete") probeSessions.push(params["sessionId"]);
           if (method === "account/read") {
+            if (accountFails) return { error: { code: "internal_error", message: "Unavailable" } };
             return { result: { account: { status: "ready", budget: { usagePercentage: 12 } } } };
           }
           return undefined;
@@ -509,10 +518,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           {},
           process.cwd(),
           // An older cached sign-out must not override the probe's own account read.
-          Effect.sync(() => ({
-            auth: { status: "unauthenticated" as const },
-            usageLimits: undefined,
-          })),
+          Effect.sync(() => cached),
         ).pipe(withSpawner);
         expect(healthy).toMatchObject({
           status: "ready",
@@ -520,6 +526,14 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           usageLimits: { windows: [{ usedPercent: 12 }] },
         });
         expect(probeSessions).toEqual(["ephemeral", "native-session"]);
+        accountFails = true;
+        const raced = yield* checkVibeProviderStatus(
+          settings,
+          {},
+          process.cwd(),
+          Effect.sync(() => cached),
+        ).pipe(withSpawner);
+        expect(raced.auth.status).toBe("authenticated");
         expect(methods).toEqual([
           "initialize",
           "config/read",
@@ -528,6 +542,11 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           "session/start",
           "account/read",
           "identity/read",
+          "session/delete",
+          "initialize",
+          "config/read",
+          "session/start",
+          "account/read",
           "session/delete",
         ]);
       }),

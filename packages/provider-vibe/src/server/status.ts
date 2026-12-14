@@ -329,9 +329,11 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
   if (!settings.enabled) {
     return yield* buildInitialVibeProviderSnapshot(settings);
   }
+  const cachedBefore = yield* cachedAccount;
   const probe = yield* probeVibeAppServer(settings, environment, probeCwd);
-  // The probe's own read is current; the cache only fills in when the probe could not read it.
-  const account = probe.account ?? (yield* cachedAccount);
+  const cachedAfter = yield* cachedAccount;
+  // A live update published while the probe ran is newer; otherwise the probe's own read wins.
+  const account = cachedAfter !== cachedBefore ? cachedAfter : (probe.account ?? cachedAfter);
   const models = providerModelsFromSettings(
     probe.models,
     settings.customModels,
