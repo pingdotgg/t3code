@@ -75,8 +75,9 @@ tap() {
   done
   if [ -z "$spot" ]; then
     echo "Nothing labelled '$1' on $name" >&2
-    picture "missing"
-    axe describe-ui --udid "$udid" >"$out/$name-missing.json" 2>&1 || true
+    missing="missing-${1//[^A-Za-z0-9]/-}"
+    picture "$missing"
+    axe describe-ui --udid "$udid" >"$out/$name-$missing.json" 2>&1 || true
     return 1
   fi
   axe tap -x "${spot% *}" -y "${spot#* }" --udid "$udid"
@@ -100,8 +101,11 @@ for runtime in sorted(runtimes, key=lambda r: [int(n) for n in re.findall(r"\d+"
   xcrun simctl bootstatus "$udid" -b
   xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100
   xcrun simctl install "$udid" "$app"
-  # Expo's development button would cover the screen's own.
-  xcrun simctl spawn "$udid" defaults write "$bundle" EXDevMenuShowFloatingActionButton -bool false
+  # Expo's development menu opens by itself on a first launch, and its button covers the screen's.
+  for setting in ShowsAtLaunch ShowFloatingActionButton TouchGestureEnabled MotionGestureEnabled; do
+    xcrun simctl spawn "$udid" defaults write "$bundle" "EXDevMenu$setting" -bool false
+  done
+  xcrun simctl spawn "$udid" defaults write "$bundle" EXDevMenuIsOnboardingFinished -bool true
   open_app
   tap "Work"
   picture "1-work"
@@ -113,5 +117,9 @@ for runtime in sorted(runtimes, key=lambda r: [int(n) for n in re.findall(r"\d+"
   xcrun simctl shutdown "$udid"
 }
 
-photograph iphone '^iPhone [0-9]+( Pro)?$'
-photograph ipad '^iPad Pro 1[13]'
+# A step that fails still leaves the pictures of the others, on both devices.
+failed=0
+photograph iphone '^iPhone [0-9]+( Pro)?$' || failed=1
+photograph ipad '^iPad Pro 1[13]' || failed=1
+ls "$out"/*-missing-* >/dev/null 2>&1 && failed=1
+exit "$failed"
