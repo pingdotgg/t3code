@@ -20,7 +20,7 @@ import {
 import { fxBackendEnv, normalizeFxBackendStatus, readFxCli, runFxCli } from "./cli.ts";
 
 /** Built-in fx backends that `fx usage --json` supports (fx 0.0.14+). */
-export const FX_USAGE_BACKENDS = ["gateway", "codex", "grok"] as const;
+const FX_USAGE_BACKENDS = ["gateway", "codex", "grok"] as const;
 export type FxUsageBackendId = (typeof FX_USAGE_BACKENDS)[number];
 
 /** Vercel Token Pass refills to $150 per billing period; `fx credits --json` reports dollars left. */
@@ -474,7 +474,7 @@ export function combineFxUsageResults(input: {
  * Probes `fx usage --period today --json` (and `fx credits --json` for AI Gateway)
  * for one signed-in built-in backend.
  */
-export const probeFxBackendUsage = Effect.fn("probeFxBackendUsage")(function* (
+const probeFxBackendUsage = Effect.fn("probeFxBackendUsage")(function* (
   settings: FxSettings,
   env: NodeJS.ProcessEnv,
   backend: FxUsageBackendId,
