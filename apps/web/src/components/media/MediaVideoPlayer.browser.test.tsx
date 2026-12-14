@@ -4,6 +4,9 @@ import { cdp } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal, type Screen } from "../../../test/render";
 import { MediaVideoPlayer } from "./MediaVideoPlayer";
+// MPEG-4 Part 2 video with AAC audio: no Chromium build decodes the video track, so the
+// container loads, the audio plays, and the element never raises a media error.
+import undecodableVideoUrl from "../../../test/fixtures/videos/undecodable-video.mp4?url";
 
 // The observer never reports the video as visible, so it keeps preload="none" and never
 // requests these fake URLs; the test fires the media events itself.
@@ -75,5 +78,17 @@ describe("MediaVideoPlayer", () => {
       <MediaVideoPlayer src="/asset/changed-renewed/clip.mp4" label="clip" revision="file-2" />,
     );
     await expectVideoSrc(screen, "/asset/changed/clip.mp4");
+  });
+
+  it("says the video is unavailable when its video track cannot be decoded", async () => {
+    await using screen = await render(
+      <MediaVideoPlayer src={undecodableVideoUrl} label="clip" preload="metadata" />,
+    );
+    await vi.waitFor(() => {
+      const video = screen.container.querySelector("video");
+      expect(video?.readyState ?? 0).toBeGreaterThanOrEqual(HTMLMediaElement.HAVE_METADATA);
+    });
+
+    await expect.element(screen.getByRole("alert")).toHaveTextContent("Video unavailable");
   });
 });
