@@ -3,7 +3,8 @@
 // so the server puts bot.ts and lib/ into its workflows folder itself rather than a person copying them in. It keeps
 // a record of what it put there (.bundled-workflows.json, which a leading dot keeps out of the loader), so a later
 // release upgrades only what is still as the server left it: a file someone edited stays theirs, and one they deleted
-// stays gone.
+// stays gone. The PR loop and team (pr-loop.ts, team.ts) share lib/: present, they upgrade with it, never put in
+// fresh; one someone edited holds the whole set back, so no file runs against a lib it wasn't written for.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -16,6 +17,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 const RECORD = ".bundled-workflows.json";
+/** The release's other workflows on the same lib/: upgraded with it when present, never installed fresh. */
+const SHARERS = ["pr-loop.ts", "team.ts"] as const;
 /** As the loader tells a definitions file (WorkflowRuntime.ts, DEFINITION_FILE). */
 const SINGLE_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
 /** How far above the server's own file the release's root may be: src/fork, or dist, under apps/server. */
@@ -36,6 +39,8 @@ export interface InstallReport {
   readonly adopted: ReadonlyArray<string>;
   /** Files the server put in that someone took out: left out. */
   readonly stillDeleted: ReadonlyArray<string>;
+  /** The PR loop's or team's files someone edited, which hold back the set's upgrades (lib/, bot.ts, the others). */
+  readonly heldBackBy: ReadonlyArray<string>;
 }
 
 /** What happened to each file, one line apiece, for the zone's log. */
@@ -48,6 +53,11 @@ export function installLogLines(report: InstallReport): ReadonlyArray<string> {
     ...report.upgraded.map((file) => `${file}: upgraded to this release's`),
     ...report.kept.map((file) => `${file}: kept as edited, not upgraded`),
     ...report.stillDeleted.map((file) => `${file}: deleted, stays deleted`),
+    ...(report.heldBackBy.length === 0
+      ? []
+      : [
+          `lib/: held back, as ${report.heldBackBy.join(" and ")} ${report.heldBackBy.length === 1 ? "was" : "were"} edited`,
+        ]),
   ];
 }
 
@@ -76,7 +86,11 @@ export const installBundledWorkflows = Effect.fn("BundledWorkflows.install")(fun
   const libFiles = (yield* fs.exists(path.join(from, "lib")))
     ? (yield* fs.readDirectory(path.join(from, "lib"))).toSorted().map((name) => `lib/${name}`)
     : [];
-  const files = ["bot.ts", ...libFiles];
+  const sharers: Array<string> = [];
+  for (const file of SHARERS) {
+    if (yield* fs.exists(path.join(from, file))) sharers.push(file);
+  }
+  const files = ["bot.ts", ...libFiles, ...sharers];
   const recordPath = path.join(into, RECORD);
   const recorded = (yield* fs.exists(recordPath))
     ? Option.match(decodeRecord(yield* fs.readFileString(recordPath)), {
@@ -90,7 +104,17 @@ export const installBundledWorkflows = Effect.fn("BundledWorkflows.install")(fun
   const kept: Array<string> = [];
   const adopted: Array<string> = [];
   const stillDeleted: Array<string> = [];
+  // A sharer someone edited holds the set back: its upgrades wait until the edit is undone.
+  const heldBackBy: Array<string> = [];
+  for (const file of sharers) {
+    const target = path.join(into, file);
+    if (!(yield* fs.exists(target))) continue;
+    const present = hash(yield* fs.readFile(target));
+    const wanted = hash(yield* fs.readFile(path.join(from, file)));
+    if (present !== wanted && recorded[file] !== present) heldBackBy.push(file);
+  }
   for (const file of files) {
+    const sharer = sharers.includes(file);
     const source = path.join(from, ...file.split("/"));
     if ((yield* fs.stat(source)).type !== "File") continue;
     const bytes = yield* fs.readFile(source);
@@ -102,6 +126,8 @@ export const installBundledWorkflows = Effect.fn("BundledWorkflows.install")(fun
         stillDeleted.push(file);
         continue;
       }
+      // The PR loop and team are the owner's to put in; the release only keeps them in step.
+      if (sharer) continue;
       yield* fs.makeDirectory(path.dirname(target), { recursive: true });
       yield* fs.writeFile(target, bytes);
       next[file] = wanted;
@@ -113,6 +139,7 @@ export const installBundledWorkflows = Effect.fn("BundledWorkflows.install")(fun
       if (recorded[file] !== wanted) adopted.push(file);
       next[file] = wanted;
     } else if (recorded[file] === present) {
+      if (heldBackBy.length > 0) continue;
       yield* fs.writeFile(target, bytes);
       next[file] = wanted;
       upgraded.push(file);
@@ -122,7 +149,7 @@ export const installBundledWorkflows = Effect.fn("BundledWorkflows.install")(fun
   }
   yield* fs.makeDirectory(into, { recursive: true });
   yield* fs.writeFileString(recordPath, yield* encodeRecord({ files: next }));
-  return { installed, upgraded, kept, adopted, stillDeleted } satisfies InstallReport;
+  return { installed, upgraded, kept, adopted, stillDeleted, heldBackBy } satisfies InstallReport;
 });
 
 /**

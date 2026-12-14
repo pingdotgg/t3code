@@ -120,3 +120,87 @@ it.live("a T3CODE_WORKFLOWS that names one file gets nothing put beside it", () 
     assert.deepStrictEqual(NodeFS.readdirSync(root), ["release.ts"]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+/** A release folder with every file at `version`: bot.ts, the PR loop's and team's files, and one shared helper. */
+const writeRelease = (release: string, version: string) => {
+  NodeFS.mkdirSync(NodePath.join(release, "lib"), { recursive: true });
+  for (const file of ["bot.ts", "pr-loop.ts", "team.ts", "lib/loop.mjs"]) {
+    NodeFS.writeFileSync(NodePath.join(release, file), `// ${file} ${version}\n`);
+  }
+};
+const read = (into: string, file: string) => NodeFS.readFileSync(NodePath.join(into, file), "utf8");
+
+it.live(
+  "the PR loop and team, present and unedited, upgrade together with the lib they share",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* tempFolder;
+      const release = NodePath.join(root, "release");
+      const into = NodePath.join(root, "workflows");
+      writeRelease(release, "v1");
+      // Put in by hand at v1, as the PR loop and team are installed.
+      NodeFS.mkdirSync(into, { recursive: true });
+      NodeFS.copyFileSync(NodePath.join(release, "pr-loop.ts"), NodePath.join(into, "pr-loop.ts"));
+      NodeFS.copyFileSync(NodePath.join(release, "team.ts"), NodePath.join(into, "team.ts"));
+      yield* installBundledWorkflows(release, into);
+      writeRelease(release, "v2");
+      const report = yield* installBundledWorkflows(release, into);
+      assert.deepStrictEqual(report.upgraded, ["bot.ts", "lib/loop.mjs", "pr-loop.ts", "team.ts"]);
+      assert.deepStrictEqual(report.heldBackBy, []);
+      for (const file of ["bot.ts", "lib/loop.mjs", "pr-loop.ts", "team.ts"]) {
+        assert.strictEqual(read(into, file), `// ${file} v2\n`);
+      }
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.live(
+  "an edited PR loop holds the release's set back, the lib it shares and bot.ts with it, naming the file",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* tempFolder;
+      const release = NodePath.join(root, "release");
+      const into = NodePath.join(root, "workflows");
+      writeRelease(release, "v1");
+      NodeFS.mkdirSync(into, { recursive: true });
+      NodeFS.copyFileSync(NodePath.join(release, "pr-loop.ts"), NodePath.join(into, "pr-loop.ts"));
+      yield* installBundledWorkflows(release, into);
+      NodeFS.writeFileSync(NodePath.join(into, "pr-loop.ts"), "// my own loop\n");
+      writeRelease(release, "v2");
+      const report = yield* installBundledWorkflows(release, into);
+      assert.strictEqual(read(into, "lib/loop.mjs"), "// lib/loop.mjs v1\n");
+      assert.strictEqual(read(into, "pr-loop.ts"), "// my own loop\n");
+      // bot.ts imports the same lib: a new one on the old lib could fail to load, so it waits for the lib too.
+      assert.strictEqual(read(into, "bot.ts"), "// bot.ts v1\n");
+      assert.deepStrictEqual(report.heldBackBy, ["pr-loop.ts"]);
+      assert.deepStrictEqual(report.kept, ["pr-loop.ts"]);
+      assert.include(installLogLines(report), "lib/: held back, as pr-loop.ts was edited");
+      // Once the edit is undone, the next start upgrades them together.
+      NodeFS.copyFileSync(NodePath.join(release, "pr-loop.ts"), NodePath.join(into, "pr-loop.ts"));
+      const after = yield* installBundledWorkflows(release, into);
+      assert.deepStrictEqual(after.heldBackBy, []);
+      assert.strictEqual(read(into, "lib/loop.mjs"), "// lib/loop.mjs v2\n");
+      assert.strictEqual(read(into, "bot.ts"), "// bot.ts v2\n");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.live("the PR loop and team are never put in fresh, and one taken out stays out", () =>
+  Effect.gen(function* () {
+    const root = yield* tempFolder;
+    const release = NodePath.join(root, "release");
+    const into = NodePath.join(root, "workflows");
+    writeRelease(release, "v1");
+    const fresh = yield* installBundledWorkflows(release, into);
+    assert.isFalse(NodeFS.existsSync(NodePath.join(into, "pr-loop.ts")));
+    assert.isFalse(NodeFS.existsSync(NodePath.join(into, "team.ts")));
+    assert.deepStrictEqual(fresh.installed, ["bot.ts", "lib/loop.mjs"]);
+
+    NodeFS.copyFileSync(NodePath.join(release, "team.ts"), NodePath.join(into, "team.ts"));
+    yield* installBundledWorkflows(release, into);
+    NodeFS.rmSync(NodePath.join(into, "team.ts"));
+    writeRelease(release, "v2");
+    const after = yield* installBundledWorkflows(release, into);
+    assert.isFalse(NodeFS.existsSync(NodePath.join(into, "team.ts")));
+    assert.deepStrictEqual(after.stillDeleted, ["team.ts"]);
+    assert.deepStrictEqual(after.heldBackBy, []);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
