@@ -33,6 +33,7 @@ import {
   shouldHideCollapsedToastContent,
   shouldRenderThreadScopedToast,
 } from "./toast.logic";
+import { useToastWheelSwipe } from "./toastWheelSwipe";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { useWorkingThreadPopout } from "~/threadPopoutStore";
 import { PortalContainerContext } from "./portal-container";
@@ -615,6 +616,10 @@ function Toasts({ position }: { position: ToastPosition }) {
     shouldRenderThreadScopedToast(toast.data, activeThreadRef),
   );
   const visibleToastLayout = buildVisibleToastLayout(visibleToasts);
+  const { swipe, viewportRef } = useToastWheelSwipe((toastId) => {
+    const toast = toasts.find(({ id }) => id === toastId);
+    if (toast) handleToastDismissClick(toastManager, toast.id, toast.data?.onClose);
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes the module-level remaining-time map of toasts the manager has dropped
   useEffect(() => {
@@ -640,6 +645,7 @@ function Toasts({ position }: { position: ToastPosition }) {
         )}
         data-position={position}
         data-slot="toast-viewport"
+        ref={viewportRef}
         style={
           {
             "--toast-frontmost-height": `${visibleToastLayout.frontmostHeight}px`,
@@ -696,12 +702,17 @@ function Toasts({ position }: { position: ToastPosition }) {
                 "data-expanded:data-ending-style:data-[swipe-direction=down]:transform-[translateY(calc(var(--toast-swipe-movement-y)+100%+var(--toast-inset)))]",
               )}
               data-position={position}
+              data-toast-id={toast.id}
               key={toast.id}
               onKeyDown={toast.transitionStatus === "ending" ? undefined : consumeToastEscape}
               style={
                 {
                   "--toast-index": visibleIndex,
                   "--toast-offset-y": `${offsetY}px`,
+                  ...(swipe?.toastId === toast.id && {
+                    "--toast-swipe-movement-x": `${swipe.x}px`,
+                    transition: "none",
+                  }),
                 } as CSSProperties
               }
               swipeDirection={
