@@ -434,6 +434,13 @@ export function pullRequestWatchHoldsCompletion(link: PendingBackgroundWorkPullR
   );
 }
 
+/** A link without a live watch can still hold a deferred goal release under its own task. */
+export function pullRequestWatchTaskId(
+  link: Pick<ThreadPullRequestLink, "host" | "repository" | "number" | "watch">,
+) {
+  return `${link.watch ? PULL_REQUEST_WATCH_TASK_ID : PULL_REQUEST_RELEASE_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
+}
+
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
@@ -444,7 +451,7 @@ function pullRequestWatchTasks(
           {
             // Links store their normalized identity, and this id only has to be unique within the
             // thread, so it reads those fields instead of parsing the URL.
-            taskId: `${link.watch ? PULL_REQUEST_WATCH_TASK_ID : PULL_REQUEST_RELEASE_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`,
+            taskId: pullRequestWatchTaskId(link),
             description: link.watch
               ? `Watching pull request #${link.number}`
               : `Waiting to resume after pull request #${link.number}`,

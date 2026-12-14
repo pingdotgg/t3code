@@ -53,6 +53,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -384,6 +385,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const threadId = options.threadId ?? ThreadId.make("thread-antigravity-test");
   const selfInvocation = yield* resolveSelfInvocation();
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+  const offered = yield* Queue.unbounded<void>();
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const promptCallbacks = yield* Queue.unbounded<void>();
@@ -403,7 +405,11 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
       ? {}
       : {
           continuationRequests: {
-            offer: (request) => Effect.sync(() => void offers.push(request)),
+            offer: (request) =>
+              Effect.sync(() => void offers.push(request)).pipe(
+                Effect.andThen(Queue.offer(offered, undefined)),
+                Effect.asVoid,
+              ),
           },
         }),
     makeRuntime: (runtimeInput) =>
@@ -490,6 +496,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     spawnCount: () => spawnCount,
     send,
     offers,
+    offered,
     scheduledFinalizes,
     promptSettledWithBackgroundWork,
     promptCallbacks,
@@ -2556,6 +2563,115 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
+    "adopts a parked worker, retries a cancelled wake and clears Waiting on a quiet kill",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile();
+        const first = [tStep(0, "SYSTEM_MESSAGE", "Write"), tStep(1, "PLANNER_RESPONSE", "First.")];
+        yield* profile.seedSwarmWorker("worker-1", "Write", "mentions", first);
+        // This session never saw the launch. Its post finishes before the worker wakes.
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            profileDirectory: profile.dir,
+            initialToolCalls: [
+              u.tc("call_post", "Run post_message", "other", "completed", {
+                text: "@author continue",
+              }),
+            ],
+          },
+        );
+        const turn = yield* agy.thread.startTurn("post");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const parked = agy.harness.subagents().at(-1);
+        assert.deepInclude(parked, { status: "idle", parked: true });
+        assert.isString(parked?.childThreadId);
+        assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+        const second = [...first, tStep(2, "PLANNER_RESPONSE", "Second.")];
+        yield* profile.writeTranscript("worker-1", second);
+        yield* profile.writeMembers("worker-1", "working");
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.take(agy.offered);
+        assert.lengthOf(agy.offers, 1);
+        assert.isTrue(Option.isSome(yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void)));
+        yield* agy.offers[0]!.onRunEndedWithoutStarting!();
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.take(agy.offered);
+        assert.lengthOf(agy.offers, 2);
+        assert.isTrue(Option.isSome(yield* agy.offers[1]!.dispatchIfCurrent!(Effect.void)));
+        const wake = yield* agy.thread.startTurn("wake", agy.continuation);
+        const revived = yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.runId === wake.runId && e.subagent.status === "running",
+        );
+        assert.equal(revived.subagent.childThreadId, parked?.childThreadId);
+        assert.notProperty(revived.subagent, "parked");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.threadId === parked?.childThreadId &&
+            e.turnItem.type === "assistant_message" &&
+            e.turnItem.text === "Second.",
+        );
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* profile.writeMembers("worker-1", "mentions");
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
+        assert.deepInclude(agy.harness.subagents().at(-1), { status: "idle", parked: true });
+        const replies = agy.harness
+          .eventsOf("turn_item.updated")
+          .filter((e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Second.");
+        assert.deepEqual(
+          [...new Set(replies.map((e) => e.turnItem.threadId))],
+          [parked?.childThreadId],
+        );
+        assert.equal(new Set(replies.map((e) => e.turnItem.id)).size, 1);
+
+        // The worker can reply and park again before its queued continuation starts.
+        yield* profile.writeMembers("worker-1", "working");
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.take(agy.offered);
+        assert.isTrue(Option.isSome(yield* agy.offers[2]!.dispatchIfCurrent!(Effect.void)));
+        yield* profile.writeTranscript("worker-1", [
+          ...second,
+          tStep(3, "PLANNER_RESPONSE", "Third."),
+        ]);
+        yield* profile.writeMembers("worker-1", "mentions");
+        // If the offer is cancelled now, the parked worker still needs a turn for its reply.
+        yield* agy.offers[2]!.onRunEndedWithoutStarting!();
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.take(agy.offered);
+        assert.isTrue(Option.isSome(yield* agy.offers[3]!.dispatchIfCurrent!(Effect.void)));
+        const quick = yield* agy.thread.startTurn("quick", agy.continuation);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* quick.awaitTerminal()).status, "completed");
+        const third = agy.harness
+          .eventsOf("turn_item.updated")
+          .filter((e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Third.");
+        assert.deepEqual(
+          third.map((e) => e.turnItem.threadId),
+          [parked?.childThreadId],
+        );
+
+        assert.equal(agy.harness.subagents().at(-1)?.result, "Third.");
+        yield* profile.writeJson(SESSION_ID, "swarm", "members.json", {
+          members: { author: { conversation_id: "worker-1", role: "worker", killed: true } },
+        });
+        yield* TestClock.adjust("3 seconds");
+        const killed = yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.sessionScoped === true && e.subagent.status === "idle" && !e.subagent.parked,
+        );
+        assert.equal(killed.subagent.childThreadId, parked?.childThreadId);
+        assert.lengthOf(agy.offers, 4);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "releases a post-settle held turn when a reactivated swarm worker parks without another root update",
     () =>
       Effect.gen(function* () {
@@ -2575,12 +2691,17 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           ...roundOneSteps,
           tStep(2, "PLANNER_RESPONSE", "Round 2 done after prompt settlement."),
         ]);
-        yield* profile.writeMembers("worker-1", "working");
         yield* agy.send(
           u.tc("call_post_round2", "Run post_message", "other", "completed", {
             text: "@author continue after settle",
           }),
         );
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "call_post_round2",
+        );
+        yield* profile.writeMembers("worker-1", "working");
+        yield* TestClock.adjust("3 seconds");
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",
           (e) =>
@@ -2987,6 +3108,54 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         yield* Queue.take(agy.promptCallbacks);
         yield* Queue.take(agy.promptCallbacks);
         assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #55866 the wake turn must not keep advertising the command that woke it
+  it.effect(
+    "drops a finished detached command from pendingBackgroundTasks when its wake turn starts",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-wake-roster-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        assert.lengthOf(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks ?? [],
+          1,
+        );
+
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+            e.turnItem.status === "completed",
+        );
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const updatesBeforeWake = new Set(agy.harness.eventsOf("provider_thread.updated"));
+        yield* agy.thread.startTurn("wake", agy.continuation);
+        const wakeUpdate = yield* agy.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.status === "active" && !updatesBeforeWake.has(e),
+        );
+        assert.deepEqual(wakeUpdate.providerThread.pendingBackgroundTasks ?? [], []);
       }).pipe(Effect.provide(layerSession)),
   );
 
