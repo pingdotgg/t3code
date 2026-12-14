@@ -1965,6 +1965,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     "restores approvals and questions from %s after slow recovery",
     (source) =>
       Effect.gen(function* () {
+        const form = {
+          ...colorForm,
+          fields: [
+            ...colorForm.fields,
+            {
+              key: "pair",
+              type: "multiselect",
+              required: true,
+              minItems: 2,
+              options: ["red", "blue", "green"].map((value) => ({ value, label: value })),
+            },
+          ],
+        };
+        const answers = { q0: "Red", pair: ["red", "blue"] };
         const gate = makeProviderReplayGate(["late-permission"]);
         let holdReads = false;
         const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
@@ -1972,18 +1986,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [
             ...promptSeq("<any>", PROMPT_ID),
             ...reconnected({ [SESSION]: { type: "running" } }),
-            ...openRequests(
-              source === "lists" ? [shellAsk] : [],
-              source === "lists" ? [colorForm] : [],
-            ),
+            ...openRequests(source === "lists" ? [shellAsk] : [], source === "lists" ? [form] : []),
             ...(source === "stream"
-              ? [
-                  ev("permission.asked", shellAsk, "late-permission"),
-                  ev("form.created", { form: colorForm }),
-                ]
+              ? [ev("permission.asked", shellAsk, "late-permission"), ev("form.created", { form })]
               : []),
             ...permReply(shellAsk.id),
-            ...formReply(colorForm.id, { q0: "Red" }),
+            ...formReply(form.id, answers),
             execOk(),
           ],
           {
@@ -2011,9 +2019,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         });
         yield* turn.respond({
           requestId: (yield* turn.awaitRequest((r) => r.kind === "user_input")).id,
-          answers: { q0: "Red" },
+          answers,
         });
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const item = harness.turnItems(turn).find((entry) => entry.type === "user_input_request");
+        assert.deepInclude(item?.questions[1], { id: "pair", required: true, minSelections: 2 });
       }),
   );
 
