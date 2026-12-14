@@ -1982,6 +1982,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+  const offered = yield* Queue.unbounded<void>();
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const promptCallbacks = yield* Queue.unbounded<void>();
@@ -1993,7 +1994,13 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const adapterOptions: AntigravityAdapterV2Options = {
     instanceId,
     selfInvocation,
-    continuationRequests: { offer: (request) => Effect.sync(() => void offers.push(request)) },
+    continuationRequests: {
+      offer: (request) =>
+        Effect.sync(() => void offers.push(request)).pipe(
+          Effect.andThen(Queue.offer(offered, undefined)),
+          Effect.asVoid,
+        ),
+    },
     makeRuntime: (input) => {
       terminate = input.onTermination;
       return makeAntigravityAcpRuntime({
@@ -2138,8 +2145,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                           baseFlavor.subagentsOutlivingPrompt!(queryInput).pipe(
                             Effect.tap((working) =>
                               Effect.gen(function* () {
+                                const atWork = Array.isArray(working) ? working : working.atWork;
                                 if (
-                                  working.length > 0 &&
+                                  atWork.length > 0 &&
                                   (yield* Deferred.isDone(trailingTranscriptGate.reached))
                                 ) {
                                   yield* Deferred.succeed(
@@ -2177,9 +2185,13 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     modelSelection,
     runtimePolicy,
   });
+  const allEvents: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
   yield* session.events.pipe(
-    Stream.runForEach((event) => Queue.offer(events, event)),
+    Stream.runForEach((event) => {
+      allEvents.push(event);
+      return Queue.offer(events, event);
+    }),
     Effect.forkScoped,
   );
   const until = (done: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
@@ -2248,6 +2260,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     command,
     usage,
     offers,
+    offered,
+    allEvents,
     scheduledFinalizes,
     promptSettledWithBackgroundWork,
     promptCallbacks,
@@ -5249,6 +5263,225 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
+    "adopts a parked worker, retries a cancelled wake and clears Waiting on a quiet kill",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-adopt-parked-",
+        });
+        const records = (conversationId: string, kind: string) =>
+          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+        const writeJson = (directory: string, name: string, value: unknown) =>
+          fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+              ),
+            );
+        const writeTranscript = (lines: ReadonlyArray<unknown>) => {
+          const directory = records("worker-1", "logs");
+          return fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(
+                  path.join(directory, "transcript.jsonl"),
+                  `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+                ),
+              ),
+            );
+        };
+        const writeMembers = (wakeMode: "working" | "mentions") =>
+          writeJson(records("mock-session-1", "swarm"), "members.json", {
+            title: "Swarm adopt parked",
+            members: {
+              coordinator: {
+                conversation_id: "mock-session-1",
+                role: "coordinator",
+                wake_mode: "mentions",
+              },
+              author: {
+                conversation_id: "worker-1",
+                role: "worker",
+                phase: "RUNNING",
+                wake_mode: wakeMode,
+              },
+            },
+          });
+        const tStep = (stepIndex: number, type: string, content: string) => ({
+          step_index: stepIndex,
+          type,
+          status: "DONE",
+          content,
+        });
+
+        const first = [tStep(0, "SYSTEM_MESSAGE", "Write"), tStep(1, "PLANNER_RESPONSE", "First.")];
+        yield* writeJson(records("mock-session-1", "subagents"), "worker-1.json", {
+          conversationId: "worker-1",
+          subagentDescriptor: { typeName: "self", role: "Swarm Worker (author)" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson(records("worker-1", "messages"), "launch.json", {
+          sender: "mock-session-1",
+          content: "Write",
+          sourceMetadata: {
+            tool: {
+              conversationId: "mock-session-1",
+              toolCall: {
+                id: "call_swarm_author",
+                name: "swarm",
+                argumentsJson: JSON.stringify({ action: "add", name: "author", brief: "Write" }),
+              },
+            },
+          },
+        });
+        yield* writeTranscript(first);
+        yield* writeMembers("mentions");
+
+        // This session never saw the launch. Its post finishes before the worker wakes.
+        const { session, offers, offered, allEvents, startTurn, until, scheduledFinalizes } =
+          yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            profileDirectory: profile,
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_post",
+                kind: "other",
+                title: "Run post_message",
+                status: "completed",
+                rawInput: { text: "@author continue" },
+              },
+            ],
+          });
+        const subagents = () =>
+          allEvents.flatMap((event) => (event.type === "subagent.updated" ? [event.subagent] : []));
+
+        yield* startTurn(1, false);
+        yield* TestClock.adjust("3 seconds");
+        const turn1Tail = yield* until((event) => event.type === "turn.terminal");
+        assert.equal(
+          turn1Tail.at(-1)?.type === "turn.terminal" ? turn1Tail.at(-1)?.status : null,
+          "completed",
+        );
+        const parked = subagents().at(-1);
+        assert.deepInclude(parked, { status: "idle", parked: true });
+        assert.isString(parked?.childThreadId);
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+
+        const second = [...first, tStep(2, "PLANNER_RESPONSE", "Second.")];
+        yield* writeTranscript(second);
+        yield* writeMembers("working");
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.take(offered);
+        assert.lengthOf(offers, 1);
+        assert.isTrue(Option.isSome(yield* offers[0]!.dispatchIfCurrent!(Effect.void)));
+        yield* offers[0]!.onRunEndedWithoutStarting!();
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.take(offered);
+        assert.lengthOf(offers, 2);
+        assert.isTrue(Option.isSome(yield* offers[1]!.dispatchIfCurrent!(Effect.void)));
+
+        const wakeRunId = RunId.make("run-antigravity-wake-2");
+        yield* startTurn(2, true);
+        const revivedTail = yield* until(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.runId === wakeRunId &&
+            event.subagent.status === "running",
+        );
+        const revived = revivedTail.at(-1);
+        assert.equal(revived?.type, "subagent.updated");
+        if (revived?.type === "subagent.updated") {
+          assert.equal(revived.subagent.childThreadId, parked?.childThreadId);
+          assert.notProperty(revived.subagent, "parked");
+        }
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === parked?.childThreadId &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text === "Second.",
+        );
+        yield* Queue.clear(scheduledFinalizes);
+        yield* writeMembers("mentions");
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        const wakeTail = yield* until((event) => event.type === "turn.terminal");
+        assert.equal(
+          wakeTail.at(-1)?.type === "turn.terminal" ? wakeTail.at(-1)?.status : null,
+          "completed",
+        );
+        assert.deepInclude(subagents().at(-1), { status: "idle", parked: true });
+        const replies = allEvents.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.text === "Second."
+            ? [event.turnItem]
+            : [],
+        );
+        assert.deepEqual(
+          [...new Set(replies.map((item) => item.threadId))],
+          [parked?.childThreadId],
+        );
+        assert.equal(new Set(replies.map((item) => item.id)).size, 1);
+
+        // The worker can reply and park again before its queued continuation starts.
+        yield* writeMembers("working");
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.take(offered);
+        assert.isTrue(Option.isSome(yield* offers[2]!.dispatchIfCurrent!(Effect.void)));
+        yield* writeTranscript([...second, tStep(3, "PLANNER_RESPONSE", "Third.")]);
+        yield* writeMembers("mentions");
+        // If the offer is cancelled now, the parked worker still needs a turn for its reply.
+        yield* offers[2]!.onRunEndedWithoutStarting!();
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.take(offered);
+        assert.isTrue(Option.isSome(yield* offers[3]!.dispatchIfCurrent!(Effect.void)));
+        yield* startTurn(3, true);
+        yield* TestClock.adjust("3 seconds");
+        const quickTail = yield* until((event) => event.type === "turn.terminal");
+        assert.equal(
+          quickTail.at(-1)?.type === "turn.terminal" ? quickTail.at(-1)?.status : null,
+          "completed",
+        );
+        const third = allEvents.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.text === "Third."
+            ? [event.turnItem]
+            : [],
+        );
+        assert.deepEqual(
+          third.map((item) => item.threadId),
+          [parked?.childThreadId],
+        );
+
+        assert.equal(subagents().at(-1)?.result, "Third.");
+        yield* writeJson(records("mock-session-1", "swarm"), "members.json", {
+          members: { author: { conversation_id: "worker-1", role: "worker", killed: true } },
+        });
+        yield* TestClock.adjust("3 seconds");
+        const killedTail = yield* until(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.sessionScoped === true &&
+            event.subagent.status === "idle" &&
+            !event.subagent.parked,
+        );
+        const killed = killedTail.at(-1);
+        assert.equal(
+          killed?.type === "subagent.updated" ? killed.subagent.childThreadId : null,
+          parked?.childThreadId,
+        );
+        assert.lengthOf(offers, 4);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "releases a post-settle held turn when a reactivated swarm worker parks without another root update",
     () =>
       Effect.gen(function* () {
@@ -5373,7 +5606,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             content: "Round 2 done after prompt settlement.",
           },
         ]);
-        yield* writeMembers("working");
         yield* send({
           sessionUpdate: "tool_call",
           toolCallId: "call_post_round2",
@@ -5382,6 +5614,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           status: "completed",
           rawInput: { text: "@author continue after settle" },
         });
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "call_post_round2",
+        );
+        yield* writeMembers("working");
+        yield* TestClock.adjust("3 seconds");
         yield* until(
           (event) =>
             event.type === "turn_item.updated" &&
