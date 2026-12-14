@@ -49,6 +49,17 @@ describe("remarkCodexDirectives", () => {
     );
   });
 
+  it.each([
+    ["sandbox:C:%5CUsers%5Creport.md", "C:\\Users\\report.md:7"],
+    ["C:\\Users\\my%20report.md", "C:\\Users\\my%20report.md:7"],
+  ])("preserves the file target when rendering and copying a citation to %s", (path, target) => {
+    const source = `:codex-file-citation{path="${path}" line_range_start="7"}`;
+    for (const markdown of [source, renderCodexInlineDirectivesAsMarkdown(source)]) {
+      const link = parse(markdown).children?.[0]?.children?.[0];
+      expect(resolveMarkdownFileLinkTarget(link?.url, "C:\\work")).toBe(target);
+    }
+  });
+
   it("renders a file citation as a link without changing its source position", () => {
     const markdown = `Created ${FILE_CITATION}.`;
     const link = parse(markdown).children?.[0]?.children?.[1];

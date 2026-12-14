@@ -1,4 +1,4 @@
-import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { parseMarkdownFileLink, parseMarkdownSandboxFileLink } from "./markdownLinks.ts";
 
 export interface CodexFileCitationLink {
   readonly path: string;
@@ -65,14 +65,18 @@ export function resolveCodexFileCitationLink(
 
   const lineRangeStart = positiveInteger(attributes?.line_range_start);
   const decodedFileUrl = decodeFileUrl(path);
-  const destinationPath = markdownDestinationPath(path, decodedFileUrl !== null);
+  // An encoded drive separator already belongs to a sandbox URI, not a literal filename.
+  const sandboxFile = /^sandbox:[a-z]:%5c/i.test(path) ? parseMarkdownSandboxFileLink(path) : null;
+  const destinationPath = sandboxFile
+    ? path
+    : markdownDestinationPath(path, decodedFileUrl !== null);
   return {
     path,
     href:
       lineRangeStart === undefined || destinationPath.includes("#")
         ? destinationPath
         : `${destinationPath}#L${lineRangeStart}`,
-    label: citationLabel(decodedFileUrl ?? path),
+    label: citationLabel(sandboxFile?.path ?? decodedFileUrl ?? path),
     ...(lineRangeStart === undefined ? {} : { lineRangeStart }),
   };
 }
