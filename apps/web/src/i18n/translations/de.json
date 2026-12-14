@@ -23554,5 +23554,12 @@
   "1b8cfc667adcf52e": "Threads bei deiner letzten Nachricht öffnen auf Standard zurücksetzen",
   "e49e4b1059a2797c": "scrollen position anker springen unten ende letzte nachricht antwort anfang lesen",
   "f2e105ed82b1ed6f": "Übersprungene Einträge werden geladen…",
-  "6b499328e2821246": "Übersprungene Einträge laden"
+  "6b499328e2821246": "Übersprungene Einträge laden",
+  "2fb6310fd5b5565b": "Neue Worktrees landen in einem Ordner neben jedem Projekt, etwa ~/dev/app.worktrees für ~/dev/app. Bestehende Worktrees bleiben, wo sie sind.",
+  "878c42c85069555c": "Worktree-Ablageort",
+  "4a77f2d52ec96662": "Neben jedem Projekt",
+  "563a0beb4a272ad9": "Gemeinsamer Ordner",
+  "99780ba5bbe96ce0": "Gemeinsamer Ordner",
+  "70cb92254f4a9642": "Neben jedem Projekt",
+  "097d07618e64477f": "worktree ablageort neben jedem projekt gemeinsamer ordner"
 }

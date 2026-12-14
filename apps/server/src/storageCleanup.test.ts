@@ -2517,6 +2517,39 @@ describe("orphan worktree reports", () => {
       ),
   );
 
+  it.live("cleans a worktree beside its project", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const fixture = yield* cleanupFixture();
+        const besideFolder = `${fixture.repo}.worktrees`;
+        yield* Effect.addFinalizer(() =>
+          fs.remove(besideFolder, { recursive: true }).pipe(Effect.ignore),
+        );
+        const beside = `${besideFolder}/seeded`;
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "seeded", beside]);
+        fixture.setThreads([
+          shell({ branch: "feature", worktreePath: fixture.worktree }),
+          shell({
+            id: ThreadId.make("seeded"),
+            lineage: {
+              rootThreadId: ThreadId.make("seeded"),
+              parentThreadId: null,
+              relationshipToParent: null,
+            },
+            branch: "seeded",
+            worktreePath: beside,
+          }),
+        ]);
+
+        const { entries } = yield* fixture.service.runNow;
+
+        expect(entries.find((entry) => entry.path === beside)?.outcome).toBe("removed");
+        expect(yield* fs.exists(beside)).toBe(false);
+      }),
+    ),
+  );
+
   it.live.each([["win32", "cwd"]] as const)(
     "matches a terminal at the worktree root with host casing rules (%s, %s)",
     ([platform, field]) =>

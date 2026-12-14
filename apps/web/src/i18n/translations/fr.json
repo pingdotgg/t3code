@@ -23591,5 +23591,12 @@
   "1b8cfc667adcf52e": "Réinitialiser l’ouverture des fils à votre dernier message",
   "e49e4b1059a2797c": "défilement position ancre sauter bas fin dernier message réponse début lire",
   "f2e105ed82b1ed6f": "Chargement des éléments ignorés…",
-  "6b499328e2821246": "Charger les éléments ignorés"
+  "6b499328e2821246": "Charger les éléments ignorés",
+  "2fb6310fd5b5565b": "Les nouveaux worktrees vont dans un dossier à côté de chaque projet, comme ~/dev/app.worktrees pour ~/dev/app. Les worktrees existants restent où ils sont.",
+  "878c42c85069555c": "Placement des worktrees",
+  "4a77f2d52ec96662": "À côté de chaque projet",
+  "563a0beb4a272ad9": "Dossier partagé",
+  "99780ba5bbe96ce0": "Dossier partagé",
+  "70cb92254f4a9642": "À côté de chaque projet",
+  "097d07618e64477f": "placement worktree à côté de chaque projet dossier partagé"
 }

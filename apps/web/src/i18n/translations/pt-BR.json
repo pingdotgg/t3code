@@ -23492,5 +23492,12 @@
   "1b8cfc667adcf52e": "Redefinir abrir conversas na sua última mensagem para o padrão",
   "e49e4b1059a2797c": "rolagem posição âncora pular baixo fim última mensagem resposta início ler",
   "f2e105ed82b1ed6f": "Carregando itens ignorados…",
-  "6b499328e2821246": "Carregar itens ignorados"
+  "6b499328e2821246": "Carregar itens ignorados",
+  "2fb6310fd5b5565b": "Os novos worktrees ficam em uma pasta ao lado de cada projeto, como ~/dev/app.worktrees para ~/dev/app. Os worktrees existentes ficam onde estão.",
+  "878c42c85069555c": "Posição dos worktrees",
+  "4a77f2d52ec96662": "Ao lado de cada projeto",
+  "563a0beb4a272ad9": "Pasta compartilhada",
+  "99780ba5bbe96ce0": "Pasta compartilhada",
+  "70cb92254f4a9642": "Ao lado de cada projeto",
+  "097d07618e64477f": "posição do worktree ao lado de cada projeto pasta compartilhada"
 }

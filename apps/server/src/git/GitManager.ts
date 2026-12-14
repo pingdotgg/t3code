@@ -1129,6 +1129,7 @@ export const make = Effect.gen(function* () {
   const readWorktreeCreationSettings = serverSettingsService.getSettings.pipe(
     Effect.map((settings) => ({
       worktreesDirectory: settings.worktreesDirectory,
+      worktreePlacement: settings.worktreePlacement,
       fastCheckout: settings.fastWorktreeCheckout,
     })),
     Effect.orElseSucceed(() => ({ worktreesDirectory: "" })),

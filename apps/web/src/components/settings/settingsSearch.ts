@@ -316,6 +316,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg({ context: "settings section about creating worktrees" })`Creation`,
       msg("worktree location folder directory path drive external disk"),
+      msg("worktree placement beside next to each project shared folder"),
     ],
   },
   {

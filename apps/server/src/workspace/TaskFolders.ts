@@ -52,7 +52,7 @@ import {
   removeEmptyDirectory,
   type RemoveEmptyDirectoryError,
 } from "../vcs/removeEmptyDirectory.ts";
-import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import { resolveWorktreeContainer } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -952,14 +952,20 @@ const make = Effect.gen(function* () {
     taskPlan: TaskFolderPlan,
     branch: string,
   ) {
-    const parent = resolveWorktreesDirectory(
-      (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => ({ worktreesDirectory: "" }))))
-        .worktreesDirectory,
+    const worktreeSettings = yield* settings.getSettings.pipe(
+      Effect.orElseSucceed(() => ({
+        worktreePlacement: "shared" as const,
+        worktreesDirectory: "",
+      })),
+    );
+    const container = resolveWorktreeContainer(
+      worktreeSettings,
+      worktreeSettings.worktreePlacement === "project" ? taskPlan.projectRoot : taskPlan.anchor,
       config.worktreesDir,
       path,
       yield* HostProcess.HomeDirectory,
     );
-    if (parent === null) {
+    if (container === null) {
       return yield* new TaskFolderError({
         operation: "create",
         detail:
@@ -976,11 +982,7 @@ const make = Effect.gen(function* () {
       if (Buffer.byteLength(prefix + character) > 23) break;
       prefix += character;
     }
-    const base = path.join(
-      parent,
-      path.basename(taskPlan.anchor) || "workspace",
-      `${prefix}-${Hex.encode(hash).slice(0, 16)}`,
-    );
+    const base = path.join(container, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
     const allocateFailed = fail("create", "Could not create the worktree folder");
     yield* fileSystem
       .makeDirectory(path.dirname(base), { recursive: true })

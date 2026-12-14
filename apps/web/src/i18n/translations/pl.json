@@ -25166,5 +25166,12 @@
   "1b8cfc667adcf52e": "Przywróć domyślne otwieranie wątków od ostatniej wiadomości",
   "e49e4b1059a2797c": "przewijanie pozycja kotwica skok dół koniec ostatnia wiadomość odpowiedź początek czytanie",
   "f2e105ed82b1ed6f": "Wczytywanie pominiętych elementów…",
-  "6b499328e2821246": "Wczytaj pominięte elementy"
+  "6b499328e2821246": "Wczytaj pominięte elementy",
+  "2fb6310fd5b5565b": "Nowe worktree trafiają do folderu obok każdego projektu, np. ~/dev/app.worktrees dla ~/dev/app. Istniejące worktree zostają tam, gdzie są.",
+  "878c42c85069555c": "Umieszczenie worktree",
+  "4a77f2d52ec96662": "Obok każdego projektu",
+  "563a0beb4a272ad9": "Folder współdzielony",
+  "99780ba5bbe96ce0": "Folder współdzielony",
+  "70cb92254f4a9642": "Obok każdego projektu",
+  "097d07618e64477f": "worktree umieszczenie obok każdego projektu folder współdzielony"
 }

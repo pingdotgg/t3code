@@ -305,7 +305,8 @@ it.effect(
   "only recreates missing worktrees one repository and branch deep inside the managed root",
   () =>
     Effect.gen(function* () {
-      const { fs, path, baseDir, worktreesDir, workspaceRoot, restore, thread } = yield* fixture;
+      const { fs, path, baseDir, worktreesDir, workspaceRoot, git, restore, thread } =
+        yield* fixture;
       const outside = path.join(baseDir, "outside");
       yield* fs.makeDirectory(outside);
       yield* fs.makeDirectory(worktreesDir, { recursive: true });
@@ -317,6 +318,8 @@ it.effect(
         path.join(worktreesDir, "project", "restore", "nested"),
         path.join("project", "restore"),
         `${worktreesDir}/project/../../unmanaged`,
+        path.join(`${workspaceRoot}.worktrees`, "restore", "nested"),
+        path.join(`${workspaceRoot}-worktrees`, "restore"),
       ]) {
         yield* restore.restore({ ...thread, worktreePath });
         assert.isFalse(yield* fs.exists(worktreePath), worktreePath);
@@ -329,6 +332,10 @@ it.effect(
       const worktreePath = path.join(realManaged, "project", "restore");
       yield* restore.restore({ ...thread, worktreePath });
       assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+      yield* git(workspaceRoot, ["worktree", "remove", "--force", worktreePath]);
+      const besideProject = path.join(`${workspaceRoot}.worktrees`, "restore");
+      yield* restore.restore({ ...thread, worktreePath: besideProject });
+      assert.isTrue(yield* fs.exists(path.join(besideProject, ".git")));
     }).pipe(Effect.provide(layerTest)),
 );
 

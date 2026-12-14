@@ -163,6 +163,7 @@ const makeLayer = (input: {
   readonly identity?: typeof ACME_APP & { readonly origin?: RepositoryOrigin };
   readonly locator?: typeof ACME_APP.locator;
   readonly worktreesDirectory?: string;
+  readonly worktreePlacement?: "shared" | "project";
 }) =>
   PullRequestReviewGuideService.layer.pipe(
     Layer.provide(
@@ -221,6 +222,9 @@ const makeLayer = (input: {
         ...(input.worktreesDirectory === undefined
           ? {}
           : { worktreesDirectory: input.worktreesDirectory }),
+        ...(input.worktreePlacement === undefined
+          ? {}
+          : { worktreePlacement: input.worktreePlacement }),
       }),
     ),
     Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t3-review-guide-config-" })),
@@ -460,13 +464,20 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       }),
   );
 
-  it.effect("checks the head out under the configured worktree location", () =>
+  it.effect.each([
+    { worktreePlacement: "shared", where: "the configured worktree location" },
+    { worktreePlacement: "project", where: "beside the project" },
+  ] as const)("checks the head out under $where", ({ worktreePlacement }) =>
     Effect.gen(function* () {
       const repositories = yield* makeRepositories;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       // Not created yet: the run makes it, as a thread worktree would.
       const worktreesDirectory = path.join(repositories.root, "external-drive", "worktrees");
+      const parent =
+        worktreePlacement === "project"
+          ? `${repositories.workspace}.worktrees`
+          : worktreesDirectory;
       const checkout = yield* Deferred.make<string>();
       const stored = yield* Deferred.make<void>();
       const context = yield* Layer.build(
@@ -474,6 +485,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
           ...repositories,
           stored,
           worktreesDirectory,
+          worktreePlacement,
           generate: (input) => Deferred.succeed(checkout, input.cwd).pipe(Effect.as({ stops: [] })),
         }),
       );
@@ -485,10 +497,10 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       const cwd = yield* Deferred.await(checkout);
       yield* Deferred.await(stored);
       assert.isTrue(
-        cwd.startsWith(path.join(worktreesDirectory, "review-guide-")),
-        `checkout ${cwd} is outside ${worktreesDirectory}`,
+        cwd.startsWith(path.join(parent, "review-guide-")),
+        `checkout ${cwd} is outside ${parent}`,
       );
-      assert.deepStrictEqual(yield* fs.readDirectory(worktreesDirectory), []);
+      assert.deepStrictEqual(yield* fs.readDirectory(parent), []);
     }),
   );
 

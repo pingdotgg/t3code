@@ -20,7 +20,7 @@ import {
 import * as ServerConfig from "../../config.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
+import { resolveWorktreeContainer } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 /**
@@ -94,16 +94,16 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      const worktreesSetting = currentSettings.worktreesDirectory;
       const submodules = resolveProjectSettings(currentSettings, input.projectId).settings
         .worktreeSubmodules;
-      const parent = resolveWorktreesDirectory(
-        worktreesSetting,
+      const container = resolveWorktreeContainer(
+        currentSettings,
+        input.repoRoot,
         config.worktreesDir,
         path,
         yield* HostProcess.HomeDirectory,
       );
-      if (parent === null) {
+      if (container === null) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message:
@@ -114,7 +114,7 @@ const make = Effect.gen(function* () {
       // keeps. A branch like "\u00a0.\u00a0" trims to ".", which would name the parent itself.
       const trimmed = (input.bundle.branch ?? "").replace(/\//g, "-").trim();
       const name = trimmed === "" || trimmed === "." ? `handoff-${input.handoffId}` : trimmed;
-      const preferred = path.join(parent, path.basename(input.repoRoot), name);
+      const preferred = path.join(container, name);
       // An earlier move of the same branch may still have its checkout there.
       const worktreePath = (yield* fileSystem
         .exists(preferred)
