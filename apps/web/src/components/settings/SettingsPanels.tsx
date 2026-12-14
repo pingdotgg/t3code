@@ -1937,7 +1937,7 @@ function PromptSuggestionsRow() {
       serverScoped
       {...setting("prompt-suggestions")}
       settingKeys={["promptSuggestionsEnabled"]}
-      description={gt`Show a predicted next message in the empty composer after a turn. Tab uses it. Each is an extra cached request on your plan. Works with Claude, Codex 0.165+, OpenCode, Pi and ACP agents that offer it. Claude and ACP threads update on restart.`}
+      description={gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`}
       resetAction={
         mixed ||
         settings.promptSuggestionsEnabled !== DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled ? (

@@ -17587,7 +17587,7 @@
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
   "bb45f1f3e73b1a88": "Mixte",
-  "4a15429af264b057": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Fonctionne avec Claude, Codex 0.165+, OpenCode, Pi et les agents ACP qui le proposent. Les fils Claude et ACP se mettent à jour au redémarrage.",
+  "87e98c8c93a19216": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour, pour les fournisseurs qui le prennent en charge. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Les fils ouverts peuvent nécessiter un redémarrage pour appliquer un changement.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
   "4674823505f89562": "Les agents accèdent aux serveurs MCP HTTP via T3 Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",

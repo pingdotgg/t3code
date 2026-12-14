@@ -17299,7 +17299,7 @@
   "a8db80235fa5f820": "Reset skipped runs kept to default",
   "b02798098387a77e": "Skipped runs kept",
   "bb45f1f3e73b1a88": "Mixed",
-  "4a15429af264b057": "Show a predicted next message in the empty composer after a turn. Tab uses it. Each is an extra cached request on your plan. Works with Claude, Codex 0.165+, OpenCode, Pi and ACP agents that offer it. Claude and ACP threads update on restart.",
+  "87e98c8c93a19216": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
   "bfe8496c33b2169d": "Background compaction",
   "4674823505f89562": "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
