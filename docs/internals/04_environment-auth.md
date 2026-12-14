@@ -25,6 +25,12 @@ model.
   session can take a host's place or the threads bound to it, and a session that ends takes its
   bindings with it. What those browsers have open (tab titles, URLs) is read with
   `preview:operate`, not `orchestration:read`, so a read-only client never sees it.
+- **A browser pairs on its own only with T3 Code on its own computer.** Any page can mark itself
+  as T3 Code and offer a pairing link, so the extension takes a link only for the page's own
+  server, and pairs without asking only when that server is on loopback, where no website can
+  stand one up. A T3 Code on another machine waits for the user's answer in the popup. The
+  `/pair-browser` page never redeems its token: it is for the extension, which reads it from the
+  URL, and a sign-in there would hand the browser a session it did not ask for.
 - **Why the default grant includes management scopes.** `terminal:operate` and
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
   so withholding access or relay management from the default grant would not be a real boundary.
