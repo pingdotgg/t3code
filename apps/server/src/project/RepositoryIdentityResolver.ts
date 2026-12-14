@@ -471,17 +471,51 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     { capacity: cacheCapacity, timeToLive },
   );
 
+  // Global and system config can add remotes or includes. Git names their files whether or not
+  // they exist, so creating one changes the stamp; without the names, misses keep the short TTL.
+  const sharedConfigFiles = yield* Effect.cached(
+    Effect.forEach(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"], (name) =>
+      HostProcess.Platform.pipe(
+        Effect.flatMap((platform) =>
+          processRunner.run({
+            command: "git",
+            args: ["var", name],
+            env: gitEnv(platform),
+            timeoutBehavior: "timedOutResult",
+          }),
+        ),
+        // Exits 1 when the source is disabled, such as with GIT_CONFIG_NOSYSTEM.
+        Effect.map((result) =>
+          result.timedOut || (result.code !== 0 && result.code !== 1)
+            ? undefined
+            : result.stdout.split("\n").filter((line) => line.length > 0),
+        ),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    ).pipe(
+      Effect.map(([global, system]) =>
+        global === undefined || system === undefined ? undefined : [...global, ...system],
+      ),
+    ),
+  );
+
   // Stamped before git runs; `git remote add` rewrites it, and a worktree's `.git` file has none.
   // `git config --worktree` writes `config.worktree` instead when worktreeConfig is on.
-  const configStamp = ({ rootPath, isBare }: RepositoryIdentityCacheKey) => {
+  const configStamp = Effect.fnUntraced(function* ({
+    rootPath,
+    isBare,
+  }: RepositoryIdentityCacheKey) {
     const gitDir = path.join(rootPath, isBare ? "" : ".git");
-    return Effect.zipWith(
-      statStamp(fileSystem, path.join(gitDir, "config")),
-      statStamp(fileSystem, path.join(gitDir, "config.worktree")),
-      (config, worktreeConfig) =>
-        config?.startsWith("File:") && worktreeConfig ? `${config}|${worktreeConfig}` : undefined,
+    const shared = yield* sharedConfigFiles;
+    if (shared === undefined) return undefined;
+    const config = yield* statStamp(fileSystem, path.join(gitDir, "config"));
+    if (!config?.startsWith("File:")) return undefined;
+    const stamps = yield* Effect.forEach(
+      [path.join(gitDir, "config.worktree"), ...shared],
+      (file) => statStamp(fileSystem, file),
     );
-  };
+    return stamps.includes(undefined) ? undefined : [config, ...stamps].join("|");
+  });
 
   const repositoryIdentityCache = yield* Cache.makeWith(
     (cacheKey: RepositoryIdentityCacheKey) =>

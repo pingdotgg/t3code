@@ -213,6 +213,12 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         yield* git(includedDir, ["config", "include.path", includedConfig]);
         const child = path.join(nonGitDir, "web");
         yield* fileSystem.makeDirectory(child);
+        const globalDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-repository-identity-global-",
+        });
+        yield* git(globalDir, ["init"]);
+        // Isolated from the developer's own Git config; the global file starts out missing.
+        const globalConfig = path.join(globalDir, "home.gitconfig");
 
         const runner = yield* ProcessRunner.ProcessRunner;
         const runs: Array<ReadonlyArray<string>> = [];
@@ -221,7 +227,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
             run: (input) =>
               Effect.suspend(() => {
                 runs.push(input.args);
-                return runner.run(input);
+                return runner.run({
+                  ...input,
+                  env: { ...input.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" },
+                });
               }),
           }),
         );
@@ -239,6 +248,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
         expect(yield* resolver.resolve(gitDir)).toBeNull();
         expect(yield* resolver.resolve(includedDir)).toBeNull();
+        expect(yield* resolver.resolve(globalDir)).toBeNull();
 
         // Sweeps reuse an unchanged repository's missing remote past the short negative TTL.
         const remoteProbeCount = remoteProbes().length;
@@ -261,11 +271,30 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           "remote.origin.url",
           "git@github.com:T3Tools/included.git",
         ]);
+        const globalRemotes = path.join(globalDir, "remotes.gitconfig");
+        yield* git(globalDir, [
+          "config",
+          "--file",
+          globalRemotes,
+          "remote.origin.url",
+          "git@github.com:T3Tools/global.git",
+        ]);
+        const globalGitDir = path.join(yield* fileSystem.realPath(globalDir), ".git");
+        yield* git(globalDir, [
+          "config",
+          "--file",
+          globalConfig,
+          `includeIf.gitdir:${globalGitDir}.path`,
+          globalRemotes,
+        ]);
         yield* TestClock.adjust("2 minutes");
         expect((yield* resolver.resolve(gitDir))?.canonicalKey).toBe("github.com/t3tools/t3code");
         expect((yield* resolver.resolve(child))?.canonicalKey).toBe("github.com/t3tools/other");
         expect((yield* resolver.resolve(includedDir))?.canonicalKey).toBe(
           "github.com/t3tools/included",
+        );
+        expect((yield* resolver.resolve(globalDir))?.canonicalKey).toBe(
+          "github.com/t3tools/global",
         );
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
