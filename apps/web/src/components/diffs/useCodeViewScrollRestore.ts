@@ -9,6 +9,7 @@ interface Viewer {
   getScrollHeight(): number;
   getRenderedItems(): ReadonlyArray<{ id: string; element?: HTMLElement }>;
   getTopForItem(id: string): number | undefined;
+  getItem(id: string): { readonly collapsed?: boolean } | undefined;
   getContainerElement(): HTMLElement | undefined;
   getScrollTop(): number;
 }
@@ -91,8 +92,15 @@ export function createCodeViewScrollRestore() {
   const flush = () => {
     if (pending === null || !viewer || !handle || viewer.getHeight() === 0) return;
     const { line } = pending;
-    // A file's row exists before its patch loads, and a line in it cannot be scrolled to yet.
-    if (!userScrolled && line !== null && settled && viewer.getTopForItem(line.id) !== undefined) {
+    // A file whose patch is still loading shows a collapsed row, and its lines cannot be reached yet.
+    const lineItem = line === null ? undefined : viewer.getItem(line.id);
+    if (
+      !userScrolled &&
+      line !== null &&
+      lineItem !== undefined &&
+      lineItem.collapsed !== true &&
+      viewer.getTopForItem(line.id) !== undefined
+    ) {
       cancelScheduledLoad();
       pending = null;
       handle.scrollTo({ type: "line", ...line, align: "start" });

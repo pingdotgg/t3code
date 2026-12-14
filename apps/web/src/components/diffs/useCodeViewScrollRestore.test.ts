@@ -27,12 +27,14 @@ function viewer(scrollHeight: number, height = 500, topLineNumber: number | null
     scrollHeight,
     height,
     scrollTop: 0,
+    collapsed: false,
     getHeight: () => instance.height,
     getScrollHeight: () => instance.scrollHeight,
     getScrollTop: () => instance.scrollTop,
     getRenderedItems: () =>
       topLineNumber === null ? [{ id: "notes.txt" }] : [renderedFile(topLineNumber)],
     getTopForItem: (id: string) => (id === "notes.txt" ? 120 : undefined),
+    getItem: (id: string) => (id === "notes.txt" ? { collapsed: instance.collapsed } : undefined),
     getContainerElement: () =>
       topLineNumber === null
         ? undefined
@@ -91,11 +93,17 @@ describe("createCodeViewScrollRestore", () => {
     left.onScroll(644, first.instance);
     left.leave();
 
+    // The file's patch is still loading, and later pages are outstanding.
     const again = viewer(10_160);
-    const restore = mount("line-scope", again, false, () => {});
+    again.instance.collapsed = true;
+    let loads = 0;
+    const restore = mount("line-scope", again, false, () => {
+      loads += 1;
+    });
     expect(again.targets).toEqual([]);
-    restore.update("line-scope", true, null);
+    again.instance.collapsed = false;
     restore.flush();
+    expect(loads).toBe(0);
     expect(again.targets).toEqual([
       { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
     ]);
