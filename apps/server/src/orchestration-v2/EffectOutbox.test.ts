@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -297,7 +298,28 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       yield* insertRows("pending:", 1, "pending", null);
       yield* insertRows("running:", 1, "running", null);
 
-      assert.equal(yield* outbox.pruneSettled, 1_203);
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+      assert.equal(
+        yield* outbox.pruneSettled.pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        ),
+        1_203,
+      );
+      const [pruneQuery, pruneParams] = statements[0]!;
+      const plan = yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${pruneQuery}`,
+        pruneParams,
+      );
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes(
+            "orchestration_v2_effect_outbox_prune_settled_idx (status=? AND completed_at<?)",
+          ),
+        ),
+      );
       const remaining = yield* sql<{ readonly effect_id: string }>`
         SELECT effect_id FROM orchestration_v2_effect_outbox ORDER BY effect_id
       `;
@@ -464,6 +486,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       );
       yield* outbox.succeed({ effectId: "effect:outbox-retry-order:a-start", workerId });
       yield* outbox.succeed({ effectId: "effect:outbox-retry-order:b-title", workerId });
+      assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt()));
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 

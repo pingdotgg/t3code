@@ -564,6 +564,46 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );
 
+it.effect("counts another thread's checkpoint scope folders as shared", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const parent = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-scope-cwd-" }),
+    );
+    const restored = path.join(parent, "restored");
+    const otherWorktree = path.join(parent, "other");
+    yield* fileSystem.makeDirectory(restored);
+    yield* fileSystem.makeDirectory(otherWorktree);
+    const otherId = ThreadId.make("restore-scope-cwd-other");
+    yield* projections.apply(
+      threadCreatedEvent(
+        "seed:scope-cwd:other",
+        makeThread(otherId, NOW, {
+          projectId: ProjectId.make("restore-project"),
+          worktreePath: otherWorktree,
+        }),
+      ),
+    );
+    const check = checkIsolated(
+      { id: ThreadId.make("restore-scope-cwd"), worktreePath: restored },
+      { cwd: restored },
+    );
+
+    assert.isTrue(yield* check);
+    yield* projections.apply(
+      checkpointScopeCreatedEvent(
+        "seed:scope-cwd:other:scope",
+        makeCheckpointScope(otherId, CheckpointScopeId.make("restore-scope-cwd-other"), NOW, {
+          cwd: restored,
+        }),
+      ),
+    );
+    assert.isFalse(yield* check);
+  }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
+);
+
 it.effect.each([
   { sideChat: "answering questions", running: false, toolItems: 0, isolated: true },
   { sideChat: "running", running: true, toolItems: 0, isolated: false },
