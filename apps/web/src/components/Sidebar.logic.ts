@@ -652,6 +652,7 @@ type ThreadStatusInput = Pick<
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   blockedOnThreadWait?: boolean | undefined;
+  source?: Pick<SidebarThreadSummary["source"], "latestRunQuiet"> | undefined;
 };
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
@@ -770,6 +771,7 @@ export function hasUnseenCompletion(thread: ThreadStatusInput): boolean {
   if (thread.latestRun.status === "interrupted" || thread.latestRun.status === "cancelled") {
     return false;
   }
+  if (thread.source?.latestRunQuiet === true) return false;
   const completedAt = Date.parse(thread.latestRun.completedAt);
   if (Number.isNaN(completedAt)) return false;
   if (!thread.lastVisitedAt) return false;

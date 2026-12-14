@@ -23,6 +23,7 @@ interface VisitedShell {
   readonly updatedAt: string;
   readonly lastVisitedAt?: string | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly source?: { readonly latestRunQuiet?: boolean | undefined } | undefined;
   /**
    * When a wake the user is looking at took effect. Any wake newer than
    * `lastVisitedAt` bypasses the streaming throttle (and advances the watermark
@@ -191,6 +192,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           ? Date.parse(shell.latestRun.completedAt)
           : NaN;
         const hasUnseenCompletion =
+          shell.source?.latestRunQuiet !== true &&
           !Number.isNaN(completedAtMs) &&
           (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
         // A sent or accepted wake visit covers the wake before its echo lands,
