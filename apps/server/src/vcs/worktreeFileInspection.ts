@@ -67,6 +67,39 @@ export const makeWorktreeFileInspection = Effect.gen(function* () {
     return false;
   });
 
+  const appendGitlink = (cwd: string, gitlinks: Gitlink[], file: string) => {
+    if (gitlinks.length >= 10_000) return "submodule inspection exceeded the limit";
+    gitlinks.push({
+      repository: cwd,
+      file: file.startsWith('"') ? unquoteGitPatchPath(file) : file,
+    });
+    return null;
+  };
+
+  const collectGitlinks = Effect.fn("StorageCleanup.collectGitlinks")(function* (
+    cwd: string,
+    gitlinks: Gitlink[],
+  ) {
+    let overflow: string | null = null;
+    yield* git.execute({
+      operation: "StorageCleanup.collectGitlinks",
+      cwd,
+      args: ["-c", "core.quotePath=false", "ls-files", "-s"],
+      maxOutputBytes: 64 * 1024,
+      appendTruncationMarker: true,
+      keepLineCallbacksAfterTruncation: true,
+      progress: {
+        onStdoutLine: (line) =>
+          Effect.sync(() => {
+            const match = /^160000 [0-9a-f]+ \d\t(.*)$/s.exec(line);
+            if (match === null) return;
+            overflow ??= appendGitlink(cwd, gitlinks, match[1]!);
+          }),
+      },
+    });
+    return overflow;
+  });
+
   // Git status and non-forced worktree removal both skip assume-unchanged and skip-worktree files.
   const hiddenTrackedChange = Effect.fn("StorageCleanup.hiddenTrackedChange")(function* (
     cwd: string,
@@ -105,13 +138,7 @@ export const makeWorktreeFileInspection = Effect.gen(function* () {
             if (match === null) return;
             if (match[2] === "160000") {
               if (!gitlinks) return;
-              const file = match[4]!;
-              if (gitlinks.length >= 10_000) overflow = "submodule inspection exceeded the limit";
-              else
-                gitlinks.push({
-                  repository: cwd,
-                  file: file.startsWith('"') ? unquoteGitPatchPath(file) : file,
-                });
+              overflow ??= appendGitlink(cwd, gitlinks, match[4]!);
               return;
             }
             if (!hiddenTag.test(match[1]!)) return;
@@ -207,10 +234,7 @@ export const makeWorktreeFileInspection = Effect.gen(function* () {
       if (/^[RC]|^.[RC]/.test(record)) i++;
     }
     if (count > 0) return `has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`;
-    const hidden = yield* hiddenTrackedChange(
-      cwd,
-      rules.worktreeKeepWhen === "tracked-changes" ? undefined : gitlinks,
-    );
+    const hidden = yield* hiddenTrackedChange(cwd, gitlinks);
     if (hidden !== null) return hidden;
     if (rules.worktreeKeepWhen !== "any-local-files") return null;
     const file = yield* Effect.scoped(
@@ -271,5 +295,5 @@ export const makeWorktreeFileInspection = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  return { localChangesReason, hasSubmoduleFiles, isDisposableIgnoredEntry };
+  return { localChangesReason, hasSubmoduleFiles, isDisposableIgnoredEntry, collectGitlinks };
 });

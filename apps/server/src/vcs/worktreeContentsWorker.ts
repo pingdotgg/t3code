@@ -66,34 +66,84 @@ function makeTreeWritableSync(fs: typeof NodeFS, targetPath: string): void {
   }
 }
 
-function assertTreeRemovableSync(fs: typeof NodeFS, targetPath: string): void {
+function prepareTreeRemovableSync(
+  fs: Pick<typeof NodeFS, "accessSync" | "lstatSync" | "chmodSync" | "readdirSync" | "constants">,
+  targetPath: string,
+  makeWritable: boolean,
+): () => void {
   fs.accessSync(NodePath.dirname(targetPath), fs.constants.W_OK | fs.constants.X_OK);
+  const rootStats = fs.lstatSync(targetPath);
+  if (rootStats.isSymbolicLink() || !rootStats.isDirectory()) return () => {};
+  const chmodded: Array<readonly [string, number]> = [];
+  const recordedDirs = new Set<string>();
+  const restore = () => {
+    for (let index = chmodded.length - 1; index >= 0; index -= 1) {
+      const [dir, mode] = chmodded[index]!;
+      try {
+        fs.chmodSync(dir, mode);
+      } catch {}
+    }
+  };
+  const ensureWritable = (dir: string, modeBits: number) => {
+    try {
+      fs.accessSync(dir, modeBits);
+    } catch (error) {
+      if (!makeWritable) throw error;
+      const stats = fs.lstatSync(dir);
+      if (!stats.isSymbolicLink() && stats.isDirectory()) {
+        const originalMode = stats.mode & 0o7777;
+        try {
+          fs.chmodSync(dir, originalMode | 0o700);
+          if (!recordedDirs.has(dir)) {
+            recordedDirs.add(dir);
+            chmodded.push([dir, originalMode]);
+          }
+        } catch {}
+      }
+      fs.accessSync(dir, modeBits);
+    }
+  };
   const stack = [targetPath];
-  while (stack.length > 0) {
-    const dir = stack.pop()!;
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    if (entries.length === 0) continue;
-    fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        stack.push(NodePath.join(dir, entry.name));
+  try {
+    while (stack.length > 0) {
+      const dir = stack.pop()!;
+      let entries: NodeFS.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch (error) {
+        if (!makeWritable) throw error;
+        ensureWritable(dir, fs.constants.R_OK | fs.constants.X_OK);
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      }
+      if (entries.length > 0 || dir === targetPath) {
+        ensureWritable(dir, fs.constants.W_OK | fs.constants.X_OK);
+      }
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          stack.push(NodePath.join(dir, entry.name));
+        }
       }
     }
+  } catch (error) {
+    restore();
+    throw error;
   }
+  return restore;
 }
 
 /**
  * Removes a worktree's folder, or leaves it as it was. On POSIX, once directories are confirmed
- * removable (or `makeWritable` is set), one atomic directory rename detaches the whole tree in O(1)
- * instead of moving every file inside `node_modules` one by one; Windows moves files into a
- * sibling folder so any mid-flight failure can move them back.
+ * removable, one atomic directory rename detaches the whole tree in O(1) instead of moving every
+ * file inside `node_modules` one by one; Windows moves files into a sibling folder so any
+ * mid-flight failure can move them back.
  */
 export function removeWorktreeContents(
   worktreePath: string,
-  options?: { readonly makeWritable?: boolean },
+  options?: { readonly makeWritable?: boolean; readonly fs?: typeof NodeFS },
 ) {
   // Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
   const fs =
+    options?.fs ??
     (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
     process.getBuiltinModule("node:fs");
   const removeAside = (aside: string) => {
@@ -105,17 +155,19 @@ export function removeWorktreeContents(
     }
   };
   if (NodePath.sep === "/") {
-    if (!options?.makeWritable) {
-      assertTreeRemovableSync(fs, worktreePath);
-    }
-    const aside = fs.mkdtempSync(`${worktreePath}.removing-`);
-    const staged = NodePath.join(aside, "tree");
+    const restore = prepareTreeRemovableSync(fs, worktreePath, Boolean(options?.makeWritable));
+    let aside: string | undefined;
     try {
+      aside = fs.mkdtempSync(`${worktreePath}.removing-`);
+      const staged = NodePath.join(aside, "tree");
       fs.renameSync(worktreePath, staged);
     } catch (cause) {
-      try {
-        fs.rmdirSync(aside);
-      } catch {}
+      if (aside !== undefined) {
+        try {
+          fs.rmdirSync(aside);
+        } catch {}
+      }
+      restore();
       throw cause;
     }
     removeAside(aside);

@@ -167,6 +167,9 @@ describe("AMO XPI signing helpers", () => {
     expect(parsed.outputPath.endsWith("out.xpi")).toBe(true);
     expect(parsed.channel).toBe("unlisted");
     expect(parsed.pollIntervalMs).toBe(1500);
+    expect(parseCliArgs(["--", "--input", "dist/in.xpi", "--output", "release/out.xpi"])).toEqual(
+      parseCliArgs(["--input", "dist/in.xpi", "--output", "release/out.xpi"]),
+    );
     expect(() => parseCliArgs(["--poll-interval-ms", "abc"], {})).toThrow(/positive milliseconds/);
   });
 

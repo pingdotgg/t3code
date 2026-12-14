@@ -3163,6 +3163,54 @@ it.live("keeps nested submodule files protected by the current keep rule", () =>
   ),
 );
 
+it.live("keeps local files in an uninitialized submodule when deleting a thread", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command, setThreads, setDeletedThreads } =
+        yield* cleanupFixture();
+      const subRepo = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-subrepo-" });
+      yield* command(subRepo, ["init", "-b", "main"]);
+      yield* command(subRepo, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(subRepo, ["config", "user.name", "Cleanup test"]);
+      yield* fs.writeFileString(`${subRepo}/sub.txt`, "sub\n");
+      yield* command(subRepo, ["add", "."]);
+      yield* command(subRepo, ["commit", "-m", "initial sub"]);
+
+      yield* command(repo, [
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        subRepo,
+        "module",
+      ]);
+      yield* command(repo, ["commit", "-am", "add submodule"]);
+      yield* command(worktree, ["merge", "main"]);
+
+      yield* fs.writeFileString(`${worktree}/module/local.txt`, "untracked local work\n");
+      setThreads([]);
+      setDeletedThreads([
+        shell({ branch: "feature", worktreePath: worktree, deletedAt: at(-DAY_MS) }),
+      ]);
+
+      const kept = yield* service.runNow;
+      expect(kept.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "kept",
+      });
+      expect(yield* fs.readFileString(`${worktree}/module/local.txt`)).toBe(
+        "untracked local work\n",
+      );
+
+      yield* fs.remove(`${worktree}/module/local.txt`);
+      const removed = yield* service.runNow;
+      expect(removed.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
+);
+
 it.live("keeps unpushed submodule history after checkout and deinitialization", () =>
   runCleanupTest(
     Effect.gen(function* () {

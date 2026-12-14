@@ -643,7 +643,7 @@ jobs:
             done
             (
               cd apps/browser-extension
-              vp run sign:xpi -- --input dist/t3-browser-bridge.xpi --output "$GITHUB_WORKSPACE/$xpi"
+              vp run sign:xpi --input dist/t3-browser-bridge.xpi --output "$GITHUB_WORKSPACE/$xpi"
             )
             unzip -l "$xpi" | grep -q " META-INF/mozilla.rsa$" || { echo "Missing Mozilla signature in ${xpi}" >&2; exit 1; }
             unzip -l "$xpi" | grep -q " META-INF/manifest.mf$" || { echo "Missing META-INF/manifest.mf in ${xpi}" >&2; exit 1; }
