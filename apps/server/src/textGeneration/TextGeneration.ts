@@ -175,7 +175,10 @@ export const make = Effect.gen(function* () {
       ? run
       : installationGate.execute(
           selection.instanceId,
-          { driver: instance.driverKind, maintenance: instance.snapshot.resolveMaintenance() },
+          {
+            driver: instance.driverKind,
+            maintenance: Effect.suspend(() => instance.snapshot.resolveMaintenance()),
+          },
           run,
         );
   });
