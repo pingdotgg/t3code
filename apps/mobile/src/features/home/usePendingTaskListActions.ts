@@ -19,6 +19,15 @@ import { withThreadDismissal } from "./thread-dismissal";
 // A repeated Delete tap would read the first confirmation's hold as an editor's and drop it.
 const deletingMessageIds = new Set<string>();
 
+async function discardDraft(draftKey: string) {
+  const { voiceInputAtom } = await import("../voice-input/VoiceInputProvider");
+  appAtomRegistry.get(voiceInputAtom).session.cancel(draftKey);
+  clearComposerDraftContent(draftKey, {
+    clearModelSelection: true,
+    clearWorkspaceSelection: true,
+  });
+}
+
 export function usePendingTaskListActions(
   selectThreadRoute: (params: ReactNavigation.RootParamList["Thread"]) => void,
 ): {
@@ -58,11 +67,7 @@ export function usePendingTaskListActions(
             onPress: () => {
               void withThreadDismissal(
                 pendingTask.key,
-                async () =>
-                  clearComposerDraftContent(pendingTask.draftKey, {
-                    clearModelSelection: true,
-                    clearWorkspaceSelection: true,
-                  }),
+                () => discardDraft(pendingTask.draftKey),
                 () => true,
               );
             },

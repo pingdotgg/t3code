@@ -117,6 +117,7 @@ export function buildPendingNewTasks(
   input: {
     readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
     readonly drafts: Readonly<Record<string, ComposerDraft>>;
+    readonly voice?: { readonly ownerKey: string; readonly status: string } | null;
     readonly sendGate: ThreadOutboxSendGate;
   },
   resolve: MessageResolver = m,
@@ -142,7 +143,12 @@ export function buildPendingNewTasks(
     });
   }
   for (const [draftKey, draft] of Object.entries(input.drafts)) {
-    if (!isNewTaskDraftKey(draftKey) || !draft.project || !composerDraftHasUserContent(draft)) {
+    const status = input.voice?.ownerKey === draftKey ? input.voice.status : null;
+    if (
+      !isNewTaskDraftKey(draftKey) ||
+      !draft.project ||
+      (!status && !composerDraftHasUserContent(draft))
+    ) {
       continue;
     }
     tasks.push({
@@ -152,7 +158,7 @@ export function buildPendingNewTasks(
       projectId: draft.project.projectId,
       projectTitle: undefined,
       projectCwd: undefined,
-      title: deriveUnsentThreadTitle(draft, resolve),
+      title: status ?? deriveUnsentThreadTitle(draft, resolve),
       createdAt: draft.project.createdAt,
       draftKey,
       draft,

@@ -514,7 +514,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 }
 
 // Each mounted thread composer, so the queue sheet's Edit and quote actions can update its draft.
-const draftLoaders = new Map<string, (text: string) => void>();
+const draftLoaders = new Map<string, (text: string, caret?: number) => void>();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -766,7 +766,7 @@ export function Composer(props: {
     commit: (text, nextSelection) => {
       const loader = draftLoaders.get(composerKey);
       if (loader) {
-        replaceDraft(text, nextSelection.end);
+        loader(text, nextSelection.end);
       } else {
         setComposerDraftText(composerKey, text);
       }
@@ -1313,7 +1313,7 @@ export function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
+        draftLoaders.set(composerKey, (text, caret) => latestReplaceDraft.current(text, caret));
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);

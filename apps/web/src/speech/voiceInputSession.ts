@@ -270,6 +270,7 @@ export class VoiceInputSession {
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
         this.publish({ ...this.snapshot, state, recordingStartedAt });
+        for (const listener of registryListeners) listener();
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
@@ -401,6 +402,26 @@ export class VoiceInputSession {
 
 const sessions = new Map<VoiceInputSession, number>();
 const registryListeners = new Set<() => void>();
+
+function activeDictation() {
+  for (const session of sessions.keys()) {
+    const { phase } = session.state;
+    if (phase === "recording" || phase === "transcribing" || phase === "post-processing") {
+      return session.getSnapshot();
+    }
+  }
+  return null;
+}
+
+export function useActiveDictation() {
+  return useSyncExternalStore(subscribeRegistry, activeDictation);
+}
+
+export function cancelVoiceInput(ownerKey: string) {
+  for (const session of sessions.keys()) {
+    if (session.ownerKey === ownerKey) session.cancel();
+  }
+}
 
 export function hasActiveVoiceInput(ownerKey: string): boolean {
   for (const session of sessions.keys()) {

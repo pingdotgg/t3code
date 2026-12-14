@@ -109,6 +109,12 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
+export function useComposerDraftPreview(key: string | null): string {
+  return useAtomValue(state, (value) =>
+    key === null ? "" : (value.drafts[key]?.text.trim().split("\n", 1)[0] ?? ""),
+  );
+}
+
 /** Resolves once the saved drafts file has been read into memory. */
 export function waitForComposerDraftsLoaded(): Promise<void> {
   return load();

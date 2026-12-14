@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useMessages } from "gt-react-native";
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
+import { voiceInputAtom } from "../features/voice-input/VoiceInputProvider";
+import { resolveVoiceComposerPresentation } from "../features/voice-input/voiceInputPresentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -54,6 +56,15 @@ export function usePendingNewTasks(): ReadonlyArray<PendingNewTask> {
   const resolve = useMessages();
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const drafts = useAtomValue(newTaskComposerDraftsAtom);
+  const { session } = useAtomValue(voiceInputAtom);
+  const ownerKey = useSyncExternalStore(session.subscribe, () => session.getSnapshot().ownerKey);
+  const state = useSyncExternalStore(session.subscribe, () => session.getSnapshot().state);
+  const voiceStatus =
+    state.phase === "recording" ||
+    state.phase === "transcribing" ||
+    state.phase === "post-processing"
+      ? resolveVoiceComposerPresentation(state, resolve).statusLabel
+      : null;
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const sendGate = useAtomValue(threadOutboxSendGateAtom);
   // A delivered creation can stay queued after its thread is live and hidden.
@@ -64,6 +75,7 @@ export function usePendingNewTasks(): ReadonlyArray<PendingNewTask> {
     {
       queuedMessages,
       drafts,
+      voice: ownerKey && voiceStatus ? { ownerKey, status: voiceStatus } : null,
       sendGate,
     },
     resolve,
