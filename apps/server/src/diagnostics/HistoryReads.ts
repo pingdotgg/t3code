@@ -13,11 +13,12 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ServerConfig } from "../config.ts";
+import * as ServerConfig from "../config.ts";
 
 type Route =
   | "snapshot"
@@ -67,6 +68,8 @@ function category(item: OrchestrationV2TurnItem) {
     case "command_execution":
     case "dynamic_tool":
     case "file_change":
+    case "file_search":
+    case "web_search":
     case "subagent":
     case "reasoning":
     case "user_message":
@@ -96,7 +99,7 @@ const flag = Config.String("T3CODE_DEBUG_HISTORY_READS").pipe(Config.withDefault
 
 const make = Effect.gen(function* () {
   if ((yield* flag.parse(ConfigProvider.fromEnv())) !== "1") return null;
-  const config = yield* ServerConfig;
+  const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const clock = yield* Clock.Clock;
   const sql = yield* SqlClient.SqlClient;
@@ -163,7 +166,8 @@ const make = Effect.gen(function* () {
     }>`
       SELECT t.thread_id, t.updated_at,
         CASE
-          WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent' THEN 'subagent'
+          WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            OR json_type(t.payload_json, '$.delegatedFrom') = 'object' THEN 'subagent'
           WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'fork' THEN 'fork'
           WHEN json_type(t.payload_json, '$.lineage.relationshipToParent') = 'null' THEN 'root'
           ELSE 'unknown'
@@ -190,7 +194,8 @@ const make = Effect.gen(function* () {
       const thread = byId.get(threadId);
       const source = thread?.source ?? "unknown";
       // If a reopened thread changed before the lookup, its prior inactivity is unknown.
-      const threadIdle = thread ? age(firstRead - Date.parse(thread.updated_at)) : "unknown";
+      const updatedAt = thread && Option.getOrUndefined(DateTime.make(thread.updated_at));
+      const threadIdle = updatedAt ? age(firstRead - DateTime.toEpochMillis(updatedAt)) : "unknown";
       const key = `${source}/${threadIdle}/${count.route}/${count.kind}/${count.itemAge}`;
       const group = groups.get(key);
       if (!group) groups.set(key, { ...count, source, threadIdle });
@@ -211,11 +216,12 @@ const make = Effect.gen(function* () {
     lostIntervals = 0;
   }).pipe(
     Effect.withTracerEnabled(false),
-    Effect.catch(() =>
+    Effect.onError(() =>
       Effect.sync(() => {
         lostIntervals++;
       }),
     ),
+    Effect.ignore,
   );
 
   yield* Effect.addFinalizer(() => flush);

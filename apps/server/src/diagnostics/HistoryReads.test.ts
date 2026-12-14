@@ -49,9 +49,13 @@ it.effect("only persists aggregate counts, including inherited and selected hist
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const sql = yield* SqlClient.SqlClient;
     const owner = ThreadId.make("private-child");
+    const remote = ThreadId.make("linked-task");
+    const root = ThreadId.make("local-root");
     yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, updated_at TEXT, payload_json TEXT)`;
     yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES
-      (${owner}, '1970-01-17T00:00:00Z', '{"lineage":{"relationshipToParent":"subagent"}}')`;
+      (${owner}, '1970-01-17T00:00:00Z', '{"lineage":{"relationshipToParent":"subagent"}}'),
+      (${remote}, '1970-01-17T00:00:00Z', '{"lineage":{"relationshipToParent":null},"delegatedFrom":{"environmentId":"peer","threadId":"parent","title":"task"}}'),
+      (${root}, 'invalid', '{"lineage":{"relationshipToParent":null},"delegatedFrom":null}')`;
     const old = DateTime.makeUnsafe(0);
     const item: OrchestrationV2TurnItem = {
       type: "command_execution",
@@ -77,6 +81,8 @@ it.effect("only persists aggregate counts, including inherited and selected hist
       const observe = yield* HistoryReads.HistoryReads;
       assert.isNotNull(observe);
       observe("open", owner);
+      observe("open", remote);
+      observe("open", root);
       observe("window", [
         {
           item: { ...item, threadId: ThreadId.make("private-fork") },
@@ -107,9 +113,17 @@ it.effect("only persists aggregate counts, including inherited and selected hist
       to: "1970-01-31T00:00:00.000Z",
       lostIntervals: 0,
       droppedRows: 0,
-      requests: { open: 1, window: 1, detail: 3, handoff: 1 },
+      requests: { open: 3, window: 1, detail: 3, handoff: 1 },
       groups: [
-        { ...common, route: "open", kind: "thread", itemAge: null, rows: 1 },
+        { ...common, route: "open", kind: "thread", itemAge: null, rows: 2 },
+        {
+          source: "root",
+          threadIdle: "unknown",
+          route: "open",
+          kind: "thread",
+          itemAge: null,
+          rows: 1,
+        },
         { ...common, route: "window", rows: 1 },
         { ...common, route: "detail", rows: 2, outputs: 2 },
         { ...common, route: "handoff", rows: 1 },
