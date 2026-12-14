@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -126,12 +128,21 @@ function answer(args: ReadonlyArray<string>): string {
   throw new Error(`unexpected az invocation ${args.join(" ")}`);
 }
 
+/** A CLI that runs a batch one command at a time, as a host that only knows the `az` launcher does. */
+function cli(service: Pick<AzureDevOpsCli.AzureDevOpsCli["Service"], "execute">) {
+  return Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+    ...service,
+    executeAll: ({ cwd, commands }) =>
+      Effect.forEach(commands, (args) => Effect.result(service.execute({ cwd, args }))) as never,
+  });
+}
+
 function tracker(onExecute: (args: ReadonlyArray<string>, stdin: string | undefined) => string) {
   return AzureDevOpsIssueTracker.make.pipe(
     Effect.provide(
       Layer.mergeAll(
         NodeFileSystem.layer,
-        Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+        cli({
           execute: ({ args, stdin }) =>
             Effect.succeed(TestSourceControlHost.processOutput(onExecute(args, stdin))),
         }),
@@ -213,6 +224,57 @@ describe("AzureDevOpsIssueTracker", () => {
     }),
   );
 
+  it.effect("reads a project's workflow once for details that load together", () =>
+    Effect.gen(function* () {
+      const typesArrive = yield* Deferred.make<void>();
+      const bothWaiting = yield* Deferred.make<void>();
+      const reads = { types: 0, updates: 0 };
+      const api = yield* AzureDevOpsIssueTracker.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeFileSystem.layer,
+            cli({
+              execute: ({ args }) => {
+                const resource = args[args.indexOf("--resource") + 1];
+                if (resource === "workitemtypes") {
+                  reads.types += 1;
+                  return Deferred.await(typesArrive).pipe(
+                    Effect.as(TestSourceControlHost.processOutput(answer(args))),
+                  );
+                }
+                // Each detail asks for its history after it has asked for the workflow.
+                const waiting =
+                  resource === "updates" && (reads.updates += 1) === 2
+                    ? Deferred.succeed(bothWaiting, undefined)
+                    : Effect.void;
+                return waiting.pipe(Effect.as(TestSourceControlHost.processOutput(answer(args))));
+              },
+            }),
+          ),
+        ),
+      );
+      const detail = api.getIssue({
+        cwd: "/w",
+        host: "dev.azure.com",
+        scope: "acme/Web App",
+        key: "7",
+      });
+      const first = yield* Effect.forkChild(detail);
+      const second = yield* Effect.forkChild(detail);
+      yield* Deferred.await(bothWaiting);
+      yield* Deferred.succeed(typesArrive, undefined);
+      const issues = yield* Fiber.joinAll([first, second]);
+      expect(issues.map((issue) => issue.states.map((state) => state.name))).toEqual([
+        ["Active", "Shipped"],
+        ["Active", "Shipped"],
+      ]);
+      expect(reads.types).toBe(1);
+      // Nothing is kept: the next detail reads the workflow as it is then.
+      yield* detail;
+      expect(reads.types).toBe(2);
+    }),
+  );
+
   it.effect("fails a detail on its workflow, then its item, before its comments or history", () =>
     Effect.gen(function* () {
       const broken = new Set<string>();
@@ -220,7 +282,7 @@ describe("AzureDevOpsIssueTracker", () => {
         Effect.provide(
           Layer.mergeAll(
             NodeFileSystem.layer,
-            Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+            cli({
               execute: ({ args }) => {
                 const resource = args[args.indexOf("--resource") + 1] ?? "";
                 return broken.has(resource)
@@ -285,7 +347,7 @@ describe("AzureDevOpsIssueTracker", () => {
       let workflowUnavailable = false;
       const api = yield* AzureDevOpsIssueTracker.make.pipe(
         Effect.provide(
-          Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+          cli({
             execute: ({ args }) => {
               const resource = args[args.indexOf("--resource") + 1];
               if (resource === "workitems") {

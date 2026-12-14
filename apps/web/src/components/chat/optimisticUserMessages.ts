@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import type { SetStateAction } from "react";
-import type { ChatMessage } from "../../types";
+import { type ChatMessage, isImageAttachment } from "../../types";
 import { collectUserMessageBlobPreviewUrls } from "../ChatView.logic";
 
 /**
@@ -15,7 +15,8 @@ import { collectUserMessageBlobPreviewUrls } from "../ChatView.logic";
 export interface OptimisticUserMessages {
   readonly threadId: ThreadId;
   readonly messages: ChatMessage[];
-  readonly handoff: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** One slot per image attachment, in order; `null` where the image has no blob preview. */
+  readonly handoff: Readonly<Record<string, ReadonlyArray<string | null>>>;
 }
 
 export function emptyOptimisticUserMessages(threadId: ThreadId): OptimisticUserMessages {
@@ -34,14 +35,18 @@ export function reconcileOptimisticUserMessages(
   if (state.threadId !== threadId) return emptyOptimisticUserMessages(threadId);
   if (!state.messages.some((message) => acknowledgedIds.has(message.id))) return state;
   const messages: ChatMessage[] = [];
-  const handoff: Record<string, ReadonlyArray<string>> = { ...state.handoff };
+  const handoff: Record<string, ReadonlyArray<string | null>> = { ...state.handoff };
   for (const message of state.messages) {
     if (!acknowledgedIds.has(message.id)) {
       messages.push(message);
       continue;
     }
-    const previewUrls = collectUserMessageBlobPreviewUrls(message);
-    if (previewUrls.length > 0) handoff[message.id] = previewUrls;
+    const previewUrls = (message.attachments ?? []).flatMap((attachment) =>
+      attachment.type === "image" && isImageAttachment(attachment)
+        ? [attachment.previewUrl?.startsWith("blob:") ? attachment.previewUrl : null]
+        : [],
+    );
+    if (previewUrls.some((url) => url !== null)) handoff[message.id] = previewUrls;
   }
   return { ...state, messages, handoff };
 }
@@ -104,7 +109,7 @@ export function createOptimisticBlobPreviews(): OptimisticBlobPreviews {
     },
     handOff: (state) => {
       for (const previewUrls of Object.values(state.handoff)) {
-        for (const previewUrl of previewUrls) handedOff.add(previewUrl);
+        for (const previewUrl of previewUrls) if (previewUrl) handedOff.add(previewUrl);
       }
     },
     revoke,
