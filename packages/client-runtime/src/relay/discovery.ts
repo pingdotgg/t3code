@@ -224,6 +224,14 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
     }));
   });
 
+  const markRegistrationsChecked = Effect.fn("RelayEnvironmentDiscovery.markRegistrationsChecked")(
+    function* (generation: number) {
+      if ((yield* Ref.get(accountGeneration)) === generation) {
+        yield* Ref.set(lastRegistrationCheckAtMs, Option.some(yield* Clock.currentTimeMillis));
+      }
+    },
+  );
+
   const refresh = refreshLock.withPermits(1)(
     Effect.gen(function* () {
       yield* Ref.set(hasRefreshed, true);
@@ -310,7 +318,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
-      yield* Ref.set(lastRegistrationCheckAtMs, Option.some(yield* Clock.currentTimeMillis));
+      yield* markRegistrationsChecked(generation);
       yield* SubscriptionRef.update(state, (current) => ({
         ...current,
         refreshing: false,
@@ -365,18 +373,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
             listed,
             (environment) => refreshStatus(generation, clerkToken, environment),
             { concurrency: "unbounded", discard: true },
-          ).pipe(
-            Effect.andThen(
-              Effect.gen(function* () {
-                if ((yield* Ref.get(accountGeneration)) === generation) {
-                  yield* Ref.set(
-                    lastRegistrationCheckAtMs,
-                    Option.some(yield* Clock.currentTimeMillis),
-                  );
-                }
-              }),
-            ),
-          ),
+          ).pipe(Effect.andThen(markRegistrationsChecked(generation))),
         );
       }
       yield* refresh;
