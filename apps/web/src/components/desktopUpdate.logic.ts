@@ -5,9 +5,9 @@ import type {
   DesktopUpdateState,
 } from "@t3tools/contracts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
@@ -83,7 +83,7 @@ export function isDesktopUpdateButtonDisabled(state: DesktopUpdateState | null):
 
 export function getArm64IntelBuildWarningDescription(
   state: DesktopUpdateState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (!shouldShowArm64IntelBuildWarning(state)) {
     return resolve(msg("This install is using the correct architecture."));
@@ -117,7 +117,7 @@ export const manualUpdateGuidance = msg(
 
 export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (
     state.notAppliedVersion !== undefined &&
@@ -197,7 +197,7 @@ export function getDesktopUpdateButtonTooltip(
 /** The hover card prints the version on its own line, so the plain titles leave it out. */
 export function getDesktopUpdateCardTitle(
   state: DesktopUpdateState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (
     state.errorContext === null &&
@@ -211,7 +211,7 @@ export function getDesktopUpdateCardTitle(
 
 export function getDesktopUpdateInstallConfirmationMessage(
   state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const version = state.downloadedVersion ?? state.availableVersion;
   return version
@@ -277,7 +277,7 @@ export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {
 export function getDesktopUpdateDisabledReason(
   state: Pick<DesktopUpdateState, "enabled" | "status" | "message"> | null,
   managedDenial?: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (managedDenial !== undefined) return managedDenial;
   if (!state || state.status !== "disabled") return null;
@@ -289,7 +289,7 @@ export function getDesktopUpdateDisabledReason(
 export function getDesktopUpdateIdleTooltip(
   state: DesktopUpdateState | null,
   managedDenial?: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const disabledReason = getDesktopUpdateDisabledReason(state, managedDenial, resolve);
   if (disabledReason) {

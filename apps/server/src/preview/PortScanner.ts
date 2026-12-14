@@ -28,9 +28,16 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
+import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
+
+export const ProcessGroupSignaler = Context.Reference<
+  (pgid: number, signal: "SIGTERM" | "SIGKILL") => void
+>("t3/preview/PortScanner/ProcessGroupSignaler", {
+  defaultValue: () => signalProcessGroup,
+});
 
 export class PortDiscovery extends Context.Service<
   PortDiscovery,
@@ -969,7 +976,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return { discovered: servers.filter(isOwned), configured } satisfies WebProbeSnapshot;
   });
 
-  // tasklist costs 200-300ms per PID; query visible servers with bounded concurrency and cache names.
+  // Query visible server process names via FFI, falling back to tasklist for inaccessible PIDs.
   const withWindowsProcessNames = Effect.fn("PortDiscovery.withWindowsProcessNames")(function* (
     snapshot: WebProbeSnapshot,
   ) {
@@ -981,9 +988,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     );
     const cachedPids = new Set(cached.map(([pid]) => pid));
     const expiresAtMillis = nowMillis + WINDOWS_PROCESS_NAME_TTL_MS;
+    const missingPids = [...pids].filter((pid) => !cachedPids.has(pid));
+    const nativeNames = yield* WindowsProcessNames.readWindowsProcessNamesNative(missingPids);
     const tasklist = windowsSystem32Path(yield* HostProcess.Environment, "tasklist.exe");
     const fetched = yield* Effect.forEach(
-      [...pids].filter((pid) => !cachedPids.has(pid)),
+      missingPids.filter((pid) => !nativeNames.has(pid)),
       (pid) =>
         processRunner
           .run({
@@ -1007,7 +1016,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ),
       { concurrency: WINDOWS_PROCESS_NAME_CONCURRENCY },
     );
-    const names = new Map([...cached, ...fetched.flat()]);
+    const native = [...nativeNames].map(([pid, name]) => [pid, { name, expiresAtMillis }] as const);
+    const names = new Map([...cached, ...native, ...fetched.flat()]);
     yield* Ref.set(windowsProcessNamesRef, names);
     const withName = (server: DiscoveredLocalServer): DiscoveredLocalServer =>
       server.pid === null || server.processName !== null
@@ -1445,11 +1455,12 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       yield* processLauncher.currentPid,
     );
     if (group === null) return yield* new PreviewStopLocalServerError({ reason: "shared-group" });
+    const signalGroupFn = yield* ProcessGroupSignaler;
     // False when the whole group already exited.
     const signalGroup = (signal: "SIGTERM" | "SIGKILL") =>
       Effect.suspend(() => {
         try {
-          signalProcessGroup(group, signal);
+          signalGroupFn(group, signal);
           return Effect.succeed(true);
         } catch (cause) {
           return isNoSuchProcess(cause)
