@@ -5,7 +5,6 @@ import { MessageSquareDashedIcon, PlusIcon } from "lucide-react";
 import { openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { usePrimaryEnvironmentId } from "../state/environments";
 import { Button } from "./ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
@@ -14,9 +13,9 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 export function NoProjectsHero() {
   const gt = useGT();
   const contentArea = workspaceAreaProps("home", 1, gt`Home`);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { scratchEnvironmentId, startScratchThread } = useScratchProject();
-  const scratchTargetEnvironmentId = scratchEnvironmentId(primaryEnvironmentId);
+  const { scratchTarget, startScratchThread } = useScratchProject();
+  const { environmentId, pending } = scratchTarget(null);
+  const showScratch = environmentId !== null || pending;
 
   return (
     <SidebarInset
@@ -34,25 +33,29 @@ export function NoProjectsHero() {
                 <T>What should we work on?</T>
               </EmptyTitle>
               <EmptyDescription>
-                {scratchTargetEnvironmentId === null
-                  ? gt`Add a project to start your first thread.`
-                  : gt`Add a project, or start without one.`}
+                {showScratch
+                  ? gt`Add a project, or start without one.`
+                  : gt`Add a project to start your first thread.`}
               </EmptyDescription>
               <div className="mt-6 flex justify-center gap-2">
                 <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
                   <PlusIcon className="size-4" />
                   <T>Add project</T>
                 </Button>
-                {scratchTargetEnvironmentId === null ? null : (
+                {showScratch ? (
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => void startScratchThread(scratchTargetEnvironmentId)}
+                    aria-disabled={pending || undefined}
+                    title={pending ? gt`Connecting…` : undefined}
+                    onClick={() => {
+                      if (environmentId !== null) void startScratchThread(environmentId);
+                    }}
                   >
                     <MessageSquareDashedIcon className="size-4" />
                     <T>Start without a project</T>
                   </Button>
-                )}
+                ) : null}
               </div>
             </EmptyHeader>
           </div>
