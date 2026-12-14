@@ -414,7 +414,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
-    "links only the user's existing global skill directories without touching real content",
+    "materializes existing global skill directories into the profile without touching user-owned content",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -424,44 +424,187 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const profileDirectory = path.join(temporaryDirectory, "profile");
         const configSkills = path.join(userHome, ".gemini", "config", "skills");
         const cliSkills = path.join(userHome, ".gemini", "antigravity-cli", "skills");
-        const isLink = (link: string) =>
-          fs.readLink(link).pipe(
+        const workingSkill = path.join(
+          temporaryDirectory,
+          "state",
+          "skills",
+          "working",
+          "id-1",
+          "k1",
+        );
+        const activeSkill = path.join(temporaryDirectory, "state", "skills", "active", "id-1");
+        const outsideSecret = path.join(temporaryDirectory, "outside-secret.txt");
+        const isLink = (entry: string) =>
+          fs.readLink(entry).pipe(
             Effect.as(true),
-            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+            Effect.orElseSucceed(() => false),
           );
         yield* fs.makeDirectory(path.join(configSkills, "review"), { recursive: true });
+        yield* fs.writeFileString(path.join(configSkills, "review", "SKILL.md"), "review v1");
+        yield* fs.makeDirectory(path.join(workingSkill, "scripts"), { recursive: true });
+        yield* fs.makeDirectory(path.join(workingSkill, ".git"), { recursive: true });
+        yield* fs.writeFileString(path.join(workingSkill, "SKILL.md"), "managed v1");
+        yield* fs.writeFileString(path.join(workingSkill, "..notes.md"), "double-dot note");
+        yield* fs.writeFileString(
+          path.join(workingSkill, "scripts", "run.sh"),
+          "#!/bin/sh\necho ok\n",
+        );
+        yield* fs.chmod(path.join(workingSkill, "scripts", "run.sh"), 0o755);
+        yield* fs.writeFileString(
+          path.join(workingSkill, ".git", "HEAD"),
+          "ref: refs/heads/main\n",
+        );
+        yield* fs.symlink("./SKILL.md", path.join(workingSkill, "alias.md"));
+        yield* fs.makeDirectory(path.dirname(activeSkill), { recursive: true });
+        yield* fs.symlink(workingSkill, activeSkill);
+        yield* fs.symlink(activeSkill, path.join(configSkills, "managed"));
+        yield* fs.writeFileString(outsideSecret, "secret");
+
+        // Pre-seed a legacy symlink to verify automatic migration to a materialized directory.
+        const configDest = path.join(profileDirectory, "config", "skills");
+        const cliDest = path.join(profileDirectory, "antigravity-cli", "skills");
+        yield* fs.makeDirectory(path.dirname(configDest), { recursive: true });
+        yield* fs.symlink(configSkills, configDest);
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        const configLink = path.join(profileDirectory, "config", "skills");
-        const cliLink = path.join(profileDirectory, "antigravity-cli", "skills");
-        expect(yield* fs.readLink(configLink)).toBe(configSkills);
-        expect(yield* isLink(cliLink)).toBe(false);
-        expect(yield* fs.exists(path.join(configLink, "review"))).toBe(true);
+        const realConfigDest = yield* fs.realPath(configDest);
+        expect(yield* isLink(configDest)).toBe(false);
+        expect(yield* isLink(path.join(configDest, "managed"))).toBe(false);
+        expect(yield* isLink(path.join(configDest, "managed", "alias.md"))).toBe(false);
+        expect(yield* fs.realPath(path.join(configDest, "managed", "SKILL.md"))).toBe(
+          path.join(realConfigDest, "managed", "SKILL.md"),
+        );
+        expect(yield* fs.readFileString(path.join(configDest, "managed", "SKILL.md"))).toBe(
+          "managed v1",
+        );
+        expect(yield* fs.readFileString(path.join(configDest, "managed", "..notes.md"))).toBe(
+          "double-dot note",
+        );
+        expect(yield* fs.readFileString(path.join(configDest, "managed", "alias.md"))).toBe(
+          "managed v1",
+        );
+        expect(yield* fs.exists(path.join(configDest, "managed", ".git"))).toBe(false);
+        expect(
+          (yield* fs.stat(path.join(configDest, "managed", "scripts", "run.sh"))).mode & 0o111,
+        ).toBeGreaterThan(0);
+        expect(yield* fs.readFileString(path.join(configDest, "review", "SKILL.md"))).toBe(
+          "review v1",
+        );
+        expect(yield* fs.exists(cliDest)).toBe(false);
         expect(yield* fs.exists(path.join(profileDirectory, "config", "mcp_config.json"))).toBe(
           false,
         );
 
-        // The harness leaves an empty folder where the link was skipped.
-        yield* fs.makeDirectory(cliLink, { recursive: true });
+        // Updates propagate, removed skills are pruned, and skills with escaping symlinks are skipped.
+        yield* fs.writeFileString(path.join(workingSkill, "SKILL.md"), "managed v2");
+        yield* fs.remove(path.join(configSkills, "review"), { recursive: true });
+        yield* fs.makeDirectory(path.join(configSkills, "escaped"), { recursive: true });
+        yield* fs.writeFileString(path.join(configSkills, "escaped", "SKILL.md"), "escaped");
+        yield* fs.symlink(outsideSecret, path.join(configSkills, "escaped", "leak.txt"));
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect((yield* fs.stat(cliLink)).type).toBe("Directory");
+        expect(yield* fs.readFileString(path.join(configDest, "managed", "SKILL.md"))).toBe(
+          "managed v2",
+        );
+        expect(yield* fs.exists(path.join(configDest, "review"))).toBe(false);
+        expect(yield* fs.exists(path.join(configDest, "escaped"))).toBe(false);
 
-        yield* fs.makeDirectory(cliSkills, { recursive: true });
-        yield* fs.remove(configLink);
-        yield* fs.makeDirectory(path.join(configLink, "own-skill"), { recursive: true });
+        // The harness leaves an empty folder where the source was absent.
+        yield* fs.makeDirectory(cliDest, { recursive: true });
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.readLink(cliLink)).toBe(cliSkills);
-        expect(yield* fs.exists(path.join(configLink, "own-skill"))).toBe(true);
-        expect((yield* fs.stat(configLink)).type).toBe("Directory");
+        expect((yield* fs.stat(cliDest)).type).toBe("Directory");
 
-        yield* fs.remove(cliLink);
-        yield* fs.symlink(path.join(temporaryDirectory, "elsewhere"), cliLink);
+        yield* fs.makeDirectory(path.join(cliSkills, "cli-skill"), { recursive: true });
+        yield* fs.writeFileString(path.join(cliSkills, "cli-skill", "SKILL.md"), "cli v1");
+        yield* fs.remove(configDest, { recursive: true });
+        yield* fs.makeDirectory(path.join(configDest, "own-skill"), { recursive: true });
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.readLink(cliLink)).toBe(cliSkills);
+        expect(yield* isLink(cliDest)).toBe(false);
+        expect(yield* fs.readFileString(path.join(cliDest, "cli-skill", "SKILL.md"))).toBe(
+          "cli v1",
+        );
+        expect(yield* fs.exists(path.join(configDest, "own-skill"))).toBe(true);
+        expect(yield* fs.exists(path.join(configDest, "managed"))).toBe(false);
+        expect((yield* fs.stat(configDest)).type).toBe("Directory");
+
+        yield* fs.remove(cliDest, { recursive: true });
+        yield* fs.symlink(path.join(temporaryDirectory, "elsewhere"), cliDest);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* isLink(cliDest)).toBe(false);
+        expect(yield* fs.readFileString(path.join(cliDest, "cli-skill", "SKILL.md"))).toBe(
+          "cli v1",
+        );
 
         yield* fs.remove(cliSkills, { recursive: true });
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* isLink(cliLink)).toBe(false);
+        expect(yield* fs.exists(cliDest)).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "preserves previously synced skills when a subsequent snapshot fails and prunes only removed skills",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const configSkills = path.join(userHome, ".gemini", "config", "skills");
+        const configDest = path.join(profileDirectory, "config", "skills");
+        const workingFlaky = path.join(temporaryDirectory, "working", "flaky");
+        const outsideSecret = path.join(temporaryDirectory, "secret.txt");
+
+        yield* fs.makeDirectory(configSkills, { recursive: true });
+        yield* fs.makeDirectory(path.join(configSkills, "stable"), { recursive: true });
+        yield* fs.makeDirectory(workingFlaky, { recursive: true });
+        yield* fs.writeFileString(path.join(configSkills, "stable", "SKILL.md"), "stable v1");
+        yield* fs.writeFileString(path.join(workingFlaky, "SKILL.md"), "flaky v1");
+        yield* fs.writeFileString(outsideSecret, "secret");
+        yield* fs.symlink(workingFlaky, path.join(configSkills, "flaky"));
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(path.join(configDest, "stable", "SKILL.md"))).toBe(
+          "stable v1",
+        );
+        expect(yield* fs.readFileString(path.join(configDest, "flaky", "SKILL.md"))).toBe(
+          "flaky v1",
+        );
+
+        // Escaping symlink in a previously synced skill keeps its last valid copy while siblings still update.
+        yield* fs.writeFileString(path.join(configSkills, "stable", "SKILL.md"), "stable v2");
+        yield* fs.writeFileString(path.join(workingFlaky, "SKILL.md"), "flaky broken");
+        yield* fs.symlink(outsideSecret, path.join(workingFlaky, "leak.txt"));
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(path.join(configDest, "stable", "SKILL.md"))).toBe(
+          "stable v2",
+        );
+        expect(yield* fs.readFileString(path.join(configDest, "flaky", "SKILL.md"))).toBe(
+          "flaky v1",
+        );
+        expect(yield* fs.exists(path.join(configDest, "flaky", "leak.txt"))).toBe(false);
+
+        // A dangling symlink keeps the previous copy until the skill entry itself is removed.
+        yield* fs.remove(workingFlaky, { recursive: true });
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(path.join(configDest, "flaky", "SKILL.md"))).toBe(
+          "flaky v1",
+        );
+
+        // Once the source recovers, the new content replaces the preserved copy.
+        yield* fs.makeDirectory(workingFlaky, { recursive: true });
+        yield* fs.writeFileString(path.join(workingFlaky, "SKILL.md"), "flaky v2");
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(path.join(configDest, "flaky", "SKILL.md"))).toBe(
+          "flaky v2",
+        );
+
+        // Removing the source entry from ~/.gemini/config/skills prunes the materialized copy.
+        yield* fs.remove(path.join(configSkills, "flaky"));
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.exists(path.join(configDest, "flaky"))).toBe(false);
+        expect(yield* fs.readFileString(path.join(configDest, "stable", "SKILL.md"))).toBe(
+          "stable v2",
+        );
       }),
   );
 

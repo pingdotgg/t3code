@@ -40,6 +40,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -63,6 +64,7 @@ import {
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
+  syncAntigravityUserSkills,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
 import {
@@ -413,6 +415,16 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const profileDirectory = directories.profile;
+    const skillsSyncLock = yield* Semaphore.make(1);
+    const syncProfileSkills = skillsSyncLock.withPermits(1)(
+      syncAntigravityUserSkills({
+        profileDirectory,
+        userHome,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      ),
+    );
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
@@ -607,6 +619,7 @@ export const AntigravityDriver: ProviderDriver<
         baseEnv: processEnvironment,
         auth,
         userHome,
+        syncUserSkills: false,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -622,6 +635,7 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      yield* syncProfileSkills;
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -1036,6 +1050,9 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      if (yield* fileSystem.exists(profileDirectory).pipe(Effect.orElseSucceed(() => false))) {
+        yield* syncProfileSkills;
+      }
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
