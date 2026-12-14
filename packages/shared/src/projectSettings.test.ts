@@ -540,7 +540,7 @@ describe("resolveWorktreeCleanup", () => {
       worktreeOnDelete: true,
       worktreeOnMerge: true,
       worktreeUnchanged: initial.storageCleanup.worktreeUnchanged,
-      worktreeKeepWhen: "uncommitted-changes",
+      worktreeKeepWhen: "tracked-changes",
     });
     expect(
       resolveWorktreeCleanup(applyServerSettingsPatch(edited, { worktreeCleanup: null }), null)

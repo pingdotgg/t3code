@@ -19,29 +19,33 @@ describe("settingInheritanceLayers", () => {
       [
         { ...DEFAULT_SERVER_SETTINGS, idleCompaction: "onReturn" as const },
         [
-          ["environment", "Inherits", false],
-          ["built-in", "When you return", true],
+          ["environment", "When you return", true],
+          ["built-in", "Before the cache expires (beta)", false],
         ],
       ],
       [
         { ...DEFAULT_SERVER_SETTINGS, idleCompaction: "beforeCacheExpires" as const },
         [
-          ["environment", "Before the cache expires (beta)", true],
-          ["built-in", "When you return", false],
+          ["environment", "Inherits", false],
+          ["built-in", "Before the cache expires (beta)", true],
         ],
       ],
       [
         { ...DEFAULT_SERVER_SETTINGS, idleCompaction: "off" as const },
         [
           ["environment", "Never", true],
-          ["built-in", "When you return", false],
+          ["built-in", "Before the cache expires (beta)", false],
         ],
       ],
       [
-        { ...DEFAULT_SERVER_SETTINGS, compactIdleThreads: true },
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          idleCompaction: undefined as never,
+          compactIdleThreads: false,
+        },
         [
-          ["environment", "Before the cache expires (beta)", true],
-          ["built-in", "When you return", false],
+          ["environment", "When you return", true],
+          ["built-in", "Before the cache expires (beta)", false],
         ],
       ],
     ] as const;
@@ -162,7 +166,7 @@ describe("settingInheritanceLayers", () => {
     const settings = {
       ...DEFAULT_SERVER_SETTINGS,
       sidebarAutoSettleAfterDays: 2,
-      idleCompaction: "beforeCacheExpires" as const,
+      idleCompaction: "onReturn" as const,
       defaultModelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "Default" },
     };
     const target = {
@@ -175,6 +179,11 @@ describe("settingInheritanceLayers", () => {
     expect(
       settingInheritanceLayers(target, settings, "idleCompaction", t).find(
         (layer) => layer.key === "environment",
+      )?.value,
+    ).toBe("返回时");
+    expect(
+      settingInheritanceLayers(target, settings, "idleCompaction", t).find(
+        (layer) => layer.key === "built-in",
       )?.value,
     ).toBe("缓存过期前（测试版）");
     expect(

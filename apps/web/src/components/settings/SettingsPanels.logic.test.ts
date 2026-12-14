@@ -83,6 +83,7 @@ describe("background activity settings restore", () => {
       baseProfile: "battery-saver",
       overrides: {
         automaticGitFetchInterval,
+        providerHealthRefreshInterval: DEFAULT_UNIFIED_SETTINGS.providerHealthRefreshInterval,
       },
     });
   });

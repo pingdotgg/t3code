@@ -227,7 +227,7 @@ describe("scoped settings writes", () => {
         worktreeOnDelete: false,
         worktreeOnMerge: false,
         worktreeUnchanged: false,
-        worktreeKeepWhen: "uncommitted-changes",
+        worktreeKeepWhen: "tracked-changes",
       },
     ]);
   });
@@ -497,7 +497,7 @@ describe("scoped settings writes", () => {
               worktreeOnDelete: true,
               worktreeOnMerge: false,
               worktreeUnchanged: false,
-              worktreeKeepWhen: "uncommitted-changes",
+              worktreeKeepWhen: "tracked-changes",
             },
           },
         },
