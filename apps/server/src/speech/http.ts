@@ -376,27 +376,20 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.identifier);
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
-          const text = yield* (
-            decoded.value.encoding === "pcm16"
-              ? cloud.transcribe(
-                  args.params.provider,
-                  decoded.value.audio,
-                  decoded.value.options,
-                  args.query.model,
-                  "pcm16",
-                )
-              : cloud.transcribe(
-                  args.params.provider,
-                  decoded.value.audio,
-                  decoded.value.options,
-                  args.query.model,
-                )
-          ).pipe(
-            Effect.catchTags({
-              ServerSettingsError: (error) => failEnvironmentInternal("internal_error", error),
-              SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
-            }),
-          );
+          const text = yield* cloud
+            .transcribe(
+              args.params.provider,
+              decoded.value.audio,
+              decoded.value.options,
+              args.query.model,
+              decoded.value.encoding,
+            )
+            .pipe(
+              Effect.catchTags({
+                ServerSettingsError: (error) => failEnvironmentInternal("internal_error", error),
+                SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
+              }),
+            );
           return { text };
         }),
       )
@@ -495,11 +488,9 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.identifier);
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
-          const text = yield* (
-            decoded.value.encoding === "pcm16"
-              ? speech.transcribe(decoded.value.audio, decoded.value.options, "pcm16")
-              : speech.transcribe(decoded.value.audio, decoded.value.options)
-          ).pipe(mapSpeechError);
+          const text = yield* speech
+            .transcribe(decoded.value.audio, decoded.value.options, decoded.value.encoding)
+            .pipe(mapSpeechError);
           return { text };
         }),
       )

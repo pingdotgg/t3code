@@ -14,24 +14,21 @@ const NEW_EDGE_FADE = 0.06;
 
 /**
  * One row of thin bars that scrolls the microphone level across its full width, in the
- * text color it inherits. Draws imperatively via `subscribe` (zero React re-renders per tick)
- * or whenever `revision` changes; the history lives with the recording, so a remounted row
+ * text color it inherits. It redraws `history` (newest last) on each `subscribe` notification,
+ * outside React, never on a timer; the history lives with the recording, so a remounted row
  * shows the same bars.
  */
 export function VoiceLevelLine(props: {
-  /** Imperative level subscription that redraws the canvas without React re-renders. */
+  /** Notifies whenever `history`, which is mutated in place, gains a level. */
   subscribe?: ((listener: () => void) => () => void) | undefined;
-  /** Optional fallback trigger for callers that pass an incrementing revision number. */
-  revision?: number | undefined;
   history: Float32Array;
   /** Bars dissolve toward both ends, the older end more slowly, so a full-width row has no hard edge. */
   fadeEdges?: boolean;
   className?: string;
 }) {
-  const { subscribe, revision, history, fadeEdges = false } = props;
+  const { subscribe, history, fadeEdges = false } = props;
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const drawRef = useRef<(() => void) | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes imperatively to microphone levels and canvas size/theme changes
   useEffect(() => {
@@ -76,11 +73,12 @@ export function VoiceLevelLine(props: {
           : 1;
         const voice = prefersReducedMotion ? 0.3 + current * 0.6 : 0.4 + level * 0.6;
         context.globalAlpha = voice * edge;
-        context.fillRect(bar * BAR_PITCH, (height - barHeight) / 2, BAR_WIDTH, barHeight);
+        context.beginPath();
+        context.roundRect(bar * BAR_PITCH, (height - barHeight) / 2, BAR_WIDTH, barHeight, 1);
+        context.fill();
       }
     };
 
-    drawRef.current = draw;
     draw();
 
     const resizeObserver =
@@ -110,14 +108,8 @@ export function VoiceLevelLine(props: {
       unsubscribe?.();
       resizeObserver?.disconnect();
       themeObserver?.disconnect();
-      if (drawRef.current === draw) drawRef.current = null;
     };
   }, [prefersReducedMotion, history, fadeEdges, subscribe]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redraws when a caller drives the canvas via revision
-  useEffect(() => {
-    if (revision !== undefined && revision >= 0) drawRef.current?.();
-  }, [revision]);
 
   return <canvas ref={canvasRef} aria-hidden className={cn("block min-w-0", props.className)} />;
 }

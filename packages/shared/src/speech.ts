@@ -1,6 +1,7 @@
 import {
   SPEECH_MAX_OPTIONS_BYTES,
   type SpeechCustomWords,
+  type SpeechAudioEncoding,
   type SpeechBenchmarkTier,
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
@@ -302,11 +303,8 @@ export function decodeSpeechPcmRequestRaw(body: Uint8Array) {
   const options = decodeOptions(textDecoder.decode(body.subarray(4, 4 + length)));
   const audio = body.subarray(4 + length);
   if (pcm16 && audio.byteLength % 2 !== 0) throw new Error("Invalid 16-bit PCM audio length.");
-  return {
-    audio,
-    encoding: (pcm16 ? "pcm16" : "float32") as "pcm16" | "float32",
-    options,
-  };
+  const encoding: SpeechAudioEncoding = pcm16 ? "pcm16" : "float32";
+  return { audio, encoding, options };
 }
 
 /** Returns Float32 PCM, whichever samples the request carried. */

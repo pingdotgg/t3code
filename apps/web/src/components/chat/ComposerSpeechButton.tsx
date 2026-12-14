@@ -10,7 +10,11 @@ import { VoiceInputPill } from "./VoiceInputPill";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
-import { SILENT_LEVEL_HISTORY, useRetainedVoiceInputSession } from "~/speech/voiceInputSession";
+import {
+  SILENT_LEVEL_HISTORY,
+  useRetainedVoiceInputSession,
+  useVoiceInputSessionSnapshot,
+} from "~/speech/voiceInputSession";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -250,7 +254,8 @@ export function ComposerDictationLevel(props: {
   size?: "row" | "pill" | "compact";
 }) {
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
-  const owns = session !== null && session.ownerKey === props.ownerKey;
+  const { target } = useVoiceInputSessionSnapshot(session);
+  const owns = session !== null && target?.ownerKey === props.ownerKey;
   // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
   return (
     <VoiceLevelLine

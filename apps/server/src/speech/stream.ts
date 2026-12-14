@@ -95,7 +95,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
     }
   });
   const read = Effect.gen(function* () {
-    const pending = yield* Queue.bounded<string | Uint8Array>(16);
+    const pending = yield* Queue.bounded<string | Uint8Array>(2);
     yield* Effect.forever(
       Queue.take(pending).pipe(
         Effect.flatMap(receive),
