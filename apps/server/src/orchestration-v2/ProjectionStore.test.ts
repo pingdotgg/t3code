@@ -6450,6 +6450,27 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             foldPlan,
             "USING COVERING INDEX orchestration_v2_projection_nodes_root_idx",
           );
+          const nodeJoinQueries = turnFoldStatements.filter(([text]) =>
+            text.includes("COALESCE(node.root_node_id, item.node_id)"),
+          );
+          assert.isAtLeast(nodeJoinQueries.length, 2);
+          let coveringNodeJoins = 0;
+          for (const [text, boundParams] of nodeJoinQueries) {
+            const nodeJoinPlan = copy
+              .prepare(`EXPLAIN QUERY PLAN ${text}`)
+              .all(...(boundParams as ReadonlyArray<NodeSqlite.SQLInputValue>))
+              .map((row) => String(row.detail))
+              .join("\n");
+            assert.notInclude(nodeJoinPlan, "sqlite_autoindex_orchestration_v2_projection_nodes_1");
+            if (
+              nodeJoinPlan.includes(
+                "USING COVERING INDEX orchestration_v2_projection_nodes_root_idx",
+              )
+            ) {
+              coveringNodeJoins += 1;
+            }
+          }
+          assert.isAtLeast(coveringNodeJoins, 2);
           const foldBytecode = copy
             .prepare(`EXPLAIN ${foldPlanQuery![0]}`)
             .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>));

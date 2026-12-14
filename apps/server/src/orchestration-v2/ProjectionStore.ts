@@ -3991,7 +3991,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   LEFT JOIN orchestration_v2_projection_runs AS run
                     ON run.run_id = item.run_id
                   LEFT JOIN orchestration_v2_projection_nodes AS node
-                    ON ${deferWorkEnabled ? 1 : 0} = 1 AND node.node_id = item.node_id
+                    INDEXED BY orchestration_v2_projection_nodes_root_idx
+                    ON ${deferWorkEnabled ? 1 : 0} = 1
+                      AND node.node_id = item.node_id
+                      AND node.root_node_id IS NOT NULL
                   LEFT JOIN orchestration_v2_projection_run_attempts AS attempt
                     ON ${deferWorkEnabled ? 1 : 0} = 1 AND attempt.attempt_id = (
                       SELECT attempt_id FROM orchestration_v2_projection_run_attempts
@@ -9018,7 +9021,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_turn_items AS item
         ${
           includeAttempts
-            ? sql`LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = item.node_id
+            ? sql`LEFT JOIN orchestration_v2_projection_nodes AS node
+          INDEXED BY orchestration_v2_projection_nodes_root_idx
+          ON node.node_id = item.node_id AND node.root_node_id IS NOT NULL
         LEFT JOIN orchestration_v2_projection_run_attempts AS attempt ON attempt.attempt_id = (
           SELECT attempt_id FROM orchestration_v2_projection_run_attempts
           WHERE run_id = item.run_id AND root_node_id = COALESCE(node.root_node_id, item.node_id)
@@ -9287,7 +9292,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
         ${
           includePersistentOutput
-            ? sql`LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = item.node_id
+            ? sql`LEFT JOIN orchestration_v2_projection_nodes AS node
+          INDEXED BY orchestration_v2_projection_nodes_root_idx
+          ON node.node_id = item.node_id AND node.root_node_id IS NOT NULL
         LEFT JOIN orchestration_v2_projection_run_attempts AS attempt ON attempt.attempt_id = (
           SELECT attempt_id FROM orchestration_v2_projection_run_attempts
           WHERE run_id = item.run_id AND root_node_id = COALESCE(node.root_node_id, item.node_id)
