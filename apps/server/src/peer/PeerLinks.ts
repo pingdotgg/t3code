@@ -37,7 +37,13 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import { readTailscalePeerNames } from "@t3tools/tailscale";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import {
+  isLocalLoopbackHost,
+  isSharedAddressSpaceHost,
+  isTailnetHost,
+} from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -252,6 +258,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
 
   /** A fresh name for one link's token; the row records it. */
@@ -465,6 +472,33 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  // A peer may advertise only numeric addresses. Shared IPv4 is a lookup key,
+  // never the origin that receives the pairing code or the saved token.
+  const magicDnsOrigins = Effect.fn("PeerLinks.magicDnsOrigins")(function* (
+    urls: ReadonlyArray<string>,
+  ) {
+    const parsed = urls.flatMap((url) => URL.parse(url) ?? []);
+    const candidates = parsed.filter(
+      (url) => url.protocol === "http:" && isSharedAddressSpaceHost(url.hostname),
+    );
+    if (candidates.length === 0) return [];
+    const names = yield* readTailscalePeerNames.pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.orElseSucceed(() => new Map<string, string>()),
+    );
+    const seen = new Set(parsed.map((url) => url.origin));
+    const origins: string[] = [];
+    for (const url of candidates) {
+      const name = names.get(url.hostname);
+      if (name === undefined) continue;
+      url.hostname = name;
+      if (seen.has(url.origin)) continue;
+      seen.add(url.origin);
+      origins.push(url.origin);
+    }
+    return origins;
+  });
+
   /**
    * The addresses that answer as `environmentId`, in the order given, with
    * what the first one answered. Addresses this environment would not send
@@ -476,30 +510,36 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     name: string,
   ) {
-    const checked = yield* Effect.forEach(
-      urls,
-      (url) =>
-        Effect.gen(function* () {
-          const origin = yield* peerOrigin(url);
-          // Loopback is this machine, where anything may answer as the one picked.
-          if (isOwnLoopback(new URL(origin).hostname)) {
-            return yield* new PeerLinkError({
-              reason: "unreachable",
-              message: `${origin} is this machine, not ${name}.`,
-            });
-          }
-          const descriptor = yield* probe(origin);
-          if (descriptor.environmentId !== environmentId) {
-            return yield* new PeerLinkError({
-              reason: "unreachable",
-              message: `${origin} answered as another environment, ${descriptor.label}.`,
-              answeredAs: descriptor.label,
-            });
-          }
-          return { origin, descriptor };
-        }).pipe(Effect.result),
-      { concurrency: "unbounded" },
-    );
+    const check = (addresses: ReadonlyArray<string>) =>
+      Effect.forEach(
+        addresses,
+        (url) =>
+          Effect.gen(function* () {
+            const origin = yield* peerOrigin(url);
+            // Loopback is this machine, where anything may answer as the one picked.
+            if (isOwnLoopback(new URL(origin).hostname)) {
+              return yield* new PeerLinkError({
+                reason: "unreachable",
+                message: `${origin} is this machine, not ${name}.`,
+              });
+            }
+            const descriptor = yield* probe(origin);
+            if (descriptor.environmentId !== environmentId) {
+              return yield* new PeerLinkError({
+                reason: "unreachable",
+                message: `${origin} answered as another environment, ${descriptor.label}.`,
+                answeredAs: descriptor.label,
+              });
+            }
+            return { origin, descriptor };
+          }).pipe(Effect.result),
+        { concurrency: "unbounded" },
+      );
+    const checked = yield* check(urls);
+    if (!checked.some(Result.isSuccess)) {
+      const fallback = yield* magicDnsOrigins(urls);
+      checked.push(...(yield* check(fallback)));
+    }
     const matching = checked.flatMap((result) =>
       Result.isSuccess(result) ? [result.success] : [],
     );

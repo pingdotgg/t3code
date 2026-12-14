@@ -12,6 +12,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
@@ -193,6 +196,37 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
 
 export type ServedPeer = Effect.Success<ReturnType<typeof servePeer>>;
 
+const TAILSCALE_STATUS_JSON = JSON.stringify({
+  BackendState: "Running",
+  TUN: true,
+  Peer: {
+    box: { DNSName: "box.tailnet.ts.net.", TailscaleIPs: ["100.64.1.2"] },
+    other: { DNSName: "other.example.org.", TailscaleIPs: ["100.64.1.3"] },
+  },
+});
+
+const layerTailscale = Layer.succeed(
+  ChildProcessSpawner.ChildProcessSpawner,
+  ChildProcessSpawner.make(() =>
+    Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      }),
+    ),
+  ),
+);
+
 /**
  * The environment that links: its own database and secret store, reaching
  * peers over plain HTTP. Provide it to anything built on its links.
@@ -207,7 +241,7 @@ export const layerLinkingEnvironment = <E = never>(
   settings = ServerSettings.layerTest(),
 ) =>
   PeerMcpClient.layer.pipe(
-    Layer.provideMerge(PeerLinks.layer),
+    Layer.provideMerge(PeerLinks.layer.pipe(Layer.provide(layerTailscale))),
     Layer.provideMerge(settings),
     Layer.provideMerge(database),
     Layer.provideMerge(secrets),

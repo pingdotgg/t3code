@@ -589,6 +589,47 @@ it.effect(
 );
 
 it.effect(
+  "links a picked machine through its MagicDNS name without trusting shared IPv4 addresses",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const a = yield* makeA(laptop).pipe(
+          Effect.provideService(PeerNameLookup.Resolver, {
+            concurrent: 1,
+            lookup: () => Promise.resolve(LOOPBACK),
+          }),
+        );
+        const pairing = yield* b.auth.issuePairingCredential();
+        const input = {
+          url: underName(b, "192.168.1.20"),
+          alternateUrls: [underName(b, "100.64.1.2")],
+          pairingCode: pairing.credential,
+          access: "auto",
+          expectedEnvironmentId: box.environmentId,
+        } as const;
+        const refused = yield* a.links
+          .link({
+            ...input,
+            alternateUrls: [underName(b, "100.64.1.3"), underName(b, "100.64.1.4")],
+          })
+          .pipe(Effect.flip);
+        expect(refused.message).toContain("plain http");
+        expect(yield* Ref.get(b.probes)).toBe(0);
+        const wrong = yield* a.links
+          .link({ ...input, expectedEnvironmentId: laptop.environmentId })
+          .pipe(Effect.flip);
+        expect(wrong.answeredAs).toBe(box.label);
+        expect(yield* linkedSessions(b)).toEqual([]);
+        const linked = yield* a.links.link(input);
+        expect(linked.urls).toEqual([underName(b, "box.tailnet.ts.net")]);
+        expect(yield* linkedSessions(b)).toHaveLength(1);
+        expect(yield* a.links.list).toMatchObject([{ status: "reachable", urls: linked.urls }]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
   "linking a picked machine skips an address that answers as another, and never signs in there",
   () =>
     Effect.scoped(

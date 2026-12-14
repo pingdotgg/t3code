@@ -310,6 +310,40 @@ export const readTailscaleStatus = readTailscaleOutput("status", ["status", "--j
   Effect.flatMap(parseTailscaleStatus),
 );
 
+const decodePeerStatus = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      BackendState: Schema.String,
+      TUN: Schema.Boolean,
+      Peer: Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          DNSName: Schema.optional(Schema.String),
+          TailscaleIPs: Schema.optional(Schema.Array(Schema.String)),
+        }),
+      ),
+    }),
+  ),
+);
+
+export const readTailscalePeerNames = readTailscaleOutput("status", ["status", "--json"]).pipe(
+  Effect.flatMap((json) =>
+    decodePeerStatus(json).pipe(
+      Effect.mapError((cause) => new TailscaleStatusParseError({ cause })),
+    ),
+  ),
+  Effect.map((status) => {
+    const names = new Map<string, string>();
+    if (status.BackendState !== "Running" || !status.TUN) return names;
+    for (const peer of Object.values(status.Peer)) {
+      const name = peer.DNSName?.toLowerCase().replace(/\.$/u, "");
+      if (!name || !/^(?:[a-z0-9-]+\.)+ts\.net$/u.test(name)) continue;
+      for (const ip of peer.TailscaleIPs ?? []) names.set(ip, name);
+    }
+    return names;
+  }),
+);
+
 const TailscaleExitNodeJson = Schema.Struct({
   ExitNodeStatus: Schema.optional(Schema.Struct({ Online: Schema.optional(Schema.Unknown) })),
   Peer: Schema.optional(
