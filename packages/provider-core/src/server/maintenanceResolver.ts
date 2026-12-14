@@ -935,10 +935,18 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
     yield* followOmarchyAccountDispatcher(configuredContext),
   );
   const capabilities = yield* resolveFollowedPackageManagedProviderMaintenance(definition, context);
+  // An npm global is named by its prefix, which its bin link and its own script share.
+  const npmPrefix = npmGlobalPrefixFromCommandPath(
+    context.realCommandPath,
+    definition.npmPackageName,
+  );
   return {
     ...capabilities,
     commandPath:
-      capabilities.commandPath ?? (yield* installationCommandPath(context.resolvedCommandPath)),
+      capabilities.commandPath ??
+      (npmPrefix
+        ? `npm-global:${normalizeCommandPath(npmPrefix)}`
+        : yield* installationCommandPath(context.resolvedCommandPath)),
   };
 });
 

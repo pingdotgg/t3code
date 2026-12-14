@@ -487,9 +487,14 @@ it.layer(
             lockKey: `npm-global:${normalizeCommandPath(tempDir)}`,
             env: providerEnv,
           },
-          // The link, not its target: an update can relink it to a new version folder.
-          commandPath: normalizeCommandPath(link),
+          commandPath: `npm-global:${normalizeCommandPath(tempDir)}`,
         });
+        // A server that runs the package's own script names the same installation.
+        const direct = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: NodeFS.realpathSync(link),
+          env: providerEnv,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(direct.commandPath).toBe(capabilities.commandPath);
       }),
   );
 
@@ -523,9 +528,7 @@ it.layer(
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
 
         expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
-        expect(capabilities.commandPath).toBe(
-          normalizeCommandPath(NodePath.join(tempDir, "bin", "package-tool")),
-        );
+        expect(capabilities.commandPath).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
       }),
   );
 
