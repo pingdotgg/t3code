@@ -62,6 +62,16 @@ it("indexes the spaces typed at the start of a user's lines, as the bubble shows
   expect(indexed("a  \n\t&Tab;b")).toEqual(["a", " \tb"]);
 });
 
+it("preserves leading spaces on quoted alert markers with inline content on the same line", () => {
+  expect(
+    searchableMessageSegments({
+      role: "user",
+      text: ">   [!TIP]*not alert*\n>   line 2",
+      streaming: false,
+    }),
+  ).toEqual(["  [!TIP]not alert", "   line 2"]);
+});
+
 it("excludes structured context chips without joining text across them", () => {
   expect(
     searchableMessageSegments({
