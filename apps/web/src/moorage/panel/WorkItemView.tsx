@@ -17,7 +17,14 @@ import { useState } from "react";
 import { PullRequestDetailTabBar } from "~/components/pullRequest/PullRequestDetailLayout";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { cn } from "~/lib/utils";
@@ -26,10 +33,10 @@ import { setFirstStart } from "../products/firstStart";
 import { stateVariant, type MilestoneView, type WorkRowView } from "../products/model";
 import { defaultCheckout, useCheckouts } from "../products/scope";
 import type { OpenMode } from "./openMode";
-import { itemKey, itemName, nextStep, timeAgo, type Action } from "./workItem";
+import { itemKey, itemName, linesToAgree, nextStep, timeAgo, type Action } from "./workItem";
 import { WorkItemActivity } from "./WorkItemActivity";
 import { WorkItemAround } from "./WorkItemAround";
-import { WorkItemOverview } from "./WorkItemOverview";
+import { Numbered, WorkItemOverview } from "./WorkItemOverview";
 
 const PRIORITY = { p0: "Urgent", p1: "High priority", p2: "Medium priority", p3: "Low priority" };
 
@@ -69,12 +76,12 @@ function OpenAs({
       <MenuTrigger
         render={<Button size="icon-xs" variant="ghost" />}
         aria-label={`Open as: ${label}`}
-        title="Open as"
       >
         <Icon />
       </MenuTrigger>
       <MenuPopup align="end">
         <MenuRadioGroup value={mode} onValueChange={(next) => onMode(next as OpenMode)}>
+          <MenuGroupLabel>Open as</MenuGroupLabel>
           {(Object.keys(MODES) as OpenMode[]).map((entry) => {
             const { label: name, icon: EntryIcon } = MODES[entry];
             return (
@@ -97,6 +104,7 @@ function NextStep({ row }: { readonly row: WorkRowView }) {
   const { handleNewThread } = useHandleNewThread();
   const checkout = defaultCheckout(useCheckouts(row.project), usePrimaryEnvironmentId());
   const { sentence, actions } = nextStep(row);
+  const agree = linesToAgree(row);
   const name = itemName(row);
   const act = (action: Action) => {
     if (action === "accept") return pretend(`Accepted ${name}`);
@@ -111,9 +119,25 @@ function NextStep({ row }: { readonly row: WorkRowView }) {
   return (
     <section
       aria-label="What happens next"
-      className="mt-4 flex min-h-11.5 flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border bg-muted/40 px-3 py-2.5"
+      className={cn(
+        "mt-4 flex min-h-11.5 flex-wrap gap-x-4 gap-y-2.5 rounded-lg border bg-muted/40 px-3 py-2.5",
+        agree.length === 0 ? "items-center" : "items-start",
+      )}
     >
-      <p className="min-w-48 flex-1 text-sm">{sentence}</p>
+      <div className="min-w-48 flex-1 text-sm">
+        <p className={cn(agree.length > 0 && "pt-0.5")}>{sentence}</p>
+        {agree.length > 0 ? (
+          <>
+            <p className="mt-2.5 text-xs text-muted-foreground">
+              Accepting also agrees to {agree.length === 1 ? "this line" : "these lines"} of the
+              spec:
+            </p>
+            <div className="mt-1.5">
+              <Numbered lines={agree} />
+            </div>
+          </>
+        ) : null}
+      </div>
       {actions.length > 0 ? (
         <div className="flex shrink-0 gap-2">
           {actions.map((action, index) => {

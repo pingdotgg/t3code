@@ -22,6 +22,14 @@ export interface RequirementLinks {
   readonly later?: boolean;
 }
 
+/** One answer to a hard case that the requirements and acceptance lines leave open. */
+export interface SpecLine {
+  readonly text: string;
+  /** A person agrees to this line by accepting the item. At most three are. */
+  readonly agreed?: boolean;
+  readonly proof?: Proof;
+}
+
 export interface WorkEvent {
   readonly kind:
     | "filed"
@@ -29,6 +37,7 @@ export interface WorkEvent {
     | "started"
     | "pull-request"
     | "note"
+    | "spec"
     | "merged"
     | "on-dev"
     | "released"
@@ -40,6 +49,8 @@ export interface WorkEvent {
   readonly words?: string;
   readonly thread?: string;
   readonly pullRequest?: number;
+  /** A changed spec line; the event's words say why. */
+  readonly specLine?: { readonly number: number; readonly was: string; readonly now: string };
 }
 
 export interface WorkRecord {
@@ -48,6 +59,10 @@ export interface WorkRecord {
   /** What a Bug looks like when it happens. */
   readonly picture?: SamplePicture;
   readonly proof?: Readonly<Record<number, Proof>>;
+  /** At most eight lines. Most items need none. */
+  readonly spec?: ReadonlyArray<SpecLine>;
+  /** Why a Proposed item will need a spec it doesn't have yet. */
+  readonly needsSpec?: string;
   readonly tasks?: ReadonlyArray<{ readonly title: string; readonly done: boolean }>;
   readonly requirementLinks?: Readonly<Record<number, RequirementLinks>>;
   readonly included?: ReadonlyArray<string>;
@@ -258,6 +273,15 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
   },
   123: {
     ask: { by: "Sam", words: "I'd like to know whether anybody looked." },
+    spec: [
+      {
+        text: "The owner sees how often a link was opened and when, never who opened it or from where.",
+        agreed: true,
+      },
+      { text: "Opening your own link doesn't count.", agreed: true },
+      { text: "Opening it again in the same browser within an hour counts once." },
+      { text: "A link that stopped working keeps its last count." },
+    ],
     feature: 120,
     events: [filed("Sam", 28, "Sharing without accounts")],
   },
@@ -293,6 +317,32 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
       1: { kind: "picture", picture: SHARED_TRIP },
       2: { kind: "commit", id: "7be91f4" },
     },
+    spec: [
+      {
+        text: "Visitors see places and dates, never costs, notes or contact details.",
+        agreed: true,
+        proof: { kind: "picture", picture: SHARED_TRIP },
+      },
+      {
+        text: "A trip has one working link; making a new one stops the old one.",
+        agreed: true,
+      },
+      {
+        text: "The week is 168 hours from creation, and the owner sees the end time.",
+        agreed: true,
+        proof: { kind: "commit", id: "7be91f4" },
+      },
+      { text: "Only the trip's owner can make a link or switch it off; other editors can't." },
+      {
+        text: "Ended, switched-off and invented links all show the same “This link doesn't work” page.",
+      },
+      { text: "A page already open gets nothing new once the link ends." },
+      {
+        text: "The link can't be guessed and never appears in logs.",
+        proof: { kind: "commit", id: "41c7d02" },
+      },
+      { text: "Deleting the trip ends its link." },
+    ],
     tasks: [
       { title: "Make and copy the link", done: true },
       { title: "End the link after a week", done: true },
@@ -329,6 +379,28 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
         words: "Links end after a week now. Next is switching one off.",
       },
       { kind: "pull-request", by: "Claude", hoursAgo: 5, pullRequest: 88 },
+      {
+        kind: "spec",
+        by: "Claude",
+        hoursAgo: 8,
+        specLine: {
+          number: 5,
+          was: "An ended link says when it ended.",
+          now: "Ended, switched-off and invented links all show the same “This link doesn't work” page.",
+        },
+        words: "A page of its own would tell a stranger that a guessed link exists.",
+      },
+      {
+        kind: "spec",
+        by: "Robin",
+        hoursAgo: 12,
+        specLine: {
+          number: 3,
+          was: "The week ends at midnight after seven days.",
+          now: "The week is 168 hours from creation, and the owner sees the end time.",
+        },
+        words: "Midnight is another moment for friends in another time zone.",
+      },
       { kind: "started", by: "Claude", hoursAgo: 22, thread: "Share links that end" },
       accepted("Robin", 23, "Yes, a week is right. Start with this one."),
       filed("Robin", 48, "Sharing without accounts"),
@@ -360,6 +432,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
   },
   137: {
     feature: 133,
+    needsSpec: "changes who can see a trip",
     events: [filed("Claude", 19, "Planning together")],
   },
 };

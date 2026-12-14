@@ -3,6 +3,7 @@ import type { WorkEvent } from "@t3tools/client-runtime/moorage-sample-work";
 import {
   CheckIcon,
   CircleCheckIcon,
+  ListChecksIcon,
   MessageSquareIcon,
   PlayIcon,
   PlusIcon,
@@ -27,6 +28,7 @@ const EVENTS: Record<WorkEvent["kind"], { icon: LucideIcon; title: (event: WorkE
       title: (event) => `Opened pull request ${event.pullRequest}`,
     },
     note: { icon: MessageSquareIcon, title: () => "Note" },
+    spec: { icon: ListChecksIcon, title: (event) => `Changed spec line ${event.specLine?.number}` },
     merged: {
       icon: PullRequestGlyph.merged,
       title: (event) => `Merged pull request ${event.pullRequest}`,
@@ -69,7 +71,16 @@ export function WorkItemActivity({ row }: { readonly row: WorkRowView }) {
                 </span>
               ) : null}
             </PullRequestMetaLine>
-            {event.words ? (
+            {event.specLine ? (
+              <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-sm leading-relaxed [&_dt]:text-xs [&_dt]:text-muted-foreground">
+                <dt>Was</dt>
+                <dd className="text-muted-foreground">{event.specLine.was}</dd>
+                <dt>Now</dt>
+                <dd>{event.specLine.now}</dd>
+                <dt>Why</dt>
+                <dd>{event.words}</dd>
+              </dl>
+            ) : event.words ? (
               <p className="mt-1.5 text-sm leading-relaxed">
                 {QUOTED.has(event.kind) ? `“${event.words}”` : event.words}
               </p>

@@ -56,6 +56,14 @@ export interface NextStep {
   readonly actions: ReadonlyArray<Action>;
 }
 
+/** The spec lines a person agrees to by accepting. The strip shows them beside Accept. */
+export const linesToAgree = ({ state, record }: WorkRowView) =>
+  state === "proposed" ? numbered(record.spec ?? []).filter((line) => line.agreed) : [];
+
+/** Lines with the numbers they keep wherever only some of them show. */
+export const numbered = <Line extends object>(lines: ReadonlyArray<Line>) =>
+  lines.map((line, index) => ({ ...line, number: index + 1 }));
+
 const lastEvent = (row: WorkRowView, kind: string) =>
   row.record.events?.find((event) => event.kind === kind);
 
@@ -75,8 +83,9 @@ function buildingSentence(row: WorkRowView) {
   const who = started
     ? `${started.by} is building it${started.thread ? ` in “${started.thread}”` : ""}`
     : "Being built";
-  const lines = row.detail?.acceptance.length ?? 0;
-  const proved = Object.keys(row.record.proof ?? {}).length;
+  const { proof = {}, spec = [] } = row.record;
+  const lines = (row.detail?.acceptance.length ?? 0) + spec.length;
+  const proved = Object.keys(proof).length + spec.filter((line) => line.proof).length;
   return lines === 0 ? who : `${who}, ${proved} of ${lines} proved`;
 }
 

@@ -9,6 +9,7 @@ export type {
   Proof,
   RequirementLinks,
   SamplePicture,
+  SpecLine,
   WorkEvent,
   WorkRecord,
 } from "./moorageSampleRecords.ts";
@@ -141,7 +142,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       ],
       acceptance: [
         "Given a trip, When its owner chooses Share, Then a link is copied and the trip says it is shared.",
-        "Given a link made eight days ago, When somebody opens it, Then it says the link has ended.",
+        "Given a link made eight days ago, When somebody opens it, Then it says that the link doesn't work.",
         "Given a link the owner switched off, When somebody opens it, Then it shows nothing of the trip.",
       ],
     },

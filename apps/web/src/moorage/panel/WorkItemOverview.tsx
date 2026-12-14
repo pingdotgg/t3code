@@ -3,13 +3,15 @@ import type {
   Proof,
   RequirementLinks,
   SamplePicture,
+  SpecLine,
 } from "@t3tools/client-runtime/moorage-sample-work";
-import { CircleCheckIcon, CircleDashedIcon } from "lucide-react";
+import { ChevronRightIcon, CircleCheckIcon, CircleDashedIcon, HandshakeIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { PullRequestSection } from "~/components/pullRequest/PullRequestSummaryTab";
 import { InlineButton } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
 import { cn } from "~/lib/utils";
 import { STATE_DOT, type WorkRowView } from "../products/model";
 import {
@@ -17,7 +19,9 @@ import {
   itemKey,
   itemName,
   itemsUnder,
+  linesToAgree,
   listed,
+  numbered,
   progressUnder,
   projectItem,
 } from "./workItem";
@@ -60,29 +64,40 @@ export function ItemLink({
   );
 }
 
-function Numbered({
+interface Line {
+  readonly number: number;
+  readonly text: string;
+}
+
+export function Numbered<Entry extends Line>({
   lines,
   under,
 }: {
-  readonly lines: ReadonlyArray<string>;
-  readonly under?: (number: number) => ReactNode;
+  readonly lines: ReadonlyArray<Entry>;
+  readonly under?: (line: Entry) => ReactNode;
 }) {
   return (
     <ol className="flex flex-col gap-3">
-      {lines.map((line, index) => (
-        <li key={line} className="flex items-baseline gap-3 text-sm leading-relaxed">
+      {lines.map((line) => (
+        <li
+          key={line.number}
+          value={line.number}
+          className="flex items-baseline gap-3 text-sm leading-relaxed"
+        >
           <span className="w-3 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
-            {index + 1}
+            {line.number}
           </span>
           <div className="min-w-0 flex-1">
-            {line}
-            {under?.(index + 1)}
+            {line.text}
+            {under?.(line)}
           </div>
         </li>
       ))}
     </ol>
   );
 }
+
+const texts = (lines: ReadonlyArray<string> = []) => numbered(lines.map((text) => ({ text })));
 
 function Bullets({ lines }: { readonly lines: ReadonlyArray<string> }) {
   return (
@@ -106,41 +121,54 @@ function Picture({ picture }: { readonly picture: SamplePicture }) {
 
 function ProofLine({
   proof,
+  agreed = false,
   pretend,
 }: {
   readonly proof: Proof | undefined;
+  /** Marks a spec line the person agreed to by accepting the item. */
+  readonly agreed?: boolean | undefined;
   readonly pretend: (title: string) => void;
 }) {
   const [shown, setShown] = useState(false);
-  if (!proof)
-    return (
-      <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-        <CircleDashedIcon aria-hidden className="size-3.5" />
-        Not proved yet
-      </span>
-    );
   return (
     <>
-      <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-        <CircleCheckIcon aria-hidden className="size-3.5 text-success-foreground" />
-        <span>
-          Proved by{" "}
-          {proof.kind === "picture" ? (
-            <InlineButton aria-expanded={shown} onClick={() => setShown(!shown)}>
-              a picture
-            </InlineButton>
-          ) : proof.kind === "commit" ? (
-            <InlineButton onClick={() => pretend(`Commit ${proof.id}`)}>
-              commit <span className="font-mono">{proof.id}</span>
-            </InlineButton>
-          ) : (
-            <InlineButton onClick={() => pretend(`Pull request ${proof.number}`)}>
-              pull request {proof.number}
-            </InlineButton>
-          )}
-        </span>
+      <span className="mt-0.5 flex flex-wrap items-center gap-x-4 text-xs text-muted-foreground">
+        {agreed ? (
+          <span className="flex items-center gap-1.5">
+            <HandshakeIcon aria-hidden className="size-3.5" />
+            <span>
+              Agreed<span className="sr-only"> when this was accepted</span>
+            </span>
+          </span>
+        ) : null}
+        {proof ? (
+          <span className="flex items-center gap-1.5">
+            <CircleCheckIcon aria-hidden className="size-3.5 text-success-foreground" />
+            <span>
+              Proved by{" "}
+              {proof.kind === "picture" ? (
+                <InlineButton aria-expanded={shown} onClick={() => setShown(!shown)}>
+                  a picture
+                </InlineButton>
+              ) : proof.kind === "commit" ? (
+                <InlineButton onClick={() => pretend(`Commit ${proof.id}`)}>
+                  commit <span className="font-mono">{proof.id}</span>
+                </InlineButton>
+              ) : (
+                <InlineButton onClick={() => pretend(`Pull request ${proof.number}`)}>
+                  pull request {proof.number}
+                </InlineButton>
+              )}
+            </span>
+          </span>
+        ) : (
+          <span className="flex items-center gap-1.5">
+            <CircleDashedIcon aria-hidden className="size-3.5" />
+            Not proved yet
+          </span>
+        )}
       </span>
-      {proof.kind === "picture" && shown ? <Picture picture={proof.picture} /> : null}
+      {proof?.kind === "picture" && shown ? <Picture picture={proof.picture} /> : null}
     </>
   );
 }
@@ -223,15 +251,60 @@ const ASK: Section = {
 const acceptance = (title: string): Section => ({
   title,
   draw: ({ row, pretend }) => {
-    const lines = row.detail?.acceptance ?? [];
+    const lines = texts(row.detail?.acceptance);
     return lines.length === 0 ? null : (
       <Numbered
         lines={lines}
-        under={(number) => <ProofLine proof={row.record.proof?.[number]} pretend={pretend} />}
+        under={({ number }) => <ProofLine proof={row.record.proof?.[number]} pretend={pretend} />}
       />
     );
   },
 });
+
+function Spec({ row, pretend }: ItemProps) {
+  const [open, setOpen] = useState(false);
+  const lines = numbered(row.record.spec ?? []);
+  const agreed = lines.filter((line) => line.agreed);
+  const builder = lines.filter((line) => !line.agreed);
+  const proof = (line: SpecLine) => (
+    <ProofLine proof={line.proof} agreed={line.agreed} pretend={pretend} />
+  );
+  // Lines still to agree to are beside Accept.
+  const shown = linesToAgree(row).length > 0 ? [] : agreed;
+  return (
+    <div className="flex flex-col gap-3">
+      {shown.length > 0 ? <Numbered lines={shown} under={proof} /> : null}
+      {builder.length > 0 ? (
+        <Collapsible open={open} onOpenChange={setOpen}>
+          <CollapsibleTrigger className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
+            {builder.length} {agreed.length > 0 ? "more " : ""}for the builder
+            <ChevronRightIcon
+              aria-hidden
+              className={cn("size-3.5 transition-transform", open && "rotate-90")}
+            />
+          </CollapsibleTrigger>
+          <CollapsiblePanel>
+            <div className="pt-3">
+              <Numbered lines={builder} under={proof} />
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
+      ) : null}
+    </div>
+  );
+}
+
+const SPEC: Section = {
+  title: "Spec",
+  draw: (item) => {
+    const { state, record } = item.row;
+    if (record.spec)
+      return linesToAgree(item.row).length === record.spec.length ? null : <Spec {...item} />;
+    return state === "proposed" && record.needsSpec ? (
+      <p className="text-sm text-muted-foreground">Needs a spec: {record.needsSpec}</p>
+    ) : null;
+  },
+};
 
 const TASKS: Section = {
   title: "Tasks",
@@ -261,11 +334,11 @@ const TASKS: Section = {
 const REQUIREMENTS: Section = {
   title: "Requirements",
   draw: ({ row, open }) => {
-    const lines = row.detail?.requirements ?? [];
+    const lines = texts(row.detail?.requirements);
     return lines.length === 0 ? null : (
       <Numbered
         lines={lines}
-        under={(number) => (
+        under={({ number }) => (
           <RequirementNote links={row.record.requirementLinks?.[number]} row={row} open={open} />
         )}
       />
@@ -300,6 +373,7 @@ const SECTIONS: Record<WorkRowView["kind"], ReadonlyArray<Section>> = {
     text("Why", (row) => row.detail?.problem),
     text("Outcome", (row) => row.detail?.purpose),
     acceptance("Acceptance"),
+    SPEC,
     TASKS,
     REQUIREMENTS,
     bullets("Not included", "notIncluded"),
@@ -320,6 +394,7 @@ const SECTIONS: Record<WorkRowView["kind"], ReadonlyArray<Section>> = {
     text("What should happen", (row) => row.detail?.purpose),
     text("Who it affects", (row) => row.record.affects),
     acceptance("Fixed when"),
+    SPEC,
     TASKS,
     REQUIREMENTS,
     approach("How it is fixed"),
