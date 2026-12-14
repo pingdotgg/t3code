@@ -330,8 +330,8 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
     return yield* buildInitialVibeProviderSnapshot(settings);
   }
   const probe = yield* probeVibeAppServer(settings, environment, probeCwd);
-  // Read after the probe: a usage refresh may have published a newer account while it ran.
-  const account = (yield* cachedAccount) ?? probe.account;
+  // The probe's own read is current; the cache only fills in when the probe could not read it.
+  const account = probe.account ?? (yield* cachedAccount);
   const models = providerModelsFromSettings(
     probe.models,
     settings.customModels,

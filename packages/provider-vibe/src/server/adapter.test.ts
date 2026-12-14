@@ -466,15 +466,18 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       Effect.gen(function* () {
         const methods: string[] = [];
         let configFails = true;
-        let signedIn = false;
-        const { withSpawner } = yield* fakeVibeProcess((method) => {
+        const probeSessions: unknown[] = [];
+        const { withSpawner } = yield* fakeVibeProcess((method, params) => {
           methods.push(method);
           if (method === "config/read") {
-            // A usage refresh publishes a newer account while the probe waits for this reply.
-            signedIn = !configFails;
             return configFails
               ? { error: { code: "internal_error", message: "Configuration unavailable" } }
               : { result: { config: {} } };
+          }
+          if (method === "session/start") probeSessions.push(params["kind"]);
+          if (method === "session/delete") probeSessions.push(params["sessionId"]);
+          if (method === "account/read") {
+            return { result: { account: { status: "ready", budget: { usagePercentage: 12 } } } };
           }
           return undefined;
         });
@@ -505,12 +508,18 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           settings,
           {},
           process.cwd(),
+          // An older cached sign-out must not override the probe's own account read.
           Effect.sync(() => ({
-            auth: { status: signedIn ? ("authenticated" as const) : ("unauthenticated" as const) },
+            auth: { status: "unauthenticated" as const },
             usageLimits: undefined,
           })),
         ).pipe(withSpawner);
-        expect(healthy).toMatchObject({ status: "ready", auth: { status: "authenticated" } });
+        expect(healthy).toMatchObject({
+          status: "ready",
+          auth: { status: "authenticated" },
+          usageLimits: { windows: [{ usedPercent: 12 }] },
+        });
+        expect(probeSessions).toEqual(["ephemeral", "native-session"]);
         expect(methods).toEqual([
           "initialize",
           "config/read",
@@ -518,6 +527,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           "config/read",
           "session/start",
           "account/read",
+          "identity/read",
           "session/delete",
         ]);
       }),

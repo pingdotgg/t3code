@@ -298,7 +298,7 @@ const unconfirmedStart = (cause?: VibeAppServerError.VibeAppServerError) =>
   unconfirmed("Vibe did not confirm the turn start", cause);
 
 interface AdoptionEvent {
-  readonly replay: Effect.Effect<void>;
+  readonly replay: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly sessionId?: string | undefined;
   readonly startedTurnId?: string | undefined;
   readonly historyEntryId?: string | undefined;
@@ -1082,10 +1082,14 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
                     Effect.flatMap((settled) =>
                       settled
                         ? Effect.void
-                        : Deferred.fail(
-                            termination,
-                            adapterError("Could not settle an untracked Vibe callback."),
-                          ).pipe(Effect.asVoid),
+                        : Effect.suspend(() => {
+                            const unsettled = adapterError(
+                              "Could not settle an untracked Vibe callback.",
+                            );
+                            return Deferred.fail(termination, unsettled).pipe(
+                              Effect.andThen(Effect.fail(unsettled)),
+                            );
+                          }),
                     ),
                   ),
             ),
@@ -1722,7 +1726,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           Effect.onError(() => {
             return Effect.gen(function* () {
               if (connection.attachedSessionId !== undefined) {
-                for (const event of adoption.notifications) yield* event.replay;
+                for (const event of adoption.notifications) yield* Effect.ignore(event.replay);
                 state.adoptingThread = undefined;
                 return;
               }
@@ -1814,6 +1818,18 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const message = yield* prepareTurnMessage(
         turnInput.resume ? ProviderAdapter.RESUME_PROMPT : turnInput.message.text,
         turnInput.message.attachments,
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: VIBE_PROVIDER,
+              threadId: turnInput.threadId,
+              providerThreadId: turnInput.providerThread.id,
+              runId: turnInput.runId,
+              cause,
+              refusedBeforePrompt: true,
+            }),
+        ),
       );
       const modelAlias = resolveVibeModelId(turnInput.modelSelection.model);
       const modelWriteRejected = (cause: unknown) =>
@@ -2199,6 +2215,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       for (const entry of historyEntries) {
         const role = entry["role"];
         if (entry["type"] !== "message" || (role !== "user" && role !== "assistant")) continue;
+        if (asRecord(entry["outcome"])?.["type"] === "discarded") continue;
         const display = asRecord(entry["userDisplayContent"]);
         if (
           role === "user" &&
