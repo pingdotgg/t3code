@@ -1,4 +1,8 @@
-import { OrchestratorMcpFailure, type ProjectId } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadImportInput,
+  type ProjectId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
@@ -33,12 +37,8 @@ export class HandoffImport extends Context.Service<
       readonly handoffId: string;
       readonly uploadOwner: string;
       readonly fenced: boolean;
-      readonly bundle: {
-        readonly attachmentId: string;
-        readonly branch: string | null;
-        readonly tip: string;
-        readonly snapshot: string;
-      };
+      readonly bundle: NonNullable<OrchestratorMcpThreadImportInput["bundle"]>;
+      readonly subagentBranches?: OrchestratorMcpThreadImportInput["subagentBranches"];
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
   }
 >()("t3/peer/handoff/HandoffImport") {}
@@ -86,6 +86,7 @@ const make = Effect.gen(function* () {
       const currentSettings = yield* settings.getSettings.pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the settings read error is not shown to the agent
             new OrchestratorMcpFailure({
               // Known pre-import failure: let the source thread fail cleanly instead of retrying forever.
               code: "invalid_request",
@@ -131,6 +132,7 @@ const make = Effect.gen(function* () {
           snapshot: input.bundle.snapshot,
           submodules,
           fenced: input.fenced,
+          extras: input.subagentBranches,
         })
         .pipe(
           Effect.mapError(

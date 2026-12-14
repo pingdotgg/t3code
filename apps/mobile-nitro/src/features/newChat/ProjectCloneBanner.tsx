@@ -87,11 +87,11 @@ export function ProjectCloneBanner(props: {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
           >
             {m(msg`Cloning ${{ name }}`)}
           </Text>
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {projectCloneProgressSummary(clone, m)}
           </Text>
         </View>
@@ -115,7 +115,7 @@ export function ProjectCloneBanner(props: {
         fontWeight="medium"
         color={foreground}
         numberOfLines={1}
-        iosRenderer="core-text"
+        iosRenderer="label"
       >
         {cancelled ? m(msg`Cancelled cloning ${{ name }}`) : m(msg`Failed to clone ${{ name }}`)}
       </Text>

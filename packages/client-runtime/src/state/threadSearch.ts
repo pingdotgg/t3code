@@ -13,10 +13,12 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   foldSearchQuery,
+  foldWords,
   messageSearchTokens,
   THREAD_OPEN_DEDUPE_MS,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -78,6 +80,20 @@ export interface ThreadSearchResultsState {
     readonly environmentId: EnvironmentId;
     readonly read: OrchestrationV2ThreadFamily;
   }>;
+}
+
+/**
+ * Local title filter for pickers that also show server title search results.
+ * Folds like the server search, so it keeps the older threads that search returned.
+ */
+export function threadTitleMatchesQuery(title: string, query: string): boolean {
+  // Locale-free like the server: Turkish casing would turn the folded "I" of "İ" into "ı".
+  const needle = foldSearchQuery(foldLatinDiacritics(query));
+  if (needle.length === 0) return true;
+  // An exact query ("fix sidebar") matches its words together; otherwise each word matches anywhere.
+  const words = needle.startsWith('"') ? [needle.slice(1, -1)] : needle.split(" ");
+  const folded = foldWords(foldLatinDiacritics(title));
+  return words.every((word) => folded.includes(word));
 }
 
 /**
@@ -287,6 +303,7 @@ export type ThreadSearchShell = Pick<
       | "pullRequests"
       | "linkedPullRequest"
       | "branchPullRequest"
+      | "issues"
     >
   >;
 
@@ -329,11 +346,8 @@ const subjectCache = new WeakMap<
   }
 >();
 
-function buildThreadSearchSubject(
-  thread: ThreadSearchShell,
-  projectTitle: string | null | undefined,
-  environmentLabel: string | null | undefined,
-): ThreadSearchSubject {
+/** A thread search subject's recency alone, for callers that rank without searching. */
+export function threadSearchRecency(thread: ThreadSearchShell) {
   const activityAt = getThreadSortTimestamp(thread, "updated_at");
   const localOpenedAt = localThreadOpens.get(`${thread.environmentId}:${thread.id}`) ?? 0;
   // This client's own latest open counts too: the server merged it, or has
@@ -350,6 +364,15 @@ function buildThreadSearchSubject(
           openedAt: localOpenedAt,
         }
       : (thread.opens ?? null);
+  return { activityAt: Number.isFinite(activityAt) ? activityAt : null, opens };
+}
+
+function buildThreadSearchSubject(
+  thread: ThreadSearchShell,
+  projectTitle: string | null | undefined,
+  environmentLabel: string | null | undefined,
+): ThreadSearchSubject {
+  const { activityAt, opens } = threadSearchRecency(thread);
   const untouchedAutomated =
     thread.latestUserMessageAt !== null &&
     thread.latestUserAuthoredMessageAt === null &&
@@ -361,7 +384,8 @@ function buildThreadSearchSubject(
     projectTitle: projectTitle ?? null,
     environmentLabel: environmentLabel ?? null,
     pullRequests: threadSearchPullRequests(thread),
-    activityAt: Number.isFinite(activityAt) ? activityAt : null,
+    ...(thread.issues?.length ? { issues: thread.issues } : {}),
+    activityAt,
     opens,
     ...(untouchedAutomated ? { untouchedAutomated: true } : {}),
     ...(thread.settledOverride === "settled" ? { settled: true } : {}),

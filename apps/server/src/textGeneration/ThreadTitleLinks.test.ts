@@ -9,7 +9,19 @@ import { SourceControlProviderError } from "@t3tools/contracts";
 import { resolveThreadTitleLinks } from "./ThreadTitleLinks.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 
-const layerRegistry = Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry);
+const layerRegistry = (
+  resolveLink: SourceControlProviderRegistry.SourceControlProviderRegistry["Service"]["resolveLink"],
+) =>
+  Layer.succeed(
+    SourceControlProviderRegistry.SourceControlProviderRegistry,
+    SourceControlProviderRegistry.SourceControlProviderRegistry.of({
+      resolveLink,
+      get: () => Effect.die("unused"),
+      resolveHandle: () => Effect.die("unused"),
+      resolve: () => Effect.die("unused"),
+      discover: Effect.succeed([]),
+    }),
+  );
 const encodeSubject = Schema.encodeSync(
   Schema.fromJsonString(Schema.Struct({ title: Schema.String, body: Schema.String })),
 );
@@ -22,26 +34,25 @@ it.effect(
       const result = yield* resolveThreadTitleLinks({
         cwd: "/tmp/project",
         message:
-          "https://docs.test/guide **HTTPS://forge.test/change/1**: [hTtPs://forge.test/change/1] HTTPS://forge.test/change/1#discussion HTTPS://forge.test/change/1?view=full `hTtPs://forge.test/change/2` hTtPs://forge.test/change/2. https://forge.test/change/3",
+          "https://docs.test/guide **HTTPS://forge.test/change/1**: 看看 https://forge.test/change/1。 https://forge.test/change/1，然后 （https://forge.test/change/1） [hTtPs://forge.test/change/1] HTTPS://forge.test/change/1#discussion HTTPS://forge.test/change/1?view=full `hTtPs://forge.test/change/2` hTtPs://forge.test/change/2. https://forge.test/change/3",
       }).pipe(
         Effect.provide(
-          layerRegistry({
-            resolveLink: ({ url, cwd }) =>
-              Effect.succeed(
-                url.host === "forge.test"
-                  ? Effect.sync(() => {
-                      expect(cwd).toBe("/tmp/project");
-                      calls.push(url.href);
-                      // Change 1 puts an emoji across each limit; change 2 ends one inside it.
-                      const pad = url.pathname.endsWith("/1") ? 0 : 1;
-                      return {
-                        title: `${"t".repeat(299 - pad)}🚀${"t".repeat(100)}`,
-                        body: `${"b".repeat(1_199 - pad)}🚀${"b".repeat(800)}`,
-                      };
-                    })
-                  : undefined,
-              ),
-          }),
+          layerRegistry(({ url, cwd }) =>
+            Effect.succeed(
+              url.host === "forge.test"
+                ? Effect.sync(() => {
+                    expect(cwd).toBe("/tmp/project");
+                    calls.push(url.href);
+                    // Change 1 puts an emoji across each limit; change 2 ends one inside it.
+                    const pad = url.pathname.endsWith("/1") ? 0 : 1;
+                    return {
+                      title: `${"t".repeat(299 - pad)}🚀${"t".repeat(100)}`,
+                      body: `${"b".repeat(1_199 - pad)}🚀${"b".repeat(800)}`,
+                    };
+                  })
+                : undefined,
+            ),
+          ),
         ),
       );
       expect(calls).toEqual(["https://forge.test/change/1", "https://forge.test/change/2"]);
@@ -69,25 +80,30 @@ it.effect("keeps lookup and driver failures out of generation and skips unlinked
     expect(
       yield* resolveThreadTitleLinks({ cwd: "/tmp", message: "https://forge.test/change/1" }),
     ).toContain("unavailable");
+    expect(
+      yield* resolveThreadTitleLinks({ cwd: "/tmp", message: "https://forge。test/change/1" }),
+    ).toBe("https://forge.test/change/1: unavailable");
+    expect(
+      yield* resolveThreadTitleLinks({ cwd: "/tmp", message: "https://forge。test\\change\\1" }),
+    ).toBe("https://forge.test/change/1: unavailable");
   }).pipe(
     Effect.provide(
-      layerRegistry({
-        resolveLink: ({ url }) =>
-          url.host === "broken.test"
-            ? Effect.die(new Error("driver failed to load"))
-            : url.host === "slow.test"
-              ? Effect.never
-              : Effect.succeed(
-                  Effect.fail(
-                    new SourceControlProviderError({
-                      provider: SourceControlProviderKind.make("unknown"),
-                      operation: "resolveLink",
-                      cwd: "/tmp",
-                      detail: "Unavailable",
-                    }),
-                  ),
+      layerRegistry(({ url }) =>
+        url.host === "broken.test"
+          ? Effect.die(new Error("driver failed to load"))
+          : url.host === "slow.test"
+            ? Effect.never
+            : Effect.succeed(
+                Effect.fail(
+                  new SourceControlProviderError({
+                    provider: SourceControlProviderKind.make("unknown"),
+                    operation: "resolveLink",
+                    cwd: "/tmp",
+                    detail: "Unavailable",
+                  }),
                 ),
-      }),
+              ),
+      ),
     ),
   ),
 );

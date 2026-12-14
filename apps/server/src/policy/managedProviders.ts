@@ -175,6 +175,7 @@ export const providerHostEnvironment = (
       configurable: true,
       get: () => environment.PATH ?? environment.Path ?? environment.path,
       set: (value) =>
+        // oxlint-disable-next-line eslint/no-setter-return -- the concise arrow body replaces the accessor with a data property on first write; the value it evaluates to is discarded by the setter
         Object.defineProperty(next, "PATH", {
           value,
           enumerable: true,

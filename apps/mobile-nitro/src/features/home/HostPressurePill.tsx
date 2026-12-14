@@ -5,6 +5,7 @@ import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
   hideHostPressure,
+  macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -173,7 +174,7 @@ export function HostPressurePill(props: {
             fontWeight="medium"
             color={theme.warningForeground}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ flex: 1, minWidth: 0 }}
           >
             {title}
@@ -339,7 +340,9 @@ function SingleMachineDetails(props: {
             </Text>
           ) : null}
           <Text fontSize={13} lineHeight={18} color={theme.muted}>
-            {kindExplanation(m, kind, pressure)}
+            {kind === "memory" && pressure?.macOSMemory
+              ? m(macOSMemoryMessage(pressure.macOSMemory, formatBytes))
+              : kindExplanation(m, kind, pressure)}
           </Text>
         </View>
       ))}
@@ -384,6 +387,11 @@ function MachinesDetails(props: {
               </Text>
             ) : null}
           </View>
+          {entry.kinds.includes("memory") && entry.pressure.macOSMemory ? (
+            <Text fontSize={13} lineHeight={18} color={theme.muted}>
+              {m(macOSMemoryMessage(entry.pressure.macOSMemory, formatBytes))}
+            </Text>
+          ) : null}
           <AgentRows entry={entry} onOpenThread={props.onOpenThread} />
         </View>
       ))}
@@ -464,7 +472,7 @@ function HostPressureAgentRow(props: {
         }}
         layout={{ flex: 1, minWidth: 0 }}
       >
-        <Text fontSize={13} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
+        <Text fontSize={13} color={theme.foreground} numberOfLines={1} iosRenderer="label">
           {name}
         </Text>
       </Pressable>

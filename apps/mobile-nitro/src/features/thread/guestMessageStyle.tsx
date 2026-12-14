@@ -16,7 +16,7 @@ export function GuestMessageName(props: { readonly name: string }) {
       fontWeight="medium"
       color={theme.request}
       numberOfLines={1}
-      iosRenderer="core-text"
+      iosRenderer="label"
       layout={{ marginRight: 4 }}
     >
       {props.name}

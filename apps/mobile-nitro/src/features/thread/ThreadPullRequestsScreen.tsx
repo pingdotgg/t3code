@@ -96,7 +96,7 @@ function LinkedPullRequestRow(props: {
             fontSize={12}
             color={theme.muted}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ flexShrink: 1 }}
           >
             {link.repository}
@@ -295,9 +295,10 @@ export function ThreadPullRequestsScreen() {
 
   const open = (link: ThreadPullRequestLink) => {
     if (thread === null) return;
-    navigation.replace("PullRequest", {
+    navigation.push("PullRequest", {
       environmentId: thread.environmentId,
       projectId: thread.projectId,
+      fromLinkedList: true,
       host: link.host,
       repository: link.repository,
       number: link.number,
