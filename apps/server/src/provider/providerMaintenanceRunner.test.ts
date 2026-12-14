@@ -606,6 +606,43 @@ describe("providerMaintenanceRunner", () => {
     ),
   );
 
+  it.effect("reports npm's system error instead of its log pointer", () =>
+    Effect.gen(function* () {
+      const { registry } = yield* makeRegistry();
+      const updater = yield* makeTestRunner(registry);
+
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+
+      assert.strictEqual(
+        result.providers[0]?.updateState?.message,
+        "Update command exited with code 243: npm error Error: EACCES: permission denied, rename '/usr/lib/node_modules/@openai/codex' -> '/usr/lib/node_modules/@openai/.codex-XCNbUSl9'",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({
+            stderr: [
+              "npm error code EACCES",
+              "npm error syscall rename",
+              "npm error path /usr/lib/node_modules/@openai/codex",
+              "npm error errno -13",
+              "npm error Error: EACCES: permission denied, rename '/usr/lib/node_modules/@openai/codex' -> '/usr/lib/node_modules/@openai/.codex-XCNbUSl9'",
+              "npm error     at async Object.rename (node:internal/fs/promises:1618:10)",
+              "npm error   code: 'EACCES',",
+              "npm error The operation was rejected by your operating system.",
+              "npm error If you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator.",
+              "npm error A complete log of this run can be found in: /home/dev/.npm/_logs/2026-12-14T19_11_24_091Z-debug-0.log",
+              "",
+            ].join("\n"),
+            code: 243,
+          })),
+        ),
+      ),
+    ),
+  );
+
   it.effect(
     "marks successful commands as unchanged when the refreshed provider is still outdated",
     () =>
