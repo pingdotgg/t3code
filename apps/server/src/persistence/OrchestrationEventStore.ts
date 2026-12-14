@@ -64,6 +64,7 @@ export class OrchestrationEventStore extends Context.Service<
           readonly ordinal?: number;
         }>;
         readonly payloadJson: string;
+        readonly packedNode: Statement.Statement<unknown> | undefined;
       },
       OrchestrationEventStoreError
     >;
@@ -486,7 +487,7 @@ const makeEventStore = Effect.gen(function* () {
     commandId: CommandId | undefined,
     prompts: Set<string> | undefined,
     ordinal?: Statement.Fragment,
-    skipUnchangedNode = false,
+    progress?: { skipUnchangedNode: boolean },
   ) {
     const subagent =
       event.type === "subagent.updated"
@@ -516,8 +517,14 @@ const makeEventStore = Effect.gen(function* () {
                 ) THEN json_set(${payloadJson}, '$.prompt', '', '$.promptSequence', CAST(${hint} AS INTEGER))
                 ELSE ${payloadJson} END`
         : sql`${payloadJson}`;
+    // A packed key needs a decoded comparison in the normal write transaction. Keep both
+    // the probe and this guard in the atomic batch so conversion cannot race a progress write.
+    const packedNode =
+      progress && event.type === "node.updated"
+        ? sql`SELECT 1 FROM history_nodes WHERE node_id = ${event.payload.id}`
+        : undefined;
     const compareNode =
-      skipUnchangedNode && event.type === "node.updated" ? event.payload.id : undefined;
+      progress?.skipUnchangedNode && event.type === "node.updated" ? event.payload.id : undefined;
     const statement = sql<{
       readonly sequence: number;
       readonly stores_full_prompt?: number;
@@ -560,11 +567,13 @@ const makeEventStore = Effect.gen(function* () {
         ${yield* encodeJson(metadataForV2Event(event))},
         2
       ${
-        compareNode === undefined
+        packedNode === undefined
           ? sql``
-          : sql`
+          : compareNode === undefined
+            ? sql`WHERE NOT EXISTS (${packedNode})`
+            : sql`
         FROM (SELECT ${storedPayload} AS payload) incoming
-        WHERE NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes
+        WHERE NOT EXISTS (${packedNode}) AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes
           WHERE node_id = ${compareNode} AND payload_json = incoming.payload)
       `
       }
@@ -574,7 +583,7 @@ const makeEventStore = Effect.gen(function* () {
           : sql`, json_type(payload_json, '$.promptSequence') IS NULL AS stores_full_prompt`
       }
     `;
-    return { statement, promptKey, hint, event, payloadJson };
+    return { statement, promptKey, hint, event, payloadJson, packedNode };
   });
 
   const appendAgentEvents: OrchestrationEventStore["Service"]["appendAgentEvents"] =
@@ -849,7 +858,9 @@ const makeEventStore = Effect.gen(function* () {
     appendProjectEvent,
     prepareProgressInsert: Effect.fnUntraced(
       function* (event, ordinal, skipUnchangedNode) {
-        return (yield* prepareInsert(event, undefined, undefined, ordinal, skipUnchangedNode))!;
+        return (yield* prepareInsert(event, undefined, undefined, ordinal, {
+          skipUnchangedNode: skipUnchangedNode === true,
+        }))!;
       },
       Effect.mapError(toPersistenceDecodeError("OrchestrationEventStore.prepareProgressInsert")),
     ),
