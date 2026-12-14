@@ -20,7 +20,6 @@ import {
   type GitPreparePullRequestThreadResult,
   type GitPullRequestRefInput,
   type VcsPullResult,
-  type VcsRemoveWorktreeInput,
   type GitResolvePullRequestResult,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
@@ -147,9 +146,7 @@ export class GitWorkflowService extends Context.Service<
       cwd: string,
       remoteName: string,
     ) => Effect.Effect<string | null, GitCommandError>;
-    readonly removeWorktree: (
-      input: VcsRemoveWorktreeInput,
-    ) => Effect.Effect<void, GitCommandError>;
+    readonly removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"];
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
     }) => Effect.Effect<void, GitCommandError>;
@@ -477,7 +474,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           "GitWorkflowService.autoPullDefaultBranch",
           cwd,
           Effect.gen(function* () {
-            const local = yield* git.statusDetailsLocal(cwd);
+            const local = yield* git.statusDetailsLocal(cwd, { includeNumstat: false });
             if (
               !local.isRepo ||
               local.branch !== expectedBranch ||

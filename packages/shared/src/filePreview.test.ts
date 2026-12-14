@@ -61,6 +61,15 @@ describe("workspace file previews", () => {
       "archive",
     );
   });
+  it("previews a .woff font that Chromium labels application/font-woff", () => {
+    expect(filePreviewKind({ name: "Inter.woff", mimeType: "application/font-woff" })).toBe("font");
+    expect(
+      filePreviewKind(
+        { name: "Inter.woff", mimeType: "application/font-woff" },
+        { richDocuments: false },
+      ),
+    ).toBe("unsupported");
+  });
   it.each([
     [
       "quarterly-report.DOCX",
@@ -149,6 +158,8 @@ describe("attachment preview classification", () => {
     [".npmignore", "", "text"],
     [".npmrc", "", "text"],
     [".prettierrc", "application/octet-stream", "text"],
+    [".bash_profile", "application/octet-stream", "text"],
+    [".zshenv", "", "text"],
     ["Containerfile", "", "text"],
     ["Jenkinsfile", "application/octet-stream", "text"],
     ["Procfile", "", "text"],
