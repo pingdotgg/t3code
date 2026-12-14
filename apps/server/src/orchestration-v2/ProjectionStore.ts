@@ -126,6 +126,7 @@ import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import {
   isFoldableTurnItemCandidate,
@@ -1016,6 +1017,17 @@ export interface ProjectionStoreV2Shape {
   readonly getCheckpointContext: (
     threadId: ThreadId,
   ) => Effect.Effect<ProjectionCheckpointContext, ProjectionStoreV2Error>;
+  readonly getCheckpointRestoreSnapshot: (
+    threadId: ThreadId,
+    worktreePath: string,
+  ) => Effect.Effect<
+    {
+      readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+      readonly paths: ReadonlySet<string> | null;
+    },
+    ProjectionStoreV2Error,
+    ProjectStore.ProjectStoreV2
+  >;
   readonly getCheckpointRefresh: (
     threadId: ThreadId,
     runId: RunId,
@@ -7956,54 +7968,48 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    // Keep file restore and single-thread reads on the same metadata schema.
+    const readCheckpointMetadata = Effect.fn("ProjectionStore.readCheckpointMetadata")(function* (
+      filter: Statement.Fragment,
+    ) {
+      const [runs, checkpointScopes, checkpoints] = yield* Effect.all([
+        sql`
+          SELECT run_id AS id, ordinal, status
+          FROM orchestration_v2_projection_runs
+          WHERE ${filter}
+          ORDER BY ordinal ASC
+        `,
+        sql`
+          SELECT scope_id AS id, run_id AS "runId", kind,
+            json_extract(payload_json, '$.cwd') AS cwd,
+            json_extract(payload_json, '$.label') AS label,
+            json_extract(payload_json, '$.repositoryPath') AS "repositoryPath"
+          FROM orchestration_v2_projection_checkpoint_scopes
+          WHERE ${filter}
+          ORDER BY ordinal_within_parent ASC, scope_id ASC
+        `,
+        sql`
+          SELECT scope_id AS "scopeId", run_id AS "runId",
+            ordinal_within_scope AS "ordinalWithinScope",
+            app_run_ordinal AS "appRunOrdinal", status,
+            json_extract(payload_json, '$.ref') AS ref
+          FROM orchestration_v2_projection_checkpoints
+          WHERE ${filter}
+          ORDER BY scope_id ASC, ordinal_within_scope ASC
+        `,
+      ]);
+      return yield* decodeCheckpointContext({ runs, checkpointScopes, checkpoints });
+    });
+
     const getCheckpointContext: ProjectionStoreV2Shape["getCheckpointContext"] = (threadId) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
-            const threads = yield* sql<{ readonly thread_id: string }>`
-            SELECT thread_id FROM orchestration_v2_projection_threads
-            WHERE thread_id = ${threadId} LIMIT 1
-          `;
-            if (threads.length === 0) {
-              return yield* new ProjectionStoreThreadNotFoundError({ threadId });
-            }
-            // Select checkpoint metadata only; diffs need neither transcripts nor large run/checkpoint JSON.
-            const [runs, checkpointScopes, checkpoints] = yield* Effect.all([
-              sql`
-              SELECT run_id AS id, ordinal, status
-              FROM orchestration_v2_projection_runs
-              WHERE thread_id = ${threadId}
-              ORDER BY ordinal ASC
-            `,
-              sql`
-              SELECT scope_id AS id, run_id AS "runId", kind,
-                json_extract(payload_json, '$.cwd') AS cwd,
-                json_extract(payload_json, '$.label') AS label,
-                json_extract(payload_json, '$.repositoryPath') AS "repositoryPath"
-              FROM orchestration_v2_projection_checkpoint_scopes
-              WHERE thread_id = ${threadId}
-              ORDER BY ordinal_within_parent ASC, scope_id ASC
-            `,
-              sql`
-              SELECT scope_id AS "scopeId", run_id AS "runId",
-                ordinal_within_scope AS "ordinalWithinScope",
-                app_run_ordinal AS "appRunOrdinal", status,
-                json_extract(payload_json, '$.ref') AS ref
-              FROM orchestration_v2_projection_checkpoints
-              WHERE thread_id = ${threadId}
-              ORDER BY scope_id ASC, ordinal_within_scope ASC
-            `,
-            ]);
-            return yield* decodeCheckpointContext({ runs, checkpointScopes, checkpoints });
+            yield* requireThread(threadId);
+            return yield* readCheckpointMetadata(sql`thread_id = ${threadId}`);
           }),
         )
-        .pipe(
-          Effect.mapError((cause) =>
-            isProjectionStoreThreadNotFoundError(cause)
-              ? cause
-              : new ProjectionStoreReadError({ threadId, cause }),
-          ),
-        );
+        .pipe(Effect.mapError(controlReadError(threadId)));
 
     const getCheckpointRefresh: ProjectionStoreV2Shape["getCheckpointRefresh"] = Effect.fn(
       "ProjectionStore.getCheckpointRefresh",
@@ -12379,6 +12385,68 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .withTransaction(readShellSnapshotRows(options))
         .pipe(Effect.mapError(shellSnapshotReadError), Effect.flatMap(decodeShellSnapshot));
 
+    const getCheckpointRestoreSnapshot: ProjectionStoreV2Shape["getCheckpointRestoreSnapshot"] =
+      Effect.fn("ProjectionStore.getCheckpointRestoreSnapshot")(
+        function* (threadId, worktreePath) {
+          const rows = yield* selectShellThreadRows();
+          const threads = yield* decodeShells(yield* readShellRows(rows));
+          const ids: ThreadId[] = [];
+          const paths = new Set<string>();
+          const projectIds = new Set<ProjectId>();
+          for (const [index, other] of threads.entries()) {
+            // Never use a mismatched payload id to look up another thread's bindings.
+            if (other.id !== rows[index]?.thread_id || other.deletedAt !== null) {
+              return yield* new ProjectionStoreReadError({ threadId: other.id });
+            }
+            // Only exact matches can be exempt. The caller checks their task and tool records.
+            if (other.id === threadId || other.worktreePath === worktreePath) continue;
+            ids.push(other.id);
+            if (other.worktreePath === null) projectIds.add(other.projectId);
+            else paths.add(other.worktreePath);
+          }
+          if (projectIds.size > 0) {
+            const projects = yield* ProjectStore.ProjectStoreV2;
+            for (const project of yield* projects.list({
+              projectIds: [...projectIds],
+              includeDeleted: true,
+            })) {
+              projectIds.delete(project.projectId);
+              paths.add(project.workspaceRoot);
+            }
+            if (projectIds.size > 0) return { threads, paths: null };
+          }
+          // Limit how many threads' histories we validate at once.
+          const batchSize = 128;
+          for (let start = 0; start < ids.length; start += batchSize) {
+            const batch = encodeIdList(ids.slice(start, start + batchSize));
+            const wanted = sql`(SELECT value FROM json_each(${batch}))`;
+            const metadata = yield* readCheckpointMetadata(sql`thread_id IN ${wanted}`);
+            for (const scope of metadata.checkpointScopes) paths.add(scope.cwd);
+            // A dangling binding must fail decoding, not disappear from the safety check.
+            const sessions = yield* sql<{ readonly payload_json: string | null }>`
+              SELECT session.payload_json
+              FROM orchestration_v2_projection_provider_session_bindings binding
+              LEFT JOIN orchestration_v2_projection_provider_sessions session
+                ON session.provider_session_id = binding.provider_session_id
+              WHERE binding.thread_id IN ${wanted}
+            `;
+            for (const row of sessions) {
+              const session = yield* decodeProviderSessionPayload(row.payload_json);
+              // Errored sessions can still stream. Shared sessions retain another thread's opening cwd.
+              if (
+                session.status !== "stopped" &&
+                !session.capabilities.sessions.supportsMultipleProviderThreadsPerSession
+              ) {
+                paths.add(session.cwd);
+              }
+            }
+          }
+          return { threads, paths };
+        },
+        (effect, threadId) =>
+          sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
+      );
+
     const listActiveSubagentThreadIds = Effect.fn("ProjectionStore.listActiveSubagentThreadIds")(
       function* () {
         const rows = yield* sql<{ readonly thread_id: string }>`
@@ -12733,6 +12801,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRunningTurnContext: readOnReader(getRunningTurnContext),
       getThreadProviderContext: readOnReader(getThreadProviderContext),
       getRuntimeResponseContext: readOnReader(getRuntimeResponseContext),
+      getCheckpointRestoreSnapshot: readOnReader(getCheckpointRestoreSnapshot),
       getCheckpointContext: readOnReader(getCheckpointContext),
       getCheckpointRefresh: readOnReader(getCheckpointRefresh),
       getCheckpointCaptureContext: readOnReader(getCheckpointCaptureContext),

@@ -9,10 +9,9 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
-import type * as ProjectStore from "./ProjectStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 
 const UNFINISHED_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running", "waiting"]);
 // Failed stays out: errored sessions can keep streaming into the worktree.
@@ -78,8 +77,10 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
             resolve(repository.worktreePath),
           )),
         ];
-        const shell = yield* projections.getShellSnapshot();
-        const threads = [...shell.threads, ...shell.archivedThreads];
+        const { threads, paths } = yield* projections
+          .getCheckpointRestoreSnapshot(thread.id, worktreePath)
+          .pipe(Effect.provideService(ProjectStore.ProjectStoreV2, projects));
+        if (paths === null) return false;
         const threadsById = new Map(threads.map((candidate) => [candidate.id, candidate]));
         const subagentAncestors = (candidate: OrchestrationV2ThreadShell) => {
           const ancestors: OrchestrationV2AppThread["id"][] = [];
@@ -100,15 +101,10 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           OrchestrationV2AppThread["id"],
           ReadonlyArray<OrchestrationV2ProviderThread>
         >();
-        const checkedPaths = new Set<string>();
         for (const otherThread of threads) {
-          if (otherThread.id === thread.id || otherThread.deletedAt !== null) continue;
+          if (otherThread.id === thread.id || otherThread.worktreePath !== worktreePath) continue;
           // An idle side chat that only answered questions never touched the shared worktree.
-          if (
-            otherThread.lineage.sideChat === true &&
-            otherThread.activeRunId === null &&
-            otherThread.worktreePath === worktreePath
-          ) {
+          if (otherThread.lineage.sideChat === true && otherThread.activeRunId === null) {
             const { turnItems } = yield* projections.getThreadRecords(
               otherThread.id,
               ["turnItems"],
@@ -123,7 +119,6 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           const ancestors = subagentAncestors(otherThread);
           // Native children can be runless; their completion lives on the parent's task record.
           if (
-            otherThread.worktreePath === worktreePath &&
             (STOPPED_SUBAGENT_STATUSES.has(otherThread.status) ||
               (nativeSubagent && otherThread.status === "idle" && other.runs.length === 0)) &&
             otherThread.activeRunId === null &&
@@ -193,37 +188,13 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
               }
             }
           }
-          const providerContext = yield* projections.getThreadProviderContext(otherThread.id);
-          const paths = [
-            otherThread.worktreePath,
-            ...other.checkpointScopes.map((candidate) => candidate.cwd),
-            // Errored sessions can still stream. Shared sessions retain another thread's opening cwd;
-            // turn worktrees and project roots are already covered here.
-            ...providerContext.providerSessions
-              .filter(
-                (session) =>
-                  session.status !== "stopped" &&
-                  !session.capabilities.sessions.supportsMultipleProviderThreadsPerSession,
-              )
-              .map((session) => session.cwd),
-          ].filter((value): value is string => value !== null);
-          if (otherThread.worktreePath === null) {
-            const project = yield* projects.get(otherThread.projectId, { includeDeleted: true });
-            if (Option.isNone(project)) return false;
-            paths.push(project.value.workspaceRoot);
+          return false;
+        }
+        for (const candidate of paths) {
+          const otherCwd = yield* resolve(candidate);
+          if (restored.some((folder) => contains(folder, otherCwd) || contains(otherCwd, folder))) {
+            return false;
           }
-          for (const candidate of paths) {
-            if (checkedPaths.has(candidate)) continue;
-            checkedPaths.add(candidate);
-            const otherCwd = yield* resolve(candidate);
-            if (
-              restored.some((folder) => contains(folder, otherCwd) || contains(otherCwd, folder))
-            ) {
-              shared = true;
-              break;
-            }
-          }
-          if (shared) break;
         }
       }
     }
