@@ -1667,7 +1667,17 @@ it.live(
         assert.include(missingSource.message, explicitSub);
         assert.notInclude(missingSource.message, "Move it away");
 
-        // 6. Unmounted/missing project root never wipes recorded entries on pruneStale.
+        // 6. A project root that cannot be scanned, or is gone, never wipes recorded entries.
+        if (!(yield* HostProcess.isWindows)) {
+          yield* fileSystem.chmod(project, 0o111);
+          const keptOnScanError = yield* taskFolders
+            .pruneStale(taskFolder.root)
+            .pipe(Effect.ensuring(fileSystem.chmod(project, 0o755).pipe(Effect.ignore)));
+          assert.deepEqual(
+            keptOnScanError?.repositories.map((entry) => entry.repositoryPath).toSorted(),
+            [explicitSub, liveSub].toSorted(),
+          );
+        }
         yield* fileSystem.remove(project, { recursive: true });
         const keptWhileUnmounted = yield* taskFolders.pruneStale(taskFolder.root);
         assert.deepEqual(

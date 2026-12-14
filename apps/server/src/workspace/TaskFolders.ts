@@ -56,7 +56,7 @@ import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
-import { discoverFolders, projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
+import { tryDiscoverFolders, projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
@@ -1944,12 +1944,13 @@ const make = Effect.gen(function* () {
         !explicit.has(path.resolve(repository.repositoryPath)),
     );
     if (candidates.length === 0) return taskFolder;
-    const discovered = new Set(
-      (yield* discoverFolders(taskFolder.projectRoot).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-      )).map((folder) => path.resolve(folder.path)),
+    const found = yield* tryDiscoverFolders(taskFolder.projectRoot).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
     );
+    // A scan that failed says nothing about which repositories the project still has.
+    const discovered =
+      found === null ? null : new Set(found.map((folder) => path.resolve(folder.path)));
     const dropped: Array<{
       readonly repository: TaskFolderRepository;
       readonly reason: "source-missing" | "undiscovered";
@@ -1958,6 +1959,7 @@ const make = Effect.gen(function* () {
       if (!(yield* isRepository(repository.repositoryPath))) {
         dropped.push({ repository, reason: "source-missing" });
       } else if (
+        discovered !== null &&
         !discovered.has(path.resolve(repository.repositoryPath)) &&
         (yield* linkedGitDir(repository)) === null
       ) {
