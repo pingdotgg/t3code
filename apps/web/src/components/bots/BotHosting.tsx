@@ -17,6 +17,7 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import {
@@ -25,9 +26,6 @@ import {
   type BotTransferPhase,
 } from "./botGuardrails.logic";
 
-const TRUSPHERE_HOST = "trusphere";
-
-/** Wizard step 2: which named server runs the bot. TruSphere stays visible but can't be picked yet. */
 export function BotHostChoice({
   environmentIds,
   environmentId,
@@ -41,52 +39,22 @@ export function BotHostChoice({
 }) {
   const gt = useGT();
   return (
-    <div className="space-y-2 px-3 py-4 sm:px-4">
-      <p id="bot-host-label" className="text-sm font-medium text-foreground">
+    <div className="flex items-center justify-end gap-2">
+      <label htmlFor="bot-host" className="text-sm text-muted-foreground">
         <T>Runs on</T>
-      </p>
-      <RadioGroup
-        aria-labelledby="bot-host-label"
-        value={environmentId}
-        onValueChange={(value) => {
-          if (typeof value === "string" && value !== TRUSPHERE_HOST) {
-            onChange(value as EnvironmentId);
-          }
-        }}
-      >
-        {environmentIds.map((id) => (
-          <label
-            key={id}
-            className="flex cursor-pointer items-start gap-3 rounded-lg border border-border/70 px-3 py-2.5 has-data-checked:border-ring"
-          >
-            <Radio value={id} className="mt-0.5" />
-            <span className="min-w-0 space-y-0.5">
-              <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                <ServerIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                {gt`${{ server: labelById.get(id) ?? id }} (Local)`}
-              </span>
-              <span className="block text-xs font-normal text-muted-foreground">
-                <T>Answers while this server is on and connected.</T>
-              </span>
-            </span>
-          </label>
-        ))}
-        <label className="flex cursor-not-allowed items-start gap-3 rounded-lg border border-dashed border-border/70 px-3 py-2.5 opacity-70">
-          <Radio value={TRUSPHERE_HOST} disabled className="mt-0.5" />
-          <span className="min-w-0 space-y-0.5">
-            <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-              <CloudIcon aria-hidden className="size-3.5 text-muted-foreground" />
-              <T>TruSphere Always-On</T>
-            </span>
-            <span className="block text-xs font-normal text-muted-foreground">
-              <T>
-                Not available on this server yet. Create the bot here and move it from its Hosting
-                tab once always-on hosting is connected.
-              </T>
-            </span>
-          </span>
-        </label>
-      </RadioGroup>
+      </label>
+      <Select value={environmentId} onValueChange={(id) => id && onChange(id)}>
+        <SelectTrigger id="bot-host" aria-label={gt`Runs on`}>
+          <SelectValue>{labelById.get(environmentId) ?? environmentId}</SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          {environmentIds.map((id) => (
+            <SelectItem key={id} value={id}>
+              {labelById.get(id) ?? id}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
     </div>
   );
 }

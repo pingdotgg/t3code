@@ -46,6 +46,10 @@ it("uses the instance’s tool policy support even when it differs from the lega
   }
   expect(supportsBotToolPolicy({ driver: claude, supportsBotToolPolicy: false })).toBe(false);
   expect(supportsBotToolPolicy({ driver: claude })).toBe(true);
+  expect(botProviderAccess({ driver: claude }, "team")).toBe("fenced");
+  const unfencedClaude = { driver: claude, supportsBotToolPolicy: false };
+  expect(botProviderAccess(unfencedClaude, "team")).toBe("disabled");
+  expect(botProviderAccess(unfencedClaude, "personal")).toBe("owner-only");
 });
 
 describe("botToolAllowed", () => {
