@@ -63,6 +63,7 @@ export type VoiceRecordingContext = {
 };
 
 export type VoiceInputTarget = {
+  readonly audioAttachmentLimit?: number | null | undefined;
   readonly attachRecording?: VoiceRecordingHandler | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
@@ -80,6 +81,7 @@ export type VoiceInputSessionSnapshot = {
   readonly target: VoiceInputTarget | null;
   /** Wall-clock start of the current recording, so every view shows the same elapsed time. */
   readonly recordingStartedAt: number | null;
+  readonly nearRecordingLimit: boolean;
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
 };
@@ -133,6 +135,7 @@ export class VoiceInputSession {
     state: IDLE_VOICE_STATE,
     target: null,
     recordingStartedAt: null,
+    nearRecordingLimit: false,
     draftHadText: false,
   };
   private activity = SILENT_ACTIVITY;
@@ -194,6 +197,15 @@ export class VoiceInputSession {
         };
       },
       getMicrophoneId: chooseRecordingMicrophone,
+      getRecordingLimit: () => {
+        const maxBytes = this.target?.audioAttachmentLimit;
+        if (maxBytes == null) return null;
+        return {
+          maxBytes,
+          warn: () => this.publish({ ...this.snapshot, nearRecordingLimit: true }),
+          stop: () => void this.stop(),
+        };
+      },
       onLevel: (level: number) => {
         this.levelHistory.copyWithin(0, 1);
         this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
@@ -349,7 +361,7 @@ export class VoiceInputSession {
     this.levelHistory.fill(0);
     this.publishActivity(SILENT_ACTIVITY);
     const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
-    this.publish({ ...this.snapshot, target, draftHadText });
+    this.publish({ ...this.snapshot, target, draftHadText, nearRecordingLimit: false });
     return this.controller.start();
   }
 
@@ -523,6 +535,7 @@ const IDLE_SNAPSHOT: VoiceInputSessionSnapshot = {
   state: IDLE_VOICE_STATE,
   target: null,
   recordingStartedAt: null,
+  nearRecordingLimit: false,
   draftHadText: false,
 };
 const noSubscription = () => () => {};

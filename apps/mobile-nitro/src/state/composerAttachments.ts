@@ -18,7 +18,11 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
-import { encodeSpeechWav, voiceMessageDuration } from "@t3tools/shared/speech";
+import {
+  encodeSpeechWav,
+  speechWavSampleBudget,
+  voiceMessageDuration,
+} from "@t3tools/shared/speech";
 import {
   AuthOrchestrationOperateScope,
   type ChatFileAttachment,
@@ -506,22 +510,17 @@ export async function addVoiceRecording(input: {
   readonly existingCount: number;
 }): Promise<void> {
   if (input.signal.aborted) return;
-  const pcm = new Uint8Array(input.pcm);
-  if (!pcm.length || pcm.length % 2) {
+  const decoded = new Uint8Array(input.pcm);
+  if (!decoded.length || decoded.length % 2) {
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
       message: mNow(msg("This recording couldn’t be read. Try recording again.")),
     });
   }
-  const wav = encodeSpeechWav({ s16le: pcm });
-  const name = `recording-${Date.now()}.wav`;
+  // The recorder stops at the limit, but audio captured while it stops still has to fit.
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
-  if (wav.byteLength > limit) {
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      message: fileAttachmentTooLargeMessage(mNow(msg("Audio")), limit, mNow),
-    });
-  }
+  const wav = encodeSpeechWav({ s16le: decoded.subarray(0, speechWavSampleBudget(limit) * 2) });
+  const name = `recording-${Date.now()}.wav`;
   const id = randomUUID();
   const path = `composer-attachments/${id}-${name}`;
   await t3Platform().writeCacheFileBytes(path, wav.buffer);

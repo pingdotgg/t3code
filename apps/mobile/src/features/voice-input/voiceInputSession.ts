@@ -7,6 +7,7 @@ import {
   type VoiceInputPhase,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import { speechRecordingFull } from "@t3tools/shared/speech";
 
 import { m } from "../../i18n/messages";
 import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
@@ -25,6 +26,8 @@ export type VoiceInputTarget = {
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
   readonly recordingHandler?: VoiceRecordingHandler | null;
+  /** Largest WAV the recording handler accepts; recording stops once it is full. */
+  readonly recordingLimitBytes?: number | null;
 };
 
 export type VoiceInputSnapshot = {
@@ -276,6 +279,10 @@ export class VoiceInputSession {
     if (this.controller.currentState.phase !== "recording") return;
     const sample = this.dependencies.sampleRecording();
     if (!sample) return;
+    const limit = this.target?.recordingHandler ? this.target.recordingLimitBytes : null;
+    if (limit != null && speechRecordingFull(limit, sample.durationMillis)) {
+      void this.controller.stop();
+    }
 
     const level = normalizeVoiceInputDecibels(sample.metering);
     if (level !== 0 || this.audioLevels.some((sample) => sample !== 0)) {

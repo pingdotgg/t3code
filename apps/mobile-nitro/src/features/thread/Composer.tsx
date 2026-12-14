@@ -11,6 +11,7 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
@@ -795,6 +796,8 @@ export function Composer(props: {
               existingCount: keptAttachments.length,
             })
         : null,
+    recordingLimitBytes:
+      maxAudioBytes === undefined ? null : clampFileAttachmentUploadBytes(maxAudioBytes),
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
       const text = draftRef.current;

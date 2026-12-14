@@ -326,6 +326,7 @@ it("tests the selected model after download and preserves its transcript across 
           state: { phase: "idle", error: null, errorAction: null },
           preview: null,
           level: 0,
+          nearRecordingLimit: false,
           recordingStartedAt: null,
           draftHadText: false,
           preparing: false,

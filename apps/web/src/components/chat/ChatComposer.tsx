@@ -1,5 +1,5 @@
 import { copySnapshot } from "./copySnapshot";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { speechWavSampleBudget, voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -291,7 +291,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { ArrowRightIcon, BuildingIcon, Clock3Icon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation } from "../../lib/assistantCitationNavigation";
@@ -2264,13 +2264,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const acceptsAudio =
     !activePendingProgress &&
     fileStagingLimit !== null &&
+    speechWavSampleBudget(fileStagingLimit) > 0 &&
     multipleModelSelections === null &&
     selectedProviderStatus !== null &&
     selectedProviderStatus.models.some(
       (model) => model.slug === selectedModel && model.supportsAudioInput === true,
     );
   const speechInput = useEnvironmentSpeechInput({
-    acceptsAudio,
+    audioAttachmentLimit: acceptsAudio ? fileStagingLimit : null,
     attachAudio: async (wav) => {
       const { staged } = await stageComposerAttachments([recordingFile(wav)]);
       if (!staged) throw new Error(gt`Could not finish voice recording.`);
@@ -3297,12 +3298,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       ]
     : [];
+  const recordingLimitBannerItems: readonly ComposerBannerStackItem[] =
+    speechInput.nearRecordingLimit
+      ? [
+          {
+            id: "voice-recording-limit",
+            variant: "warning",
+            icon: <Clock3Icon />,
+            title: gt`Less than a minute left. Recording stops at the attachment limit.`,
+          },
+        ]
+      : [];
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems]
+      ? [...props.bannerItems, ...replyBannerItems, ...recordingLimitBannerItems]
       : [
           ...props.bannerItems,
           ...replyBannerItems,
+          ...recordingLimitBannerItems,
           {
             id: "managed-runtime-mode",
             variant: "warning",

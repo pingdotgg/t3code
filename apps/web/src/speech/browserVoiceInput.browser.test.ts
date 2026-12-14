@@ -5,7 +5,7 @@ import {
   EnvironmentId,
   type EnvironmentSpeechStatus,
 } from "@t3tools/contracts";
-import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
+import { decodeSpeechPcmRequest, encodeSpeechWav } from "@t3tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 
 import { stubGlobal } from "../../test/render";
@@ -191,6 +191,39 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   await vi.waitFor(() => expect(microphone.stopTrack).toHaveBeenCalledTimes(2));
   expect(requests).toHaveLength(2);
   expect(platform.recorder.uri).toBeNull();
+});
+
+it("warns once and stops a voice message on the last whole sample that fits", async () => {
+  using microphone = capture();
+  const warn = vi.fn();
+  const stop = vi.fn();
+  const platform = createBrowserPcmCapture(
+    {
+      getMicrophoneId: () => "",
+      getRecordingLimit: () => ({ maxBytes: 44 + 60 * 32_000 + 1, warn, stop }),
+      onLevel() {},
+      onError() {},
+    },
+    async () => ({ locale: "en", transcribe: async () => "" }),
+  );
+  await platform.recorder.prepareToRecordAsync(new AbortController().signal);
+  platform.recorder.record();
+  microphone.feed(new Float32Array(1));
+  expect(warn).toHaveBeenCalledOnce();
+  expect(stop).not.toHaveBeenCalled();
+  microphone.feed(new Float32Array(60 * 16_000));
+  // The worklet can flush more samples while the stop message is in flight.
+  microphone.feed(new Float32Array(10));
+  expect(warn).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+  await platform.recorder.stop();
+  const uri = platform.recorder.uri!;
+  try {
+    const samples = new Float32Array(await (await fetch(uri)).arrayBuffer());
+    expect(encodeSpeechWav(samples).byteLength).toBe(44 + 60 * 32_000);
+  } finally {
+    platform.deleteRecording(uri);
+  }
 });
 
 it("streams the opening audio in order when the destination becomes ready during capture", async () => {
