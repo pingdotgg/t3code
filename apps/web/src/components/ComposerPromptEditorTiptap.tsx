@@ -191,6 +191,8 @@ export interface ComposerPromptEditorHandle {
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (clipboardData: DataTransfer) => boolean;
+  /** Edits the text at the caret as typing would: a path before a space stays text, not a chip. */
+  replaceTextBeforeCaret: (expected: string, replacement: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
@@ -2438,6 +2440,24 @@ function ComposerPromptEditorTiptapInner(
             view.state.tr.setSelection(end).insertText(text),
             "paste",
           ).scrollIntoView(),
+        );
+        return true;
+      },
+      replaceTextBeforeCaret: (expected, replacement) => {
+        if (!editor?.isEditable) return false;
+        const { view } = editor;
+        const { $from, empty } = view.state.selection;
+        const start = $from.parentOffset - expected.length;
+        if (
+          !empty ||
+          start < 0 ||
+          $from.parent.textBetween(start, $from.parentOffset, undefined, "\uFFFC") !== expected
+        ) {
+          return false;
+        }
+        view.focus();
+        view.dispatch(
+          view.state.tr.insertText(replacement, $from.start() + start, $from.pos).scrollIntoView(),
         );
         return true;
       },

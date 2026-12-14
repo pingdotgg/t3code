@@ -37,6 +37,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
         focusAt: vi.fn(),
         focusAtEnd: vi.fn(),
         pasteAtCodeBlockEnd: () => false,
+        replaceTextBeforeCaret: () => false,
         readSelectionRange: () => ({ start: prompt.length, end: prompt.length }),
         captureAttachmentInsertion: () => undefined,
         requestCitationComment: vi.fn(),

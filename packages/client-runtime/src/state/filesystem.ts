@@ -30,7 +30,7 @@ import {
   hasTrailingPathSeparator,
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
-  preferredPathSeparator,
+  isWindowsPlatform,
 } from "./projects.ts";
 import {
   createEnvironmentQueryAtomFamily,
@@ -83,11 +83,13 @@ export function getFilesystemBrowsePath(query: string, platform = "", enabled = 
   const isBrowsing = enabled && isFilesystemBrowseQuery(query, platform);
   // A bare drive has no separator, so it would otherwise filter its own listing by "D:".
   const browseQuery = /^[a-zA-Z]:$/.test(query) ? `${query}\\` : collapsePosixRoot(query, platform);
-  const directoryPath = isBrowsing ? getBrowseDirectoryPath(browseQuery) : "";
+  // `~/` names no OS. Where it is known to be POSIX, a backslash is part of a name, as in `/a\b`.
+  const home =
+    browseQuery.startsWith("~/") && platform !== "" && !isWindowsPlatform(platform) ? "~" : "";
+  const splitQuery = browseQuery.slice(home.length);
+  const directoryPath = isBrowsing ? `${home}${getBrowseDirectoryPath(splitQuery)}` : "";
   const filterQuery =
-    isBrowsing && !hasTrailingPathSeparator(browseQuery)
-      ? getBrowseLeafPathSegment(browseQuery)
-      : "";
+    isBrowsing && !hasTrailingPathSeparator(splitQuery) ? getBrowseLeafPathSegment(splitQuery) : "";
   const parentPath = isBrowsing ? getBrowseParentPath(directoryPath) : null;
 
   return {
@@ -125,7 +127,7 @@ export function composerBrowseEntries(
 ): ReadonlyArray<ComposerBrowseEntry> {
   const { directoryPath, filterQuery } = getFilesystemBrowsePath(query, platform);
   const lowerPrefix = filterQuery.normalize("NFC").toLowerCase();
-  const separator = preferredPathSeparator(directoryPath);
+  const separator = directoryPath.slice(-1);
   // An open folder leads with itself, so it can be inserted. A root has no name to link.
   const openFolder: ReadonlyArray<ComposerBrowseEntry> =
     filterQuery === "" && !hasTrailingPathSeparator(listing.parentPath)

@@ -118,6 +118,13 @@ describe("filesystem browse model", () => {
       ["pac docs", "directory", null],
       ["pacman.conf", "file", null],
     ]);
+    // On POSIX a backslash is part of a name under `~/` too; on Windows it separates folders.
+    expect(rows("~/a\\b", "/home/me", [["a\\b", "directory"]])).toEqual([
+      ["a\\b", "directory", "~/a\\b/"],
+    ]);
+    expect(rows("~/a\\b", "C:\\Users\\me\\a", [["bin", "directory"]], "windows")).toEqual([
+      ["bin", "directory", "~/a\\bin\\"],
+    ]);
     // An older server sends folders without a kind, hidden ones included.
     expect(rows("/etc/", "/etc", [[".git"], ["ssl"]])).toEqual([
       [".", "directory", null],
