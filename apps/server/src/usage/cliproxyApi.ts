@@ -496,8 +496,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ),
       Effect.mapError(toSourceError),
     );
-    const version: ManagementVersion = listed.version;
-    return { version, files: (yield* decodeAuthFiles(listed.response)).files };
+    return { version: listed.version, files: (yield* decodeAuthFiles(listed.response)).files };
   });
 
   // Older hubs lack this endpoint; the account then counts for every model of its driver.
