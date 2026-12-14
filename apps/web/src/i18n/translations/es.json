@@ -23483,5 +23483,12 @@
   "1b8cfc667adcf52e": "Restablecer abrir los hilos en tu último mensaje",
   "e49e4b1059a2797c": "desplazamiento posición anclar saltar abajo final último mensaje respuesta inicio leer",
   "f2e105ed82b1ed6f": "Cargando elementos omitidos…",
-  "6b499328e2821246": "Cargar elementos omitidos"
+  "6b499328e2821246": "Cargar elementos omitidos",
+  "2fb6310fd5b5565b": "Los nuevos worktrees van en una carpeta junto a cada proyecto, como ~/dev/app.worktrees para ~/dev/app. Los worktrees existentes se quedan donde están.",
+  "878c42c85069555c": "Colocación de los worktrees",
+  "4a77f2d52ec96662": "Junto a cada proyecto",
+  "563a0beb4a272ad9": "Carpeta compartida",
+  "99780ba5bbe96ce0": "Carpeta compartida",
+  "70cb92254f4a9642": "Junto a cada proyecto",
+  "097d07618e64477f": "worktree colocación junto a cada proyecto carpeta compartida"
 }

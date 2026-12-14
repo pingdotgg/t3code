@@ -184,6 +184,12 @@ describe("ReviewService", () => {
 
       assert.strictEqual((yield* review(projectRoot, [projectRoot])).cwd, projectRoot);
       assert.strictEqual((yield* review(projectChild, [projectRoot])).cwd, projectChild);
+      const beside = `${projectRoot}.worktrees/feature`;
+      yield* fs.makeDirectory(beside, { recursive: true });
+      yield* Effect.addFinalizer(() =>
+        fs.remove(`${projectRoot}.worktrees`, { recursive: true }).pipe(Effect.ignore),
+      );
+      assert.strictEqual((yield* review(beside, [projectRoot])).cwd, beside);
       const dottedChild = `${projectRoot}/..feature`;
       yield* fs.makeDirectory(dottedChild);
       assert.strictEqual((yield* review(dottedChild, [projectRoot])).cwd, dottedChild);

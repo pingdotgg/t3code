@@ -23320,5 +23320,12 @@
   "1b8cfc667adcf52e": "Återställ öppna trådar vid ditt senaste meddelande",
   "e49e4b1059a2797c": "rulla position ankare hoppa botten slut senaste meddelande svar början läsa",
   "f2e105ed82b1ed6f": "Läser in överhoppade objekt…",
-  "6b499328e2821246": "Läs in överhoppade objekt"
+  "6b499328e2821246": "Läs in överhoppade objekt",
+  "2fb6310fd5b5565b": "Nya worktrees hamnar i en mapp bredvid varje projekt, till exempel ~/dev/app.worktrees för ~/dev/app. Befintliga worktrees ligger kvar där de är.",
+  "878c42c85069555c": "Placering av worktrees",
+  "4a77f2d52ec96662": "Bredvid varje projekt",
+  "563a0beb4a272ad9": "Delad mapp",
+  "99780ba5bbe96ce0": "Delad mapp",
+  "70cb92254f4a9642": "Bredvid varje projekt",
+  "097d07618e64477f": "worktree placering bredvid varje projekt delad mapp"
 }

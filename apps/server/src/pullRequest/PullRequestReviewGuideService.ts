@@ -22,6 +22,7 @@ import {
   type PullRequestStack,
   type RepositoryIdentity,
   type ThreadPullRequestKey,
+  type WorktreePlacement,
 } from "@t3tools/contracts";
 import type { ReviewGuideStackLayer } from "@t3tools/provider-core/server/textGeneration";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
@@ -36,7 +37,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import { resolveWorktreesDirectory, siblingWorktreesDirectory } from "../worktreesDirectory.ts";
 import { PATCH_RENDER_PREFIX_ARGS } from "../vcs/GitVcsDriverCore.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
@@ -151,14 +152,20 @@ const make = Effect.gen(function* () {
     headSha: string,
     stack: PullRequestStack | null,
     runId: string,
-    worktreesDirectory: string,
+    worktreeSettings: {
+      readonly worktreePlacement: WorktreePlacement;
+      readonly worktreesDirectory: string;
+    },
   ) {
-    const checkoutParent = resolveWorktreesDirectory(
-      worktreesDirectory,
-      config.worktreesDir,
-      paths,
-      yield* HostProcess.HomeDirectory,
-    );
+    const checkoutParent =
+      worktreeSettings.worktreePlacement === "project"
+        ? siblingWorktreesDirectory(workspaceRoot, paths)
+        : resolveWorktreesDirectory(
+            worktreeSettings.worktreesDirectory,
+            config.worktreesDir,
+            paths,
+            yield* HostProcess.HomeDirectory,
+          );
     if (checkoutParent === null) {
       return yield* new PullRequestOperationError({
         operation: "generateReviewGuide",
@@ -427,7 +434,7 @@ const make = Effect.gen(function* () {
       headSha,
       stack,
       runId,
-      settings.worktreesDirectory,
+      settings,
     ).pipe(
       Effect.flatMap((checkout) =>
         Effect.all(

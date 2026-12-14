@@ -23179,5 +23179,12 @@
   "1b8cfc667adcf52e": "Reset open threads at your last message to default",
   "e49e4b1059a2797c": "scroll position anchor jump bottom end last message reply start reading",
   "f2e105ed82b1ed6f": "Loading skipped items…",
-  "6b499328e2821246": "Load skipped items"
+  "6b499328e2821246": "Load skipped items",
+  "2fb6310fd5b5565b": "New worktrees go in a folder next to each project, such as ~/dev/app.worktrees for ~/dev/app. Existing worktrees stay where they are.",
+  "878c42c85069555c": "Worktree placement",
+  "4a77f2d52ec96662": "Beside each project",
+  "563a0beb4a272ad9": "Shared folder",
+  "99780ba5bbe96ce0": "Shared folder",
+  "70cb92254f4a9642": "Beside each project",
+  "097d07618e64477f": "worktree placement beside next to each project shared folder"
 }

@@ -60,6 +60,7 @@ export function WorktreesDirectoryRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(["worktreesDirectory"]);
+  const placementMixed = useScopedSettingsMixed(["worktreePlacement"]);
   const edited = useRef(false);
   const draft = useRef("");
   if (
@@ -70,44 +71,97 @@ export function WorktreesDirectoryRow() {
   )
     return null;
   const scopeKey = targets.map((target) => target.environmentId).join(",");
+  const supportsPlacement = connectedEnvironments.every(
+    (environment) => environment.serverConfig?.environment.capabilities.worktreePlacement === true,
+  );
+  const besideProject =
+    supportsPlacement && !placementMixed && settings.worktreePlacement === "project";
+
+  const folderInput = (
+    <Input
+      key={`${scopeKey}:${mixed}:${settings.worktreesDirectory}`}
+      aria-label={gt`Worktree location`}
+      autoCapitalize="none"
+      spellCheck={false}
+      placeholder={mixed ? gt`Mixed` : gt`Default`}
+      defaultValue={mixed ? "" : settings.worktreesDirectory}
+      onFocus={(event) => {
+        draft.current = event.target.value;
+      }}
+      onChange={(event) => {
+        edited.current = true;
+        draft.current = resolvePastedPath(draft.current, event.target.value);
+        event.target.value = draft.current;
+      }}
+      onBlur={(event) => {
+        const value = event.target.value.trim();
+        if (edited.current && (mixed || value !== settings.worktreesDirectory))
+          updateSettings({ worktreesDirectory: value });
+        edited.current = false;
+      }}
+    />
+  );
 
   return (
     <SettingsRow
       {...setting("storage-worktrees-location")}
-      description={gt`Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.`}
+      description={
+        besideProject
+          ? gt`New worktrees go in a folder next to each project, such as ~/dev/app.worktrees for ~/dev/app. Existing worktrees stay where they are.`
+          : gt`Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.`
+      }
       serverScoped
-      settingKeys={["worktreesDirectory"]}
+      settingKeys={
+        supportsPlacement ? ["worktreePlacement", "worktreesDirectory"] : ["worktreesDirectory"]
+      }
       resetAction={
-        mixed || settings.worktreesDirectory !== "" ? (
+        mixed ||
+        settings.worktreesDirectory !== "" ||
+        (supportsPlacement && (placementMixed || settings.worktreePlacement !== "shared")) ? (
           <SettingResetButton
             ariaLabel={gt`Reset worktree location to default`}
-            onClick={() => updateSettings({ worktreesDirectory: "" })}
+            onClick={() =>
+              updateSettings({
+                worktreesDirectory: "",
+                ...(supportsPlacement ? { worktreePlacement: "shared" } : {}),
+              })
+            }
           />
         ) : null
       }
       control={
-        <Input
-          key={`${scopeKey}:${mixed}:${settings.worktreesDirectory}`}
-          aria-label={gt`Worktree location`}
-          autoCapitalize="none"
-          spellCheck={false}
-          placeholder={mixed ? gt`Mixed` : gt`Default`}
-          defaultValue={mixed ? "" : settings.worktreesDirectory}
-          onFocus={(event) => {
-            draft.current = event.target.value;
-          }}
-          onChange={(event) => {
-            edited.current = true;
-            draft.current = resolvePastedPath(draft.current, event.target.value);
-            event.target.value = draft.current;
-          }}
-          onBlur={(event) => {
-            const value = event.target.value.trim();
-            if (edited.current && (mixed || value !== settings.worktreesDirectory))
-              updateSettings({ worktreesDirectory: value });
-            edited.current = false;
-          }}
-        />
+        supportsPlacement ? (
+          <div className="flex flex-col items-end gap-2">
+            <Select
+              value={placementMixed ? null : settings.worktreePlacement}
+              onValueChange={(next) => {
+                if (next === "shared" || next === "project")
+                  updateSettings({ worktreePlacement: next });
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Worktree placement`}>
+                <SelectValue>
+                  {placementMixed
+                    ? gt`Mixed`
+                    : besideProject
+                      ? gt`Beside each project`
+                      : gt`Shared folder`}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="shared">
+                  <T>Shared folder</T>
+                </SelectItem>
+                <SelectItem value="project">
+                  <T>Beside each project</T>
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+            {!besideProject && folderInput}
+          </div>
+        ) : (
+          folderInput
+        )
       }
     />
   );

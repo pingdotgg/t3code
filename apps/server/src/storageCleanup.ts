@@ -1389,6 +1389,9 @@ const make = Effect.gen(function* () {
           config.worktreesDir,
           path,
           yield* HostProcess.HomeDirectory,
+          (yield* projectStore.list({ includeDeleted: true })).map(
+            (project) => project.workspaceRoot,
+          ),
         )) {
       const root = yield* fs.exists(directory).pipe(
         Effect.flatMap((exists) => (exists ? fs.realPath(directory) : Effect.succeed(null))),
