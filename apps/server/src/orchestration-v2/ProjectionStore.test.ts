@@ -4286,6 +4286,7 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
       rows: number,
       offset: number,
       start: "user" | "notification",
+      noticeAt?: number,
     ) {
       const nodeId = NodeId.make(`node:${runId}`);
       const userMessageId = MessageId.make(`message:${runId}:user`);
@@ -4363,13 +4364,22 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
           threadId,
           runId,
           occurredAt: at,
-          payload: {
-            ...item(index),
-            type: "assistant_message",
-            messageId: MessageId.make(`message:${runId}:${index}`),
-            text: `Step ${index}`,
-            streaming: false,
-          },
+          payload:
+            index === noticeAt
+              ? {
+                  ...item(index),
+                  type: "notification",
+                  source: { kind: "monitor" },
+                  outcome: "completed",
+                  summary: `Stop hook feedback ${runId}`,
+                }
+              : {
+                  ...item(index),
+                  type: "assistant_message",
+                  messageId: MessageId.make(`message:${runId}:${index}`),
+                  text: `Step ${index}`,
+                  streaming: false,
+                },
         });
       }
     });
@@ -4397,6 +4407,18 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
       plain.projection.visibleTurnItems.map((row) => row.sourceItemId),
     );
     assert.isUndefined(bounded.historyGapCursor);
+
+    // A notification mid-run, such as a stop hook's feedback, continues the run's turn.
+    const continuedRunId = RunId.make("run:notification-gap:continued");
+    yield* turn(continuedRunId, 3, THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 40, 1_000, "user", 5);
+    const continued = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }),
+    );
+    assert.strictEqual(
+      continued.projection.visibleTurnItems[0]?.sourceItemId,
+      `turn-item:${continuedRunId}:0`,
+    );
+    assert.isDefined(continued.historyGapCursor);
   }).pipe(Effect.provide(layerTest)),
 );
 

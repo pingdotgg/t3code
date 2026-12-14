@@ -33,6 +33,10 @@ export const THREAD_HISTORY_PAGE_POLICY = {
 
 export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
 
+/** A long turn's prompt joins the opening window only when it fits in this share of its budget. */
+export const THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES =
+  THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes / 4;
+
 export const OLDER_THREAD_USER_TURN_LIMIT = 40;
 
 export const THREAD_HISTORY_MAX_RAW_TURNS = 150;
@@ -1403,7 +1407,17 @@ export function buildBoundedThreadProjection(input: {
     Math.max(policy.maxEncodedBytes / 2 - dependencyReserve, 0),
     policy.maxEncodedBytes - dependencyReserve - controlBytes - 1_024,
   );
-  const windowPolicy: ThreadHistoryPagePolicy = { ...policy, maxEncodedBytes: windowBudget };
+  const promptRow =
+    input.detachedPrompt === undefined
+      ? undefined
+      : detachedPromptRow(input.detachedPrompt, threadId);
+  // The prompt shares the window's byte budget; it is not an allowance on top of it.
+  const promptBytes =
+    promptRow === undefined ? 0 : projectedRowBoundedSnapshotEncodedBytes(promptRow, threadId);
+  const windowPolicy: ThreadHistoryPagePolicy = {
+    ...policy,
+    maxEncodedBytes: Math.max(windowBudget - promptBytes, 0),
+  };
 
   const recent = selectRecentTimelineWindow({
     items: controlProjection.visibleTurnItems,
@@ -1411,7 +1425,13 @@ export function buildBoundedThreadProjection(input: {
     policy: windowPolicy,
     rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
   });
-  const window = withDetachedPrompt(recent, input.detachedPrompt, threadId, input.snapshotSequence);
+  const window = withDetachedPrompt(
+    recent,
+    input.detachedPrompt,
+    promptRow,
+    threadId,
+    input.snapshotSequence,
+  );
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
@@ -1487,9 +1507,20 @@ export function buildBoundedThreadProjection(input: {
  * Puts the prompt before a window of rows from later in its turn. The window's cursor then
  * loads the rows between them, and the top cursor starts at the prompt.
  */
+function detachedPromptRow(prompt: DetachedPrompt, threadId: ThreadId) {
+  return {
+    position: 0,
+    visibility: "local" as const,
+    sourceThreadId: threadId,
+    sourceItemId: prompt.item.id,
+    item: prompt.item,
+  };
+}
+
 function withDetachedPrompt(
   window: SelectTimelinePageResult,
   prompt: DetachedPrompt | undefined,
+  promptRow: ReturnType<typeof detachedPromptRow> | undefined,
   threadId: ThreadId,
   snapshotSequence: number,
 ): Pick<SelectTimelinePageResult, "items" | "nextCursor" | "hasMoreHistory"> & {
@@ -1498,6 +1529,7 @@ function withDetachedPrompt(
   const oldest = window.items[0];
   if (
     prompt === undefined ||
+    promptRow === undefined ||
     oldest === undefined ||
     oldest.visibility !== "local" ||
     prompt.item.ordinal >= oldest.item.ordinal ||
@@ -1514,16 +1546,7 @@ function withDetachedPrompt(
       ordinal,
     });
   return {
-    items: [
-      {
-        position: 0,
-        visibility: "local",
-        sourceThreadId: threadId,
-        sourceItemId: prompt.item.id,
-        item: prompt.item,
-      },
-      ...window.items,
-    ],
+    items: [promptRow, ...window.items],
     nextCursor: prompt.hasEarlier ? cursorAt(prompt.item.id, prompt.item.ordinal) : null,
     hasMoreHistory: prompt.hasEarlier,
     gapCursor: window.nextCursor ?? cursorAt(oldest.sourceItemId, oldest.item.ordinal),

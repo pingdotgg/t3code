@@ -156,6 +156,7 @@ import {
   selectRecentTimelineWindow,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
   type DeferredWorkMode,
   type DetachedPrompt,
@@ -10821,20 +10822,47 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ) {
         return undefined;
       }
+      // History hides rolled-back runs and queued input that never ran (see eligibleItems).
+      const visibleRow = (row: Statement.Fragment, run: Statement.Fragment) => sql`
+        (${run}.status IS NULL OR ${run}.status <> 'rolled_back')
+        AND NOT (
+          ${row}.type = 'user_message'
+          AND COALESCE(${run}.status IN ('queued', 'cancelled'), 0)
+          AND json_extract(${row}.payload_json, '$.inputIntent') = 'queued_turn'
+          AND (${run}.status = 'queued' OR json_extract(${run}.payload_json, '$.startedAt') IS NULL)
+        )`;
       // The prompt must start the turn the window is inside. A later turn start, such as a
-      // notification or another user turn, means the window belongs to a different turn.
+      // wake's notification or another user turn, means the window belongs to a different turn.
       const rows = yield* sql<
-        PayloadRow & { readonly has_earlier: number; readonly crosses_turn: number }
+        PayloadRow & {
+          readonly has_earlier: number;
+          readonly crosses_turn: number;
+          readonly payload_length: number;
+        }
       >`
-        SELECT item.payload_json, EXISTS (
+        SELECT item.payload_json, length(item.payload_json) AS payload_length, EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items AS earlier
+          LEFT JOIN orchestration_v2_projection_runs AS earlier_run
+            ON earlier_run.run_id = earlier.run_id
           WHERE earlier.thread_id = ${threadId} AND earlier.ordinal < item.ordinal
+            AND ${visibleRow(sql`earlier`, sql`earlier_run`)}
         ) AS has_earlier, (
           EXISTS (
+            -- A notification starts a turn only as its run's first input; a stop hook's
+            -- feedback mid-run continues the same turn.
             SELECT 1 FROM orchestration_v2_projection_turn_items AS boundary
               INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+            JOIN orchestration_v2_projection_runs AS boundary_run
+              ON boundary_run.run_id = boundary.run_id
             WHERE boundary.thread_id = ${threadId} AND boundary.type = 'notification'
               AND boundary.ordinal > item.ordinal AND boundary.ordinal < ${first.item.ordinal}
+              AND boundary_run.status NOT IN ('rolled_back', 'queued')
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items AS prior_input
+                WHERE prior_input.run_id = boundary.run_id
+                  AND prior_input.type IN ('user_message', 'notification')
+                  AND prior_input.ordinal < boundary.ordinal
+              )
           ) OR EXISTS (
             SELECT 1 FROM orchestration_v2_projection_turn_items AS boundary
               INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
@@ -10844,8 +10872,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND boundary.ordinal > item.ordinal AND boundary.ordinal < ${first.item.ordinal}
               AND json_extract(boundary.payload_json, '$.inputIntent')
                 IN ('turn_start', 'queued_turn')
-              AND (boundary_run.status IS NULL
-                OR boundary_run.status NOT IN ('rolled_back', 'queued'))
+              AND ${visibleRow(sql`boundary`, sql`boundary_run`)}
           )
         ) AS crosses_turn
         FROM orchestration_v2_projection_turn_items AS item
@@ -10855,12 +10882,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND item.ordinal < ${first.item.ordinal}
           AND json_extract(item.payload_json, '$.createdBy') = 'user'
           AND json_extract(item.payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
-          AND (run.status IS NULL OR run.status NOT IN ('rolled_back', 'queued', 'cancelled'))
+          AND ${visibleRow(sql`item`, sql`run`)}
         ORDER BY item.ordinal DESC
         LIMIT 1
       `;
       const row = rows[0];
-      if (row === undefined || row.crosses_turn === 1) return undefined;
+      // A prompt too large to share the window's budget stays behind the top cursor.
+      if (
+        row === undefined ||
+        row.crosses_turn === 1 ||
+        row.payload_length > THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES
+      ) {
+        return undefined;
+      }
       const [item] = yield* decodeRows(decodeTurnItemPayload, threadId)([row]);
       return item === undefined ? undefined : { item, hasEarlier: row.has_earlier === 1 };
     });
