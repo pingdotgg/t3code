@@ -141,8 +141,10 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             decodeCodexSettings({ homePath, shadowHomePath }),
           );
           yield* writeTextFile(path.join(homePath, "state_5.sqlite"), "shared");
+          yield* writeTextFile(path.join(homePath, "Auth.json"), '{"id":"a"}');
           yield* materializeCodexShadowHome(layout);
           expect(yield* fs.exists(path.join(shadowHomePath, "state_5.sqlite"))).toBe(false);
+          expect(yield* fs.exists(path.join(shadowHomePath, "Auth.json"))).toBe(false);
 
           const name = "turn_metadata_1.sqlite";
           using shared = new NodeSqlite.DatabaseSync(path.join(homePath, name));
@@ -181,7 +183,9 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const homePath = yield* makeTempDir("t3code-codex-shared-");
-          const shadowHomePath = yield* makeTempDir("t3code-codex-shadow-");
+          const root = yield* makeTempDir("t3code-codex-shadow-");
+          const shadowHomePath = path.join(root, "shadow");
+          yield* fs.makeDirectory(shadowHomePath);
           const layout = yield* resolveCodexHomeLayout(
             decodeCodexSettings({ homePath, shadowHomePath }),
           );
@@ -192,12 +196,12 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           yield* fs.symlink(shared, link);
 
           const setup = materializeCodexShadowHome(layout);
-          yield* setup.pipe(Effect.provideService(HostProcess.Platform, "linux"));
           const windows = yield* setup.pipe(
             Effect.provideService(HostProcess.Platform, "win32"),
             Effect.flip,
           );
           expect(windows).toBeInstanceOf(CodexShadowHomeSqliteConflictError);
+          yield* setup.pipe(Effect.provideService(HostProcess.Platform, "linux"));
 
           const wal = yield* fs.readFile(shared + "-wal");
           yield* fs.writeFile(link + "-wal", wal);
@@ -206,9 +210,19 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(mixed).toBeInstanceOf(CodexShadowHomeSqliteConflictError);
           expect(mixed.message).toContain(shadowHomePath);
           expect(mixed.message).toContain(homePath);
-          expect(yield* fs.readLink(link)).toBe(shared);
-          expect(yield* fs.readFile(link + "-wal")).toEqual(wal);
-          expect((yield* fs.lstat(link + "-shm")).type).toBe("File");
+
+          db.close();
+          const saved = path.join(root, "shadow.saved");
+          yield* fs.rename(shadowHomePath, saved);
+          yield* setup;
+          using fresh = new NodeSqlite.DatabaseSync(link);
+          fresh.exec("PRAGMA journal_mode=WAL; CREATE TABLE turns (owner TEXT)");
+          yield* setup;
+          expect((yield* fs.lstat(link)).type).toBe("File");
+          const old = path.join(saved, "state_5.sqlite");
+          expect(yield* fs.readLink(old)).toBe(shared);
+          expect(yield* fs.readFile(old + "-wal")).toEqual(wal);
+          expect((yield* fs.lstat(old + "-shm")).type).toBe("File");
         }),
     );
 

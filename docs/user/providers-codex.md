@@ -38,19 +38,20 @@ To switch accounts mid-thread, pick another compatible Codex instance sharing th
 
 ### Recover an unsafe shadow home
 
-On Windows, an old database link can cause Codex to write a separate transaction log (`-wal`) in the shadow home. This log can contain work missing from the shared database. T3 Code also stops if it finds a transaction file without its database or a login file linked to another account.
+Open **Settings → Providers** and select the affected account. Copy the shared and shadow paths from the error. Work on the computer that runs Codex, even if you use T3 Code from another device.
 
-On macOS and Linux, an existing link to a shared database can stay in use with one shared maintenance lock. T3 Code keeps this lock even if the database is later retired. If only empty links remain for a database and its transaction files, T3 Code saves the links in a new `.t3-retired-sqlite-` folder inside the shadow home. Codex can then create a private database with that name.
+**Windows** requires private databases, transaction files, backup folders and maintenance locks. An old link can leave committed work in a separate transaction log (`-wal`) in the shadow home. Keep that log even if the shared database opens normally.
 
-On macOS and Linux, setup also moves aside an old link to the shared home’s `db-backups` folder. It leaves existing backups in place and creates a private folder for new backups. Links to other locations require manual recovery.
+**On macOS and Linux**, restart T3 Code first. Setup can move aside empty database links and old links to the shared `db-backups` folder. Existing backups stay in place. Linked databases can stay in use with one shared maintenance lock.
 
-On Windows, use private databases, transaction files, backup folders and maintenance locks. Old links to those entries require recovery. On all systems, T3 Code blocks separate locks on the same database and ambiguous transaction files.
+If the account is still blocked, you can start with a fresh shadow home. The new home uses shared sessions. It does not import work from the old databases or logs.
 
-1. Stop T3 Code and all Codex processes on the host. Make independent backups of both homes, including symbolic links and any `-wal`, `-shm`, and `-journal` files. Keep each set together. A hard link to a live file is not a backup.
-2. To resume with a fresh database, rename only the **shadow home** shown in the error to an unused name in the same directory. Leave the shared home in place.
-3. Restart T3 Code. It creates a new shadow home. Sign in again if prompted.
+1. Stop T3 Code and all Codex processes on the host.
+2. Make separate backups of both homes. Preserve links and keep each database with its `-wal`, `-shm` and `-journal` files. Do not copy logs between homes.
+3. Rename only the **shadow home** to an unused name in the same folder. On Windows, paste the shadow path into File Explorer’s address bar, press **Alt+Up** to open its parent, then select the shadow folder and press **F2**. For example, rename `shadow` to `shadow.saved`. Leave the shared home and the paths in Settings unchanged.
+4. Restart T3 Code. It creates a new shadow home. Sign in to the affected account if prompted. Check the account and open a shared thread.
 
-The new home uses the shared sessions. It does not import work from the old transaction logs. Keep the backups and the renamed folder until you have recovered any missing work.
+Keep the backups and renamed folder until you have recovered any missing work. If you need the old data, work only on copies.
 
 ## Connect a ChatGPT account
 

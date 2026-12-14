@@ -45,7 +45,7 @@ const SHADOW_LOCAL_ENTRY_NAMES = new Set([
   "log",
   "memories",
   "tmp",
-  ".DS_Store", // Finder maintains separate metadata for each directory.
+  ".ds_store", // Finder maintains separate metadata for each directory.
   SQLITE_BACKUPS,
   SQLITE_LOCK,
 ]);
@@ -273,9 +273,14 @@ const checkSqliteFiles = Effect.fn("CodexHomeLayout.checkSqliteFiles")(function*
       path.basename(file),
       fs.lstat(file).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined)),
     );
-  for (const entryName of entries) {
-    const name = windows ? entryName.toLowerCase() : entryName;
-    if (!SQLITE_ENTRY.test(name) && name !== SQLITE_BACKUPS && name !== SQLITE_LOCK) continue;
+  for (const entry of entries) {
+    const lower = entry.toLowerCase();
+    const fixedName = lower === SQLITE_BACKUPS || lower === SQLITE_LOCK;
+    if (!fixedName && !SQLITE_ENTRY.test(entry)) continue;
+    // POSIX must check the path Codex opens even on a case-insensitive volume.
+    // Windows rejects every link, including a differently cased one on a case-sensitive volume.
+    const entryName = fixedName && !windows ? lower : entry;
+    const name = windows ? lower : entryName;
     const entryPath = path.join(shadowDirectory, entryName);
     let info = yield* stat(entryPath);
     if (!info) continue;
@@ -666,13 +671,14 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   );
   const { shadowEntryNames, backupLink } = yield* checkCodexShadowHome(layout, sharedEntryNames);
 
-  const windows = yield* HostProcess.isWindows;
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
+    // On a case-insensitive volume, a link named Auth.json would share the login.
+    const name = entryName.toLowerCase();
     if (
-      !isPrivateEntryName(entryName) &&
-      !SHADOW_LOCAL_ENTRY_NAMES.has(windows ? entryName.toLowerCase() : entryName) &&
-      !SQLITE_ENTRY.test(entryName)
+      !isPrivateEntryName(name) &&
+      !SHADOW_LOCAL_ENTRY_NAMES.has(name) &&
+      !SQLITE_ENTRY.test(name)
     ) {
       entries.add(entryName);
     }
