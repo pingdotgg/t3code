@@ -127,7 +127,7 @@ export function openThreadFind(threadKey: string): void {
     ...current,
     threadKey,
     query: value,
-    seed: null,
+    seed: previous.seed?.threadKey === threadKey ? null : previous.seed,
     focusRequestId: previous.focusRequestId + 1,
     ...(query
       ? {
@@ -161,7 +161,7 @@ export function openThreadFindOnQuery(threadKey: string, find: PendingThreadFind
     ...(previous.threadKey === threadKey ? previous : CLOSED_THREAD_FIND),
     threadKey,
     query: find.query,
-    seed: null,
+    seed: previous.seed?.threadKey === threadKey ? null : previous.seed,
     offset: 0,
     start: find.start,
     localSelection: null,
@@ -215,12 +215,19 @@ export function retainThreadFindForRoute(route: {
 }): void {
   if (route.modalPage) return;
   const state = useThreadFindStore.getState();
-  const threadKey = state.threadKey ?? state.seed?.threadKey ?? null;
-  if (threadKey === null) return;
+  if (!state.threadKey && !state.seed) return;
   const shownKey = route.threadRef ? scopedThreadKey(route.threadRef) : null;
-  const findRef = parseScopedThreadKey(threadKey);
-  const hostKey = findRef ? scopedThreadKey(rightPanelHostRef(findRef)) : threadKey;
-  if (threadKey !== shownKey && hostKey !== shownKey) closeThreadFind();
+  const isShown = (threadKey: string) => {
+    if (threadKey === shownKey) return true;
+    const ref = parseScopedThreadKey(threadKey);
+    return ref !== null && scopedThreadKey(rightPanelHostRef(ref)) === shownKey;
+  };
+  const seed = state.seed && isShown(state.seed.threadKey) ? state.seed : null;
+  if (state.threadKey && !isShown(state.threadKey)) {
+    useThreadFindStore.setState({ ...CLOSED_THREAD_FIND, seed });
+  } else if (seed !== state.seed) {
+    useThreadFindStore.setState({ seed });
+  }
 }
 
 /** Whether find is open in `thread`, as long as find is available there. */

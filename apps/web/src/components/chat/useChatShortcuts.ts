@@ -174,7 +174,6 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const step = input.threadFindActive ? findStepFromShortcut(event) : null;
     if (step === null && !isUseSelectionForFindShortcut(event)) return false;
 
-    // Leave the chord to its owner without falling through to the branch picker.
     const target = isElementOfAnyWindow(event.target) ? event.target : null;
     const doc = view.document;
     const context = input.getShortcutContext(event.target);
@@ -189,8 +188,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       doc.querySelector(OPEN_LAYER) ||
       (!inBar && target?.closest('[role="search"], [role="searchbox"], input[type="search"]')) ||
       (context.editableFocus && (step === null || (!inBar && !context.composerFocus)))
-    )
-      return true;
+    ) {
+      // Only step shortcuts must bypass the branch picker. Cmd+E can have a custom binding.
+      return step !== null;
+    }
 
     if (step !== null) {
       findStepRef.current?.(step);

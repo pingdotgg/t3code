@@ -10,7 +10,7 @@ import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import {
@@ -102,6 +102,7 @@ function Chat(props: {
       ctrl("u", "usage.cost"),
       ctrl("c", "thread.copyReference", true),
       ...compileResolvedKeybindingsConfig([
+        { key: "mod+e", command: "chat.find", when: "composerFocus" },
         { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage" },
         { key: "alt+arrowup", command: "thread.editQueuedMessage" },
       ]),
@@ -114,11 +115,13 @@ function Chat(props: {
         (target.tagName === "TEXTAREA" || target.classList.contains("ProseMirror"));
       return {
         ...shortcutContext,
+        editableFocus: isEditableFocused(target),
         composerFocus: composer,
         composerEmpty: composer && ("value" in target ? !target.value : !target.textContent),
       };
     },
     threadFindActive: props.findCloses !== undefined,
+    threadFindKey: "env-1:thread-1",
     // The stand-in composer implements only the methods these shortcut tests invoke.
     composerRef: {
       current: {
@@ -603,6 +606,21 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[]; closed
     </>
   );
 }
+
+it("runs a custom Cmd+E binding in the composer when Find is closed", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const finds: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} finds={finds} />
+      <textarea aria-label="Composer" />
+    </>,
+    options,
+  );
+  await userEvent.click(screen.getByLabelText("Composer"));
+  await userEvent.keyboard("{Meta>}e{/Meta}");
+  expect(finds).toEqual(["main"]);
+});
 
 it("steps an open find before the branch picker even after focus leaves the input", async () => {
   const branchOpens: string[] = [];
