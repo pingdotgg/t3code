@@ -15,6 +15,11 @@ import {
   getThreadListV2NewBranchMenuTitle,
   getThreadListV2RowAppearance,
 } from "./thread-list-v2-row-appearance";
+import {
+  threadSandboxAtom,
+  threadSandboxMenuActions,
+  wakeThreadSandbox,
+} from "../sandboxes/threadSandboxMenu";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -1515,11 +1520,24 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     threadEnvironment.pendingSyncAtom(thread.environmentId),
     (threads) => threads.has(thread.id),
   );
-  const pendingSync = !props.preview && livePendingSync;
+  const sandbox = useAtomValue(
+    threadSandboxAtom(props.preview || selectionMode ? null : thread.environmentId),
+  );
+  const sandboxActions = useMemo(() => threadSandboxMenuActions(sandbox, m), [sandbox, m]);
+  const sandboxAccessibilityActions = useMemo(
+    () =>
+      sandboxActions.flatMap((action) =>
+        action.id && !action.attributes?.disabled ? [{ name: action.id, label: action.title }] : [],
+      ),
+    [sandboxActions],
+  );
+  const pendingSync = !props.preview && (livePendingSync || sandbox?.waking === true);
   // Busy rows already fade, and rows that ask for something or wait to send stay clear.
   const syncDimmed = syncing && status === "ready" && !pendingSync;
   const isRegeneratingTitle = thread.titleRegeneration != null;
-  const pendingLabel = gt({ context: "thread waiting to sync with its environment" })`Pending`;
+  const pendingLabel = sandbox?.waking
+    ? gt`Waking…`
+    : gt({ context: "thread waiting to sync with its environment" })`Pending`;
   const timeLabel = pendingSync ? pendingLabel : props.timeLabel;
   const { snoozeWakeLabelText } = props;
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
@@ -1582,9 +1600,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ...(showsWoke && !pendingSync && !props.preview
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
+      ...sandboxAccessibilityActions,
       ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
     ],
-    [gt, hostPressure, issueBadgeLabel, pendingSync, prBadgeLabel, props.preview, showsWoke],
+    [
+      gt,
+      hostPressure,
+      issueBadgeLabel,
+      pendingSync,
+      prBadgeLabel,
+      props.preview,
+      sandboxAccessibilityActions,
+      showsWoke,
+    ],
   );
 
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
@@ -1993,6 +2021,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   ]);
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
+      if (nativeEvent.event === "wake-sandbox") {
+        void wakeThreadSandbox(thread.environmentId);
+        return;
+      }
+      if (nativeEvent.event === "manage-sandbox" && sandbox) {
+        if (sandbox.canShowDetails)
+          navigation.navigate("SettingsSandboxDetail", { name: sandbox.name });
+        else navigation.navigate("SettingsSandboxes");
+        return;
+      }
       if (nativeEvent.event === "select") {
         onStartMultiSelect?.(thread);
         return;
@@ -2085,6 +2123,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       onStartMultiSelect,
       thread,
       navigation,
+      sandbox,
       handleArchive,
       handleDelete,
       handleRegenerateTitle,
@@ -2201,12 +2240,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   }
   const primaryAction = swipeButton(buttons.primary ?? buttons.secondary);
   const secondaryAction = buttons.primary === null ? null : swipeButton(buttons.secondary);
-  const canUseMenu =
+  const canUseThreadActions =
     canOperateThread ||
     canLocalArchiveOrDelete ||
     (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
   const swipeAccessibilityHint =
-    !canUseMenu || !primaryAction
+    !canUseThreadActions || !primaryAction
       ? gt`Opens the thread`
       : primaryAction === defaultAction &&
           (secondaryAction === null || buttons.secondary === "snooze")
@@ -2441,6 +2480,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ...(inFolder && showsWoke && !pendingSync && !props.preview
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
+      ...sandboxAccessibilityActions,
       ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
     ],
     [
@@ -2450,6 +2490,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       issueBadgeLabel,
       pendingSync,
       props.preview,
+      sandboxAccessibilityActions,
       showsSlimIssues,
       showsWoke,
     ],
@@ -2487,6 +2528,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       else onSelectThread(thread);
     },
   });
+  const handleRowAccessibilityAction: ComponentProps<typeof RowPressable>["onAccessibilityAction"] =
+    selectionMode
+      ? undefined
+      : ({ nativeEvent: { actionName } }) => {
+          if (actionName === "openPullRequests") handleOpenPullRequests();
+          if (actionName === "openIssues") handleOpenIssues();
+          if (actionName === "dismissWoke") handleAcknowledgeWoke();
+          if (actionName === "hostPressure" && hostPressure)
+            showThreadHostPressureNote(hostPressure);
+          if (actionName === "wake-sandbox" || actionName === "manage-sandbox") {
+            handleMenuAction({ nativeEvent: { event: actionName } });
+          }
+        };
   const rowContent = (close: () => void) =>
     variant === "card" || props.outline ? (
       <RowPressable
@@ -2504,18 +2558,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
         accessibilityActions={selectionMode ? undefined : rowAccessibilityActions}
-        onAccessibilityAction={
-          selectionMode
-            ? undefined
-            : (event) => {
-                if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
-                if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
-                if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-                if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
-                  showThreadHostPressureNote(hostPressure);
-                }
-              }
-        }
+        onAccessibilityAction={handleRowAccessibilityAction}
         {...rowPress(close)}
         style={cardStyle}
       >
@@ -2558,17 +2601,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
         accessibilityActions={selectionMode ? undefined : slimAccessibilityActions}
-        onAccessibilityAction={
-          selectionMode
-            ? undefined
-            : (event) => {
-                if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
-                if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-                if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
-                  showThreadHostPressureNote(hostPressure);
-                }
-              }
-        }
+        onAccessibilityAction={handleRowAccessibilityAction}
         className={rowBackgroundClassName}
         {...rowPress(close)}
         style={slimStyle}
@@ -2709,17 +2742,27 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       </RowPressable>
     );
 
-  if (props.preview || selectionMode || !canUseMenu)
+  if (props.preview || selectionMode || (!canUseThreadActions && sandboxActions.length === 0))
     return <View style={swipeContainerStyle}>{rowContent(() => {})}</View>;
 
+  const threadActions = !canUseThreadActions
+    ? []
+    : triageOnly && !canLocalArchiveOrDelete
+      ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+      : menuActions;
+  const actions =
+    sandboxActions.length === 0
+      ? threadActions
+      : [
+          ...(Platform.OS === "ios" && threadActions.length > 0
+            ? [{ id: "sandbox", title: "", displayInline: true, subactions: sandboxActions }]
+            : sandboxActions),
+          ...threadActions,
+        ];
   const withMenu = (close: () => void) => (
     <Menu
       accessibilityLabel={rowAccessibilityLabel}
-      actions={
-        triageOnly && !canLocalArchiveOrDelete
-          ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-          : menuActions
-      }
+      actions={actions}
       onPressAction={handleMenuAction}
       shouldOpenOnLongPress
     >
@@ -2731,7 +2774,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}
-      {!primaryAction ? (
+      {!canUseThreadActions || !primaryAction ? (
         <View style={swipeContainerStyle}>{withMenu(() => {})}</View>
       ) : (
         <ThreadSwipeable

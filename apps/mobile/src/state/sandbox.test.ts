@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   threadIndices: new Map<EnvironmentId, Set<unknown>>(),
 }));
 
+vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
 vi.mock("../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
 // This device's sign-in to the control plane: `mocks.session`, or none.
@@ -57,6 +58,7 @@ vi.mock("./preferences", async () => {
   );
   return {
     mobilePreferencesAtom: mocks.preferencesAtom,
+    sandboxNameScriptAtom: A.make("latin"),
     saveMobilePreferences: {
       label: "save",
       run: (
@@ -121,6 +123,7 @@ vi.mock("./presentation", async () => {
   const { Atom: A } = await import("effect/reactivity");
   return {
     environmentPresentations: {
+      presentationsAtom: A.make(() => mocks.presentations),
       presentationAtom: (environmentId: EnvironmentId) =>
         A.make(() => mocks.presentations.get(environmentId) ?? null),
     },
@@ -167,6 +170,8 @@ import {
   signOutOfControlPlane,
   streamSandboxEnsure,
 } from "./sandbox";
+import { threadSandboxAtom } from "../features/sandboxes/threadSandboxMenu";
+import { resolveWakeableSandboxTarget } from "../features/sandboxes/wakeSandboxEnvironment";
 import { CONTROL_PLANE_SANDBOX_HOST } from "./sandbox-host";
 
 const registry = () => mocks.registry as AtomRegistry.AtomRegistry;
@@ -292,9 +297,19 @@ describe("sandboxes in direct mode", () => {
   it("lets a signed-in person run commands in direct mode", async () => {
     const permission = sandboxHostCommands.sleep.permissionAtom(CONTROL_PLANE_SANDBOX_HOST);
     expect(permission).toBe(controlPlaneSignedInAtom);
+    const id = EnvironmentId.make("sleeping");
+    mocks.catalogEntries.set(id, {
+      profile: Option.none(),
+      alternateRoutes: [],
+      target: { _tag: "RelayConnectionTarget", environmentId: id, label: "sbx api-box" },
+    });
+    registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+    const menu = threadSandboxAtom(id);
     await vi.waitFor(() => expect(registry().get(permission)).toBe(true));
+    expect(registry().get(menu)).toMatchObject({ name: "api-box", canWake: true });
     await signOutOfControlPlane();
     await vi.waitFor(() => expect(registry().get(permission)).toBe(false));
+    expect(registry().get(menu)?.canWake).toBe(false);
   });
 
   it("sends the access token beside the ID token", async () => {
@@ -390,6 +405,7 @@ describe("sandboxes in direct mode", () => {
     });
     expect(mocks.removedEnvironments).toEqual([]);
     expect(isDeletedSandboxEnvironment(envWithArchived)).toBe(true);
+    expect(registry().get(threadSandboxAtom(envWithArchived))).toBeNull();
     expect(mocks.preferences.deletedSandboxEnvironmentIds).toEqual([envWithArchived]);
 
     mocks.shellSnapshots.set(envEmpty, { threads: [], archivedThreads: [] });
@@ -429,6 +445,12 @@ describe("sandboxes in direct mode", () => {
 
     await settle(sandboxStatusAtom(CONTROL_PLANE_SANDBOX_HOST));
     expect(registry().get(liveSandboxNamesByEnvironmentIdAtom).get(relayEnv)).toBe("api-box");
+    expect(resolveWakeableSandboxTarget(relayEnv)).toEqual({
+      hostEnvironmentId: CONTROL_PLANE_SANDBOX_HOST,
+      sandboxEnvironmentId: relayEnv,
+      sandboxName: "api-box",
+      sandboxProfile: "team",
+    });
     await vi.waitFor(() => {
       expect(mocks.preferences.sandboxEnvironments).toEqual({ [relayEnv]: "api-box" });
     });

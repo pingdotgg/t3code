@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  ConnectionCatalogEntry,
-  EnvironmentPresentation,
-} from "@t3tools/client-runtime/connection";
+import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
@@ -69,77 +66,57 @@ function resolveSandboxHostForEnvironment(
   });
 }
 
-function resolveWakeableSandboxTargetFromState(
-  environmentId: EnvironmentId,
-  state: {
-    readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
-    readonly presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>;
-    readonly saved: {
-      readonly sandboxHostEnvironmentId?: string | undefined;
-      readonly sandboxEnvironments?: Readonly<Record<string, string>> | undefined;
-      readonly sandboxControlPlaneUrl?: string | undefined;
+export const sandboxNameForEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const entry = get(environmentCatalog.catalogValueAtom).entries.get(environmentId);
+    if (
+      entry?.target._tag === "PrimaryConnectionTarget" ||
+      get(isDeletedSandboxEnvironmentAtom(environmentId))
+    )
+      return null;
+    const preferences = get(mobilePreferencesAtom);
+    const saved = AsyncResult.isSuccess(preferences) ? preferences.value : {};
+    return (
+      get(liveSandboxNamesByEnvironmentIdAtom).get(environmentId) ??
+      saved.sandboxEnvironments?.[environmentId] ??
+      (entry ? extractSandboxNameFromCatalogEntry(entry) : null)
+    );
+  }),
+);
+
+export const wakeableSandboxTargetAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): WakeableSandboxTarget | null => {
+    const sandboxName = get(sandboxNameForEnvironmentAtom(environmentId));
+    if (!sandboxName) return null;
+    const preferences = get(mobilePreferencesAtom);
+    const { host } = resolveSandboxHostForEnvironment(
+      environmentId,
+      AsyncResult.isSuccess(preferences) ? preferences.value : {},
+      get(environmentPresentations.presentationsAtom),
+    );
+    if (host === null) return null;
+    return {
+      hostEnvironmentId: host.environmentId,
+      sandboxEnvironmentId: environmentId,
+      sandboxName,
+      sandboxProfile: get(liveSandboxProfilesByEnvironmentIdAtom).get(environmentId) ?? null,
     };
-    readonly liveNames: ReadonlyMap<EnvironmentId, string>;
-    readonly liveProfiles: ReadonlyMap<EnvironmentId, string>;
-    readonly isDeleted: boolean;
-  },
-): WakeableSandboxTarget | null {
-  if (state.isDeleted) return null;
-  const entry = state.catalogEntries.get(environmentId);
-  if (entry?.target._tag === "PrimaryConnectionTarget") return null;
-  const sandboxName =
-    state.liveNames.get(environmentId) ??
-    state.saved.sandboxEnvironments?.[environmentId] ??
-    (entry ? extractSandboxNameFromCatalogEntry(entry) : null);
-  if (!sandboxName) return null;
-  const { host } = resolveSandboxHostForEnvironment(
-    environmentId,
-    state.saved,
-    state.presentations,
-  );
-  if (host === null) return null;
-  return {
-    hostEnvironmentId: host.environmentId,
-    sandboxEnvironmentId: environmentId,
-    sandboxName,
-    sandboxProfile: state.liveProfiles.get(environmentId) ?? null,
-  };
-}
+  }),
+);
 
 export function resolveWakeableSandboxTarget(
   environmentId: EnvironmentId,
 ): WakeableSandboxTarget | null {
-  const preferences = appAtomRegistry.get(mobilePreferencesAtom);
-  return resolveWakeableSandboxTargetFromState(environmentId, {
-    catalogEntries: appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries,
-    presentations: appAtomRegistry.get(environmentPresentations.presentationsAtom),
-    saved: AsyncResult.isSuccess(preferences) ? preferences.value : {},
-    liveNames: appAtomRegistry.get(liveSandboxNamesByEnvironmentIdAtom),
-    liveProfiles: appAtomRegistry.get(liveSandboxProfilesByEnvironmentIdAtom),
-    isDeleted: isDeletedSandboxEnvironment(environmentId),
-  });
+  return appAtomRegistry.get(wakeableSandboxTargetAtom(environmentId));
 }
 
 const wakeableSandboxEnvironmentIdsAtom = (() => {
   let previous = new Set<EnvironmentId>();
   return Atom.make((get): ReadonlySet<EnvironmentId> => {
     const catalogEntries = get(environmentCatalog.catalogValueAtom).entries;
-    const presentations = get(environmentPresentations.presentationsAtom);
-    const prefsResult = get(mobilePreferencesAtom);
-    const saved = AsyncResult.isSuccess(prefsResult) ? prefsResult.value : {};
-    const liveNames = get(liveSandboxNamesByEnvironmentIdAtom);
-    const liveProfiles = get(liveSandboxProfilesByEnvironmentIdAtom);
     const next = new Set<EnvironmentId>();
     for (const environmentId of catalogEntries.keys()) {
-      const target = resolveWakeableSandboxTargetFromState(environmentId, {
-        catalogEntries,
-        presentations,
-        saved,
-        liveNames,
-        liveProfiles,
-        isDeleted: get(isDeletedSandboxEnvironmentAtom(environmentId)),
-      });
-      if (target !== null) next.add(environmentId);
+      if (get(wakeableSandboxTargetAtom(environmentId)) !== null) next.add(environmentId);
     }
     if (next.size === previous.size) {
       let unchanged = true;
