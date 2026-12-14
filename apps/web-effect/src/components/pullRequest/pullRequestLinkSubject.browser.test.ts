@@ -29,5 +29,30 @@ it.each([
   ["<details><summary>Logs</summary>Build failed</details>", "Logs Build failed"],
   [`${"<div>".repeat(10_000)}deep`, "deep"],
 ])("excerpts %s without markup, HTML, code blocks or images", (body, expected) => {
-  expect(markdownExcerpt(body, false)).toBe(expected);
+  expect(markdownExcerpt(body, false).excerpt).toBe(expected);
+});
+
+it("reads a linked comment's direction from its prose, not its inline code, as apps/web", () => {
+  const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+  const comment = (body: string): PullRequestComment => ({
+    id: "c5",
+    kind: "issue-comment",
+    author: null,
+    body,
+    createdAt: "2026-12-01T00:00:00Z",
+    url,
+    path: null,
+    reviewState: null,
+  });
+  const subject = (body: string) =>
+    pullRequestLinkSubject(url, { comments: [comment(body)], reviewThreads: [], commits: [] });
+  expect(subject("استخدم `const user = await fetchUser(id)` هنا")).toMatchObject({
+    kind: "comment",
+    direction: "rtl",
+  });
+  expect(
+    subject(
+      `${"يرجى مراجعة التغييرات قبل الدمج. ".repeat(10)}\n\n${"Please check the build before publishing. ".repeat(15)}`,
+    ),
+  ).toMatchObject({ direction: "rtl" });
 });

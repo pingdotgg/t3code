@@ -113,7 +113,7 @@ function LinkedComment<Msg>(
       subject.excerpt === null
         ? null
         : h.p
-            .attr("dir", textDirection(subject.excerpt))
+            .attr("dir", subject.direction)
             .class("mt-1.5 line-clamp-4 text-xs leading-relaxed text-foreground text-pretty")
             .children(subject.excerpt),
     );
