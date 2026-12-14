@@ -223,7 +223,7 @@ describe("promptStashStore", () => {
     }
   });
 
-  it("drops inline image references when a pending image is lost across reload", async () => {
+  async function stashWithPendingImageAndReload() {
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
     vi.stubGlobal("window", new EventTarget());
@@ -241,14 +241,18 @@ describe("promptStashStore", () => {
       });
       vi.resetModules();
       const afterReload = await import("./promptStashStore");
-      const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
-      expect(entry?.pendingImageCount).toBe(0);
-      expect(entry?.attachments).toEqual([]);
-      expect(entry?.prompt).toBe(`Compare with ${terminalRef} here`);
+      return afterReload.usePromptStashStore.getState().takeEntry("pending-image").entry;
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
     }
+  }
+
+  it("drops inline image references when a pending image is lost across reload", async () => {
+    const entry = await stashWithPendingImageAndReload();
+    expect(entry?.pendingImageCount).toBe(0);
+    expect(entry?.attachments).toEqual([]);
+    expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
   });
 });
 
