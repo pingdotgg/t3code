@@ -70,6 +70,41 @@ export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_R
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
+const advertisesSteering = Schema.is(
+  Schema.Struct({ steering: Schema.Struct({ supported: Schema.Literal(true) }) }),
+);
+const acceptedSteer = Schema.is(
+  Schema.Struct({ outcome: Schema.Literals(["injected", "startedNewTurn"]) }),
+);
+const promptRequired = Schema.is(
+  Schema.Struct({
+    outcome: Schema.Literal("promptRequired"),
+    reason: Schema.Literal("noRunningTurn"),
+  }),
+);
+const STEERING_METHOD = "_session/steering";
+
+const registrySteering = {
+  supported: (initialize) => advertisesSteering(initialize._meta),
+  send: Effect.fn("AcpRegistrySteering.send")(function* (runtime, sessionId, text, images) {
+    const result = yield* runtime.request(STEERING_METHOD, {
+      sessionId,
+      prompt: [...(text ? [{ type: "text", text }] : []), ...images],
+      // Keep the normal prompt lifecycle if the turn ends before delivery.
+      _meta: { steering: { idleBehavior: "promptRequired" } },
+    });
+    if (promptRequired(result)) return false as const;
+    // Older agents can start a turn themselves. Resending would duplicate the message.
+    if (acceptedSteer(result)) return undefined;
+    return yield* new EffectAcpErrors.AcpRequestError({
+      method: STEERING_METHOD,
+      code: -32603,
+      errorMessage: "The ACP agent did not confirm steering delivery.",
+      data: result,
+    });
+  }),
+} satisfies AcpAdapterV2Flavor["steering"];
+
 export interface AcpRegistryAdapterV2Options {
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
   readonly settings: AcpRegistrySettings;
@@ -264,6 +299,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
   const flavor: AcpAdapterV2Flavor = {
     driver: ACP_REGISTRY_PROVIDER,
+    steering: registrySteering,
     // Cancelling a Copilot prompt also kills the background agents it started.
     capabilities: isCopilot
       ? {

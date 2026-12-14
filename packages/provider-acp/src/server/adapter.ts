@@ -713,15 +713,16 @@ export interface AcpAdapterV2Flavor {
   /**
    * Native steering: `send` queues a message into the running turn and returns the
    * agent's id for it, which `injectedSteerId` reads from the update that delivers it.
-   * No id means the running turn reads the message once the agent accepts it.
+   * `undefined` means accepted immediately. `false` leaves delivery to the host.
    */
   readonly steering?: {
+    readonly supported?: (initializeResult: EffectAcpSchema.InitializeResponse) => boolean;
     readonly send: (
       runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
       sessionId: string,
       text: string,
       images: ReadonlyArray<EffectAcpSchema.ContentBlock>,
-    ) => Effect.Effect<string | undefined, EffectAcpErrors.AcpError>;
+    ) => Effect.Effect<string | undefined | false, EffectAcpErrors.AcpError>;
     readonly injectedSteerId?: (
       notification: EffectAcpSchema.SessionNotification,
     ) => string | undefined;
@@ -1239,7 +1240,7 @@ function negotiatedCapabilities(
   started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
   modelOptionArrivesLate: boolean,
   forksFromTurn: boolean,
-  steersWithPrompt: boolean,
+  supportsActiveSteering: boolean,
 ): OrchestrationV2ProviderCapabilities {
   const agent = started.initializeResult.agentCapabilities ?? {};
   const session = agent.sessionCapabilities;
@@ -1262,7 +1263,7 @@ function negotiatedCapabilities(
     },
     turns: {
       ...base.turns,
-      supportsActiveSteering: base.turns.supportsActiveSteering || steersWithPrompt,
+      supportsActiveSteering: base.turns.supportsActiveSteering || supportsActiveSteering,
     },
     tools: {
       ...base.tools,
@@ -10707,12 +10708,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         rememberTerminalEnvironment(started.sessionId, yield* readMcpContext(input.threadId));
         yield* runtime.drainEvents;
         const steersWithPrompt = flavor.steersWithPrompt?.(started.initializeResult) === true;
+        const steering =
+          flavor.steering?.supported?.(started.initializeResult) === false
+            ? undefined
+            : flavor.steering;
         const capabilities = negotiatedCapabilities(
           yield* readCapabilities,
           started,
           flavor.modelOptionArrivesLate === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
-          steersWithPrompt,
+          steersWithPrompt || steering !== undefined,
         );
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
@@ -13717,7 +13722,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           steerTurn: Effect.fn("AcpAdapterV2.steerTurn")(
             function* (turnInput) {
               if (steersWithPrompt) return yield* steerWithPrompt(turnInput);
-              const steering = flavor.steering;
               // A text-only steer leaves attachments to the orchestrator's restart.
               if (
                 steering === undefined ||
@@ -13780,6 +13784,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 steerText,
                 images,
               );
+              if (steerId === false) {
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
+              }
               let steerConfirmed = true;
               if (steerId !== undefined) {
                 const injected = steerInjection(steerId);

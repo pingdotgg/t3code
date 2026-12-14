@@ -930,6 +930,75 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("steers a Registry agent that advertises support without restarting its prompt", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: "example-agent",
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            _meta: { steering: { supported: true } },
+          }),
+          onPrompt: () =>
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(finish)),
+              Effect.as(END_TURN),
+            ),
+          onRequest: () => Effect.succeed({ outcome: "injected" }),
+        },
+      });
+      assert.isTrue(reg.harness.capabilities.turns.supportsActiveSteering);
+      const turn = yield* reg.thread.startTurn("Run the tests");
+      yield* Deferred.await(started);
+      yield* turn.steer("Skip the build");
+      yield* Deferred.succeed(finish, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(reg.controller().requests(), [
+        {
+          method: "_session/steering",
+          payload: {
+            sessionId: ROOT,
+            prompt: [{ type: "text", text: "Skip the build" }],
+            _meta: { steering: { idleBehavior: "promptRequired" } },
+          },
+        },
+      ]);
+      assert.equal(reg.controller().prompts().length, 1);
+      assert.equal(reg.controller().cancels(), 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("leaves a late steer to the host only on explicit refusal", () =>
+    Effect.gen(function* () {
+      for (const [supported, response, error] of [
+        [false, undefined, "ProviderAdapterSteerRunUnsupportedError"],
+        [true, { outcome: "startedNewTurn" }, undefined],
+        [
+          true,
+          { outcome: "promptRequired", reason: "noRunningTurn" },
+          "ProviderAdapterSteerDeclinedError",
+        ],
+        [true, { outcome: "failed" }, "ProviderAdapterSteerRunError"],
+      ] as const) {
+        const reg = yield* openRegistryHarness({
+          settings: { source: "local", commandPath: "/bin/example-agent" },
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({ _meta: { steering: { supported } } }),
+            onPrompt: () => Effect.never,
+            onRequest: () => Effect.succeed(response),
+          },
+        });
+        assert.equal(reg.harness.capabilities.turns.supportsActiveSteering, supported);
+        const turn = yield* reg.thread.startTurn("Run the tests");
+        const steer = turn.steer("Skip the build");
+        if (error === undefined) yield* steer;
+        else assert.equal((yield* Effect.flip(steer))._tag, error);
+        assert.equal(reg.controller().requests().length, supported ? 1 : 0);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #26695 cancelling a Copilot prompt kills its background agents
   it.effect("never steers Copilot by cancelling its prompt", () =>
     Effect.gen(function* () {
