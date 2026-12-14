@@ -398,78 +398,53 @@ it.effect("names the credential helper that never answered when a fetch times ou
   ),
 );
 
-it.effect.each([
-  { name: "starts from the local tracking ref", localRef: true },
-  { name: "still fails the timeout when no tracking ref exists", localRef: false },
-] as const)("a worktree base fetch that times out $name", ({ localRef }) =>
-  Effect.gen(function* () {
-    const fetchStarted = yield* Deferred.make<void>();
-    const spawner = ChildProcessSpawner.make((command) =>
-      Effect.gen(function* () {
-        if (!ChildProcess.isStandardCommand(command))
-          return yield* Effect.die("expected Git command");
-        if (command.args[0] === "fetch") {
-          yield* Deferred.succeed(fetchStarted, undefined);
-          return ChildProcessSpawner.makeHandle({
-            ...makeNonRepositoryHandle(),
-            exitCode: Effect.never,
-            isRunning: Effect.succeed(true),
-            stderr: Stream.empty,
-          });
-        }
-        if (command.args[0] === "rev-parse" && localRef) return makeSuccessfulHandle("abc123\n");
-        return makeNonRepositoryHandle();
-      }),
-    );
-    const driver = yield* makeGitVcsDriverCore().pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    );
-    const cwd = yield* makeTmpDir();
-
-    const result = yield* driver
-      .fetchWorktreeBaseCommit({
-        cwd,
-        refName: "main",
-        remote: { remoteName: "origin", branchName: "main" },
-      })
-      .pipe(Effect.result, Effect.forkChild);
-    yield* Deferred.await(fetchStarted);
-    yield* TestClock.adjust("5 minutes");
-    const outcome = yield* Fiber.join(result);
-
-    if (localRef) {
-      assert.deepEqual(
-        outcome,
-        Result.succeed({ commitSha: "abc123", remoteRefName: "origin/main" }),
-      );
-    } else {
-      assert.equal(
-        Result.isFailure(outcome) && outcome.failure.detail,
-        GIT_REMOTE_TIMED_OUT_DETAIL,
-      );
-    }
-  }).pipe(
-    Effect.provide(
-      layerServerConfig.pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-  ),
-);
-
 // Hangs every remote command, so a remote call added to this path without a local fallback fails here.
 it.effect.each([
-  { name: "starts from the local origin/HEAD and tracking ref", localHead: true },
-  { name: "still fails the timeout when no local origin/HEAD exists", localHead: false },
-] as const)("a worktree base whose remote calls all time out $name", ({ localHead }) =>
+  {
+    name: "an origin/HEAD base starts from the local origin/HEAD and tracking ref",
+    refName: "origin/HEAD",
+    branchName: "HEAD",
+    localHead: true,
+    trackingRef: true,
+    localRefs: ["refs/remotes/origin/HEAD", "refs/remotes/origin/main"],
+  },
+  {
+    name: "an origin/HEAD base still fails the timeout when no local origin/HEAD exists",
+    refName: "origin/HEAD",
+    branchName: "HEAD",
+    localHead: false,
+    trackingRef: true,
+    failsIn: "GitVcsDriver.readRemoteDefaultBranch",
+  },
+  {
+    name: "a branch base starts from the local tracking ref",
+    refName: "main",
+    branchName: "main",
+    localHead: false,
+    trackingRef: true,
+    localRefs: ["refs/remotes/origin/main"],
+  },
+  {
+    name: "a branch base still fails the timeout when no tracking ref exists",
+    refName: "main",
+    branchName: "main",
+    localHead: false,
+    trackingRef: false,
+    failsIn: "GitVcsDriver.fetchRemote",
+  },
+] as const)("when every remote call times out, $name", (testCase) =>
   Effect.gen(function* () {
     const remoteStarts = yield* Queue.unbounded<void>();
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
         if (!ChildProcess.isStandardCommand(command))
           return yield* Effect.die("expected Git command");
-        // Only remote commands watch for credential helpers through a trace2 file.
-        if (command.options.env?.GIT_TRACE2_EVENT !== undefined) {
+        // runRemote watches for credential helpers through a trace2 file; the subcommand also
+        // catches a remote command run without it.
+        const isRemote =
+          command.options.env?.GIT_TRACE2_EVENT !== undefined ||
+          command.args.some((arg) => arg === "fetch" || arg === "ls-remote");
+        if (isRemote) {
           yield* Queue.offer(remoteStarts, undefined);
           return ChildProcessSpawner.makeHandle({
             ...makeNonRepositoryHandle(),
@@ -479,11 +454,11 @@ it.effect.each([
           });
         }
         if (command.args.includes("refs/remotes/origin/HEAD"))
-          return localHead
+          return testCase.localHead
             ? makeSuccessfulHandle("refs/remotes/origin/main\n")
             : makeFailedHandle("");
         if (command.args.includes("refs/remotes/origin/main^{commit}"))
-          return makeSuccessfulHandle("abc123\n");
+          return testCase.trackingRef ? makeSuccessfulHandle("abc123\n") : makeFailedHandle("");
         return makeNonRepositoryHandle();
       }),
     );
@@ -499,8 +474,8 @@ it.effect.each([
     const lookup = yield* driver
       .fetchWorktreeBaseCommit({
         cwd,
-        refName: "origin/HEAD",
-        remote: { remoteName: "origin", branchName: "HEAD" },
+        refName: testCase.refName,
+        remote: { remoteName: "origin", branchName: testCase.branchName },
       })
       .pipe(Effect.result, Effect.provide(Logger.layer([logger])), Effect.forkChild);
     let remoteCalls = 0;
@@ -515,19 +490,19 @@ it.effect.each([
     }
     const outcome = yield* Fiber.join(lookup);
 
-    if (localHead) {
+    if ("localRefs" in testCase) {
       assert.deepEqual(
         outcome,
         Result.succeed({ commitSha: "abc123", remoteRefName: "origin/main" }),
       );
       assert.deepEqual(
         warnings.map((message) => JSON.stringify(message).match(/"localRef":"([^"]+)"/)?.[1]),
-        ["refs/remotes/origin/HEAD", "refs/remotes/origin/main"],
+        [...testCase.localRefs],
       );
       assert.lengthOf(warnings, remoteCalls);
     } else {
       assert.deepInclude(Result.isFailure(outcome) ? outcome.failure : {}, {
-        operation: "GitVcsDriver.readRemoteDefaultBranch",
+        operation: testCase.failsIn,
         detail: GIT_REMOTE_TIMED_OUT_DETAIL,
       });
     }

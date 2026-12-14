@@ -8291,7 +8291,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // A remote command with no answer says nothing about the remote, so worktree setup goes on from
   // what an earlier fetch left in the local ref, which may be stale. Every remote call on that path
-  // goes through here. Without the local ref the timeout still fails, and preparation retries it.
+  // that has a local ref goes through here; a commit base is looked up locally before its fetch.
+  // Without the local ref the timeout still fails, and preparation retries it.
   const orLocalRefOnRemoteTimeout = <A>(
     remoteCall: Effect.Effect<A, GitCommandError>,
     fallback: {
