@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import type * as NodeOS from "node:os";
+import { hostPressureWarningKinds } from "@t3tools/contracts";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -199,6 +200,31 @@ describe("HostResources.layer", () => {
           ...unlimitedCgroup,
           [`${cgroup}/memory.max`]: [`${GiB}\n`],
         }),
+      ),
+    ),
+  );
+
+  it.effect("keeps host memory when agents run in a slice outside the server's capped cgroup", () =>
+    Effect.gen(function* () {
+      setup();
+      const snapshot = yield* read;
+
+      // memory.max caps only the server; agents use the host's memory beside it.
+      assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);
+      assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          [`${cgroup}/memory.max`]: [`${GiB}\n`],
+        }).pipe(
+          Layer.provide(
+            Layer.succeed(AgentScope.AgentScope, {
+              ...AgentScope.AgentScope.defaultValue(),
+              controlGroups: Effect.succeed({ slice: "/t3-agents.slice", scopes: [] }),
+            }),
+          ),
+        ),
       ),
     ),
   );
@@ -646,6 +672,48 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  // Host I/O PSI counts threads parked on io_uring as stalled while the disk is idle.
+  it.effect("grades the agents' I/O pressure, not the host's", () =>
+    Effect.gen(function* () {
+      setup();
+      expect((yield* readPressure).io).toBe("none");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=66.00 avg60=67.00\nfull avg10=63.00 avg60=61.00\n"],
+          "/sys/fs/cgroup/agents/io.pressure": ["some avg10=0.00\nfull avg10=0.00\n"],
+        }),
+      ),
+    ),
+  );
+
+  // Docker without systemd: no agents slice, and /proc/pressure is the whole host's.
+  it.effect("grades a container's own memory and I/O pressure, not the host's", () =>
+    Effect.gen(function* () {
+      setup();
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure).toMatchObject({ memory: "none", io: "none" });
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/\n"],
+          "/proc/pressure/memory": ["some avg10=4.70 avg60=4.00\nfull avg10=2.80 avg60=2.40\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=66.00 avg60=67.00\nfull avg10=63.00 avg60=61.00\n"],
+          "/sys/fs/cgroup/io.pressure": [
+            "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+          ],
+          "/sys/fs/cgroup/memory.pressure": [
+            "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+          ],
+          "/sys/fs/cgroup/memory.max": [`${192 * GiB}\n`],
+          "/sys/fs/cgroup/memory.current": [`${18 * GiB}\n`],
+        }),
+      ),
+    ),
+  );
+
   it.effect("reports a nearly full disk with its free space", () =>
     Effect.gen(function* () {
       setup();
@@ -656,6 +724,24 @@ describe("HostResources pressure on Linux", () => {
       Effect.provide(
         pressured({
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("reads I/O pressure from the container's own cgroup, not the host's", () =>
+    Effect.gen(function* () {
+      setup();
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure.io).toBe("none");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=60.00 avg60=55.00\nfull avg10=60.00 avg60=55.00\n"],
+          "/sys/fs/cgroup/io.pressure": [
+            "some avg10=5.00 avg60=4.50\nfull avg10=4.00 avg60=4.50\n",
+          ],
         }),
       ),
     ),
@@ -671,11 +757,11 @@ const answersOnce = (level: number) => {
   });
 };
 
-const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
+const layerDarwin = (monitor: Partial<NativeTelemetryClient.NativeTelemetryClient["Service"]>) =>
   HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        NativeTelemetryClient.layerTest({ memoryPressureLevel }),
+        NativeTelemetryClient.layerTest(monitor),
         Layer.succeed(HostProcess.Platform, "darwin"),
         FileSystem.layerNoop({}),
         layerConfig,
@@ -689,6 +775,32 @@ const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
   );
 
 describe("HostResources pressure on macOS", () => {
+  it.effect("keeps critical pressure visible but only warns above 8 GiB across the app", () => {
+    let bytes = 2 * GiB;
+    return Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("5 seconds");
+      const pressures = yield* Fiber.join(samples);
+      expect(pressures.map((p) => p.memory)).toEqual(["severe", "severe"]);
+      expect(pressures.map(hostPressureWarningKinds)).toEqual([[], ["memory"]]);
+    }).pipe(
+      Effect.provide(
+        layerDarwin({
+          memoryPressureLevel: Effect.succeed(4),
+          processFootprints: Effect.sync(() => [
+            { pid: 1, ppid: 0, name: "desktop", footprintBytes: bytes++ },
+            { pid: 2, ppid: 1, name: "agent", footprintBytes: 6 * GiB },
+          ]),
+        }),
+      ),
+    );
+  });
+
   it.effect("reads the level from the running sidecar instead of spawning sysctl", () =>
     Effect.gen(function* () {
       setup();
@@ -705,6 +817,6 @@ describe("HostResources pressure on macOS", () => {
         "severe",
         "none",
       ]);
-    }).pipe(Effect.provide(layerDarwin(answersOnce(4)))),
+    }).pipe(Effect.provide(layerDarwin({ memoryPressureLevel: answersOnce(4) }))),
   );
 });

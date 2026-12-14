@@ -20,7 +20,9 @@ it.effect("reads SSE line endings across byte-chunk boundaries without splitting
       for (const dataLineSeparator of ["\n", "\r", "\r\n"]) {
         const bytes = new TextEncoder().encode(
           `: keep-alive${separator}data: {"id":1,${dataLineSeparator}data: "result":{"text":"café😀"}}${separator}` +
-            'data: {"id":2,"result":{}}\n\ndata: {"id":3}',
+            `event: ping${dataLineSeparator}data: keepalive${separator}` +
+            `event: ping${dataLineSeparator}event${dataLineSeparator}data: {"id":5}${separator}` +
+            `event:message${dataLineSeparator}data: {"id":2,"result":{}}\n\ndata: {"id":3}`,
         );
         for (let cut = 0; cut <= bytes.length; cut += 1) {
           const response = new Response(
@@ -45,10 +47,7 @@ it.effect("reads SSE line endings across byte-chunk boundaries without splitting
           expect(
             Array.from(payloads),
             JSON.stringify({ separator, dataLineSeparator, cut }),
-          ).toEqual([
-            { id: 1, result: { text: "café😀" } },
-            { id: 2, result: {} },
-          ]);
+          ).toEqual([{ id: 1, result: { text: "café😀" } }, { id: 5 }, { id: 2, result: {} }]);
         }
       }
       const response = new Response(
