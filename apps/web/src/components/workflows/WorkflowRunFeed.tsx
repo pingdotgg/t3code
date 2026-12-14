@@ -57,6 +57,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import { formatRelativeTime, formatRelativeTimeLabel } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
@@ -457,7 +458,7 @@ function RunStopButton({
 export function WorkflowRunFeed({
   environmentId,
   node,
-  parent,
+  parent: listedParent,
   ask,
   links,
   isShown,
@@ -504,6 +505,13 @@ export function WorkflowRunFeed({
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
   );
+  const parentId = listedParent === null ? run.parentRunId : null;
+  const parentDetail = useEnvironmentQuery(
+    parentId === null
+      ? null
+      : serverEnvironment.workflowRun({ environmentId, input: { runId: parentId } }),
+  );
+  const parent = listedParent ?? parentDetail.data?.run ?? null;
   const controls = useWorkflowRunControls(environmentId, run);
   const ended = run.endedAt !== null;
   const held = isWorkflowRunHeld(run);
@@ -799,7 +807,9 @@ export function WorkflowRunFeed({
           </button>
         )}
         <div className="flex items-start gap-2">
-          <h2 className="min-w-0 flex-1 text-xl leading-7 font-semibold break-words">{headline}</h2>
+          <h2 className="min-w-0 flex-1 text-xl leading-7 font-semibold break-words">
+            <bdi dir={textDirection(headline)}>{headline}</bdi>
+          </h2>
           <div className="flex shrink-0 items-center gap-1">
             {onViewDefinition === undefined ? null : (
               <Button size="compact" variant="ghost" onClick={onViewDefinition}>
@@ -1279,7 +1289,7 @@ function PauseReason({ run, nowMs }: { readonly run: WorkflowRun; readonly nowMs
       {Number.isFinite(resumes) ? (
         <p className="text-xs text-muted-foreground">
           {resumes > nowMs
-            ? gt`tries again by itself in ${{ duration: formatDuration(resumes - nowMs, m) }}`
+            ? gt`tries again by itself in ${{ duration: formatDuration(wholeSeconds(resumes - nowMs), m) }}`
             : gt`about to try again by itself`}
         </p>
       ) : null}

@@ -1,5 +1,5 @@
 import { Atom } from "effect/reactivity";
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -34,7 +34,7 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { isElectron } from "~/env";
@@ -60,6 +60,7 @@ import { cn, isMacPlatform } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import { formatRelativeTime } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { PanelLayoutControls } from "../chat/PanelLayoutControls";
@@ -310,7 +311,9 @@ export function WorkflowInbox({
   const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(() => new Map());
   const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [reasons, setReasons] = useAtom(workflowReasonsAtom);
+  const registry = useContext(RegistryContext);
+  const reasonFor = (key: string) => registry.get(workflowReasonsAtom).get(key)?.trim() ?? "";
+  const setReasons = useAtomSet(workflowReasonsAtom);
   const [armed, setArmed] = useState<{ readonly key: string; readonly choice: string } | null>(
     null,
   );
@@ -337,7 +340,6 @@ export function WorkflowInbox({
   const refocusUnder = useRef<HTMLElement | null>(null);
   // What opened the sibling tab with a pointer, which focus returns to; null for the keyboard.
   const openedFrom = useRef<HTMLElement | null>(null);
-  const [focusArea, setFocusArea] = useState<FocusArea>("list");
   const listbox = useRef<HTMLUListElement | null>(null);
   // Picks made by the person, so an answer that lands later knows whether they moved on.
   const picks = useRef(0);
@@ -794,7 +796,7 @@ export function WorkflowInbox({
   const submit = async (row: WorkflowInboxRow, choice: WorkflowQuestionChoice) => {
     const question = row.ask;
     if (!askOpen(question) || pending.has(question.key) || !canAnswer) return;
-    const reason = reasons.get(question.key)?.trim() ?? "";
+    const reason = reasonFor(question.key);
     if (choice.requireReason && reason === "") {
       setArmed({ key: question.key, choice: choice.value });
       reasonInput.current?.focus();
@@ -842,6 +844,8 @@ export function WorkflowInbox({
       if (
         event.key === "Enter" &&
         (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
         event.target === reasonInput.current &&
         selected !== null &&
         ask !== null &&
@@ -998,28 +1002,15 @@ export function WorkflowInbox({
       event.preventDefault();
       // A number only arms the choice; Enter sends it, so a stray key never answers.
       setArmed({ key: ask.key, choice: choice.value });
-      if (choice.requireReason && (reasons.get(ask.key)?.trim() ?? "") === "") {
+      if (choice.requireReason && reasonFor(ask.key) === "") {
         reasonInput.current?.focus();
       }
     }
   });
-  const onFocusMoved = useEffectEvent(() => {
-    setFocusArea(focusAreaOf(document.activeElement));
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document keys and focus for the list's shortcuts and their hints
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document keys for the list's shortcuts
   useEffect(() => {
-    // Focus that leaves for another element is told by that element's focusin.
-    const later = (event: FocusEvent) => {
-      if (event.relatedTarget === null) queueMicrotask(onFocusMoved);
-    };
     document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("focusin", onFocusMoved);
-    document.addEventListener("focusout", later);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("focusin", onFocusMoved);
-      document.removeEventListener("focusout", later);
-    };
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns DOM focus to what opened a layer once the layer has closed and that element is no longer inert or hidden
   useEffect(() => {
@@ -1408,9 +1399,7 @@ export function WorkflowInbox({
         error={errors.get(ask.key) ?? null}
         armed={armed?.key === ask.key ? armed.choice : null}
         canAnswer={canAnswer}
-        reason={reasons.get(ask.key) ?? ""}
         reasonRef={reasonInput}
-        reasonFocused={focusArea === "field"}
         onReason={(value) =>
           setReasons((current) => setIn(current, ask.key, value === "" ? undefined : value))
         }
@@ -2505,7 +2494,7 @@ function InboxRowItem({
       className={cn(
         "flex cursor-pointer flex-col gap-0.5 rounded-md px-2.5 py-1.5 select-none",
         current
-          ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset"
+          ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
           : "hover:bg-sidebar-row-hover",
       )}
       onClick={onPick}
@@ -2706,9 +2695,7 @@ function DecisionBar({
   error,
   armed,
   canAnswer,
-  reason,
   reasonRef,
-  reasonFocused,
   hint,
   onReason,
   onArm,
@@ -2721,10 +2708,7 @@ function DecisionBar({
   readonly error: string | null;
   readonly armed: string | null;
   readonly canAnswer: boolean;
-  readonly reason: string;
   readonly reasonRef: React.RefObject<HTMLInputElement | null>;
-  /** Typing in the reason: the modified Enter sends from there. */
-  readonly reasonFocused: boolean;
   /** The keys that move on are told beside the status. */
   readonly hint: boolean;
   readonly onReason: (value: string) => void;
@@ -2732,6 +2716,8 @@ function DecisionBar({
   readonly onSubmit: (choice: WorkflowQuestionChoice) => void;
 }) {
   const gt = useGT();
+  const reason = useAtomValue(workflowReasonsAtom).get(ask.key) ?? "";
+  const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
   if (closedElsewhere) {
     return (
@@ -2756,6 +2742,7 @@ function DecisionBar({
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = pending !== null || !canAnswer;
+  if (locked && reasonFocused) setReasonFocused(false);
   return (
     <div>
       <div className="-mx-2.5 flex flex-col gap-0.5">
@@ -2803,6 +2790,9 @@ function DecisionBar({
           ref={reasonRef}
           size="sm"
           value={reason}
+          dir={textDirection(reason) ?? "auto"}
+          onFocus={() => setReasonFocused(true)}
+          onBlur={() => setReasonFocused(false)}
           disabled={locked}
           aria-label={gt`Reason for ${{ title: view.title }}`}
           placeholder={
@@ -2843,11 +2833,7 @@ function DecisionBar({
                 </T>
               )}
             </span>
-            <Kbd>
-              {needsReason || (armedChoice.requireReason === true && reasonFocused)
-                ? enterKey()
-                : "Enter"}
-            </Kbd>
+            <Kbd>{needsReason || reasonFocused ? enterKey() : "Enter"}</Kbd>
             <Button size="xs" variant="ghost" onClick={() => onArm(null)}>
               <T>Cancel</T>
               <Kbd>Esc</Kbd>

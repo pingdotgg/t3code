@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { usageLimitLedger } from "./usageLimitLedger.ts";
 import {
   type LimitAccount,
   collectProviderUsageLimits,
@@ -20,6 +21,7 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
+  usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -125,6 +127,8 @@ describe("new thread model fallback", () => {
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
+    ["antigravity", ["3p-5h"], "antigravity-default", false, undefined, undefined],
+    ["antigravity", ["gemini-5h"], "antigravity-default", true, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
     ["opencode", ["budget_model"], "opencode/other", false, ["opencode/limited"], undefined],
@@ -149,6 +153,16 @@ describe("new thread model fallback", () => {
           providers: [
             provider({
               driver: ProviderDriverKind.make(driver),
+              // Antigravity's saved default is an alias of the model the instance advertises.
+              models: [
+                {
+                  slug: "gemini-4-carbon",
+                  name: "Gemini 4 Carbon",
+                  isCustom: false,
+                  aliases: ["antigravity-default"],
+                  capabilities: null,
+                },
+              ],
               usageLimits: {
                 checkedAt: limited.checkedAt,
                 windows: ids.map((id) => ({
@@ -169,6 +183,13 @@ describe("new thread model fallback", () => {
 });
 
 describe("pace", () => {
+  it("shows consumed quota and elapsed pace when used display is selected", () => {
+    expect(usageLimitDisplayPercent(80, false)).toBe(80);
+    expect(usageLimitDisplayPercent(80, true)).toBe(20);
+    expect(usageLimitDisplayPercent(40, true)).toBe(60);
+    expect(usageLimitDisplayPercent(100, true)).toBe(0);
+    expect(usageLimitDisplayPercent(0, true)).toBe(100);
+  });
   it("places the clock three fifths through a five-hour window with two hours left", () => {
     expect(elapsedShare(window, now)).toBeCloseTo(0.6);
     expect(paceRemainingPercent(window, now)).toBe(40);
@@ -249,6 +270,16 @@ describe("pools", () => {
       ],
     });
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
+    expect(
+      accounts[0]?.readings?.map((reading) => [reading.label, reading.windows[0]?.usedPercent]),
+    ).toEqual([
+      ["Desktop", 55],
+      ["Laptop", 40],
+    ]);
+    const ledger = usageLimitLedger(collectLimitPools(accounts, now)[0]!, now);
+    expect(ledger.rows).toHaveLength(1);
+    expect(ledger.columns[0]?.remaining).toBe(45);
+    expect(ledger.columns[0]?.steps).toHaveLength(1);
   });
 
   it("merges OpenCode Go limits from machines with the same API key", () => {
@@ -360,7 +391,11 @@ describe("pools", () => {
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.windows[0]?.usedPercent).toBe(55);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
-    expect(account?.redeem).toEqual({ environmentId: "env-a", input: { instanceId: "claude" } });
+    expect(account?.redeem).toMatchObject({
+      environmentId: "env-a",
+      label: "Laptop",
+      input: { instanceId: "claude" },
+    });
     expect(account?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
   });
 
@@ -390,7 +425,29 @@ describe("pools", () => {
     ]);
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
-    expect(account?.redeem).toEqual({ environmentId: "env-b", input: { instanceId: "codex" } });
+    expect(account?.redeem).toMatchObject({
+      environmentId: "env-b",
+      label: "Desktop",
+      input: { instanceId: "codex" },
+    });
+  });
+
+  it("invalidates a reset confirmation on refresh only when the login is unidentified", () => {
+    const read = (at: string, email?: string) => {
+      const login = provider({
+        auth: { status: "authenticated", email },
+        usageLimits: { checkedAt: at, windows: [window], resetCredits: { availableCount: 1 } },
+      });
+      const [account] = collectLimitAccounts(
+        new Map([
+          [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [login] } }],
+        ]),
+      );
+      return account!.redeem;
+    };
+    const later = "2026-09-03T11:30:00.000Z";
+    expect(read(checkedAt)).not.toEqual(read(later));
+    expect(read(checkedAt, "same@example.com")).toEqual(read(later, "same@example.com"));
   });
 
   it("keeps one email in two workspaces apart while merging each workspace's duplicates", () => {
@@ -682,17 +739,20 @@ describe("pools", () => {
                 usageLimitSources: [
                   {
                     ...source,
-                    accounts: [
-                      ["pro", "ChatGPT Pro 200 Subscription", 100],
-                      ["plus", "ChatGPT Plus Subscription", 0],
-                    ].map(([id, plan, usedPercent]) => ({
-                      id: String(id),
+                    accounts: (
+                      [
+                        ["pro", "ChatGPT Pro 200 Subscription", 100, weekly.resetsAt],
+                        ["plus", "ChatGPT Plus Subscription", 0, weekly.resetsAt],
+                        ["expired", "Business", 0, checkedAt],
+                      ] as const
+                    ).map(([id, plan, usedPercent, resetsAt]) => ({
+                      id,
                       email: `${id}@example.com`,
                       driver: ProviderDriverKind.make("codex"),
-                      plan: String(plan),
+                      plan,
                       usageLimits: {
                         checkedAt,
-                        windows: [{ ...weekly, id: "secondary", usedPercent: Number(usedPercent) }],
+                        windows: [{ ...weekly, id: "secondary", usedPercent, resetsAt }],
                       },
                     })),
                   },
@@ -705,8 +765,10 @@ describe("pools", () => {
       now,
     );
     const [pooledWeekly] = pool?.windows ?? [];
-    // Pro 20x holds 20 of the pool's 21 capacity parts.
+    // The expired plan stays visible without changing the 20:1 split between current plans.
+    expect(pooledWeekly?.members).toHaveLength(3);
     expect(pooledWeekly?.remainingPercent).toBe(5);
+    expect(usageLimitLedger(pool!, now).columns[0]).toMatchObject({ current: 2, remaining: 5 });
     expect(
       pooledWeekly?.resets.map(({ member, restoresPercent }) => [
         member.account.email,
@@ -931,6 +993,32 @@ describe("pooled account columns", () => {
     },
   );
 
+  it("separates spent and locked balances when the week unlocks before the session refills", () => {
+    const paused = account("paused", [
+      { ...window, usedPercent: 30, resetsAt: "2026-09-03T15:00:00Z" },
+      { ...weekly, usedPercent: 100 },
+    ]);
+    const other = account("ready", [
+      { ...window, usedPercent: 50, resetsAt: "2026-09-03T16:00:00Z" },
+      { ...weekly, usedPercent: 25, resetsAt: "2026-09-05T00:00:00Z" },
+    ]);
+    const pool = collectLimitPools([paused, other], now)[0]!;
+    const ledger = usageLimitLedger(pool, now);
+    expect(ledger.ready).toBe(1);
+    expect(ledger.rows.find((row) => row.account.key === "paused")?.cells[0]).toMatchObject({
+      remaining: 70,
+      locked: true,
+      unlock: Date.parse(weekly.resetsAt),
+    });
+    const session = ledger.columns[0]!;
+    expect(session).toMatchObject({ remaining: 25, locked: 35, used: 40 });
+    expect(session.steps.map((step) => [step.after, step.used, step.ready])).toEqual([
+      [60, 40, 2],
+      [75, 25, 2],
+      [100, 0, 2],
+    ]);
+  });
+
   it("excludes weekly-blocked sessions from the pool without changing snapshots or model allowances", () => {
     const blocked = account("blocked", [
       window,
@@ -951,6 +1039,84 @@ describe("pooled account columns", () => {
     expect.soft(claude?.windows.map((row) => row.remainingPercent)).toEqual([40, 1, 70]);
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
+  });
+
+  it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
+    const firstId = unnamed ? "alpha" : "zeta";
+    const firstLabel = unnamed ? "Antigravity" : "Gemini Models";
+    const secondId = "beta";
+    const secondLabel = unnamed ? "Antigravity" : "Claude and GPT models";
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const interleaved = [
+      {
+        id: `${firstId}-weekly`,
+        kind: "weekly" as const,
+        label: unnamed ? "Antigravity weekly" : "Weekly",
+        usedPercent: 55,
+        windowDurationMins: 10_080,
+        resetsAt: "2026-09-03T12:00:00.000Z",
+      },
+      {
+        id: `${secondId}-5h`,
+        kind: "session" as const,
+        label: `${secondLabel} · 5-hour`,
+        usedPercent: 10,
+        windowDurationMins: 300,
+      },
+      {
+        id: `${firstId}-5h`,
+        kind: "session" as const,
+        label: `${firstLabel} · 5-hour`,
+        usedPercent: 80,
+        windowDurationMins: 300,
+      },
+      {
+        id: `${secondId}-weekly`,
+        kind: "weekly" as const,
+        label: unnamed ? "Antigravity weekly" : "Claude and GPT weekly",
+        usedPercent: 25,
+        windowDurationMins: 10_080,
+      },
+    ];
+    const [pool] = collectLimitPools(
+      [
+        {
+          key: "antigravity:a@example.com",
+          driver: antigravity,
+          displayName: "Antigravity",
+          email: "a@example.com",
+          plan: undefined,
+          accentColor: undefined,
+          environments: [{ environmentId: EnvironmentId.make("env-a"), label: "Laptop" }],
+          sourceLabel: null,
+          redeem: null,
+          limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: interleaved },
+        },
+      ],
+      now,
+    );
+    expect(pool?.windows.map((row) => row.id)).toEqual([
+      `${firstId}-5h`,
+      `${firstId}-weekly`,
+      `${secondId}-5h`,
+      `${secondId}-weekly`,
+    ]);
+    const ledger = usageLimitLedger(pool!, now);
+    expect(ledger.ready).toBe(1);
+    expect(ledger.columns.map((column) => column.ready)).toEqual([0, 0, 1, 1]);
+
+    const agyInstance = provider({
+      driver: antigravity,
+      instanceId: ProviderInstanceId.make("antigravity"),
+      usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: interleaved },
+    });
+    const report = collectProviderUsageLimits(agyInstance.instanceId, [agyInstance], [], now);
+    expect(report?.accounts[0]?.limits.windows.map((row) => row.id)).toEqual([
+      `${firstId}-5h`,
+      `${firstId}-weekly`,
+      `${secondId}-5h`,
+      `${secondId}-weekly`,
+    ]);
   });
 });
 

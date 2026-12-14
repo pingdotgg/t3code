@@ -117,10 +117,6 @@ export function useNewChatContext(draft: NewChatDraft) {
   const environmentAllProjects = allProjects.filter(
     (project) => project.environmentId === environmentId,
   );
-  const scratchProject =
-    environmentAllProjects.find((project) =>
-      isScratchProject(project, config?.scratchWorkspaceRoot),
-    ) ?? null;
   const projects = environmentAllProjects.filter(
     (project) => !isScratchProject(project, config?.scratchWorkspaceRoot),
   );
@@ -194,7 +190,6 @@ export function useNewChatContext(draft: NewChatDraft) {
     environmentId,
     config,
     projects,
-    scratchProject,
     scratchOffered,
     scratchReady,
     isScratchDraft,

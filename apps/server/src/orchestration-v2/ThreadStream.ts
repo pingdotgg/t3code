@@ -18,12 +18,14 @@ import * as Stream from "effect/Stream";
 import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 
+import { extendsPrefix } from "./assistantStreaming.ts";
 import {
   buildBoundedThreadProjection,
   type BoundedProjectionResult,
 } from "./threadHistoryPaging.ts";
 import {
   capProjectionCheckpointFilesForWire,
+  compactProjectionItemBodiesForWire,
   projectThreadProjectionForWire,
 } from "./WireProjection.ts";
 
@@ -61,11 +63,14 @@ export function boundedSnapshotResponseFields(input: {
   readonly compactTurnItems: boolean;
   readonly dedupeBodies: boolean;
   readonly compactIds: boolean;
+  readonly compactItemBodies?: boolean;
 }) {
   const { bounded } = input;
   const capped = capProjectionCheckpointFilesForWire(bounded.projection);
+  const compacted =
+    input.compactItemBodies === true ? compactProjectionItemBodiesForWire(capped) : capped;
   // Dedupe keeps shared items one object, which the compaction's identity check needs.
-  const projection = input.dedupeBodies ? dedupeSnapshotBodies(capped) : capped;
+  const projection = input.dedupeBodies ? dedupeSnapshotBodies(compacted) : compacted;
   const compactProjection = input.compactTurnItems ? omitLocalVisibleTurnItems(projection) : null;
   return {
     projection: compactProjection ?? projection,
@@ -83,10 +88,13 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly compactTurnItems?: boolean;
   readonly dedupeBodies?: boolean;
   readonly compactIds?: boolean;
+  readonly compactItemBodies?: boolean;
+  readonly pruneOffWindowMessages?: boolean;
 }): ThreadSnapshotStreamItem {
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
     projection: projectThreadProjectionForWire(input.projection),
+    pruneOffWindowMessages: input.pruneOffWindowMessages === true,
   });
   return {
     kind: "snapshot",
@@ -96,6 +104,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
       compactTurnItems: input.compactTurnItems === true,
       dedupeBodies: input.dedupeBodies === true,
       compactIds: input.compactIds === true,
+      compactItemBodies: input.compactItemBodies === true,
     }),
   };
 }
@@ -238,8 +247,7 @@ function matchMessageDelta(
     !previous.streaming ||
     previous.id !== next.id ||
     previous.role !== next.role ||
-    next.text.length < previous.text.length ||
-    !next.text.startsWith(previous.text) ||
+    !extendsPrefix(next.text, previous.text) ||
     Object.keys(previous).length !== Object.keys(next).length ||
     !sameConversationMessage(
       { ...previous, text: "", updatedAt: previous.updatedAt, streaming: next.streaming },
@@ -293,8 +301,7 @@ function matchTurnItemDelta(
   const previousText = turnItemText(previous);
   const nextText = turnItemText(next);
   if (
-    nextText.length < previousText.length ||
-    !nextText.startsWith(previousText) ||
+    !extendsPrefix(nextText, previousText) ||
     !sameTurnItemExceptStreamingFields(previous, next)
   ) {
     return null;
@@ -320,8 +327,7 @@ function matchPlanDelta(
     previous === undefined ||
     !isStreamableProposedPlan(next) ||
     previous.status !== next.status ||
-    next.markdown.length < previous.markdown.length ||
-    !next.markdown.startsWith(previous.markdown) ||
+    !extendsPrefix(next.markdown, previous.markdown) ||
     Object.keys(previous).length !== Object.keys(next).length ||
     !samePlanArtifact({ ...previous, markdown: "" }, { ...next, markdown: "" })
   ) {

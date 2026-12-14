@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Measures real local HTTP, SSE, and WebSocket sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- Measures real local HTTP, SSE, and WebSocket sockets.
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import {
@@ -248,14 +249,23 @@ import {
 // typecheck here until the benchmark exercises them.
 const CLIENT_BOUNDED_OPT_INS = {
   compactTurnItems: "1",
+  compactItemBodies: "1",
   dedupeBodies: "1",
   compactIds: "1",
   deferWork: "1",
+  deferTurns: "1",
+  pruneOffWindowMessages: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
-const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Required<
+const CLIENT_HISTORY_OPT_INS = {
+  dedupeBodies: "1",
+  compactIds: "1",
+  compactItemBodies: "1",
+  deferWork: "1",
+  deferTurns: "1",
+} satisfies Required<
   Omit<
     typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
-    "cursor" | "throughEntryId" | "view" | "detach"
+    "cursor" | "throughEntryId" | "throughStart" | "view" | "detach"
   >
 >;
 const CLIENT_SHELL_OPT_INS = {
@@ -268,10 +278,13 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
   acceptBoundedSnapshot: true,
   acceptDeferredWork: true,
+  acceptDeferredTurns: true,
   acceptCompactTurnItems: true,
+  acceptCompactItemBodies: true,
   acceptCompactIds: true,
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
+  acceptPrunedOffWindowMessages: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
@@ -301,6 +314,8 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   providerCatalogDigests: true,
   providerStatusDeltas: true,
   modelCapabilityProfiles: true,
+  discoveryDeltas: true,
+  checkStampDeltas: true,
 } satisfies Required<typeof WsSubscribeServerConfigRpc.payloadSchema.Type>;
 
 const query = (optIns: Readonly<Record<string, string>>) => new URLSearchParams(optIns).toString();
@@ -1293,7 +1308,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
 
       const layerUnusedServices = Layer.mergeAll(
-        Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+        Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
         Layer.mock(DocumentText.DocumentText)({}),
         Layer.mock(ServerSecretStore.ServerSecretStore)({}),
         Layer.mock(SecretCheck.SecretCheck)({}),
@@ -1323,6 +1338,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(HostResources.HostResources)({ pressure: Stream.never }),
         Layer.mock(McpAppRequests.McpAppRequests)({}),
         Layer.mock(McpSignIn.McpSignIn)({}),
+        McpProviderSessions.layer,
         Layer.mock(ModelManifest.ModelManifest)({}),
         Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
         Layer.mock(PairingGrantStore.PairingGrantStore)({}),
@@ -1736,19 +1752,23 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       yield* collectUntil(
         configQueue,
         (event) =>
-          isCompactSnapshotEvent(event) && event.config.availableEditors.includes("cursor"),
+          (isCompactSnapshotEvent(event) && event.config.availableEditors.includes("cursor")) ||
+          (event.type === "discoveryUpdated" &&
+            (event.payload.availableEditors?.includes("cursor") ?? false)),
       );
       yield* Deferred.succeed(lateRemoteTargetsGate, undefined);
       yield* collectUntil(
         configQueue,
         (event) =>
-          isCompactSnapshotEvent(event) && (event.config.remoteOpenTargets?.length ?? 0) > 0,
+          (isCompactSnapshotEvent(event) && (event.config.remoteOpenTargets?.length ?? 0) > 0) ||
+          (event.type === "discoveryUpdated" && (event.payload.remoteOpenTargets?.length ?? 0) > 0),
       );
       yield* Deferred.succeed(lateDirectEndpointsGate, undefined);
       yield* collectUntil(
         configQueue,
         (event) =>
-          isCompactSnapshotEvent(event) && (event.config.directEndpoints?.length ?? 0) >= 2,
+          (isCompactSnapshotEvent(event) && (event.config.directEndpoints?.length ?? 0) >= 2) ||
+          (event.type === "discoveryUpdated" && (event.payload.directEndpoints?.length ?? 0) >= 2),
       );
       yield* wsConfig.recorder.awaitFlushed;
       const afterLateDiscovery = wsConfig.recorder.totals();
@@ -2023,7 +2043,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         return yield* Effect.die("Expected folded thread to expose a deferred work anchor");
       }
       const workPageHttp = yield* httpGet(
-        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&compactIds=1`,
+        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1`,
       );
       assert.equal(workPageHttp.status, 200);
       const decodedWorkPage = yield* decodeHistoryPage(

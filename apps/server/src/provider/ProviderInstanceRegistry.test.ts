@@ -335,6 +335,36 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("tells clients which instances can investigate a checkout", () =>
+    Effect.gen(function* () {
+      const reader = ProviderInstanceId.make("reader");
+      const writer = ProviderInstanceId.make("writer");
+      const writerDriver: typeof CodexDriver = {
+        ...CodexDriver,
+        driverKind: ProviderDriverKind.make("writerOnly"),
+        create: (input) =>
+          CodexDriver.create(input).pipe(
+            Effect.map(({ investigatesCheckout: _, ...instance }) => instance),
+          ),
+      };
+      const { registry } = yield* makeProviderInstanceRegistry({
+        drivers: [CodexDriver, writerDriver],
+        configMap: {
+          [reader]: { driver: CodexDriver.driverKind, enabled: false, config: makeCodexConfig({}) },
+          [writer]: {
+            driver: writerDriver.driverKind,
+            enabled: false,
+            config: makeCodexConfig({}),
+          },
+        },
+      });
+      const readerSnapshot = yield* (yield* registry.getInstance(reader))!.snapshot.getSnapshot;
+      const writerSnapshot = yield* (yield* registry.getInstance(writer))!.snapshot.getSnapshot;
+      expect(readerSnapshot.investigatesCheckout).toBe(true);
+      expect(writerSnapshot.investigatesCheckout).toBe(false);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("retires the adapter only when a runtime setting changes", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");
@@ -703,7 +733,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(usageReads()).toBe(0);
 
         // The limits-only refresh waits for usage access too.
-        yield* instance!.snapshot.refreshUsage!;
+        yield* instance!.snapshot.refreshUsage!();
         const limitsOnly = yield* instance!.snapshot.getSnapshot;
         expect(limitsOnly.usageLimits?.resetCredits).toBeUndefined();
         expect(limitsOnly.auth.workspaceId).toBeUndefined();

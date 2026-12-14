@@ -1,6 +1,7 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { EnvironmentId } from "@t3tools/contracts";
 import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ChevronRightIcon, CopyIcon, FileCode2Icon, FolderIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
@@ -10,6 +11,7 @@ import { type FileContextMenuAction, useFileContextMenu } from "../../fileContex
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
 import { useRightPanelStore, WORKFLOWS_PANEL_REF } from "../../rightPanelStore";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import {
@@ -27,6 +29,7 @@ import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset, useSidebarMobile } from "../ui/sidebar";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -60,6 +63,7 @@ export function WorkflowsPage() {
   const search = useSearch({ from: "/_chat/workflows" });
   const navigate = useNavigate();
   const gt = useGT();
+  const m = useMessages();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
@@ -146,7 +150,11 @@ export function WorkflowsPage() {
     if (api === undefined || directory === undefined || search.file === undefined) return;
     event.preventDefault();
     const path = `${directory}/${search.file}`;
-    const target = { environmentId: fileEnvironmentId, filePath: path, workspaceRoot: undefined };
+    const target = {
+      environmentId: fileEnvironmentId,
+      filePath: search.file,
+      workspaceRoot: directory,
+    };
     void api.contextMenu
       .show([{ id: COPY_PATH, label: gt`Copy path` }, ...fileMenu.buildItems(target)], {
         x: event.clientX,
@@ -154,7 +162,17 @@ export function WorkflowsPage() {
       })
       .then((picked) => {
         if (picked === null) return;
-        if (picked === COPY_PATH) return void navigator.clipboard.writeText(path);
+        if (picked === COPY_PATH) {
+          return void writeTextToClipboard(path).catch((error: unknown) => {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Failed to copy path`,
+                description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+              }),
+            );
+          });
+        }
         return fileMenu.activate(picked as FileContextMenuAction, target);
       });
   };

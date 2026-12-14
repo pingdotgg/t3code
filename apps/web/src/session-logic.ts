@@ -4,7 +4,6 @@ import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/mod
 import {
   type AssetResource,
   type OrchestrationV2Checkpoint,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProjectedTurnItem,
@@ -16,6 +15,7 @@ import {
   type ToolActivitySource,
   type ThreadId,
   type TurnItemId,
+  type OrchestrationV2RunStatus,
 } from "@t3tools/contracts";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
@@ -34,7 +34,6 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
-import { repositoryCheckpointScopeIds } from "@t3tools/client-runtime/state/thread-repositories";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
@@ -243,7 +242,18 @@ export function derivePendingUserInputs(
 
 export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 
+const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
 // Snapshots do not load plans in run order, so the run ordinal decides which list is newest.
+// The server never closes a todo list when its run ends, so a step of an ended run that was
+// still running is shown as not started. A later turn can update a list an earlier run wrote;
+// lists from older servers do not name that run, so they count as live while any run is.
 export function findLatestTaskList(projection: ThreadStructure | null): TaskListPlan | null {
   if (projection === null) return null;
   const runOrdinals = new Map<RunId | null, number>(
@@ -259,7 +269,19 @@ export function findLatestTaskList(projection: ThreadStructure | null): TaskList
       latest = plan;
     }
   }
-  return latest === null || latest.steps.length === 0 ? null : latest;
+  if (latest === null || latest.steps.length === 0) return null;
+  const isLive = (run: { readonly status: OrchestrationV2RunStatus }) =>
+    TASK_LIST_LIVE_RUN_STATUSES.has(run.status);
+  const reporterId = latest.reportedByRunId ?? latest.runId;
+  const reporter = projection.runs.find((run) => run.id === reporterId);
+  if (reporter === undefined || isLive(reporter)) return latest;
+  if (latest.reportedByRunId === undefined && projection.runs.some(isLive)) return latest;
+  return {
+    ...latest,
+    steps: latest.steps.map((step) =>
+      step.status === "running" ? { ...step, status: "pending" } : step,
+    ),
+  };
 }
 
 const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"]["type"]>([
@@ -857,7 +879,7 @@ export function selectMessageImageResources(
 
 export function selectHandoffImageResources(
   messages: ReadonlyArray<Pick<ChatMessage, "id" | "role" | "attachments">> | undefined,
-  handoffs: Readonly<Record<string, ReadonlyArray<string>>>,
+  handoffs: Readonly<Record<string, ReadonlyArray<string | null>>>,
 ): ReadonlyArray<AttachmentResource> {
   if (Object.keys(handoffs).length === 0) return EMPTY_IMAGE_RESOURCES;
   const attachmentIds = new Set<string>();
@@ -1145,15 +1167,16 @@ export function deriveRevertTurnCountByUserMessageId(input: {
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
   readonly historyGaps?: ReadonlyArray<ThreadHistoryGapSeam> | undefined;
   readonly threadStartCheckpointAvailable: boolean;
-  readonly availableRevertTurnCounts?: ReadonlySet<number> | undefined;
+  readonly availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
   readonly unsettledRunId?: RunId | null;
 }): Map<ChatMessage["id"], number> {
-  const turnCountByRunId = new Map<RunId, number>();
-  for (const checkpoint of input.checkpoints) {
-    if (isRewindableCheckpoint(checkpoint)) {
-      turnCountByRunId.set(checkpoint.runId, checkpoint.checkpointTurnCount);
-    }
-  }
+  const turnCountByRunId =
+    input.availableRevertTurnCounts ??
+    new Map(
+      input.checkpoints
+        .filter(isRewindableCheckpoint)
+        .map((checkpoint) => [checkpoint.runId, checkpoint.checkpointTurnCount]),
+    );
   const targetByRunId = new Map<RunId, number | undefined>();
   const byUserMessageId = new Map<ChatMessage["id"], number>();
   const historyGaps = input.historyGaps ?? [];
@@ -1186,7 +1209,9 @@ export function deriveRevertTurnCountByUserMessageId(input: {
       targetByRunId.set(
         runId,
         previousRunId === null
-          ? nextGap === 0 && input.threadStartCheckpointAvailable
+          ? nextGap === 0 &&
+            input.threadStartCheckpointAvailable &&
+            (input.availableRevertTurnCounts?.has(null) ?? true)
             ? 0
             : undefined
           : turnCountByRunId.get(previousRunId),
@@ -1198,11 +1223,7 @@ export function deriveRevertTurnCountByUserMessageId(input: {
     if (message.role !== "user" || message.runId === input.unsettledRunId) continue;
     if (message.inputIntent !== "turn_start" && message.inputIntent !== "queued_turn") continue;
     const target = targetByRunId.get(runId);
-    if (
-      target !== undefined &&
-      (input.availableRevertTurnCounts === undefined || input.availableRevertTurnCounts.has(target))
-    )
-      byUserMessageId.set(message.id, target);
+    if (target !== undefined) byUserMessageId.set(message.id, target);
   }
   return byUserMessageId;
 }
@@ -1211,26 +1232,6 @@ export function deriveRevertTurnCountByUserMessageId(input: {
 // conversation position; only restoring files needs a ready one.
 function isRewindableCheckpoint(checkpoint: Pick<OrchestrationV2Checkpoint, "status">) {
   return checkpoint.status !== "stale";
-}
-
-export function findRevertCheckpoint(
-  projection:
-    | Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">
-    | null
-    | undefined,
-  turnCount: number,
-): OrchestrationV2Checkpoint | undefined {
-  if (projection == null) return undefined;
-  // A tracked repository's baseline also sits at ordinal zero; it is never a rewind target.
-  const repositoryScopeIds = repositoryCheckpointScopeIds(projection.checkpointScopes);
-  return projection.checkpoints.findLast(
-    (checkpoint) =>
-      !repositoryScopeIds.has(checkpoint.scopeId) &&
-      isRewindableCheckpoint(checkpoint) &&
-      (turnCount === 0
-        ? checkpoint.ordinalWithinScope === 0 && checkpoint.appRunOrdinal === null
-        : checkpoint.appRunOrdinal === turnCount),
-  );
 }
 
 export function derivePhase(runtime: ThreadStructureRuntime | null): SessionPhase {

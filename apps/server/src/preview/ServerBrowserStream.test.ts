@@ -109,6 +109,8 @@ it.effect.each([
           attachments.push(input);
           return {
             output,
+            setPaused: () => Effect.void,
+            setFrameCap: () => Effect.void,
             input: (message) =>
               Effect.sync(() => {
                 if (inputs.push(message) > mutations.length) delivered.resolve();
@@ -156,7 +158,10 @@ it.effect.each([
     // Input is forked, so a viewer allowed to operate also waits for the last of it.
     if (canOperate) yield* Effect.promise(() => delivered.promise);
     expect(frames).toEqual([frame, frame]);
-    expect(viewports).toEqual([{ type: "viewport", width: 1280, height: 800 }]);
+    expect(viewports).toEqual([
+      { type: "frameCapSupported" },
+      { type: "viewport", width: 1280, height: 800 },
+    ]);
     expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
     expect(attachments).toEqual([
       {
@@ -202,7 +207,13 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
       answerFileChooser: () => Effect.succeed(false),
-      attachViewer: () => Effect.succeed({ output, input: () => Effect.void }),
+      attachViewer: () =>
+        Effect.succeed({
+          output,
+          setPaused: () => Effect.void,
+          setFrameCap: () => Effect.void,
+          input: () => Effect.void,
+        }),
     });
     const services = yield* Layer.build(
       HttpRouter.serve(
@@ -235,6 +246,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     socket.binaryType = "arraybuffer";
     socket.addEventListener("message", (event) => {
       if (typeof event.data !== "string" && (event.data as ArrayBuffer).byteLength === 0) return;
+      if (event.data === '{"type":"frameCapSupported"}') return;
       received.push(
         typeof event.data === "string"
           ? JSON.parse(event.data).type
@@ -544,5 +556,131 @@ it.effect.each([
     expect(messages.map((message) => JSON.parse(message))).toEqual([
       { type: "hostSetup", need, command: error.setupCommand },
     ]);
+  }),
+);
+
+it.effect("pauses, resumes and resizes frame streaming over the wire for read-only viewers", () =>
+  Effect.gen(function* () {
+    const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+    const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
+    const pausedCalls: boolean[] = [];
+    const pauseEvents = yield* Queue.unbounded<boolean>();
+    const frameCaps = yield* Queue.unbounded<readonly [number, number]>();
+    const ackedFrames = yield* Queue.unbounded<number>();
+    const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
+      _tag: "frame",
+      data: new Uint8Array([id]),
+      ack: Queue.offer(ackedFrames, id).pipe(Effect.asVoid),
+    });
+    const browser = ServerBrowser.ServerBrowser.of({
+      clearProfile: () => Effect.void,
+      profileReporter: Effect.succeed(() => Effect.void),
+      openDownload: () => Effect.succeedNone,
+      answerFileChooser: () => Effect.succeed(false),
+      attachViewer: (input) =>
+        Effect.sync(() => {
+          attachments.push(input);
+          return {
+            output,
+            setPaused: (paused) =>
+              Effect.sync(() => {
+                pausedCalls.push(paused);
+              }).pipe(Effect.andThen(Queue.offer(pauseEvents, paused)), Effect.asVoid),
+            setFrameCap: (maxWidth, maxHeight) => Queue.offer(frameCaps, [maxWidth, maxHeight]),
+            input: () => Effect.die("read-only viewer must not forward page input"),
+          };
+        }),
+    });
+    const services = yield* Layer.build(
+      HttpRouter.serve(
+        routeLayer.pipe(
+          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(platformLayer),
+        ),
+        { disableListenLog: true },
+      ).pipe(
+        Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provide(makeAuth([AuthOrchestrationReadScope]).layer),
+      ),
+    );
+    const server = Context.get(services, HttpServer.HttpServer);
+    const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+    const receivedFrames: number[] = [];
+    const receivedControl: string[] = [];
+    let nextMessage = Promise.withResolvers<void>();
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(
+        () =>
+          new WebSocket(
+            `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&paused=true&wsTicket=one-use-ticket`,
+          ),
+      ),
+      (socket) => Effect.sync(() => socket.close()),
+    );
+    socket.binaryType = "arraybuffer";
+    const opened = Promise.withResolvers<void>();
+    socket.addEventListener("open", () => opened.resolve(), { once: true });
+    const frameCapSupported = Promise.withResolvers<void>();
+    socket.addEventListener("message", (event) => {
+      if (typeof event.data === "string") {
+        const { type } = JSON.parse(event.data);
+        if (type === "frameCapSupported") return frameCapSupported.resolve();
+        receivedControl.push(type);
+        nextMessage.resolve();
+        return;
+      }
+      const data = new Uint8Array(event.data as ArrayBuffer);
+      socket.send(JSON.stringify({ type: "ack" }));
+      if (data.byteLength > 0) {
+        receivedFrames.push(data[0]!);
+        nextMessage.resolve();
+      }
+    });
+
+    yield* Effect.promise(() => opened.promise);
+    expect(attachments).toEqual([
+      {
+        threadId: "thread",
+        tabId: "tab",
+        maxWidth: 1280,
+        maxHeight: 800,
+        quality: 70,
+        canOperate: false,
+        paused: true,
+      },
+    ]);
+
+    // Frames offered while paused are acked and never written to the WebSocket.
+    yield* Queue.offerAll(output, [frame(1), { _tag: "probe", x: 1, y: 2, editable: false }]);
+    yield* Effect.promise(() => nextMessage.promise);
+    expect(yield* Queue.take(ackedFrames)).toBe(1);
+    expect(receivedFrames).toEqual([]);
+    expect(receivedControl).toEqual(["probe"]);
+
+    // Resuming delivers frames again, even without operate scope.
+    socket.send(JSON.stringify({ type: "resume" }));
+    expect(yield* Queue.take(pauseEvents)).toBe(false);
+    nextMessage = Promise.withResolvers();
+    yield* Queue.offer(output, frame(2));
+    yield* Effect.promise(() => nextMessage.promise);
+    expect(yield* Queue.take(ackedFrames)).toBe(2);
+    expect(receivedFrames).toEqual([2]);
+
+    // Pausing again suppresses subsequent frames on the wire.
+    socket.send(JSON.stringify({ type: "pause" }));
+    expect(yield* Queue.take(pauseEvents)).toBe(true);
+    nextMessage = Promise.withResolvers();
+    yield* Queue.offerAll(output, [frame(3), { _tag: "probe", x: 3, y: 4, editable: true }]);
+    yield* Effect.promise(() => nextMessage.promise);
+    expect(yield* Queue.take(ackedFrames)).toBe(3);
+    expect(receivedFrames).toEqual([2]);
+    expect(pausedCalls).toEqual([false, true]);
+
+    // The server says it changes the cap in place, then applies a new one, clamped,
+    // to the attached viewer without attaching another.
+    yield* Effect.promise(() => frameCapSupported.promise);
+    socket.send(JSON.stringify({ type: "frameCap", maxWidth: 1600, maxHeight: 9000 }));
+    expect(yield* Queue.take(frameCaps)).toEqual([1600, 4320]);
+    expect(attachments).toHaveLength(1);
   }),
 );

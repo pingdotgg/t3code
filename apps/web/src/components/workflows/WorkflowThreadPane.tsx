@@ -9,9 +9,11 @@ import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entit
 import { useEnvironmentShellStatus } from "../../state/shell";
 import { useEnvironmentThread } from "../../state/threads";
 import { linkedThreadRouteParams, linkedThreadSurface } from "../../linkedThreadSurface";
+import { useThreadPopout } from "../../threadPopoutStore";
 import { buildThreadRouteParams, isThreadRouteSnapshotAuthoritative } from "../../threadRoutes";
 import ChatView from "../ChatView";
 import { useOpenThreadFamily } from "../ThreadRouteView";
+import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { LinkedThread } from "../chat/LinkedThreadPane";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
@@ -86,6 +88,7 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
               : "ready";
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const thread = shell ?? projection?.thread ?? unlistedProjection?.thread ?? null;
+  const poppedOut = useThreadPopout(threadRef) !== undefined;
   const openFull = () => openThreadPage(threadRef);
   // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
   const panel: SideChatParentPanel = {
@@ -93,6 +96,7 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
     openToolDiff: openFull,
     runShellCommand: openFull,
   };
+  if (poppedOut) return <PoppedOutThreadState threadRef={threadRef} />;
   return renderState === "missing" ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
       {gt`This thread is no longer there.`}

@@ -16,11 +16,13 @@ export function sameThreadPullRequests(
 
 /**
  * Links are compared apart from the rest of the row because a deferred snapshot arrives without
- * them; such a row keeps its links until they fill in.
+ * them; such a row keeps its links until they fill in. Pass `deferredLinks: false` for a snapshot
+ * whose rows carry their links, so an omitted field is not filled from the previous row.
  */
 export function reuseUnchangedThreadShells(
   previous: OrchestrationV2ShellSnapshot | null,
   next: OrchestrationV2ShellSnapshot,
+  deferredLinks = true,
 ): OrchestrationV2ShellSnapshot {
   if (previous === null || previous.threads.length === 0) return next;
   const previousById = new Map(previous.threads.map((thread) => [thread.id, thread] as const));
@@ -29,7 +31,7 @@ export function reuseUnchangedThreadShells(
     const prior = previousById.get(thread.id);
     if (prior === undefined) return thread;
     const candidate =
-      thread.pullRequests === undefined && prior.pullRequests !== undefined
+      deferredLinks && thread.pullRequests === undefined && prior.pullRequests !== undefined
         ? { ...thread, pullRequests: prior.pullRequests }
         : thread;
     const retained = sameData(prior, candidate) ? prior : candidate;

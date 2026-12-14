@@ -57,9 +57,9 @@ function oflNotice(copyright: string): string {
 
 export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
   {
-    key: "nitro-ui@0.3.0",
+    key: "nitro-ui@0.4.0",
     name: "NitroUI (renderer, runtime, navigation, networking, glass, CLI)",
-    version: "0.2.0",
+    version: "0.4.0",
     license: "MIT",
     source: "https://github.com/margelo/nitro-ui",
     noticeText: mitNotice("Copyright (c) Margelo GmbH"),

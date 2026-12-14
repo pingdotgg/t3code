@@ -154,7 +154,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private val slotWidthPx get() = 64f * density
   private val actionsWidthPx get() = slotWidthPx * resolvedActions.size
   private val fullSwipeThresholdPx get() = max(actionsWidthPx + 44f * density, width * 0.58f)
-  private val swipeEnabled get() = hasActions || resolvedActions.isNotEmpty() || actionProvider != null
+  // A lazy provider only swipes while the row says it has actions: a row that cannot swipe keeps
+  // its provider mounted, and asking it on every drag would call into JavaScript for nothing.
+  private val swipeEnabled get() =
+    if (actionProvider != null) hasActions else hasActions || resolvedActions.isNotEmpty()
 
   fun setStaticActions(next: Array<SwipeAction>) {
     resolvedActions = next
@@ -343,7 +346,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         if (dragging) {
           val raw = (panStartReveal - dx).coerceAtLeast(0f)
           val maxTray = actionsWidthPx
-          val nextReveal = if (raw <= maxTray) {
+          val nextReveal = if (resolvedActions.firstOrNull()?.fullSwipe == "none") {
+            raw.coerceAtMost(maxTray)
+          } else if (raw <= maxTray) {
             raw
           } else {
             maxTray + (raw - maxTray) * 0.65f
@@ -372,10 +377,15 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
           val wasArmed = armed
           armed = false
           if (event.actionMasked == MotionEvent.ACTION_UP && wasArmed && resolvedActions.isNotEmpty()) {
-            val leadId = resolvedActions[0].id
+            val lead = resolvedActions[0]
+            if (lead.fullSwipe != "dismiss") {
+              closeAnimated()
+              if (lead.fullSwipe == "close") onAction?.callAndForget(lead.id)
+              return true
+            }
             dismissed = true
             animateRevealTo(width.toFloat()) {
-              onAction?.callAndForget(leadId)
+              onAction?.callAndForget(lead.id)
             }
           } else {
             val openTarget = actionsWidthPx

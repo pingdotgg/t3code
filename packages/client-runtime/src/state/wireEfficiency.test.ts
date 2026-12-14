@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Writes optional benchmark reports and JSON artifacts in Node.
+// oxlint-disable effecttsgo/node-builtin-import -- Writes optional benchmark reports and JSON artifacts in Node.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
@@ -10,6 +10,7 @@ import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  IssueTrackerKind,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
@@ -21,6 +22,9 @@ import {
   ThreadId,
   TurnItemId,
   WS_METHODS,
+  type IssueRef,
+  type IssueSummariesInput,
+  type IssueSummary,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2Command,
@@ -30,6 +34,8 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type PullRequestRef,
+  type PullRequestRefreshSignal,
+  type PullRequestSubscribeRefreshesInput,
   type PullRequestSummary,
   type ReviewDiffPreviewInput,
   type ServerConfig as ServerConfigType,
@@ -68,6 +74,7 @@ import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { createIssueEnvironmentAtoms } from "./issues.ts";
 import { createLinkedPullRequestSummaryAtomFamily } from "./pullRequests.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
@@ -94,7 +101,8 @@ const CLIENT_WIRE_CEILINGS = {
   "ws-client-acks-per-50-chunks": 50,
   "ws-client-ack-payload-bytes-per-50-chunks": 1_550,
   "thread-visit-dispatches-per-60s-stream": 7,
-  "pr-unrelated-refresh-refetches": 3,
+  "pr-unrelated-refresh-refetches": 0,
+  "gitlab-linked-issue-reads": 2,
 } as const;
 
 const CLIENT_WIRE_REPORT_PATH_ENV = "T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH";
@@ -220,7 +228,7 @@ function formatClientWireReportMarkdown(result: ClientWireEfficiencyResult): str
 
 function emitClientWireReport(result: ClientWireEfficiencyResult): void {
   const markdown = formatClientWireReportMarkdown(result);
-  // @effect-diagnostics-next-line globalConsole:off - Benchmark output prints directly to test stdout.
+  // oxlint-disable-next-line effecttsgo/global-console -- Benchmark output prints directly to test stdout.
   console.log(markdown);
 
   const reportPath = process.env[CLIENT_WIRE_REPORT_PATH_ENV];
@@ -452,10 +460,12 @@ const measureDiffPatchRefetchesOnUnchangedPreview = Effect.fn(
     }),
   );
 
-  const unmounts = [registry.mount(previewAtom), ...patchAtoms.map((atom) => registry.mount(atom))];
+  const unmounts = [registry.mount(previewAtom)];
   yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((unmount) => unmount())));
 
+  // Clients list patches from the loaded preview, so they mount once it settles.
   const initialPreview = yield* readAtomValue(registry, previewAtom);
+  unmounts.push(...patchAtoms.map((atom) => registry.mount(atom)));
   yield* Effect.forEach(patchAtoms, (atom) => readAtomValue(registry, atom));
   expect(patchReads).toBe(filePaths.length);
 
@@ -951,7 +961,8 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   const prNumbers = [101, 102, 103, 104] as const;
   const readsByNumber = new Map<number, number>(prNumbers.map((n) => [n, 0]));
   const pr101Refreshed = yield* Deferred.make<void>();
-  const refreshQueue = yield* Queue.unbounded<number>();
+  const refreshQueue = yield* Queue.unbounded<PullRequestRefreshSignal>();
+  let subscribedWithScoped = false;
 
   const makeSummary = (number: number): PullRequestSummary => ({
     provider: SourceControlProviderKind.make("github"),
@@ -977,7 +988,10 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
         }
         return makeSummary(input.number);
       }),
-    [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromQueue(refreshQueue),
+    [WS_METHODS.pullRequestsSubscribeRefreshes]: (input: PullRequestSubscribeRefreshesInput) => {
+      subscribedWithScoped = input.scoped === true;
+      return Stream.fromQueue(refreshQueue);
+    },
   } as unknown as WsRpcProtocolClient;
 
   const { runtime, registry } = yield* makeRpcRuntime(client);
@@ -996,8 +1010,23 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
     expect(readsByNumber.get(number)).toBe(1);
   }
 
-  // Emit one refresh signal on the current contract stream and wait for every mounted summary to settle.
-  yield* Queue.offer(refreshQueue, 1);
+  // Emit one single-PR mutation refresh signal, scoped when the client opted in and legacy integer otherwise.
+  yield* Queue.offer(
+    refreshQueue,
+    subscribedWithScoped
+      ? {
+          revision: 1,
+          streamId: "wire-efficiency-stream",
+          scope: {
+            projectId: PROJECT_ID,
+            projectIds: [PROJECT_ID],
+            repositories: [{ host: "github.com", repository: "t3tools/t3code" }],
+            reference: refs[0],
+          },
+          reason: "mutation",
+        }
+      : 1,
+  );
 
   yield* Deferred.await(pr101Refreshed);
   yield* Effect.yieldNow;
@@ -1007,6 +1036,93 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
     readsByNumber.get(102)! - 1 + (readsByNumber.get(103)! - 1) + (readsByNumber.get(104)! - 1)
   );
 });
+
+// 8. Issue reads for GitLab badges linked from threads in two project bindings.
+const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLinkedIssueReads")(
+  function* () {
+    const GITLAB = IssueTrackerKind.make("gitlab");
+    const otherProject = ProjectId.make("project-wire-efficiency-other");
+    const reads: IssueSummariesInput[] = [];
+    let detailReads = 0;
+    const client = {
+      [WS_METHODS.issuesSummaries]: (input: IssueSummariesInput) =>
+        Effect.sync(() => {
+          reads.push(input);
+          // A second binding may see fewer issues even when both point at the same repository.
+          const keys = input.keys
+            .toReversed()
+            .filter((key) => input.projectId !== otherProject || key !== "2");
+          return keys.map((key): IssueSummary => ({
+            tracker: GITLAB,
+            host: "gitlab.com",
+            scope: input.scope,
+            key,
+            displayKey: `#${key}`,
+            title: `Issue ${key}`,
+            url: `https://gitlab.com/${input.scope}/-/issues/${key}`,
+            author: null,
+            state: { category: "open", name: "opened" },
+            createdAt: "2026-10-01T00:00:00.000Z",
+            updatedAt: "2026-10-01T00:00:00.000Z",
+            closedAt: null,
+            assignees: [],
+            labels: [],
+            commentCount: 0,
+          }));
+        }),
+      [WS_METHODS.issuesDetail]: () => {
+        detailReads += 1;
+        return Effect.never;
+      },
+    } as unknown as WsRpcProtocolClient;
+
+    const { runtime, registry, supervisor } = yield* makeRpcRuntime(client);
+    const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+    const connect = (summaries: boolean) => {
+      const { environment } = BASE_SERVER_CONFIG;
+      const capabilities = {
+        ...environment.capabilities,
+        issues: true,
+        ...(summaries ? { gitLabIssueSummaries: true } : {}),
+      };
+      const config = { ...BASE_SERVER_CONFIG, environment: { ...environment, capabilities } };
+      return SubscriptionRef.set(
+        supervisor.session,
+        Option.some({ ...session, initialConfig: Effect.succeed(config) }),
+      );
+    };
+    yield* connect(true);
+    const issues = createIssueEnvironmentAtoms(runtime);
+    const refs = [
+      ...["1", "2", "3", "4"].map((key) => [PROJECT_ID, key] as const),
+      ...["1", "2"].map((key) => [otherProject, key] as const),
+    ].map(([projectId, key]): IssueRef => ({
+      projectId,
+      tracker: GITLAB,
+      host: "gitlab.com",
+      scope: "acme/app",
+      key,
+    }));
+    const atoms = refs.map((input) => issues.summary({ environmentId: ENV_ID, input }));
+    const unmounts = atoms.map((atom) => registry.mount(atom));
+    yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((unmount) => unmount())));
+
+    const answers = yield* Effect.forEach(atoms, (atom) => readAtomValue(registry, atom));
+    expect(answers.map((issue) => issue?.key ?? null)).toEqual(["1", "2", "3", "4", "1", null]);
+    expect(reads.map((read) => [read.projectId, read.keys])).toEqual(
+      expect.arrayContaining([
+        [PROJECT_ID, ["1", "2", "3", "4"]],
+        [otherProject, ["1", "2"]],
+      ]),
+    );
+    // The sidebar can still be mounted when a reconnect brings back an older server.
+    yield* connect(false);
+    const first = atoms[0]!;
+    registry.refresh(first);
+    expect(yield* readAtomValue(registry, first)).toBeNull();
+    return reads.length + detailReads;
+  },
+);
 
 describe("client wire efficiency benchmark", () => {
   it.effect("measures client wire efficiency metrics and enforces regression ceilings", () =>
@@ -1023,6 +1139,7 @@ describe("client wire efficiency benchmark", () => {
       const unrelatedPrRefetches = yield* measurePullRequestUnrelatedRefreshRefetches().pipe(
         Effect.scoped,
       );
+      const gitLabLinkedIssueReads = yield* measureGitLabLinkedIssueReads().pipe(Effect.scoped);
 
       const metrics: ReadonlyArray<ClientWireEfficiencyMetric> = [
         {
@@ -1073,6 +1190,13 @@ describe("client wire efficiency benchmark", () => {
           unit: "count",
           observed: unrelatedPrRefetches,
           ceiling: CLIENT_WIRE_CEILINGS["pr-unrelated-refresh-refetches"],
+        },
+        {
+          id: "gitlab-linked-issue-reads",
+          label: "Issue reads for 6 GitLab links in 2 projects",
+          unit: "count",
+          observed: gitLabLinkedIssueReads,
+          ceiling: CLIENT_WIRE_CEILINGS["gitlab-linked-issue-reads"],
         },
       ];
 
