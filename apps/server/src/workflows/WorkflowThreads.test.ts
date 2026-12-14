@@ -204,6 +204,13 @@ it.effect(
         price,
       );
       assert.include(ranThenLost, { incompleteTurns: 1, costUsd: null });
+      // A turn that completed did its work: one reporting "partial" zeros may be an adapter that lost its counts, so it
+      // stays unknown rather than slipping past the caps as free.
+      const completedZeros = yield* WorkflowThreads.sumUsage(
+        [{ ...refused, status: "completed" }],
+        price,
+      );
+      assert.include(completedZeros, { incompleteTurns: 1, costUsd: null });
     }),
 );
 

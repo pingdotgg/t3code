@@ -113,8 +113,8 @@ export class WorkflowThreads extends Context.Service<
 
 type Price = (model: string, totals: UsageTokenTotals) => Effect.Effect<number | null>;
 
-const ENDED: ReadonlySet<OrchestrationV2ProviderTurn["status"]> = new Set([
-  "completed",
+// Ended without completing. A completed turn did its work, so zero counts there mean lost counts, not no work.
+const ENDED_UNFINISHED: ReadonlySet<OrchestrationV2ProviderTurn["status"]> = new Set([
   "failed",
   "interrupted",
   "cancelled",
@@ -136,16 +136,14 @@ const nativeThreadPending = (providerThreadId: string) => {
 };
 
 /**
- * A turn that ended without its native session ever being established, reporting no token of any kind, did no model
- * work, so it cost nothing: as Claude Code records a turn the API refused before answering (a key it won't take, an
- * account not signed in), "partial" with every count 0 on a provider thread still pending. A turn still running, one
- * whose usage wasn't counted at all, or one on an established session (it may have run and lost its usage) stays unknown.
+ * A turn that failed or stopped before its native session began, with "partial" usage and every count 0 (an API that
+ * refused the key), did no model work: $0. Running, completed, uncounted, or on an established session: unknown.
  */
 const endedWithoutModelWork = (
   turn: Pick<OrchestrationV2ProviderTurn, "status" | "providerThreadId">,
   reported: NonNullable<OrchestrationV2ProviderTurn["turnTokenUsage"]>,
 ) =>
-  ENDED.has(turn.status) &&
+  ENDED_UNFINISHED.has(turn.status) &&
   nativeThreadPending(turn.providerThreadId) &&
   // Counted, and none: a usage the provider couldn't read ("unavailable", or no counts) says nothing either way.
   reported.usageStatus === "partial" &&
