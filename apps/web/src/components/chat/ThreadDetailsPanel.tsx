@@ -224,7 +224,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             />
           ) : null,
           workspace: show.workspace ? (
-            <BranchToolbar {...runContextProps} panelSection="workspace" />
+            <BranchToolbar
+              {...runContextProps}
+              panelSection="workspace"
+              machineRowHidden={!show.environment}
+            />
           ) : null,
           openIn: show.openIn ? (
             <OpenInPicker

@@ -106,6 +106,8 @@ interface BranchToolbarProps {
   panelSection?: "all" | "machine" | "workspace" | "branch";
   /** Marks the machine row's icon with local checkout or worktree, for when no workspace row shows. */
   badgeWorkspaceMode?: boolean;
+  /** The machine row is hidden, so the workspace row shows even for a folder with no worktrees. */
+  machineRowHidden?: boolean;
   forceNewWorktree?: boolean;
   ref?: Ref<BranchToolbarHandle>;
   environmentId: EnvironmentId;
@@ -697,6 +699,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   layout = "composer",
   panelSection = "all",
   badgeWorkspaceMode = false,
+  machineRowHidden = false,
   forceNewWorktree = false,
   ref,
   environmentId,
@@ -839,7 +842,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             badgeWorkspaceMode={badgeWorkspaceMode && showGitControls}
           />
         ) : null}
-        {(showGitControls || !showMachine) &&
+        {(showGitControls || !showMachine || machineRowHidden) &&
         (panelSection === "all" || panelSection === "workspace") ? (
           <RunContextSelector {...runContextProps} mode="workspace" />
         ) : null}
