@@ -320,28 +320,14 @@ it("lays a right-to-left title out right to left in the Lineage row tooltip", as
   expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
 });
 
-it("hides archived side chats from Side chats and Lineage while keeping active side chats", async () => {
+it("hides archived side chats while keeping active ones", async () => {
   setup();
   const projection = makeThreadProjectionFixture();
   const activeSideChatId = ThreadId.make("side-chat-active");
   const archivedSideChatId = ThreadId.make("side-chat-archived");
-  state.projection = {
-    ...projection,
-    contextTransfers: [
-      {
-        sourceThreadId: projection.thread.id,
-        targetThreadId: activeSideChatId,
-        type: "fork",
-        status: "completed",
-      },
-      {
-        sourceThreadId: projection.thread.id,
-        targetThreadId: archivedSideChatId,
-        type: "fork",
-        status: "completed",
-      },
-    ],
-  };
+  state.projection = projection;
+  // A server without the title filter still names the archived side chat.
+  state.threadTitles = { [archivedSideChatId]: "Archived side chat" };
   state.relatedShells = [
     {
       ...projection.thread,
