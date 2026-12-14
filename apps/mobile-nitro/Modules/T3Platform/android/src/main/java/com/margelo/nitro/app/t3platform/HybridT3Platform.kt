@@ -300,21 +300,20 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
   }
 
-  override fun copyText(text: String): Promise<Unit> =
-    Promise.async {
-      suspendCancellableCoroutine { cont ->
-        mainHandler.post {
-          try {
-            val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-              ?: throw IllegalStateException("Clipboard service is unavailable")
-            manager.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
-            if (cont.isActive) cont.resume(Unit)
-          } catch (error: Throwable) {
-            if (cont.isActive) cont.resumeWithException(error)
-          }
-        }
+  override fun copyText(text: String): Promise<Unit> {
+    val promise = Promise<Unit>()
+    mainHandler.post {
+      try {
+        val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+          ?: throw IllegalStateException("Clipboard service is unavailable")
+        manager.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+        promise.resolve(Unit)
+      } catch (error: Throwable) {
+        promise.reject(error)
       }
     }
+    return promise
+  }
 
   override fun pastedText(): Promise<String?> =
     Promise.async {
