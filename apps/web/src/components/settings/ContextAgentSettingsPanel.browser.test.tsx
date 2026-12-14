@@ -32,11 +32,18 @@ const state = vi.hoisted(() => ({
   appSettings: null as ContextAgentAppSettingsUpdate | null,
   accounts: null as ContextAgentAccountsUpdate | null,
   improvements: null as ContextAgentImprovements | null,
+  projects: [] as ReadonlyArray<{
+    readonly id: string;
+    readonly environmentId: string;
+    readonly cwd: string;
+    readonly workspaceRoot: string;
+  }>,
   refresh: vi.fn(),
   providers: [] as ReadonlyArray<{ readonly instanceId: string; readonly driver: string }>,
   command: vi.fn(),
   toast: vi.fn(),
   confirm: vi.fn(),
+  newThread: vi.fn(),
 }));
 
 vi.mock(import("~/state/session"), async (original) => ({
@@ -81,6 +88,13 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironmentProviders: (() => new Map([["local", state.providers]])) as never,
+}));
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  useProjects: (() => state.projects) as never,
+}));
+vi.mock(import("../../hooks/useHandleNewThread"), () => ({
+  useNewThreadHandler: (() => state.newThread) as never,
 }));
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
@@ -260,11 +274,20 @@ function setup() {
     state: ContextAgentImprovementScanState.cases.Idle.make({}),
     scan: null,
   });
+  state.projects = [
+    {
+      id: "p-web",
+      environmentId: "local",
+      cwd: "/Users/me/work/web",
+      workspaceRoot: "/Users/me/work/web",
+    },
+  ];
   state.refresh.mockReset();
   state.providers = [{ instanceId: "contextAgent", driver: "contextAgent" }];
   state.command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.toast.mockReset();
   state.confirm.mockReset().mockResolvedValue(true);
+  state.newThread.mockReset().mockResolvedValue(null);
 }
 
 const withKagi = (kagi: ContextAgentKagiSettings): ContextAgentAppSettingsUpdate =>
@@ -563,6 +586,8 @@ describe("ContextAgentSettingsPanel", () => {
                 count: 3,
                 reading: ContextAgentImprovementReading.cases.Interpreted.make({
                   rule: "Run only the tests of the files you changed.",
+                  change: "Add a script for one file's tests.",
+                  acceptance: "The script runs one file's tests.",
                 }),
               },
               {
@@ -591,6 +616,14 @@ describe("ContextAgentSettingsPanel", () => {
     await expect
       .element(screen.getByText("Guidance: Run only the tests of the files you changed."))
       .toBeVisible();
+    await screen.getByRole("button", { name: "Start as Goal" }).click();
+    expect(state.newThread).toHaveBeenCalledWith(
+      { environmentId: "local", projectId: "p-web" },
+      {
+        prompt:
+          "/goal Add a script for one file's tests.\n\nOutcome: The script runs one file's tests.",
+      },
+    );
     await expect.element(screen.getByText(/The model could not read this item/)).toBeVisible();
     await expect
       .element(screen.getByText("No correction or failure repeated, so there is nothing to fix."))

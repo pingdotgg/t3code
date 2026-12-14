@@ -59,7 +59,12 @@ const ScanStateView = JsonTaggedUnion({
   stopped: { at: Schema.String },
 });
 const InterpretationView = JsonTaggedUnion({
-  interpreted: { title: Schema.String, rule: Schema.String },
+  interpreted: {
+    title: Schema.String,
+    rule: Schema.String,
+    change: Schema.optionalKey(Schema.String),
+    acceptance: Schema.optionalKey(Schema.String),
+  },
   failed: {},
 });
 /** `POST` to the improvements route: what the scan should do. */
@@ -133,7 +138,13 @@ const toImprovements = (view: ImprovementsView): ContextAgentImprovements =>
                 ...InterpretationView.match(interpretation, {
                   interpreted: (reading) => ({
                     title: reading.title,
-                    reading: readings.Interpreted.make({ rule: reading.rule }),
+                    reading: readings.Interpreted.make({
+                      rule: reading.rule,
+                      ...(reading.change === undefined ? {} : { change: reading.change }),
+                      ...(reading.acceptance === undefined
+                        ? {}
+                        : { acceptance: reading.acceptance }),
+                    }),
                   }),
                   failed: () => ({ title, reading: readings.NotInterpreted.make({}) }),
                 }),

@@ -659,9 +659,13 @@ export const ContextAgentImprovementSource = Schema.Literals([
 ]);
 export type ContextAgentImprovementSource = typeof ContextAgentImprovementSource.Type;
 
-/** What the model made of an item: the instruction to add to the agent guidance, or nothing. */
+/** What the model made of an item: the instruction to add to the agent guidance and the change to make, or nothing. */
 export const ContextAgentImprovementReading = Schema.TaggedUnion({
-  Interpreted: { rule: Schema.String },
+  Interpreted: {
+    rule: Schema.String,
+    change: Schema.optionalKey(Schema.String),
+    acceptance: Schema.optionalKey(Schema.String),
+  },
   NotInterpreted: {},
 });
 export type ContextAgentImprovementReading = typeof ContextAgentImprovementReading.Type;
