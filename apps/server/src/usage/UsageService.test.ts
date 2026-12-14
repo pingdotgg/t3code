@@ -1483,9 +1483,9 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect(
-    "does not count a denied Antigravity instance's T3-managed profile beside an allowed one",
-    () =>
+  it.effect.each(["denied", "disabled", "unconfigured"] as const)(
+    "skips the %s Antigravity default profile beside an allowed instance",
+    (state) =>
       Effect.gen(function* () {
         const { settings, home } = yield* setup;
         const prefix = "usage-service-antigravity-denied-test";
@@ -1501,18 +1501,18 @@ describe("UsageService", () => {
           "conversations",
         );
         yield* Effect.promise(() => writeAntigravityStep(conversations));
-        const denied = {
+        const driver = ProviderDriverKind.make("antigravity");
+        const instances: Record<string, ProviderInstanceConfig> = {};
+        if (state !== "unconfigured") {
+          instances.antigravity =
+            state === "denied" ? { driver, usageAccess: "denied" } : { driver, enabled: false };
+        }
+        const configured = {
           ...settings,
           providerInstances: {
             ...settings.providerInstances,
-            [ProviderInstanceId.make("antigravity")]: {
-              driver: ProviderDriverKind.make("antigravity"),
-              usageAccess: "denied" as const,
-            },
-            // Allowed, so the scan runs and has to skip the denied instance's profile.
-            [ProviderInstanceId.make("antigravity-work")]: {
-              driver: ProviderDriverKind.make("antigravity"),
-            },
+            ...instances,
+            [ProviderInstanceId.make("antigravity-work")]: { driver },
           },
         };
         yield* Effect.gen(function* () {
@@ -1522,7 +1522,7 @@ describe("UsageService", () => {
             summary.sources.map((source) => source.fingerprint.resolvedHomePath),
             conversations,
           );
-        }).pipe(Effect.provide(layerService({ prefix, home, settings: denied })));
+        }).pipe(Effect.provide(layerService({ prefix, home, settings: configured })));
       }),
   );
 

@@ -41,7 +41,7 @@ export class AntigravityUsage extends Context.Service<
   {
     readonly scan: (input: {
       readonly instances: ReadonlyArray<ProviderUsageInstance<AntigravitySettings>>;
-      /** Configured instances that are off or not allowed; their T3-managed profiles stay unread. */
+      /** Instances that are off or not allowed; their T3-managed profiles stay unread. */
       readonly unreadInstanceIds: ReadonlyArray<ProviderInstanceId>;
       readonly windowStartMs: number;
       readonly fromMemory?: boolean;
@@ -318,6 +318,9 @@ export const antigravityUsageReader: ProviderUsageReader<AntigravitySettings, An
           instance.driver === "antigravity" && !read.has(ProviderInstanceId.make(id)),
       )
       .map(([id]) => ProviderInstanceId.make(id));
+    // The implicit default is still an instance, even without a saved settings entry.
+    const defaultId = ProviderInstanceId.make("antigravity");
+    if (!Object.hasOwn(settings.providerInstances, defaultId)) unreadInstanceIds.push(defaultId);
     return AntigravityUsage.pipe(
       Effect.flatMap((usage) =>
         usage.scan({
