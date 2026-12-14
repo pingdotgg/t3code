@@ -514,9 +514,10 @@ export const make = Effect.gen(function* () {
     publishRetries.delete(threadId);
     if (retry?.timer !== undefined) yield* Fiber.interrupt(retry.timer);
   });
-  const cancelPublishRetries = Effect.suspend(() =>
-    Effect.forEach([...publishRetries.keys()], cancelPublishRetry, { discard: true }),
-  );
+  const cancelPublishRetries = Effect.suspend(() => {
+    pendingDeletions.clear();
+    return Effect.forEach([...publishRetries.keys()], cancelPublishRetry, { discard: true });
+  });
   let schedulePublishRetry: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
   // A not_authorized rejection is permanent for this credential; relinking stores a new one.
   let rejectedEnvironmentCredential: string | undefined;
@@ -558,8 +559,10 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
 
-  const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
-    const deleted = pendingDeletions.delete(threadId);
+  const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (
+    threadId: ThreadId,
+    deleted: boolean,
+  ) {
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
       yield* cancelPublishRetries;
@@ -901,8 +904,14 @@ export const make = Effect.gen(function* () {
       pausedThreads.add(threadId);
       return yield* cancelPublishRetry(threadId);
     }
-    yield* publishThreadUnsafe(threadId).pipe(
-      Effect.tap(() => cancelPublishRetry(threadId)),
+    // Retryable reads can fail before we see the missing thread. Only consume
+    // the deletion this pass started with, never one queued during a live read.
+    const deleted = pendingDeletions.has(threadId);
+    yield* publishThreadUnsafe(threadId, deleted).pipe(
+      Effect.tap(() => {
+        if (deleted) pendingDeletions.delete(threadId);
+        return cancelPublishRetry(threadId);
+      }),
       Effect.catchCause((cause) => {
         if (Cause.hasInterruptsOnly(cause)) return Effect.void;
         const error = Cause.findErrorOption(cause);
