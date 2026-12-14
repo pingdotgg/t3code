@@ -680,7 +680,10 @@ export interface ProviderAdapterV2ThreadSnapshot {
 
 export interface ProviderAdapterV2ReadThreadSnapshotInput {
   readonly providerThread: OrchestrationV2ProviderThread;
-  /** Incremental read: return only completed turns after this native turn, or none if it is gone. */
+  /**
+   * With `threads.canReadThreadSnapshotAfterTurn`: return only completed turns after this native
+   * turn, or none if it is gone.
+   */
   readonly afterNativeTurnId?: string;
 }
 

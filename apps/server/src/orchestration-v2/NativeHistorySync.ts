@@ -25,7 +25,9 @@ const make = Effect.gen(function* () {
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const eventSink = yield* EventSink.EventSinkV2;
 
-  const codexAnchor = Effect.fn("NativeHistorySync.codexAnchor")(function* (threadId: ThreadId) {
+  const latestTurnAnchor = Effect.fn("NativeHistorySync.latestTurnAnchor")(function* (
+    threadId: ThreadId,
+  ) {
     const thread = yield* projections.getThread(threadId);
     const active = thread.activeProviderThreadId;
     if (active === null || thread.deletedAt !== null || thread.archivedAt !== null) return;
@@ -43,7 +45,7 @@ const make = Effect.gen(function* () {
     const turn = providerTurns[0];
     if (
       runs.length > 0 ||
-      providerThread?.driver !== "codex" ||
+      providerThread === undefined ||
       providerThread.appThreadId !== threadId ||
       providerThread.ownerNodeId !== null ||
       providerThread.providerInstanceId !== thread.modelSelection.instanceId ||
@@ -56,13 +58,16 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Appends the text of Codex turns completed outside T3 (Codex Desktop) after the thread's
-   * last T3 turn. Returns how many messages were added.
+   * Appends the text of provider turns completed outside T3 (such as in Codex Desktop) after the
+   * thread's last T3 turn. Returns how many messages were added.
    */
   const sync = Effect.fn("NativeHistorySync.sync")(function* (threadId: ThreadId) {
-    const anchor = yield* codexAnchor(threadId);
+    const anchor = yield* latestTurnAnchor(threadId);
     if (anchor === undefined) return 0;
     const { thread, providerThread, afterNativeTurnId } = anchor;
+    const adapter = yield* registry.get(providerThread.providerInstanceId);
+    if ((yield* adapter.getCapabilities()).threads.canReadThreadSnapshotAfterTurn !== true)
+      return 0;
     const snapshot = yield* Effect.gen(function* () {
       const live =
         providerThread.providerSessionId === null
@@ -73,8 +78,6 @@ const make = Effect.gen(function* () {
       }
       const project = yield* projects.get(thread.projectId);
       if (Option.isNone(project)) return;
-      const adapter = yield* registry.get(providerThread.providerInstanceId);
-      if (adapter.driver !== "codex") return;
       const session = yield* adapter.openSession({
         threadId,
         providerSessionId: yield* idAllocator.allocate.providerSession({
@@ -96,7 +99,7 @@ const make = Effect.gen(function* () {
     return yield* threadCommands.withLock(
       threadId,
       Effect.gen(function* () {
-        const current = yield* codexAnchor(threadId);
+        const current = yield* latestTurnAnchor(threadId);
         if (
           current?.afterNativeTurnId !== afterNativeTurnId ||
           current.providerThread.id !== providerThread.id ||

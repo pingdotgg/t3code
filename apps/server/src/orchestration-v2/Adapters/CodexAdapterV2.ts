@@ -394,6 +394,7 @@ export const CodexProviderCapabilitiesV2 = {
     canForkWhileSourceRunning: true,
     canForkFromSubagentThread: true,
     exposesNativeThreadId: true,
+    canReadThreadSnapshotAfterTurn: true,
   },
   turns: {
     exposesNativeTurnId: true,

@@ -712,6 +712,7 @@ it.effect("appends a Codex Desktop exchange once after an existing T3 turn", () 
     });
     const adapter = {
       driver,
+      getCapabilities: () => Effect.succeed({ threads: { canReadThreadSnapshotAfterTurn: true } }),
       openSession: () =>
         Effect.succeed({
           readThreadSnapshot: ({ providerThread, afterNativeTurnId }) => {
