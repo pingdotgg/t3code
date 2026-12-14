@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.herki18.MoorageNext</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Moorage Next</name>
+  <summary>Desktop GUI for coding agents</summary>
+  <description>
+    <p>
+      Moorage Next is an unofficial fork of T3 Code, an open-source desktop app for coding
+      agents. Work with your existing agent subscriptions, review code changes, and run
+      commands in your projects.
+    </p>
+  </description>
+  <launchable type="desktop-id">moorage-next.desktop</launchable>
+  <icon type="stock">moorage-next</icon>
+  <provides>
+    <binary>moorage-next</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://github.com/herki18/moorage-next</url>
+  <url type="bugtracker">https://github.com/herki18/moorage-next/issues</url>
+  <url type="vcs-browser">https://github.com/herki18/moorage-next</url>
+</component>

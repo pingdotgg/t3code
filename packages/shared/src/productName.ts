@@ -3,3 +3,13 @@
  * web app (through apps/web/vite/productName.ts) and the desktop app.
  */
 export const PRODUCT_NAME = "Moorage Next";
+
+// The desktop app's names on the computer, kept apart from the official T3 Code's (`~/.t3`,
+// `com.t3tools.t3code`, `t3code://`, `t3`) so both apps can be installed and run at once.
+
+/** App ID (Windows, macOS) and Linux desktop entry and window class. */
+export const DESKTOP_APP_ID = "io.github.herki18.MoorageNext";
+/** Program, `PATH` command, OS link scheme and Electron profile folder. */
+export const DESKTOP_COMMAND_NAME = "moorage-next";
+/** Data folder in the home folder when T3CODE_HOME is not set. */
+export const DESKTOP_HOME_DIRECTORY = ".moorage-next";

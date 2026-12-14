@@ -34,11 +34,32 @@ fork's file.
   `apps/web/public` keep upstream's file names but hold Moorage's anchor icon.
 - Desktop: `apps/desktop/src/app/DesktopEnvironment.ts`, `apps/desktop/package.json` (`productName`)
   and `resolveDesktopProductName` in `scripts/build-desktop-artifact.ts`.
+- Desktop app kept apart from the official T3 Code, so both can be installed and run at once. The
+  names are in `packages/shared/src/productName.ts` (`DESKTOP_APP_ID`, `DESKTOP_COMMAND_NAME`,
+  `DESKTOP_HOME_DIRECTORY`); each place below uses them in a line or two:
+  - Data folder `~/.moorage-next` when `T3CODE_HOME` is not set: `DesktopStatePaths.ts`, and inside
+    WSL `apps/desktop/src/wsl/DesktopWslEnvironment.ts`. The server the app starts is given this
+    folder, so the server's own `~/.t3` default stays upstream's.
+  - Electron profile `moorage-next`, which also holds the single-instance lock: `DesktopUserData.ts`.
+    It never copies from T3 Code's profiles, and `DesktopLegacyLocalStorage.ts` never imports their
+    settings.
+  - Link scheme `moorage-next://`, which the OS opens this app for: `getDesktopLinkScheme` and
+    `fromDesktopLink` in `apps/desktop/src/electron/ElectronProtocol.ts`, used by
+    `DesktopClerk.ts` (incoming links and Clerk's sign-in callback), `DesktopLinuxUrlHandler.ts`,
+    `DesktopPreReadyPlatform.ts` and `DesktopLifecycle.ts`. The window still loads from
+    `t3code://app`: that scheme lives only inside the app, and servers and Clerk expect that origin.
+  - App ID, Linux desktop entry and window class: `DesktopEnvironment.ts`,
+    `DesktopEarlyElectronStartup.ts`.
+  - The command the app puts on `PATH` is `moorage-next` (never `t3`): `DesktopCliShim.ts`,
+    `DesktopCliCommand.ts`.
+  - Packaging: app ID, schemes, program name, `.deb` package name and paths in
+    `scripts/build-desktop-artifact.ts`, and
+    `apps/desktop/resources/linux/io.github.herki18.MoorageNext.metainfo.xml`.
 - `README.md`, `MOORAGE.md`, the second copyright line in `LICENSE`, `.local/` in `.gitignore`, and
   `scripts/moorage-next/`.
 
-Internal names stay upstream's: package scopes (`@t3tools/*`), the `t3` command, `T3CODE_*`
-environment variables and ids.
+Internal names stay upstream's: package scopes (`@t3tools/*`), the server's `t3` command (the
+service runs `t3 serve`), `T3CODE_*` environment variables and ids.
 
 ## The installation on this machine
 
