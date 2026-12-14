@@ -43,6 +43,7 @@ import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import * as DesktopStrayAppReaper from "./DesktopStrayAppReaper.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
@@ -182,6 +183,17 @@ export class DesktopUpdateUnexpectedActionError extends Schema.TaggedError<Deskt
 ) {
   override get message(): string {
     return `Desktop update ${this.action} action failed unexpectedly.`;
+  }
+}
+
+export class DesktopUpdateBlockedByStrayAppsError extends Schema.TaggedError<DesktopUpdateBlockedByStrayAppsError>()(
+  "DesktopUpdateBlockedByStrayAppsError",
+  {
+    processNames: Schema.Array(Schema.String),
+  },
+) {
+  override get message(): string {
+    return `The update could not install because processes started from this app would not quit: ${this.processNames.join(", ")}.`;
   }
 }
 
@@ -417,6 +429,7 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const strayAppReaper = yield* DesktopStrayAppReaper.DesktopStrayAppReaper;
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
@@ -961,6 +974,15 @@ export const make = Effect.gen(function* () {
     { discard: true },
   );
 
+  const restartInstallBackends = Effect.gen(function* () {
+    const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
+    const instances = (yield* pool.list).filter((instance) => runningInstances.includes(instance));
+    return yield* Effect.forEach(instances, (instance) => instance.start, {
+      concurrency: "unbounded",
+      discard: true,
+    }).pipe(Effect.exit);
+  });
+
   const recoverFailedInstall = Effect.fn("desktop.updates.recoverFailedInstall")(function* (
     message: string,
   ) {
@@ -976,14 +998,7 @@ export const make = Effect.gen(function* () {
     yield* removeUpdateInProgressMarker;
     yield* removeInstallRecord;
     yield* Effect.gen(function* () {
-      const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
-      const instances = (yield* pool.list).filter((instance) =>
-        runningInstances.includes(instance),
-      );
-      const restartExit = yield* Effect.forEach(instances, (instance) => instance.start, {
-        concurrency: "unbounded",
-        discard: true,
-      }).pipe(Effect.exit);
+      const restartExit = yield* restartInstallBackends;
       yield* updateState((current) => reduceDesktopUpdateStateOnInstallFailure(current, message));
       if (Exit.isFailure(restartExit)) {
         yield* logUpdaterError("Desktop update install recovery could not restart every backend.");
@@ -1060,6 +1075,27 @@ export const make = Effect.gen(function* () {
             ],
             { concurrency: "unbounded" },
           );
+          const reaped = yield* strayAppReaper.reap.pipe(
+            Effect.onInterrupt(() =>
+              restartInstallBackends.pipe(
+                Effect.flatMap((restartExit) =>
+                  Exit.isFailure(restartExit)
+                    ? logUpdaterError("Cancelled desktop update could not restart every backend.")
+                    : Effect.void,
+                ),
+              ),
+            ),
+          );
+          if (reaped.outcome === "survivors") {
+            return yield* new DesktopUpdateBlockedByStrayAppsError({
+              processNames: reaped.survivors,
+            });
+          }
+          if (reaped.outcome === "failed") {
+            yield* logUpdaterWarning("Could not check for processes that block the update.", {
+              rounds: reaped.rounds,
+            });
+          }
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,
@@ -1080,6 +1116,16 @@ export const make = Effect.gen(function* () {
                 return { accepted: true, completed: false, failed: true };
               },
             ),
+            DesktopUpdateBlockedByStrayAppsError: Effect.fn(
+              "desktop.updates.handleInstallBlockedByStrayApps",
+            )(function* (error) {
+              yield* recoverFailedInstall(error.message);
+              yield* logUpdaterError(error.message, {
+                errorTag: error._tag,
+                blockingProcesses: error.processNames.length,
+              });
+              return { accepted: true, completed: false, failed: true };
+            }),
           }),
           Effect.onInterrupt(() => resetInstallAction),
           Effect.catchCause((cause) =>
