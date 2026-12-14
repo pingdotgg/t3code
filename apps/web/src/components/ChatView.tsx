@@ -2044,10 +2044,9 @@ export default function ChatView(props: ChatViewProps) {
     refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
   };
   // A checkout changes files without a workspace mutation, so Files also keys on Git's branch.
-  const filesMutationId = JSON.stringify([
-    workspaceMutationId,
-    gitStatusQuery.data?.refName ?? null,
-  ]);
+  const filesRefName = gitStatusQuery.data?.refName ?? null;
+  const filesMutationId =
+    filesRefName === null ? workspaceMutationId : `${workspaceMutationId ?? ""}:${filesRefName}`;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
   const ownerDocument = view.document;
