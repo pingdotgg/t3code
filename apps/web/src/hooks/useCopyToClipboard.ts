@@ -115,6 +115,18 @@ function writeTextWithExecCommand(
   textarea.style.fontSize = "16px";
 
   const previouslyFocused = document.activeElement;
+  const selection = typeof window !== "undefined" ? (window.getSelection?.() ?? null) : null;
+  const savedRanges: Range[] = [];
+  if (selection && typeof selection.getRangeAt === "function") {
+    for (let index = 0; index < selection.rangeCount; index += 1) {
+      try {
+        savedRanges.push(selection.getRangeAt(index).cloneRange());
+      } catch {
+        // Ignore transient invalid ranges.
+      }
+    }
+  }
+  let replacedSelection = false;
   let copiedHtml = false;
   const copy = (event: ClipboardEvent) => {
     if (!extraFlavors || !event.clipboardData) return;
@@ -131,12 +143,12 @@ function writeTextWithExecCommand(
     textarea.select();
     textarea.setSelectionRange(0, value.length);
     // iOS WebKit ignores textarea.select() on readonly textareas unless a Range selects its node.
-    const selection = typeof window !== "undefined" ? window.getSelection?.() : null;
     if (selection && typeof document.createRange === "function" && selection.toString() !== value) {
       const range = document.createRange();
       range.selectNodeContents(textarea);
       selection.removeAllRanges();
       selection.addRange(range);
+      replacedSelection = true;
       textarea.setSelectionRange(0, value.length);
     }
     return document.execCommand("copy") && (!requireHtml || copiedHtml);
@@ -148,6 +160,16 @@ function writeTextWithExecCommand(
     const restoreFocus = (previouslyFocused as { focus?: unknown } | null)?.focus;
     if (typeof restoreFocus === "function") {
       restoreFocus.call(previouslyFocused);
+    }
+    if (selection && (savedRanges.length > 0 || replacedSelection)) {
+      try {
+        selection.removeAllRanges();
+        for (const savedRange of savedRanges) {
+          selection.addRange(savedRange);
+        }
+      } catch {
+        // Ignore detached range restoration errors.
+      }
     }
   }
 }

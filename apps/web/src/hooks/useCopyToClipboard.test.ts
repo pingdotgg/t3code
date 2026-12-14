@@ -73,6 +73,68 @@ describe("writeTextToClipboard", () => {
     expect(range.selectNodeContents).toHaveBeenCalledWith(textarea);
     expect(execCommand).toHaveBeenCalledWith("copy");
   });
+
+  it("restores the prior document selection after restoring focus in the execCommand fallback", async () => {
+    const writeText = vi.fn().mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
+    const execCommand = vi.fn().mockReturnValue(true);
+    const events: string[] = [];
+    const clonedPriorRange = { id: "prior-cloned" };
+    const priorRange = { cloneRange: vi.fn(() => clonedPriorRange) };
+    const previouslyFocused = {
+      focus: vi.fn(() => {
+        events.push("restore-focus");
+      }),
+    };
+    const textarea = {
+      value: "",
+      style: {},
+      setAttribute: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      remove: vi.fn(),
+      focus: vi.fn(() => {
+        events.push("focus-textarea");
+      }),
+      select: vi.fn(),
+      setSelectionRange: vi.fn(),
+    };
+    const copyRange = { selectNodeContents: vi.fn() };
+    const selection = {
+      rangeCount: 1,
+      getRangeAt: vi.fn(() => {
+        events.push("save-selection");
+        return priorRange;
+      }),
+      toString: () => "",
+      removeAllRanges: vi.fn(() => {
+        events.push("clear-selection");
+      }),
+      addRange: vi.fn((r: unknown) => {
+        events.push(r === clonedPriorRange ? "restore-selection" : "select-textarea");
+      }),
+    };
+    vi.stubGlobal("window", { getSelection: () => selection });
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    vi.stubGlobal("document", {
+      activeElement: previouslyFocused,
+      body: { appendChild: vi.fn() },
+      createElement: () => textarea,
+      createRange: () => copyRange,
+      execCommand,
+    });
+
+    await expect(writeTextToClipboard("https://example.ts.net/pair#token=abc")).resolves.toBe(true);
+    expect(priorRange.cloneRange).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([
+      "save-selection",
+      "focus-textarea",
+      "clear-selection",
+      "select-textarea",
+      "restore-focus",
+      "clear-selection",
+      "restore-selection",
+    ]);
+  });
 });
 
 describe("writePngToClipboard", () => {
