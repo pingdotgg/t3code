@@ -11,5 +11,8 @@ export function draftSendGroup(
   environmentId: EnvironmentId,
 ): ThreadGroup | undefined {
   if (!group || !readEnvironmentThreadGroupsEnabled(environmentId)) return undefined;
-  return readThreadShells().find((thread) => thread.group?.id === group.id)?.group ?? group;
+  const copies = readThreadShells().flatMap((thread) =>
+    thread.group?.id === group.id ? [thread.group] : [],
+  );
+  return copies.find((copy) => copy.icon) ?? copies[0] ?? group;
 }
