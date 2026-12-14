@@ -184,8 +184,10 @@ export function PullRequestChecksPopover({
       onOpenChange={(open, details) => {
         if (!open || !details.trigger) return;
         // The initial loading row can fit below the trigger even when the expanded checks cannot.
+        const view = details.trigger.ownerDocument.defaultView;
+        if (!view) return;
         const bounds = details.trigger.getBoundingClientRect();
-        setSide(bounds.top > window.innerHeight - bounds.bottom ? "top" : "bottom");
+        setSide(bounds.top > view.innerHeight - bounds.bottom ? "top" : "bottom");
       }}
     >
       <PopoverTrigger

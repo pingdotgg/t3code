@@ -16,7 +16,7 @@ import {
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Haptics from "expo-haptics";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react-native";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -210,11 +210,13 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
                 const title =
                   command && (!pending?.description || command === item.label) ? null : item.label;
+                const showHeader = !!title || item.needsUserAction;
+                const elapsed = execution?.startedAt ? <AgentElapsed subagent={execution} /> : null;
                 const actionLabel =
                   title ?? gt({ context: "noun, a running shell command" })`Command`;
                 return (
                   <View key={item.taskId} className="gap-1.5">
-                    {title || item.needsUserAction ? (
+                    {showHeader ? (
                       <View className="flex-row items-center gap-2">
                         {item.needsUserAction ? (
                           <SymbolView
@@ -232,13 +234,17 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                             title
                           )}
                         </Text>
-                        {execution?.startedAt ? <AgentElapsed subagent={execution} /> : null}
+                        {elapsed}
                       </View>
                     ) : null}
                     {command || execution ? (
                       <View className="overflow-hidden rounded-xl border border-border">
                         {command ? (
-                          <BackgroundCommand command={command} theme={themeAppearance} />
+                          <BackgroundCommand
+                            command={command}
+                            theme={themeAppearance}
+                            elapsed={showHeader ? null : elapsed}
+                          />
                         ) : null}
                         {streams && execution?.status === "running" ? (
                           <ThreadCommandOutput
@@ -297,35 +303,48 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   );
 }
 
-function BackgroundCommand({ command, theme }: { command: string; theme: "light" | "dark" }) {
+function BackgroundCommand({
+  command,
+  theme,
+  elapsed,
+}: {
+  command: string;
+  theme: "light" | "dark";
+  elapsed: ReactNode;
+}) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
   const toggleLabel = expanded ? gt`Show less` : gt`Show more`;
   return (
-    <Pressable
-      disabled={!clipped}
-      accessibilityRole={clipped ? "button" : "text"}
-      accessibilityLabel={clipped ? [toggleLabel, command.slice(0, 100)].join(", ") : command}
-      accessibilityState={clipped ? { expanded } : {}}
-      onPress={() => setExpanded(!expanded)}
-      className="flex-row gap-2 bg-row-hover px-3 py-2 active:opacity-70"
-    >
-      <Text className="font-mono text-2xs leading-normal text-foreground-muted">$</Text>
-      <View className="min-w-0 flex-1">
-        <CommandCodeText
-          command={command}
-          theme={theme}
-          numberOfLines={clipped && !expanded ? 4 : undefined}
-          onTextLayout={
-            clipped && !expanded
-              ? undefined
-              : (event) => setClipped(event.nativeEvent.lines.length > 4)
-          }
-        />
-        {clipped ? <Text className="pt-1 text-xs text-foreground-muted">{toggleLabel}</Text> : null}
-      </View>
-    </Pressable>
+    <View className="flex-row items-start gap-2 bg-row-hover px-3 py-2">
+      <Pressable
+        disabled={!clipped}
+        accessibilityRole={clipped ? "button" : "text"}
+        accessibilityLabel={clipped ? [toggleLabel, command.slice(0, 100)].join(", ") : command}
+        accessibilityState={clipped ? { expanded } : {}}
+        onPress={() => setExpanded(!expanded)}
+        className="min-w-0 flex-1 flex-row gap-2 active:opacity-70"
+      >
+        <Text className="font-mono text-2xs leading-normal text-foreground-muted">$</Text>
+        <View className="min-w-0 flex-1">
+          <CommandCodeText
+            command={command}
+            theme={theme}
+            numberOfLines={clipped && !expanded ? 4 : undefined}
+            onTextLayout={
+              clipped && !expanded
+                ? undefined
+                : (event) => setClipped(event.nativeEvent.lines.length > 4)
+            }
+          />
+          {clipped ? (
+            <Text className="pt-1 text-xs text-foreground-muted">{toggleLabel}</Text>
+          ) : null}
+        </View>
+      </Pressable>
+      {elapsed}
+    </View>
   );
 }
 
