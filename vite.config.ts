@@ -18,6 +18,7 @@ const TEST_EXCLUDE = [
 
 // Directories whose tests belong to a package's own test config.
 const TEST_CONFIG_PACKAGES = [
+  "apps/browser-extension",
   "apps/desktop",
   "apps/mobile",
   "apps/server",
