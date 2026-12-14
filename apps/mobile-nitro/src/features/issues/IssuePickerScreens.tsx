@@ -1,23 +1,34 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   issueAssigneeHeld,
+  issueAssigneeSearchView,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
   matchingIssueLabels,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
-import { foldSearchText } from "@t3tools/shared/path";
+import type { IssueCandidates } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
+import { useDebouncedValue } from "../../lib/useDebouncedValue.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { formatQueryError, issues } from "../../state/forge.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { labelColor } from "../forge/ForgeUI.tsx";
-import { issueAssigneePicksFamily, issueLabelPicksFamily, issueParamsKey } from "./issueAccess.ts";
+import {
+  issueAssigneePicksFamily,
+  issueLabelPicksFamily,
+  issueParamsKey,
+  issueTarget,
+} from "./issueAccess.ts";
 import { IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
 import { useIssuePicker } from "./useIssuePicker.ts";
 
@@ -81,6 +92,8 @@ export function IssueLabelsScreen() {
   );
 }
 
+const NO_ASSIGNEE_SEARCH = Atom.make(AsyncResult.initial<IssueCandidates, never>(false));
+
 /** apps/mobile's IssueAssigneesScreen. */
 export function IssueAssigneesScreen() {
   const m = useMessages();
@@ -97,10 +110,29 @@ export function IssueAssigneesScreen() {
   });
   const { detail, access, draft } = picker;
   const allowed = access?.assignees === true;
-  const needle = foldSearchText(query.trim());
-  const candidates = (picker.candidates?.assignees ?? []).filter((candidate) =>
-    foldSearchText(`${candidate.login} ${candidate.name ?? ""}`).includes(needle),
-  );
+  const target = issueTarget(params);
+  const queryText = useDebouncedValue(query.trim(), 250);
+  const searchable = picker.candidates?.assigneeSearch === true;
+  const searchAtom =
+    searchable && queryText !== ""
+      ? issues.candidates({ ...target, input: { ...target.input, query: queryText } })
+      : null;
+  const result = useAtomValue(searchAtom ?? NO_ASSIGNEE_SEARCH);
+  const {
+    candidates,
+    error: searchError,
+    pending: searchPending,
+  } = issueAssigneeSearchView({
+    loaded: picker.candidates?.assignees ?? [],
+    searchable,
+    query,
+    debouncedQuery: queryText,
+    search: {
+      data: AsyncResult.getOrElse(result, () => null),
+      error: result._tag === "Failure" ? formatQueryError(result.cause) : null,
+      isPending: result.waiting || result._tag === "Initial",
+    },
+  });
   return (
     <IssueCandidatesScreen
       title={m(msg("Assignees"))}
@@ -129,9 +161,12 @@ export function IssueAssigneesScreen() {
           ? (access?.blocked ?? m(msg("Changing assignees needs triage access on this tracker.")))
           : null
       }
-      pending={picker.candidatesPending && picker.candidates === null}
-      loadError={picker.candidates ? null : picker.candidatesError}
-      onRetry={picker.retry}
+      pending={(picker.candidatesPending && picker.candidates === null) || searchPending}
+      loadError={searchError ?? (picker.candidates ? null : picker.candidatesError)}
+      onRetry={() => {
+        if (searchError && searchAtom) appAtomRegistry.refresh(searchAtom);
+        else picker.retry();
+      }}
       truncated={picker.candidates?.truncated === true}
       onToggle={(id) => {
         const candidate = candidates.find((entry) => entry.id === id);

@@ -30,6 +30,8 @@ import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { useDebouncedValue } from "../lib/useDebouncedValue.ts";
+
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
@@ -135,15 +137,6 @@ const EMPTY_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   failed: false,
   rows: [],
 });
-
-function useDebouncedValue<A>(value: A, delayMs: number): A {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delayMs);
-    return () => clearTimeout(timer);
-  }, [value, delayMs]);
-  return debounced;
-}
 
 /**
  * apps/mobile's useThreadSearch: message matches for `query` from the given environments, the
