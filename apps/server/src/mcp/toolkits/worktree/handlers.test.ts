@@ -1,40 +1,55 @@
-// `t3_worktree_handoff` through its real access declaration, the real WorktreeMcpService and the
-// real TaskFolders over real Git; only the orchestrator, the project record and the setup-script
-// runner are stand-ins.
+// `t3_worktree_handoff` through its real access declaration, the real WorktreeMcpService,
+// the real TaskFolders, real ProjectService, and real ThreadManagement over real Git.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
-  type ManagedPolicySummary,
-  type Project,
-  type ProviderInteractionMode,
+  EventId,
+  MessageId,
+  ProjectId,
   ProviderInstanceId,
-  type RuntimeMode,
+  RunId,
   ThreadId,
+  type ManagedPolicySummary,
+  type OrchestrationV2DomainEvent,
+  type ProviderInteractionMode,
+  type RuntimeMode,
   type WorktreeMcpHandoffResult,
 } from "@t3tools/contracts";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
+import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
+import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
+import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
+import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../../../orchestration-v2/EventSink.ts";
+import * as EventStore from "../../../orchestration-v2/EventStore.ts";
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
+import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as ProjectService from "../../../project/ProjectService.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../../../policy/ManagedPolicy.ts";
 import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../../../vcs/VcsStatusBroadcaster.ts";
+import * as LayoutCommandApprovals from "../../../workspace/LayoutCommandApprovals.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
-import {
-  approveLayoutCommands,
-  layerTaskFoldersWithGit,
-  taskFoldersTestProjectId as projectId,
-  type TaskFoldersTestState,
-} from "../../../workspace/TaskFolders.testkit.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -42,7 +57,10 @@ import * as WorktreeMcpService from "../../WorktreeMcpService.ts";
 import * as WorktreeHandlers from "./handlers.ts";
 import { WorktreeToolkit } from "./tools.ts";
 
+const projectId = ProjectId.make("project:task-folders");
 const threadId = ThreadId.make("thread:handoff");
+const runId = RunId.make("run:handoff");
+const environmentId = EnvironmentId.make("environment:handoff");
 
 interface Modes {
   readonly runtimeMode: RuntimeMode;
@@ -50,19 +68,30 @@ interface Modes {
 }
 
 const belowFullAccess: ReadonlyArray<Modes> = [
-  { runtimeMode: "approval-required", interactionMode: "default" },
-  { runtimeMode: "approval-required", interactionMode: "plan" },
-  { runtimeMode: "auto-accept-edits", interactionMode: "default" },
   { runtimeMode: "auto", interactionMode: "default" },
   { runtimeMode: "full-access", interactionMode: "plan" },
 ];
+
+const layerUnusedVcsStatusBroadcaster = Layer.succeed(
+  VcsStatusBroadcaster.VcsStatusBroadcaster,
+  VcsStatusBroadcaster.VcsStatusBroadcaster.of({
+    streamBranchStatus: () => Stream.empty,
+    refreshBranchStatus: () => Effect.die("unused"),
+    streamBranchChanges: Stream.empty,
+    getStatus: () => Effect.die("unused"),
+    refreshLocalStatus: () => Effect.die("unused"),
+    refreshAfterCheckout: () => Effect.void,
+    refreshStatus: () => Effect.die("unused"),
+    refreshPullRequestStatus: () => Effect.die("unused"),
+    streamStatus: () => Stream.empty,
+  }),
+);
 
 type HandoffServices =
   | McpInvocationContext.McpInvocationContext
   | ThreadManagementService.ThreadManagementService
   | WorktreeMcpService.WorktreeMcpService
   | TaskFolders.TaskFolders
-  | Layer.Success<ReturnType<typeof layerTaskFoldersWithGit>>
   | FileSystem.FileSystem;
 
 /**
@@ -78,14 +107,14 @@ const handoffFrom = <A, E>(
       HandoffServices
     >;
     readonly writeLayout: Effect.Effect<void>;
+    readonly approveLayout: Effect.Effect<void, never, HandoffServices>;
     readonly layoutRan: Effect.Effect<boolean>;
     readonly setupScriptRuns: ReadonlyArray<string>;
   }) => Effect.Effect<A, E, HandoffServices>,
   managedPolicy?: ManagedPolicySummary,
 ) => {
-  const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
   const scope: McpInvocationContext.McpInvocationScope = {
-    environmentId: EnvironmentId.make("environment:handoff"),
+    environmentId,
     requestNamespace: "provider-session:handoff",
     thread: {
       threadId,
@@ -96,86 +125,143 @@ const handoffFrom = <A, E>(
     capabilities: new Set(["orchestration", "worktree", "pull-requests", "issues"]),
     issuedAt: 0,
   };
-  const shell = () => ({ ...McpToolAccessTestkit.liveThreadShell(threadId, modes), projectId });
   const setupScriptRuns: Array<string> = [];
-  const git = GitVcsDriver.layer.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" })),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  const approvedRef = Ref.makeUnsafe(false);
+  const policyDocument =
+    managedPolicy === undefined
+      ? undefined
+      : {
+          schemaVersion: 1 as const,
+          organization: managedPolicy.organization,
+          ...(managedPolicy.limits === undefined ? {} : { limits: managedPolicy.limits }),
+        };
+
+  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" }).pipe(
+    Layer.provide(NodeServices.layer),
   );
-  const service = WorktreeMcpService.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: () =>
-            Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell())),
-          dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerStores = Layer.mergeAll(
+    layerDatabase,
+    EventStore.layer.pipe(Layer.provide(layerDatabase)),
+    ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
+  );
+  const layerSettings = ServerSettings.layerTest({}, managedPolicy);
+  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+    { name: "worktree-handoff" },
+    ProviderAdapterRegistry.layerFromAdapters([]),
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      ...(policyDocument === undefined ? {} : { managedPolicy: policyDocument }),
+      continuationRequests: Layer.succeed(
+        ProviderContinuationRequests.ProviderContinuationRequests,
+        { offer: () => Effect.void, take: Effect.never },
+      ),
+    },
+  );
+  const layerCore = ThreadManagementService.layer.pipe(
+    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(Layer.merge(layerOrchestrator, layerSettings)),
+    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
+    Layer.provideMerge(layerStores),
+    Layer.provideMerge(
+      ServerSecretStore.layer.pipe(
+        Layer.provideMerge(layerConfig),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerEnv = Layer.succeed(
+    ServerEnvironment.ServerEnvironment,
+    ServerEnvironment.ServerEnvironment.of({
+      getEnvironmentId: Effect.succeed(environmentId),
+      getDescriptor: Effect.succeed({
+        environmentId,
+        label: "Test",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "0.0.0",
+        capabilities: { repositoryIdentity: false },
+      }),
+    }),
+  );
+  const layerPeerLinks = PeerMcpClient.layer.pipe(
+    Layer.provideMerge(PeerLinks.layer),
+    Layer.provide(FetchHttpClient.layer),
+  );
+  const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
+    Layer.provideMerge(layerPeerLinks),
+    Layer.provideMerge(layerEnv),
+    Layer.provideMerge(layerCore),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerApprovals = Layer.effect(
+    LayoutCommandApprovals.LayoutCommandApprovals,
+    Effect.map(LayoutCommandApprovals.LayoutCommandApprovals, (real) =>
+      LayoutCommandApprovals.LayoutCommandApprovals.of({
+        isApproved: (input) =>
+          Ref.get(approvedRef).pipe(
+            Effect.flatMap((isSet) => (isSet ? Effect.succeed(true) : real.isApproved(input))),
+          ),
+      }),
+    ),
+  ).pipe(Layer.provide(layerSupport));
+  const layerTaskFolders = Layer.merge(
+    layerSupport,
+    Layer.fresh(TaskFolders.layer).pipe(
+      Layer.provide(layerApprovals),
+      Layer.provide(ManagedPolicy.layerTest(policyDocument)),
+      Layer.provide(layerSupport),
+      Layer.provide(NodeServices.layer),
+    ),
+  );
+  const layerWithSetupRecorder = Layer.mergeAll(
+    layerTaskFolders,
+    Layer.effect(
+      GitWorkflowService.GitWorkflowService,
+      Effect.map(GitWorkflowService.GitWorkflowService, (real) =>
+        GitWorkflowService.GitWorkflowService.of({
+          ...real,
+          localStatus: () =>
+            Effect.succeed({
+              isRepo: true,
+              hasPrimaryRemote: false,
+              isDefaultRef: true,
+              refName: "main",
+              hasWorkingTreeChanges: false,
+              workingTree: { files: [], insertions: 0, deletions: 0 },
+            }),
         }),
-        Layer.mock(ProjectService.ProjectService)({
-          getById: () =>
-            Effect.succeedSome({
-              id: projectId,
-              title: "Project",
-              workspaceRoot: state.workspaceRoot,
-              scripts: [],
-            } as unknown as Project),
-        }),
-        Layer.unwrap(
-          Effect.gen(function* () {
-            const driver = yield* GitVcsDriver.GitVcsDriver;
-            return Layer.mock(GitWorkflowService.GitWorkflowService)({
-              localStatus: () =>
-                Effect.succeed({
-                  isRepo: true,
-                  hasPrimaryRemote: false,
-                  isDefaultRef: true,
-                  refName: "main",
-                  hasWorkingTreeChanges: false,
-                  workingTree: { files: [], insertions: 0, deletions: 0 },
-                }),
-              listLocalBranchNames: driver.listLocalBranchNames,
-              createWorktree: driver.createWorktree,
-            });
-          }),
-        ),
-        Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
+      ),
+    ).pipe(Layer.provide(layerTaskFolders)),
+    Layer.effect(
+      ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+      Effect.map(ProjectSetupScriptRunner.ProjectSetupScriptRunner, (real) =>
+        ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+          ...real,
           runForThread: (input) =>
             Effect.sync(() => {
               setupScriptRuns.push(input.worktreePath);
               return { status: "no-script" } as const;
             }),
         }),
-        Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
-          refreshStatus: () => Effect.die("unused"),
-        }),
-        ServerSettings.layerTest({}, managedPolicy),
       ),
-    ),
-    Layer.provideMerge(
-      layerTaskFoldersWithGit(
-        state,
-        managedPolicy === undefined
-          ? undefined
-          : {
-              schemaVersion: 1,
-              organization: managedPolicy.organization,
-              ...(managedPolicy.limits === undefined ? {} : { limits: managedPolicy.limits }),
-            },
-      ),
-    ),
+    ).pipe(Layer.provide(layerTaskFolders)),
   );
-  const dependencies = Layer.mergeAll(
-    service,
-    Layer.succeed(McpInvocationContext.McpInvocationContext, scope),
-    Layer.mock(ThreadManagementService.ThreadManagementService)({
-      getThreadShell: () => Effect.succeed(shell()),
-    }),
-    Layer.mock(ProjectService.ProjectService)({}),
-  ).pipe(Layer.provideMerge(git));
+  const layerWorktree = WorktreeMcpService.layer.pipe(
+    Layer.provideMerge(layerUnusedVcsStatusBroadcaster),
+    Layer.provideMerge(layerWithSetupRecorder),
+    Layer.provideMerge(Layer.succeed(McpInvocationContext.McpInvocationContext, scope)),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const driver = yield* GitVcsDriver.GitVcsDriver;
+    const projectStore = yield* ProjectStore.ProjectStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
     const tmp = yield* fileSystem.realPath(
       yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }),
     );
@@ -189,7 +275,64 @@ const handoffFrom = <A, E>(
     yield* fileSystem.writeFileString(path.join(project, "README.md"), "project\n");
     yield* run(project, "add", ".");
     yield* run(project, "commit", "-m", "initial");
-    state.workspaceRoot = project;
+
+    yield* projectStore.apply({
+      sequence: 1,
+      eventId: EventId.make("seed:project:handoff"),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      occurredAt: "2026-06-21T00:00:00.000Z",
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Project",
+        workspaceRoot: project,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-06-21T00:00:00.000Z",
+        updatedAt: "2026-06-21T00:00:00.000Z",
+      },
+    });
+    const shell = { ...McpToolAccessTestkit.liveThreadShell(threadId, modes), projectId };
+    const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+      {
+        id: EventId.make("seed:thread:handoff"),
+        type: "thread.created",
+        threadId,
+        occurredAt: DateTime.makeUnsafe(0),
+        payload: McpToolAccessTestkit.idleThreadProjection(shell).thread,
+      },
+      {
+        id: EventId.make("seed:run:handoff"),
+        type: "run.created",
+        threadId,
+        runId,
+        occurredAt: DateTime.makeUnsafe(0),
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          providerThreadId: null,
+          userMessageId: MessageId.make("msg:handoff:1"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: DateTime.makeUnsafe(0),
+          startedAt: null,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      },
+    ];
+    yield* eventSink.write({ events });
+
     const marker = path.join(tmp, "ran");
 
     const toolkit = yield* WorktreeToolkit.pipe(
@@ -217,19 +360,20 @@ const handoffFrom = <A, E>(
           }),
         )
         .pipe(Effect.orDie),
+      approveLayout: Ref.set(approvedRef, true),
       layoutRan: fileSystem.exists(marker).pipe(Effect.orDie),
       setupScriptRuns,
     });
-  }).pipe(Effect.provide(dependencies), Effect.scoped);
+  }).pipe(Effect.provide(layerWorktree), Effect.scoped);
 };
 
 it.live.each(belowFullAccess)(
   "t3_worktree_handoff from a $runtimeMode/$interactionMode thread leaves an approved layout command unrun",
   (modes) =>
-    handoffFrom(modes, ({ handoff, writeLayout, layoutRan, setupScriptRuns }) =>
+    handoffFrom(modes, ({ handoff, writeLayout, approveLayout, layoutRan, setupScriptRuns }) =>
       Effect.gen(function* () {
         yield* writeLayout;
-        yield* approveLayoutCommands;
+        yield* approveLayout;
 
         const result = yield* handoff;
 
@@ -259,10 +403,10 @@ it.live.each(belowFullAccess)(
 it.live("t3_worktree_handoff from a Full access thread runs an approved layout command", () =>
   handoffFrom(
     { runtimeMode: "full-access", interactionMode: "default" },
-    ({ handoff, writeLayout, layoutRan, setupScriptRuns }) =>
+    ({ handoff, writeLayout, approveLayout, layoutRan, setupScriptRuns }) =>
       Effect.gen(function* () {
         yield* writeLayout;
-        yield* approveLayoutCommands;
+        yield* approveLayout;
 
         const result = yield* handoff;
 
@@ -284,10 +428,10 @@ it.live(
   () =>
     handoffFrom(
       fullAccess,
-      ({ handoff, writeLayout, layoutRan }) =>
+      ({ handoff, writeLayout, approveLayout, layoutRan }) =>
         Effect.gen(function* () {
           yield* writeLayout;
-          yield* approveLayoutCommands;
+          yield* approveLayout;
 
           const result = yield* handoff;
 

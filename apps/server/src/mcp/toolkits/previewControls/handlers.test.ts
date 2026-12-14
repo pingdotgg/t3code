@@ -68,9 +68,7 @@ it.effect.each([
       Layer.succeed(Preview.PreviewManager, manager),
       Layer.succeed(McpInvocationContext.McpInvocationContext, scope),
       McpToolAccessTestkit.liveThreadsLayer,
-      Layer.mock(ServerSettings.ServerSettingsService)({
-        getSettings: Effect.succeed(settings),
-      }),
+      ServerSettings.layerTest(settings),
     );
     const toolkit = yield* PreviewControlsToolkit.pipe(
       Effect.provide(

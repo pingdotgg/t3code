@@ -1,27 +1,65 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CommandId,
   DeviceHostUnavailableError,
   DeviceId,
   DeviceOperationError,
   EnvironmentId,
-  type OrchestrationV2ThreadShell,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProjectService from "../project/ProjectService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
-import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+
+const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+const projectId = ProjectId.make("project:device-test");
+const codexInstanceId = ProviderInstanceId.make("codex");
+const codexDriver = ProviderDriverKind.make("codex");
+const codexAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  instanceId: codexInstanceId,
+  driver: codexDriver,
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: () => Effect.die("No provider process needed"),
+};
 
 const environmentId = EnvironmentId.make("environment-device-test");
 const threadId = ThreadId.make("thread-device-test");
@@ -105,9 +143,210 @@ const readiness = {
   helpers: { serveSimAxSettings: null, serveSimCli: null },
   agentDevice: null,
 };
-const layerProjectsMock = Layer.mock(ProjectService.ProjectService)({
-  getById: () => Effect.succeedNone,
-});
+const createActiveThread = (
+  orchestrator: Orchestrator.OrchestratorV2["Service"],
+  id: ThreadId,
+  title: string = id,
+) =>
+  Effect.gen(function* () {
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${id}`),
+      threadId: id,
+      projectId,
+      title,
+      modelSelection: { instanceId: codexInstanceId, model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`start:${id}`),
+      threadId: id,
+      messageId: MessageId.make(`msg:${id}`),
+      text: "Run",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+  });
+
+const seedIdleThreadWithBackground = (
+  orchestrator: Orchestrator.OrchestratorV2["Service"],
+  projections: ProjectionStore.ProjectionStoreV2["Service"],
+  id: ThreadId,
+  title: string,
+  pendingBackgroundTasks: ReadonlyArray<{
+    readonly taskId: string;
+    readonly kind: "command" | "background_task";
+    readonly description?: string;
+  }>,
+) =>
+  Effect.gen(function* () {
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${id}`),
+      threadId: id,
+      projectId,
+      title,
+      modelSelection: { instanceId: codexInstanceId, model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const runId = RunId.make(`run:${id}`);
+    yield* projections.apply({
+      id: EventId.make(`run-completed:${id}`),
+      type: "run.updated",
+      threadId: id,
+      runId,
+      occurredAt: EPOCH,
+      payload: {
+        id: runId,
+        threadId: id,
+        ordinal: 1,
+        providerInstanceId: codexInstanceId,
+        modelSelection: { instanceId: codexInstanceId, model: "gpt-5" },
+        providerThreadId: null,
+        userMessageId: MessageId.make(`msg:${id}`),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: EPOCH,
+        startedAt: EPOCH,
+        completedAt: EPOCH,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make(`provider-thread:${id}`),
+      type: "provider-thread.updated",
+      threadId: id,
+      driver: codexDriver,
+      providerInstanceId: codexInstanceId,
+      occurredAt: EPOCH,
+      payload: {
+        id: ProviderThreadId.make(`provider-thread:${id}`),
+        driver: codexDriver,
+        providerInstanceId: codexInstanceId,
+        providerSessionId: null,
+        appThreadId: id,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        pendingBackgroundTasks,
+        createdAt: EPOCH,
+        updatedAt: EPOCH,
+      },
+    });
+  });
+
+const makeToolkitLayer = <SeedError = never>(
+  deviceOverrides: Partial<DeviceService.DeviceService["Service"]>,
+  seedExtraThreads: Effect.Effect<
+    void,
+    SeedError,
+    Orchestrator.OrchestratorV2 | ProjectionStore.ProjectionStoreV2
+  > = Effect.void,
+) => {
+  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerConfig = ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-mcp-device-toolkit-test-",
+  }).pipe(Layer.provide(NodeServices.layer));
+  const layerSettings = ServerSettings.layerTest();
+  const layerEnvironment = Layer.succeed(
+    ServerEnvironment.ServerEnvironment,
+    ServerEnvironment.ServerEnvironment.of({
+      getEnvironmentId: Effect.succeed(environmentId),
+      getDescriptor: Effect.succeed(descriptorOf(environmentId, "Device Test")),
+    }),
+  );
+  const layerSecrets = ServerSecretStore.layer.pipe(
+    Layer.provide(layerConfig),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerStores = Layer.mergeAll(
+    layerDatabase,
+    EventStore.layer.pipe(Layer.provide(layerDatabase)),
+    ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
+  );
+  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+    { name: "mcp-device-toolkit" },
+    ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+    { databaseLayer: layerDatabase, runEffectWorker: false },
+  );
+  const layerThreads = ThreadManagementService.layer.pipe(
+    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(Layer.merge(layerOrchestrator, layerSettings)),
+    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
+    Layer.provideMerge(layerStores),
+  );
+  const layerPeers = PeerMcpClient.layer.pipe(
+    Layer.provideMerge(PeerLinks.layer),
+    Layer.provide(layerSettings),
+    Layer.provide(layerDatabase),
+    Layer.provide(layerSecrets),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(layerEnvironment),
+    Layer.provide(layerConfig),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
+    Layer.provideMerge(layerThreads),
+    Layer.provideMerge(layerPeers),
+    Layer.provideMerge(layerSecrets),
+    Layer.provideMerge(layerEnvironment),
+    Layer.provideMerge(layerSettings),
+    Layer.provideMerge(layerConfig),
+    Layer.provideMerge(FetchHttpClient.layer),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerDevices = Layer.effect(
+    DeviceService.DeviceService,
+    Effect.map(DeviceService.DeviceService, (real) =>
+      DeviceService.DeviceService.of({ ...real, ...deviceOverrides }),
+    ),
+  ).pipe(
+    Layer.provide(
+      DeviceService.layer.pipe(
+        Layer.provide(ProcessRunner.layer),
+        Layer.provide(NetService.layer),
+        Layer.provide(layerSettings),
+        Layer.provide(layerSecrets),
+        Layer.provide(layerConfig),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  );
+  const layerSeed = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* createActiveThread(orchestrator, threadId);
+      yield* seedExtraThreads;
+    }),
+  );
+  return McpHttpServer.layerDeviceToolkit.pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(layerSeed),
+    Layer.provideMerge(layerDevices),
+    Layer.provideMerge(layerSupport),
+  );
+};
 
 const openSession = {
   threadId,
@@ -116,7 +355,7 @@ const openSession = {
   platform: "ios" as const,
   openedAt: "2026-09-08T00:00:00.000Z",
 };
-const layerDeviceServiceMock = Layer.mock(DeviceService.DeviceService)({
+const defaultDeviceOverrides: Partial<DeviceService.DeviceService["Service"]> = {
   state: Effect.succeed(state),
   list: Effect.succeed(state),
   agentReadinessIfSupported: () => Effect.succeed(readiness),
@@ -128,7 +367,6 @@ const layerDeviceServiceMock = Layer.mock(DeviceService.DeviceService)({
       platform: input.platform,
       openedAt: "2026-09-08T00:00:00.000Z",
     }),
-
   sessionsForThread: (id) => Effect.succeed(id === threadId ? [openSession] : []),
   agentClaims: () => Effect.succeed([]),
   locateSession: (input) =>
@@ -149,16 +387,9 @@ const layerDeviceServiceMock = Layer.mock(DeviceService.DeviceService)({
     }),
   agentLauncher: ({ targetArgs }) =>
     Effect.succeedSome(`/state/device/targets/thread-device/${targetArgs.join("_")}/agent-device`),
-});
+};
 
-const layerTest = McpHttpServer.layerDeviceToolkit.pipe(
-  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
-  Layer.provideMerge(layerDeviceServiceMock),
-  Layer.provide(layerProjectsMock),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" })),
-  Layer.provide(NodeServices.layer),
-);
+const layerTest = makeToolkitLayer(defaultDeviceOverrides);
 
 it.effect("registers the device tools and returns the screenshot as image content", () =>
   Effect.scoped(
@@ -247,16 +478,8 @@ it.effect("registers the device tools and returns the screenshot as image conten
   ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("rejects unavailable agent access before booting or opening a device", () => {
-  const layerUnavailable = Layer.mock(DeviceService.DeviceService)({
-    list: Effect.succeed(state),
-    agentReadinessIfSupported: () =>
-      Effect.fail(
-        new DeviceHostUnavailableError({ hostId: "local", reason: "Agent access is disabled." }),
-      ),
-    open: () => Effect.die("Must not boot or register a device when agent access fails"),
-  });
-  return Effect.gen(function* () {
+it.effect("rejects unavailable agent access before booting or opening a device", () =>
+  Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const result = yield* server
       .callTool({ name: "device_open", arguments: { platform: "ios" } })
@@ -276,19 +499,20 @@ it.effect("rejects unavailable agent access before booting or opening a device",
   }).pipe(
     Effect.scoped,
     Effect.provide(
-      McpHttpServer.layerDeviceToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
-        Layer.provide(layerUnavailable),
-        Layer.provide(layerProjectsMock),
-        Layer.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" }),
-        ),
-        Layer.provide(NodeServices.layer),
-      ),
+      makeToolkitLayer({
+        list: Effect.succeed(state),
+        agentReadinessIfSupported: () =>
+          Effect.fail(
+            new DeviceHostUnavailableError({
+              hostId: "local",
+              reason: "Agent access is disabled.",
+            }),
+          ),
+        open: () => Effect.die("Must not boot or register a device when agent access fails"),
+      }),
     ),
-  );
-});
+  ),
+);
 
 describe("device targeting across hosts", () => {
   const macHost = {
@@ -330,7 +554,7 @@ describe("device targeting across hosts", () => {
     openedAt: "2026-09-08T00:00:00.000Z",
   });
 
-  const run = <A, E>(
+  const run = <A, E, SeedError = never>(
     sessions: ReadonlyArray<ReturnType<typeof session>>,
     program: (calls: {
       readonly opened: Array<{ hostId: string; deviceId: string }>;
@@ -341,13 +565,15 @@ describe("device targeting across hosts", () => {
       ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.McpErrorBase, McpServer.McpServer>;
     }) => Effect.Effect<A, E, McpServer.McpServer>,
     overrides: Partial<DeviceService.DeviceService["Service"]> = {},
-    shell: (
-      id: ThreadId,
-    ) => OrchestrationV2ThreadShell | null = McpToolAccessTestkit.liveThreadShell,
+    seedExtraThreads: Effect.Effect<
+      void,
+      SeedError,
+      Orchestrator.OrchestratorV2 | ProjectionStore.ProjectionStoreV2
+    > = Effect.void,
   ) => {
     const opened: Array<{ hostId: string; deviceId: string }> = [];
     const closed: Array<{ hostId?: string | undefined; deviceId?: string | undefined }> = [];
-    const layerDevices = Layer.mock(DeviceService.DeviceService)({
+    const deviceOverrides: Partial<DeviceService.DeviceService["Service"]> = {
       state: Effect.succeed(multiHostState),
       list: Effect.succeed({ ...multiHostState, sessions }),
       agentReadinessIfSupported: () => Effect.succeed(readiness),
@@ -398,7 +624,7 @@ describe("device targeting across hosts", () => {
         }),
       agentLauncher: () => Effect.succeedSome("/state/device/targets/thread-device/agent-device"),
       ...overrides,
-    });
+    };
     const call = (name: string, args: Record<string, unknown>) =>
       McpServer.McpServer.pipe(
         Effect.flatMap((server) => server.callTool({ name, arguments: args })),
@@ -407,22 +633,7 @@ describe("device targeting across hosts", () => {
       );
     return program({ opened, closed, call }).pipe(
       Effect.scoped,
-      Effect.provide(
-        McpHttpServer.layerDeviceToolkit.pipe(
-          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provideMerge(
-            Layer.mock(ThreadManagementService.ThreadManagementService)({
-              getThreadShell: (id) => Effect.succeed(shell(id)),
-            }),
-          ),
-          Layer.provide(layerDevices),
-          Layer.provide(layerProjectsMock),
-          Layer.provide(
-            ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" }),
-          ),
-          Layer.provide(NodeServices.layer),
-        ),
-      ),
+      Effect.provide(makeToolkitLayer(deviceOverrides, seedExtraThreads)),
     );
   };
   const text = (result: McpSchema.CallToolResult) =>
@@ -504,29 +715,19 @@ describe("device targeting across hosts", () => {
               ),
             ),
         },
-        (id) =>
-          id === gone
-            ? null
-            : id === idle
-              ? {
-                  ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
-                  status: "idle" as const,
-                  // A dev server left running does not keep the device.
-                  pendingBackgroundTasks: [
-                    { kind: "command" as const, taskId: "task-1", description: "vp run dev" },
-                  ],
-                }
-              : id === waking
-                ? {
-                    ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
-                    status: "idle" as const,
-                    title: "Nightly check",
-                    // A scheduled wakeup resumes the thread, so it keeps the device.
-                    pendingBackgroundTasks: [
-                      { kind: "background_task" as const, taskId: "claude-scheduled-wakeup" },
-                    ],
-                  }
-                : { ...McpToolAccessTestkit.liveThreadShell(id), title: "Fix login" },
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          // A dev server left running does not keep the device.
+          yield* seedIdleThreadWithBackground(orchestrator, projections, idle, "Idle thread", [
+            { kind: "command", taskId: "task-1", description: "vp run dev" },
+          ]);
+          // A scheduled wakeup resumes the thread, so it keeps the device.
+          yield* seedIdleThreadWithBackground(orchestrator, projections, waking, "Nightly check", [
+            { kind: "background_task", taskId: "claude-scheduled-wakeup" },
+          ]);
+          yield* createActiveThread(orchestrator, running, "Fix login");
+        }),
       );
     },
   );

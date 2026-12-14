@@ -14,36 +14,37 @@ import {
   ThreadId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 
@@ -141,19 +142,64 @@ const makeLayer = (
   adapter: ProviderAdapter.ProviderAdapterV2["Service"],
   sweeps: Map<string, Effect.Effect<void>>,
 ) => {
+  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerConfig = ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-task-cancel-usage-limit-",
+  }).pipe(Layer.provide(NodeServices.layer));
+  const layerSettings = ServerSettings.layerTest();
+  const environmentId = EnvironmentId.make("environment:task-cancel-limit");
+  const layerEnvironment = Layer.succeed(
+    ServerEnvironment.ServerEnvironment,
+    ServerEnvironment.ServerEnvironment.of({
+      getEnvironmentId: Effect.succeed(environmentId),
+      getDescriptor: Effect.succeed(descriptorOf(environmentId, "Task Cancel Limit")),
+    }),
+  );
+  const layerSecrets = ServerSecretStore.layer.pipe(
+    Layer.provide(layerConfig),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerProjectionStore = ProjectionStore.layer.pipe(
+    Layer.provide(layerDatabase),
+    Layer.provide(NodeCrypto.layer),
+  );
+  const layerCommandReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
   const layerAdapters = ProviderAdapterRegistry.layerSingle(adapter);
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "task-cancel-usage-limit" },
     layerAdapters,
-    { runEffectWorker: false },
+    { databaseLayer: layerDatabase, runEffectWorker: false },
   );
-  const layerOrchestration = Layer.merge(
+  const layerOrchestration = Layer.mergeAll(
+    layerDatabase,
+    layerProjectionStore,
+    layerCommandReceipts,
     layerOrchestrator,
     ThreadManagementService.layer.pipe(
       Layer.provide(layerOrchestrator),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+      Layer.provide(layerSettings),
+      Layer.provide(layerCommandReceipts),
     ),
+  );
+  const layerPeers = PeerMcpClient.layer.pipe(
+    Layer.provideMerge(PeerLinks.layer),
+    Layer.provide(layerSettings),
+    Layer.provide(layerDatabase),
+    Layer.provide(layerSecrets),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(layerEnvironment),
+    Layer.provide(layerConfig),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
+    Layer.provideMerge(layerOrchestration),
+    Layer.provideMerge(layerPeers),
+    Layer.provideMerge(layerSecrets),
+    Layer.provideMerge(layerEnvironment),
+    Layer.provideMerge(layerSettings),
+    Layer.provideMerge(layerConfig),
+    Layer.provideMerge(FetchHttpClient.layer),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerRecovery = UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(
@@ -165,34 +211,15 @@ const makeLayer = (
               sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
             }),
         }),
-        ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        layerProjectionStore,
         ServerSettings.layerTest({ autoResumeLimitedThreads: true }),
       ),
     ),
   );
-  const layerTest = Layer.merge(
-    OrchestratorMcpService.layer.pipe(
-      Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
-      Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-    ),
+  return Layer.merge(
+    OrchestratorMcpService.layer.pipe(Layer.provide(layerAdapters)),
     layerRecovery,
-  ).pipe(
-    Layer.provideMerge(layerOrchestration),
-    Layer.provide(
-      Layer.mergeAll(
-        layerAdapters,
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProjectService.ProjectService)({}),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        ServerSettings.layerTest(),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        NodeServices.layer,
-        NodeCrypto.layer,
-      ),
-    ),
-  );
-  return layerTest;
+  ).pipe(Layer.provideMerge(layerSupport));
 };
 
 // A delegated child that fails on a usage limit is armed to continue at the reset.

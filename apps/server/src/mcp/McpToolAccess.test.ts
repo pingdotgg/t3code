@@ -1,28 +1,60 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   EnvironmentId,
+  EventId,
+  MessageId,
+  NodeId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderInteractionMode,
+  ProviderThreadId,
+  RunId,
   RuntimeMode,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import * as PeerForwarding from "../peer/PeerForwarding.ts";
+
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
-import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 
+const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+const projectId = ProjectId.make("project:mcp-test");
+const codexInstanceId = ProviderInstanceId.make("codex");
+const claudeInstanceId = ProviderInstanceId.make("claude");
 const supervisedThreadId = ThreadId.make("thread:supervised");
 const planThreadId = ThreadId.make("thread:plan");
 const fullAccessThreadId = ThreadId.make("thread:full-access");
@@ -32,38 +64,212 @@ const oldProviderThreadId = ThreadId.make("thread:old-provider-background");
 const archivedThreadId = ThreadId.make("thread:archived-background");
 const unknownOwnerThreadId = ThreadId.make("thread:unknown-background-owner");
 
-const backgroundShell = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) => ({
-  ...liveThreadShell(threadId, { activeRunId: null }),
-  pendingBackgroundTasks: [
-    { taskId: "task:background", kind: "subagent" as const, providerInstanceId },
-  ],
-});
+const createThread = (
+  orchestrator: Orchestrator.OrchestratorV2["Service"],
+  threadId: ThreadId,
+  modes: {
+    readonly runtimeMode?: RuntimeMode;
+    readonly interactionMode?: ProviderInteractionMode;
+  } = {},
+) =>
+  orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`create:${threadId}`),
+    threadId,
+    projectId,
+    title: threadId,
+    modelSelection: { instanceId: codexInstanceId, model: "gpt-5" },
+    runtimeMode: modes.runtimeMode ?? "full-access",
+    interactionMode: modes.interactionMode ?? "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
 
-const shells = new Map([
-  [supervisedThreadId, liveThreadShell(supervisedThreadId, { runtimeMode: "approval-required" })],
-  [
-    planThreadId,
-    liveThreadShell(planThreadId, { runtimeMode: "approval-required", interactionMode: "plan" }),
-  ],
-  [fullAccessThreadId, liveThreadShell(fullAccessThreadId)],
-  [endedThreadId, liveThreadShell(endedThreadId, { activeRunId: null })],
-  [backgroundThreadId, backgroundShell(backgroundThreadId, ProviderInstanceId.make("codex"))],
-  [oldProviderThreadId, backgroundShell(oldProviderThreadId, ProviderInstanceId.make("claude"))],
-  [
-    archivedThreadId,
-    {
-      ...backgroundShell(archivedThreadId, ProviderInstanceId.make("codex")),
-      archivedAt: liveThreadShell(archivedThreadId).updatedAt,
+const startActiveRun = (orchestrator: Orchestrator.OrchestratorV2["Service"], threadId: ThreadId) =>
+  orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`start:${threadId}`),
+    threadId,
+    messageId: MessageId.make(`msg:${threadId}`),
+    text: "Run",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+
+const seedCompletedRun = (
+  projections: ProjectionStore.ProjectionStoreV2["Service"],
+  threadId: ThreadId,
+) => {
+  const runId = RunId.make(`run:${threadId}`);
+  return projections.apply({
+    id: EventId.make(`run-completed:${threadId}`),
+    type: "run.updated",
+    threadId,
+    runId,
+    occurredAt: EPOCH,
+    payload: {
+      id: runId,
+      threadId,
+      ordinal: 1,
+      providerInstanceId: codexInstanceId,
+      modelSelection: { instanceId: codexInstanceId, model: "gpt-5" },
+      providerThreadId: null,
+      userMessageId: MessageId.make(`msg:${threadId}`),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed",
+      requestedAt: EPOCH,
+      startedAt: EPOCH,
+      completedAt: EPOCH,
+      checkpointId: null,
+      contextHandoffId: null,
     },
-  ],
-  [
-    unknownOwnerThreadId,
-    {
-      ...liveThreadShell(unknownOwnerThreadId, { activeRunId: null }),
-      pendingBackgroundTasks: [{ taskId: "task:unknown", kind: "subagent" as const }],
-    },
-  ],
-]);
+  });
+};
+
+const seedBackgroundProviderSubagent = (
+  projections: ProjectionStore.ProjectionStoreV2["Service"],
+  threadId: ThreadId,
+  providerInstanceId: ProviderInstanceId,
+) =>
+  Effect.gen(function* () {
+    yield* seedCompletedRun(projections, threadId);
+    const driver = ProviderDriverKind.make(
+      providerInstanceId === claudeInstanceId ? "claudeAgent" : "codex",
+    );
+    yield* projections.apply({
+      id: EventId.make(`provider-thread:${threadId}`),
+      type: "provider-thread.updated",
+      threadId,
+      driver,
+      providerInstanceId,
+      occurredAt: EPOCH,
+      payload: {
+        id: ProviderThreadId.make(`provider-thread:${threadId}`),
+        driver,
+        providerInstanceId,
+        providerSessionId: null,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        pendingBackgroundTasks: [{ taskId: "task:background", kind: "subagent" }],
+        createdAt: EPOCH,
+        updatedAt: EPOCH,
+      },
+    });
+  });
+
+const seedUnknownOwnerSubagent = (
+  projections: ProjectionStore.ProjectionStoreV2["Service"],
+  threadId: ThreadId,
+) =>
+  Effect.gen(function* () {
+    yield* seedCompletedRun(projections, threadId);
+    yield* projections.apply({
+      id: EventId.make(`turn-item:${threadId}`),
+      type: "turn-item.updated",
+      threadId,
+      runId: RunId.make(`run:${threadId}`),
+      occurredAt: EPOCH,
+      payload: {
+        id: TurnItemId.make(`item:${threadId}`),
+        threadId,
+        runId: RunId.make(`run:${threadId}`),
+        nodeId: NodeId.make(`node:${threadId}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "running",
+        title: null,
+        startedAt: EPOCH,
+        completedAt: null,
+        updatedAt: EPOCH,
+        type: "subagent",
+        subagentId: NodeId.make(`subagent:${threadId}`),
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: codexInstanceId,
+        origin: "provider_native",
+        prompt: "Background check",
+        childThreadId: null,
+        result: null,
+      },
+    });
+  });
+
+const codexAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  instanceId: codexInstanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: () => Effect.die("No provider process needed"),
+};
+
+const makeSeededThreadsLayer = () => {
+  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerOrchestrator = Layer.mergeAll(
+    layerDatabase,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "mcp-tool-access" },
+      ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+      { databaseLayer: layerDatabase, runEffectWorker: false },
+    ),
+  );
+  const layerThreads = ThreadManagement.layer.pipe(
+    Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+  );
+  const seed = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+      yield* createThread(orchestrator, supervisedThreadId, { runtimeMode: "approval-required" });
+      yield* startActiveRun(orchestrator, supervisedThreadId);
+
+      yield* createThread(orchestrator, planThreadId, {
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      });
+      yield* startActiveRun(orchestrator, planThreadId);
+
+      yield* createThread(orchestrator, fullAccessThreadId);
+      yield* startActiveRun(orchestrator, fullAccessThreadId);
+
+      yield* createThread(orchestrator, endedThreadId);
+
+      yield* createThread(orchestrator, backgroundThreadId);
+      yield* seedBackgroundProviderSubagent(projections, backgroundThreadId, codexInstanceId);
+
+      yield* createThread(orchestrator, oldProviderThreadId);
+      yield* seedBackgroundProviderSubagent(projections, oldProviderThreadId, claudeInstanceId);
+
+      yield* createThread(orchestrator, archivedThreadId);
+      yield* seedBackgroundProviderSubagent(projections, archivedThreadId, codexInstanceId);
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`archive:${archivedThreadId}`),
+        threadId: archivedThreadId,
+      });
+
+      yield* createThread(orchestrator, unknownOwnerThreadId);
+      yield* seedUnknownOwnerSubagent(projections, unknownOwnerThreadId);
+    }),
+  );
+  return seed.pipe(Layer.provideMerge(layerThreads));
+};
 
 const threadCaller = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("environment"),
@@ -199,10 +405,10 @@ export const refusedAtCompileTime = () => {
   );
 };
 
-const probeServer = (threads: Layer.Layer<ThreadManagement.ThreadManagementService>) =>
+const probeServer = () =>
   McpHttpServer.toolkitRegistration(ProbeToolkit, layerProbeHandlers).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provideMerge(threads),
+    Layer.provideMerge(makeSeededThreadsLayer()),
   );
 
 const decodeOutcome = Schema.decodeUnknownEffect(
@@ -261,86 +467,168 @@ const atCeilingClient: McpInvocationContext.McpInvocationScope = {
 };
 const previewOnly = { ...fullAccess, capabilities: new Set(["preview"] as const) };
 
-it.effect.each([
-  ["reads", ended, {}, "ran"],
-  ["reads", readOnlyClient, {}, "ran"],
+it.layer(probeServer())("local tool access", (it) => {
+  it.effect.each([
+    ["reads", ended, {}, "ran"],
+    ["reads", readOnlyClient, {}, "ran"],
 
-  ["writes", readOnlyClient, {}, "capability_denied"],
-  ["writes_threads", readOnlyClient, { threadId: supervisedThreadId }, "capability_denied"],
-  ["starts_threads", readOnlyClient, {}, "capability_denied"],
-  ["writes_environment", readOnlyClient, {}, "capability_denied"],
+    ["writes", readOnlyClient, {}, "capability_denied"],
+    ["writes_threads", readOnlyClient, { threadId: supervisedThreadId }, "capability_denied"],
+    ["starts_threads", readOnlyClient, {}, "capability_denied"],
+    ["writes_environment", readOnlyClient, {}, "capability_denied"],
 
-  ["reads_as_caller", ended, {}, "ran"],
-  ["acts_as_caller", supervised, {}, "ran"],
-  ["acts_as_caller", ended, {}, "parent_not_active"],
-  ["acts_as_caller", background, {}, "ran"],
-  ["acts_as_caller", oldProviderBackground, {}, "parent_not_active"],
-  ["acts_as_caller", mismatchedProvider, {}, "parent_not_active"],
-  ["acts_as_caller", archivedBackground, {}, "parent_not_active"],
-  ["acts_as_caller", unknownOwnerBackground, {}, "parent_not_active"],
+    ["reads_as_caller", ended, {}, "ran"],
+    ["acts_as_caller", supervised, {}, "ran"],
+    ["acts_as_caller", ended, {}, "parent_not_active"],
+    ["acts_as_caller", background, {}, "ran"],
+    ["acts_as_caller", oldProviderBackground, {}, "parent_not_active"],
+    ["acts_as_caller", mismatchedProvider, {}, "parent_not_active"],
+    ["acts_as_caller", archivedBackground, {}, "parent_not_active"],
+    ["acts_as_caller", unknownOwnerBackground, {}, "parent_not_active"],
 
-  ["writes", supervised, {}, "ran"],
-  ["writes", ended, {}, "parent_not_active"],
-  ["writes", supervisedClient, {}, "ran"],
-  ["writes", previewOnly, {}, "capability_denied"],
-  ["writes_environment", previewOnly, {}, "capability_denied"],
+    ["writes", supervised, {}, "ran"],
+    ["writes", ended, {}, "parent_not_active"],
+    ["writes", supervisedClient, {}, "ran"],
+    ["writes", previewOnly, {}, "capability_denied"],
+    ["writes_environment", previewOnly, {}, "capability_denied"],
 
-  ["writes_with_capability", previewOnly, {}, "ran"],
-  ["writes_with_capability", readOnlyClient, {}, "capability_denied"],
-  ["writes_with_capability", ended, {}, "parent_not_active"],
-  ["writes", linkedClient, {}, "capability_denied"],
-  ["writes_with_capability", linkedClient, {}, "capability_denied"],
-  ["writes", fullAccessLinkedClient, {}, "ran"],
+    ["writes_with_capability", previewOnly, {}, "ran"],
+    ["writes_with_capability", readOnlyClient, {}, "capability_denied"],
+    ["writes_with_capability", ended, {}, "parent_not_active"],
+    ["writes", linkedClient, {}, "capability_denied"],
+    ["writes_with_capability", linkedClient, {}, "capability_denied"],
+    ["writes", fullAccessLinkedClient, {}, "ran"],
 
-  ["writes_threads", supervised, {}, "ran"],
-  ["writes_threads", supervised, { threadId: planThreadId }, "ran"],
-  [
-    "writes_threads",
-    supervised,
-    { threadId: fullAccessThreadId },
-    "runtime_mode_escalation_denied",
-  ],
-  ["writes_threads", plan, { threadId: supervisedThreadId }, "interaction_mode_escalation_denied"],
-  ["writes_threads", ended, { threadId: supervisedThreadId }, "parent_not_active"],
-  ["writes_threads", supervisedClient, { threadId: supervisedThreadId }, "ran"],
-  [
-    "writes_threads",
-    supervisedClient,
-    { threadId: fullAccessThreadId },
-    "runtime_mode_escalation_denied",
-  ],
-  ["writes_threads", supervised, { threadId: "thread:missing" }, "ran"],
+    ["writes_threads", supervised, {}, "ran"],
+    ["writes_threads", supervised, { threadId: planThreadId }, "ran"],
+    [
+      "writes_threads",
+      supervised,
+      { threadId: fullAccessThreadId },
+      "runtime_mode_escalation_denied",
+    ],
+    [
+      "writes_threads",
+      plan,
+      { threadId: supervisedThreadId },
+      "interaction_mode_escalation_denied",
+    ],
+    ["writes_threads", ended, { threadId: supervisedThreadId }, "parent_not_active"],
+    ["writes_threads", supervisedClient, { threadId: supervisedThreadId }, "ran"],
+    [
+      "writes_threads",
+      supervisedClient,
+      { threadId: fullAccessThreadId },
+      "runtime_mode_escalation_denied",
+    ],
+    ["writes_threads", supervised, { threadId: "thread:missing" }, "ran"],
 
-  ["starts_threads", supervised, {}, "approval-required/default"],
-  ["starts_threads", supervised, { runtimeMode: "full-access" }, "runtime_mode_escalation_denied"],
-  ["starts_threads", plan, {}, "approval-required/plan"],
-  ["starts_threads", plan, { interactionMode: "default" }, "interaction_mode_escalation_denied"],
-  ["starts_threads", fullAccess, { runtimeMode: "auto", interactionMode: "plan" }, "auto/plan"],
-  ["starts_threads", ended, {}, "parent_not_active"],
+    ["starts_threads", supervised, {}, "approval-required/default"],
+    [
+      "starts_threads",
+      supervised,
+      { runtimeMode: "full-access" },
+      "runtime_mode_escalation_denied",
+    ],
+    ["starts_threads", plan, {}, "approval-required/plan"],
+    ["starts_threads", plan, { interactionMode: "default" }, "interaction_mode_escalation_denied"],
+    ["starts_threads", fullAccess, { runtimeMode: "auto", interactionMode: "plan" }, "auto/plan"],
+    ["starts_threads", ended, {}, "parent_not_active"],
 
-  ["writes_environment", fullAccess, {}, "ran"],
-  ["writes_environment", supervised, {}, "capability_denied"],
-  ["writes_environment", fullAccessClient, {}, "ran"],
+    ["writes_environment", fullAccess, {}, "ran"],
+    ["writes_environment", supervised, {}, "capability_denied"],
+    ["writes_environment", fullAccessClient, {}, "ran"],
 
-  ["writes_owner_work", fullAccess, {}, "ran"],
-  ["writes_owner_work", supervised, {}, "capability_denied"],
-  ["writes_owner_work", ended, {}, "parent_not_active"],
-  ["writes_owner_work", readOnlyClient, {}, "capability_denied"],
-  ["writes_owner_work", linkedClient, {}, "capability_denied"],
-  ["writes_owner_work", atCeilingClient, {}, "ran"],
-  ["writes_environment", atCeilingClient, {}, "capability_denied"],
-] as const)("%s from %o with %o: %s", ([tool, scope, args, expected]) =>
-  call(tool, scope, args).pipe(
-    Effect.map((outcome) => expect(outcome).toBe(expected)),
-    Effect.provide(
-      probeServer(
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
-        }),
+    ["writes_owner_work", fullAccess, {}, "ran"],
+    ["writes_owner_work", supervised, {}, "capability_denied"],
+    ["writes_owner_work", ended, {}, "parent_not_active"],
+    ["writes_owner_work", readOnlyClient, {}, "capability_denied"],
+    ["writes_owner_work", linkedClient, {}, "capability_denied"],
+    ["writes_owner_work", atCeilingClient, {}, "ran"],
+    ["writes_environment", atCeilingClient, {}, "capability_denied"],
+  ] as const)("%s from %o with %o: %s", ([tool, scope, args, expected]) =>
+    call(tool, scope, args).pipe(Effect.map((outcome) => expect(outcome).toBe(expected))),
+  );
+
+  // A full-access caller elsewhere, sending through a link approved for auto.
+  it.effect(
+    "a refused thread write names the link's access when it, not the caller, set the limit",
+    () =>
+      Effect.gen(function* () {
+        const autoLink = clientCaller("auto");
+        const scope: McpInvocationContext.McpInvocationScope = {
+          ...autoLink,
+          client: {
+            ...autoLink.client!,
+            linked: true,
+            narrowedTo: { runtimeMode: "full-access", interactionMode: "default" },
+          },
+        };
+        const { content } = yield* McpServer.McpServer.pipe(
+          Effect.flatMap((server) =>
+            server.callTool({
+              name: "writes_threads",
+              arguments: { threadId: fullAccessThreadId },
+            }),
+          ),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        );
+        const text = content.map((part) => (part.type === "text" ? part.text : "")).join("");
+
+        expect(text).toContain("runtime_mode_escalation_denied");
+        expect(text).not.toContain("this caller's auto/default limit");
+        expect(text).toMatch(/link[^.]*\bauto\b/i);
+      }),
+  );
+
+  it.effect("runs two history reads at a time, so a burst leaves SQLite readers for the UI", () =>
+    Effect.gen(function* () {
+      let running = 0;
+      let mostRunning = 0;
+      const HistoryToolkit = Toolkit.make(Tool.make("reads", probe));
+      const built = yield* HistoryToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(
+            McpToolAccess.toLayer(HistoryToolkit, {
+              reads: McpToolAccess.readsHistory(() =>
+                Effect.gen(function* () {
+                  mostRunning = Math.max(mostRunning, ++running);
+                  // Every caller that got in is counted before the first one leaves.
+                  yield* Effect.yieldNow;
+                  running--;
+                  return { ran: "ran" };
+                }),
+              ),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.forEach(
+        Array.from({ length: 6 }),
+        () => built.handle("reads", {}).pipe(Stream.unwrap, Stream.runDrain),
+        { concurrency: "unbounded", discard: true },
+      );
+      expect(mostRunning).toBe(2);
+    }).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient)),
+  );
+
+  // Discovery hides these tools. The handler must refuse on its own if that ever changes.
+  it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
+    "%s refuses an outside client behind discovery",
+    (tool) =>
+      Effect.gen(function* () {
+        const built = yield* ProbeToolkit;
+        const { result } = yield* built
+          .handle(tool, {})
+          .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+        expect(result).toMatchObject({ code: "thread_credential_required" });
+      }).pipe(
+        Effect.provide(McpToolAccess.HandlersLayer.layer(layerProbeHandlers)),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
       ),
-    ),
-  ),
-);
+  );
+});
 
 const box = EnvironmentId.make("environment-box");
 const here = EnvironmentId.make("environment");
@@ -365,166 +653,101 @@ const LinkedProbeToolkit = Toolkit.make(
 const ranHere = <P extends object>(params: P) =>
   Effect.succeed({ ran: "environmentId" in params ? "saw environmentId" : "here" });
 
-const linkedProbeServer = McpHttpServer.toolkitRegistration(
-  LinkedProbeToolkit,
-  McpToolAccess.toLayer(LinkedProbeToolkit, {
-    reads: McpToolAccess.reads(ranHere),
-    writes: McpToolAccess.writes(ranHere),
-    writes_with_capability: McpToolAccess.writesWithCapability(ranHere),
-    writes_threads: McpToolAccess.writesThreads((input) => [input.threadId], ranHere),
-    starts_threads: McpToolAccess.startsThreads((input) => input, ranHere, "stamped"),
-    writes_environment: McpToolAccess.writesEnvironment(ranHere),
-  }),
-).pipe(
-  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provideMerge(
-    Layer.mock(ThreadManagement.ThreadManagementService)({
-      getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
-    }),
-  ),
-  // Stands in for the linked environment, answering with where the call went.
-  Layer.provide(
-    Layer.mock(PeerForwarding.PeerForwarding)({
-      call: (_scope, tool, environmentId) =>
-        Effect.succeed({ ran: `${tool.name} in ${environmentId}` } as never),
-    }),
-  ),
-);
-
-it.effect.each([
-  ["reads", supervised, { environmentId: box }, "reads in environment-box"],
-  ["reads", supervised, { environmentId: here }, "here"],
-  ["reads", supervised, {}, "here"],
-
-  // The caller is checked here before anything goes.
-  ["writes", readOnlyClient, { environmentId: box }, "capability_denied"],
-  ["writes", supervised, { environmentId: box }, "writes in environment-box"],
-  ["writes_with_capability", readOnlyClient, { environmentId: box }, "capability_denied"],
-  [
-    "starts_threads",
-    plan,
-    { environmentId: box, interactionMode: "default" },
-    "interaction_mode_escalation_denied",
-  ],
-  ["starts_threads", plan, { environmentId: box }, "starts_threads in environment-box"],
-  ["writes_environment", supervised, { environmentId: box }, "capability_denied"],
-  [
-    "writes_environment",
-    fullAccess,
-    { environmentId: box },
-    "writes_environment in environment-box",
-  ],
-
-  // A thread id names a thread where the call runs, and is checked there.
-  [
-    "writes_threads",
-    supervised,
-    { environmentId: box, threadId: fullAccessThreadId },
-    "writes_threads in environment-box",
-  ],
-  [
-    "writes_threads",
-    supervised,
-    { environmentId: here, threadId: fullAccessThreadId },
-    "runtime_mode_escalation_denied",
-  ],
-] as const)("a linked %s from %o with %o: %s", ([tool, scope, args, expected]) =>
-  call(tool, scope, args).pipe(
-    Effect.map((outcome) => expect(outcome).toBe(expected)),
-    Effect.provide(linkedProbeServer),
-  ),
-);
-
-// A full-access caller elsewhere, sending through a link approved for auto.
-it.effect(
-  "a refused thread write names the link's access when it, not the caller, set the limit",
-  () =>
-    Effect.gen(function* () {
-      const autoLink = clientCaller("auto");
-      const scope: McpInvocationContext.McpInvocationScope = {
-        ...autoLink,
-        client: {
-          ...autoLink.client!,
-          linked: true,
-          narrowedTo: { runtimeMode: "full-access", interactionMode: "default" },
-        },
-      };
-      const { content } = yield* McpServer.McpServer.pipe(
-        Effect.flatMap((server) =>
-          server.callTool({
-            name: "writes_threads",
-            arguments: { threadId: fullAccessThreadId },
-          }),
-        ),
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-        Effect.provideService(McpSchema.McpServerClient, mcpClient),
-      );
-      const text = content.map((part) => (part.type === "text" ? part.text : "")).join("");
-
-      expect(text).toContain("runtime_mode_escalation_denied");
-      expect(text).not.toContain("this caller's auto/default limit");
-      expect(text).toMatch(/link[^.]*\bauto\b/i);
-    }).pipe(
-      Effect.provide(
-        probeServer(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
-          }),
-        ),
+const makeLinkedProbeServer = () => {
+  const layerThreads = makeSeededThreadsLayer();
+  const layerPeerLinks = PeerLinks.layer.pipe(
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(
+      Layer.succeed(
+        ServerEnvironment.ServerEnvironment,
+        ServerEnvironment.ServerEnvironment.of({
+          getEnvironmentId: Effect.succeed(here),
+          getDescriptor: Effect.succeed(descriptorOf(here, "Here")),
+        }),
       ),
     ),
-);
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-tool-access-" })),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  // Stands in for the linked environment's MCP transport, answering with where the call went.
+  const layerPeerClient = Layer.succeed(
+    PeerMcpClient.PeerMcpClient,
+    PeerMcpClient.PeerMcpClient.of({
+      call: (input) =>
+        // oxlint-disable-next-line t3code/no-inline-schema-compile -- each tool call carries its own response schema
+        Schema.decodeEffect(input.success)({
+          ran: `${input.tool} in ${input.environmentId}`,
+        }).pipe(Effect.orDie),
+    }),
+  );
+  const layerPeerForwarding = PeerForwarding.layer.pipe(
+    Layer.provide(layerPeerClient),
+    Layer.provide(layerPeerLinks),
+    Layer.provide(NodeCrypto.layer),
+    Layer.provide(layerThreads),
+  );
+  return McpHttpServer.toolkitRegistration(
+    LinkedProbeToolkit,
+    McpToolAccess.toLayer(LinkedProbeToolkit, {
+      reads: McpToolAccess.reads(ranHere),
+      writes: McpToolAccess.writes(ranHere),
+      writes_with_capability: McpToolAccess.writesWithCapability(ranHere),
+      writes_threads: McpToolAccess.writesThreads((input) => [input.threadId], ranHere),
+      starts_threads: McpToolAccess.startsThreads((input) => input, ranHere, "stamped"),
+      writes_environment: McpToolAccess.writesEnvironment(ranHere),
+    }),
+  ).pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(layerThreads),
+    Layer.provide(layerPeerForwarding),
+  );
+};
 
-it.effect("runs two history reads at a time, so a burst leaves SQLite readers for the UI", () =>
-  Effect.gen(function* () {
-    let running = 0;
-    let mostRunning = 0;
-    const HistoryToolkit = Toolkit.make(Tool.make("reads", probe));
-    const built = yield* HistoryToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(
-          McpToolAccess.toLayer(HistoryToolkit, {
-            reads: McpToolAccess.readsHistory(() =>
-              Effect.gen(function* () {
-                mostRunning = Math.max(mostRunning, ++running);
-                // Every caller that got in is counted before the first one leaves.
-                yield* Effect.yieldNow;
-                running--;
-                return { ran: "ran" };
-              }),
-            ),
-          }),
-        ),
-      ),
-    );
-    yield* Effect.forEach(
-      Array.from({ length: 6 }),
-      () => built.handle("reads", {}).pipe(Stream.unwrap, Stream.runDrain),
-      { concurrency: "unbounded", discard: true },
-    );
-    expect(mostRunning).toBe(2);
-  }).pipe(
-    Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
-    Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-  ),
-);
+it.layer(makeLinkedProbeServer())("linked tool access", (it) => {
+  it.effect.each([
+    ["reads", supervised, { environmentId: box }, "reads in environment-box"],
+    ["reads", supervised, { environmentId: here }, "here"],
+    ["reads", supervised, {}, "here"],
 
-// Discovery hides these tools. The handler must refuse on its own if that ever changes.
-it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
-  "%s refuses an outside client behind discovery",
-  (tool) =>
-    Effect.gen(function* () {
-      const built = yield* ProbeToolkit;
-      const { result } = yield* built
-        .handle(tool, {})
-        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
-      expect(result).toMatchObject({ code: "thread_credential_required" });
-    }).pipe(
-      Effect.provide(McpToolAccess.HandlersLayer.layer(layerProbeHandlers)),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
-      Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-    ),
-);
+    // The caller is checked here before anything goes.
+    ["writes", readOnlyClient, { environmentId: box }, "capability_denied"],
+    ["writes", supervised, { environmentId: box }, "writes in environment-box"],
+    ["writes_with_capability", readOnlyClient, { environmentId: box }, "capability_denied"],
+    [
+      "starts_threads",
+      plan,
+      { environmentId: box, interactionMode: "default" },
+      "interaction_mode_escalation_denied",
+    ],
+    ["starts_threads", plan, { environmentId: box }, "starts_threads in environment-box"],
+    ["writes_environment", supervised, { environmentId: box }, "capability_denied"],
+    [
+      "writes_environment",
+      fullAccess,
+      { environmentId: box },
+      "writes_environment in environment-box",
+    ],
+
+    // A thread id names a thread where the call runs, and is checked there.
+    [
+      "writes_threads",
+      supervised,
+      { environmentId: box, threadId: fullAccessThreadId },
+      "writes_threads in environment-box",
+    ],
+    [
+      "writes_threads",
+      supervised,
+      { environmentId: here, threadId: fullAccessThreadId },
+      "runtime_mode_escalation_denied",
+    ],
+  ] as const)("a linked %s from %o with %o: %s", ([tool, scope, args, expected]) =>
+    call(tool, scope, args).pipe(Effect.map((outcome) => expect(outcome).toBe(expected))),
+  );
+});
 
 it.effect("refuses to build a thread-bound tool that outside clients would be offered", () =>
   Effect.gen(function* () {
