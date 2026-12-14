@@ -271,6 +271,30 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 
+  it("does not add a second Codex account for an expired login's stale reading of the same workspace", () => {
+    const signedIn = provider({
+      auth: { status: "authenticated", email: "personal@example.com", workspaceId: "ws-personal" },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [{ ...weekly, usedPercent: 2 }],
+      },
+    });
+    const expired = provider({
+      auth: { status: "unauthenticated", workspaceId: "ws-personal" },
+      usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 1 }] },
+    });
+    const input = new Map([
+      [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [signedIn] } }],
+      [
+        EnvironmentId.make("env-b"),
+        { entry: { target: { label: "Desktop" } }, serverConfig: { providers: [expired] } },
+      ],
+    ]);
+    const accounts = collectLimitAccounts(input);
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(2);
+  });
+
   it("merges OpenCode Go limits from machines with the same API key", () => {
     const go = provider({
       driver: ProviderDriverKind.make("opencode"),
