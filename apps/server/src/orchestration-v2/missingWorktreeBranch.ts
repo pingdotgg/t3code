@@ -30,7 +30,7 @@ const unknown = (tip: string | null, detail: string): MissingWorktreeBranch => (
 
 // git check-ref-format's rules for a branch, so a recorded name cannot act as revision syntax, a
 // ref pattern or an option, any of which could resolve to a commit that did land.
-const isBranchName = (name: string) =>
+export const isBranchName = (name: string) =>
   name.length > 0 &&
   name !== "@" &&
   !name.startsWith("-") &&

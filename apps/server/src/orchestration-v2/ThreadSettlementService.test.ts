@@ -881,7 +881,9 @@ interface FakeRepository {
   /** Commits the remote default branch holds. */
   readonly landedCommits?: ReadonlyArray<string>;
   /** Git commands that fail, by their first argument. */
-  readonly failing?: ReadonlyArray<"rev-parse" | "ls-remote" | "merge-base">;
+  readonly failing?: ReadonlyArray<"rev-parse" | "ls-remote" | "merge-base" | "for-each-ref">;
+  /** By folder, the branches its default branch lacks, listed beside origin's main. */
+  readonly unmergedByFolder?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /** The project folder has no .git of its own, so git there would answer for a parent. */
   readonly notARepository?: boolean;
 }
@@ -912,6 +914,8 @@ interface HarnessOptions {
   readonly projections?: ProjectionStore.ProjectionStoreV2Shape;
   readonly scheduledFollowUpThreadIds?: ReadonlyArray<ThreadId>;
   readonly park?: ParkedWork.ParkedWork["Service"]["park"];
+  /** The git commits and pushes the threads' commands recorded. */
+  readonly gitWrites?: ReadonlyArray<{ readonly input: string; readonly output: string }>;
 }
 
 const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options: HarnessOptions) {
@@ -960,11 +964,34 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     stdoutTruncated: false,
     stderrTruncated: false,
   });
-  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = ({ args }) =>
+  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = ({ args, cwd }) =>
     Effect.gen(function* () {
       yield* gitCall(args.join(" "));
       const repo = yield* Ref.get(repository);
       const command = args[0];
+      if (command === "for-each-ref") {
+        if (repo.failing?.includes(command)) {
+          return yield* new GitCommandError({
+            operation: "test.forEachRef",
+            command: "git",
+            cwd,
+            detail: "cannot lock ref",
+          });
+        }
+        const unmerged = repo.unmergedByFolder?.[cwd];
+        if (unmerged === undefined) return gitResult(0);
+        return gitResult(
+          0,
+          [
+            "main-tip refs/remotes/origin/HEAD refs/remotes/origin/main",
+            "main-tip refs/remotes/origin/main ",
+            ...Object.entries(unmerged).map(([branch, sha]) => `${sha} refs/heads/${branch} `),
+          ]
+            .map((line) => `${line}\n`)
+            .join(""),
+        );
+      }
+      if (command === "cherry") return gitResult(0, `+ ${args[2]}\n`);
       if (command !== "rev-parse" && command !== "merge-base") return gitResult(128);
       if (repo.failing?.includes(command)) return gitResult(128);
       if (command === "merge-base") {
@@ -1090,6 +1117,8 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
               .map((thread) => ({ ...thread, pullRequests: thread.pullRequests ?? [] })),
           ),
         ),
+      getThreadGitWrites: () =>
+        Effect.succeed({ commands: options.gitWrites ?? [], commandTaskFolders: [] }),
       ...options.projections,
       getSettlementCandidates: (threadId) =>
         Effect.gen(function* () {
@@ -1836,66 +1865,88 @@ describe("ThreadSettlementServiceV2 worker", () => {
     ),
   );
 
+  const sweepThread = (
+    fixture: { readonly snapshotReads: Queue.Queue<number> } & {
+      readonly publishEvent: (event: OrchestrationV2DomainEvent) => Effect.Effect<boolean>;
+    },
+    threadId: ThreadId,
+    index: number,
+  ) =>
+    Effect.gen(function* () {
+      const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+      yield* fixture.publishEvent({
+        type: "run.background-work-cancelled",
+        id: EventId.make(`event:gone:${index}`),
+        threadId,
+        occurredAt: DateTime.makeUnsafe(NOW),
+        payload: { runId: RunId.make("run:gone"), restartCancelledBackgroundWork: [] },
+      });
+      yield* Queue.take(fixture.snapshotReads);
+      yield* service.drain;
+    });
+
+  // Every rule that settles a chat on its own, with what makes a chat qualify for it.
+  const automaticRules: Record<
+    string,
+    { readonly settings: ContractServerSettings; readonly thread: Partial<SettlementShell> }
+  > = {
+    inactivity: {
+      settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 3 },
+      thread: {},
+    },
+    idle_landed: {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        sidebarAutoSettleAfterDays: null,
+        sidebarAutoSettleIdleLandedHours: 3,
+      },
+      thread: {
+        status: "completed",
+        latestRunCompletedAt: at(-4 * HOUR_MS),
+        latestUserMessageAt: at(-5 * HOUR_MS),
+      },
+    },
+    agent_started_complete: {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        sidebarAutoSettleAfterDays: null,
+        sidebarAutoSettleIdleLandedHours: null,
+        sidebarAutoSettleOnMerge: false,
+        sidebarAutoSettleScheduledThreads: true,
+      },
+      thread: {
+        startedByScheduledTask: true,
+        status: "completed",
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-08-20T00:00:00.000Z"),
+        latestUserMessageAt: null,
+        hasPersonWrittenMessage: false,
+      },
+    },
+    pull_request: {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        sidebarAutoSettleAfterDays: null,
+        sidebarAutoSettleOnMerge: true,
+      },
+      thread: { latestUserMessageAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z") },
+    },
+    delivered: {
+      settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 3 },
+      thread: {
+        hasPersonWrittenMessage: false,
+        lineage: {
+          parentThreadId: ThreadId.make("parent"),
+          relationshipToParent: "subagent",
+          rootThreadId: ThreadId.make("parent"),
+        },
+        parentDone: true,
+      },
+    },
+  };
+
   describe("a chat whose worktree folder is gone", () => {
     const TIP = "branch-tip";
     const gone = { branch: "feature", worktreePath: "/worktrees/gone" } as const;
-    const rules: Record<
-      string,
-      { readonly settings: ContractServerSettings; readonly thread: Partial<SettlementShell> }
-    > = {
-      inactivity: {
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 3 },
-        thread: {},
-      },
-      idle_landed: {
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          sidebarAutoSettleAfterDays: null,
-          sidebarAutoSettleIdleLandedHours: 3,
-        },
-        thread: {
-          status: "completed",
-          latestRunCompletedAt: at(-4 * HOUR_MS),
-          latestUserMessageAt: at(-5 * HOUR_MS),
-        },
-      },
-      agent_started_complete: {
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          sidebarAutoSettleAfterDays: null,
-          sidebarAutoSettleIdleLandedHours: null,
-          sidebarAutoSettleOnMerge: false,
-          sidebarAutoSettleScheduledThreads: true,
-        },
-        thread: {
-          startedByScheduledTask: true,
-          status: "completed",
-          latestRunCompletedAt: DateTime.makeUnsafe("2026-08-20T00:00:00.000Z"),
-          latestUserMessageAt: null,
-          hasPersonWrittenMessage: false,
-        },
-      },
-      pull_request: {
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          sidebarAutoSettleAfterDays: null,
-          sidebarAutoSettleOnMerge: true,
-        },
-        thread: { latestUserMessageAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z") },
-      },
-      delivered: {
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 3 },
-        thread: {
-          hasPersonWrittenMessage: false,
-          lineage: {
-            parentThreadId: ThreadId.make("parent"),
-            relationshipToParent: "subagent",
-            rootThreadId: ThreadId.make("parent"),
-          },
-          parentDone: true,
-        },
-      },
-    };
     // The merge rule needs a merged pull request; its head is the tip only when it squashed it.
     const cases = [
       {
@@ -1954,7 +2005,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       readonly outcome: "parked" | "finished" | "held";
     }>;
 
-    it.effect.each(Object.entries(rules))(
+    it.effect.each(Object.entries(automaticRules))(
       "%s: settles as finished only once the recorded branch landed",
       ([rule, setup]) =>
         Effect.gen(function* () {
@@ -2027,26 +2078,6 @@ describe("ThreadSettlementServiceV2 worker", () => {
         }).pipe(Effect.provide(fixture.layer));
       }),
     );
-
-    const sweepThread = (
-      fixture: { readonly snapshotReads: Queue.Queue<number> } & {
-        readonly publishEvent: (event: OrchestrationV2DomainEvent) => Effect.Effect<boolean>;
-      },
-      threadId: ThreadId,
-      index: number,
-    ) =>
-      Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
-        yield* fixture.publishEvent({
-          type: "run.background-work-cancelled",
-          id: EventId.make(`event:gone:${index}`),
-          threadId,
-          occurredAt: DateTime.makeUnsafe(NOW),
-          payload: { runId: RunId.make("run:gone"), restartCancelledBackgroundWork: [] },
-        });
-        yield* Queue.take(fixture.snapshotReads);
-        yield* service.drain;
-      });
 
     it.effect("holds an unlanded branch it cannot park and settles it once merged", () =>
       Effect.gen(function* () {
@@ -2318,6 +2349,101 @@ describe("ThreadSettlementServiceV2 worker", () => {
     );
   });
 
+  describe("a chat that committed in another repository", () => {
+    const OTHER_TIP = "other-tip";
+    const clean = { branch: "feature", worktreePath: "/worktrees/clean" } as const;
+    const commitElsewhere = {
+      input: "cd /repos/other && git commit -m 'Fix the inbox'",
+      output: "[fix/other 1a2b3c4] Fix the inbox\n 1 file changed, 2 insertions(+)",
+    };
+    const unlandedElsewhere = { unmergedByFolder: { "/repos/other": { "fix/other": OTHER_TIP } } };
+    const settledReasons = (fixture: {
+      readonly commands: Ref.Ref<ReadonlyArray<AutoSettleCommand>>;
+    }) =>
+      Ref.get(fixture.commands).pipe(
+        Effect.map((commands) => commands.map((command) => command.settledReason)),
+      );
+
+    it.effect.each(Object.entries(automaticRules))(
+      "%s: holds the chat until the branch lands, though its own worktree is clean",
+      ([rule, setup]) =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse(NOW));
+          const thread = makeThread(`elsewhere-${rule}`, { ...clean, ...setup.thread });
+          const fixture = yield* makeHarness({
+            snapshot: makeSnapshot([thread]),
+            settings: setup.settings,
+            existingWorktreePaths: [clean.worktreePath],
+            gitWrites: [commitElsewhere],
+            repository: unlandedElsewhere,
+            branchPullRequest: ({ branch }) =>
+              Effect.succeed(
+                rule === "pull_request" && branch === clean.branch
+                  ? makeBranchPullRequest("merged")
+                  : null,
+              ),
+          });
+          yield* Effect.gen(function* () {
+            const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+            yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+            expect(yield* settledReasons(fixture)).toEqual([]);
+            expect(
+              (yield* service.recentDecisions).map(({ reason, detail }) => ({ reason, detail })),
+            ).toContainEqual({ reason: "unlanded-branch", detail: "fix/other in /repos/other" });
+
+            yield* Ref.set(fixture.repository, {});
+            yield* TestClock.adjust("1 hour");
+            yield* sweepThread(fixture, thread.id, 1);
+            expect(yield* settledReasons(fixture)).toEqual([rule]);
+          }).pipe(Effect.provide(fixture.layer));
+        }),
+    );
+
+    it.effect("holds without a finding while a repository cannot be listed", () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const thread = makeThread("elsewhere-unreadable", clean);
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([thread]),
+          settings: automaticRules.inactivity!.settings,
+          existingWorktreePaths: [clean.worktreePath],
+          gitWrites: [commitElsewhere],
+          repository: { ...unlandedElsewhere, failing: ["for-each-ref"] },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          expect({
+            settled: yield* settledReasons(fixture),
+            decisions: (yield* service.recentDecisions).map((decision) => decision.reason),
+          }).toEqual({ settled: [], decisions: [] });
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    );
+
+    it.effect("leaves the chat's own branch to the worktree check, with no listing", () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const thread = makeThread("elsewhere-own-branch", clean);
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([thread]),
+          settings: automaticRules.inactivity!.settings,
+          existingWorktreePaths: [clean.worktreePath],
+          gitWrites: [{ input: "git commit -m 'Fix'", output: "[feature 1a2b3c4] Fix" }],
+          repository: { unmergedByFolder: { [clean.worktreePath]: { feature: OTHER_TIP } } },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          expect({
+            settled: yield* settledReasons(fixture),
+            gitCalls: yield* Ref.get(fixture.gitCalls),
+          }).toEqual({ settled: ["inactivity"], gitCalls: [] });
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    );
+  });
+
   it.effect("keeps idle unlinked branch threads with an open PR under retention", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
@@ -2449,6 +2575,24 @@ describe("ThreadSettlementServiceV2 worker", () => {
         result: { status: "held", reason: "handoff-failed", detail: "tracker down" },
       });
       expect(outcome).toEqual({ parks: 1, settled: [], decisions: ["park-held-handoff-failed"] });
+    }),
+  );
+
+  it.effect("does not park a chat whose branch in another repository has not landed", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const outcome = yield* sweepOnce(idleThread("park-elsewhere"), {
+        gitWrites: [
+          {
+            input: "git -C /repos/other push -u origin HEAD",
+            output: " * [new branch]      HEAD -> fix/other",
+          },
+        ],
+        repository: { unmergedByFolder: { "/repos/other": { "fix/other": "other-tip" } } },
+      });
+      expect(outcome.parks).toBe(0);
+      expect(outcome.settled).toEqual([]);
+      expect(outcome.decisions).toContain("park-held-unlanded-branch");
     }),
   );
 

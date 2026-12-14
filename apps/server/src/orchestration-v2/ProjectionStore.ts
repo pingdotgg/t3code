@@ -349,6 +349,14 @@ export interface ProjectionTurnCommandCheckout {
   readonly cwd: string;
 }
 
+/** What a thread's recorded commands show of the git commits and pushes it made, and where. */
+export interface ProjectionThreadGitWrites {
+  /** Newest first, bounded; each output keeps its start and end, where git reports what it wrote. */
+  readonly commands: ReadonlyArray<{ readonly input: string; readonly output: string }>;
+  /** Where the thread's command tasks ran, whose own output stays in their log files. */
+  readonly commandTaskFolders: ReadonlyArray<string>;
+}
+
 /**
  * The latest run of a thread that a lost connection or an overloaded provider API stopped, as
  * network recovery reads it.
@@ -1165,6 +1173,9 @@ export interface ProjectionStoreV2Shape {
   readonly getTurnCommandCheckouts: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionTurnCommandCheckout>, ProjectionStoreV2Error>;
+  readonly getThreadGitWrites: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ProjectionThreadGitWrites, ProjectionStoreV2Error>;
   readonly getTurnStartContext: (
     threadId: ThreadId,
     runId: RunId,
@@ -2313,6 +2324,10 @@ const RUNS_UNDERWAY_LIMIT = 200;
 
 /** Deep enough that the recovery backoff has reached its cap. */
 const RESUME_DEPTH_LIMIT = 12;
+
+// Busy chats record a few hundred git commits and pushes; older ones are rarely still unlanded.
+const GIT_WRITE_COMMANDS_LIMIT = 500;
+const GIT_WRITE_OUTPUT_EDGE_CHARS = 16 * 1024;
 
 // Server-emitted workspace setup uses command_execution without a provider turn; it is not agent work.
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
@@ -12344,6 +12359,48 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 
+    // Every command a long chat ran can hold megabytes of output; git prints the branches it
+    // committed to or pushed near an output's start or end, after any hook output.
+    const getThreadGitWrites: ProjectionStoreV2Shape["getThreadGitWrites"] = (threadId) =>
+      Effect.all({
+        commands: sql<{ readonly input: string; readonly output: string }>`
+          SELECT input, CASE WHEN length(output) <= ${GIT_WRITE_OUTPUT_EDGE_CHARS * 2} THEN output
+            ELSE substr(output, 1, ${GIT_WRITE_OUTPUT_EDGE_CHARS}) || char(10)
+              || substr(output, ${-GIT_WRITE_OUTPUT_EDGE_CHARS}) END AS output
+          FROM (
+            SELECT json_extract(payload_json, '$.input') AS input,
+              COALESCE(json_extract(payload_json, '$.output'), '') AS output
+            FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId}
+              AND type = 'command_execution'
+              AND json_valid(payload_json)
+              AND json_extract(payload_json, '$.input') LIKE '%git%'
+              AND (
+                json_extract(payload_json, '$.input') LIKE '%commit%'
+                OR json_extract(payload_json, '$.input') LIKE '%push%'
+                OR json_extract(payload_json, '$.input') LIKE '%cherry-pick%'
+                OR json_extract(payload_json, '$.input') LIKE '%revert%'
+              )
+            ORDER BY ordinal DESC, turn_item_id DESC
+            LIMIT ${GIT_WRITE_COMMANDS_LIMIT}
+          )
+        `,
+        commandTaskFolders: sql<{ readonly cwd: string }>`
+          SELECT DISTINCT json_extract(payload_json, '$.command.cwd') AS cwd
+          FROM orchestration_v2_projection_subagents
+          WHERE thread_id = ${threadId}
+            AND origin = 'app_owned'
+            AND json_valid(payload_json)
+            AND json_type(payload_json, '$.command.cwd') = 'text'
+        `,
+      }).pipe(
+        Effect.map(({ commands, commandTaskFolders }) => ({
+          commands,
+          commandTaskFolders: commandTaskFolders.map((row) => row.cwd),
+        })),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
     const getThreadsWithPullRequests: ProjectionStoreV2Shape["getThreadsWithPullRequests"] =
       Effect.fn("ProjectionStore.getThreadsWithPullRequests")(
         function* (threadId, options) {
@@ -13642,6 +13699,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readOpenCommandTasks(threadId).pipe(NodeSqliteClient.readOnly),
       getTurnCommandCheckouts: (threadId) =>
         getTurnCommandCheckouts(threadId).pipe(NodeSqliteClient.readOnly),
+      getThreadGitWrites: readOnReader(getThreadGitWrites),
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getTurnStartHistory: readOnReader(getTurnStartHistory),

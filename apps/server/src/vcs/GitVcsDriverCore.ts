@@ -684,7 +684,10 @@ function branchNameFromHeadRef(value: string): string | null {
     : null;
 }
 
-function parseDefaultBranchFromRemoteHeadRef(value: string, remoteName: string): string | null {
+export function parseDefaultBranchFromRemoteHeadRef(
+  value: string,
+  remoteName: string,
+): string | null {
   const ref = gitOutputLine(value);
   const prefix = `refs/remotes/${remoteName}/`;
   if (!ref.startsWith(prefix)) {
@@ -694,7 +697,7 @@ function parseDefaultBranchFromRemoteHeadRef(value: string, remoteName: string):
   return refName.length > 0 && refName !== "HEAD" ? refName : null;
 }
 
-function isMissingGitCwdError(error: GitCommandError): boolean {
+export function isMissingGitCwdError(error: GitCommandError): boolean {
   if (!(error.cause instanceof PlatformError.PlatformError)) {
     return false;
   }

@@ -675,6 +675,18 @@ When two of your threads share a worktree, such as a thread and one it launched,
 the first to settle leaves the check to the one still active, which keeps the work
 in view.
 
+A thread can also leave work in other repositories, such as another project or a
+folder it changed with `cd` or `git -C`. Automatic settlement and parking find
+the branches a thread committed to or pushed in the commands it ran; a
+repository it only read holds nothing. Such a branch keeps the thread active
+until its commits or the same changes reach that repository's default branch,
+until a pull request ends at the branch's latest commit (open, closed, or merged
+into the default branch), or until you delete the branch. It is checked again
+every hour. When the repository cannot be read, the thread stays active until a
+later check succeeds. Repositories without a remote are not checked, and neither
+is Git run inside a script or a background command, which leaves no record of
+the branch.
+
 You can settle or snooze a thread while its environment is offline. The thread shows
 **Pending** (**Waiting to sync** on mobile), and the change is sent when the environment
 reconnects. Undo, Un-settle, or Wake before then cancels it. If the thread changed there in

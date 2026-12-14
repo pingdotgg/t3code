@@ -6318,6 +6318,87 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 
+  it.effect("reads a thread's git writes and its command tasks' folders", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:git-writes");
+      const otherThreadId = ThreadId.make("thread:git-writes-other");
+      const longOutput = `${"a".repeat(20_000)}${"b".repeat(20_000)}`;
+      const command = (
+        id: string,
+        thread: ThreadId,
+        ordinal: number,
+        payload: string,
+      ) => sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES (${id}, ${thread}, 'run:git-writes', ${ordinal}, 'command_execution', 'completed',
+          '2026-12-14T00:00:00.000Z', ${payload})`;
+      const commandTask = (id: string, origin: string, payload: unknown) =>
+        sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id, thread_id, run_id, parent_node_id, provider, driver, origin, status, updated_at,
+          completion_delivery_state, payload_json)
+        VALUES (${id}, ${threadId}, 'run:git-writes', 'node:git-writes', 'custom', 'custom',
+          ${origin}, 'completed', 'today', 'pending', ${JSON.stringify(payload)})`;
+      yield* command(
+        "item:git-writes:commit",
+        threadId,
+        1,
+        JSON.stringify({ input: "git commit -m fix", output: "[fix/x 1234567] fix" }),
+      );
+      yield* command(
+        "item:git-writes:status",
+        threadId,
+        2,
+        JSON.stringify({ input: "git status" }),
+      );
+      yield* command("item:git-writes:broken", threadId, 3, "{broken git commit");
+      yield* command(
+        "item:git-writes:push",
+        threadId,
+        4,
+        JSON.stringify({ input: "git push -u origin fix/x", output: longOutput }),
+      );
+      yield* command(
+        "item:git-writes:other-thread",
+        otherThreadId,
+        5,
+        JSON.stringify({ input: "git commit -m other", output: "" }),
+      );
+      yield* commandTask("subagent:git-writes:task", "app_owned", { command: { cwd: "/repos/b" } });
+      yield* commandTask("subagent:git-writes:task-2", "app_owned", {
+        command: { cwd: "/repos/b" },
+      });
+      yield* commandTask("subagent:git-writes:native", "provider_native", {
+        command: { cwd: "/repos/native" },
+      });
+
+      const writes = yield* store
+        .getThreadGitWrites(threadId)
+        .pipe(
+          Effect.ensuring(
+            Effect.orDie(
+              Effect.all([
+                sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id LIKE 'item:git-writes:%'`,
+                sql`DELETE FROM orchestration_v2_projection_subagents WHERE subagent_id LIKE 'subagent:git-writes:%'`,
+              ]),
+            ),
+          ),
+        );
+
+      assert.deepStrictEqual(writes, {
+        commands: [
+          {
+            input: "git push -u origin fix/x",
+            output: `${"a".repeat(16 * 1024)}\n${"b".repeat(16 * 1024)}`,
+          },
+          { input: "git commit -m fix", output: "[fix/x 1234567] fix" },
+        ],
+        commandTaskFolders: ["/repos/b"],
+      });
+    }),
+  );
+
   it.effect("skips a malformed thread payload when resuming organize-after-run requests", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;

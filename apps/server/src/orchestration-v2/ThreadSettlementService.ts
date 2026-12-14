@@ -1,3 +1,5 @@
+import * as NodeOS from "node:os";
+
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
@@ -40,6 +42,11 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { linkCreatedPullRequest } from "../git/linkCreatedPullRequest.ts";
 import * as ParkedWork from "./ParkedWork.ts";
 import { checkMissingWorktreeBranch } from "./missingWorktreeBranch.ts";
+import {
+  committedWorkOf,
+  makeCommittedBranchCheck,
+  type CommittedBranchCheck,
+} from "./committedBranches.ts";
 import { observeWorkspaceStarts, withWorkspaceProcessStart } from "../workspace/workspaceLease.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -89,6 +96,9 @@ const DECISION_LOG_LIMIT = 200;
 const MISSING_WORKTREE_CHECK_LIMIT = 6;
 // A held parking may have run the handoff command, so it is not repeated on every sweep.
 const PARK_RETRY_AFTER_MS = 15 * 60_000;
+// One git process lists each folder, so the folders a chat committed in stay well inside the
+// sweep's spawn budget.
+const COMMITTED_BRANCH_FOLDERS_PER_SWEEP = { named: 12, searched: 12 };
 
 interface SweepOutcome {
   readonly blocked: Array<{
@@ -109,8 +119,9 @@ export interface ThreadSettlementDecision {
     | ThreadAutoSettledReason
     | "agent-started-blocked"
     | "unmerged-work"
+    | "unlanded-branch"
     | "missing-worktree-unknown"
-    | `park-held-${ParkedWork.ParkHoldReason | "unsupported-layout"}`;
+    | `park-held-${ParkedWork.ParkHoldReason | "unsupported-layout" | "unlanded-branch"}`;
   readonly blockers: ReadonlyArray<AgentStartedSettlementBlocker>;
   /** What parking reported, such as the failing git output's tail. Absent for other decisions. */
   readonly detail?: string;
@@ -616,6 +627,42 @@ export const make = Effect.gen(function* () {
     (unmergedWorkHeldUntilMs.get(cwd) ?? 0) > nowMs || worktreesBeingChecked.has(cwd);
   const holdsThread = (threadId: ThreadId, nowMs: number) =>
     (threadsHeldUntilMs.get(threadId) ?? 0) > nowMs;
+  // A branch a chat left unlanded in any repository holds that chat alone.
+  const unlandedBranchHeldUntilMs = new Map<ThreadId, number>();
+  const accountedTips = new Set<string>();
+  const makeBranchCheck = () =>
+    makeCommittedBranchCheck({
+      driver: gitDriver,
+      branchPullRequest: git.branchPullRequest,
+      accountedTips,
+      maxFolders: COMMITTED_BRANCH_FOLDERS_PER_SWEEP,
+    });
+  /**
+   * A branch this chat committed to or pushed that no default branch or pull request accounts for.
+   * Its worktree's own branch is the worktree check's. A bare `cd` leaves no folder in the command
+   * that commits, so the projects' checkouts are searched too.
+   */
+  const findUnlandedBranch = Effect.fnUntraced(function* (
+    check: CommittedBranchCheck,
+    thread: ProjectionStore.ProjectionSettlementCandidate,
+    projects: ReadonlyArray<{ readonly id: string; readonly workspaceRoot: string }>,
+  ) {
+    const writes = yield* projections.getThreadGitWrites(thread.id);
+    const work = committedWorkOf(writes.commands, NodeOS.homedir());
+    const branches = new Set(work.branches);
+    if (thread.worktreePath !== null && thread.branch !== null) branches.delete(thread.branch);
+    const ownProject = projects.find((project) => project.id === thread.projectId);
+    return yield* check.findUnlanded({
+      branches,
+      namedFolders: [
+        ...(thread.worktreePath === null ? [] : [thread.worktreePath]),
+        ...(ownProject === undefined ? [] : [ownProject.workspaceRoot]),
+        ...work.folders,
+        ...writes.commandTaskFolders,
+      ],
+      searchedFolders: projects.map((project) => project.workspaceRoot),
+    });
+  });
   const holdUnmergedWork = (
     threadId: ThreadId,
     cwd: string,
@@ -946,7 +993,7 @@ export const make = Effect.gen(function* () {
 
   const holdPark = Effect.fnUntraced(function* (
     thread: ProjectionStore.ProjectionSettlementCandidate,
-    reason: `park-held-${ParkedWork.ParkHoldReason | "unsupported-layout"}`,
+    reason: `park-held-${ParkedWork.ParkHoldReason | "unsupported-layout" | "unlanded-branch"}`,
     detail: string,
   ) {
     yield* Effect.logWarning("parking idle work held", { threadId: thread.id, reason, detail });
@@ -990,6 +1037,21 @@ export const make = Effect.gen(function* () {
             thread,
             "park-held-unsupported-layout",
             `${queuedPath} is not a single checkout`,
+          );
+        }
+        // Parking keeps this checkout's branch only; work left in other repositories stays in view.
+        const unlanded = yield* findUnlandedBranch(
+          makeBranchCheck(),
+          thread,
+          yield* projectStore.listShells(),
+        );
+        if (unlanded !== null) {
+          return yield* holdPark(
+            thread,
+            "park-held-unlanded-branch",
+            unlanded === "deferred"
+              ? "a repository it committed in could not be read"
+              : `${unlanded.branch} in ${unlanded.folder}`,
           );
         }
         const stillIdle = readParkable(threadId, queuedPath).pipe(
@@ -1107,6 +1169,7 @@ export const make = Effect.gen(function* () {
       const sweptAtMs = DateTime.toEpochMillis(yield* DateTime.now);
       dropExpiredHolds(unmergedWorkHeldUntilMs, sweptAtMs);
       dropExpiredHolds(threadsHeldUntilMs, sweptAtMs);
+      dropExpiredHolds(unlandedBranchHeldUntilMs, sweptAtMs);
       for (const [id, skip] of parkSkips) if (skip.untilMs <= sweptAtMs) parkSkips.delete(id);
     }
     const readCandidates = projections.getSettlementCandidates(threadId);
@@ -1133,6 +1196,7 @@ export const make = Effect.gen(function* () {
     const projectShells = yield* projectStore.listShells();
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const projects = new Map(projectShells.map((project) => [project.id, project]));
+    const branchCheck = makeBranchCheck();
     for (const [key, readAtMs] of quietOpenReadAt) {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
@@ -1256,8 +1320,30 @@ export const make = Effect.gen(function* () {
             });
           }
         });
-        // A thread that never ran a single turn cannot have authored unlanded commits; any
-        // co-owner still keeps the worktree alive.
+        // A thread that never ran a single turn cannot have authored unlanded commits, and one in
+        // its parent's worktree leaves its work to the parent.
+        if (settledReason !== "cancelled_before_start" && !sharesParentWorktree(thread)) {
+          if ((unlandedBranchHeldUntilMs.get(thread.id) ?? 0) > decisionNowMs) {
+            outcome.decided.add(thread.id);
+            return null;
+          }
+          const unlanded = yield* findUnlandedBranch(branchCheck, thread, projectShells);
+          if (unlanded !== null) {
+            outcome.decided.add(thread.id);
+            // A repository left unread is read again on the next sweep, so nothing is held yet.
+            if (unlanded === "deferred") return null;
+            unlandedBranchHeldUntilMs.set(thread.id, decisionNowMs + UNMERGED_WORK_RECHECK_MS);
+            yield* recordDecision({
+              threadId: thread.id,
+              outcome: "held",
+              reason: "unlanded-branch",
+              blockers: [],
+              detail: `${unlanded.branch} in ${unlanded.folder}`,
+            });
+            return null;
+          }
+        }
+        // Any co-owner still keeps the worktree alive.
         if (sharesParentWorktree(thread) || settledReason === "cancelled_before_start") {
           yield* dispatchSettle();
           return null;
