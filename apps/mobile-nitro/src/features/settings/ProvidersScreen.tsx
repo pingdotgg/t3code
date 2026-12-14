@@ -169,6 +169,7 @@ function ProviderAccount(props: {
   const showCallback =
     url !== null &&
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
+  const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
 
   const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
     if (pending) return false;
@@ -335,7 +336,7 @@ function ProviderAccount(props: {
           />
         </>
       ) : null}
-      {showCallback && provider.driver === CLAUDE_DRIVER ? (
+      {showCallback && callbackIsCode ? (
         <ActionRow
           icon="key"
           title={m(msg("Paste the code"))}
