@@ -32,6 +32,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { codexAccountChanged } from "./codexModelCatalog.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
@@ -309,7 +310,12 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
   const isIncompleteInstalledProbe =
     provider.installed &&
     (provider.status === "error" || ((isCodex || isOpenCode) && provider.status === "warning"));
-  return isPendingAntigravityAuthentication || isPendingInitialProbe || isIncompleteInstalledProbe;
+  return (
+    (isCodex && provider.modelsIncomplete === true) ||
+    isPendingAntigravityAuthentication ||
+    isPendingInitialProbe ||
+    isIncompleteInstalledProbe
+  );
 };
 
 const shouldRetainMissingOpenCodeMetadata = (provider: ServerProvider): boolean =>
@@ -422,7 +428,11 @@ export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
 ): ServerProvider => {
-  if (!previousProvider) {
+  if (
+    !previousProvider ||
+    (nextProvider.driver === ProviderDriverKind.make("codex") &&
+      codexAccountChanged(previousProvider.auth, nextProvider.auth))
+  ) {
     return nextProvider;
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);

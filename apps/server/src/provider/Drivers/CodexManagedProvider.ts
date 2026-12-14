@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import { ChildProcessSpawner } from "effect/process";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { codexModelsIncomplete, makeCodexCatalog } from "../codexModelCatalog.ts";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
@@ -29,8 +30,6 @@ import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapt
 import {
   appendCustomCodexModels,
   checkCodexProviderStatus,
-  codexModelsIncomplete,
-  makeCodexCatalog,
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";

@@ -1,4 +1,4 @@
-import type { ServerProviderUpdateRequiredModel } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderUpdateRequiredModel } from "@t3tools/contracts";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { codexModelFamily } from "@t3tools/shared/model";
@@ -47,5 +47,49 @@ export function applyCodexModelCatalog(
   return {
     ...ModelCatalog.applyModelCatalog(draft, catalog, CODEX_MATCHING),
     ...(updateRequiredModels.length > 0 ? { updateRequiredModels } : {}),
+  };
+}
+
+export const codexModelsIncomplete = (
+  provider: Pick<ServerProvider, "status" | "modelsIncomplete">,
+) => provider.modelsIncomplete ?? provider.status !== "ready";
+
+const accountFields = ["profileId", "email", "workspaceId"] as const;
+
+// A usage timeout can omit the workspace. Only a known change invalidates a removal.
+export const codexAccountChanged = (prior: ServerProvider["auth"], auth: ServerProvider["auth"]) =>
+  (auth.type !== undefined && prior.type !== undefined && auth.type !== prior.type) ||
+  accountFields.some((key) => auth[key] && prior[key] && auth[key] !== prior[key]);
+
+// A session can miss a successful refresh between turns. Preserve the last confirmed list
+// on transient failures here, where every probe runs, so a removed model stays removed.
+export function makeCodexCatalog() {
+  let previous: Pick<ServerProvider, "auth" | "models" | "version"> | undefined;
+  const observe = (provider: ServerProvider) => {
+    const { auth, models } = provider;
+    if (!provider.enabled || auth.status === "unauthenticated") {
+      previous = undefined;
+    } else if (!codexModelsIncomplete(provider)) {
+      previous = { auth, models, version: provider.version };
+    } else if (previous && auth.status === "authenticated") {
+      const prior = previous.auth;
+      if (codexAccountChanged(prior, auth)) {
+        previous = undefined;
+      } else if (
+        prior.status === auth.status &&
+        accountFields.every((key) => auth[key] === prior[key])
+      ) {
+        return { ...provider, models: previous.models };
+      }
+    }
+    return provider;
+  };
+  return {
+    observe,
+    // With unknown auth the last catalog may rule out a model, but cannot grant access.
+    forSession: (provider: ServerProvider) =>
+      previous && codexModelsIncomplete(provider)
+        ? { ...provider, lastCatalog: previous }
+        : provider,
   };
 }

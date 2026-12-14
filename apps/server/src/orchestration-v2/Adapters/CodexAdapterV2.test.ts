@@ -641,7 +641,7 @@ const apiKeySnapshot = (models: ReadonlyArray<ServerProviderModel> = []) =>
   Effect.succeed({
     auth: { status: "authenticated", type: "apiKey" },
     status: "ready",
-    version: "0.200.0",
+    version: null,
     models,
   } as const);
 
@@ -863,7 +863,11 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
         client: {
           onRequest: (method, _params, _controller, fallback) =>
             method === "model/list"
-              ? Effect.succeed({ data: [{ id: slug, model: slug, displayName: slug, supportedReasoningEfforts: [] }] })
+              ? Effect.succeed({
+                  data: [
+                    { id: slug, model: slug, displayName: slug, supportedReasoningEfforts: [] },
+                  ],
+                })
               : fallback(),
         },
       });

@@ -27,18 +27,16 @@ import {
 } from "../../provider/CodexTurnTokenUsage.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
+import { codexAccountChanged, codexModelsIncomplete } from "../../provider/codexModelCatalog.ts";
 import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts";
 import {
   CODEX_AUTH_PROBE_TIMEOUT_MS,
   CODEX_CATALOG_REFRESH_TIMEOUT_MS,
   buildCodexInitializeParams,
-  codexAccountChanged,
   codexAppServerEnvironment,
   codexCustomEndpoint,
   codexDefaultReasoningEffortOverride,
-  codexModelsIncomplete,
-  requestAllCodexModels,
-  requestCodexChatGptModels,
+  requestCodexModels,
   resolveCodexAppServerArgs,
   withCodexDiscoveryDeadline,
 } from "../../provider/CodexProvider.ts";
@@ -80,6 +78,7 @@ import {
   dynamicToolTitle,
 } from "@t3tools/shared/toolActivity";
 import {
+  codexModelFamily,
   getModelSelectionStringOptionValue,
   modelSelectionsEqual,
   readCustomModelEntries,
@@ -2393,7 +2392,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
 
 type CodexProviderSnapshot = Pick<
   ServerProvider,
-  "version" | "models" | "auth" | "status" | "modelsIncomplete"
+  "version" | "models" | "auth" | "status" | "modelsIncomplete" | "updateRequiredModels"
 > & { readonly lastCatalog?: Pick<ServerProvider, "auth" | "models" | "version"> };
 
 export interface CodexAdapterV2Options {
@@ -8853,13 +8852,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const hasUpdate = (provider: CodexProviderSnapshot | undefined) =>
           compareRuntime(provider?.version) < 0;
 
-        const checkFailed = (cause?: unknown) =>
+        const checkFailed = () =>
           new ProviderSetupError({
             instanceId: adapterOptions.instanceId,
             operation: "models",
             detail:
               "Could not check the Codex model list. Refresh Codex in provider settings and retry.",
-            cause,
           });
 
         // A successful listing is valid for this process and this provider catalog only.
@@ -8869,6 +8867,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 observedAuth: ServerProvider["auth"];
               };
               models: ServerProvider["models"];
+              listed: boolean;
             }
           | undefined;
         const turnModels = Effect.fn("CodexAdapterV2.turnModels")(function* (
@@ -8877,6 +8876,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         ) {
           let provider = yield* snapshot;
           if (!provider) return { models: [], source: undefined };
+          if (provider.status === "disabled") return yield* checkFailed();
           if (
             verified?.source.models === provider.models &&
             provider.auth.status !== "unauthenticated" &&
@@ -8900,7 +8900,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ? yield* adapterOptions.isCatalogModel(requested)
               : undefined;
           if (configured && !knownDuringUpdate) {
-            return { models: provider.models, source: undefined };
+            if (managed && provider.auth.status === "unauthenticated") return yield* checkFailed();
+            return {
+              models: provider.models,
+              source: { auth: provider.auth, observedAuth: provider.auth, models: undefined },
+            };
           }
           // A managed account can retain its last confirmed entries during an outage.
           // Otherwise wait for the account check. The CLI alone cannot confirm access.
@@ -8937,12 +8941,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           // on disk alone doesn't change which CLI owns a busy session.
           let checkLive =
             offered || (incomplete && (!lastCatalog || compareRuntime(lastCatalog.version) > 0));
-          if (provider.status === "disabled") return yield* checkFailed();
           if (managed) {
             if ((incomplete && !offered) || auth.status !== "authenticated")
               return yield* checkFailed();
           } else {
             const customEndpoint = auth.endpoint || codexCustomEndpoint(config);
+            let needsListing = auth.type === "chatgpt";
             // A CLI login can change before the next provider check.
             if (
               auth.status === "unauthenticated" ||
@@ -8953,16 +8957,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const live = yield* withCodexDiscoveryDeadline(
                 client.request("account/read", { refreshToken: false }),
                 deadlineMs,
-              ).pipe(Effect.mapError(checkFailed));
-              if (!live) return yield* checkFailed();
-              if (!live.account && live.requiresOpenaiAuth) {
+              ).pipe(Effect.orElseSucceed(() => undefined));
+              if (!live && auth.status === "unauthenticated") return yield* checkFailed();
+              if (live && !live.account && live.requiresOpenaiAuth) {
                 return yield* new ProviderSetupError({
                   instanceId: adapterOptions.instanceId,
                   operation: "models",
                   detail: "Sign in to Codex and retry.",
                 });
               }
-              if (live.account) {
+              // An inconclusive login probe still needs positive evidence from the live CLI.
+              needsListing = !live || live.account?.type === "chatgpt";
+              if (live?.account) {
                 auth = {
                   ...auth,
                   status: "authenticated",
@@ -8973,13 +8979,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 };
               }
             }
-            if (customEndpoint || auth.type !== "chatgpt") {
+            if (customEndpoint || !needsListing) {
               // API routes can use names absent from model/list. During an upgrade,
               // keep checking built-ins even if the new CLI probe lost its list.
-              if (
-                !updating ||
-                (knownDuringUpdate === false && (customEndpoint || config?.model === requested))
-              ) {
+              const requiresUpdate =
+                !customEndpoint &&
+                provider.updateRequiredModels?.some(
+                  (model) => model.slug === codexModelFamily(requested),
+                );
+              if (!requiresUpdate && (!updating || knownDuringUpdate === false)) {
                 return {
                   models,
                   source: { auth, observedAuth: provider.auth, models: undefined },
@@ -8995,41 +9003,39 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               !updating &&
               auth.type === "chatgpt" &&
               nowMs - spawnedAtMs < CODEX_CATALOG_REFRESH_TIMEOUT_MS;
-            const live = yield* (
-              cold && codexHome
-                ? requestCodexChatGptModels({
-                    client,
-                    codexHome,
-                    spawnedAtMs,
-                    deadlineMs,
-                    requested,
-                  }).pipe(
-                    Effect.provideService(FileSystem.FileSystem, fileSystem),
-                    Effect.provideService(Path.Path, pathService),
-                  )
-                : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs)
-            ).pipe(Effect.mapError(checkFailed));
-            if (!live) {
-              // Only a matching probe can cover a slow first reply. A later timeout
-              // must not undo this process's own negative listing.
+            const listing = yield* requestCodexModels({
+              client,
+              deadlineMs,
+              requested,
+              ...(cold && codexHome ? { startup: { codexHome, spawnedAtMs } } : {}),
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, pathService),
+              Effect.orElseSucceed(() => undefined),
+            );
+            const source = { auth, observedAuth: provider.auth, models };
+            if (!listing) {
+              // A matching catalog can cover an inconclusive reply, never a known miss.
               if (
                 !offered ||
                 incomplete ||
                 !runtimeVersion ||
                 runtimeVersion !== provider.version ||
-                verified?.source.models === models
+                (verified?.listed && verified.source.models === models)
               )
                 return yield* checkFailed();
               verified = {
-                source: { auth, observedAuth: provider.auth, models },
+                source,
+                listed: false,
                 models: models.filter((model) => model.slug === requested),
               };
               return verified;
             }
-            const slugs = new Set(live.map((model) => model.slug));
+            const slugs = new Set(listing.models.map((model) => model.slug));
             verified = {
-              source: { auth, observedAuth: provider.auth, models },
-              models: offered ? catalog.filter((model) => slugs.has(model.slug)) : live,
+              source,
+              listed: true,
+              models: offered ? catalog.filter((model) => slugs.has(model.slug)) : listing.models,
             };
             if (slugs.has(requested)) return verified;
           }
@@ -9158,6 +9164,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       codexAccountChanged(source.auth, current.auth))) ||
                   (source.models &&
                     source.models !== current.models &&
+                    (current.lastCatalog || !codexModelsIncomplete(current)) &&
                     !(current.lastCatalog?.models ?? current.models).some(
                       (model) => model.slug === turnInput.modelSelection.model && !model.isCustom,
                     ))

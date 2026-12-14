@@ -1189,6 +1189,11 @@ it.layer(
         modelsIncomplete: false,
       });
       assert.deepStrictEqual(empty.models, []);
+      const switched = merge(
+        { ...readyProvider, auth: { ...readyProvider.auth, profileId: "previous" } },
+        { ...failedProvider, auth: { ...readyProvider.auth, profileId: "current" } },
+      );
+      assert.deepStrictEqual(switched.models, []);
       const failedOnce = merge(readyProvider, failedProvider);
       assert.deepStrictEqual(failedOnce.models, [...readyProvider.models]);
       assert.strictEqual(failedOnce.modelsRetained, true);

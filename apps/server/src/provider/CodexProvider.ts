@@ -161,6 +161,7 @@ export interface CodexAppServerProviderSnapshot {
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly version: string | undefined;
   readonly models: ReadonlyArray<ServerProviderModel> | undefined;
+  readonly modelsIncomplete?: boolean;
   readonly serviceTier?: string | undefined;
   /** Undefined when `config/read` failed, so T3 cannot know Codex's default program. */
   readonly daybreakEnabled?: boolean | undefined;
@@ -518,7 +519,7 @@ function parseCodexSkillsListResponse(
   });
 }
 
-export const requestAllCodexModels = Effect.fn("requestAllCodexModels")(function* (
+const requestAllCodexModels = Effect.fn("requestAllCodexModels")(function* (
   client: CodexClient.CodexAppServerClient["Service"],
 ) {
   const models: ServerProviderModel[] = [];
@@ -573,10 +574,9 @@ export const withCodexDiscoveryDeadline = Effect.fnUntraced(function* <A, E, R>(
  * Ultrafast. App-server refreshes the catalog online at startup, so wait until
  * a write newer than this process's spawn lands, then list again.
  */
-export const requestCodexChatGptModels = Effect.fn("requestCodexChatGptModels")(function* (input: {
+export const requestCodexModels = Effect.fn("requestCodexModels")(function* (input: {
   readonly client: CodexClient.CodexAppServerClient["Service"];
-  readonly codexHome: string;
-  readonly spawnedAtMs: number;
+  readonly startup?: { readonly codexHome: string; readonly spawnedAtMs: number };
   readonly deadlineMs: number;
   readonly requested?: string;
 }) {
@@ -585,12 +585,14 @@ export const requestCodexChatGptModels = Effect.fn("requestCodexChatGptModels")(
     input.deadlineMs,
   );
   if (models === undefined) return undefined;
-  if (input.requested && models.some((model) => model.slug === input.requested)) return models;
+  const { startup } = input;
+  if (!startup || models.some((model) => model.slug === input.requested))
+    return { models, modelsIncomplete: false };
   const refreshed = yield* withCodexDiscoveryDeadline(
-    readCodexModelsCacheFetchedAt(input.codexHome).pipe(
+    readCodexModelsCacheFetchedAt(startup.codexHome).pipe(
       Effect.repeat({
         schedule: Schedule.spaced(CODEX_CATALOG_REFRESH_POLL),
-        until: (fetchedAtMs) => fetchedAtMs >= input.spawnedAtMs,
+        until: (fetchedAtMs) => fetchedAtMs >= startup.spawnedAtMs,
       }),
     ),
     input.deadlineMs,
@@ -601,11 +603,12 @@ export const requestCodexChatGptModels = Effect.fn("requestCodexChatGptModels")(
       ? undefined
       : yield* withCodexDiscoveryDeadline(requestAllCodexModels(input.client), input.deadlineMs);
   // A stale list can populate the picker. A turn needs a fresh list to confirm a missing model.
-  if (current !== undefined || input.requested !== undefined) return current;
+  if (current !== undefined) return { models: current, modelsIncomplete: false };
+  if (input.requested !== undefined) return undefined;
   yield* Effect.logWarning(
     "Codex did not refresh its model catalog in time; using the cached catalog.",
   );
-  return models;
+  return { models, modelsIncomplete: true };
 });
 
 /** Set originator at spawn; the pre-initialize refresh otherwise overwrites shared cache with plain-CLI models. */
@@ -778,17 +781,16 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 
   // Optional discovery must finish before the outer timeout can discard the account result.
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
-  const [skillsResponse, models, { config, nativeUsage, rateLimits }] = yield* Effect.all(
+  const [skillsResponse, listing, { config, nativeUsage, rateLimits }] = yield* Effect.all(
     [
       withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
-      accountResponse.account?.type === "chatgpt"
-        ? requestCodexChatGptModels({
-            client,
-            codexHome: initialize.codexHome,
-            spawnedAtMs,
-            deadlineMs,
-          })
-        : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
+      requestCodexModels({
+        client,
+        deadlineMs,
+        ...(accountResponse.account?.type === "chatgpt"
+          ? { startup: { codexHome: initialize.codexHome, spawnedAtMs } }
+          : {}),
+      }),
       // The shared catalog must exclude config from the server's launch project.
       withCodexDiscoveryDeadline(
         client.request("config/read", { includeLayers: false }),
@@ -825,7 +827,8 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     version,
-    models,
+    models: listing?.models,
+    ...(listing?.modelsIncomplete ? { modelsIncomplete: true } : {}),
     serviceTier: config?.service_tier ?? undefined,
     daybreakEnabled: config === undefined ? undefined : cyberAccess?.daybreak === true,
     // An unread config cannot rule out an API key with the programs turned off.
@@ -1181,50 +1184,6 @@ function accountProbeStatus(
   return { status: "ready", auth };
 }
 
-export const codexModelsIncomplete = (
-  provider: Pick<ServerProvider, "status" | "modelsIncomplete">,
-) => provider.status !== "ready" && provider.modelsIncomplete !== false;
-
-const accountFields = ["profileId", "email", "workspaceId"] as const;
-
-// A usage timeout can omit the workspace. Only a known change invalidates a removal.
-export const codexAccountChanged = (prior: ServerProvider["auth"], auth: ServerProvider["auth"]) =>
-  (auth.type !== undefined && prior.type !== undefined && auth.type !== prior.type) ||
-  accountFields.some((key) => auth[key] && prior[key] && auth[key] !== prior[key]);
-
-// A session can miss a successful refresh between turns. Preserve the last confirmed list
-// on transient failures here, where every probe runs, so a removed model stays removed.
-export function makeCodexCatalog() {
-  let previous: Pick<ServerProvider, "auth" | "models" | "version"> | undefined;
-  const observe = (provider: ServerProvider) => {
-    const { auth, models } = provider;
-    if (!provider.enabled || auth.status === "unauthenticated") {
-      previous = undefined;
-    } else if (!codexModelsIncomplete(provider)) {
-      previous = { auth, models, version: provider.version };
-    } else if (previous && auth.status === "authenticated") {
-      const prior = previous.auth;
-      if (codexAccountChanged(prior, auth)) {
-        previous = undefined;
-      } else if (
-        prior.status === auth.status &&
-        accountFields.every((key) => auth[key] === prior[key])
-      ) {
-        return { ...provider, models: previous.models };
-      }
-    }
-    return provider;
-  };
-  return {
-    observe,
-    // With unknown auth the last catalog may rule out a model, but cannot grant access.
-    forSession: (provider: ServerProvider) =>
-      previous && codexModelsIncomplete(provider)
-        ? { ...provider, lastCatalog: previous }
-        : provider,
-  };
-}
-
 export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(function* (
   codexSettings: CodexSettings,
   probe: (input: {
@@ -1369,7 +1328,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             checkedAt,
           });
 
-  return buildServerProvider({
+  const provider = buildServerProvider({
     presentation: CODEX_PRESENTATION,
     enabled: codexSettings.enabled,
     checkedAt,
@@ -1396,6 +1355,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       ...(managedAuth ? {} : { usageLimits }),
     },
   });
+  return snapshot.modelsIncomplete ? { ...provider, modelsIncomplete: true } : provider;
 });
 
 export { makePendingCodexProvider };
