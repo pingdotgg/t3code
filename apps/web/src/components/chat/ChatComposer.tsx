@@ -264,6 +264,7 @@ import {
   ComposerQueuedAttachmentRow,
   ComposerRestingImagePreviews,
 } from "./ComposerAttachmentStrip";
+import { ComposerScreenRecorder } from "./ComposerScreenRecorder";
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -2226,6 +2227,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
+  const [screenRecordingActive, setScreenRecordingActive] = useState(false);
   const dictationDisabled =
     !canOperateThread ||
     environmentUnavailable !== null ||
@@ -4458,12 +4460,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
-  const composerAttachButton = showComposerAttachAction ? (
-    <ComposerAttachButton
-      onOpenPicker={() => composerAttachInputRef.current?.click()}
-      onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
-    />
-  ) : null;
+  const composerAttachButton =
+    showComposerAttachAction && fileStagingLimit !== null ? (
+      <div className="flex items-center">
+        <ComposerAttachButton
+          onOpenPicker={() => composerAttachInputRef.current?.click()}
+          onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
+        />
+        <ComposerScreenRecorder
+          disabled={dictationDisabled}
+          maxBytes={fileStagingLimit}
+          draftKey={attachmentTargetKey}
+          onActiveChange={setScreenRecordingActive}
+          dictation={{
+            available: speechInput.available,
+            // Like the voice controller, a failed dictation counts as idle: its Retry is a new start.
+            idle: speechInput.state.phase === "idle" || speechInput.state.phase === "error",
+            start: speechInput.start,
+            bindRecording: speechInput.bindRecording,
+          }}
+          onAttach={(files) => stageComposerAttachments(files, { focus: false })}
+        />
+      </div>
+    ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -4934,6 +4953,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
             {isComposerCollapsedMobile &&
             speechInput.state.phase === "idle" &&
+            // The footer holds the screen recorder controls; collapsing it would end a recording.
+            !screenRecordingActive &&
             // A model download reports in this footer, and its failure opens the setup dialog from it.
             speechDownload === null &&
             !speechInput.setup.open ? null : (

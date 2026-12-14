@@ -557,7 +557,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     },
   );
 
-  const start = useStableCallback(async () => {
+  /** `signal` cancels only this start, for a caller that started dictation on the user's behalf. */
+  const start = useStableCallback(async (options?: { readonly signal?: AbortSignal }) => {
     if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
       return;
     if (session !== destinationSession && session?.state.phase === "error") session.cancel();
@@ -616,7 +617,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       request === startRequestRef.current &&
       latestRef.current.destinationSession === destinationSession &&
       latestRef.current.input.ownerKey === owner &&
-      !latestRef.current.input.disabled;
+      !latestRef.current.input.disabled &&
+      options?.signal?.aborted !== true;
     const handleStatus = async (latestStatus: EnvironmentSpeechStatus) => {
       if (!stillCurrent()) return;
       setStatus({ prepared, value: latestStatus });
