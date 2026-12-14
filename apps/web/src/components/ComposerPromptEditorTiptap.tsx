@@ -177,7 +177,6 @@ import {
   readPastedPlainText,
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
-import { nextOrderedMarkerText } from "~/composer-list-continuation";
 import { didComposerSelectionChangeVisibly } from "./composerSelection";
 import {
   captureComposerAttachmentInsertion,
@@ -1557,9 +1556,9 @@ function ComposerPromptEditorTiptapInner(
                 const list = tr.doc.type.schema.nodeFromJSON(pastedList);
                 tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
                 if (list.type.name === "orderedList") {
-                  const last = list.lastChild!;
-                  const lastIndex = $at.index(-2) + list.childCount - 1;
-                  renumberFollowingItems(tr, listPos, lastIndex, String(last.attrs.marker));
+                  // Number pasted items too: a wider marker (`10.`) moves their nested items.
+                  const marker = String($at.node(-1).attrs.marker);
+                  renumberFollowingItems(tr, listPos, $at.index(-2), marker);
                 }
                 return true;
               }
@@ -2617,32 +2616,31 @@ function listToPaste(
   list: ProseMirrorNode,
   item: ProseMirrorNode,
 ): JSONContent | undefined {
-  const pasted =
-    blocks.length === 1 && blocks[0]?.type === list.type.name
-      ? indentListItems(blocks[0], String(item.attrs.indent ?? ""))
-      : blocks.every((block) => block.type === "paragraph")
-        ? {
-            type: list.type.name,
-            content: blocks.map((paragraph, index) => ({
-              type: item.type.name,
-              attrs:
-                index > 0 && item.type.name === "taskItem"
-                  ? { ...item.attrs, checked: false }
-                  : item.attrs,
-              content: [paragraph],
-            })),
-          }
-        : undefined;
+  const lineItem = (paragraph: JSONContent, index: number): JSONContent => ({
+    type: item.type.name,
+    attrs:
+      index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
+    content: [paragraph],
+  });
+  const [first, ...lines] = blocks;
+  let pasted: JSONContent | undefined;
+  // Final newlines parse as empty lines after the list; each becomes an item, as after plain lines.
+  if (
+    first?.type === list.type.name &&
+    lines.every((line) => line.type === "paragraph" && !line.content?.length)
+  ) {
+    const items = indentListItems(first, String(item.attrs.indent ?? "")).content ?? [];
+    pasted = { ...first, content: [...items, ...lines.map((line, i) => lineItem(line, i + 1))] };
+  } else if (blocks.every((block) => block.type === "paragraph")) {
+    pasted = { type: list.type.name, content: blocks.map(lineItem) };
+  }
   if (!pasted?.content || pasted.content.length < 2) return undefined;
   if (list.type.name !== "orderedList") return pasted;
-  // Number pasted items here so only the existing items after them need renumbering.
-  let marker = String(item.attrs.marker);
+  // The first item joins the caret's item; the paste numbers the rest and moves their nested items.
+  const [head, ...rest] = pasted.content;
   return {
     ...pasted,
-    content: pasted.content.map((child, index) => {
-      if (index > 0) marker = nextOrderedMarkerText(marker);
-      return { ...child, attrs: { ...child.attrs, marker } };
-    }),
+    content: [{ ...head, attrs: { ...head?.attrs, marker: item.attrs.marker } }, ...rest],
   };
 }
 
