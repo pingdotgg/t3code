@@ -1705,6 +1705,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId);
       assert.isDefined(original);
 
+      const progress = (output: string) =>
+        agy.send(u.tcu(agy.command.toolCallId, "in_progress", { rawOutput: { output } }));
+      yield* progress("a");
+      yield* progress("ab");
+
       const taskIds = [`${SESSION_ID}/task-2`];
       assert.deepEqual(
         (yield* agy.harness.session.awaitBackgroundTasks!({
@@ -1720,6 +1725,26 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       assert.equal(
         agy.harness.turnItems(turn).find((i) => i.id === original!.id)?.status,
         "running",
+      );
+
+      yield* progress("X");
+      const replacement = yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.id === original!.id &&
+          e.turnItem.type === "command_execution" &&
+          e.turnItem.output === "X",
+      );
+      assert.equal(replacement.turnItem.status, "running");
+      assert.deepEqual(
+        agy.harness
+          .eventsOf("command_output.delta")
+          .filter((e) => e.itemId === original!.id)
+          .map((e) => [e.chunk, e.replace]),
+        [
+          ["ab", true],
+          ["X", true],
+        ],
       );
 
       yield* agy.send(u.cmdDone(agy.command));

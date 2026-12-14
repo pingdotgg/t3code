@@ -3790,7 +3790,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               for (const [id, state] of toolOutputs) {
                 if (state.owner !== event.providerTurnId) continue;
                 flushToolOutput(state);
-                toolOutputs.delete(id);
+                // A released command keeps its live tail until the command itself settles.
+                if (event.status !== "completed" || state.command === undefined)
+                  toolOutputs.delete(id);
               }
             }
             Queue.offerUnsafe(events, event);
