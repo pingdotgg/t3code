@@ -6699,6 +6699,22 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
     assert.equal((yield* h.awaitTerminal(ordinal)).status, "interrupted");
   });
 
+  // An MCP server's worker shows in no record and outlives the turn whose call started it.
+  it.effect("a Stop closes a CLI that called an MCP tool on an earlier turn", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ query: { onInterrupt: answersStop } });
+      yield* h.startTurn("Watch the docs folder.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({ id: "toolu_mcp_watch", name: "mcp__files__watch", input: {} }),
+        F.toolResult({ toolUseId: "toolu_mcp_watch", content: "Watching." }),
+      ]);
+      yield* h.finishTurn("Watching.");
+
+      yield* stopEchoedTurn(h, 2);
+      assert.equal(h.claude.closeCount(), 1);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { leaves: "nothing", closes: false, onInterrupt: answersStop },
     { leaves: "no answer from Claude", closes: true, onInterrupt: () => Effect.void },

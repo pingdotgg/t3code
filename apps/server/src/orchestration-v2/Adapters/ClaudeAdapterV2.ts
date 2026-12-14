@@ -6324,10 +6324,6 @@ interface ActiveClaudeTurnContext {
   heldResult: SDKResultMessage | undefined;
   // Claude can run another model than requested, such as when an organization disallows it.
   executedModel: string | undefined;
-  // The turn called ScheduleWakeup, CronCreate or an MCP tool. A timer may be armed whatever
-  // became of the call's result, and an MCP server's worker shows in no record; only the
-  // process's end is known to stop either.
-  calledProcessBoundTool: boolean;
   // Done once the turn is finalized, with whether a Stop found nothing to close the CLI for.
   readonly settled: Deferred.Deferred<boolean>;
 }
@@ -6412,6 +6408,10 @@ interface ClaudeLiveQueryContext {
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
   transcriptPath: string | undefined;
+  // This process called ScheduleWakeup, CronCreate or an MCP tool, on any turn. A timer may be
+  // armed whatever became of the call's result, and an MCP server's worker shows in no record
+  // and outlives its turn; only the process's end is known to stop either.
+  calledProcessBoundTool: boolean;
 }
 
 interface ActiveClaudeToolCall {
@@ -7638,8 +7638,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               toolUse.name === "CronCreate" ||
               toolUse.name.startsWith("mcp__")
             ) {
-              const turn = yield* Ref.get(activeTurn);
-              if (turn?.nativeThreadId === nativeThreadId) turn.calledProcessBoundTool = true;
+              const live = yield* Ref.get(queryContext);
+              if (live?.nativeThreadId === nativeThreadId) live.calledProcessBoundTool = true;
             }
           }
           if (message.type !== "user") return;
@@ -15967,6 +15967,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
             emittedMessageUuids: new Set(),
             transcriptPath: undefined,
+            calledProcessBoundTool: false,
           };
           // One step, so the replaced process cannot exit between the install and the handoff.
           yield* Ref.update(queryContext, (replaced) => {
@@ -16384,7 +16385,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               steerBackgroundMoves: new Set(),
               heldResult: undefined,
               executedModel: undefined,
-              calledProcessBoundTool: false,
               settled: yield* Deferred.make<boolean>(),
             };
             const attachTurn = Effect.gen(function* () {
@@ -16704,7 +16704,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             !live.stopping &&
             nativeThreadId === context.nativeThreadId &&
             context.pendingSteers.size === 0 &&
-            !context.calledProcessBoundTool &&
+            !live.calledProcessBoundTool &&
             ![...context.toolCalls.values()].some((call) => call.backgrounded) &&
             !scheduledWakeupsByNativeThread.has(nativeThreadId) &&
             !sessionCronNativeThreads.has(nativeThreadId) &&
