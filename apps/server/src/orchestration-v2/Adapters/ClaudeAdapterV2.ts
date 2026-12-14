@@ -1679,7 +1679,9 @@ export function claudeResumeSessionAt(
   return messages[end - 1]?.uuid;
 }
 
-// Transcript lines can exceed 100 KB; the tail only has to reach this process's last message.
+// A complete emitted message resets the scan, so earlier lines cannot change the answer.
+const CLAUDE_TRANSCRIPT_SMALL_TAIL_BYTES = 16 * 1024;
+// A single transcript line can exceed 100 KB.
 const CLAUDE_TRANSCRIPT_TAIL_BYTES = 2 * 1024 * 1024;
 // A long terminal exchange pushes that message out of the tail; one wider read looks for it.
 const CLAUDE_TRANSCRIPT_WIDE_TAIL_BYTES = 32 * 1024 * 1024;
@@ -15228,6 +15230,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   const start = Math.max(0, size - maxBytes);
                   yield* handle.seek(BigInt(start), "start");
                   const bytes = yield* handle.readAlloc(size - start);
+                  // A short probe can miss a later emitted message. Let the normal scan decide.
+                  if (
+                    start > 0 &&
+                    maxBytes === CLAUDE_TRANSCRIPT_SMALL_TAIL_BYTES &&
+                    Option.getOrUndefined(bytes)?.length !== maxBytes
+                  ) {
+                    return { lines: [], wholeFile: false };
+                  }
                   const lines = (
                     Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : ""
                   ).split("\n");
@@ -15239,6 +15249,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }),
               );
             for (const maxBytes of [
+              CLAUDE_TRANSCRIPT_SMALL_TAIL_BYTES,
               CLAUDE_TRANSCRIPT_TAIL_BYTES,
               CLAUDE_TRANSCRIPT_WIDE_TAIL_BYTES,
             ]) {
