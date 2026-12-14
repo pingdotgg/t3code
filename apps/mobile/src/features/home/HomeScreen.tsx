@@ -1,4 +1,5 @@
 import { ForkWaitingCards, useForkWaitingThreads } from "./ForkWaitingCards"; // fork: inbox
+import { useForkBotsTabProps } from "./forkBotsTab"; // fork: bots-tab
 import { Chip } from "../../components/ui/Chip"; // fork: inbox
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { useGT, useMessages } from "gt-react-native";
@@ -253,7 +254,8 @@ function renderHomeScrollView(props: ScrollViewProps) {
   return <HomeScrollView {...props} />;
 }
 
-export function HomeScreen(props: HomeScreenProps) {
+export function HomeScreen(homeProps: HomeScreenProps) {
+  const props = useForkBotsTabProps(homeProps); // fork: bots-tab
   const gt = useGT();
   const rowLayout = useThreadRowLayout();
   const m = useMessages();

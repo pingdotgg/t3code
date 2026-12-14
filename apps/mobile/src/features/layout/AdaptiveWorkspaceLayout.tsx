@@ -581,7 +581,8 @@ function AdaptiveWorkspaceLayoutContent(
         // Chats that is already selected opens on its list, like any selected tab pressed again.
         fromAnotherTab:
           Platform.OS === "ios" &&
-          (workspace?.isTabActive("threads") !== true ||
+          ((workspace?.isTabActive("threads") !== true &&
+            workspace?.isTabActive("bots") !== true) || // fork: bots-tab
             routes.some((route) => route.name === "Settings")),
         check: workspaceSelectionCheck,
         overlays,
@@ -607,7 +608,10 @@ function AdaptiveWorkspaceLayoutContent(
       setFileInspectorPreferredVisible(false);
       setInspectorSheetRoute(null);
       if (layout.variant === "medium") setPrimarySidebarVisible(false);
-      workspace?.dispatch({ type: "select", tab: workspaceTabOf(detail.name) });
+      const tab = workspaceTabOf(detail.name);
+      // fork: bots-tab, a thread opened from Bots keeps Bots selected, so Back returns there.
+      const kept = tab === "threads" && workspace?.isTabActive("bots") ? "bots" : tab;
+      workspace?.dispatch({ type: "select", tab: kept });
       // A chat the user selects is theirs, also when the app had reopened that same chat.
       if (detail.name === "Thread") markWorkspaceThreadReopened(undefined);
       startOpeningDetail(detail);

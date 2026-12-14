@@ -1,4 +1,5 @@
 import { Atom } from "effect/reactivity";
+import { forkBotsSearchTab, forkMirrorBotsSearch } from "./forkBotsTabState"; // fork: bots-tab
 import {
   NAVIGATION_TAB_ORDER,
   navigationCustomizationAvailable,
@@ -61,6 +62,7 @@ export function initialWorkspaceTabsState(
     selectionRevision: 0,
     tabs: {
       threads: emptyTab(),
+      bots: emptyTab(), // fork: bots-tab
       pullRequests: emptyTab(),
       issues: emptyTab(),
       workflows: emptyTab(),
@@ -90,7 +92,7 @@ export function workspaceTabsReducer(
           selectedTab: action.tab,
           selectionRevision: state.selectionRevision + 1,
         };
-  const tab = action.tab ?? state.selectedTab;
+  const tab = forkBotsSearchTab(action.tab ?? state.selectedTab); // fork: bots-tab
   if (tab === "usage" || tab === "workflows") return state;
   const current = state.tabs[tab];
   let next: WorkspaceTabState;
@@ -124,7 +126,7 @@ export function workspaceTabsReducer(
       next = { ...current, scrollOffset: action.offset };
       break;
   }
-  return { ...state, tabs: { ...state.tabs, [tab]: next } };
+  return { ...state, tabs: forkMirrorBotsSearch({ ...state.tabs, [tab]: next }) }; // fork: bots-tab
 }
 
 /**
