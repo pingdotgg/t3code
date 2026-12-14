@@ -2,7 +2,10 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import {
   AuthBrowserHostServeScope,
   BUILTIN_BROWSER_HOST_ID,
+  EXTERNAL_BROWSER_MIN_PROTOCOL_VERSION,
+  EXTERNAL_BROWSER_OUTDATED_CLOSE_CODE,
   EXTERNAL_BROWSER_PROTOCOL_VERSION,
+  PreviewAutomationOperation,
   EXTERNAL_BROWSER_WS_ROUTE,
   ExternalBrowserHostNotConnectedError,
   ExternalBrowserWsClientMessage,
@@ -60,6 +63,8 @@ const HEARTBEAT_STALE_MS = 22_000;
 // Lets the 4401 close frame flush before the transport goes, so the extension sees the code.
 const REVOKED_CLOSE_GRACE = "150 millis";
 const textDecoder = new TextDecoder();
+
+const isKnownOperation = Schema.is(PreviewAutomationOperation);
 
 const decodeClientMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(ExternalBrowserWsClientMessage),
@@ -286,7 +291,7 @@ const make = Effect.gen(function* () {
               {
                 clientId,
                 environmentId,
-                supportedOperations: hello.supportedOperations,
+                supportedOperations: hello.supportedOperations.filter(isKnownOperation),
               },
               { external },
             );
@@ -313,7 +318,7 @@ const make = Effect.gen(function* () {
         previous?.close();
         yield* send(link, {
           type: "welcome",
-          protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+          protocolVersion: Math.min(hello.protocolVersion, EXTERNAL_BROWSER_PROTOCOL_VERSION),
           environmentId,
           sessionId,
         });
@@ -335,7 +340,7 @@ const make = Effect.gen(function* () {
         if (message.type === "pong") return;
         if (message.type === "hello") {
           if (host !== undefined) return;
-          if (message.protocolVersion !== EXTERNAL_BROWSER_PROTOCOL_VERSION) {
+          if (message.protocolVersion < EXTERNAL_BROWSER_MIN_PROTOCOL_VERSION) {
             return yield* reject("unsupported_protocol_version");
           }
           return yield* register(message);
@@ -417,7 +422,21 @@ const make = Effect.gen(function* () {
       ]).pipe(
         Effect.catchTags({
           ExternalBrowserSocketRejected: ({ reason }) =>
-            Effect.logWarning("external browser socket closed", { reason }),
+            Effect.logWarning("external browser socket closed", { reason }).pipe(
+              // Told why, an outdated extension asks the user to update it instead of redialing.
+              Effect.andThen(
+                reason === "unsupported_protocol_version"
+                  ? writer
+                      .write(
+                        new Socket.CloseEvent(
+                          EXTERNAL_BROWSER_OUTDATED_CLOSE_CODE,
+                          "extension outdated",
+                        ),
+                      )
+                      .pipe(Effect.ignore, Effect.andThen(Effect.sleep(REVOKED_CLOSE_GRACE)))
+                  : Effect.void,
+              ),
+            ),
         }),
         Effect.ignore,
         Effect.ensuring(Effect.sync(destroyTransport)),

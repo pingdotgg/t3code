@@ -23,6 +23,10 @@ export const PopupConnection = Schema.Literals([
   "revoked",
   /** This browser cannot keep the environment's agents off the local network, as Safari cannot. */
   "unsupported",
+  /** The environment dropped every protocol this extension speaks. */
+  "extensionOutdated",
+  /** The environment speaks only protocols this extension has dropped. */
+  "environmentOutdated",
 ]);
 export type PopupConnection = typeof PopupConnection.Type;
 

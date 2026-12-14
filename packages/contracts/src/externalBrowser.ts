@@ -2,13 +2,17 @@ import * as Schema from "effect/Schema";
 
 import { EnvironmentId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { PreviewTabId } from "./preview.ts";
-import {
-  PreviewAutomationClientId,
-  PreviewAutomationOperation,
-  PreviewAutomationRequest,
-} from "./previewAutomation.ts";
+import { PreviewAutomationClientId, PreviewAutomationRequest } from "./previewAutomation.ts";
 
+/**
+ * The newest protocol this build speaks. An extension and an environment update on their own
+ * schedules, so each says its newest in hello / welcome and both speak the lower one.
+ */
 export const EXTERNAL_BROWSER_PROTOCOL_VERSION = 1;
+/** The oldest protocol this build still speaks; a peer below it is told to update. */
+export const EXTERNAL_BROWSER_MIN_PROTOCOL_VERSION = 1;
+/** Closes a browser socket whose extension speaks only protocols this environment has dropped. */
+export const EXTERNAL_BROWSER_OUTDATED_CLOSE_CODE = 4426;
 export const EXTERNAL_BROWSER_WS_ROUTE = "/api/preview/external/ws";
 /** The `browserHostId` that names T3's own preview instead of a connected browser. */
 export const BUILTIN_BROWSER_HOST_ID = "builtin";
@@ -183,7 +187,8 @@ export const ExternalBrowserWsHelloMessage = Schema.Struct({
   named: Schema.optional(Schema.Boolean),
   os: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
   loopbackShared: Schema.optional(Schema.Boolean),
-  supportedOperations: Schema.Array(PreviewAutomationOperation),
+  /** Includes operations a newer extension added, which this environment never asks for. */
+  supportedOperations: Schema.Array(Schema.String),
 });
 
 /** The browser's whole state; each one replaces the last. */
@@ -224,6 +229,7 @@ export type ExternalBrowserWsClientMessage = typeof ExternalBrowserWsClientMessa
 export const ExternalBrowserWsServerMessage = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("welcome"),
+    /** The protocol both sides speak: the lower of the browser's and the environment's newest. */
     protocolVersion: Schema.Int,
     environmentId: EnvironmentId,
     sessionId: TrimmedNonEmptyString,

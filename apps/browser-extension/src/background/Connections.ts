@@ -1,5 +1,7 @@
 import {
   type EnvironmentId,
+  EXTERNAL_BROWSER_MIN_PROTOCOL_VERSION,
+  EXTERNAL_BROWSER_OUTDATED_CLOSE_CODE,
   EXTERNAL_BROWSER_PROTOCOL_VERSION,
   ExternalBrowserWsClientMessage,
   ExternalBrowserWsServerMessage,
@@ -79,6 +81,13 @@ const withoutPicture = (response: Response): Response | undefined => {
 };
 
 class SocketSilent extends Schema.TaggedError<SocketSilent>()("SocketSilent", {}) {}
+class EnvironmentOutdated extends Schema.TaggedError<EnvironmentOutdated>()(
+  "EnvironmentOutdated",
+  {},
+) {}
+
+// Until the other side updates there is nothing to retry, but it may update at any time.
+const OUTDATED_RECHECK = "5 minutes";
 
 const OS_NAMES: Record<string, string> = {
   mac: "macOS",
@@ -260,6 +269,9 @@ export const layer = Layer.effect(
         switch (message.type) {
           case "welcome": {
             if (welcomed) return;
+            if (message.protocolVersion < EXTERNAL_BROWSER_MIN_PROTOCOL_VERSION) {
+              return yield* new EnvironmentOutdated();
+            }
             welcomed = true;
             yield* setConnection(environmentId, "connected");
             // Each state replaces the last, so only a change is worth a frame.
@@ -306,6 +318,14 @@ export const layer = Layer.effect(
       ) {
         return "revoked" as const;
       }
+      if (
+        ended._tag === "SocketError" &&
+        ended.reason._tag === "SocketCloseError" &&
+        ended.reason.code === EXTERNAL_BROWSER_OUTDATED_CLOSE_CODE
+      ) {
+        return "extensionOutdated" as const;
+      }
+      if (ended._tag === "EnvironmentOutdated") return "environmentOutdated" as const;
       if (welcomed) return "closed" as const;
       return yield* ended;
     });
@@ -351,12 +371,21 @@ export const layer = Layer.effect(
         Effect.tap((outcome) =>
           outcome === "revoked"
             ? patchEnvironment(environmentId, { revoked: true })
-            : setConnection(environmentId, "offline"),
+            : setConnection(
+                environmentId,
+                outcome === "extensionOutdated" || outcome === "environmentOutdated"
+                  ? outcome
+                  : "offline",
+              ),
         ),
         // A socket that had connected and dropped is dialed again, from a short wait.
         Effect.repeat({
           schedule: Schedule.spaced("1 second"),
           while: (outcome) => outcome === "closed",
+        }),
+        Effect.repeat({
+          schedule: Schedule.spaced(OUTDATED_RECHECK),
+          while: (outcome) => outcome === "extensionOutdated" || outcome === "environmentOutdated",
         }),
         Effect.ensuring(setConnection(environmentId, "offline")),
       );

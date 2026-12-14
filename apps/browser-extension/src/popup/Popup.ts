@@ -270,6 +270,8 @@ const CONNECTION_LABEL = {
   offline: "Offline",
   revoked: "Access revoked. Pair again.",
   unsupported: "Not available: this browser cannot keep agents off your local network.",
+  extensionOutdated: "Update the T3 Code extension to use it here.",
+  environmentOutdated: "This T3 Code is older than the extension. Update it to use this browser.",
 } as const;
 
 type PopupTab = PopupEnvironment["tabs"][number];

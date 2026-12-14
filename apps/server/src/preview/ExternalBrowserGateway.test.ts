@@ -241,6 +241,28 @@ it.effect.each([
   }).pipe(Effect.provide(layerAuth.pipe(Layer.provideMerge(layerDependencies)))),
 );
 
+it.effect("an extension newer than the environment is welcomed on the protocol both speak", () =>
+  Effect.gen(function* () {
+    const { gateway, broker } = yield* startGateway(yield* Effect.scope);
+    const extension = yield* openSocket(gateway, "session-1");
+    yield* extension.send({
+      type: "hello",
+      protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION + 1,
+      clientId: "chrome-laptop",
+      label: "Chrome on laptop",
+      browserName: "Chrome",
+      os: "mac",
+      supportedOperations: ["open", "an-operation-from-the-future"],
+    });
+    expect(yield* extension.next).toMatchObject({
+      type: "welcome",
+      protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+    });
+    const [host] = yield* broker.listExternalHosts(environmentId);
+    expect(host).toBeDefined();
+  }).pipe(Effect.provide(layerDependencies)),
+);
+
 it.effect("a browser cannot claim a built-in host's id or another session's browser", () =>
   Effect.gen(function* () {
     const { gateway, broker } = yield* startGateway(yield* Effect.scope);
