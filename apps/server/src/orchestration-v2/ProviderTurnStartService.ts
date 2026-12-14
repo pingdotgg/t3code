@@ -1523,6 +1523,7 @@ export const layer: Layer.Layer<
             ],
           });
         },
+        Effect.retry({ times: 1 }),
         Effect.ignore({ log: true }),
       );
       const sessionResult = yield* Effect.result(
