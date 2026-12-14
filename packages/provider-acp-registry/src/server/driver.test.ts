@@ -709,7 +709,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("drops cached and session-reported models when its caches are invalidated", () =>
+  it.effect("publishes JCode limits on first probe and discards stale models on invalidation", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -737,7 +737,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           resolve: () =>
             Effect.succeed({
               distribution: "npx" as const,
-              spawn: { command: process.execPath, args: [agentPath, modelsPath] },
+              spawn: { command: process.execPath, args: [agentPath, modelsPath, "jcode"] },
             }),
         }),
       );
@@ -755,6 +755,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       );
       yield* instance.snapshot.refresh;
       yield* Fiber.join(probed);
+      expect((yield* instance.snapshot.getSnapshot).usageLimits?.accounts).toMatchObject([
+        { id: "work", driver: "claudeAgent", usageLimits: { windows: [{ usedPercent: 35 }] } },
+      ]);
       yield* coordinator.publishLiveConfiguration(
         identity.instanceId,
         normalizeAcpRegistryLiveConfiguration([], undefined, {

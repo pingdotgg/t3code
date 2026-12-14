@@ -176,12 +176,23 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
     generation: number,
     nextSnapshot: ServerProvider,
+    usageBeforeEnrichment: ServerProvider["usageLimits"],
   ) {
     const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
       if (state.enrichmentGeneration !== generation) {
         return [null, state] as const;
       }
-      // Enrichment must not revert usage updates newer than its input snapshot.
+      // ACP can first learn limits during enrichment. A concurrent usage report takes precedence.
+      const published = state.snapshot.usageLimits;
+      const probed = nextSnapshot.usageLimits;
+      const useProbed =
+        published === usageBeforeEnrichment &&
+        probed !== published &&
+        probed !== undefined &&
+        !probed.unavailable &&
+        probed.windows.length > 0 &&
+        !published?.needsUsageAccess &&
+        (!published || Date.parse(probed.checkedAt) > Date.parse(published.checkedAt));
       const merged = withUsageLimits(
         state.usageAuthLabel === undefined
           ? nextSnapshot
@@ -189,7 +200,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ...nextSnapshot,
               auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
             },
-        state.snapshot.usageLimits,
+        useProbed ? probed : published,
       );
       if (state.published && Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;
@@ -245,7 +256,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             settings,
             snapshot,
             getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
-            publishSnapshot: (nextSnapshot) => publishEnrichedSnapshot(generation, nextSnapshot),
+            publishSnapshot: (nextSnapshot) =>
+              publishEnrichedSnapshot(generation, nextSnapshot, snapshot.usageLimits),
             signalEnriched,
           }),
         ).pipe(
