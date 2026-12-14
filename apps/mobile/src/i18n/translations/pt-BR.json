@@ -1,4 +1,8 @@
 {
+  "50b334d6f70f8d11": "Áudio original",
+  "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
+  "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
+  "86e2b95d33827ca8": "Configurações de voz",
   "20bcb51b72f81d18": "Carregar mesmo assim",
   "ff043b6f11a3c75e": "Este arquivo é grande demais para a prévia.",
   "1cddd78588e82fc5": "Chats",
@@ -4065,7 +4069,56 @@
       }
     ]
   ],
-  "95937b8d260b6a03": [["timeLeft"], "% da janela restante"],
+  "b3f11f03195b5d6b": "Semanal",
+  "e55b6868eba798d4": "Sessão",
+  "9cdef6d684681d39": "Mensal",
+  "bc16681dd895f297": [["ready"], " de ", ["total"], " disponíveis agora"],
+  "1d3c43da6f19c73b": "Atualização necessária",
+  "e3850871b1b234e2": "Leitura incompleta",
+  "fc18083961f52b71": "Alguns modelos disponíveis",
+  "2b6ecc8373491465": ["Limite de ", ["limit"], " atingido"],
+  "9977241166f6d901": "Disponível agora",
+  "8d5e528dbc9f8bd6": [["percent"], "% bloqueados"],
+  "6fbe3421e2527dd8": "Horário de redefinição desconhecido",
+  "c869bd16674a6906": [["ready"], " disponíveis · ", ["blocked"], " bloqueadas"],
+  "c56ece1ac6850be6": [["current"], " de ", ["accounts"], " com dados"],
+  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " disponíveis"],
+  "c89b3fb569acc63f": [["current"], " de ", ["accounts"], " atualizadas"],
+  "d6139ba34dc6f626": [["percent"], "% disponíveis"],
+  "ccef55b7b4072319": [["amount"], " de ", ["capacity"], " contas ", ["plan"], " equivalentes"],
+  "de16fd676666f667": [["amount"], "× a cota de uma conta"],
+  "306dd5e42c1a131d": "Ponderado por plano",
+  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " atualizadas"],
+  "97c571f70aed6998": "Última leitura",
+  "0f0acb687c7477c6": ["Desbloqueio ", ["time"]],
+  "5fa0a44d11531c75": "Horário de desbloqueio desconhecido",
+  "4bf6211e5871f29b": ["Reposição ", ["time"]],
+  "6bbf019322d4310a": "Limite de US$ 0",
+  "bb6aa9672acc773d": "Redefinição mais tarde que o normal",
+  "864a3c4e018e6a72": "Pouco saldo",
+  "ee52e0a89639448b": "Ritmo alto",
+  "5cbeab7bc06cd98b": "Desbloqueia",
+  "9119efe941b9fc8c": "Bloqueado",
+  "276acd81f29d4716": "Tempo decorrido",
+  "167d2f02c9a0f1d7": "Tempo restante",
+  "bf936b6d699babfd": [["provider"], " · Agenda"],
+  "52e452daee895624": "Agenda",
+  "5eb8c8980296dbfb": "A seguir",
+  "1457610d73b621a6": "Sem consumo adicional",
+  "b1f90e0f1b4b84fc": "Média do grupo",
+  "380fb413605f5c81": "Buscar conta",
+  "8f9fffc1bb483d73": [["count"], " máquinas"],
+  "194095a54a185d97": ["Última leitura de ", ["machine"]],
+  "ccb97879b506c43f": "Nenhuma conta encontrada",
+  "e8a75e18a8125e39": ["Mostrar todas as ", ["count"], " contas"],
+  "87d200a35fe8a47f": "Ocultar e-mails",
+  "1c398ff47bd0c86e": "Mostrar e-mails",
+  "77b53011404ee47b": "Cota usada",
+  "4dfd4d0da31e7372": "Cota restante",
+  "b56f8aa608e67c48": "Hora de redefinição",
+  "ea9e126a6642207e": "Contagem regressiva",
+  "82a7e6d3551f8e04": "Contabilizada",
+  "56391cb324474b10": "Outra leitura",
   "5994784ab1680709": "Usando…",
   "490557ab1227b83b": "Usar um crédito de redefinição?",
   "29178d667d6088bb": "Usar crédito",
@@ -4696,6 +4749,12 @@
   "883d489d2c10e9c0": ["Aceito para ", ["machine"]],
   "9438f05ee269d191": "Recusado",
   "d507ee6caf81d7fd": "Fechado",
+  "127f416f5b8ac336": "O macOS pode incluir os agentes locais e suas ferramentas no uso de memória do T3 Code.",
+  "0720c6a62e83b5b4": [
+    "Os agentes locais e suas ferramentas usam cerca de ",
+    ["usage"],
+    ". O macOS pode incluir essa memória no total do T3 Code."
+  ],
   "cd1f04ec5213bc69": ["fechou esta issue como ", ["reason"]],
   "37e7b53aa3d58048": "fechou esta issue",
   "1dde5015333c008e": "reabriu esta issue",
@@ -7979,6 +8038,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Em cache",
   "37c2334897cd002b": ["Fase ", ["number"]],
   "8d8b53f61fcb4f53": [
     [
@@ -13120,73 +13180,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Permitir",
   "25c7d7571a5d3ccf": "Não permitir",
-  "ab1e5c251a7e98be": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    "% restante"
-  ],
-  "10dd7f02db88e9bd": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    "% restante, ",
-    ["timeLeft"],
-    "% da janela restante"
-  ],
   "94cdb67e3a37baf6": "Mostrar detalhes da conta",
-  "4dc2eff55b627972": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    "% restante, ",
-    ["resetsIn"],
-    ", ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " crédito de redefinição guardado"],
-        "other": [["credits"], " créditos de redefinição guardados"]
-      }
-    ]
-  ],
-  "b25a746a5575150c": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    "% restante, ",
-    ["resetsIn"]
-  ],
-  "c305b8ae86a6c84e": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["remaining"],
-    "% restante, ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " crédito de redefinição guardado"],
-        "other": [["credits"], " créditos de redefinição guardados"]
-      }
-    ]
-  ],
   "d0fa717d49d42313": "Ocultar e-mail da conta",
   "9028c87074e02483": "Mostrar e-mail da conta",
   "ef6f24ec951d5f6b": [
@@ -13203,30 +13197,6 @@
       "v": "v"
     },
     "% restante"
-  ],
-  "1d5449700a1a967e": [
-    "Redefine",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d0c561575b60fb4c": [
-    "Ritmo uniforme: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% restante até agora"
-  ],
-  "f0dc6d49a7bbbd01": [
-    "Restaura ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% do total"
   ],
   "427c46cf712e8cb6": "Créditos de redefinição",
   "79846f578813afa9": "Ocultar rótulo da conta",
@@ -13561,6 +13531,8 @@
   "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
   "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
   "305873990baf4738": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Adiadas e Concluídas ficam abaixo das pastas.",
+  "36cb362e5532a52c": "Desativar a barra lateral sem graça",
+  "2538540e3b2f58ed": "Ativar a barra lateral sem graça",
   "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
   "e383e5fef833243b": "Renomear grupo",
   "016a8894ec3445da": "Desagrupar threads",
@@ -13604,7 +13576,6 @@
   "5de57696f3ecc2e5": "Oculta as threads do grupo.",
   "1055bdbfa8f7525f": "As threads de um grupo aparecem juntas, também entre projetos e máquinas.",
   "1d712cbfb1c36bc6": "Nome do grupo",
-  "45fa5f7cada5d246": "Na barra lateral da versão web ou desktop, escolha “Adicionar ao grupo…” ou “Mover para o grupo…” (em “Organizar”, se aparecer). Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "2f50aa20dc2b1bf0": "Grupos de threads",
   "d8869422c5aa73ba": "barra lateral sem graça",
   "389e6062b31e2e28": "agrupar por projeto",
@@ -14023,64 +13994,6 @@
     },
     "% usado"
   ],
-  "38d68ba0b865e92e": ["Segmento ", ["index"], ", ", ["account"], ", ", ["used"], "% usado"],
-  "97ae0f5d60afd341": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% usado, ",
-    ["timeLeft"],
-    "% da janela restante"
-  ],
-  "9bf9b364249a5911": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% usado, ",
-    ["resetsIn"],
-    ", ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " crédito de redefinição guardado"],
-        "other": [["credits"], " créditos de redefinição guardados"]
-      }
-    ]
-  ],
-  "de9f2cc636afcbcc": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% usado, ",
-    ["resetsIn"]
-  ],
-  "e5335fa1b7001d1d": [
-    "Segmento ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", ",
-    ["used"],
-    "% usado, ",
-    [
-      "credits",
-      "plural",
-      {
-        "one": [["credits"], " crédito de redefinição guardado"],
-        "other": [["credits"], " créditos de redefinição guardados"]
-      }
-    ]
-  ],
   "1eeeba74738311e6": "mostrar uso consumido",
   "772245fdd12318ab": "barras de uso",
   "71c594e13438765f": "direção da barra",
@@ -14090,14 +14003,6 @@
   "d3763974939986f2": "porcentagem",
   "0f31682a17c49180": [["used"], "% usado"],
   "c7f781342da64658": ["Ritmo constante: ", ["elapsed"], "% usado até agora"],
-  "e38451cf750023a4": [
-    "Ritmo uniforme: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% usado até agora"
-  ],
   "675ace56292fd9f2": "Filtrar por projeto",
   "291741e84bb0c0fd": "Redimensionar imagens anexadas",
   "602d54948e55dfc7": "Redimensiona imagens anexadas para no máximo 2000px no lado maior. Desative para manter as dimensões originais até 10 MB; alguns provedores rejeitam imagens grandes em threads longas.",
@@ -14179,5 +14084,7 @@
     ["actions"],
     "."
   ],
-  "21b356f469c39669": "Não lida"
+  "21b356f469c39669": "Não lida",
+  "32f0cde520fa2f89": "Abrir automação",
+  "280f5129804c69ed": [["label"], " (opcional)"]
 }
