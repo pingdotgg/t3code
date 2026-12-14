@@ -38,7 +38,7 @@ import {
   UngroupIcon,
 } from "lucide-react";
 import { cn } from "~/lib/utils";
-import { projectIconSwatchClassName } from "../../projectIconColors";
+import { projectIconTintClassName } from "../../projectIconColors";
 import { textDirection } from "~/textDirection";
 import {
   animateSidebarLayoutChanges,
@@ -305,7 +305,9 @@ export function SidebarThreadGroup(props: {
       ref={setNodeRef}
       // The gap above is padding: the drag preview sums row heights and ignores margins.
       className={cn(
-        "group/thread-group relative flex h-9 shrink-0 list-none items-center pt-1",
+        "group/thread-group isolate relative flex h-9 shrink-0 list-none items-center pt-1 before:pointer-events-none before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-md",
+        collapsed && !active && "before:rounded-b-md",
+        projectIconTintClassName(threadGroupColor(group.id)),
         dragging && "z-20 rounded-md bg-sidebar shadow-lg",
       )}
       style={{
@@ -350,17 +352,8 @@ export function SidebarThreadGroup(props: {
         <ChevronDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          <span
-            aria-hidden
-            className={cn(
-              "size-1.5 shrink-0 rounded-full",
-              projectIconSwatchClassName(threadGroupColor(group.id)),
-            )}
-          />
-          <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)}>
-            {group.name}
-          </span>
+        <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)}>
+          {group.name}
         </span>
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">

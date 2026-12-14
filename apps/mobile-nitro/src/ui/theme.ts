@@ -339,8 +339,15 @@ function projectMonogramColor(title: string): ProjectIconColor {
   return ProjectIconColor.literals[index] ?? "blue";
 }
 
-export function projectIconColorHex(color: ProjectIconColor): string {
-  return PROJECT_ICON_COLORS[color];
+export function projectIconTintBackground(
+  color: ProjectIconColor,
+  base: string,
+  appearance: MobileThemeAppearance,
+): string {
+  return flattenThemeColor(
+    themeColorWithAlpha(PROJECT_ICON_COLORS[color], appearance === "dark" ? 0.07 : 0.05),
+    base,
+  );
 }
 
 export function projectChipColors(

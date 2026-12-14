@@ -75,7 +75,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
-import { projectIconColorHex, type Theme, useTheme } from "../../ui/theme.ts";
+import { projectIconTintBackground, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption, copyText } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
@@ -134,14 +134,7 @@ const SIDEBAR_OUTLINE_CONTAINER_LAYOUT = {
   ...SIDEBAR_CARD_CONTAINER_LAYOUT,
   paddingLeft: SIDEBAR_CARD_CONTAINER_LAYOUT.paddingLeft + OUTLINE_INDENT,
 };
-const OUTLINE_HEADING_LAYOUT = {
-  marginLeft: -OUTLINE_INDENT,
-  marginBottom: 8,
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 8,
-} as const;
-const OUTLINE_HEADING_DOT_LAYOUT = { width: 6, height: 6 } as const;
+const OUTLINE_HEADING_LAYOUT = { marginLeft: -OUTLINE_INDENT, marginBottom: 8 } as const;
 // apps/mobile pads slim rows and shelf headers there by 0.75 rem, which is 10.5 pt.
 const SIDEBAR_SLIM_CONTAINER_LAYOUT = {
   ...SLIM_CONTAINER_LAYOUT,
@@ -1527,26 +1520,15 @@ function ThreadListRowView(props: ThreadRowData) {
     cardLayout !== null ? (
       <>
         {outline?.heading ? (
-          <View layout={OUTLINE_HEADING_LAYOUT}>
-            {thread.group ? (
-              <View
-                layout={OUTLINE_HEADING_DOT_LAYOUT}
-                style={{
-                  background: projectIconColorHex(threadGroupColor(thread.group.id)),
-                  cornerRadius: 3,
-                }}
-              />
-            ) : null}
-            <Text
-              fontSize={14}
-              fontWeight="medium"
-              color={tone.muted}
-              numberOfLines={1}
-              layout={FLEX_ONE_LAYOUT}
-            >
-              {outline.heading}
-            </Text>
-          </View>
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={tone.muted}
+            numberOfLines={1}
+            layout={OUTLINE_HEADING_LAYOUT}
+          >
+            {outline.heading}
+          </Text>
         ) : null}
         {(usesCustomLayout || outline ? threadCardLines : defaultThreadCard)(
           {
@@ -1681,13 +1663,25 @@ function ThreadListRowView(props: ThreadRowData) {
       body
     );
 
+  const groupTintBackground =
+    outline && !rowSelected && thread.group
+      ? projectIconTintBackground(
+          threadGroupColor(thread.group.id),
+          sidebarPane ? theme.drawer : theme.screen,
+          theme.appearance,
+        )
+      : null;
   const background = sidebarPane
     ? rowSelected
       ? rowStyles.sidebarSelectedBg
-      : rowStyles.sidebarBg
+      : groupTintBackground
+        ? { background: groupTintBackground, cornerRadius: SIDEBAR_ROW_RADIUS }
+        : rowStyles.sidebarBg
     : rowSelected
       ? rowStyles.selectedBg
-      : rowStyles.screenBg;
+      : groupTintBackground
+        ? { background: groupTintBackground }
+        : rowStyles.screenBg;
   const rowContent = (
     <>
       {bodyWithSelection}

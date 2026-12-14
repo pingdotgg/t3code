@@ -98,7 +98,7 @@ import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
-import { projectIconColorClassName } from "../../projectIconColors";
+import { projectIconTintClassName } from "../../projectIconColors";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
@@ -1826,6 +1826,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           // A dragged row sits at the depth the drop gives it.
           (props.dragInGroup ?? outline) && "ps-5",
           outline && "relative",
+          // A thread dragged on its own can land in another group, so it drops its tint.
+          outline &&
+            thread.group &&
+            props.dragInGroup == null &&
+            cn(
+              "isolate before:pointer-events-none before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
+              props.lastInGroup && "before:rounded-b-md",
+              projectIconTintClassName(threadGroupColor(thread.group.id)),
+            ),
         )}
       >
         {outline && props.dragInGroup !== false ? (
@@ -1835,16 +1844,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             aria-hidden
             className={cn(
               "pointer-events-none absolute start-3 -top-px bottom-0 w-2",
-              thread.group
-                ? projectIconColorClassName(threadGroupColor(thread.group.id))
-                : "text-sidebar-foreground",
-              thread.group
-                ? props.activeGroup
-                  ? "opacity-75"
-                  : "opacity-45"
-                : props.activeGroup
-                  ? "opacity-40"
-                  : "opacity-20",
+              "text-sidebar-foreground",
+              props.activeGroup ? "opacity-40" : "opacity-20",
             )}
           >
             {props.lastInGroup ? null : (

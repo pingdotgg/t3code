@@ -1,8 +1,8 @@
-import { cn, randomUUID } from "../lib/utils";
+import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { listedThreadGroups, threadGroupColor } from "@t3tools/client-runtime/state/thread-groups";
+import { listedThreadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
@@ -18,7 +18,6 @@ import {
 } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
-import { projectIconColorClassName } from "../projectIconColors";
 import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
 import { DialogWindow } from "./DialogWindow";
@@ -171,13 +170,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
           <DialogHeader>
             <DialogTitle>
               <span className="flex items-center gap-2">
-                <ListTreeIcon
-                  className={cn(
-                    "size-4",
-                    request.kind !== "add" &&
-                      projectIconColorClassName(threadGroupColor(request.group.id)),
-                  )}
-                />
+                <ListTreeIcon className="size-4" />
                 {title}
               </span>
             </DialogTitle>
@@ -215,12 +208,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                       onClick={() => void apply(g)}
                       className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
                     >
-                      <ListTreeIcon
-                        className={cn(
-                          "size-4 shrink-0",
-                          projectIconColorClassName(threadGroupColor(g.id)),
-                        )}
-                      />
+                      <ListTreeIcon className="size-4 shrink-0 text-muted-foreground" />
                       <span className="truncate" dir={textDirection(g.name)}>
                         {g.name}
                       </span>

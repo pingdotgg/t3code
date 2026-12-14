@@ -667,20 +667,12 @@ function ThreadGroupRail(props: {
   readonly end: boolean;
   readonly active: boolean;
   readonly sidebarPane: boolean;
-  readonly groupId?: string | undefined;
 }) {
-  const color = props.groupId
-    ? projectIconColorClassNames(threadGroupColor(props.groupId)).border
-    : props.sidebarPane
-      ? "border-drawer-foreground"
-      : "border-foreground";
-  const baseOpacity =
+  const color = props.sidebarPane ? "border-drawer-foreground" : "border-foreground";
+  const opacity =
     useControlTheme().colorScheme === "dark"
       ? { idle: 0.2, active: 0.4 }
       : THREAD_LIST_V2_GROUP_RAIL_LIGHT_OPACITY;
-  const opacity = props.groupId
-    ? { idle: baseOpacity.idle + 0.2, active: baseOpacity.active + 0.25 }
-    : baseOpacity;
   return (
     <View
       pointerEvents="none"
@@ -744,7 +736,7 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
-  const groupDot = projectIconColorClassNames(threadGroupColor(heading.group.id)).dot;
+  const groupTint = projectIconColorClassNames(threadGroupColor(heading.group.id)).groupTint;
   const theme = useUniwindTheme();
   const inactiveNameColor = flattenThemeColor(
     themeColorWithAlpha(
@@ -798,7 +790,9 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
   return (
     <View
       className={cn(
-        "mt-1 flex-row items-center pr-1",
+        "mt-1 flex-row items-center rounded-t-xl pr-1",
+        heading.collapsed && !heading.active && "rounded-b-xl",
+        groupTint,
         !sidebarPane && THREAD_LIST_V2_GROUP_INSETS.headingClassName,
       )}
       style={{
@@ -834,19 +828,16 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
               style={{ transform: [{ rotate: heading.collapsed ? "-90deg" : "0deg" }] }}
             />
           </View>
-          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
-            <View className={cn("h-1.5 w-1.5 shrink-0 rounded-full", groupDot)} />
-            <Text
-              className={cn(
-                "min-w-0 flex-1 text-sm font-t3-medium",
-                heading.active && (sidebarPane ? "text-drawer-foreground" : "text-foreground"),
-              )}
-              style={heading.active ? undefined : { color: inactiveNameColor }}
-              numberOfLines={1}
-            >
-              {heading.group.name}
-            </Text>
-          </View>
+          <Text
+            className={cn(
+              "min-w-0 flex-1 text-sm font-t3-medium",
+              heading.active && (sidebarPane ? "text-drawer-foreground" : "text-foreground"),
+            )}
+            style={heading.active ? undefined : { color: inactiveNameColor }}
+            numberOfLines={1}
+          >
+            {heading.group.name}
+          </Text>
           {heading.dot ? (
             <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[heading.dot])} />
           ) : null}
@@ -2478,6 +2469,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         className={cn(
           rowBackgroundClassName,
           grouped && "min-h-[44px] justify-center android:min-h-[48px]",
+          grouped &&
+            !selected &&
+            !multiSelected &&
+            thread.group &&
+            cn(
+              projectIconColorClassNames(threadGroupColor(thread.group.id)).groupTint,
+              props.groupEnd && "rounded-b-xl",
+            ),
         )}
         accessibilityHint={
           selectionMode ? selectionHint : props.preview ? undefined : swipeAccessibilityHint
@@ -2506,7 +2505,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             end={props.groupEnd === true}
             active={props.groupActive === true}
             sidebarPane={sidebarPane}
-            groupId={thread.group?.id}
           />
         ) : null}
         {sidebarPane ? (
