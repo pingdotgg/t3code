@@ -3,7 +3,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
-import { textDirection, type TextDirection } from "~/textDirection";
+import { leadingDigitDirection, textDirection, type TextDirection } from "~/textDirection";
 
 interface ComposerTextDirections {
   /** One entry per top-level block. */
@@ -33,9 +33,7 @@ function blockDirection(block: ProseMirrorNode): TextDirection | null {
   let direction = blockDirections.get(block);
   if (direction === undefined) {
     const text = proseText(block);
-    // A leading Arabic-Indic year would jump across the editor on the first letter.
-    direction =
-      textDirection(text) ?? (/^\s*[\u0660-\u0669\u06F0-\u06F9]/u.test(text) ? "rtl" : null);
+    direction = textDirection(text) ?? leadingDigitDirection(text) ?? null;
     blockDirections.set(block, direction);
   }
   return direction;

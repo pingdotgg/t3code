@@ -64,7 +64,7 @@ import { useEnvironmentQuerySelector } from "../../state/query";
 import { useTurnItemDetail } from "../../state/queries";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
-import { markdownProseDirection } from "~/textDirection";
+import { leadingDigitDirection, markdownProseDirection } from "~/textDirection";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
@@ -396,6 +396,10 @@ export function ViewedImagesTimelineRow({
       })}
     </div>
   );
+}
+
+function questionTextDirection(text: string) {
+  return markdownProseDirection(text) ?? leadingDigitDirection(text);
 }
 
 function WorkEntryLogRow(props: WorkEntryRowProps) {
@@ -746,7 +750,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
               ref={labelRef}
-              dir={questionHeading ? markdownProseDirection(questionHeading) : undefined}
+              dir={questionHeading ? questionTextDirection(questionHeading) : undefined}
               className={cn(
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
@@ -774,7 +778,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </span>
             {answerPreview ? (
               <span
-                dir={markdownProseDirection(answerPreview)}
+                dir={questionTextDirection(answerPreview)}
                 className={cn(
                   "min-w-0 truncate",
                   expanded ? "text-muted-foreground" : "text-foreground",
@@ -931,7 +935,7 @@ function QuestionAnswerHistory({
           <div key={entry.id} className="space-y-1">
             {questionText ? (
               <p
-                dir={markdownProseDirection(questionText)}
+                dir={questionTextDirection(questionText)}
                 className="text-start whitespace-pre-wrap text-sm text-muted-foreground"
               >
                 {questionText}
@@ -939,7 +943,7 @@ function QuestionAnswerHistory({
             ) : null}
             {entry.text ? (
               <p
-                dir={markdownProseDirection(entry.text)}
+                dir={questionTextDirection(entry.text)}
                 className="ms-3 text-start whitespace-pre-wrap text-sm text-muted-foreground"
               >
                 {entry.text}
