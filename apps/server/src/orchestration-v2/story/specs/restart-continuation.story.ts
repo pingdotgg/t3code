@@ -123,4 +123,29 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       }),
     );
   });
+
+  it.effect(
+    "stops auto-continuing after 3 consecutive process losses even across 22+ minutes",
+    () => {
+      const t1 = Thread.ref("restart-process-loss-cap");
+      return autoContinueStory(
+        Story.runningTurn(t1, "long running job"),
+
+        Story.advance("8 minutes"),
+        Story.reconcile("startup"),
+        Story.turnStarts(t1),
+        Story.advance("8 minutes"),
+        Story.reconcile("startup"),
+        Story.turnStarts(t1),
+        Story.advance("8 minutes"),
+        Story.reconcile("startup"),
+        Story.turnStarts(t1),
+
+        // The 4th process loss exceeds the continuation cap even outside the 5m loop window.
+        Story.advance("8 minutes"),
+        Story.reconcile("startup"),
+        Story.runs(t1, ["cancelled", "cancelled", "cancelled", "cancelled"]),
+      );
+    },
+  );
 });

@@ -212,4 +212,58 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
       );
     },
   );
+
+  it.effect(
+    "keeps a fork's inherited history visible after the source rolls back, and excludes turns rewound before the fork",
+    () => {
+      const source = Thread.ref("fork-rollback-source");
+      const forkBeforeRollback = Thread.ref("fork-before-rollback");
+      const forkAfterRollback = Thread.ref("fork-after-rollback");
+      const visibleAssistantTexts = (
+        items: ReadonlyArray<{ readonly item: { readonly type: string; readonly text?: string } }>,
+      ) =>
+        items.flatMap(({ item }) =>
+          item.type === "assistant_message" && typeof item.text === "string" ? [item.text] : [],
+        );
+      return story(
+        Story.runningTurn(source, "turn 1"),
+        Story.emit(Provider.assistantMessage(source, "Keep me")),
+        Story.emit(Provider.turnCompleted(source)),
+
+        Story.when(Thread.send(source, "turn 2")),
+        Story.turnStarts(source, "turn 2"),
+        Story.emit(Provider.assistantMessage(source, "Will be rewound")),
+        Story.emit(Provider.turnCompleted(source)),
+
+        // Fork while turn 2 is still active on the source.
+        Story.when(Thread.fork(source, forkBeforeRollback, { title: "Before rollback" })),
+        Story.projection(forkBeforeRollback, (p) => {
+          assert.deepEqual(visibleAssistantTexts(p.visibleTurnItems), [
+            "Keep me",
+            "Will be rewound",
+          ]);
+        }),
+
+        // Rewind source back to turn 1. The earlier fork keeps turn 2; a later fork excludes it.
+        Story.when(Thread.rollback(source, 1, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: source }),
+        Story.succeed(Provider.rollbackThread),
+
+        Story.projection(source, (p) => {
+          assert.deepEqual(visibleAssistantTexts(p.visibleTurnItems), ["Keep me"]);
+        }),
+        Story.projection(forkBeforeRollback, (p) => {
+          assert.deepEqual(visibleAssistantTexts(p.visibleTurnItems), [
+            "Keep me",
+            "Will be rewound",
+          ]);
+        }),
+
+        Story.when(Thread.fork(source, forkAfterRollback, { title: "After rollback" })),
+        Story.projection(forkAfterRollback, (p) => {
+          assert.deepEqual(visibleAssistantTexts(p.visibleTurnItems), ["Keep me"]);
+        }),
+      );
+    },
+  );
 });

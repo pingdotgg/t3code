@@ -10,6 +10,7 @@ type VoiceComposerPresentation = {
 export function resolveVoiceComposerPresentation(
   state: VoiceInputState,
   resolve: MessageResolver = m,
+  rawAudio = false,
 ): VoiceComposerPresentation {
   switch (state.phase) {
     case "idle":
@@ -31,7 +32,9 @@ export function resolveVoiceComposerPresentation(
     case "transcribing":
     case "post-processing":
       return {
-        statusLabel: resolve(msg({ context: "voice input status" })`Transcribing`),
+        statusLabel: rawAudio
+          ? resolve(msg("Saving…"))
+          : resolve(msg({ context: "voice input status" })`Transcribing`),
       };
   }
 }

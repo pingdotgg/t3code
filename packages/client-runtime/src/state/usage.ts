@@ -93,18 +93,12 @@ export function selectEnvironmentsForUsageLimits(
   presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
   selectedIds: ReadonlySet<EnvironmentId> | null = null,
 ) {
-  const selected = selectUsageLimitIdentityContext(presentations, selectedIds);
-  if (selected.size < 2) return selected;
-  const connected = [...selected].filter(([, host]) => host.connection.phase === "connected");
-  return connected.length > 0 ? new Map(connected) : selected;
-}
+  if (selectedIds === null && presentations.size < 2) return presentations;
 
-export function selectUsageLimitIdentityContext(
-  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
-  selectedIds: ReadonlySet<EnvironmentId> | null,
-) {
-  if (selectedIds === null) return presentations;
-  return new Map([...presentations].filter(([id]) => selectedIds.has(id)));
+  const selected = [...presentations].filter(([id]) => selectedIds === null || selectedIds.has(id));
+  const connected = selected.filter(([, host]) => host.connection.phase === "connected");
+
+  return new Map(connected.length > 0 ? connected : selected);
 }
 
 /** Accounts read from the displayed hosts, named from every selected host so routes survive disconnects. */
@@ -112,8 +106,14 @@ export function collectUsageLimitAccounts(
   presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
   selectedIds: ReadonlySet<EnvironmentId> | null = null,
 ) {
-  const selected = selectUsageLimitIdentityContext(presentations, selectedIds);
-  return collectLimitAccounts(selectEnvironmentsForUsageLimits(selected), selected);
+  const selected =
+    selectedIds === null
+      ? presentations
+      : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
+  return collectLimitAccounts(
+    selectEnvironmentsForUsageLimits(presentations, selectedIds),
+    selected,
+  );
 }
 
 const limitsRefreshAfter = new Map<EnvironmentId, number>();
