@@ -1483,6 +1483,10 @@ function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
     attrs.marker = index > 0 && /^\d+[.)]$/.test(marker) ? nextOrderedMarkerText(marker) : marker;
   }
   tr.setNodeMarkup($pos.before(-1), undefined, attrs);
+  // Split-off nested items move with the item, so a wider marker (`9.` to `10.`) moves them too.
+  const shift =
+    itemContentColumn(item.type.name, attrs) - itemContentColumn(item.type.name, item.attrs);
+  if (shift > 0) shiftNestedItems(tr, item, $pos.before(-1), itemIndent(attrs), shift);
   if (typeof attrs.marker === "string" && /^\d+[.)]$/.test(attrs.marker)) {
     renumberFollowingItems(tr, $pos.before(-2), index, attrs.marker);
   }
