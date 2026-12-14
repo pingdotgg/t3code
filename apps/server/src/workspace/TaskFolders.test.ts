@@ -364,6 +364,39 @@ it.live("puts a clone the project ignores inside the project's worktree", () =>
   ),
 );
 
+it.live("resumes without a discovered nested repository whose source is gone", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, run, repository } = yield* fixture;
+      const project = yield* repository("p");
+      yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "/deps/\n");
+      yield* run(project, "add", ".");
+      yield* run(project, "commit", "-m", "ignore deps");
+      const dep = yield* repository("p/deps/fake_dep");
+      state.workspaceRoot = project;
+      state.trackedFolders = [{ ...tracked(dep)[0]!, discovered: true }];
+      const { taskFolder } = yield* create("feature");
+      const taskFolders = yield* TaskFolders.TaskFolders;
+
+      // The dependency is removed from the project and from the thread's folder.
+      yield* fileSystem.remove(dep, { recursive: true });
+      yield* fileSystem.remove(path.join(taskFolder.root, "deps", "fake_dep"), {
+        recursive: true,
+      });
+      state.trackedFolders = [];
+
+      yield* taskFolders.restore({
+        taskFolder: (yield* taskFolders.find(taskFolder.root))!,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: (checkout) =>
+          run(checkout.repositoryPath, "worktree", "add", "-q", checkout.worktreePath, "feature"),
+      });
+      assert.deepEqual((yield* taskFolders.find(taskFolder.root))!.repositories, []);
+    }),
+  ),
+);
+
 it.live("adopts the checkouts a project's own layout command makes, and runs its teardown", () =>
   withState((state) =>
     Effect.gen(function* () {
