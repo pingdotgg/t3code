@@ -18,12 +18,19 @@ const RECENT_FILE_TTL_MS = 60_000;
 interface Downloaded {
   readonly text: string;
   readonly lines: number;
+  readonly cr: boolean;
 }
 
-function countNewlines(text: string): number {
+export function countLineBreaks(text: string, prevCr = false): number {
   let lines = 0;
-  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
-    lines += 1;
+  if (!text.includes("\r")) {
+    for (let i = prevCr ? 1 : 0; (i = text.indexOf("\n", i)) !== -1; i++) lines++;
+    return lines;
+  }
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 13 || (code === 10 && !prevCr)) lines += 1;
+    prevCr = code === 13;
   }
   return lines;
 }
@@ -44,8 +51,12 @@ export const downloadText = (src: string) =>
     // Drops a leading BOM, as the 1 MB preview read does.
     Stream.decodeText,
     Stream.scan(
-      (): Downloaded => ({ text: "", lines: 1 }),
-      (file, chunk) => ({ text: file.text + chunk, lines: file.lines + countNewlines(chunk) }),
+      (): Downloaded => ({ text: "", lines: 1, cr: false }),
+      (file, chunk) => ({
+        text: file.text + chunk,
+        lines: file.lines + countLineBreaks(chunk, file.cr),
+        cr: chunk ? chunk.endsWith("\r") : file.cr,
+      }),
     ),
     Stream.takeUntil(tooLarge),
     Stream.groupedWithin(Number.MAX_SAFE_INTEGER, SWAP_INTERVAL),
