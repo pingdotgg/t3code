@@ -414,6 +414,52 @@ describe("BrowserDocumentFrame", () => {
     ).toContain(1200);
   });
 
+  it("reopens a file where the reader left it after switching threads", async () => {
+    const tall = '<div style="height:5000px">report</div>';
+    using pages = (() => {
+      const urls = [
+        `${tall}<script>addEventListener("load",()=>scrollTo(0,1200))</script>`,
+        tall,
+      ].map((body) =>
+        URL.createObjectURL(new Blob([body + FILE_PREVIEW_SCROLL_SCRIPT], { type: "text/html" })),
+      );
+      return { urls, [Symbol.dispose]: () => urls.forEach((url) => URL.revokeObjectURL(url)) };
+    })();
+    // The first page scrolls itself, as a reader would; the same file reopened loads at the top.
+    const [read, reopened] = pages.urls as [string, string];
+    const reports: Array<{ source: MessageEventSource | null; y: number }> = [];
+    const onMessage = (event: MessageEvent) => {
+      const scroll = readFilePreviewScroll(event.data);
+      if (scroll !== undefined) reports.push({ source: event.source, y: scroll.y });
+    };
+    window.addEventListener("message", onMessage);
+    using _listener = { [Symbol.dispose]: () => window.removeEventListener("message", onMessage) };
+    const frame = (src: string) => (
+      <div className="flex h-75 w-100 flex-col">
+        <BrowserDocumentFrame
+          src={src}
+          title="Report"
+          pdf={false}
+          documentKey="thread-a:report:1"
+          documentId="thread-a:report"
+        />
+      </div>
+    );
+    await using screen = await render(frame(read));
+    await vi.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
+
+    // Switching to another thread unmounts the preview; switching back mounts it again.
+    await screen.rerender(<div />);
+    await screen.rerender(frame(reopened));
+    const shown = () => screen.container.querySelector("iframe")?.contentWindow;
+    await vi.waitFor(() =>
+      expect(
+        reports.filter((report) => report.source === shown()).map((report) => report.y),
+        "the reopened file did not return to the reader's place",
+      ).toContain(1200),
+    );
+  });
+
   it("opens the next revision where the reader left the page in a thread pop-out", async () => {
     const tall = '<div style="height:5000px">report</div>';
     using pages = (() => {
