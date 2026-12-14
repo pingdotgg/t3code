@@ -56,7 +56,12 @@ import {
   useProjects,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { canWakeSandboxEnvironment, isDeletedSandboxEnvironment } from "../state/sandbox";
+import {
+  canWakeSandboxEnvironment,
+  readDisconnectedSandbox,
+  wakeDisconnectedSandbox,
+  isDeletedSandboxEnvironment,
+} from "../state/sandbox";
 import { readLocalApi } from "../localApi";
 import { settleAndAdvance, snoozeAndAdvance } from "../settleAndAdvance";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -162,7 +167,9 @@ export function useThreadActionMenu(input: {
     const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
+    const disconnectedSandbox = readDisconnectedSandbox(threadRef.environmentId);
     const items = buildThreadActionMenuItems({
+      disconnectedSandbox,
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
@@ -343,6 +350,17 @@ export function useThreadActionMenu(input: {
           return;
         case "move-workspace":
           openThreadWorkspaceDialog(threadRef, "project");
+          return;
+        case "wake-sandbox":
+          if (disconnectedSandbox)
+            void wakeDisconnectedSandbox(threadRef.environmentId, disconnectedSandbox.name);
+          return;
+        case "manage-sandbox":
+          if (disconnectedSandbox)
+            void router.navigate({
+              to: "/sandboxes",
+              search: { sandbox: disconnectedSandbox.name },
+            });
           return;
         case "move-to-new-sandbox":
           readQuickThreadMoveActions(threadRef).moveToNewSandbox();

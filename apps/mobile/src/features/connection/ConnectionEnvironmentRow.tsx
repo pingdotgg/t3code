@@ -1,3 +1,4 @@
+import { SandboxConnectionActions } from "../sandboxes/SandboxConnectionActions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -254,6 +255,12 @@ export function ConnectionEnvironmentRow(props: {
         ) : null}
       </View>
 
+      {!enabled || props.environment.connectionState !== "connected" ? (
+        <SandboxConnectionActions
+          environmentId={props.environment.environmentId}
+          className="justify-start px-4 pb-3"
+        />
+      ) : null}
       {/* Opens in place without a resize or fade: those animations held the details back for
           about half a second on slower Android phones. */}
       {props.expanded ? (

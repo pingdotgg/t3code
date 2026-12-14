@@ -64,9 +64,9 @@ export function threadRouteConnectionWait(input: {
     return null;
   }
   switch (input.connectionState) {
-    case "available":
     case "connecting":
       return "connecting";
+    case "available":
     case "offline":
     case "reconnecting":
     case "error":

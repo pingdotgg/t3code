@@ -1,3 +1,4 @@
+import { useSandboxConnectionActions } from "../settings/SandboxConnectionActions.tsx";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -748,7 +749,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   ];
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
+  const sandboxActions = useSandboxConnectionActions(environmentId);
   const threadMenuItems = [
+    ...sandboxActions,
     ...activityMenuItems,
     ...(hasDevin && editorCwd !== null
       ? [
@@ -1566,7 +1569,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     : projectTitle),
             }}
             {...(inspectorPreview !== undefined
-              ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
+              ? {
+                  menu: {
+                    title: m(msg("More actions")),
+                    items: [...sandboxActions, ...activityMenuItems],
+                  },
+                }
               : {
                   menus: [
                     {

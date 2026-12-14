@@ -1,3 +1,4 @@
+import { SandboxConnectionActions } from "../sandboxes/SandboxConnectionActions";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -824,6 +825,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
+        {!props.isDraft && props.connectionState !== "connected" ? (
+          <SandboxConnectionActions environmentId={props.environmentId} className="mb-1" />
+        ) : null}
         {showsCommandMenu && composerMenu.trigger ? (
           <ComposerPopoverAnchor>
             <ComposerCommandPopover

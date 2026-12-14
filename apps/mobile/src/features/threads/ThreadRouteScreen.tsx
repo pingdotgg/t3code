@@ -1,3 +1,5 @@
+import { threadSandboxAtom } from "../sandboxes/threadSandboxMenu";
+import { SandboxConnectionActions } from "../sandboxes/SandboxConnectionActions";
 import * as Dialog from "../../components/ui/Dialog";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -248,6 +250,7 @@ function ThreadRouteMessage(props: {
   readonly title: string;
   readonly detail: string;
   readonly subtitle?: string;
+  readonly environmentId: EnvironmentId;
   readonly children: ReactNode;
 }) {
   // iOS draws the header over this view. Even padding keeps the block centered on the whole screen
@@ -276,7 +279,10 @@ function ThreadRouteMessage(props: {
           >
             {props.detail}
           </Text>
-          <View className="mt-6 flex-row justify-center gap-2 self-stretch">{props.children}</View>
+          <View className="mt-6 gap-2 self-stretch">
+            <SandboxConnectionActions environmentId={props.environmentId} prominent />
+            <View className="flex-row justify-center gap-2">{props.children}</View>
+          </View>
         </View>
       </ScreenScrollView>
     </ThreadRouteFallbackLayout>
@@ -322,6 +328,7 @@ function ThreadRouteButton(props: {
 }
 
 function ThreadUnavailableScreen(props: {
+  readonly environmentId: EnvironmentId;
   readonly reason: ThreadUnavailableReason;
   readonly environment: string;
   readonly onReconnect: () => void;
@@ -329,15 +336,18 @@ function ThreadUnavailableScreen(props: {
   readonly onAddEnvironment: () => void;
 }) {
   const gt = useGT();
+  const sandbox = useAtomValue(threadSandboxAtom(props.environmentId));
+  const retryTone = sandbox?.canWake || sandbox?.waking ? "secondary" : "primary";
   const { environment } = props;
   if (props.reason === "unknown-environment") {
     return (
       <ThreadRouteMessage
+        environmentId={props.environmentId}
         title={gt`Environment not added`}
         detail={gt`Add it to open this thread.`}
       >
         <ThreadRouteButton
-          tone="primary"
+          tone={retryTone}
           label={gt`Add environment`}
           onPress={props.onAddEnvironment}
         />
@@ -348,12 +358,13 @@ function ThreadUnavailableScreen(props: {
     // The supervisor pauses an incompatible environment, so Reconnect could not help here.
     return (
       <ThreadRouteMessage
+        environmentId={props.environmentId}
         title={gt`Client not supported`}
         detail={gt`Use compatible versions of the app and server to connect.`}
         subtitle={environment}
       >
         <ThreadRouteButton
-          tone="primary"
+          tone={retryTone}
           label={gt`Connections`}
           onPress={props.onOpenConnections}
         />
@@ -363,6 +374,7 @@ function ThreadUnavailableScreen(props: {
   const switchedOff = props.reason === "switched-off";
   return (
     <ThreadRouteMessage
+      environmentId={props.environmentId}
       title={switchedOff ? gt`${{ environment }} is switched off` : gt`Thread not found`}
       detail={
         switchedOff
@@ -372,7 +384,7 @@ function ThreadUnavailableScreen(props: {
       subtitle={environment}
     >
       <ThreadRouteButton
-        tone="primary"
+        tone={retryTone}
         label={switchedOff ? gt({ context: "switch an environment on" })`Turn on` : gt`Reconnect`}
         onPress={props.onReconnect}
       />
@@ -386,14 +398,18 @@ function ThreadUnavailableScreen(props: {
 }
 
 function ThreadConnectionWaitScreen(props: {
+  readonly environmentId: EnvironmentId;
   readonly environment: string;
   readonly connecting: boolean;
   readonly onRetry: () => void;
   readonly onOpenConnections: () => void;
 }) {
   const gt = useGT();
+  const sandbox = useAtomValue(threadSandboxAtom(props.environmentId));
+  const retryTone = sandbox?.canWake || sandbox?.waking ? "secondary" : "primary";
   return (
     <ThreadRouteMessage
+      environmentId={props.environmentId}
       title={
         props.connecting
           ? gt`Connecting to ${{ environment: props.environment }}`
@@ -403,7 +419,7 @@ function ThreadConnectionWaitScreen(props: {
       subtitle={props.environment}
     >
       <ThreadRouteButton
-        tone="primary"
+        tone={retryTone}
         label={props.connecting ? gt`Retrying…` : gt`Retry`}
         busy={props.connecting}
         onPress={props.onRetry}
@@ -643,6 +659,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   if (connectionWait === "unreachable" || (connectionWait === "connecting" && waitedBefore)) {
     return withInspectorHeader(
       <ThreadConnectionWaitScreen
+        environmentId={environmentId}
         environment={
           routeEnvironmentPresentation
             ? catalogEntryDisplayLabel(routeEnvironmentPresentation.entry, sandboxNameScript)
@@ -674,6 +691,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 
   return withInspectorHeader(
     <ThreadUnavailableScreen
+      environmentId={environmentId}
       reason={threadUnavailableReason({
         environmentRegistered: routeEnvironmentRuntime !== null,
         environmentEnabled: routeEnvironmentPresentation?.entry.enabled !== false,

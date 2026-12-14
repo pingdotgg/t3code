@@ -1,3 +1,5 @@
+import { SandboxConnectionActions } from "../sandboxes/SandboxConnectionActions";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -94,6 +96,7 @@ function noticeDetail(
 }
 
 export function EnvironmentConnectionNotice(props: {
+  readonly environmentId: EnvironmentId | null;
   readonly environmentLabel: string;
   readonly connection: EnvironmentConnectionPresentation;
   readonly resource: ConnectionNoticeResource;
@@ -139,6 +142,7 @@ export function EnvironmentConnectionNotice(props: {
           ) : null}
         </Text>
 
+        <SandboxConnectionActions environmentId={props.environmentId} />
         {props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (
           <View className="mt-1">
             <Button label={gt`Retry now`} tone="secondary" onPress={props.onRetry} />

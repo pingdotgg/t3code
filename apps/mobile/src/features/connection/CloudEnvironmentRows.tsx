@@ -1,3 +1,4 @@
+import { SandboxConnectionActions } from "../sandboxes/SandboxConnectionActions";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -211,36 +212,44 @@ function ConnectedCloudEnvironmentRow(props: {
     setLastDescriptor(props.descriptor);
   }
   return (
-    <CloudEnvironmentRowShell
-      opensDetails={props.onOpen !== undefined}
-      onOpen={props.onOpen}
-      onRemove={props.onRemove}
-      connectionError={enabled || unsupported ? props.environment.connectionError : null}
-      {...((enabled || unsupported) && props.environment.i18nConnectionError !== undefined
-        ? { i18nConnectionError: props.environment.i18nConnectionError }
-        : {})}
-      connectionErrorTraceId={enabled ? props.environment.connectionErrorTraceId : null}
-      connectionState={enabled || unsupported ? props.environment.connectionState : "available"}
-      awaitingApproval={enabled && presentation?.connection.awaitingApproval === true}
-      errorExpanded={props.errorExpanded}
-      label={environmentLabel}
-      machine={resolveEnvironmentMachineKind(
-        serverConfig ?? (lastDescriptor === undefined ? null : { environment: lastDescriptor }),
-      )}
-      onValueChange={props.onSetEnabled}
-      pinned={props.environment.isPinned}
-      onTogglePinned={
-        props.onSetPinned ? () => props.onSetPinned?.(!props.environment.isPinned) : undefined
-      }
-      onToggleError={props.onToggleError}
-      disabled={unsupported && !canRetry}
-      {...(enabled || unsupported
-        ? diagnosis
-          ? { statusText: diagnosis.headline }
-          : {}
-        : { statusText: gt({ context: "environment is switched off" })`Off` })}
-      value={enabled}
-    />
+    <>
+      <CloudEnvironmentRowShell
+        opensDetails={props.onOpen !== undefined}
+        onOpen={props.onOpen}
+        onRemove={props.onRemove}
+        connectionError={enabled || unsupported ? props.environment.connectionError : null}
+        {...((enabled || unsupported) && props.environment.i18nConnectionError !== undefined
+          ? { i18nConnectionError: props.environment.i18nConnectionError }
+          : {})}
+        connectionErrorTraceId={enabled ? props.environment.connectionErrorTraceId : null}
+        connectionState={enabled || unsupported ? props.environment.connectionState : "available"}
+        awaitingApproval={enabled && presentation?.connection.awaitingApproval === true}
+        errorExpanded={props.errorExpanded}
+        label={environmentLabel}
+        machine={resolveEnvironmentMachineKind(
+          serverConfig ?? (lastDescriptor === undefined ? null : { environment: lastDescriptor }),
+        )}
+        onValueChange={props.onSetEnabled}
+        pinned={props.environment.isPinned}
+        onTogglePinned={
+          props.onSetPinned ? () => props.onSetPinned?.(!props.environment.isPinned) : undefined
+        }
+        onToggleError={props.onToggleError}
+        disabled={unsupported && !canRetry}
+        {...(enabled || unsupported
+          ? diagnosis
+            ? { statusText: diagnosis.headline }
+            : {}
+          : { statusText: gt({ context: "environment is switched off" })`Off` })}
+        value={enabled}
+      />
+      {!enabled || props.environment.connectionState !== "connected" ? (
+        <SandboxConnectionActions
+          environmentId={props.environment.environmentId}
+          className="justify-start px-4 pb-3"
+        />
+      ) : null}
+    </>
   );
 }
 

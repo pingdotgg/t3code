@@ -1,8 +1,10 @@
+import { SandboxConnectionActions } from "./sandbox/SandboxConnectionActions";
+import { useSandboxEnvironmentWake } from "../state/sandbox";
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadErrorText, visibilityParentKey } from "@t3tools/client-runtime/state/threads";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
@@ -18,7 +20,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
-import { environmentUnreachableAtom } from "../state/presentation";
+import { environmentUnreachableAtom, useEnvironmentPresentation } from "../state/presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, threadFamilies, useEnvironmentThread } from "../state/threads";
@@ -244,11 +246,15 @@ export function ThreadRouteView({
       redirect = <Navigate to="/" replace />;
     }
   } else if (renderState === "unreachable") {
-    view = <UnreachableEnvironmentState />;
+    view = <UnreachableEnvironmentState environmentId={target.threadRef.environmentId} />;
   } else if (hiddenByTagFilter) {
     redirect = <Navigate to="/" replace />;
   } else if (loadFailure !== null) {
-    view = <ThreadLoadFailedState error={loadFailure} />;
+    view = (
+      <ThreadLoadFailedState error={loadFailure} environmentId={target.threadRef.environmentId} />
+    );
+  } else if (renderState === "loading" && serverThreadShell === null) {
+    view = <UnreachableEnvironmentState environmentId={target.threadRef.environmentId} loading />;
   } else if (offShellBlocked) {
     // Before the shell bootstraps, a listed visible thread can still look off-shell.
     if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
@@ -278,7 +284,14 @@ export function ThreadRouteView({
   );
 }
 
-function ThreadLoadFailedState({ error }: { error: string }) {
+function ThreadLoadFailedState({
+  error,
+  environmentId,
+}: {
+  error: string;
+  environmentId: EnvironmentId;
+}) {
+  const sandbox = useSandboxEnvironmentWake(environmentId);
   const messages = useMessages();
   return (
     <Empty className="flex-1">
@@ -288,11 +301,24 @@ function ThreadLoadFailedState({ error }: { error: string }) {
         </EmptyTitle>
         <EmptyDescription>{threadErrorText(error, messages)}</EmptyDescription>
       </EmptyHeader>
+      <SandboxConnectionActions sandbox={sandbox} primary />
     </Empty>
   );
 }
 
-function UnreachableEnvironmentState() {
+function UnreachableEnvironmentState({
+  environmentId,
+  loading = false,
+}: {
+  environmentId: EnvironmentId;
+  loading?: boolean;
+}) {
+  const { presentation } = useEnvironmentPresentation(environmentId);
+  const sandbox = useSandboxEnvironmentWake(environmentId);
+  const phase = presentation?.connection.phase;
+  const showSandbox = sandbox.isSandbox && sandbox.sleepState !== "deleted";
+  if (loading && (!showSandbox || !phase || phase === "connected" || phase === "connecting"))
+    return null;
   return (
     <Empty className="flex-1">
       <EmptyHeader>
@@ -304,7 +330,12 @@ function UnreachableEnvironmentState() {
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button render={<Link to="/settings/connections" />} size="sm">
+        <SandboxConnectionActions sandbox={sandbox} primary />
+        <Button
+          render={<Link to="/settings/connections" />}
+          size="sm"
+          variant={showSandbox ? "ghost-muted" : "default"}
+        >
           <T>Open Environments</T>
         </Button>
       </EmptyContent>

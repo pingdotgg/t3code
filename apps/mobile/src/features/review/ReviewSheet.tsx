@@ -847,6 +847,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
           {showConnectionNotice ? (
             <View className="flex-1" style={{ paddingTop: topContentInset }}>
               <EnvironmentConnectionNotice
+                environmentId={environmentId}
                 environmentLabel={
                   environmentDisplayLabel ??
                   gt({ context: "fallback name for a server" })`Environment`

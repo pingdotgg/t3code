@@ -1,3 +1,4 @@
+import { canWakeDisconnectedSandbox } from "@t3tools/client-runtime/state/sandbox-logic";
 import {
   EnvironmentSupervisor,
   RelayConnectionRegistration,
@@ -996,6 +997,10 @@ const sandboxEnsureCommand = createEnvironmentRpcStreamCommand(connectionAtomRun
   tag: WS_METHODS.sandboxEnsure,
 });
 
+export function useCanEnsureSandbox(hostEnvironmentId: EnvironmentId | null) {
+  return useAtomValue(sandboxEnsureCommand.permissionAtom(hostEnvironmentId));
+}
+
 function defaultPreferServerSshBridge(): boolean {
   return typeof window === "undefined" ? true : window.desktopBridge === undefined;
 }
@@ -1774,6 +1779,56 @@ export function canWakeSandboxEnvironment(environmentId: EnvironmentId): boolean
   return resolveWakeableSandboxForEnvironment(environmentId) !== null;
 }
 
+export function readDisconnectedSandbox(environmentId: EnvironmentId) {
+  const entry = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.get(environmentId);
+  if (!entry || entry.target._tag === "PrimaryConnectionTarget") return null;
+  const connection = appAtomRegistry.get(
+    environmentPresentations.presentationAtom(environmentId),
+  )?.connection;
+  if (connection?.phase === "connected" || isDeletedSandboxEnvironment(environmentId)) return null;
+  const target = resolveWakeableSandboxForEnvironment(environmentId);
+  const name =
+    target?.sandboxName ??
+    appAtomRegistry.get(persistedSandboxNamesAtom).get(environmentId) ??
+    extractSandboxNameFromCatalogEntry(entry);
+  if (!name) return null;
+  const hostEnvironmentId = target?.hostEnvironmentId ?? null;
+  const canWake =
+    hostEnvironmentId !== null &&
+    canWakeDisconnectedSandbox(connection) &&
+    appAtomRegistry.get(sandboxEnsureCommand.permissionAtom(hostEnvironmentId));
+  return { name, hostEnvironmentId, canWake, isWaking: target?.sleepState === "waking" };
+}
+
+export async function wakeDisconnectedSandbox(environmentId: EnvironmentId, sandboxName: string) {
+  const sandbox = readDisconnectedSandbox(environmentId);
+  if (
+    !sandbox?.canWake ||
+    sandbox.name !== sandboxName ||
+    sandbox.isWaking ||
+    !sandbox.hostEnvironmentId
+  )
+    return;
+  const { hostEnvironmentId } = sandbox;
+  try {
+    await wakeExistingSandboxEnvironment({
+      hostEnvironmentId,
+      sandboxName,
+      sandboxEnvironmentId: environmentId,
+      waitForProviders: false,
+    });
+  } catch (error) {
+    if (isSandboxCancelledError(error)) return;
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: m(msg`Could not wake ${{ sandbox: shownSandboxName(sandboxName) }}`),
+        description: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
+}
+
 export interface SandboxEnvironmentWakeState {
   readonly isSandbox: boolean;
   readonly sandboxName: string | null;
@@ -1794,6 +1849,10 @@ export function useSandboxEnvironmentWake(
   const sandboxIds = useSandboxEnvironmentIds();
   const persistedSandboxNames = useAtomValue(persistedSandboxNamesAtom);
 
+  const canEnsure = useCanEnsureSandbox(hostEnvironmentId);
+  const connection = useAtomValue(environmentPresentations.presentationsAtom, (presentations) =>
+    environmentId === null ? undefined : presentations.get(environmentId)?.connection,
+  );
   const isKnownSandbox = environmentId !== null && sandboxIds.has(environmentId);
   const catalogEntry = environmentId === null ? undefined : catalogEntries.get(environmentId);
   const sandboxName =
@@ -1806,34 +1865,23 @@ export function useSandboxEnvironmentWake(
     environmentId === null ? null : (sleepStates.byEnvironmentId.get(environmentId) ?? null);
   const isSandbox =
     environmentId !== null &&
+    catalogEntry !== undefined &&
+    catalogEntry.target._tag !== "PrimaryConnectionTarget" &&
     hostEnvironmentId !== environmentId &&
     (isKnownSandbox || sandboxName !== null);
   const isWaking =
     sleepState === "waking" || (sandboxName !== null && wakingNames.has(sandboxName));
   const canWake =
-    isSandbox && hostEnvironmentId !== null && sandboxName !== null && sleepState !== "deleted";
+    isSandbox &&
+    hostEnvironmentId !== null &&
+    sandboxName !== null &&
+    sleepState !== "deleted" &&
+    canEnsure &&
+    canWakeDisconnectedSandbox(connection);
 
   const wake = async () => {
-    if (!canWake || environmentId === null || hostEnvironmentId === null || sandboxName === null) {
-      return;
-    }
-    try {
-      await wakeExistingSandboxEnvironment({
-        hostEnvironmentId,
-        sandboxName,
-        sandboxEnvironmentId: environmentId,
-        waitForProviders: false,
-      });
-    } catch (error) {
-      if (isSandboxCancelledError(error)) return;
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: m(msg`Could not wake ${{ sandbox: shownSandboxName(sandboxName) }}`),
-          description: error instanceof Error ? error.message : String(error),
-        }),
-      );
-    }
+    if (!canWake || isWaking || environmentId === null || sandboxName === null) return;
+    await wakeDisconnectedSandbox(environmentId, sandboxName);
   };
 
   return {

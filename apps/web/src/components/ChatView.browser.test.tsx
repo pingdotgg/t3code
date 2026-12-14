@@ -1,6 +1,14 @@
+import {
+  RelayConnectionRegistration,
+  RelayConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentCatalog } from "~/connection/catalog";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   WS_METHODS,
@@ -140,6 +148,88 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+});
+
+it("wakes a switched-off sandbox from an uncached chat through the connected host", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const environmentId = EnvironmentId.make("disconnected-box");
+  const setup = Promise.withResolvers<void>();
+  const ensure = vi.fn((_input: unknown) =>
+    Stream.fromEffect(
+      Effect.promise(() => setup.promise).pipe(
+        Effect.as({
+          stage: "ready",
+          sandboxName: "quiet-otter",
+          connection: { kind: "relay", environmentId, sandboxWorkdir: "/work" },
+        }),
+      ),
+    ),
+  );
+  using _ensure = answerRpc(WS_METHODS.sandboxEnsure, ensure);
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await vi.waitFor(() =>
+    expect(
+      appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.has(ENVIRONMENT_ID),
+    ).toBe(true),
+  );
+  try {
+    await act(async () => {
+      await runAtomCommand(
+        appAtomRegistry,
+        environmentCatalog.register,
+        new RelayConnectionRegistration({
+          target: new RelayConnectionTarget({ environmentId, label: "sbx quiet-otter" }),
+        }),
+      );
+      await runAtomCommand(appAtomRegistry, environmentCatalog.setEnabled, {
+        environmentId,
+        enabled: false,
+      });
+    });
+    const openChat = () =>
+      act(async () => {
+        await router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId, threadId: ThreadId.make("missing-chat") },
+        });
+      });
+    await openChat();
+    const wake = page.getByRole("button", { name: "Wake sandbox", exact: true });
+    await expect.element(wake).toBeVisible();
+    await expect.element(page.getByText("Manage sandbox", { exact: true })).toBeVisible();
+    expect(ensure).not.toHaveBeenCalled();
+    await page.getByText("Manage sandbox", { exact: true }).click();
+    await vi.waitFor(() =>
+      expect(router.state.location.href).toContain("/sandboxes?sandbox=quiet-otter"),
+    );
+    await act(async () => {
+      await router.navigate({ to: "/settings/connections" });
+    });
+    await expect.element(wake).toBeVisible();
+    await openChat();
+    await wake.click();
+    await vi.waitFor(() => expect(ensure).toHaveBeenCalledTimes(1));
+    expect(ensure.mock.calls[0]?.[0]).toMatchObject({ mode: "existing", name: "quiet-otter" });
+    await expect.element(page.getByRole("button", { name: "Waking…" })).toBeDisabled();
+    setup.resolve();
+    await vi.waitFor(() =>
+      expect(
+        appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.get(environmentId)
+          ?.enabled,
+      ).toBe(true),
+    );
+  } finally {
+    setup.resolve();
+    await act(async () => {
+      await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
+    });
+  }
 });
 
 it("sends the draft to a new sandbox in the background before setup finishes", async () => {

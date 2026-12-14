@@ -8,21 +8,17 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react-native";
 
-import * as Dialog from "../../components/ui/Dialog";
 import { environmentCatalog } from "../../connection/catalog";
 import { m } from "../../i18n/messages";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { mobilePreferencesAtom, sandboxDisplayName } from "../../state/preferences";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import {
-  dismissSandboxOperation,
   invalidateSandboxStatus,
   isDeletedSandboxEnvironment,
   isDeletedSandboxEnvironmentAtom,
   liveSandboxNamesByEnvironmentIdAtom,
   liveSandboxProfilesByEnvironmentIdAtom,
-  openSandbox,
-  sandboxOperationAtom,
   sandboxStatusAtom,
   wakeExistingSandboxEnvironment,
 } from "../../state/sandbox";
@@ -216,33 +212,4 @@ export async function wakeSandboxEnvironmentForUnsettle(
       message: thrownErrorMessage(error, m) ?? m(msg("Could not start or connect to the sandbox.")),
     };
   }
-}
-
-/**
- * Wakes the sandbox behind a saved environment, through a connected host or the control plane
- * itself, and reconnects it. A sandbox that went to sleep cannot be reached by retrying its own
- * connection. False when the environment is not a known sandbox or nothing can wake it.
- */
-export async function wakeSandboxEnvironment(environmentId: EnvironmentId): Promise<boolean> {
-  const target = resolveWakeableSandboxTarget(environmentId);
-  if (target === null) return false;
-  const workspace = await openSandbox({
-    hostEnvironmentId: target.hostEnvironmentId,
-    rpcInput: {
-      mode: "existing",
-      name: target.sandboxName,
-      ...(target.sandboxProfile ? { profile: target.sandboxProfile } : {}),
-    },
-  });
-  if (workspace !== null) return true;
-  // Away from the Sandboxes page nothing shows the failed operation, so say it here.
-  const operation = appAtomRegistry.get(sandboxOperationAtom);
-  if (operation?.phase === "failed" && operation.sandboxName === target.sandboxName) {
-    Dialog.alert(
-      m(msg`Could not wake ${{ sandbox: sandboxDisplayName(target.sandboxName) }}`),
-      operation.message,
-    );
-    dismissSandboxOperation();
-  }
-  return false;
 }

@@ -1,3 +1,4 @@
+import { SandboxConnectionActions } from "../sandbox/SandboxConnectionActions";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
@@ -621,20 +622,14 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
   const sandboxWake = useSandboxEnvironmentWake(environment.environmentId);
   const { phase } = environment.connection;
-  if (!environment.entry.enabled || phase === "connected" || phase === "unsupported") return null;
+  if (phase === "connected") return null;
+  if (!environment.entry.enabled || phase === "unsupported") {
+    return <SandboxConnectionActions sandbox={sandboxWake} />;
+  }
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span className="text-muted-foreground">{savedBackendStatus(environment, m).text}</span>
-      {sandboxWake.canWake ? (
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={sandboxWake.isWaking}
-          onClick={() => void sandboxWake.wake()}
-        >
-          {sandboxWake.isWaking ? gt`Waking…` : gt`Wake sandbox`}
-        </Button>
-      ) : null}
+      <SandboxConnectionActions sandbox={sandboxWake} />
       <Button
         size="xs"
         variant="outline"

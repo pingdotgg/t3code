@@ -1,3 +1,4 @@
+import { SandboxConnectionActions } from "./SandboxConnectionActions.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
@@ -462,6 +463,7 @@ export function ConnectionEnvironmentRow(props: {
         ) : null}
       </View>
 
+      <SandboxConnectionActions environmentId={environmentId} />
       {props.expanded ? (
         <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 16 }}>
           {status.diagnosis === null ? null : (
@@ -637,22 +639,30 @@ function ConnectedCloudRow(props: {
         );
   const open = props.onOpen;
   return (
-    <CloudRowShell
-      label={catalogEntryDisplayLabel(presentation.entry, script)}
-      machine={resolveEnvironmentMachineKind(presentation.serverConfig)}
-      phase={live ? connection.phase : "available"}
-      statusText={statusText}
-      failed={
-        live && connection.error !== null && connection.phase !== "unsupported" && !awaitingApproval
-      }
-      traceId={status.enabled ? connection.traceId : null}
-      value={status.enabled}
-      disabled={status.unsupported && !status.canRetry}
-      onValueChange={(enabled) => setEnvironmentEnabled(environmentId, enabled)}
-      pinned={presentation.entry.pinned === true}
-      onTogglePinned={() => setEnvironmentPinned(environmentId, presentation.entry.pinned !== true)}
-      {...(open === undefined ? {} : { onOpen: () => open(environmentId), opensDetails: true })}
-    />
+    <>
+      <CloudRowShell
+        label={catalogEntryDisplayLabel(presentation.entry, script)}
+        machine={resolveEnvironmentMachineKind(presentation.serverConfig)}
+        phase={live ? connection.phase : "available"}
+        statusText={statusText}
+        failed={
+          live &&
+          connection.error !== null &&
+          connection.phase !== "unsupported" &&
+          !awaitingApproval
+        }
+        traceId={status.enabled ? connection.traceId : null}
+        value={status.enabled}
+        disabled={status.unsupported && !status.canRetry}
+        onValueChange={(enabled) => setEnvironmentEnabled(environmentId, enabled)}
+        pinned={presentation.entry.pinned === true}
+        onTogglePinned={() =>
+          setEnvironmentPinned(environmentId, presentation.entry.pinned !== true)
+        }
+        {...(open === undefined ? {} : { onOpen: () => open(environmentId), opensDetails: true })}
+      />
+      <SandboxConnectionActions environmentId={environmentId} />
+    </>
   );
 }
 

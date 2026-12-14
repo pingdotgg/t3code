@@ -81,6 +81,9 @@ vi.mock("../state/entities", () => ({
 }));
 vi.mock("../state/sandbox", () => ({
   canWakeSandboxEnvironment: () => state.canWakeSandbox,
+  readDisconnectedSandbox: () =>
+    state.canWakeSandbox ? { name: "quiet-otter", canWake: true, isWaking: false } : null,
+  wakeDisconnectedSandbox: async (id: string, name: string) => recordEffect(`wake:${id}:${name}`),
   isDeletedSandboxEnvironment: () => state.isDeletedSandbox,
 }));
 vi.mock("../state/threadWorkspace", () => ({
@@ -225,13 +228,17 @@ describe("thread menu permissions", () => {
     expect(state.effects).toEqual([]);
   });
 
-  it("offers Un-settle thread for a settled thread on a sleeping wakeable sandbox without loaded config", () => {
+  it("offers Un-settle and wakes a sleeping sandbox without a live thread session", async () => {
     state.configLoaded = false;
     state.settledOverride = "settled";
     state.canWakeSandbox = true;
+    state.show.mockResolvedValueOnce("wake-sandbox");
     createMenu().openMenu(position);
     const items = state.show.mock.calls[0]![0];
     expect(items.some((item) => item.id === "unsettle")).toBe(true);
+    expect(items.find((item) => item.id === "wake-sandbox")?.disabled).toBe(false);
+    await state.completed.promise;
+    expect(state.effects).toEqual(["wake:secondary:quiet-otter"]);
   });
 
   it("enables and runs archive and delete on deleted sandboxes without operate scope", async () => {

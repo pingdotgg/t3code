@@ -169,6 +169,8 @@ import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import {
   canWakeSandboxEnvironment,
+  readDisconnectedSandbox,
+  wakeDisconnectedSandbox,
   isDeletedSandboxEnvironment,
   type SandboxSleepStateSnapshot,
   useSandboxEnvironmentIds,
@@ -3311,9 +3313,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
+        const disconnectedSandbox = readDisconnectedSandbox(threadRef.environmentId);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildSidebarThreadMenuItems({
+              disconnectedSandbox,
               canOperate: readEnvironmentScope(
                 threadRef.environmentId,
                 AuthOrchestrationOperateScope,
@@ -3439,6 +3443,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "move-workspace":
             openThreadWorkspaceDialog(threadRef, "project");
+            return;
+          case "wake-sandbox":
+            if (disconnectedSandbox)
+              void wakeDisconnectedSandbox(threadRef.environmentId, disconnectedSandbox.name);
+            return;
+          case "manage-sandbox":
+            if (disconnectedSandbox)
+              void router.navigate({
+                to: "/sandboxes",
+                search: { sandbox: disconnectedSandbox.name },
+              });
             return;
           case "move-to-new-sandbox":
             readQuickThreadMoveActions(threadRef).moveToNewSandbox();

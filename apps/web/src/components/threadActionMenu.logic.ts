@@ -5,6 +5,8 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
+  | "wake-sandbox"
+  | "manage-sandbox"
   | "find"
   | "popout"
   | "new-thread-on-branch"
@@ -105,6 +107,7 @@ export function buildDraftActionMenuItems(
 
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
+  readonly disconnectedSandbox?: { readonly canWake: boolean; readonly isWaking: boolean } | null;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
@@ -170,6 +173,8 @@ export type SidebarThreadMenuState = Omit<
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
+    "wake-sandbox",
+    "manage-sandbox",
     "find",
     "organize",
     "hand-off",
@@ -372,6 +377,25 @@ function lockForReadOnly(
   });
 }
 
+function sandboxMenuItems(
+  sandbox: ThreadActionMenuState["disconnectedSandbox"],
+  resolve: MessageResolver,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  if (!sandbox) return [];
+  return [
+    ...(sandbox.canWake || sandbox.isWaking
+      ? [
+          {
+            id: "wake-sandbox" as const,
+            label: sandbox.isWaking ? resolve(msg("Waking…")) : resolve(msg("Wake sandbox")),
+            disabled: sandbox.isWaking,
+          },
+        ]
+      : []),
+    { id: "manage-sandbox", label: resolve(msg("Manage sandbox")) },
+  ];
+}
+
 /**
  * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
  * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
@@ -471,6 +495,7 @@ export function buildSidebarThreadMenuItems(
       : []),
   ];
   const groupedItems = joinMenuGroups([
+    sandboxMenuItems(state.disconnectedSandbox, resolve),
     status,
     [
       {
@@ -558,6 +583,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...sandboxMenuItems(state.disconnectedSandbox, resolve),
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
       : []),

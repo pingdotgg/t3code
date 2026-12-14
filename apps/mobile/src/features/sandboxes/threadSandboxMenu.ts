@@ -1,3 +1,4 @@
+import { canWakeDisconnectedSandbox } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { MenuAction } from "@react-native-menu/menu";
 import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -27,19 +28,18 @@ export const threadSandboxAtom = Atom.family((environmentId: EnvironmentId | nul
     const name = get(sandboxNameForEnvironmentAtom(environmentId));
     if (!name) return null;
     const target = get(wakeableSandboxTargetAtom(environmentId));
-    const connected =
-      get(environmentPresentations.presentationAtom(environmentId))?.connection.phase ===
-      "connected";
+    const connection = get(environmentPresentations.presentationAtom(environmentId))?.connection;
     const direct = isControlPlaneSandboxHost(target?.hostEnvironmentId);
     const signedOut = direct && !get(controlPlaneSignedInAtom);
     const canWake =
-      !connected &&
+      canWakeDisconnectedSandbox(connection) &&
       target !== null &&
       !signedOut &&
       (direct || get(sandboxEnvironment.ensure.permissionAtom(target.hostEnvironmentId)));
     return {
       name,
       label: displaySandboxName(name, get(sandboxNameScriptAtom)),
+      disconnected: connection?.phase !== "connected",
       canShowDetails: target !== null && !signedOut,
       canWake,
       waking: get(wakingAtom(environmentId)),
@@ -73,7 +73,8 @@ export function threadSandboxMenuActions(
 
 export async function wakeThreadSandbox(environmentId: EnvironmentId) {
   const sandbox = appAtomRegistry.get(threadSandboxAtom(environmentId));
-  if (!sandbox?.canWake || sandbox.waking) return;
+  if (sandbox?.waking) return true;
+  if (!sandbox?.canWake) return false;
   appAtomRegistry.set(wakingAtom(environmentId), true);
   try {
     const result = await wakeSandboxEnvironmentForUnsettle(environmentId);
@@ -85,6 +86,7 @@ export async function wakeThreadSandbox(environmentId: EnvironmentId) {
           : m(msg("Could not start or connect to the sandbox.")),
       );
     }
+    return result.status === "woken" || result.status === "already-awake";
   } finally {
     appAtomRegistry.set(wakingAtom(environmentId), false);
   }

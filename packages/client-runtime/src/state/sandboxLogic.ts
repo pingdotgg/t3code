@@ -17,6 +17,18 @@ import * as Option from "effect/Option";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import type { EnvironmentConnectionPresentation } from "../connection/presentation.ts";
 
+/** A saved sandbox can be woken before its own connection or session exists. */
+export function canWakeDisconnectedSandbox(
+  connection: EnvironmentConnectionPresentation | null | undefined,
+): boolean {
+  return (
+    connection?.phase !== "connected" &&
+    connection?.phase !== "unsupported" &&
+    connection?.phase !== "offline" &&
+    !connection?.awaitingApproval
+  );
+}
+
 const SANDBOX_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 const MAX_SANDBOX_NAME_LENGTH = 31;
 

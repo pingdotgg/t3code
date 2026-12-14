@@ -1,7 +1,5 @@
 import { EnvironmentId, type PeerLinkSummary } from "@t3tools/contracts";
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import * as DateTime from "effect/DateTime";
-import { Option } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -16,39 +14,6 @@ import {
 } from "./environmentsMap.logic";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
-// One linked machine on the map, so a search can reach a node that is not this browser.
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironments: () => ({
-    isReady: true,
-    networkStatus: "online" as const,
-    environments: [
-      {
-        environmentId: EnvironmentId.make("desk"),
-        label: "Desk",
-        displayLabel: "Desk",
-        displayUrl: "http://localhost:12345",
-        relayManaged: false,
-        pinned: false,
-        entry: {
-          target: new PrimaryConnectionTarget({
-            environmentId: EnvironmentId.make("desk"),
-            label: "Desk",
-            httpBaseUrl: "http://localhost:12345",
-            wsBaseUrl: "ws://localhost:12345/ws",
-          }),
-          profile: Option.none(),
-          enabled: true,
-        },
-        connection: { phase: "connected", error: null, traceId: null },
-        refusedRouteIds: [],
-        serverConfig: null,
-      },
-    ],
-    presentationById: new Map(),
-  }),
-}));
-
 const linkedAt = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
 const hubLinks: ReadonlyArray<PeerLinkSummary> = Array.from({ length: 10 }, (_, index) => ({
   environmentId: EnvironmentId.make(`vm-${index + 1}`),

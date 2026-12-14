@@ -1,3 +1,4 @@
+import { SandboxConnectionActions } from "../sandbox/SandboxConnectionActions";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import {
@@ -369,8 +370,6 @@ export function SavedBackendListRow({
               attempt={connectionState.attempt}
               expanded={diagnosisOpen}
               onToggle={() => setDiagnosisOpen((open) => !open)}
-              onWakeSandbox={sandboxWake.canWake ? () => void sandboxWake.wake() : null}
-              wakingSandbox={sandboxWake.isWaking}
             />
           ) : null}
           {serverUpdateState.status !== "idle" ? (
@@ -382,14 +381,20 @@ export function SavedBackendListRow({
       }
       detail={
         <>
+          {!isConnected &&
+          !resumingServerUpdate &&
+          sandboxWake.isSandbox &&
+          sandboxWake.sleepState !== "deleted" ? (
+            <div className="mt-2">
+              <SandboxConnectionActions sandbox={sandboxWake} />
+            </div>
+          ) : null}
           {diagnosis && diagnosisOpen ? (
             <ConnectionDiagnosisPanel
               hostLabel={environment.displayLabel}
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
               onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
-              onWakeSandbox={sandboxWake.canWake ? () => void sandboxWake.wake() : null}
-              wakingSandbox={sandboxWake.isWaking}
             />
           ) : null}
           {routesOpen && (
@@ -528,7 +533,7 @@ export function SavedBackendListRow({
               <T>Copy MCP URL</T>
             </MenuItem>
           ) : null}
-          {sandboxWake.canWake && (!isConnected || sandboxWake.sleepState === "asleep") ? (
+          {sandboxWake.canWake ? (
             <MenuItem disabled={sandboxWake.isWaking} onClick={() => void sandboxWake.wake()}>
               <PlayIcon />
               {sandboxWake.isWaking ? gt`Waking sandbox…` : gt`Wake sandbox`}

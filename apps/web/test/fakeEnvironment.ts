@@ -398,7 +398,8 @@ const json = (body: unknown, status = 200) =>
 // Keyed by thread id: a live thread subscription's queue, for pushing events to it.
 const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
 let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null = null;
-let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | null = null;
+// A sandbox and its host can subscribe at once. Disconnecting one leaves the other live.
+const shellSubscribers = new Set<Queue.Queue<OrchestrationV2ShellStreamItem>>();
 let threads: ReadonlyArray<FakeThread> = [];
 let dispatched: OrchestrationV2Command[] = [];
 let acceptCommands = false;
@@ -428,9 +429,9 @@ const publishSnapshots = () => {
   for (const subscriber of configSubscribers) {
     Effect.runSync(Queue.offer(subscriber, configSnapshot()));
   }
-  if (shellSubscriber !== null) {
-    sequence += 1;
-    Effect.runSync(Queue.offerAll(shellSubscriber, [shellSnapshot(), { kind: "synchronized" }]));
+  if (shellSubscribers.size > 0) sequence += 1;
+  for (const subscriber of shellSubscribers) {
+    Effect.runSync(Queue.offerAll(subscriber, [shellSnapshot(), { kind: "synchronized" }]));
   }
 };
 const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
@@ -463,7 +464,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     Effect.suspend(() => {
       dispatched.push(command);
       if (acceptCommands && !holdCommand(command)) {
-        if (command.type !== "thread.fork" || !command.sideChat || shellSubscriber === null)
+        if (command.type !== "thread.fork" || !command.sideChat || shellSubscribers.size === 0)
           return Effect.succeed({ sequence: sequence + 1 });
         const fork: FakeThread = {
           id: command.targetThreadId,
@@ -474,12 +475,17 @@ const handlers: Record<string, (input: never) => unknown> = {
         };
         threads = [...threads, fork];
         sequence += 1;
-        return Queue.offer(shellSubscriber, {
-          kind: "thread.updated",
-          sequence,
-          location: "active",
-          thread: shellOf(fork),
-        }).pipe(Effect.as({ sequence }));
+        return Effect.forEach(
+          shellSubscribers,
+          (subscriber) =>
+            Queue.offer(subscriber, {
+              kind: "thread.updated",
+              sequence,
+              location: "active",
+              thread: shellOf(fork),
+            }),
+          { discard: true },
+        ).pipe(Effect.as({ sequence }));
       }
       const reply = Deferred.makeUnsafe<never, OrchestrationV2DispatchCommandError>();
       pendingDispatches.push({ command, reply });
@@ -496,9 +502,9 @@ const handlers: Record<string, (input: never) => unknown> = {
     subscribe<OrchestrationV2ShellStreamItem>(
       [shellSnapshot(), { kind: "synchronized" }],
       (queue) => {
-        shellSubscriber = queue;
+        shellSubscribers.add(queue);
         return () => {
-          if (shellSubscriber === queue) shellSubscriber = null;
+          shellSubscribers.delete(queue);
         };
       },
     ),

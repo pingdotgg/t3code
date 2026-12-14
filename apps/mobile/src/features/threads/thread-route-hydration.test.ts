@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { reopenedThreadOutcome, threadRouteIsHydrating } from "./thread-route-hydration";
+import {
+  threadRouteConnectionWait,
+  reopenedThreadOutcome,
+  threadRouteIsHydrating,
+} from "./thread-route-hydration";
 
 const settled = {
   isLoadingConnections: false,
@@ -14,6 +18,16 @@ const settled = {
 };
 
 describe("threadRouteIsHydrating", () => {
+  it("offers recovery when an uncached environment stops reconnecting", () => {
+    const route = { environmentActive: true, detailStatus: "empty" as const };
+    expect(threadRouteConnectionWait({ ...route, connectionState: "connecting" })).toBe(
+      "connecting",
+    );
+    for (const connectionState of ["reconnecting", "available", "error"] as const) {
+      expect(threadRouteConnectionWait({ ...route, connectionState })).toBe("unreachable");
+    }
+  });
+
   it("waits for shell and thread detail hydration", () => {
     expect(threadRouteIsHydrating({ ...settled, shellStatus: "synchronizing" })).toBe(true);
     expect(threadRouteIsHydrating({ ...settled, shellStatus: "empty" })).toBe(true);

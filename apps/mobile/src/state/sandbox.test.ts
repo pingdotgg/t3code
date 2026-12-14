@@ -1,3 +1,4 @@
+import { m } from "../i18n/messages";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ProjectId, type SandboxEnsureEvent, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -8,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
   session: null as null | { token: string; accessToken?: string },
   hostSleep: vi.fn(),
+  setEnabled: vi.fn(),
   hostRemove: vi.fn(),
   hostStatusAtom: { host: "status" },
   registry: null as unknown,
@@ -107,6 +109,15 @@ vi.mock("../connection/catalog", async () => {
   return {
     environmentCatalog: {
       catalogValueAtom: mocks.catalogAtom,
+      setEnabled: {
+        label: "enable",
+        run: (_registry: unknown, input: { environmentId: EnvironmentId; enabled: boolean }) =>
+          E.sync(() => {
+            mocks.setEnabled(input);
+            mocks.presentations.set(input.environmentId, { connection: { phase: "connected" } });
+            registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+          }),
+      },
       remove: {
         label: "remove",
         run: (_registry: unknown, environmentId: EnvironmentId) =>
@@ -134,13 +145,29 @@ vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "c0ffee00-0000-4000-8000-000000000000" }));
 vi.mock("./entities", () => ({ waitForProject: vi.fn() }));
 vi.mock("./projects", () => ({ environmentProjects: {}, projectEnvironment: {} }));
-vi.mock("./relay", () => ({ relayEnvironmentDiscovery: {} }));
-vi.mock("./server", () => ({ serverEnvironment: {} }));
-vi.mock("./session", () => ({ environmentSession: {}, sessionHasScope: () => true }));
+vi.mock("./relay", async () => {
+  const E = await import("effect/Effect");
+  return { relayEnvironmentDiscovery: { refresh: { label: "refresh", run: () => E.void } } };
+});
+vi.mock("./server", async () => {
+  const { Atom: A } = await import("effect/reactivity");
+  return {
+    environmentServerConfigsAtom: A.make(new Map()),
+    serverEnvironment: { configValueAtom: () => A.make({}) },
+  };
+});
+vi.mock("./session", async () => {
+  const { Atom: A } = await import("effect/reactivity");
+  return {
+    environmentSession: { sessionStateAtom: () => A.make({}) },
+    sessionHasScope: () => true,
+  };
+});
 vi.mock("./shell", async () => {
   const { Atom: A } = await import("effect/reactivity");
   return {
     environmentShell: {
+      statusAtom: () => A.make("live"),
       stateValueAtom: (environmentId: EnvironmentId) =>
         A.make(() => ({
           snapshot: mocks.shellSnapshots.has(environmentId)
@@ -172,7 +199,11 @@ import {
   signOutOfControlPlane,
   streamSandboxEnsure,
 } from "./sandbox";
-import { threadSandboxAtom } from "../features/sandboxes/threadSandboxMenu";
+import {
+  threadSandboxAtom,
+  threadSandboxMenuActions,
+  wakeThreadSandbox,
+} from "../features/sandboxes/threadSandboxMenu";
 import { resolveWakeableSandboxTarget } from "../features/sandboxes/wakeSandboxEnvironment";
 import { CONTROL_PLANE_SANDBOX_HOST } from "./sandbox-host";
 
@@ -207,6 +238,7 @@ describe("sandboxes in direct mode", () => {
     const { AsyncResult: R } = await import("effect/reactivity");
     mocks.fetch.mockReset();
     mocks.hostSleep.mockReset();
+    mocks.setEnabled.mockReset();
     mocks.hostRemove.mockReset();
     mocks.session = { token: "id-token", accessToken: "access-token" };
     mocks.preferences = { sandboxControlPlaneUrl: "https://sbx.example.com/" };
@@ -314,6 +346,47 @@ describe("sandboxes in direct mode", () => {
     expect(registry().get(menu)?.canWake).toBe(false);
   });
 
+  it.each([
+    ["available", false, true],
+    ["error", false, true],
+    ["reconnecting", false, true],
+    ["connecting", true, false],
+    ["connected", false, false],
+    ["offline", false, false],
+    ["unsupported", false, false],
+  ] as const)(
+    "keeps sandbox controls independent of the thread session in %s",
+    async (phase, awaitingApproval, canWake) => {
+      const { AsyncResult: R } = await import("effect/reactivity");
+      const id = EnvironmentId.make(`saved-${phase}`);
+      const entry = {
+        enabled: phase !== "available",
+        profile: Option.none(),
+        alternateRoutes: [],
+        target: { _tag: "RelayConnectionTarget", environmentId: id, label: "Custom Label" },
+      };
+      mocks.catalogEntries.set(id, entry);
+      mocks.presentations.set(id, { entry, connection: { phase, awaitingApproval } });
+      registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+      registry().set(
+        mocks.preferencesAtom,
+        R.success({ ...mocks.preferences, sandboxEnvironments: { [id]: "quiet-otter" } }),
+      );
+      await vi.waitFor(() => expect(registry().get(controlPlaneSignedInAtom)).toBe(true));
+      const sandbox = registry().get(threadSandboxAtom(id));
+      expect(sandbox).toMatchObject({
+        name: "quiet-otter",
+        disconnected: phase !== "connected",
+        canWake,
+        canShowDetails: true,
+      });
+      expect(threadSandboxMenuActions(sandbox, m).map((item) => item.id)).toEqual(
+        canWake ? ["wake-sandbox", "manage-sandbox"] : ["manage-sandbox"],
+      );
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    },
+  );
+
   it("sends the access token beside the ID token", async () => {
     mocks.fetch.mockResolvedValue(streamed([{ exit: 0 }]));
     await runAtomCommand(registry(), sandboxHostCommands.sleep, {
@@ -369,6 +442,49 @@ describe("sandboxes in direct mode", () => {
       "Bearer id-token",
       ["up", "api", "--no-open", "--json"],
     ]);
+  });
+
+  it("wakes a switched-off sandbox once and enables its saved relay without opening another workspace", async () => {
+    const id = EnvironmentId.make("env-api");
+    const entry = {
+      enabled: false,
+      profile: Option.none(),
+      alternateRoutes: [],
+      target: { _tag: "RelayConnectionTarget", environmentId: id, label: "sbx api" },
+    };
+    mocks.catalogEntries.set(id, entry);
+    mocks.presentations.set(id, { entry, connection: { phase: "available" } });
+    mocks.shellSnapshots.set(id, { threads: [], archivedThreads: [] });
+    registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+    await vi.waitFor(() => expect(registry().get(threadSandboxAtom(id))?.canWake).toBe(true));
+    mocks.fetch.mockImplementation(async (url: string, init: RequestInit) =>
+      url.endsWith("/v1/run")
+        ? streamed([
+            { out: '{"sandbox":{"workdir":"/work/api","s3EnvironmentId":"env-api"}}' },
+            { exit: 0 },
+          ])
+        : String(init.body).includes('"profile","ls"')
+          ? called(0, JSON.stringify({ defaultProfile: "team", profiles: [{ name: "team" }] }))
+          : called(
+              0,
+              JSON.stringify([
+                { name: "api", profile: "team", status: "asleep", s3EnvironmentId: id },
+              ]),
+            ),
+    );
+    const wake = wakeThreadSandbox(id);
+    expect(registry().get(threadSandboxAtom(id))?.waking).toBe(true);
+    await wakeThreadSandbox(id);
+    expect(await wake).toBe(true);
+    expect(asked().filter(([path]) => path === "/v1/run")).toEqual([
+      ["/v1/run", "Bearer id-token", ["up", "api", "--no-open", "--json"]],
+    ]);
+    expect(mocks.setEnabled).toHaveBeenCalledExactlyOnceWith({ environmentId: id, enabled: true });
+    expect(registry().get(threadSandboxAtom(id))).toMatchObject({
+      waking: false,
+      canWake: false,
+      disconnected: false,
+    });
   });
 
   it("records deleted sandboxes when only archived threads remain and forgets them when empty", async () => {

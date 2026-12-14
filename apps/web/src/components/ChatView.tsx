@@ -1,3 +1,4 @@
+import { canWakeDisconnectedSandbox } from "@t3tools/client-runtime/state/sandbox-logic";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart, T } from "gt-react";
@@ -459,6 +460,7 @@ import {
   useSandboxEnvironmentIds,
   useSandboxHostEnvironmentId,
   useSandboxSleepStates,
+  useCanEnsureSandbox,
 } from "../state/sandbox";
 import {
   enrichProviderModelsFromPeers,
@@ -3031,7 +3033,10 @@ export default function ChatView(props: ChatViewProps) {
     onDiffPanelOpen,
   });
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
+  const canEnsureSandbox = useCanEnsureSandbox(resolvedSandboxHostEnvironmentId);
   const canWakeActiveSandbox =
+    canEnsureSandbox &&
+    (!activeEnvironmentUnavailable || canWakeDisconnectedSandbox(activeEnvironment?.connection)) &&
     isActiveSandboxEnvironment &&
     activeThread !== undefined &&
     activeSandboxName !== null &&

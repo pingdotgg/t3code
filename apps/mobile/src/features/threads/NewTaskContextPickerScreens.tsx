@@ -1,3 +1,4 @@
+import { SandboxConnectionActions } from "../sandboxes/SandboxConnectionActions";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
@@ -162,6 +163,7 @@ function EnvironmentPickerRow(props: {
               </T>
             </Text>
           ) : null}
+          <SandboxConnectionActions environmentId={props.environmentId} />
           {connection?.phase !== "connected" ? (
             <Button
               label={gt`Reconnect now`}

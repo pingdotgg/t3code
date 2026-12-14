@@ -32,6 +32,23 @@ const baseState: ThreadActionMenuState = {
 };
 
 describe("buildThreadActionMenuItems", () => {
+  it("permits sandbox recovery without granting thread operations", () => {
+    const state = {
+      ...baseState,
+      canOperate: false,
+      disconnectedSandbox: { canWake: true, isWaking: false },
+    };
+    for (const items of [
+      buildThreadActionMenuItems(state),
+      buildSidebarThreadMenuItems({ ...state, confirmsDelete: true }),
+    ]) {
+      expect(items.filter((item) => !item.disabled).map((item) => item.id)).toEqual(
+        expect.arrayContaining(["wake-sandbox", "manage-sandbox"]),
+      );
+      expect(items.find((item) => item.id === "rename")?.disabled).toBe(true);
+    }
+  });
+
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",
     (reversed) => {

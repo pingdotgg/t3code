@@ -776,7 +776,9 @@ async function executeConnectAllSandboxesFlow(input: {
 
 export function SandboxesPage({
   mode = "page",
+  initialSearch = "",
 }: {
+  readonly initialSearch?: string;
   readonly mode?: "page" | "panel";
 } = {}) {
   const gt = useGT();
@@ -840,7 +842,7 @@ export function SandboxesPage({
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [profileFilter, setProfileFilter] = useState<string>("__all__");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [sleepingSandboxesOpen, setSleepingSandboxesOpen] = useState(false);
   const [sleepingSandboxesToggledQuery, setSleepingSandboxesToggledQuery] = useState<string | null>(
     null,
@@ -958,6 +960,7 @@ export function SandboxesPage({
     if (statusFilter !== "all" && sandbox.status !== statusFilter) return false;
     if (profileFilter !== "__all__" && sandbox.profile !== profileFilter) return false;
     if (!normalizedQuery) return true;
+    if (initialSearch && searchQuery === initialSearch) return sandbox.name === initialSearch;
     const connectedChats = connectedChatsBySandboxName.get(sandbox.name) ?? [];
     return (
       sandbox.name.toLowerCase().includes(normalizedQuery) ||

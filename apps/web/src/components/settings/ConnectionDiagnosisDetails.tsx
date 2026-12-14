@@ -95,18 +95,13 @@ export function ConnectionDiagnosisSummary({
   attempt,
   expanded,
   onToggle,
-  onWakeSandbox = null,
-  wakingSandbox = false,
 }: {
   readonly diagnosis: ConnectionDiagnosis;
   readonly retryAt: number | null;
   readonly attempt: number;
   readonly expanded: boolean;
   readonly onToggle: () => void;
-  readonly onWakeSandbox?: (() => void) | null;
-  readonly wakingSandbox?: boolean;
 }) {
-  const gt = useGT();
   return (
     <div className="text-xs">
       <p className="text-destructive">{diagnosis.headline}</p>
@@ -136,17 +131,6 @@ export function ConnectionDiagnosisSummary({
             )}
           />
         </button>
-        {onWakeSandbox ? (
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            disabled={wakingSandbox}
-            onClick={onWakeSandbox}
-          >
-            {wakingSandbox ? gt`Waking…` : gt`Wake sandbox`}
-          </Button>
-        ) : null}
       </div>
     </div>
   );
@@ -158,15 +142,11 @@ export function ConnectionDiagnosisPanel({
   diagnosis,
   onRetry,
   onAddRoute,
-  onWakeSandbox = null,
-  wakingSandbox = false,
 }: {
   readonly hostLabel: string;
   readonly diagnosis: ConnectionDiagnosis;
   readonly onRetry: () => void;
   readonly onAddRoute: (() => void) | null;
-  readonly onWakeSandbox?: (() => void) | null;
-  readonly wakingSandbox?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -233,17 +213,6 @@ export function ConnectionDiagnosisPanel({
         ))}
       </dl>
       <div className="flex flex-wrap gap-2">
-        {onWakeSandbox ? (
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            disabled={wakingSandbox}
-            onClick={onWakeSandbox}
-          >
-            {wakingSandbox ? gt`Waking…` : gt`Wake sandbox`}
-          </Button>
-        ) : null}
         <Button type="button" size="xs" variant="outline" onClick={onRetry}>
           <T>Retry now</T>
         </Button>

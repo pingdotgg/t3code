@@ -1,3 +1,4 @@
+import { SandboxConnectionActions } from "../settings/SandboxConnectionActions.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
@@ -143,6 +144,7 @@ function EnvironmentRow(props: {
               {m(msg`Next reconnect at ${{ time: new Date(state.retryAt).toLocaleTimeString() }}`)}
             </Text>
           ) : null}
+          <SandboxConnectionActions environmentId={props.environmentId} />
           {connection?.phase === "connected" ? null : (
             <Button
               label={m(msg("Reconnect now"))}

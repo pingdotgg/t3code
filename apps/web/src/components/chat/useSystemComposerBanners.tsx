@@ -1,3 +1,4 @@
+import { ManageSandboxButton } from "../sandbox/SandboxConnectionActions";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -209,6 +210,10 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
           <T>Disconnect server</T>
         </Button>
       ) : undefined;
+    const manageSandboxAction =
+      activeSandboxName && activeSandboxSleepState !== "deleted" ? (
+        <ManageSandboxButton name={activeSandboxName} />
+      ) : null;
     const environmentReconnecting =
       unavailableConnection !== null &&
       (unavailableConnection.phase === "connecting" ||
@@ -241,13 +246,14 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
             ? gt`Paused mid-turn when the sandbox slept. Wake it to resume or send a message.`
             : gt`Send a message to wake it automatically, or wake it now.`,
         actions:
-          onWakeActiveSandbox || disconnectAction ? (
+          onWakeActiveSandbox || manageSandboxAction || disconnectAction ? (
             <>
               {onWakeActiveSandbox ? (
                 <Button size="xs" variant="outline" onClick={onWakeActiveSandbox}>
                   {gt`Wake sandbox`}
                 </Button>
               ) : null}
+              {manageSandboxAction}
               {disconnectAction}
             </>
           ) : undefined,
@@ -265,6 +271,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         title: activeSandboxDisplayName
           ? gt`Waking sandbox ${{ sandbox: activeSandboxDisplayName }}…`
           : gt`Waking sandbox…`,
+        actions: manageSandboxAction,
       });
     } else if (
       !sandboxDispatchBusy &&
@@ -312,6 +319,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
                 {gt`Wake sandbox`}
               </Button>
             ) : null}
+            {manageSandboxAction}
             {disconnectAction}
             <Button
               size="xs"

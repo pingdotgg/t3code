@@ -934,6 +934,7 @@ function ThreadTerminal(props: {
         >
           {!isEnvironmentReady ? (
             <EnvironmentConnectionNotice
+              environmentId={routeEnvironmentId}
               environmentLabel={
                 environmentDisplayLabel ?? gt({ context: "fallback environment name" })`Environment`
               }
