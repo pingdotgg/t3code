@@ -7,6 +7,7 @@ import {
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
@@ -84,7 +85,13 @@ export const makeFileWriteGuard = Effect.fn("sharedCheckoutGuard.makeFileWriteGu
   read: GetShellSnapshot,
 ) {
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const projects = yield* ProjectService.ProjectService;
+  const taskFolders = yield* TaskFolders.TaskFolders;
+  const physical = (name: string) =>
+    fs
+      .realPath(name)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(name)));
   return Effect.fn("sharedCheckoutGuard.canReplaceFile")(
     function* (target: string) {
       const shell = yield* read({ withUnfinishedWork: true });
@@ -94,6 +101,18 @@ export const makeFileWriteGuard = Effect.fn("sharedCheckoutGuard.makeFileWriteGu
         if (!usesCheckout(thread)) continue;
         if (thread.worktreePath === null) projectIds.add(thread.projectId);
         else roots.add(thread.worktreePath);
+      }
+      for (const worktree of roots) {
+        if (isStrictlyInside(target, worktree)) return false;
+        const task = yield* taskFolders.find(worktree);
+        if (!task) continue;
+        // Sibling checkouts share the task. A plain project also links individual
+        // files into the task, except where a checkout replaces a link.
+        if (isStrictlyInside(target, yield* physical(task.root))) return false;
+        if (task.projectIsWorktree) continue;
+        const child = workspaceRelativeFilePath(target, yield* physical(task.projectRoot));
+        if (child && samePath(target, yield* physical(path.join(task.projectPath, child))))
+          return false;
       }
       if (projectIds.size > 0) {
         for (const project of (yield* projects.snapshot).projects) {
@@ -105,8 +124,7 @@ export const makeFileWriteGuard = Effect.fn("sharedCheckoutGuard.makeFileWriteGu
       }
       for (const root of roots) {
         if (isStrictlyInside(target, root)) return false;
-        const physical = yield* fs.realPath(root).pipe(Effect.orElseSucceed(() => root));
-        if (isStrictlyInside(target, physical)) return false;
+        if (isStrictlyInside(target, yield* physical(root))) return false;
       }
       return true;
     },

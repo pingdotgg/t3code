@@ -54,7 +54,8 @@ import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
-import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
 import { CHECKOUT_REFUSAL } from "./UserFacingErrors.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
@@ -433,6 +434,7 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
+    const taskFolders = yield* TaskFolders.TaskFolders;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -3037,11 +3039,23 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
-          const cwd =
-            thread.worktreePath ??
-            (yield* projects
-              .getById(thread.projectId, { includeDeleted: true })
-              .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
+          // An agent can use a tracked sibling as soon as its session opens.
+          // Task folders can also link back to files in a plain project.
+          const roots = new Set<string>();
+          if (thread.worktreePath !== null) {
+            const task = yield* taskFolders.find(thread.worktreePath);
+            roots.add(task?.root ?? thread.worktreePath);
+            if (task && !task.projectIsWorktree) roots.add(task.projectRoot);
+          } else {
+            const project = yield* projects.getById(thread.projectId, { includeDeleted: true });
+            if (Option.isSome(project)) {
+              const { workspaceRoot, trackedFolders = [] } = project.value;
+              roots.add(workspaceRoot);
+              for (const folder of trackedFolders) {
+                if (!isWithinRoot(path, folder.path, workspaceRoot)) roots.add(folder.path);
+              }
+            }
+          }
           // Settling a turn a restart cut off changes what a start reads, so it starts once more.
           const startSettled = start(input, captureStartingRun).pipe(
             Effect.filterOrElse(
@@ -3050,16 +3064,14 @@ export const layer: Layer.Layer<
             ),
             Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
           );
-          const providerTurn = yield* cwd === undefined
-            ? startSettled
-            : withTurnStartReservation(
-                fileSystem,
-                path,
-                path.resolve(cwd),
-                thread.worktreePath === null
-                  ? startSettled
-                  : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
-              );
+          let reserved =
+            thread.worktreePath === null
+              ? startSettled
+              : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled);
+          for (const root of roots) {
+            reserved = withTurnStartReservation(fileSystem, path, path.resolve(root), reserved);
+          }
+          const providerTurn = yield* reserved;
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
             yield* providerTurn.worktreeSetup;
           } else if (providerTurn !== undefined) {
