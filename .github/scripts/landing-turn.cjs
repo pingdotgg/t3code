@@ -363,6 +363,8 @@ function leaseLine(cwd, sha) {
 }
 
 function readHolder({ cwd, remote, callMs = LEASE_CALL_MS }, sha) {
+  const written = writtenLines.get(`${cwd}\0${sha}`);
+  if (written !== undefined) return JSON.parse(written);
   // A lease commit this lander could not fetch is unknown, not unreadable: it may be another lander's live turn.
   remoteGit(cwd, [...FETCH_OBJECTS, remote, sha], callMs);
   try {
@@ -640,12 +642,20 @@ function tryAcquire({
   return expiresAt > now() ? sha : null;
 }
 
+/**
+ * First lines of the lease commits this process wrote, by clone and commit: a run that renews its own lease reads it
+ * back without fetching what its clone already holds. Each run renews from its latest commit, so a few suffice.
+ */
+const writtenLines = new Map();
+const WRITTEN_LINES_KEPT = 16;
+
 /** A commit of `data` on the empty tree, a child of `parent` when one is given. */
 function landingCommit(cwd, data, parent) {
   const parents = parent ? ["-p", parent] : [];
-  return git(cwd, ["commit-tree", EMPTY_TREE, ...parents, "-F", "-"], {
+  const line = JSON.stringify(data);
+  const sha = git(cwd, ["commit-tree", EMPTY_TREE, ...parents, "-F", "-"], {
     // On stdin: a sync lease's paths outgrow a Windows command line.
-    input: `${JSON.stringify(data)}\n[skip ci]\n`,
+    input: `${line}\n[skip ci]\n`,
     env: {
       GIT_AUTHOR_NAME: "landing-turn",
       GIT_AUTHOR_EMAIL: "landing-turn@localhost",
@@ -653,6 +663,9 @@ function landingCommit(cwd, data, parent) {
       GIT_COMMITTER_EMAIL: "landing-turn@localhost",
     },
   }).stdout;
+  writtenLines.set(`${cwd}\0${sha}`, line);
+  if (writtenLines.size > WRITTEN_LINES_KEPT) writtenLines.delete(writtenLines.keys().next().value);
+  return sha;
 }
 
 /**

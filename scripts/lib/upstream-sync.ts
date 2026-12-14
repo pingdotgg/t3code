@@ -154,8 +154,21 @@ function gitOrThrow(cwd: string, ...args: ReadonlyArray<string>): string {
   return String(gitBytesOrThrow(cwd, ...args)).trim();
 }
 
+// A command reads and writes the state many times; a worktree's Git folder stays put meanwhile.
+const statePaths = new Map<string, string>();
+
 function statePath(worktree: string): string {
-  return gitOrThrow(worktree, "rev-parse", "--path-format=absolute", "--git-path", STATE_FILE);
+  const known = statePaths.get(worktree);
+  if (known !== undefined) return known;
+  const path = gitOrThrow(
+    worktree,
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    STATE_FILE,
+  );
+  statePaths.set(worktree, path);
+  return path;
 }
 
 function readState(worktree: string): SyncState {

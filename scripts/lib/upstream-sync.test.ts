@@ -33,6 +33,13 @@ const notes = (...entries: Array<string>) =>
   entries.map((entry) => `## ${entry}\n\n- ${entry.split(" — ")[1]}\n`).join("\n");
 const later = (minutes: number) => new Date(START.getTime() + minutes * 60_000);
 
+/**
+ * Git processes one test may start, its remote sides included. A slow or loaded machine takes a tenth of a second or
+ * more to start each, so their count is what brings a test near its timeout there. The budget leaves a little headroom
+ * over the heaviest test, so a change that adds Git work to the flows fails here first.
+ */
+const GIT_PROCESSES_PER_TEST = 200;
+
 // Hooks export GIT_DIR and GIT_INDEX_FILE, and user config can sign or ignore fixture files.
 // Git for Windows maps /dev/null to its null device but cannot open NodeOS.devNull (\\.\nul).
 function isolateGit() {
@@ -45,24 +52,44 @@ function isolateGit() {
   vi.stubEnv("GIT_AUTHOR_EMAIL", "fixture@example.invalid");
   vi.stubEnv("GIT_COMMITTER_NAME", "Fixture");
   vi.stubEnv("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
+  // Commits, fetches and pushes would each start `git maintenance`: several hundred processes over this file, which
+  // a loaded machine starts slowly.
+  vi.stubEnv("GIT_CONFIG_COUNT", "1");
+  vi.stubEnv("GIT_CONFIG_KEY_0", "maintenance.auto");
+  vi.stubEnv("GIT_CONFIG_VALUE_0", "false");
+  const traceDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sync-trace-"));
+  const trace = NodePath.join(traceDir, "events");
+  vi.stubEnv("GIT_TRACE2_EVENT", trace);
   onTestFinished(() => {
     vi.unstubAllEnvs();
+    const events = NodeFS.existsSync(trace) ? NodeFS.readFileSync(trace, "utf8") : "";
+    NodeFS.rmSync(traceDir, { recursive: true, force: true });
+    const started = events.split("\n").filter((line) => line.includes('"event":"start"')).length;
+    expect(started, "Git processes the test started").toBeLessThanOrEqual(GIT_PROCESSES_PER_TEST);
   });
 }
 
 const git = (cwd: string, ...args: Array<string>) =>
   NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
-function commitFiles(cwd: string, files: Record<string, string | Buffer>, message: string) {
+function writeFiles(cwd: string, files: Record<string, string | Buffer>) {
   for (const [file, content] of Object.entries(files)) {
     NodeFS.mkdirSync(NodePath.dirname(NodePath.join(cwd, file)), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(cwd, file), content);
   }
+}
+
+function commitFiles(cwd: string, files: Record<string, string | Buffer>, message: string) {
+  writeFiles(cwd, files);
   git(cwd, "add", ".");
   git(cwd, "commit", "-q", "-m", message);
 }
 
-/** origin and upstream share a first commit, with `seed` in it; upstream adds `upstream` (`upstream.txt`) unless `upToDate`. */
+/**
+ * origin and upstream share a first commit, with `seed` in it; upstream adds `upstream` (`upstream.txt`) unless
+ * `upToDate`. Upstream's repository seeds origin, and changes land on main straight in origin's repository: each
+ * process a test starts costs it a tenth of a second or more on a loaded machine.
+ */
 function fixture(
   options: {
     readonly upToDate?: boolean;
@@ -74,12 +101,10 @@ function fixture(
   const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sync-")));
   onTestFinished(() => NodeFS.rmSync(root, { recursive: true, force: true }));
   const path = (name: string) => NodePath.join(root, name);
-  for (const bare of ["origin.git", "upstream.git"]) {
-    git(root, "init", "-q", "--bare", "-b", "main", bare);
-  }
-  git(root, "init", "-q", "-b", "main", "seed");
+  const upstream = path("upstream");
+  git(root, "init", "-q", "-b", "main", "upstream");
   commitFiles(
-    path("seed"),
+    upstream,
     {
       "docs/release-notes.md": notes("2026-11-01 — Old"),
       "shared.txt": "a\n",
@@ -87,14 +112,13 @@ function fixture(
     },
     "A",
   );
-  git(path("seed"), "push", "-q", path("origin.git"), "main");
-  git(path("seed"), "push", "-q", path("upstream.git"), "main");
+  // Git leaves GIT_CONFIG_COUNT out of the receive-pack a local push starts, so origin keeps the setting itself.
+  git(root, "clone", "-q", "--bare", "-c", "maintenance.auto=false", upstream, "origin.git");
   if (options.upToDate !== true) {
-    commitFiles(path("seed"), options.upstream ?? { "upstream.txt": "upstream\n" }, "U");
-    git(path("seed"), "push", "-q", path("upstream.git"), "main");
+    commitFiles(upstream, options.upstream ?? { "upstream.txt": "upstream\n" }, "U");
   }
   git(root, "clone", "-q", path("origin.git"), "checkout");
-  git(path("checkout"), "remote", "add", "upstream", path("upstream.git"));
+  git(path("checkout"), "remote", "add", "upstream", upstream);
   git(
     path("checkout"),
     "worktree",
@@ -105,7 +129,6 @@ function fixture(
     "sync/upstream-x",
     "origin/main",
   );
-  git(root, "clone", "-q", path("origin.git"), "dev");
   const sync = path("sync");
   return {
     sync,
@@ -124,21 +147,28 @@ function fixture(
     /** Upstream gains a commit for each title, before the sync begins. */
     addUpstreamCommits: (...titles: Array<string>) => {
       for (const title of titles) {
-        git(path("seed"), "commit", "-q", "--allow-empty", "-m", title);
+        git(upstream, "commit", "-q", "--allow-empty", "-m", title);
       }
-      git(path("seed"), "push", "-q", path("upstream.git"), "main");
     },
     /** Another change lands on main while the sync runs; `write` adds names a string cannot hold. */
     advanceMain: (files: Record<string, string | Buffer>, write?: (cwd: string) => void) => {
-      git(path("dev"), "pull", "-q", "--ff-only");
-      write?.(path("dev"));
-      commitFiles(path("dev"), files, "elsewhere");
-      git(path("dev"), "push", "-q", "origin", "main");
+      // A work tree of only the change, over an index of main kept beside it: the commit is main plus the change.
+      const change = NodeFS.mkdtempSync(NodePath.join(root, "main-"));
+      writeFiles(change, files);
+      write?.(change);
+      const onMain = (...args: Array<string>) =>
+        NodeChildProcess.execFileSync(
+          "git",
+          [`--git-dir=${path("origin.git")}`, `--work-tree=${change}`, ...args],
+          { cwd: change, env: { ...process.env, GIT_INDEX_FILE: `${change}.index` } },
+        );
+      onMain("read-tree", "main");
+      onMain("add", "--ignore-removal", ".");
+      onMain("commit", "-q", "-m", "elsewhere");
     },
     /** Upstream moves on after the sync merged it. */
     advanceUpstream: (files: Record<string, string>) => {
-      commitFiles(path("seed"), files, "upstream later");
-      git(path("seed"), "push", "-q", path("upstream.git"), "main");
+      commitFiles(upstream, files, "upstream later");
     },
   };
 }
@@ -723,7 +753,7 @@ describe("upstream sync lease", () => {
     expect(repo.originLease()).toBeNull();
   });
 
-  it("renews the lease while a check that can outlast it runs", async () => {
+  it("renews the lease at each heartbeat of a check", async () => {
     const repo = conflicted();
     begin(repo.sync, START);
     repo.resolve();
@@ -736,14 +766,17 @@ describe("upstream sync lease", () => {
     const expiries = await keepingLease(
       repo.sync,
       async () => {
-        const atStart = repo.originLease()?.expires_at;
-        await vi.advanceTimersByTimeAsync(100 * 60_000);
-        return [atStart, repo.originLease()?.expires_at];
+        const seen = [repo.originLease()?.expires_at];
+        for (let heartbeat = 0; heartbeat < 2; heartbeat++) {
+          await vi.advanceTimersByTimeAsync(10 * 60_000);
+          seen.push(repo.originLease()?.expires_at);
+        }
+        return seen;
       },
       (text) => reports.push(text),
     );
 
-    expect(expiries).toEqual([expiryFrom(later(60)), expiryFrom(later(160))]);
+    expect(expiries).toEqual([later(60), later(70), later(80)].map(expiryFrom));
     expect(reports).toEqual([]);
   });
 

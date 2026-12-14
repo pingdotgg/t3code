@@ -311,6 +311,45 @@ test("the sync lease lasts its TTL from the last renewal, and only its own tranc
   }
 });
 
+test("a renewal reads the lease its clone wrote without fetching it, and fetches one another clone wrote", () => {
+  const { root, git, origin, clone } = setup();
+  const trace = path.join(root, "git-trace.jsonl");
+  try {
+    const sync = clone("sync");
+    const other = clone("other");
+    const claim = (cwd) =>
+      claimSyncLease({
+        cwd,
+        remote: origin,
+        upstream: ELSEWHERE_UPSTREAM,
+        run: RUN,
+        paths: ["contested.txt"],
+      });
+    claim(sync);
+    const own = git(origin, "rev-parse", SYNC_LEASE_REF);
+    process.env.GIT_TRACE2_EVENT = trace;
+
+    claim(sync);
+    const renewed = git(origin, "rev-parse", SYNC_LEASE_REF);
+    claim(other);
+
+    const fetches = fs
+      .readFileSync(trace, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .filter(({ event, argv }) => event === "start" && argv.includes("fetch"))
+      .map(({ argv }) => argv.at(-1));
+    assert.deepEqual(
+      [own, renewed].map((sha) => fetches.filter((fetched) => fetched === sha).length),
+      [0, 1],
+    );
+  } finally {
+    delete process.env.GIT_TRACE2_EVENT;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a tranche of thousands of paths fits in the lease", () => {
   const { root, git, origin, clone } = setup();
   try {
