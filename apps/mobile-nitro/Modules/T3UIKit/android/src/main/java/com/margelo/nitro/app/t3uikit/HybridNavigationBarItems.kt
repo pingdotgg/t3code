@@ -6,7 +6,10 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ImageSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.Menu
@@ -130,6 +133,8 @@ private constructor(
       }
     }
 
+  // Android's status title draws no symbol, only the spinner.
+  override var statusSymbol: String = ""
   override var statusColor: String = ""
   override var statusIconColor: String = ""
 
@@ -437,21 +442,28 @@ private constructor(
     palette: AndroidNavigationChrome.Palette,
     label: String,
   ): View {
+    val subtitle = leadingSubtitle
     val row = LinearLayout(context).apply {
       tag = CUSTOM_TITLE_TAG
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      contentDescription = "$label, switch list"
+      contentDescription = when (subtitle) {
+        null -> "$label, switch list"
+        "" -> label
+        else -> "$label, $subtitle"
+      }
       setPadding(0, dp(context, 6f), dp(context, 8f), dp(context, 6f))
       setOnClickListener { anchor ->
         val popup = PopupMenu(anchor.context, anchor, Gravity.START)
-        titleMenu.forEachIndexed { idx, entry ->
+        val choices = titleMenu
+        val checkable = choices.any { it.on }
+        choices.forEachIndexed { idx, entry ->
           val item = popup.menu.add(Menu.NONE, idx, idx, entry.title)
-          item.isCheckable = true
+          item.isCheckable = checkable
           item.isChecked = entry.on
         }
         popup.setOnMenuItemClickListener { item ->
-          val chosen = titleMenu.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
+          val chosen = choices.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
           onTitleMenuSelected?.callAndForget(chosen.id)
           true
         }
@@ -467,7 +479,29 @@ private constructor(
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
     }
-    row.addView(text)
+    if (subtitle == null) {
+      row.addView(text)
+    } else {
+      text.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+      text.letterSpacing = 0f
+      val titles = if (subtitle.isEmpty()) text else LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(text)
+        addView(
+          TextView(context).apply {
+            this.text = subtitle
+            setTextColor(palette.headerMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+          },
+        )
+      }
+      row.addView(
+        titles,
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+      )
+    }
     val chevronId = context.resources.getIdentifier("ic_t3_chevron_down", "drawable", context.packageName)
     if (chevronId != 0) {
       val chevron = ImageView(context).apply {
@@ -690,6 +724,7 @@ private constructor(
         "checkmark" -> "ic_t3_check"
         "arrow.clockwise" -> "ic_t3_refresh"
         "folder" -> "ic_t3_folder"
+        "person.2" -> "ic_t3_users"
         "globe" -> "ic_t3_globe"
         "xmark" -> "ic_t3_close"
         "sidebar.right" -> "ic_t3_sidebar_right"
@@ -743,6 +778,22 @@ private constructor(
           val popup = PopupMenu(toolbar.context, anchor, Gravity.END)
           filters.forEachIndexed { idx, filter ->
             val menuItem = popup.menu.add(Menu.NONE, idx, idx, filter.title)
+            val iconName = when (filter.systemImage) {
+              "server.rack", "macmini" -> "ic_t3_server"
+              "cloud" -> "ic_t3_cloud"
+              "terminal" -> "ic_t3_terminal"
+              "desktopcomputer", "macstudio" -> "ic_t3_desktop"
+              "laptopcomputer" -> "ic_t3_laptop"
+              else -> null
+            }
+            // PopupMenu cannot force icons on Android 8 and 9. Keep the native check column.
+            iconName?.let { tintedIcon(toolbar.context, it, iconTint) }?.let { icon ->
+              icon.setBounds(0, 0, icon.intrinsicWidth, icon.intrinsicHeight)
+              menuItem.title = SpannableString("\uFFFC  ${filter.title}").apply {
+                setSpan(ImageSpan(icon), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+              }
+              menuItem.contentDescription = filter.title
+            }
             menuItem.isCheckable = true
             menuItem.isChecked = filter.on
             menuItem.isEnabled = filter.disabled != true

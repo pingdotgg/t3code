@@ -60,6 +60,47 @@ describe("DesktopUpdates", () => {
     }),
   );
 
+  it.effect("checks an extracted AppImage without allowing a local or remote install", () => {
+    const harness = makeHarness({
+      platform: "linux",
+      extractedAppImage: true,
+      beforeSetUpdateChannel: Effect.void,
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const desktop = yield* DesktopState.DesktopState;
+        assert.isFalse(yield* Ref.get(desktop.canInstallUpdates));
+        assert.isTrue((yield* updates.check("menu")).checked);
+        const offer = yield* nextPublishedState(() =>
+          harness.emit("update-available", { version: "1.2.4" }),
+        );
+        assert.equal(offer.status, "manual");
+        assert.equal(offer.availableVersion, "1.2.4");
+        assert.isFalse(offer.enabled);
+        assert.isFalse((yield* updates.download).accepted);
+        assert.isFalse((yield* updates.install).accepted);
+        assert.equal(harness.downloadCount(), 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+        const withdrawn = yield* nextPublishedState(() => harness.emit("update-not-available", {}));
+        assert.equal(withdrawn.status, "up-to-date");
+        assert.isNull(withdrawn.availableVersion);
+
+        // A manual install only saves the track. There is no guarded reinstall or release floor.
+        yield* updates.setChannel("nightly");
+        const nightly = yield* nextPublishedState(() =>
+          harness.emit("update-available", { version: "1.2.4-nightly.20261213.1" }),
+        );
+        assert.equal(nightly.status, "manual");
+        assert.equal(nightly.channel, "nightly");
+        assert.isFalse(harness.checkAllowedDowngrade.at(-1));
+        const none = yield* nextPublishedState(() => harness.emit("update-not-available", {}));
+        assert.equal(none.status, "up-to-date");
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("re-checks an offered update without announcing it again", () => {
     const harness = makeHarness();
 
@@ -363,6 +404,10 @@ describe("DesktopUpdates", () => {
         yield* flushCallbacks;
         assert.isTrue(result.completed);
         assert.equal((yield* updates.getState).downloadedVersion, "1.2.5");
+        const checks = harness.checkCount();
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue((yield* updates.install).accepted);
+        assert.equal(harness.checkCount(), checks);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -386,10 +431,13 @@ describe("DesktopUpdates", () => {
         yield* updates.download;
         yield* flushCallbacks;
 
+        yield* TestClock.adjust("2 minutes");
         published = "1.2.4";
+        const checks = harness.checkCount();
         const result = yield* updates.installPrepared("1.2.5");
         assert.isTrue(result.accepted);
         assert.equal(harness.downloadCount(), 1);
+        assert.equal(harness.checkCount(), checks + 1);
         assert.equal(installedVersion, "1.2.5");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -489,6 +537,30 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  // regression: #52086 a launch while the Windows installer was still running flagged a failure
+  it.effect("waits for a recent install to finish before flagging it as not applied", () => {
+    const harness = makeHarness({
+      installRecord: JSON.stringify({
+        fromVersion: "1.2.3",
+        targetVersion: "1.2.4",
+        startedAt: 1_000,
+      }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(31_000);
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.isUndefined((yield* updates.getState).notAppliedVersion);
+        assert.isDefined(harness.previousInstallRecord());
+
+        yield* TestClock.adjust("5 minutes");
+        assert.equal((yield* updates.getState).notAppliedVersion, "1.2.4");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   // regression: #19291 an install that did apply was still flagged as not applied
   it.effect("does not flag an install that applied", () => {
     const harness = makeHarness({
@@ -504,6 +576,58 @@ describe("DesktopUpdates", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect.each(["staged", "failed", "error event"] as const)(
+    "overlaps native preparation with backend stop and waits before committing or recovering (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const stopping = yield* Deferred.make<void>();
+        const stopped = yield* Deferred.make<void>();
+        const staged = yield* Deferred.make<void>();
+        const harness = makeHarness({
+          stopBackend: Deferred.succeed(stopping, undefined).pipe(
+            Effect.andThen(Deferred.await(stopped)),
+          ),
+          prepareInstall: Effect.gen(function* () {
+            yield* Deferred.await(stopping);
+            const cause = new Error("Squirrel rejected the archive");
+            if (outcome === "failed") harness.emit("error", cause);
+            yield* Deferred.succeed(staged, undefined);
+            if (outcome === "failed") {
+              return yield* new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+                channel: "latest",
+                isSilent: true,
+                isForceRunAfter: true,
+                cause,
+              });
+            }
+          }),
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            yield* nextPublishedState(() =>
+              harness.emit("update-downloaded", { version: "1.2.4" }),
+            );
+            const installing = yield* updates.install.pipe(Effect.forkChild);
+            yield* Deferred.await(staged);
+            if (outcome === "error event") harness.emit("error", new Error("Installer failed"));
+            assert.notInclude(harness.installSteps, "startBackend");
+            assert.equal(harness.quitAndInstalls(), 0);
+            yield* Deferred.succeed(stopped, undefined);
+            yield* Fiber.join(installing);
+            if (outcome !== "staged") {
+              assert.deepEqual(harness.installSteps, ["closeSshTunnels", "startBackend"]);
+              assert.equal((yield* updates.getState).errorContext, "install");
+              assert.isUndefined(harness.updateInProgressMarker());
+            } else {
+              assert.equal(harness.quitAndInstalls(), 1);
+            }
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+      }),
+  );
 
   it.effect("keeps windows and restarts backends when quitAndInstall fails", () => {
     const harness = makeHarness({

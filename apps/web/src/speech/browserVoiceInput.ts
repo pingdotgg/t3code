@@ -1,4 +1,8 @@
-import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import {
+  cloudSpeechLanguages,
+  effectiveSpeechLanguage,
+  encodeSpeechPcm16,
+} from "@t3tools/shared/speech";
 import {
   requireCloudSpeechKey,
   transcribeCloudPcm,
@@ -37,9 +41,10 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getStatusListener?: () => ((status: EnvironmentSpeechStatus) => void) | undefined;
   readonly getStreamingEnabled: () => boolean;
+  /** False when the recording's editor shows no live transcript. */
+  readonly getPartialText?: () => boolean;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
-  readonly onDurationLimit: () => void;
   readonly onText: (text: SpeechStreamText) => void;
   readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
 }) {
@@ -53,7 +58,11 @@ export function createBrowserVoiceInputPlatform(input: {
     ) => {
       try {
         const response = await fetch(uri, { signal: transcriptionSignal });
-        const pcm = new Uint8Array(await response.arrayBuffer());
+        const recording = await response.arrayBuffer();
+        // PCM16 halves the upload; older environments only take the recorder's Float32.
+        const pcm = input.prepared.descriptor?.capabilities.voicePcm16
+          ? { s16le: encodeSpeechPcm16(new Float32Array(recording)) }
+          : new Uint8Array(recording);
         const result = await runEnvironmentSpeech(
           input.cloudProvider
             ? transcribeCloudPcm(
@@ -139,6 +148,8 @@ export function createBrowserVoiceInputPlatform(input: {
         url,
         canSend: input.hasAudioConsent,
         options: recordingOptions,
+        audioEncoding: status.supportsStreamPcm16 ? "pcm16" : "float32",
+        partialText: input.getPartialText?.() ?? true,
         signal: options.signal,
         onText: input.onText,
         onError: (error) => input.onError(error.message),
@@ -165,7 +176,6 @@ export function createAppleSpeechVoiceInputPlatform(input: {
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
-  readonly onDurationLimit: () => void;
   readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
 }) {
   return createBrowserPcmCapture(input, async ({ signal }) => {
