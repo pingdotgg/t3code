@@ -106,7 +106,7 @@ import {
   parsePermissionRequest,
   parseSessionUpdateEvent,
   sessionUpdateIsReplay,
-  toolCallVisibleOutputChanged,
+  toolCallOutputChange,
   unreadToolCallUpdate,
   withTrackedChangedPaths,
   withUnknownChangedPaths,
@@ -2764,24 +2764,29 @@ const ACP_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 const TOOL_UPDATE_PERSIST_EVERY = 10;
 
 // Agents can resend whole calls while streaming arguments.
-function shouldPersistToolUpdate(
+function toolUpdateDelivery(
   context: Pick<ActiveAcpTurn, "toolUpdatesSkipped">,
   key: string,
   previous: AcpToolCallState | undefined,
   next: AcpToolCallState,
   reportedStatus: AcpToolCallState["status"],
-): boolean {
+): "emit" | "coalesce" | "skip" {
   const skipped = context.toolUpdatesSkipped.get(key) ?? 0;
-  const persist =
-    reportedStatus === "completed" ||
-    reportedStatus === "failed" ||
+  const change =
     previous === undefined ||
     previous.status !== next.status ||
+    previous.kind !== next.kind ||
     previous.title !== next.title ||
-    toolCallVisibleOutputChanged(previous, next) ||
-    skipped + 1 >= TOOL_UPDATE_PERSIST_EVERY;
-  context.toolUpdatesSkipped.set(key, persist ? 0 : skipped + 1);
-  return persist;
+    reportedStatus === "completed" ||
+    reportedStatus === "failed"
+      ? "replace"
+      : toolCallOutputChange(previous, next);
+  if (change === "unchanged" && skipped + 1 < TOOL_UPDATE_PERSIST_EVERY) {
+    context.toolUpdatesSkipped.set(key, skipped + 1);
+    return "skip";
+  }
+  context.toolUpdatesSkipped.delete(key);
+  return change === "append" && toolStatus(next.status) === "running" ? "coalesce" : "emit";
 }
 
 export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
@@ -3737,6 +3742,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
           Queue.offer(events, event).pipe(Effect.asVoid);
+        // Each running snapshot carries all output so far. Coalesce appends per tool,
+        // but let a replacement or terminal event supersede the pending flush.
+        type ToolUpdate = Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "turn_item.updated" }
+        >;
+        const pendingToolOutput = new Map<OrchestrationV2TurnItem["id"], { latest: ToolUpdate }>();
+        // Per-chunk path, so avoid creating a span for each notification.
+        const publishToolItem = Effect.fnUntraced(function* (
+          delivery: "emit" | "coalesce",
+          event: ToolUpdate,
+        ) {
+          const id = event.turnItem.id;
+          if (delivery === "emit") {
+            pendingToolOutput.delete(id);
+            return yield* emitProviderEvent(event);
+          }
+          const pending = pendingToolOutput.get(id);
+          if (pending !== undefined) {
+            pending.latest = event;
+            return;
+          }
+          const batch = { latest: event };
+          pendingToolOutput.set(id, batch);
+          yield* Effect.sync(() => {
+            if (pendingToolOutput.get(id) !== batch) return;
+            pendingToolOutput.delete(id);
+            // Check and enqueue together so a terminal item cannot overtake this flush.
+            Queue.offerUnsafe(events, batch.latest);
+          }).pipe(Effect.delay(ACP_TEXT_FLUSH_INTERVAL), Effect.forkIn(sessionScope));
+        });
         const withModelContextWindow = Effect.fnUntraced(function* (
           sessionId: string,
           usage: ThreadTokenUsageSnapshot,
@@ -4987,11 +5023,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (merged.status === "failed" && subagent.interruptedToolIds.has(key))
             projectedStatus = "interrupted";
           context.tools.set(key, merged);
-          if (
-            projectedStatus === undefined &&
-            !shouldPersistToolUpdate(context, key, previous, merged, merged.status)
-          )
-            return;
+          const status = projectedStatus ?? toolStatus(merged.status);
+          const delivery =
+            projectedStatus === undefined
+              ? toolUpdateDelivery(context, key, previous, merged, merged.status)
+              : "emit";
+          if (delivery === "skip") return;
           const mcpIdentity = extractMcpToolCallIdentity(merged, {
             embeddedTerminalCommands: [
               ...embeddedTerminalCommands(sessionId, toolCall.toolCallId),
@@ -5001,11 +5038,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ],
           });
           const now = yield* DateTime.now;
-          const status = projectedStatus ?? toolStatus(merged.status);
           const startedAt = context.toolStartedAt.get(key) ?? now;
           context.toolStartedAt.set(key, startedAt);
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
-          yield* emitProviderEvent({
+          yield* publishToolItem(delivery, {
             type: "turn_item.updated",
             driver,
             turnItem: {
@@ -7028,25 +7064,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return;
             }
           }
-          if (
-            stoppedStatus === undefined &&
-            !shouldPersistToolUpdate(
-              context,
-              toolCall.toolCallId,
-              previous,
-              toolCall,
-              merged.status,
-            )
-          ) {
-            yield* rearmDeferredFinalize(context);
-            return;
-          }
           const status =
             stoppedStatus ??
             (flavor.isCancelledToolCall === undefined
               ? stoppedToolStatus(context, toolCall)
               : undefined) ??
             toolStatus(toolCall.status);
+          const delivery =
+            stoppedStatus === undefined
+              ? toolUpdateDelivery(context, toolCall.toolCallId, previous, toolCall, merged.status)
+              : "emit";
+          if (delivery === "skip") {
+            yield* rearmDeferredFinalize(context);
+            return;
+          }
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
@@ -7064,7 +7095,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context.toolStartedAt.set(toolCall.toolCallId, startedAt);
           const completedAt = completedAtForStatus(status, now);
           const title = toolCall.title ?? null;
-          yield* emitProviderEvent({
+          const publishNode = emitProviderEvent({
             type: "node.updated",
             driver,
             node: {
@@ -7085,6 +7116,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               completedAt,
             },
           });
+          if (delivery === "emit") yield* publishNode;
 
           const base = {
             id: turnItemId,
@@ -7319,7 +7351,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               input,
               ...(output === undefined ? {} : { output }),
             };
-            yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+            yield* publishToolItem(delivery, { type: "turn_item.updated", driver, turnItem });
             yield* rearmDeferredFinalize(context);
             return;
           } else {
@@ -7344,7 +7376,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               inputVariant,
             });
           }
-          yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+          yield* publishToolItem(delivery, { type: "turn_item.updated", driver, turnItem });
           if (
             projectedStatus === undefined &&
             flavor.subagentsOutlivingPrompt !== undefined &&

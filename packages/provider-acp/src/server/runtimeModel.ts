@@ -1062,16 +1062,51 @@ function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallS
   return before !== after && JSON.stringify(before) !== JSON.stringify(after);
 }
 
-export function toolCallVisibleOutputChanged(
+const STREAMED_OUTPUT_FIELDS = ["text", ...RAW_OUTPUT_TEXT_FIELDS];
+
+function extendsText(before: unknown, after: unknown): boolean {
+  return (
+    typeof before === "string" &&
+    before.length > 0 &&
+    typeof after === "string" &&
+    after.length > before.length &&
+    after.startsWith(before)
+  );
+}
+
+export function toolCallOutputChange(
   previous: AcpToolCallState,
   next: AcpToolCallState,
-): boolean {
-  return (
-    previous.detail !== next.detail ||
-    toolCallLocationsChanged(previous, next) ||
-    toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
-    JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput)
-  );
+): "append" | "replace" | "unchanged" {
+  if (toolCallLocationsChanged(previous, next)) return "replace";
+  const before = toolCallContentTexts(previous);
+  const after = toolCallContentTexts(next);
+  const from = previous.data.rawOutput;
+  const to = next.data.rawOutput;
+  if (
+    from === to &&
+    Array.isArray(previous.data.content) &&
+    Array.isArray(next.data.content) &&
+    previous.data.content.length === next.data.content.length &&
+    extendsText(before, after)
+  )
+    return "append";
+  if (before !== after || previous.detail !== next.detail) return "replace";
+  if (from === to) return "unchanged";
+  if (extendsText(from, to)) return "append";
+  if (isRecord(from) && isRecord(to)) {
+    const fields = Object.keys(from);
+    const changed = fields.filter((field) => from[field] !== to[field]);
+    if (
+      changed.length > 0 &&
+      fields.length === Object.keys(to).length &&
+      changed.every(
+        (field) => STREAMED_OUTPUT_FIELDS.includes(field) && extendsText(from[field], to[field]),
+      )
+    )
+      return "append";
+  }
+  return JSON.stringify(from) === JSON.stringify(to) ? "unchanged" : "replace";
 }
 
 export function decideToolCallUpdateEmission(

@@ -1786,6 +1786,14 @@ describe("AcpAdapterV2", () => {
               }),
               ...streamedWrite("root-write"),
               ...streamedWrite("child-write", "child-a"),
+              u.tc("stdout", "Read report", "other", "in_progress"),
+              ...Array.from({ length: chunks }, () => u.tcc("stdout", "abcd")),
+            );
+            yield* TestClock.adjust("1 second");
+            yield* emit(
+              ctrl,
+              u.tcc("stdout", "tail"),
+              u.done("stdout"),
               ...Array.from({ length: 5 }, (_, i) =>
                 u.tcu("ticker", {
                   title: "Watch ticks",
@@ -1817,7 +1825,14 @@ describe("AcpAdapterV2", () => {
         },
       });
       yield* acp.thread.turn("write");
+      yield* TestClock.adjust("1 second");
       const items = acp.items();
+      const output = items.filter((i) => i.nativeItemRef?.nativeId === "stdout");
+      assert.isAtMost(output.length, 4);
+      assert.equal(output.at(-2)?.status, "running");
+      assert.include(encodeJson(output.at(-2)), "abcd".repeat(chunks));
+      assert.equal(output.at(-1)?.status, "completed");
+      assert.include(encodeJson(output.at(-1)), "abcd".repeat(chunks) + "tail");
       for (const id of ["root-write", "child-write"]) {
         const writes = items.filter((i) => i.nativeItemRef?.nativeId?.endsWith(id));
         assert.isAtLeast(writes.length, chunks / 10, id);
