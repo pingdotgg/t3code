@@ -103,6 +103,7 @@ export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
 const busyTurnPrefix = (providerThreadId: ProviderThreadId) => `${providerThreadId}#`;
 const busyTurnKey = (providerThreadId: ProviderThreadId, runOrdinal: number) =>
   `${busyTurnPrefix(providerThreadId)}${runOrdinal}`;
+const BUSY_LOAD_PREFIX = "#load:";
 interface OwnBusyTurns {
   readonly providerThreadIds: ReadonlyArray<ProviderThreadId>;
   readonly throughRunOrdinal: number;
@@ -2172,7 +2173,12 @@ export const layerWithOptions = (
                 if (
                   keepRequested ||
                   (own !== undefined &&
-                    [...existing.busyTurns].some((turnKey) => !isOwnBusyTurn(turnKey, own)))
+                    [...existing.busyTurns].some(
+                      // A load only holds off idle release: a stop does not wait for one, and a
+                      // working sibling keeps the session through otherWorkingThreads or keepIf.
+                      (turnKey) =>
+                        !turnKey.startsWith(BUSY_LOAD_PREFIX) && !isOwnBusyTurn(turnKey, own),
+                    ))
                 ) {
                   if (own === undefined) return ["kept", current] as const;
                   // The caller settled its own turns; one whose end never arrives must not keep
@@ -2738,13 +2744,6 @@ export const layerWithOptions = (
           return updated;
         });
 
-      const loadNatively = <A, E>(load: Effect.Effect<A, E>) =>
-        readLinkedEnvironments.pipe(
-          Effect.flatMap((linkedEnvironments) =>
-            load.pipe(Effect.map((loaded) => ({ loaded, linkedEnvironments }))),
-          ),
-        );
-
       const ensureThreadAttached = <E = never>(input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
@@ -2883,6 +2882,28 @@ export const layerWithOptions = (
           }),
         );
 
+      const clearBusy = Effect.fnUntraced(function* (
+        providerSessionId: ProviderSessionId,
+        turnKey: string,
+      ) {
+        const key = sessionKey(providerSessionId);
+        yield* Ref.update(sessions, (current) => {
+          const entry = current.get(key);
+          if (entry === undefined) {
+            return current;
+          }
+          const busyTurns = new Set(entry.busyTurns);
+          busyTurns.delete(turnKey);
+          const updated = new Map(current);
+          updated.set(key, {
+            ...entry,
+            busyTurns,
+          });
+          return updated;
+        });
+        yield* scheduleIdleReleaseInternal(providerSessionId);
+      });
+
       const markIdle = (
         providerSessionId: ProviderSessionId,
         providerThreadId: ProviderThreadId,
@@ -2890,25 +2911,9 @@ export const layerWithOptions = (
       ) =>
         withActivityError(
           providerSessionId,
-          Effect.gen(function* () {
-            const key = sessionKey(providerSessionId);
-            yield* Ref.update(sessions, (current) => {
-              const entry = current.get(key);
-              if (entry === undefined) {
-                return current;
-              }
-              const busyTurns = new Set(entry.busyTurns);
-              busyTurns.delete(busyTurnKey(providerThreadId, runOrdinal));
-              const updated = new Map(current);
-              updated.set(key, {
-                ...entry,
-                busyTurns,
-              });
-              return updated;
-            });
-            yield* scheduleIdleReleaseInternal(providerSessionId);
-            yield* scheduleThreadUnload(providerSessionId, providerThreadId);
-          }),
+          clearBusy(providerSessionId, busyTurnKey(providerThreadId, runOrdinal)).pipe(
+            Effect.andThen(scheduleThreadUnload(providerSessionId, providerThreadId)),
+          ),
         );
 
       const hasBusyTurn = (entry: LiveSessionEntry, providerThreadId: ProviderThreadId) => {
@@ -3276,9 +3281,9 @@ export const layerWithOptions = (
         }).pipe(logReleaseFailure(providerSessionId));
       });
 
-      const observeActivity = (
+      const observeActivity = <A>(
         providerSessionId: ProviderSessionId,
-        activity: Effect.Effect<void, ProviderSessionActivityError>,
+        activity: Effect.Effect<A, ProviderSessionActivityError>,
       ) =>
         activity.pipe(
           Effect.catchCause((cause) =>
@@ -3288,6 +3293,34 @@ export const layerWithOptions = (
             }),
           ),
         );
+
+      let nextLoadId = 0;
+      // A load keeps the session busy like a turn: a resume replays the whole transcript, which can
+      // outlast the idle timeout on a loaded host, and the turn start waiting on it needs this session.
+      const loadNatively = <A, E>(
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        load: Effect.Effect<A, E>,
+      ) =>
+        Effect.suspend(() => {
+          const providerSessionId = runtime.providerSessionId;
+          const loadKey = `${BUSY_LOAD_PREFIX}${nextLoadId++}`;
+          return Effect.acquireUseRelease(
+            observeActivity(providerSessionId, markBusy(providerSessionId, loadKey, runtime)),
+            () =>
+              readLinkedEnvironments.pipe(
+                Effect.flatMap((linkedEnvironments) =>
+                  load.pipe(Effect.map((loaded) => ({ loaded, linkedEnvironments }))),
+                ),
+              ),
+            (marked) =>
+              marked === true
+                ? observeActivity(
+                    providerSessionId,
+                    withActivityError(providerSessionId, clearBusy(providerSessionId, loadKey)),
+                  )
+                : Effect.void,
+          );
+        });
 
       const makeEventSubscription = Effect.fn("ProviderSessionManager.makeEventSubscription")(
         function* (
@@ -3535,7 +3568,7 @@ export const layerWithOptions = (
                 providerInstanceId: runtime.instanceId,
               }),
             ).pipe(
-              Effect.andThen(loadNatively(runtime.ensureThread(input))),
+              Effect.andThen(loadNatively(runtime, runtime.ensureThread(input))),
               Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
                 markProviderThreadLoaded({
                   providerSessionId,
@@ -3597,14 +3630,14 @@ export const layerWithOptions = (
                     ).pipe(
                       Effect.flatMap((needsResume) =>
                         needsResume
-                          ? loadNatively(runtime.resumeThread(input))
+                          ? loadNatively(runtime, runtime.resumeThread(input))
                           : Effect.succeed({
                               loaded: input.providerThread,
                               linkedEnvironments: undefined,
                             }),
                       ),
                     )
-                  : loadNatively(runtime.resumeThread(input)),
+                  : loadNatively(runtime, runtime.resumeThread(input)),
               ),
               Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
                 markProviderThreadLoaded({
@@ -3635,7 +3668,7 @@ export const layerWithOptions = (
                 providerInstanceId: runtime.instanceId,
               }),
             ).pipe(
-              Effect.andThen(loadNatively(runtime.forkThread(input))),
+              Effect.andThen(loadNatively(runtime, runtime.forkThread(input))),
               Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
                 markProviderThreadLoaded({
                   providerSessionId,
