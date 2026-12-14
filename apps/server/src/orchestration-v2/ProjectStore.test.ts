@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
@@ -103,7 +104,77 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
           yield* create("case-drive-lower", "c:\\work\\repo", 4);
           assert.strictEqual(yield* owner("c:\\work\\repo"), "case-drive-lower");
           assert.strictEqual(yield* owner("C:\\Work\\Repo"), "case-drive");
+          assert.strictEqual(
+            Option.getOrNull(
+              yield* projects.findActiveByWorkspaceRoot("C:\\WORK\\REPO", {
+                allowAmbiguous: true,
+              }),
+            )?.projectId ?? null,
+            "case-drive",
+          );
+          assert.isTrue(
+            Option.isNone(
+              yield* projects.findActiveByWorkspaceRoot("C:\\WORK\\REPO", {
+                onAmbiguous: "none",
+              }),
+            ),
+          );
         }),
+    );
+
+    it.effect("handles onAmbiguous and allowAmbiguous when projects share a workspace root", () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        const at = "2026-03-24T00:00:00.000Z";
+        const create = (id: string, workspaceRoot: string, sequence: number) =>
+          projects.apply({
+            sequence,
+            eventId: EventId.make(`event-ambiguous-${id}`),
+            aggregateKind: "project",
+            aggregateId: ProjectId.make(id),
+            occurredAt: at,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            payload: {
+              projectId: ProjectId.make(id),
+              title: id,
+              workspaceRoot,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: at,
+              updatedAt: at,
+            },
+          });
+
+        yield* create("unique-project", "/tmp/project-unique-root", 1);
+        const unique = yield* projects.findActiveByWorkspaceRoot("/tmp/project-unique-root");
+        assert.strictEqual(Option.getOrNull(unique)?.projectId ?? null, "unique-project");
+
+        yield* create("shared-first", "/tmp/project-shared-root", 2);
+        yield* create("shared-second", "/tmp/project-shared-root", 3);
+
+        const defaultExit = yield* Effect.exit(
+          projects.findActiveByWorkspaceRoot("/tmp/project-shared-root"),
+        );
+        assert.isTrue(Exit.isFailure(defaultExit));
+
+        const allowAmbiguous = yield* projects.findActiveByWorkspaceRoot(
+          "/tmp/project-shared-root",
+          { allowAmbiguous: true },
+        );
+        assert.strictEqual(Option.getOrNull(allowAmbiguous)?.projectId ?? null, "shared-first");
+
+        const onAmbiguousNoneExit = yield* Effect.exit(
+          projects.findActiveByWorkspaceRoot("/tmp/project-shared-root", { onAmbiguous: "none" }),
+        );
+        assert.isTrue(Exit.isSuccess(onAmbiguousNoneExit));
+        if (Exit.isSuccess(onAmbiguousNoneExit)) {
+          assert.isTrue(Option.isNone(onAmbiguousNoneExit.value));
+        }
+      }),
     );
   },
 );

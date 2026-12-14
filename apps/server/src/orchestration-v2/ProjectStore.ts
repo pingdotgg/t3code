@@ -139,7 +139,10 @@ export class ProjectStoreV2 extends Context.Service<
     /** Workspace roots match by exact string; callers normalize before asking. */
     readonly findActiveByWorkspaceRoot: (
       workspaceRoot: string,
-      options?: { readonly allowAmbiguous?: boolean },
+      options?: {
+        readonly allowAmbiguous?: boolean;
+        readonly onAmbiguous?: "error" | "none";
+      },
     ) => Effect.Effect<Option.Option<ProjectRow>, ProjectStoreV2Error>;
     readonly getShell: (
       projectId: ProjectId,
@@ -295,21 +298,30 @@ export const make = Effect.gen(function* () {
     Effect.fn("ProjectStoreV2.findActiveByWorkspaceRoot")(
       function* (workspaceRoot, options) {
         const rows = yield* selectRows({ workspaceRoot, includeDeleted: false });
-        if (rows.length > 1 && !options?.allowAmbiguous) {
-          return yield* new ProjectStoreV2Error({
-            operation: "resolve-ambiguous-workspace",
-            cause: "Multiple projects use this directory. Select a project by ID.",
-          });
+        if (rows.length > 1) {
+          if (options?.onAmbiguous === "none") {
+            return Option.none();
+          }
+          if (!options?.allowAmbiguous) {
+            return yield* new ProjectStoreV2Error({
+              operation: "resolve-ambiguous-workspace",
+              cause: "Multiple projects use this directory. Select a project by ID.",
+            });
+          }
         }
         let match = rows[0];
         if (match === undefined && isWindowsAbsolutePath(workspaceRoot)) {
           // Windows paths are case-insensitive: another spelling of the folder is the same project.
           const candidates = yield* selectRows({ includeDeleted: false });
-          match = candidates.find(
+          const matched = candidates.filter(
             (row) =>
               normalizeProjectPathForComparison(row.workspaceRoot) ===
               normalizeProjectPathForComparison(workspaceRoot),
           );
+          if (matched.length > 1 && options?.onAmbiguous === "none") {
+            return Option.none();
+          }
+          match = matched[0];
         }
         return Option.fromUndefinedOr(match === undefined ? undefined : toRow(match));
       },
