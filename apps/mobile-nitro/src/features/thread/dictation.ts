@@ -107,10 +107,12 @@ export function useDictation(draft: {
           return prepareDictatedChat(captured.ownerKey, chat);
         },
         readDraft: () => {
-          const current =
-            draftRef.current.ownerKey === captured.ownerKey ? draftRef.current : captured;
-          const latest = current.read();
-          return latest && { ...latest, selection: startSnapshot.selection };
+          const latest = captured.read();
+          if (!latest) return null;
+          if (latest.text === startSnapshot.text) return startSnapshot;
+          // A floating retry can outlive the editor that owned the original selection.
+          const end = latest.text.length;
+          return { ...latest, selection: { start: end, end } };
         },
         commitDraft: (text, selection) => {
           captured.commit(text, selection);
