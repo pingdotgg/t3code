@@ -16,6 +16,7 @@ import { mSource, msg } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";
 import type {
   AcknowledgedThreadMessage,
+  PendingThreadMessage,
   QueuedThreadMessage,
 } from "../../state/thread-outbox-model";
 
@@ -32,7 +33,7 @@ export interface GuestPendingFeedEntry {
 }
 
 export type PendingThreadFeedEntry = ThreadFeedEntry & {
-  readonly pendingMessage?: QueuedThreadMessage;
+  readonly pendingMessage?: PendingThreadMessage;
   readonly acknowledged?: boolean;
 };
 
@@ -204,7 +205,7 @@ export function createPendingTurnAppender() {
   let activity: Extract<ThreadFeedEntry, { readonly type: "thinking" }> | null = null;
   return (
     feed: ReadonlyArray<PendingThreadFeedEntry>,
-    options: { readonly hideActivity: boolean; readonly dispatchingMessageId: string | null },
+    options: { readonly hideActivity: boolean },
     resolve: MessageResolver = mSource,
   ): ReadonlyArray<PendingThreadFeedEntry | PendingFoldFeedEntry> => {
     const last = feed.at(-1);
@@ -213,14 +214,19 @@ export function createPendingTurnAppender() {
       const sending = feed.findLast(
         (entry) =>
           entry.type === "message" &&
-          entry.pendingMessage !== undefined &&
-          (entry.id === options.dispatchingMessageId || entry.acknowledged) &&
+          entry.pendingMessage?.dispatchStartedAt !== undefined &&
           entry.pendingMessage.creation === undefined &&
           (entry.pendingMessage.dispatchMode ?? "auto") === "auto" &&
           !entry.pendingMessage.compactBeforeSend &&
           !isCompactionCommandMessage(entry.message),
       );
-      return appendDispatchTimer(feed, sending?.pendingMessage);
+      const message = sending?.pendingMessage;
+      return appendDispatchTimer(
+        feed,
+        message?.dispatchStartedAt
+          ? { environmentId: message.environmentId, createdAt: message.dispatchStartedAt }
+          : undefined,
+      );
     }
     if (
       last?.type !== "message" ||

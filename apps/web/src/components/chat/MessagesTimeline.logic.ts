@@ -1378,7 +1378,7 @@ function separateSubagentWakeRunIds(
 
 function deriveTurnFolds(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
-  turnGroups?: ReturnType<typeof groupTimelineEntriesByTurn>;
+  turnGroups: ReturnType<typeof groupTimelineEntriesByTurn>;
   terminalAssistantMessageIds: ReadonlySet<string>;
   latestRun: TimelineLatestRun | null;
   unfoldedRunIds: ReadonlySet<RunId>;
@@ -1407,13 +1407,7 @@ function deriveTurnFolds(input: {
       }
     }
   }
-  const { groupsByRunId, runlessKey } =
-    input.turnGroups ??
-    groupTimelineEntriesByTurn(
-      input.timelineEntries,
-      undefined,
-      separateSubagentWakeRunIds(input.latestRun, input.unfoldedRunIds),
-    );
+  const { groupsByRunId, runlessKey } = input.turnGroups;
 
   const foldsByAnchorEntryId = new Map<string, TurnFold>();
   for (const [runId, group] of groupsByRunId) {
@@ -1853,29 +1847,72 @@ function timelineRowEntries(
   );
 }
 
-function deriveTimelineTurnFolds(
-  input: Pick<
-    MessagesTimelineRowsInput,
-    | "timelineEntries"
-    | "latestRun"
-    | "isWorking"
-    | "runlessWorkActive"
-    | "runningRunId"
-    | "toolCallVisibility"
-    | "revealedMessageId"
-  >,
-  m: M,
+type TimelineFoldInput = Pick<
+  MessagesTimelineRowsInput,
+  | "timelineEntries"
+  | "latestRun"
+  | "isWorking"
+  | "runlessWorkActive"
+  | "runningRunId"
+  | "toolCallVisibility"
+  | "revealedMessageId"
+>;
+
+function deriveTimelineTurnGroups(
+  input: TimelineFoldInput,
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+  unsettledRunId: RunId | null,
 ) {
-  if (hidesToolActivity(input.toolCallVisibility)) return new Map<string, TurnFold>();
-  const timelineEntries = timelineRowEntries(input);
-  const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
+  const hideActivity = hidesToolActivity(input.toolCallVisibility);
+  const foldEntries = hideActivity
+    ? timelineEntries.filter((entry) => {
+        if (entry.kind === "message" && input.toolCallVisibility === "hideAll") {
+          // The final page clears deferredWork, but restored messages keep their anchor.
+          const row: ThreadHistoryRow | undefined = entry.projectedItem;
+          return (
+            timelineEntryIsSteer(entry) ||
+            (entry.message.role === "assistant" && row?.workAnchorId !== undefined)
+          );
+        }
+        if (entry.kind !== "work") return false;
+        const row: ThreadHistoryRow | undefined = entry.entry.projectedItem;
+        return (
+          showDeferredConversation(row?.item, input.toolCallVisibility) ||
+          (input.toolCallVisibility === "thinkingOnly" &&
+            row?.item.type === "reasoning" &&
+            row.workAnchorId !== undefined)
+        );
+      })
+    : timelineEntries;
   const activeVisualResponseRunIds = deriveActiveVisualResponseRunIds({
-    timelineEntries,
+    // A hidden wake notification still starts a new response.
+    timelineEntries: hideActivity ? input.timelineEntries : timelineEntries,
     unsettledRunId,
     isWorking: input.isWorking,
   });
+  const separateWakeRunIds = separateSubagentWakeRunIds(
+    input.latestRun ?? null,
+    activeVisualResponseRunIds,
+  );
+  const turnGroups =
+    foldEntries.length === 0
+      ? null
+      : groupTimelineEntriesByTurn(foldEntries, undefined, separateWakeRunIds);
+  return { hideActivity, foldEntries, activeVisualResponseRunIds, separateWakeRunIds, turnGroups };
+}
+
+function deriveTimelineTurnFolds(input: TimelineFoldInput, m: M) {
+  const timelineEntries = timelineRowEntries(input);
+  const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
+  const { activeVisualResponseRunIds, separateWakeRunIds, turnGroups } = deriveTimelineTurnGroups(
+    input,
+    timelineEntries,
+    unsettledRunId,
+  );
+  if (!turnGroups) return new Map<string, TurnFold>();
   return deriveTurnFolds({
     timelineEntries,
+    turnGroups,
     terminalAssistantMessageIds: deriveTerminalAssistantMessageIds(timelineEntries),
     latestRun: input.latestRun ?? null,
     unfoldedRunIds: activeVisualResponseRunIds,
@@ -1883,10 +1920,7 @@ function deriveTimelineTurnFolds(
     liveSubagentEntryIds: liveSubagentCardEntryIds(timelineEntries),
     retainedAssistantReplyEntryIds: new Set([
       ...retainedAssistantReplyEntryIds(timelineEntries),
-      ...deriveFoldRetainedAssistantEntryIds(
-        input.timelineEntries,
-        separateSubagentWakeRunIds(input.latestRun ?? null, activeVisualResponseRunIds),
-      ),
+      ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries, separateWakeRunIds),
     ]),
     resolve: m,
   });
@@ -1943,32 +1977,13 @@ export function deriveMessagesTimelineRows(
         availableRevertTurnCounts: input.availableRevertTurnCounts,
       })
     : new Map<MessageId, number>();
-  const hideActivity = hidesToolActivity(input.toolCallVisibility);
+  const { hideActivity, foldEntries, activeVisualResponseRunIds, separateWakeRunIds, turnGroups } =
+    deriveTimelineTurnGroups(input, timelineEntries, unsettledRunId);
   const nextRows: MessagesTimelineRow[] = [];
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(timelineEntries);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
   const retainedAssistantReplyIds = retainedAssistantReplyEntryIds(timelineEntries);
-  const foldEntries = hideActivity
-    ? timelineEntries.filter((entry) => {
-        if (entry.kind === "message" && input.toolCallVisibility === "hideAll") {
-          // The final page clears deferredWork, but restored messages keep their anchor.
-          const row: ThreadHistoryRow | undefined = entry.projectedItem;
-          return (
-            timelineEntryIsSteer(entry) ||
-            (entry.message.role === "assistant" && row?.workAnchorId !== undefined)
-          );
-        }
-        if (entry.kind !== "work") return false;
-        const row: ThreadHistoryRow | undefined = entry.entry.projectedItem;
-        return (
-          showDeferredConversation(row?.item, input.toolCallVisibility) ||
-          (input.toolCallVisibility === "thinkingOnly" &&
-            row?.item.type === "reasoning" &&
-            row.workAnchorId !== undefined)
-        );
-      })
-    : timelineEntries;
   const supersededFoldsByAnchorEntryId = deriveSupersededAttemptFolds(
     hideActivity
       ? foldEntries.filter(
@@ -1983,21 +1998,7 @@ export function deriveMessagesTimelineRows(
   const supersededWorkItemIds = new Set(
     [...supersededFoldsByAnchorEntryId.values()].flatMap((fold) => fold.deferredWorkItemIds),
   );
-  const activeVisualResponseRunIds = deriveActiveVisualResponseRunIds({
-    // A hidden wake notification still starts a new response.
-    timelineEntries: hideActivity ? input.timelineEntries : timelineEntries,
-    unsettledRunId,
-    isWorking: input.isWorking,
-  });
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
-  const separateWakeRunIds = separateSubagentWakeRunIds(
-    input.latestRun ?? null,
-    activeVisualResponseRunIds,
-  );
-  const turnGroups =
-    foldEntries.length === 0
-      ? null
-      : groupTimelineEntriesByTurn(foldEntries, undefined, separateWakeRunIds);
   const foldsByAnchorEntryId =
     turnGroups === null
       ? new Map<string, TurnFold>()
@@ -3013,16 +3014,7 @@ interface MessagesTimelineRowsProjection {
  * keys, so the entry's own run id is not enough to open them.
  */
 export function timelineTurnFoldRunIdsByEntryId(
-  input: Pick<
-    MessagesTimelineRowsInput,
-    | "timelineEntries"
-    | "latestRun"
-    | "isWorking"
-    | "runlessWorkActive"
-    | "runningRunId"
-    | "toolCallVisibility"
-    | "revealedMessageId"
-  >,
+  input: TimelineFoldInput,
   m: M,
 ): ReadonlyMap<string, RunId> {
   const byEntryId = new Map<string, RunId>();

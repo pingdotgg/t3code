@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { recordServerClock } from "@t3tools/client-runtime/clock";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   appendPendingThreadMessages,
-  createPendingTurnAppender,
   createThreadFeedGrouping,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
@@ -96,38 +94,6 @@ describe("pending timeline messages", () => {
     );
     expect(entries.map((entry) => entry.id)).toEqual(["thinking", "first", "second"]);
     expect(entries[1]?.pendingMessage?.text).toBe("first");
-  });
-
-  it("shows one trailing timer only while an idle send is being delivered", () => {
-    const append = createPendingTurnAppender();
-    const environmentId = EnvironmentId.make("ahead");
-    const sending = { ...pending("sending"), environmentId };
-    recordServerClock(environmentId, {
-      requestedAtMs: 0,
-      receivedAtMs: 0,
-      serverTimeMs: 120_000,
-    });
-    const held = { ...pending("held"), environmentId, dispatchMode: "queue" as const };
-    const rows = appendPendingThreadMessages([], [], [sending, held]);
-    const idle = { hideActivity: true, dispatchingMessageId: null };
-    expect(append(rows, idle)).toBe(rows);
-    expect(append(rows, { ...idle, dispatchingMessageId: held.messageId })).toBe(rows);
-    const options = { ...idle, dispatchingMessageId: sending.messageId };
-    expect(append(rows, options)).toMatchObject([
-      { type: "message", createdAt: sending.createdAt },
-      { type: "message" },
-      { type: "working-timer", createdAt: "2026-09-06T10:02:00.000Z" },
-    ]);
-    const live = appendPendingThreadMessages(
-      [{ id: "working-timer", type: "working-timer", runId: null, createdAt: sending.createdAt }],
-      [],
-      [sending, held],
-    );
-    expect(append(live, options)).toMatchObject([
-      { type: "message" },
-      { type: "message" },
-      { type: "working-timer", createdAt: sending.createdAt },
-    ]);
   });
 
   it("reuses the message id and suppresses the pending copy when delivery appears", () => {

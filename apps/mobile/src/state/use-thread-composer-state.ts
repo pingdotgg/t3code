@@ -147,6 +147,7 @@ import {
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
+import type { PendingThreadMessage } from "./thread-outbox-model";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
@@ -277,15 +278,18 @@ export function useThreadComposerState(input: {
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
     : null;
-  const selectedThreadQueuedMessages = selectedThreadKey
-    ? (queuedMessagesByThreadKey[selectedThreadKey] ?? []).filter(
-        (message) => message.creation === undefined,
-      )
-    : [];
-  // The thread sends one message at a time, the head of its queue.
-  const dispatchingQueuedMessageId =
-    selectedThreadQueuedMessages.find((message) => dispatchingQueuedMessageIds[message.messageId])
-      ?.messageId ?? null;
+  const selectedThreadQueuedMessages: PendingThreadMessage[] = [];
+  let dispatchingQueuedMessageId: MessageId | null = null;
+  if (selectedThreadKey) {
+    for (const message of queuedMessagesByThreadKey[selectedThreadKey] ?? []) {
+      if (message.creation !== undefined) continue;
+      const dispatchStartedAt = dispatchingQueuedMessageIds[message.messageId];
+      if (dispatchStartedAt) dispatchingQueuedMessageId = message.messageId;
+      selectedThreadQueuedMessages.push(
+        dispatchStartedAt ? { ...message, dispatchStartedAt } : message,
+      );
+    }
+  }
   const feedbackSubmissions = selectedThreadKey
     ? (feedbackSubmissionsByThreadKey[selectedThreadKey] ?? [])
     : [];
