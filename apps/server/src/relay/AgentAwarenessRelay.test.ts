@@ -917,8 +917,8 @@ describe("AgentAwarenessRelay", () => {
 
   it.effect("pauses all publishing for the relay's retry-after, then publishes once", () =>
     Effect.gen(function* () {
-      let rateLimited = true;
-      const { relay, publications } = yield* makeTestRelay({
+      let rateLimited = false;
+      const { relay, currentShell, publications } = yield* makeTestRelay({
         respond: () =>
           rateLimited
             ? Response.json(
@@ -932,18 +932,42 @@ describe("AgentAwarenessRelay", () => {
               )
             : Response.json({ ok: true, deliveries: [] }),
       });
+      const completed = (id: string, at: DateTime.Utc) =>
+        shell({
+          status: "completed",
+          latestRunId: RunId.make(id),
+          latestRunCompletedAt: at,
+          updatedAt: at,
+        });
+      const first = DateTime.makeUnsafe(NOW);
+      yield* Ref.set(currentShell, completed("first", first));
       yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications.length, 1);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications[0]?.state?.phase, "completed");
 
-      // Neither the usual 1 s retry nor a fresh update reaches the relay during the pause.
+      rateLimited = true;
+      yield* Ref.set(currentShell, shell({ latestRunId: RunId.make("next") }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 2);
+
+      // The relay never saw the next run start. Its completion still needs to reach the relay.
       rateLimited = false;
       yield* TestClock.adjust("30 seconds");
+      const next = DateTime.add(first, { seconds: 35 });
+      yield* Ref.set(currentShell, completed("next", next));
       yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications.length, 1);
+      assert.equal(publications.length, 2);
 
       yield* TestClock.adjust("30 seconds");
       yield* relay.drain;
-      assert.equal(publications.length, 2);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 3);
+      assert.include(publications[2]?.state, {
+        phase: "completed",
+        updatedAt: DateTime.formatIso(next),
+      });
     }),
   );
 });
