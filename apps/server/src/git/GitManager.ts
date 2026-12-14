@@ -1046,7 +1046,7 @@ export const make = Effect.gen(function* () {
     const projectId =
       threadProjectId ??
       input.projectId ??
-      (yield* projects.findActiveByWorkspaceRoot(input.cwd).pipe(
+      (yield* projects.findActiveByWorkspaceRoot(input.cwd, { onAmbiguous: "none" }).pipe(
         Effect.map((project) => Option.getOrNull(project)?.projectId ?? null),
         Effect.orElseSucceed(() => null),
       ));

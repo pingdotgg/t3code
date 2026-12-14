@@ -29,6 +29,7 @@ import {
   type ThreadId,
   TrimmedNonEmptyString,
   botLaneTargetThreadId,
+  botLaneThreadIdFor,
   effectiveBotName,
   isBotLaneThreadId,
   isCompactionCommandMessage,
@@ -1742,22 +1743,54 @@ const make = Effect.gen(function* () {
   )(function* () {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (settings === null || !settings.botEnabled) return;
+    const botThreadId = settings.botThreadId;
+    if (botThreadId === null) {
+      targets.clear();
+      return;
+    }
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    const snapshot = yield* projections
-      .getShellSnapshot({ location: "active" })
-      .pipe(Effect.orElseSucceed(() => null));
-    // A transient read failure must not wipe circuits, mutes, or recovery counters.
-    if (snapshot === null) return;
-    const threads = snapshot.threads;
-    const byId = new Map(threads.map((thread) => [thread.id, thread]));
+    let threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+    let byId: Map<ThreadId, OrchestrationV2ThreadShell>;
+    let botShell: OrchestrationV2ThreadShell | null;
 
-    const botShell =
-      settings.botThreadId === null
-        ? null
-        : (byId.get(settings.botThreadId) ??
-          (yield* projections
-            .getThreadShell(settings.botThreadId)
-            .pipe(Effect.orElseSucceed(() => null))));
+    if (settings.botGlobalSupervision) {
+      const snapshot = yield* projections
+        .getShellSnapshot({ location: "active" })
+        .pipe(Effect.orElseSucceed(() => null));
+      // A transient read failure must not wipe circuits, mutes, or recovery counters.
+      if (snapshot === null) return;
+      threads = snapshot.threads;
+      byId = new Map(threads.map((thread) => [thread.id, thread]));
+      botShell =
+        byId.get(botThreadId) ??
+        (yield* projections.getThreadShell(botThreadId).pipe(Effect.orElseSucceed(() => null)));
+    } else {
+      const excludedIds = new Set(settings.botExcludedThreadIds);
+      const candidateIds = new Set<ThreadId>();
+      for (const id of settings.botWatchedThreadIds) {
+        if (id === botThreadId || isBotLaneThreadId(id) || excludedIds.has(id)) continue;
+        candidateIds.add(id);
+        candidateIds.add(botLaneThreadIdFor(id));
+      }
+      const [loadedBotShell, candidateShells] = yield* Effect.all([
+        projections.getThreadShell(botThreadId).pipe(Effect.orElseSucceed(() => undefined)),
+        Effect.forEach(candidateIds, (id) => projections.getThreadShell(id), {
+          concurrency: 4,
+        }).pipe(Effect.orElseSucceed(() => null)),
+      ]);
+      // A transient read failure must not wipe circuits, mutes, or recovery counters.
+      if (loadedBotShell === undefined || candidateShells === null) return;
+      botShell = loadedBotShell;
+      threads = candidateShells.filter(
+        (shell): shell is OrchestrationV2ThreadShell =>
+          shell !== null && shell.deletedAt === null && shell.archivedAt === null,
+      );
+      byId = new Map(threads.map((thread) => [thread.id, thread]));
+      if (botShell !== null) {
+        byId.set(botShell.id, botShell);
+      }
+    }
+
     yield* evaluateBot({ settings, shell: botShell, nowMs, byId });
     if (botShell !== null && botTarget !== null) {
       yield* inspectTier2({ settings, shell: botShell, state: botTarget, nowMs });
@@ -1769,7 +1802,6 @@ const make = Effect.gen(function* () {
       if (lane) {
         // Only a lane whose target is still actively supervised is a first-class watchdog target;
         // leftover lanes of deleted, archived, unwatched, or excluded threads are never watched.
-        if (settings.botThreadId === null) continue;
         if (shell.deletedAt !== null || shell.archivedAt !== null) continue;
         if ((yield* laneTargetShellFor(shell.id, settings, byId)) === null) continue;
       } else if (!isSupervisedThread(shell, settings)) {

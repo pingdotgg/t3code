@@ -35,7 +35,9 @@ const { Children, mocks } = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  View: ({ children, className }: { children?: ReactNode; className?: string }) => (
+    <div className={className}>{children}</div>
+  ),
   Pressable: ({
     children,
     onPress,
@@ -839,4 +841,131 @@ it("keeps the mobile queue dock mounted for handled receipts after the final inb
   expect(afterSlot.host.textContent).toContain("Handled");
   expect(afterSlot.host.textContent).toContain("Dismissed · Final update");
   afterSlot.dispose();
+});
+
+const laneWithState = (input: {
+  readonly id: string;
+  readonly title: string;
+  readonly laneStatus?: string | null;
+  readonly targetStatus?: string;
+  readonly targetHasPendingApprovals?: boolean;
+  readonly targetHasPendingUserInput?: boolean;
+}) => ({
+  targetThreadId: ThreadId.make(`thread:${input.id}`),
+  laneThreadId: ThreadId.make(`bot:lane:thread:${input.id}`),
+  targetTitle: input.title,
+  laneStatus: input.laneStatus ?? null,
+  laneExists: true,
+  bypassedEventCount: 0,
+  escalatedEventCount: 0,
+  lastEventAt: null,
+  lastEventSummary: null,
+  lanePath: null,
+  ...(input.targetStatus === undefined ? {} : { targetStatus: input.targetStatus }),
+  ...(input.targetHasPendingApprovals === undefined
+    ? {}
+    : { targetHasPendingApprovals: input.targetHasPendingApprovals }),
+  ...(input.targetHasPendingUserInput === undefined
+    ? {}
+    : { targetHasPendingUserInput: input.targetHasPendingUserInput }),
+});
+
+const laneDotIn = (root: ParentNode) =>
+  [...root.querySelectorAll<HTMLElement>("div")].find(
+    (element) => element.className.includes("size-2") && element.className.includes("rounded-full"),
+  )?.className ?? "";
+
+it("does not report completed lanes as running and paints idle lane dots muted", () => {
+  mocks.overview = overviewWith(
+    [],
+    [
+      laneWithState({ id: "idle", title: "Idle work" }),
+      laneWithState({
+        id: "completed",
+        title: "Completed work",
+        laneStatus: "completed",
+        targetStatus: "completed",
+      }),
+    ],
+  );
+  renderThreadScreen();
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  const trigger = slot.host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+
+  expect(slot.host.textContent).toContain("2 supervised tasks");
+  expect(slot.host.textContent).not.toContain("lane running");
+  expect(laneDotIn(trigger)).toContain("bg-foreground-muted/50");
+
+  openQueueSheet(slot.host);
+  const sheet = slot.host.querySelector<HTMLElement>('[data-testid="bot-queue-sheet"]')!;
+  expect(sheet.textContent).toContain("Supervised tasks");
+  for (const title of ["Idle work", "Completed work"]) {
+    const titleNode = [...sheet.querySelectorAll("span")].find(
+      (element) => element.textContent === title,
+    );
+    expect(titleNode, title).toBeDefined();
+    expect(laneDotIn(titleNode!.parentElement!)).toContain("bg-foreground-muted/50");
+  }
+  slot.dispose();
+});
+
+it("paints running, failed, and attention lanes with distinct dock and row dots", () => {
+  const cases = [
+    {
+      lane: laneWithState({ id: "running", title: "Running work", targetStatus: "running" }),
+      copy: "1 task running",
+      dot: "bg-adaptive-emerald-600-400",
+    },
+    {
+      lane: laneWithState({ id: "failed", title: "Failed work", targetStatus: "failed" }),
+      copy: "1 task failed",
+      dot: "bg-danger-foreground",
+    },
+    {
+      lane: laneWithState({
+        id: "attention",
+        title: "Attention work",
+        targetHasPendingApprovals: true,
+      }),
+      copy: "1 task needs input",
+      dot: "bg-warning-foreground",
+    },
+  ] as const;
+
+  for (const entry of cases) {
+    mocks.overview = overviewWith([], [entry.lane]);
+    renderThreadScreen();
+    const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+    const trigger = slot.host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+
+    expect(slot.host.textContent, entry.copy).toContain(entry.copy);
+    expect(laneDotIn(trigger), entry.copy).toContain(entry.dot);
+
+    openQueueSheet(slot.host);
+    const sheet = slot.host.querySelector<HTMLElement>('[data-testid="bot-queue-sheet"]')!;
+    const titleNode = [...sheet.querySelectorAll("span")].find(
+      (element) => element.textContent === entry.lane.targetTitle,
+    );
+    expect(titleNode, entry.lane.targetTitle).toBeDefined();
+    expect(laneDotIn(titleNode!.parentElement!), entry.copy).toContain(entry.dot);
+    slot.dispose();
+  }
+});
+
+it("keeps the dock dot and copy aligned on a failed lane over a running one", () => {
+  mocks.overview = overviewWith(
+    [],
+    [
+      laneWithState({ id: "running", title: "Running work", targetStatus: "running" }),
+      laneWithState({ id: "failed", title: "Failed work", targetStatus: "failed" }),
+    ],
+  );
+  renderThreadScreen();
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  const trigger = slot.host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+
+  expect(slot.host.textContent).toContain("1 task failed");
+  expect(slot.host.textContent).not.toContain("lanes running");
+  expect(laneDotIn(trigger)).toContain("bg-danger-foreground");
+  slot.dispose();
 });

@@ -1052,6 +1052,9 @@ export const BotSupervisionLaneSummary = Schema.Struct({
   lastEventAt: Schema.NullOr(IsoDateTime),
   lastEventSummary: Schema.NullOr(Schema.String),
   lanePath: Schema.NullOr(Schema.String),
+  targetStatus: Schema.optional(OrchestrationV2ShellThreadStatus),
+  targetHasPendingApprovals: Schema.optional(Schema.Boolean),
+  targetHasPendingUserInput: Schema.optional(Schema.Boolean),
 });
 export type BotSupervisionLaneSummary = typeof BotSupervisionLaneSummary.Type;
 

@@ -36,6 +36,10 @@ import {
   parseBranchIssueUrl,
 } from "@t3tools/contracts";
 import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -163,6 +167,15 @@ export class BotSupervisionLaneService extends Context.Service<
     ) => Effect.Effect<BotRouterActOnTriageResult>;
   }
 >()("t3/assistant/BotSupervisionLaneService") {}
+
+function isSettledTarget(
+  shell: Pick<OrchestrationV2ThreadShell, "settledOverride" | "settledAt">,
+): boolean {
+  return (
+    shell.settledOverride === "settled" ||
+    (shell.settledOverride !== "active" && shell.settledAt !== null)
+  );
+}
 
 function isSupervisedTarget(
   shell: Pick<
@@ -1256,6 +1269,19 @@ const make = Effect.gen(function* () {
     const lanePath =
       state?.lanePath ??
       (yield* laneStore.lanePathFor(shell.id).pipe(Effect.orElseSucceed(() => null)));
+    const pendingBackgroundTasks = shell.pendingBackgroundTasks ?? [];
+    const targetHasPendingApprovals =
+      shell.pendingRuntimeRequest !== null &&
+      shell.pendingRuntimeRequest.kind !== "user_input" &&
+      shell.pendingRuntimeRequest.kind !== "auth_refresh";
+    const targetHasPendingUserInput =
+      shell.pendingRuntimeRequest?.kind === "user_input" ||
+      backgroundWorkNeedsUserAction(pendingBackgroundTasks);
+    const targetStatus =
+      shell.activityRunStatus ??
+      (backgroundWorkHoldsCompletion(pendingBackgroundTasks) && shell.status !== "failed"
+        ? "waiting"
+        : shell.status);
     return {
       targetThreadId: shell.id,
       laneThreadId,
@@ -1270,6 +1296,9 @@ const make = Effect.gen(function* () {
           : IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(state.lastEventAtMs))),
       lastEventSummary: state?.lastEventSummary ?? null,
       lanePath,
+      targetStatus,
+      targetHasPendingApprovals,
+      targetHasPendingUserInput,
     } satisfies BotSupervisionLaneSummary;
   });
 
@@ -1336,7 +1365,9 @@ const make = Effect.gen(function* () {
       settings === null
         ? []
         : yield* Effect.forEach(
-            threads.filter((shell) => isSupervisedTarget(shell, settings)),
+            threads.filter(
+              (shell) => isSupervisedTarget(shell, settings) && !isSettledTarget(shell),
+            ),
             (shell) => laneSummaryFor(shell, byId, laneSnapshots),
             { concurrency: 1 },
           );

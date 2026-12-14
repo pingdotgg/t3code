@@ -316,7 +316,9 @@ export const make = Effect.gen(function* () {
     root: string,
     allowAmbiguous = false,
   ) {
-    const direct = yield* projects.findActiveByWorkspaceRoot(root, { allowAmbiguous });
+    const direct = yield* projects.findActiveByWorkspaceRoot(root, {
+      onAmbiguous: allowAmbiguous ? "first" : "error",
+    });
     if (Option.isSome(direct)) return direct;
     const physical = yield* physicalRoot(root);
     const rows = yield* projects.list();

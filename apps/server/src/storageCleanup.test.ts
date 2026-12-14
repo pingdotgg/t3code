@@ -8500,3 +8500,281 @@ it.live(
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
 );
+
+it.live("deduplicates protected SQL rows and skips tracing on resolveCommonDir cache hits", () => {
+  // Install the tracer before constructing the worker to observe spans inside the sweep fiber.
+  const spans: Tracer.NativeSpan[] = [];
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      spans.push(span);
+      return span;
+    },
+  });
+  return runCleanupTest(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const fixture = yield* cleanupFixture(
+        {
+          ...disabledCleanup,
+          worktreeAfterDays: null,
+          worktreeOnDelete: true,
+        },
+        {},
+        sql,
+      );
+      const { fs, repo, command, service } = fixture;
+      const worktreesDir = yield* fs.realPath(fixture.config.worktreesDir);
+      const projectId = ProjectId.make("project-1");
+      yield* sql`
+          INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+          VALUES (${projectId}, 'Project', ${repo}, '[]', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z')
+        `;
+      const commonDir = `${repo}/.git`;
+
+      yield* command(repo, ["branch", "protected-live-branch", "main"]);
+      yield* command(repo, ["branch", "protected-revision-branch", "main"]);
+      yield* command(repo, ["branch", "protected-prep-branch", "main"]);
+      yield* command(repo, ["branch", "deleted-stale-branch-a", "main"]);
+      yield* command(repo, ["branch", "deleted-stale-branch-b", "main"]);
+
+      const liveRevisionId = WorkspaceRevisionId.make("rev-live-shared");
+      const baseWorkspace = workspaceFixture();
+      const liveWorkspace = {
+        ...baseWorkspace,
+        id: liveRevisionId,
+        projectId,
+        resources: [
+          {
+            ...baseWorkspace.resources[0]!,
+            checkoutRoot: `${worktreesDir}/live-wt-shared`,
+            ownership: "managed" as const,
+            identity: {
+              ...baseWorkspace.resources[0]!.identity,
+              checkoutRoot: `${worktreesDir}/live-wt-shared`,
+              gitDir: `${commonDir}/worktrees/live-wt-shared`,
+              commonDir,
+            },
+          },
+        ],
+        bindings: [
+          {
+            ...baseWorkspace.bindings[0]!,
+            sourcePathAtBind: repo,
+            executionPath: `${worktreesDir}/live-wt-shared`,
+            launchBranch: "protected-live-branch",
+          },
+        ],
+      };
+
+      const liveThreads: OrchestrationV2ThreadShell[] = [];
+      for (let index = 0; index < 5; index += 1) {
+        const liveThread = shell({
+          id: ThreadId.make(`live-thread-${index}`),
+          projectId,
+          branch: "protected-live-branch",
+          worktreePath: `${worktreesDir}/live-wt-${index}`,
+          workspace: liveWorkspace,
+        });
+        liveThreads.push(liveThread);
+        yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, deleted_at, payload_json
+            ) VALUES (
+              ${liveThread.id}, ${projectId}, ${liveThread.title}, 'codex', 'full-access', 'default',
+              '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', NULL,
+              ${JSON.stringify(liveThread)}
+            )
+          `;
+      }
+
+      const revisionPayload = JSON.stringify({
+        id: liveRevisionId,
+        resources: [
+          {
+            id: baseWorkspace.resources[0]!.id,
+            checkoutRoot: `${worktreesDir}/live-wt-shared`,
+            identity: { commonDir },
+          },
+        ],
+        bindings: [
+          {
+            resourceId: baseWorkspace.bindings[0]!.resourceId,
+            launchBranch: "protected-revision-branch",
+          },
+          {
+            resourceId: baseWorkspace.bindings[0]!.resourceId,
+            launchBranch: null,
+          },
+        ],
+      });
+      for (let index = 0; index < 4; index += 1) {
+        yield* sql`
+            INSERT INTO orchestration_v2_projection_workspace_revisions (revision_id, payload_json)
+            VALUES (${`rev-row-${index}`}, ${revisionPayload})
+          `;
+      }
+      yield* sql`
+          INSERT INTO workspace_preparations (thread_id, payload_json)
+          VALUES (
+            ${liveThreads[0]!.id},
+            ${JSON.stringify({
+              resources: [
+                { source: { identity: { commonDir } }, branch: "protected-prep-branch" },
+                { source: { identity: { commonDir } }, branch: "protected-prep-branch" },
+                { source: { identity: { commonDir } }, branch: null },
+              ],
+            })}
+          )
+        `;
+
+      const deletedBranches = [
+        "deleted-stale-branch-a",
+        "deleted-stale-branch-b",
+        "protected-live-branch",
+        "protected-revision-branch",
+        "protected-prep-branch",
+      ];
+      for (const [index, branch] of deletedBranches.entries()) {
+        const deletedThread = shell({
+          id: ThreadId.make(`deleted-thread-${index}`),
+          projectId,
+          branch,
+          worktreePath: `${worktreesDir}/deleted-wt-${index}`,
+          deletedAt: at(-DAY_MS),
+        });
+        yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, deleted_at, payload_json
+            ) VALUES (
+              ${deletedThread.id}, ${projectId}, ${deletedThread.title}, 'codex', 'full-access', 'default',
+              '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z',
+              ${JSON.stringify(deletedThread)}
+            )
+          `;
+      }
+
+      fixture.setThreads(liveThreads);
+      const report = yield* service.runNow;
+
+      expect(report.counts.failed).toBe(0);
+      const refExists = (refName: string) =>
+        command(repo, ["show-ref", "--verify", refName]).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+      expect(yield* refExists("refs/heads/protected-live-branch")).toBe(true);
+      expect(yield* refExists("refs/heads/protected-revision-branch")).toBe(true);
+      expect(yield* refExists("refs/heads/protected-prep-branch")).toBe(true);
+      expect(yield* refExists("refs/heads/deleted-stale-branch-a")).toBe(false);
+      expect(yield* refExists("refs/heads/deleted-stale-branch-b")).toBe(false);
+
+      const resolveSpans = spans.filter(
+        (span) => span.name === "StorageCleanup.resolveDeletedBranchRepository",
+      );
+      expect(spans.some((span) => span.name === "StorageCleanup.sweep")).toBe(true);
+      expect(resolveSpans.length).toBeGreaterThan(0);
+      expect(resolveSpans.length).toBeLessThanOrEqual(2);
+    }).pipe(Effect.withTracer(tracer), Effect.provide(Sqlite.layerMemory)),
+  );
+});
+
+it.effect("invalidates only the merged repository in unmergedBranchPrCache on merge events", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture();
+      fixture.disable();
+      fixture.setSettings({ autoDeleteMergedBranches: true });
+      yield* fixture.command(fixture.repo, ["remote", "add", "origin", fixture.repo]);
+      yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "wip\n");
+      yield* fixture.command(fixture.worktree, ["add", "."]);
+      yield* fixture.command(fixture.worktree, ["commit", "-m", "wip"]);
+
+      const repoB = yield* fixture.fs.realPath(
+        yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-repo-b-" }),
+      );
+      yield* fixture.command(repoB, ["init", "-b", "main"]);
+      yield* fixture.command(repoB, ["config", "user.email", "cleanup@example.test"]);
+      yield* fixture.command(repoB, ["config", "user.name", "Cleanup test"]);
+      yield* fixture.fs.writeFileString(`${repoB}/tracked.txt`, "original\n");
+      yield* fixture.command(repoB, ["add", "."]);
+      yield* fixture.command(repoB, ["commit", "-m", "initial"]);
+      yield* fixture.command(repoB, ["remote", "add", "origin", repoB]);
+      const worktreeB = `${fixture.config.worktreesDir}/feature-b`;
+      yield* fixture.command(repoB, ["worktree", "add", "-b", "feature-b", worktreeB]);
+      yield* fixture.fs.writeFileString(`${worktreeB}/feature-b.txt`, "wip\n");
+      yield* fixture.command(worktreeB, ["add", "."]);
+      yield* fixture.command(worktreeB, ["commit", "-m", "wip"]);
+
+      fixture.setProjectRoots([fixture.repo, repoB]);
+      fixture.setThreads([
+        shell({
+          id: ThreadId.make("thread-1"),
+          projectId: ProjectId.make("project-1"),
+          branch: "feature",
+          worktreePath: fixture.worktree,
+        }),
+        shell({
+          id: ThreadId.make("thread-2"),
+          projectId: ProjectId.make("project-2"),
+          branch: "feature-b",
+          worktreePath: worktreeB,
+        }),
+      ]);
+      fixture.setPullRequestListResult({
+        ...mergedPullRequestList([{ headBranch: "other" }]),
+        truncated: true,
+      });
+
+      const triggerMerge = yield* Deferred.make<void>();
+      const mergeDelivered = yield* Deferred.make<void>();
+      yield* fixture.activate(
+        Stream.empty,
+        Stream.fromEffect(Deferred.await(triggerMerge)).pipe(
+          Stream.map(() => ({
+            projectId: ProjectId.make("project-1"),
+            repository: "owner/repo",
+            url: "https://github.com/owner/repo/pull/99",
+            number: 99,
+            baseBranch: "main",
+            mergedAt: DateTime.formatIso(at(0)),
+          })),
+          Stream.concat(
+            Stream.fromEffect(Deferred.succeed(mergeDelivered, undefined)).pipe(Stream.drain),
+          ),
+        ),
+      );
+      yield* fixture.service.reports.pipe(
+        Stream.filter((report) => report !== null),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      yield* fixture.service.drain;
+      expect(
+        fixture
+          .branchPullRequestCalls()
+          .map((call) => call.branch)
+          .sort(),
+      ).toEqual(["feature", "feature-b"]);
+
+      fixture.clearBranchPullRequestCalls();
+      yield* TestClock.adjust("1 minute");
+      yield* Deferred.succeed(triggerMerge, undefined);
+      yield* Deferred.await(mergeDelivered);
+      yield* fixture.service.drain;
+      expect(fixture.branchPullRequestCalls().map((call) => call.branch)).toEqual(["feature"]);
+
+      fixture.clearBranchPullRequestCalls();
+      yield* fixture.service.runNow;
+      expect(
+        fixture
+          .branchPullRequestCalls()
+          .map((call) => call.branch)
+          .sort(),
+      ).toEqual(["feature", "feature-b"]);
+    }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+  ),
+);

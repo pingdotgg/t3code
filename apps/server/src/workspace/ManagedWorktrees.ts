@@ -300,81 +300,86 @@ const make = Effect.gen(function* () {
     const resolveCanonical = makeCanonicalCache();
     const threads = yield* readThreads();
     const uniqueRawPaths = [...new Set(threads.flatMap(threadPaths))];
-    const resolvedEntries = yield* Effect.forEach(
-      uniqueRawPaths,
-      (rawPath) =>
-        resolveCanonical(rawPath).pipe(Effect.map((resolved) => [rawPath, resolved] as const)),
-      { concurrency: 16 },
-    );
-    const resolvedByRaw = new Map(resolvedEntries);
-    const threadCanonicalPaths: Array<{ thread: CleanupThread; paths: string[] }> = [];
-    const distinctPathsSet = new Set<string>();
+    yield* Effect.forEach(uniqueRawPaths, resolveCanonical, { concurrency: 16 });
+    const threadEntries: Array<{ thread: CleanupThread; paths: string[] }> = [];
     for (const thread of threads) {
-      const paths = [...new Set(threadPaths(thread).map((rawPath) => resolvedByRaw.get(rawPath)!))];
-      if (paths.length === 0) continue;
-      threadCanonicalPaths.push({ thread, paths });
-      for (const entry of paths) distinctPathsSet.add(entry);
+      const raw = threadPaths(thread);
+      if (raw.length === 0) continue;
+      threadEntries.push({ thread, paths: yield* Effect.forEach(raw, resolveCanonical) });
     }
-    // Replacing the separator with NUL keeps descendants contiguous after their ancestor.
-    const sortKey = (value: string) => value.replaceAll(path.sep, "\0");
-    const sortedPaths = [...distinctPathsSet].sort((left, right) => {
-      const a = sortKey(left);
-      const b = sortKey(right);
-      return a < b ? -1 : a > b ? 1 : 0;
-    });
-    const parent = new Map<string, string>();
-    const find = (value: string): string => {
-      let current = value;
-      while (parent.has(current) && parent.get(current) !== current) {
-        current = parent.get(current)!;
+    const uniquePaths = [...new Set(threadEntries.flatMap((entry) => entry.paths))];
+    if (uniquePaths.length === 0) {
+      return { groups: [], threads };
+    }
+    const parent = Array.from({ length: uniquePaths.length }, (_, index) => index);
+    const rank = new Int32Array(uniquePaths.length);
+    const find = (node: number): number => {
+      let root = node;
+      while (parent[root] !== root) {
+        root = parent[root]!;
       }
-      let cursor = value;
-      while (cursor !== current) {
-        const next = parent.get(cursor)!;
-        parent.set(cursor, current);
-        cursor = next;
+      let current = node;
+      while (parent[current] !== root) {
+        const next = parent[current]!;
+        parent[current] = root;
+        current = next;
       }
-      return current;
+      return root;
     };
-    const union = (left: string, right: string) => {
+    const union = (left: number, right: number) => {
       const rootLeft = find(left);
       const rootRight = find(right);
-      if (rootLeft !== rootRight) parent.set(rootRight, rootLeft);
+      if (rootLeft === rootRight) return;
+      if (rank[rootLeft]! < rank[rootRight]!) {
+        parent[rootLeft] = rootRight;
+      } else if (rank[rootLeft]! > rank[rootRight]!) {
+        parent[rootRight] = rootLeft;
+      } else {
+        parent[rootRight] = rootLeft;
+        rank[rootLeft] = rank[rootLeft]! + 1;
+      }
     };
-    const ancestorStack: string[] = [];
-    for (const current of sortedPaths) {
-      parent.set(current, current);
-      while (
-        ancestorStack.length > 0 &&
-        !contains(ancestorStack[ancestorStack.length - 1]!, current)
-      ) {
-        ancestorStack.pop();
-      }
-      if (ancestorStack.length > 0) {
-        union(ancestorStack[ancestorStack.length - 1]!, current);
-      }
-      ancestorStack.push(current);
+    const pathToIndex = new Map<string, number>();
+    for (let idx = 0; idx < uniquePaths.length; idx += 1) {
+      pathToIndex.set(uniquePaths[idx]!, idx);
     }
-    for (const { paths } of threadCanonicalPaths) {
-      const first = paths[0]!;
-      for (let index = 1; index < paths.length; index++) {
-        union(first, paths[index]!);
+    for (const entry of threadEntries) {
+      const firstIdx = pathToIndex.get(entry.paths[0]!)!;
+      for (let i = 1; i < entry.paths.length; i += 1) {
+        union(firstIdx, pathToIndex.get(entry.paths[i]!)!);
       }
     }
-    const groupsByRoot = new Map<string, { threads: CleanupThread[]; paths: Set<string> }>();
-    for (const { thread, paths } of threadCanonicalPaths) {
-      const root = find(paths[0]!);
-      let bucket = groupsByRoot.get(root);
-      if (!bucket) {
-        bucket = { threads: [], paths: new Set() };
-        groupsByRoot.set(root, bucket);
+    for (let idx = 0; idx < uniquePaths.length; idx += 1) {
+      const target = uniquePaths[idx]!;
+      let cur = target;
+      while (true) {
+        const parentDir = path.dirname(cur);
+        if (parentDir === cur) break;
+        const ancIdx = pathToIndex.get(parentDir);
+        if (ancIdx !== undefined && contains(uniquePaths[ancIdx]!, target)) {
+          union(idx, ancIdx);
+          break;
+        }
+        cur = parentDir;
       }
-      bucket.threads.push(thread);
-      for (const entry of paths) bucket.paths.add(entry);
     }
-    const rawGroups = [...groupsByRoot.values()].map((bucket) => ({
-      threads: bucket.threads.sort((left, right) => left.id.localeCompare(right.id)),
-      paths: [...bucket.paths].sort(),
+    const grouped = new Map<number, { threads: CleanupThread[]; paths: string[] }>();
+    for (let idx = 0; idx < uniquePaths.length; idx += 1) {
+      const root = find(idx);
+      let group = grouped.get(root);
+      if (group === undefined) {
+        group = { threads: [], paths: [] };
+        grouped.set(root, group);
+      }
+      group.paths.push(uniquePaths[idx]!);
+    }
+    for (const entry of threadEntries) {
+      const root = find(pathToIndex.get(entry.paths[0]!)!);
+      grouped.get(root)!.threads.push(entry.thread);
+    }
+    const rawGroups = [...grouped.values()].map((group) => ({
+      threads: group.threads.sort((left, right) => left.id.localeCompare(right.id)),
+      paths: group.paths.sort(),
     }));
     const groups = yield* Effect.forEach(
       rawGroups,
@@ -751,7 +756,9 @@ const make = Effect.gen(function* () {
         ),
       ]),
     ];
-    const sources = [...new Set(yield* Effect.forEach(rawSources, resolveCanonical))];
+    const sources = [
+      ...new Set(yield* Effect.forEach(rawSources, resolveCanonical, { concurrency: 16 })),
+    ];
     const gitSources = yield* Effect.filter(sources, hasGitDirectory, { concurrency: 8 });
     const registeredPaths = new Set<string>();
     let registrationsComplete = true;
