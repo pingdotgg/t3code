@@ -1,5 +1,8 @@
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import type * as Electron from "electron";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads back the file the module under test saved.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeURL from "node:url";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 
 const native = vi.hoisted(() => ({
@@ -10,7 +13,6 @@ const native = vi.hoisted(() => ({
 }));
 
 vi.mock("electron", () => ({
-  net: { fetch: native.fetch },
   nativeImage: { createFromBuffer: native.createFromBuffer },
   clipboard: { write: native.write },
   ClipboardItem: class {
@@ -27,6 +29,7 @@ const contents = {
   isDestroyed: vi.fn(() => false),
   copyImageAt: vi.fn(),
   executeJavaScriptInIsolatedWorld: vi.fn(),
+  session: { fetch: native.fetch },
   mainFrame,
 };
 const params = {
@@ -126,22 +129,34 @@ it("rejects large decoded dimensions before image allocation", async () => {
   expect(native.write).not.toHaveBeenCalled();
 });
 
-it("keeps a main-frame GIF's original bytes next to its PNG frame", async () => {
+it("copies a main-frame GIF once, as a PNG frame plus a file holding the GIF", async () => {
   const gif = Buffer.from("R0lGODlhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=", "base64");
   native.fetch.mockResolvedValue(new Response(Uint8Array.from(gif)));
   native.image.isEmpty.mockReturnValue(true);
   contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
   await copyImage({ frame: mainFrame });
-  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+  expect(contents.copyImageAt).not.toHaveBeenCalled();
+  expect(native.write).toHaveBeenCalledTimes(1);
   const blobs = native.write.mock.calls[0]?.[0][0].blobs as Record<string, Blob>;
   expect(Buffer.from(await blobs["image/png"]!.arrayBuffer())).toEqual(sourcePng);
-  const copied = blobs['electron application/osclipboard;format="image/gif"'];
-  expect(Buffer.from(await copied!.arrayBuffer())).toEqual(gif);
+  const uriList = await blobs['electron application/osclipboard;format="text/uri-list"']!.text();
+  expect(await NodeFSP.readFile(NodeURL.fileURLToPath(uriList.trim()))).toEqual(gif);
 });
 
 it("leaves a main-frame image that is not a GIF to Chromium", async () => {
   await copyImage({ frame: mainFrame });
+  expect(native.fetch).toHaveBeenCalledWith(
+    params.srcURL,
+    expect.objectContaining({ credentials: "omit", redirect: "error" }),
+  );
   expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
   expect(native.createFromBuffer).not.toHaveBeenCalled();
+  expect(native.write).not.toHaveBeenCalled();
+});
+
+it("lets Chromium copy a main-frame image it cannot read again", async () => {
+  native.fetch.mockRejectedValue(new Error("offline"));
+  await copyImage({ frame: mainFrame });
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
   expect(native.write).not.toHaveBeenCalled();
 });
