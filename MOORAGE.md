@@ -59,6 +59,21 @@ fork's file.
   - Packaging: app ID, schemes, program name, `.deb` package name and paths in
     `scripts/build-desktop-artifact.ts`, and
     `apps/desktop/resources/linux/io.github.herki18.MoorageNext.metainfo.xml`.
+- Artifacts, the server's side. Ours alone: `apps/server/src/moorage/`,
+  `packages/contracts/src/moorageArtifacts.ts` and
+  `packages/client-runtime/src/state/moorageArtifacts.ts`. T3 Code's files hold a few lines each:
+  - Where things are made or deleted, they tell `ArtifactCapture`: `htmlRender/HtmlRender.ts` (pages),
+    `mcp/McpHttpServer.ts` (`saveScreenshot`), `mcp/toolkits/preview/handlers.ts`
+    (`claimPreviewRecording`) and `orchestration-v2/EffectWorker.ts` (`attachment.cleanup`, before
+    files are deleted). A merge that drops one of these lines breaks no type. It fails in
+    `ArtifactHooks.test.ts` or `McpHttpServer.test.ts`.
+  - Wiring: `server.ts` (the layer), `ws.ts` (the handlers, and the new tag among the assets that need
+    no workspace), `assets/AssetAccess.ts` (signed addresses), `auth/RpcAuthorization.ts`,
+    `observability/RpcInstrumentation.ts`, `environment/ServerEnvironment.ts` (the capability) and
+    `persistence/Sqlite.ts` (two functions exported).
+  - Contracts: `rpc.ts`, `assets.ts`, `clientRpcPermissions.ts`, `environment.ts` and `index.ts` in
+    `packages/contracts/src`.
+  - Client: `rpc/client.ts` (the subscription's name) and `package.json` in `packages/client-runtime`.
 - `knip.jsonc`: the script that fills the dev version.
 - `apps/server/scripts/dev-replay-agent.ts`: our example conversations, and turns that stay at work or
   fail.
@@ -67,6 +82,26 @@ fork's file.
 
 Internal names stay upstream's: package scopes (`@t3tools/*`), the server's `t3` command (the
 service runs `t3 serve`), `T3CODE_*` environment variables and ids.
+
+## The fork's own storage
+
+Moorage Next keeps its own data beside T3 Code's, in the same state folder (`userdata`):
+
+- `moorage.sqlite`, with numbered steps of its own in `apps/server/src/moorage/migrations`. T3 Code
+  skips its migrator once its own newest step is reached, so a step of ours in its list would not run
+  after a merge. Never change a step that was released; add the next one to `MoorageDatabase.ts`.
+- `moorage/artifacts`, one copy of every kept file, named by its SHA-256. T3 Code deletes from its own
+  folders, so a record never points there. A file goes only when the bin is emptied and nothing else
+  uses it.
+
+Back up both together, with the server stopped. T3 Code's own backup and the dev seed
+(`vp run migrate-dev-db`) copy only `statev2.sqlite`. If `moorage.sqlite` is lost, the files in
+`moorage/artifacts` stay but nothing names them.
+
+An older release that finds steps it does not know leaves the storage alone: the server runs, the
+artifact calls answer that the storage did not open, and the log says why. The next release that knows
+the steps reads the events it missed and keeps what T3 Code still holds. A file T3 Code deleted in
+between is gone.
 
 ## GitHub Actions
 
