@@ -111,13 +111,20 @@ export function skillPopoverDescription(
   return skill.description?.trim() || skill.shortDescription?.trim() || null;
 }
 
+export function skillInstructionFilePath(
+  skill: Pick<ServerProviderSkill, "path"> | undefined,
+): string | undefined {
+  // Provider-internal URIs (e.g. Muse `plugin://`) are not files the panel can open.
+  return skill?.path && !/^[a-z][a-z\d+.-]*:\/\//i.test(skill.path) ? skill.path : undefined;
+}
+
 export function skillInstructionsOpener(
   threadRef: ScopedThreadRef | null | undefined,
   skill: Pick<ServerProviderSkill, "path"> | undefined,
 ) {
-  // Provider-internal URIs (e.g. Muse `plugin://`) are not files the panel can open.
-  if (!threadRef || !skill?.path || /^[a-z][a-z\d+.-]*:\/\//i.test(skill.path)) return undefined;
-  return () => useRightPanelStore.getState().openFile(threadRef, skill.path);
+  const path = skillInstructionFilePath(skill);
+  if (!threadRef || !path) return undefined;
+  return () => useRightPanelStore.getState().openFile(threadRef, path);
 }
 
 export function SkillChipPopover(props: {
