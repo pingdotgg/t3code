@@ -100,6 +100,16 @@ describe("Enter in a list item", () => {
   });
 
   it.each([
+    ["9. Build\n   - Test", "9. Bu\n10. ild\n    - Test"],
+    ["99. Build\n    - Test\n      - Deep", "99. Bu\n100. ild\n     - Test\n       - Deep"],
+  ])("keeps nested items under the item it splits off as 10 in %j", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, "Build", 2);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
+  it.each([
     ["* [x] done", "* [x] done\n* [ ] "],
     ["* [ ] ", ""],
   ])("continues or leaves the task list from %j", (value, expected) => {
