@@ -17,6 +17,7 @@ import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib
 import {
   buildDiffReviewComment,
   relocateDiffReviewComment,
+  resolveDiffReviewPosition,
   restoreDiffReviewCommentRange,
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
@@ -168,6 +169,21 @@ export function AnnotatableCodeView({
   const [draftText, setDraftText] = useState("");
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
+  if (selectedLines && !draft && options.diffStyle === "unified") {
+    // Pierre pins the + to the selection. Stacked context rows have no left-side gutter.
+    const { range, id } = selectedLines;
+    const file = filesByKey.get(id);
+    const missingLeftGutter = (line: number, side: SelectedLineRange["side"]) =>
+      side === "deletions" &&
+      file &&
+      resolveDiffReviewPosition(file.fileDiff, line, side)?.kind !== "deleted";
+    if (
+      missingLeftGutter(range.start, range.side) ||
+      missingLeftGutter(range.end, range.endSide ?? range.side)
+    ) {
+      setSelectedLines(null);
+    }
+  }
   if (
     draft !== null &&
     !filesByKey.has(draft.fileKey) &&
