@@ -116,8 +116,11 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   const entries: ArchiveEntry[] = [];
   // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
   const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
-  const text = (offset: number, length: number) =>
-    utf8.decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
+  const text = (offset: number, length: number) => {
+    const field = bytes.subarray(offset, offset + length);
+    const end = field.indexOf(0);
+    return end === 0 ? "" : utf8.decode(end < 0 ? field : field.subarray(0, end));
+  };
   const number = (offset: number, length: number) => {
     const value = text(offset, length).trim();
     if (!/^[0-7]*$/.test(value)) throw new PreviewError({ code: "tar-numeric-format" });
