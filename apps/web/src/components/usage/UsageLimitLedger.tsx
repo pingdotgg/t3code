@@ -1,5 +1,5 @@
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { type LimitPool, usageLimitDisplayPercent } from "@t3tools/shared/usageLimits";
+import { type LimitPool, sharedUsage, usageLimitDisplayPercent } from "@t3tools/shared/usageLimits";
 import type { LedgerCell, LedgerRow } from "@t3tools/shared/usageLimitLedger";
 import {
   formatResetsIn,
@@ -9,10 +9,12 @@ import {
   ledgerSourceLabel,
   ledgerStatus,
   ledgerTable,
+  usageShareSummary,
 } from "@t3tools/shared/usageLimitsCopy";
 import { useGT, useMessages } from "gt-react";
 import { AlertTriangleIcon, LockKeyholeIcon, TrendingUpIcon } from "lucide-react";
 import type { CSSProperties } from "react";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -28,6 +30,7 @@ function LimitValue({
   now,
   color,
   zeroCap,
+  windows,
 }: {
   readonly cell: LedgerCell | null;
   readonly label: string;
@@ -35,6 +38,7 @@ function LimitValue({
   readonly now: number;
   readonly color: string;
   readonly zeroCap: boolean;
+  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -60,6 +64,13 @@ function LimitValue({
   const muted = stale || locked;
   const warning = muted ? null : low ? gt`Low` : overPace ? gt`Over pace` : null;
   const fill = muted ? "var(--muted-foreground)" : warning ? "var(--warning-foreground)" : color;
+  const shared = muted ? null : sharedUsage(window, windows);
+  // The shared part is the end of what is used, or sits right after what is left.
+  const solid = used ? value - (shared?.percent ?? 0) : value;
+  const sharedNote = shared
+    ? gt`${{ labels: shared.labels.join(", ") }} used ${{ percent: shared.percent }}% of this, shown lighter.`
+    : null;
+  const shareSummary = usageShareSummary(window.share, windows, m);
   const [timing, refill] = muted
     ? ledgerCellTimes(cell, (at) => ledgerCountdown(at, now, m), m)
     : [
@@ -96,11 +107,39 @@ function LimitValue({
           <span className="ms-auto text-end text-muted-foreground">{timing}</span>
         )}
       </div>
-      <div className="relative h-1 rounded-sm bg-foreground/15" aria-hidden>
+      <SharedTooltipTrigger
+        render={
+          <div
+            className="relative h-1 rounded-sm bg-foreground/15"
+            {...(sharedNote
+              ? { role: "img", "aria-label": sharedNote, tabIndex: 0 }
+              : { "aria-hidden": true })}
+          />
+        }
+        label={sharedNote}
+      >
         <div
-          className="absolute inset-y-0 start-0 rounded-sm"
-          style={{ width: `${locked && !used ? 0 : value}%`, backgroundColor: fill }}
+          className={cn(
+            "absolute inset-y-0 start-0",
+            shared ? "rounded-s-sm" : "rounded-sm",
+            // A window drawing from a shared limit takes the tint of its part of that limit.
+            window.share && !muted && "opacity-40",
+          )}
+          style={{ width: `${locked && !used ? 0 : solid}%`, backgroundColor: fill }}
         />
+        {shared && (
+          <div
+            className={cn(
+              "absolute inset-y-0 opacity-40",
+              solid > 0 ? "rounded-e-sm" : "rounded-sm",
+            )}
+            style={{
+              insetInlineStart: `${solid}%`,
+              width: `${shared.percent}%`,
+              backgroundColor: fill,
+            }}
+          />
+        )}
         {locked && (
           <div
             className="absolute inset-y-0"
@@ -117,7 +156,8 @@ function LimitValue({
             style={{ insetInlineStart: `clamp(1px,${tick}%,calc(100% - 1px))` }}
           />
         )}
-      </div>
+      </SharedTooltipTrigger>
+      {shareSummary && <span className="text-muted-foreground">{shareSummary}</span>}
       {locked && (
         <div className="flex flex-wrap gap-x-3 text-muted-foreground">
           <span>{timing}</span>
@@ -262,6 +302,7 @@ export function UsageLimitLedger({
                   now={now}
                   color={normalizeProviderAccentColor(account.accentColor) ?? color}
                   zeroCap={window.kind === "monthly" && Boolean(account.limits.zeroSpendCap)}
+                  windows={account.limits.windows}
                 />
               ))}
               {credits && (

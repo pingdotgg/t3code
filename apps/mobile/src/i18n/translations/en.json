@@ -13876,5 +13876,7 @@
   "a244ed9424fae977": "Reset swipe actions",
   "2e7e31ce49484ffa": ["Opens the thread. Swipe left for ", ["actions"], "."],
   "21b356f469c39669": "Unread",
-  "32f0cde520fa2f89": "Open automation"
+  "32f0cde520fa2f89": "Open automation",
+  "f413d30365e4c579": ["Up to ", ["percent"], "% of your weekly limit"],
+  "82434a29a0f08eaf": ["Up to ", ["percent"], "% of your ", ["limit"], " limit"]
 }

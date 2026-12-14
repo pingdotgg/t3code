@@ -14154,5 +14154,7 @@
     "."
   ],
   "21b356f469c39669": "Non lu",
-  "32f0cde520fa2f89": "Ouvrir l’automatisation"
+  "32f0cde520fa2f89": "Ouvrir l’automatisation",
+  "f413d30365e4c579": ["Jusqu’à ", ["percent"], "% de votre limite hebdomadaire"],
+  "82434a29a0f08eaf": ["Jusqu’à ", ["percent"], "% de votre limite ", ["limit"]]
 }

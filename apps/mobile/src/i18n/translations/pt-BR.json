@@ -14085,5 +14085,7 @@
     "."
   ],
   "21b356f469c39669": "Não lida",
-  "32f0cde520fa2f89": "Abrir automação"
+  "32f0cde520fa2f89": "Abrir automação",
+  "f413d30365e4c579": ["Até ", ["percent"], "% do seu limite semanal"],
+  "82434a29a0f08eaf": ["Até ", ["percent"], "% do seu limite ", ["limit"]]
 }

@@ -1,7 +1,12 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous hash for the cache key and file name.
+import * as NodeCrypto from "node:crypto";
+
 import type {
   ProviderConsumeResetCreditOutcome,
   ServerProviderResetCreditOption,
   ServerProviderResetCredits,
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
@@ -11,6 +16,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+
+import { claudeScopedWindowId } from "./claudeUsageLimits.ts";
 
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
@@ -47,8 +54,31 @@ const CedarEmber = Schema.Struct({
 });
 const UsageResponse = Schema.Struct({
   cedar_ember: Schema.optional(Schema.NullOr(Schema.Unknown)),
+  limits: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
+  weekly_scoped_shares: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
 });
 const decodeCedarEmber = Schema.decodeUnknownOption(CedarEmber);
+const ScopedLimit = Schema.Struct({
+  kind: Schema.Literal("weekly_scoped"),
+  scope: Schema.Struct({
+    model: Schema.Struct({ display_name: Schema.String.check(Schema.isNonEmpty()) }),
+  }),
+});
+const decodeScopedLimit = Schema.decodeUnknownOption(ScopedLimit);
+const Percent = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+const WeeklyShare = Schema.Struct({
+  limit_index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  used_percent_of_weekly: Percent,
+  allowance_percent_of_weekly: Percent,
+});
+const decodeWeeklyShare = Schema.decodeUnknownOption(WeeklyShare);
+const GRANTS_CACHE_TTL_MS = 2 * 60_000;
+const CachedUsage = Schema.fromJsonString(
+  Schema.Struct({ at: Schema.Number, key: Schema.String, body: UsageResponse }),
+);
+const decodeCachedUsage = Schema.decodeEffect(CachedUsage);
+const encodeCachedUsage = Schema.encodeEffect(CachedUsage);
+const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
 const ClaimResponse = Schema.Struct({
   result: Schema.Literals([
     "reset",
@@ -115,7 +145,6 @@ const RESET_KINDS = {
   full: { label: "Full reset", description: "Refills your 5-hour and weekly limits." },
 } as const;
 type ResetKind = keyof typeof RESET_KINDS;
-
 const grantKind = (grant: typeof Grant.Type): ResetKind => {
   if (grant.gives_back_weekly) return "fable";
   if (grant.type === "session" || grant.type === "weekly" || grant.type === "full") {
@@ -130,6 +159,7 @@ const grantKind = (grant: typeof Grant.Type): ResetKind => {
 export function claudeResetCreditsToContract(
   block: unknown,
   nowMs: number,
+  fablePercent = 0,
 ): ServerProviderResetCredits | undefined {
   const parsed = decodeCedarEmber(block);
   if (Option.isNone(parsed) || !parsed.value.eligible) return undefined;
@@ -162,6 +192,11 @@ export function claudeResetCreditsToContract(
         {
           creditId: target.id,
           ...RESET_KINDS[kind],
+          ...(kind === "fable" && fablePercent > 0
+            ? {
+                description: `Refills your Fable allowance and gives back the ${fablePercent}% of your weekly limit Fable used. It doesn't reset your whole week.`,
+              }
+            : {}),
           availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
           ...(optionExpiresAt ? { expiresAt: optionExpiresAt } : {}),
         },
@@ -174,6 +209,63 @@ export function claudeResetCreditsToContract(
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
     ...(next ? { nextCreditId: next.id } : {}),
     ...(next ? { options } : {}),
+  };
+}
+
+export type ClaudeWindowShare = NonNullable<ServerProviderUsageWindow["share"]>;
+
+/** Claude caps a model's weekly usage at a share of Weekly, such as Fable at 50%. */
+function claudeWeeklySharesByWindowId(
+  limits: ReadonlyArray<unknown> | null | undefined,
+  shares: ReadonlyArray<unknown> | null | undefined,
+): ReadonlyMap<string, ClaudeWindowShare> {
+  const byWindowId = new Map<string, ClaudeWindowShare>();
+  for (const share of (shares ?? []).flatMap((raw) => Option.toArray(decodeWeeklyShare(raw)))) {
+    const limit = decodeScopedLimit(limits?.[share.limit_index]);
+    if (Option.isNone(limit)) continue;
+    byWindowId.set(claudeScopedWindowId(limit.value.scope.model.display_name), {
+      ofWindowId: "seven_day",
+      usedPercent: share.used_percent_of_weekly,
+      allowancePercent: share.allowance_percent_of_weekly,
+    });
+  }
+  return byWindowId;
+}
+
+export interface ClaudeAccountUsage {
+  readonly resetCredits: ServerProviderResetCredits | undefined;
+  readonly sharesByWindowId: ReadonlyMap<string, ClaudeWindowShare>;
+}
+
+const accountUsageFromResponse = (
+  body: typeof UsageResponse.Type,
+  nowMs: number,
+): ClaudeAccountUsage => {
+  const sharesByWindowId = claudeWeeklySharesByWindowId(body.limits, body.weekly_scoped_shares);
+  const fable = sharesByWindowId.get(claudeScopedWindowId("Fable"));
+  return {
+    resetCredits: claudeResetCreditsToContract(
+      body.cedar_ember,
+      nowMs,
+      Math.round(fable?.usedPercent ?? 0),
+    ),
+    sharesByWindowId,
+  };
+};
+
+export function withClaudeAccountUsage(
+  usageLimits: ServerProviderUsageLimits,
+  accountUsage: ClaudeAccountUsage | undefined,
+): ServerProviderUsageLimits {
+  if (!accountUsage) return usageLimits;
+  const { resetCredits, sharesByWindowId } = accountUsage;
+  return {
+    ...usageLimits,
+    windows: usageLimits.windows.map((window) => {
+      const share = sharesByWindowId.get(window.id);
+      return share ? { ...window, share } : window;
+    }),
+    ...(resetCredits ? { resetCredits } : {}),
   };
 }
 
@@ -207,10 +299,36 @@ const withClaudeHeaders = (token: string, version: string) =>
     "user-agent": `claude-cli/${version} (external, cli)`,
   });
 
-export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
-  function* (configDir: string, version: string) {
+export const claudeResetCreditsCacheFile = (path: Path.Path, stateDir: string, configDir: string) =>
+  path.join(stateDir, `claude-reset-credits-${sha256(configDir).slice(0, 16)}.json`);
+
+export const forgetClaudeResetCredits = Effect.fn("claudeResetCredits.forget")(function* (
+  cacheFile: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.remove(cacheFile, { force: true }).pipe(Effect.ignore);
+});
+
+// The cache is on disk because a restart refetches, and a dev server restarting on each edit gets
+// the account rate limited.
+export const readClaudeAccountUsage = Effect.fn("readClaudeAccountUsage")(
+  function* (configDir: string, version: string, cacheFile?: string) {
     const token = yield* readAccessToken(configDir);
     if (!token) return undefined;
+    const fs = yield* FileSystem.FileSystem;
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const key = sha256(`${token}\n${version}`);
+    const cached = cacheFile
+      ? yield* fs.readFileString(cacheFile).pipe(Effect.flatMap(decodeCachedUsage), Effect.option)
+      : Option.none();
+    if (
+      Option.isSome(cached) &&
+      cached.value.key === key &&
+      now >= cached.value.at &&
+      now - cached.value.at < GRANTS_CACHE_TTL_MS
+    ) {
+      return accountUsageFromResponse(cached.value.body, now);
+    }
     const client = yield* HttpClient.HttpClient;
     const response = yield* client.execute(
       HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
@@ -220,10 +338,18 @@ export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
     const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
-    return claudeResetCreditsToContract(
-      body.cedar_ember,
-      DateTime.toEpochMillis(yield* DateTime.now),
-    );
+    if (cacheFile) {
+      const { cedar_ember, limits, weekly_scoped_shares } = body;
+      yield* encodeCachedUsage({
+        at: now,
+        key,
+        body: { cedar_ember, limits, weekly_scoped_shares },
+      }).pipe(
+        Effect.flatMap((json) => fs.writeFileString(cacheFile, json)),
+        Effect.ignore,
+      );
+    }
+    return accountUsageFromResponse(body, now);
   },
   Effect.timeout("10 seconds"),
   Effect.orElseSucceed(() => undefined),

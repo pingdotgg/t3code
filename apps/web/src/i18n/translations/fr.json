@@ -23576,5 +23576,13 @@
     "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
     ["version"],
     "."
+  ],
+  "f413d30365e4c579": ["Jusqu’à ", ["percent"], "% de votre limite hebdomadaire"],
+  "82434a29a0f08eaf": ["Jusqu’à ", ["percent"], "% de votre limite ", ["limit"]],
+  "ac3475d8f90ac9a0": [
+    ["labels"],
+    " ont utilisé ",
+    ["percent"],
+    "% de ce quota, affichés plus clairs."
   ]
 }

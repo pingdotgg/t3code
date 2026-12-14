@@ -14101,5 +14101,7 @@
   "a244ed9424fae977": "Restablecer acciones al deslizar",
   "2e7e31ce49484ffa": ["Abre el hilo. Desliza a la izquierda para ver ", ["actions"], "."],
   "21b356f469c39669": "No leído",
-  "32f0cde520fa2f89": "Abrir automatización"
+  "32f0cde520fa2f89": "Abrir automatización",
+  "f413d30365e4c579": ["Hasta el ", ["percent"], "% de tu límite semanal"],
+  "82434a29a0f08eaf": ["Hasta el ", ["percent"], "% de tu límite ", ["limit"]]
 }
