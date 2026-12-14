@@ -233,6 +233,7 @@ export const ThreadLinkPickerNoDeps = Html.component({
                           description: projectName
                             ? h.span
                                 .class("truncate text-xs text-muted-foreground")
+                                .attr("dir", textDirection(projectName))
                                 .children(projectName)
                             : undefined,
                         }),
