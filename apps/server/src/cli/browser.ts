@@ -74,12 +74,12 @@ const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
 const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (baseDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = path.join(baseDir, "tools", "chrome-headless-shell");
+  const root = path.join(baseDir, "tools", "chrome");
   for (const platform of yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []))) {
     for (const version of yield* fs
       .readDirectory(path.join(root, platform))
       .pipe(Effect.orElseSucceed(() => []))) {
-      const executable = path.join(root, platform, version, "chrome-headless-shell");
+      const executable = path.join(root, platform, version, "chrome");
       if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) {
         return Option.some(executable);
       }
