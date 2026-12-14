@@ -5980,22 +5980,303 @@
   "2a69e5a7c987613a": "Computersteuerung",
   "cade4b3919fbf44c": "JavaScript ausführen",
   "406c5498b85143cb": ["Skill: ", ["name"]],
-  "abf3b43d20c20dd8": "Werkzeuge laden",
-  "bfaef42cc1be5510": "Werkzeuge suchen",
-  "0fbee6dc3a971101": "Berater fragen",
-  "73e82e92dd066a1e": ["Aufgabe hinzufügen: ", ["subject"]],
-  "4b913c7d6bac5048": "Aufgabe hinzufügen",
-  "02acab58006f828d": "Aufgabe aktualisieren",
-  "ba3712a7dfd88661": "Hintergrundaufgabe stoppen",
-  "974b05357fa52b80": "Artefakte verwenden",
-  "0b6c3b4546c18302": "Artefakt-Kommentare prüfen",
-  "227b2e3b9020a1d1": ["Überwachen: ", ["description"]],
-  "8e2078a1e046572e": "Befehl überwachen",
-  "be498d45d1359e8a": "Einem Agenten schreiben",
-  "f169e71398efd29a": "Agenten auflisten",
-  "a3589cb1706f3f89": "Workflow ausführen",
-  "7e474bd6490cdf71": "In einen Worktree wechseln",
-  "07e1465e8eec31da": "Ergebnis melden",
+  "e923d89a0bdc24a7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Werkzeuge geladen",
+        "inProgress": "Werkzeuge werden geladen",
+        "other": "Werkzeuge laden"
+      }
+    ]
+  ],
+  "6a2ba4b7173bc4be": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Werkzeuge gesucht",
+        "inProgress": "Werkzeuge werden gesucht",
+        "other": "Werkzeuge suchen"
+      }
+    ]
+  ],
+  "ffbbd962de1aa037": [
+    [
+      "count",
+      "plural",
+      { "=1": "Werkzeuge gesucht", "other": ["Werkzeuge ", ["count"], "-mal gesucht"] }
+    ]
+  ],
+  "bf2ec32538df8fe6": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Berater gefragt",
+        "inProgress": "Berater wird gefragt",
+        "other": "Berater fragen"
+      }
+    ]
+  ],
+  "a8ed7d35c7a97e32": [
+    [
+      "count",
+      "plural",
+      { "=1": "Berater gefragt", "other": ["Berater ", ["count"], "-mal gefragt"] }
+    ]
+  ],
+  "9d0b1c870e5a324d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Aufgabe hinzugefügt: ", ["subject"]],
+        "inProgress": ["Aufgabe wird hinzugefügt: ", ["subject"]],
+        "other": ["Aufgabe hinzufügen: ", ["subject"]]
+      }
+    ]
+  ],
+  "de0dfee39edc054d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Aufgabe hinzugefügt",
+        "inProgress": "Aufgabe wird hinzugefügt",
+        "other": "Aufgabe hinzufügen"
+      }
+    ]
+  ],
+  "682a120f84cd8e94": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Aufgabe hinzugefügt"], "other": [["count"], " Aufgaben hinzugefügt"] }
+    ]
+  ],
+  "8053d8c61c1180de": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Aufgabe aktualisiert",
+        "inProgress": "Aufgabe wird aktualisiert",
+        "other": "Aufgabe aktualisieren"
+      }
+    ]
+  ],
+  "7338a144e8995f20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Aufgabe aktualisiert"],
+        "other": [["count"], " Aufgaben aktualisiert"]
+      }
+    ]
+  ],
+  "04876da539c6f1d5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Hintergrundaufgabe gestoppt",
+        "inProgress": "Hintergrundaufgabe wird gestoppt",
+        "other": "Hintergrundaufgabe stoppen"
+      }
+    ]
+  ],
+  "61a2e9f5e7ba1456": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Hintergrundaufgabe gestoppt"],
+        "other": [["count"], " Hintergrundaufgaben gestoppt"]
+      }
+    ]
+  ],
+  "042551f1f0bc54ad": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Artefakte verwendet",
+        "inProgress": "Artefakte werden verwendet",
+        "other": "Artefakte verwenden"
+      }
+    ]
+  ],
+  "03c51fee19cc0682": [
+    [
+      "count",
+      "plural",
+      { "=1": "Artefakte verwendet", "other": ["Artefakte ", ["count"], "-mal verwendet"] }
+    ]
+  ],
+  "6c6473c77f1b5b4e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Artefakt-Kommentare geprüft",
+        "inProgress": "Artefakt-Kommentare werden geprüft",
+        "other": "Artefakt-Kommentare prüfen"
+      }
+    ]
+  ],
+  "542c1d60114cf3f6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Artefakt-Kommentare geprüft",
+        "other": ["Artefakt-Kommentare ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "df6e93d2edd63c6a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eine Frage gestellt",
+        "inProgress": "Eine Frage wird gestellt",
+        "other": "Eine Frage stellen"
+      }
+    ]
+  ],
+  "02dd95ad9b6d0de3": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Frage gestellt"], "other": [["count"], " Fragen gestellt"] }
+    ]
+  ],
+  "99cea4f02d0565bb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Überwacht: ", ["description"]],
+        "inProgress": ["Wird überwacht: ", ["description"]],
+        "other": ["Überwachen: ", ["description"]]
+      }
+    ]
+  ],
+  "f3a1c04fa345e61e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Befehl überwacht",
+        "inProgress": "Befehl wird überwacht",
+        "other": "Befehl überwachen"
+      }
+    ]
+  ],
+  "c3bb7d545175fc70": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Befehl überwacht"], "other": [["count"], " Befehle überwacht"] }
+    ]
+  ],
+  "c2ed74ee44aa7f03": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Einem Agenten geschrieben",
+        "inProgress": "Einem Agenten wird geschrieben",
+        "other": "Einem Agenten schreiben"
+      }
+    ]
+  ],
+  "b37e244166adc106": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Nachricht an einen Agenten gesendet"],
+        "other": [["count"], " Nachrichten an Agenten gesendet"]
+      }
+    ]
+  ],
+  "c2ee42bfd6a4e802": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Agenten aufgelistet",
+        "inProgress": "Agenten werden aufgelistet",
+        "other": "Agenten auflisten"
+      }
+    ]
+  ],
+  "11ae4dc3f6797587": [
+    [
+      "count",
+      "plural",
+      { "=1": "Agenten aufgelistet", "other": ["Agenten ", ["count"], "-mal aufgelistet"] }
+    ]
+  ],
+  "7bbeb61fad74ca9b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Workflow ausgeführt",
+        "inProgress": "Workflow wird ausgeführt",
+        "other": "Workflow ausführen"
+      }
+    ]
+  ],
+  "7d4879240343faf6": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Workflow ausgeführt"], "other": [["count"], " Workflows ausgeführt"] }
+    ]
+  ],
+  "467c8755f0e8acb7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Worktree betreten",
+        "inProgress": "Worktree wird betreten",
+        "other": "Einen Worktree betreten"
+      }
+    ]
+  ],
+  "d4bcdba7803542f0": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Worktree betreten"], "other": [["count"], " Worktrees betreten"] }
+    ]
+  ],
+  "4247fe1a483418b0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ergebnis gemeldet",
+        "inProgress": "Ergebnis wird gemeldet",
+        "other": "Ergebnis melden"
+      }
+    ]
+  ],
+  "345a827349b1a1ac": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Ergebnis gemeldet"], "other": [["count"], " Ergebnisse gemeldet"] }
+    ]
+  ],
   "0a8819ea096ec814": [["query"], " in ", ["target"], " gesucht"],
   "e7b09b2e4c6c3bf5": ["Dateien ", ["glob"], " in ", ["target"], " gesucht"],
   "dc0e44a1bcde38ca": ["Dateien ", ["glob"], " gesucht"],

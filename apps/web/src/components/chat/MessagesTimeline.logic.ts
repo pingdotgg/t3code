@@ -131,7 +131,13 @@ function singleToolCallLabel(entry: WorkLogEntry, resolve: MessageResolver): str
   const item = entry.structuredPayload;
   const title =
     item?.type === "dynamic_tool"
-      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
+      ? dynamicToolTitle(
+          item.toolName,
+          item.input,
+          item.title,
+          resolve,
+          entry.toolLifecycleStatus ?? "completed",
+        )
       : null;
   if (title) return title;
   if (entry.itemType === "web_search") return entry.toolTitle ?? resolve(msg("Web search"));
@@ -205,7 +211,7 @@ export function workEntryDisplayLabel(
   const item = entry.structuredPayload;
   const title =
     item?.type === "dynamic_tool"
-      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
+      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve, entry.toolLifecycleStatus)
       : null;
   if (title) return title;
   const compactDetail = entry.detail?.trim();

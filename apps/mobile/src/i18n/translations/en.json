@@ -10274,22 +10274,266 @@
   "2a69e5a7c987613a": "Computer use",
   "cade4b3919fbf44c": "Run JavaScript",
   "406c5498b85143cb": ["Skill: ", ["name"]],
-  "abf3b43d20c20dd8": "Load tools",
-  "bfaef42cc1be5510": "Search tools",
-  "0fbee6dc3a971101": "Ask advisor",
-  "73e82e92dd066a1e": ["Add task: ", ["subject"]],
-  "4b913c7d6bac5048": "Add task",
-  "02acab58006f828d": "Update task",
-  "ba3712a7dfd88661": "Stop background task",
-  "974b05357fa52b80": "Use artifacts",
-  "0b6c3b4546c18302": "Check artifact comments",
-  "227b2e3b9020a1d1": ["Monitor: ", ["description"]],
-  "8e2078a1e046572e": "Monitor a command",
-  "be498d45d1359e8a": "Message an agent",
-  "f169e71398efd29a": "List agents",
-  "a3589cb1706f3f89": "Run a workflow",
-  "7e474bd6490cdf71": "Enter a worktree",
-  "07e1465e8eec31da": "Report result",
+  "e923d89a0bdc24a7": [
+    [
+      "status",
+      "select",
+      { "completed": "Loaded tools", "inProgress": "Loading tools", "other": "Load tools" }
+    ]
+  ],
+  "6a2ba4b7173bc4be": [
+    [
+      "status",
+      "select",
+      { "completed": "Searched tools", "inProgress": "Searching tools", "other": "Search tools" }
+    ]
+  ],
+  "ffbbd962de1aa037": [
+    [
+      "count",
+      "plural",
+      { "=1": "Searched tools", "other": ["Searched tools ", ["count"], " times"] }
+    ]
+  ],
+  "bf2ec32538df8fe6": [
+    [
+      "status",
+      "select",
+      { "completed": "Asked advisor", "inProgress": "Asking advisor", "other": "Ask advisor" }
+    ]
+  ],
+  "a8ed7d35c7a97e32": [
+    ["count", "plural", { "=1": "Asked advisor", "other": ["Asked advisor ", ["count"], " times"] }]
+  ],
+  "9d0b1c870e5a324d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Added task: ", ["subject"]],
+        "inProgress": ["Adding task: ", ["subject"]],
+        "other": ["Add task: ", ["subject"]]
+      }
+    ]
+  ],
+  "de0dfee39edc054d": [
+    [
+      "status",
+      "select",
+      { "completed": "Added task", "inProgress": "Adding task", "other": "Add task" }
+    ]
+  ],
+  "682a120f84cd8e94": [
+    [
+      "count",
+      "plural",
+      { "one": ["Added ", ["count"], " task"], "other": ["Added ", ["count"], " tasks"] }
+    ]
+  ],
+  "8053d8c61c1180de": [
+    [
+      "status",
+      "select",
+      { "completed": "Updated task", "inProgress": "Updating task", "other": "Update task" }
+    ]
+  ],
+  "7338a144e8995f20": [
+    [
+      "count",
+      "plural",
+      { "one": ["Updated ", ["count"], " task"], "other": ["Updated ", ["count"], " tasks"] }
+    ]
+  ],
+  "04876da539c6f1d5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Stopped background task",
+        "inProgress": "Stopping background task",
+        "other": "Stop background task"
+      }
+    ]
+  ],
+  "61a2e9f5e7ba1456": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Stopped ", ["count"], " background task"],
+        "other": ["Stopped ", ["count"], " background tasks"]
+      }
+    ]
+  ],
+  "042551f1f0bc54ad": [
+    [
+      "status",
+      "select",
+      { "completed": "Used artifacts", "inProgress": "Using artifacts", "other": "Use artifacts" }
+    ]
+  ],
+  "03c51fee19cc0682": [
+    [
+      "count",
+      "plural",
+      { "=1": "Used artifacts", "other": ["Used artifacts ", ["count"], " times"] }
+    ]
+  ],
+  "6c6473c77f1b5b4e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Checked artifact comments",
+        "inProgress": "Checking artifact comments",
+        "other": "Check artifact comments"
+      }
+    ]
+  ],
+  "542c1d60114cf3f6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Checked artifact comments",
+        "other": ["Checked artifact comments ", ["count"], " times"]
+      }
+    ]
+  ],
+  "df6e93d2edd63c6a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Asked a question",
+        "inProgress": "Asking a question",
+        "other": "Ask a question"
+      }
+    ]
+  ],
+  "02dd95ad9b6d0de3": [
+    [
+      "count",
+      "plural",
+      { "one": ["Asked ", ["count"], " question"], "other": ["Asked ", ["count"], " questions"] }
+    ]
+  ],
+  "99cea4f02d0565bb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Monitored: ", ["description"]],
+        "inProgress": ["Monitoring: ", ["description"]],
+        "other": ["Monitor: ", ["description"]]
+      }
+    ]
+  ],
+  "f3a1c04fa345e61e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Monitored a command",
+        "inProgress": "Monitoring a command",
+        "other": "Monitor a command"
+      }
+    ]
+  ],
+  "c3bb7d545175fc70": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Monitored ", ["count"], " command"],
+        "other": ["Monitored ", ["count"], " commands"]
+      }
+    ]
+  ],
+  "c2ed74ee44aa7f03": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Messaged an agent",
+        "inProgress": "Messaging an agent",
+        "other": "Message an agent"
+      }
+    ]
+  ],
+  "b37e244166adc106": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sent ", ["count"], " message to an agent"],
+        "other": ["Sent ", ["count"], " messages to agents"]
+      }
+    ]
+  ],
+  "c2ee42bfd6a4e802": [
+    [
+      "status",
+      "select",
+      { "completed": "Listed agents", "inProgress": "Listing agents", "other": "List agents" }
+    ]
+  ],
+  "11ae4dc3f6797587": [
+    ["count", "plural", { "=1": "Listed agents", "other": ["Listed agents ", ["count"], " times"] }]
+  ],
+  "7bbeb61fad74ca9b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ran a workflow",
+        "inProgress": "Running a workflow",
+        "other": "Run a workflow"
+      }
+    ]
+  ],
+  "7d4879240343faf6": [
+    [
+      "count",
+      "plural",
+      { "one": ["Ran ", ["count"], " workflow"], "other": ["Ran ", ["count"], " workflows"] }
+    ]
+  ],
+  "467c8755f0e8acb7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Entered a worktree",
+        "inProgress": "Entering a worktree",
+        "other": "Enter a worktree"
+      }
+    ]
+  ],
+  "d4bcdba7803542f0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Entered ", ["count"], " worktree"],
+        "other": ["Entered ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "4247fe1a483418b0": [
+    [
+      "status",
+      "select",
+      { "completed": "Reported result", "inProgress": "Reporting result", "other": "Report result" }
+    ]
+  ],
+  "345a827349b1a1ac": [
+    [
+      "count",
+      "plural",
+      { "one": ["Reported ", ["count"], " result"], "other": ["Reported ", ["count"], " results"] }
+    ]
+  ],
   "0a8819ea096ec814": ["Searched ", ["query"], " in ", ["target"]],
   "e7b09b2e4c6c3bf5": ["Searched files ", ["glob"], " in ", ["target"]],
   "dc0e44a1bcde38ca": ["Searched files ", ["glob"]],

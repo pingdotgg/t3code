@@ -5372,22 +5372,157 @@
   "2a69e5a7c987613a": "计算机操控",
   "cade4b3919fbf44c": "运行 JavaScript",
   "406c5498b85143cb": ["技能：", ["name"]],
-  "abf3b43d20c20dd8": "加载工具",
-  "bfaef42cc1be5510": "搜索工具",
-  "0fbee6dc3a971101": "咨询顾问",
-  "73e82e92dd066a1e": ["添加任务：", ["subject"]],
-  "4b913c7d6bac5048": "添加任务",
-  "02acab58006f828d": "更新任务",
-  "ba3712a7dfd88661": "停止后台任务",
-  "974b05357fa52b80": "使用工件",
-  "0b6c3b4546c18302": "查看工件评论",
-  "227b2e3b9020a1d1": ["监视：", ["description"]],
-  "8e2078a1e046572e": "监视命令",
-  "be498d45d1359e8a": "给智能体发消息",
-  "f169e71398efd29a": "列出智能体",
-  "a3589cb1706f3f89": "运行工作流",
-  "7e474bd6490cdf71": "进入工作树",
-  "07e1465e8eec31da": "报告结果",
+  "e923d89a0bdc24a7": [
+    [
+      "status",
+      "select",
+      { "completed": "已加载工具", "inProgress": "正在加载工具", "other": "加载工具" }
+    ]
+  ],
+  "6a2ba4b7173bc4be": [
+    [
+      "status",
+      "select",
+      { "completed": "已搜索工具", "inProgress": "正在搜索工具", "other": "搜索工具" }
+    ]
+  ],
+  "ffbbd962de1aa037": [
+    ["count", "plural", { "=1": "已搜索工具", "other": ["已搜索工具 ", ["count"], " 次"] }]
+  ],
+  "bf2ec32538df8fe6": [
+    [
+      "status",
+      "select",
+      { "completed": "已咨询顾问", "inProgress": "正在咨询顾问", "other": "咨询顾问" }
+    ]
+  ],
+  "a8ed7d35c7a97e32": [
+    ["count", "plural", { "=1": "已咨询顾问", "other": ["已咨询顾问 ", ["count"], " 次"] }]
+  ],
+  "9d0b1c870e5a324d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["已添加任务：", ["subject"]],
+        "inProgress": ["正在添加任务：", ["subject"]],
+        "other": ["添加任务：", ["subject"]]
+      }
+    ]
+  ],
+  "de0dfee39edc054d": [
+    [
+      "status",
+      "select",
+      { "completed": "已添加任务", "inProgress": "正在添加任务", "other": "添加任务" }
+    ]
+  ],
+  "682a120f84cd8e94": [["count", "plural", { "other": ["已添加 ", ["count"], " 个任务"] }]],
+  "8053d8c61c1180de": [
+    [
+      "status",
+      "select",
+      { "completed": "已更新任务", "inProgress": "正在更新任务", "other": "更新任务" }
+    ]
+  ],
+  "7338a144e8995f20": [["count", "plural", { "other": ["已更新 ", ["count"], " 个任务"] }]],
+  "04876da539c6f1d5": [
+    [
+      "status",
+      "select",
+      { "completed": "已停止后台任务", "inProgress": "正在停止后台任务", "other": "停止后台任务" }
+    ]
+  ],
+  "61a2e9f5e7ba1456": [["count", "plural", { "other": ["已停止 ", ["count"], " 个后台任务"] }]],
+  "042551f1f0bc54ad": [
+    [
+      "status",
+      "select",
+      { "completed": "已使用工件", "inProgress": "正在使用工件", "other": "使用工件" }
+    ]
+  ],
+  "03c51fee19cc0682": [
+    ["count", "plural", { "=1": "已使用工件", "other": ["已使用工件 ", ["count"], " 次"] }]
+  ],
+  "6c6473c77f1b5b4e": [
+    [
+      "status",
+      "select",
+      { "completed": "已查看工件评论", "inProgress": "正在查看工件评论", "other": "查看工件评论" }
+    ]
+  ],
+  "542c1d60114cf3f6": [
+    ["count", "plural", { "=1": "已查看工件评论", "other": ["已查看工件评论 ", ["count"], " 次"] }]
+  ],
+  "df6e93d2edd63c6a": [
+    ["status", "select", { "completed": "已提问", "inProgress": "正在提问", "other": "提问" }]
+  ],
+  "02dd95ad9b6d0de3": [["count", "plural", { "other": ["已提出 ", ["count"], " 个问题"] }]],
+  "99cea4f02d0565bb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["已监视：", ["description"]],
+        "inProgress": ["正在监视：", ["description"]],
+        "other": ["监视：", ["description"]]
+      }
+    ]
+  ],
+  "f3a1c04fa345e61e": [
+    [
+      "status",
+      "select",
+      { "completed": "已监视命令", "inProgress": "正在监视命令", "other": "监视命令" }
+    ]
+  ],
+  "c3bb7d545175fc70": [["count", "plural", { "other": ["已监视 ", ["count"], " 条命令"] }]],
+  "c2ed74ee44aa7f03": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已给智能体发消息",
+        "inProgress": "正在给智能体发消息",
+        "other": "给智能体发消息"
+      }
+    ]
+  ],
+  "b37e244166adc106": [["count", "plural", { "other": ["已向智能体发送 ", ["count"], " 条消息"] }]],
+  "c2ee42bfd6a4e802": [
+    [
+      "status",
+      "select",
+      { "completed": "已列出智能体", "inProgress": "正在列出智能体", "other": "列出智能体" }
+    ]
+  ],
+  "11ae4dc3f6797587": [
+    ["count", "plural", { "=1": "已列出智能体", "other": ["已列出智能体 ", ["count"], " 次"] }]
+  ],
+  "7bbeb61fad74ca9b": [
+    [
+      "status",
+      "select",
+      { "completed": "已运行工作流", "inProgress": "正在运行工作流", "other": "运行工作流" }
+    ]
+  ],
+  "7d4879240343faf6": [["count", "plural", { "other": ["已运行 ", ["count"], " 个工作流"] }]],
+  "467c8755f0e8acb7": [
+    [
+      "status",
+      "select",
+      { "completed": "已进入工作树", "inProgress": "正在进入工作树", "other": "进入工作树" }
+    ]
+  ],
+  "d4bcdba7803542f0": [["count", "plural", { "other": ["已进入 ", ["count"], " 个工作树"] }]],
+  "4247fe1a483418b0": [
+    [
+      "status",
+      "select",
+      { "completed": "已报告结果", "inProgress": "正在报告结果", "other": "报告结果" }
+    ]
+  ],
+  "345a827349b1a1ac": [["count", "plural", { "other": ["已报告 ", ["count"], " 个结果"] }]],
   "0a8819ea096ec814": ["已在 ", ["target"], " 中搜索 ", ["query"]],
   "e7b09b2e4c6c3bf5": ["已在 ", ["target"], " 中搜索文件 ", ["glob"]],
   "dc0e44a1bcde38ca": ["已搜索文件 ", ["glob"]],

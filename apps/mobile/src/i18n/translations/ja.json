@@ -9994,22 +9994,259 @@
   "2a69e5a7c987613a": "コンピューター操作",
   "cade4b3919fbf44c": "JavaScript を実行",
   "406c5498b85143cb": ["スキル: ", ["name"]],
-  "abf3b43d20c20dd8": "ツールを読み込む",
-  "bfaef42cc1be5510": "ツールを検索",
-  "0fbee6dc3a971101": "アドバイザーに相談",
-  "73e82e92dd066a1e": ["タスクを追加: ", ["subject"]],
-  "4b913c7d6bac5048": "タスクを追加",
-  "02acab58006f828d": "タスクを更新",
-  "ba3712a7dfd88661": "バックグラウンドタスクを停止",
-  "974b05357fa52b80": "アーティファクトを使用",
-  "0b6c3b4546c18302": "アーティファクトのコメントを確認",
-  "227b2e3b9020a1d1": ["監視: ", ["description"]],
-  "8e2078a1e046572e": "コマンドを監視",
-  "be498d45d1359e8a": "エージェントにメッセージを送信",
-  "f169e71398efd29a": "エージェントを一覧表示",
-  "a3589cb1706f3f89": "ワークフローを実行",
-  "7e474bd6490cdf71": "ワークツリーに入る",
-  "07e1465e8eec31da": "結果を報告",
+  "e923d89a0bdc24a7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "ツールを読み込みました",
+        "inProgress": "ツールを読み込んでいます",
+        "other": "ツールを読み込む"
+      }
+    ]
+  ],
+  "6a2ba4b7173bc4be": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "ツールを検索しました",
+        "inProgress": "ツールを検索しています",
+        "other": "ツールを検索"
+      }
+    ]
+  ],
+  "ffbbd962de1aa037": [
+    [
+      "count",
+      "plural",
+      { "=1": "ツールを検索しました", "other": ["ツールを ", ["count"], " 回検索しました"] }
+    ]
+  ],
+  "bf2ec32538df8fe6": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "アドバイザーに相談しました",
+        "inProgress": "アドバイザーに相談しています",
+        "other": "アドバイザーに相談"
+      }
+    ]
+  ],
+  "a8ed7d35c7a97e32": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "アドバイザーに相談しました",
+        "other": ["アドバイザーに ", ["count"], " 回相談しました"]
+      }
+    ]
+  ],
+  "9d0b1c870e5a324d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["タスクを追加しました: ", ["subject"]],
+        "inProgress": ["タスクを追加しています: ", ["subject"]],
+        "other": ["タスクを追加: ", ["subject"]]
+      }
+    ]
+  ],
+  "de0dfee39edc054d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "タスクを追加しました",
+        "inProgress": "タスクを追加しています",
+        "other": "タスクを追加"
+      }
+    ]
+  ],
+  "682a120f84cd8e94": [["count", "plural", { "other": [["count"], " 件のタスクを追加しました"] }]],
+  "8053d8c61c1180de": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "タスクを更新しました",
+        "inProgress": "タスクを更新しています",
+        "other": "タスクを更新"
+      }
+    ]
+  ],
+  "7338a144e8995f20": [["count", "plural", { "other": [["count"], " 件のタスクを更新しました"] }]],
+  "04876da539c6f1d5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "バックグラウンドタスクを停止しました",
+        "inProgress": "バックグラウンドタスクを停止しています",
+        "other": "バックグラウンドタスクを停止"
+      }
+    ]
+  ],
+  "61a2e9f5e7ba1456": [
+    ["count", "plural", { "other": [["count"], " 件のバックグラウンドタスクを停止しました"] }]
+  ],
+  "042551f1f0bc54ad": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "アーティファクトを使用しました",
+        "inProgress": "アーティファクトを使用しています",
+        "other": "アーティファクトを使用"
+      }
+    ]
+  ],
+  "03c51fee19cc0682": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "アーティファクトを使用しました",
+        "other": ["アーティファクトを ", ["count"], " 回使用しました"]
+      }
+    ]
+  ],
+  "6c6473c77f1b5b4e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "アーティファクトのコメントを確認しました",
+        "inProgress": "アーティファクトのコメントを確認しています",
+        "other": "アーティファクトのコメントを確認"
+      }
+    ]
+  ],
+  "542c1d60114cf3f6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "アーティファクトのコメントを確認しました",
+        "other": ["アーティファクトのコメントを ", ["count"], " 回確認しました"]
+      }
+    ]
+  ],
+  "df6e93d2edd63c6a": [
+    [
+      "status",
+      "select",
+      { "completed": "質問しました", "inProgress": "質問しています", "other": "質問する" }
+    ]
+  ],
+  "02dd95ad9b6d0de3": [["count", "plural", { "other": [["count"], " 件の質問をしました"] }]],
+  "99cea4f02d0565bb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["監視しました: ", ["description"]],
+        "inProgress": ["監視しています: ", ["description"]],
+        "other": ["監視: ", ["description"]]
+      }
+    ]
+  ],
+  "f3a1c04fa345e61e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "コマンドを監視しました",
+        "inProgress": "コマンドを監視しています",
+        "other": "コマンドを監視"
+      }
+    ]
+  ],
+  "c3bb7d545175fc70": [
+    ["count", "plural", { "other": [["count"], " 件のコマンドを監視しました"] }]
+  ],
+  "c2ed74ee44aa7f03": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "エージェントにメッセージを送信しました",
+        "inProgress": "エージェントにメッセージを送信しています",
+        "other": "エージェントにメッセージを送信"
+      }
+    ]
+  ],
+  "b37e244166adc106": [
+    [
+      "count",
+      "plural",
+      { "other": ["エージェントに ", ["count"], " 件のメッセージを送信しました"] }
+    ]
+  ],
+  "c2ee42bfd6a4e802": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "エージェントを一覧表示しました",
+        "inProgress": "エージェントを一覧表示しています",
+        "other": "エージェントを一覧表示"
+      }
+    ]
+  ],
+  "11ae4dc3f6797587": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "エージェントを一覧表示しました",
+        "other": ["エージェントを ", ["count"], " 回一覧表示しました"]
+      }
+    ]
+  ],
+  "7bbeb61fad74ca9b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "ワークフローを実行しました",
+        "inProgress": "ワークフローを実行しています",
+        "other": "ワークフローを実行"
+      }
+    ]
+  ],
+  "7d4879240343faf6": [
+    ["count", "plural", { "other": [["count"], " 件のワークフローを実行しました"] }]
+  ],
+  "467c8755f0e8acb7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "ワークツリーに入りました",
+        "inProgress": "ワークツリーに入っています",
+        "other": "ワークツリーに入る"
+      }
+    ]
+  ],
+  "d4bcdba7803542f0": [
+    ["count", "plural", { "other": [["count"], " 個のワークツリーに入りました"] }]
+  ],
+  "4247fe1a483418b0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "結果を報告しました",
+        "inProgress": "結果を報告しています",
+        "other": "結果を報告"
+      }
+    ]
+  ],
+  "345a827349b1a1ac": [["count", "plural", { "other": [["count"], " 件の結果を報告しました"] }]],
   "0a8819ea096ec814": [["target"], " で ", ["query"], " を検索しました"],
   "e7b09b2e4c6c3bf5": [["target"], " でファイル ", ["glob"], " を検索しました"],
   "dc0e44a1bcde38ca": ["ファイル ", ["glob"], " を検索しました"],

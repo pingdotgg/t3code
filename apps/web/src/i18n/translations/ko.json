@@ -5498,22 +5498,197 @@
   "2a69e5a7c987613a": "컴퓨터 사용",
   "cade4b3919fbf44c": "JavaScript 실행",
   "406c5498b85143cb": ["스킬: ", ["name"]],
-  "abf3b43d20c20dd8": "도구 불러오기",
-  "bfaef42cc1be5510": "도구 검색",
-  "0fbee6dc3a971101": "어드바이저에게 묻기",
-  "73e82e92dd066a1e": ["작업 추가: ", ["subject"]],
-  "4b913c7d6bac5048": "작업 추가",
-  "02acab58006f828d": "작업 업데이트",
-  "ba3712a7dfd88661": "백그라운드 작업 중지",
-  "974b05357fa52b80": "아티팩트 사용",
-  "0b6c3b4546c18302": "아티팩트 댓글 확인",
-  "227b2e3b9020a1d1": ["모니터링: ", ["description"]],
-  "8e2078a1e046572e": "명령 모니터링",
-  "be498d45d1359e8a": "에이전트에게 메시지 보내기",
-  "f169e71398efd29a": "에이전트 목록 조회",
-  "a3589cb1706f3f89": "워크플로 실행",
-  "7e474bd6490cdf71": "워크트리로 이동",
-  "07e1465e8eec31da": "결과 보고",
+  "e923d89a0bdc24a7": [
+    [
+      "status",
+      "select",
+      { "completed": "도구 불러옴", "inProgress": "도구 불러오는 중", "other": "도구 불러오기" }
+    ]
+  ],
+  "6a2ba4b7173bc4be": [
+    [
+      "status",
+      "select",
+      { "completed": "도구 검색함", "inProgress": "도구 검색 중", "other": "도구 검색" }
+    ]
+  ],
+  "ffbbd962de1aa037": [
+    ["count", "plural", { "=1": "도구 검색함", "other": ["도구 ", ["count"], "번 검색함"] }]
+  ],
+  "bf2ec32538df8fe6": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "어드바이저에게 물어봄",
+        "inProgress": "어드바이저에게 묻는 중",
+        "other": "어드바이저에게 묻기"
+      }
+    ]
+  ],
+  "a8ed7d35c7a97e32": [
+    [
+      "count",
+      "plural",
+      { "=1": "어드바이저에게 물어봄", "other": ["어드바이저에게 ", ["count"], "번 물어봄"] }
+    ]
+  ],
+  "9d0b1c870e5a324d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["작업 추가함: ", ["subject"]],
+        "inProgress": ["작업 추가 중: ", ["subject"]],
+        "other": ["작업 추가: ", ["subject"]]
+      }
+    ]
+  ],
+  "de0dfee39edc054d": [
+    [
+      "status",
+      "select",
+      { "completed": "작업 추가함", "inProgress": "작업 추가 중", "other": "작업 추가" }
+    ]
+  ],
+  "682a120f84cd8e94": [["count", "plural", { "other": ["작업 ", ["count"], "개 추가함"] }]],
+  "8053d8c61c1180de": [
+    [
+      "status",
+      "select",
+      { "completed": "작업 업데이트함", "inProgress": "작업 업데이트 중", "other": "작업 업데이트" }
+    ]
+  ],
+  "7338a144e8995f20": [["count", "plural", { "other": ["작업 ", ["count"], "개 업데이트함"] }]],
+  "04876da539c6f1d5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "백그라운드 작업 중지함",
+        "inProgress": "백그라운드 작업 중지 중",
+        "other": "백그라운드 작업 중지"
+      }
+    ]
+  ],
+  "61a2e9f5e7ba1456": [
+    ["count", "plural", { "other": ["백그라운드 작업 ", ["count"], "개 중지함"] }]
+  ],
+  "042551f1f0bc54ad": [
+    [
+      "status",
+      "select",
+      { "completed": "아티팩트 사용함", "inProgress": "아티팩트 사용 중", "other": "아티팩트 사용" }
+    ]
+  ],
+  "03c51fee19cc0682": [
+    ["count", "plural", { "=1": "아티팩트 사용함", "other": ["아티팩트 ", ["count"], "번 사용함"] }]
+  ],
+  "6c6473c77f1b5b4e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "아티팩트 댓글 확인함",
+        "inProgress": "아티팩트 댓글 확인 중",
+        "other": "아티팩트 댓글 확인"
+      }
+    ]
+  ],
+  "542c1d60114cf3f6": [
+    [
+      "count",
+      "plural",
+      { "=1": "아티팩트 댓글 확인함", "other": ["아티팩트 댓글 ", ["count"], "번 확인함"] }
+    ]
+  ],
+  "df6e93d2edd63c6a": [
+    [
+      "status",
+      "select",
+      { "completed": "질문함", "inProgress": "질문하는 중", "other": "질문하기" }
+    ]
+  ],
+  "02dd95ad9b6d0de3": [["count", "plural", { "other": ["질문 ", ["count"], "개 함"] }]],
+  "99cea4f02d0565bb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["모니터링함: ", ["description"]],
+        "inProgress": ["모니터링 중: ", ["description"]],
+        "other": ["모니터링: ", ["description"]]
+      }
+    ]
+  ],
+  "f3a1c04fa345e61e": [
+    [
+      "status",
+      "select",
+      { "completed": "명령 모니터링함", "inProgress": "명령 모니터링 중", "other": "명령 모니터링" }
+    ]
+  ],
+  "c3bb7d545175fc70": [["count", "plural", { "other": ["명령 ", ["count"], "개 모니터링함"] }]],
+  "c2ed74ee44aa7f03": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "에이전트에게 메시지 보냄",
+        "inProgress": "에이전트에게 메시지 보내는 중",
+        "other": "에이전트에게 메시지 보내기"
+      }
+    ]
+  ],
+  "b37e244166adc106": [
+    ["count", "plural", { "other": ["에이전트에게 메시지 ", ["count"], "개 보냄"] }]
+  ],
+  "c2ee42bfd6a4e802": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "에이전트 목록 조회함",
+        "inProgress": "에이전트 목록 조회 중",
+        "other": "에이전트 목록 조회"
+      }
+    ]
+  ],
+  "11ae4dc3f6797587": [
+    [
+      "count",
+      "plural",
+      { "=1": "에이전트 목록 조회함", "other": ["에이전트 목록 ", ["count"], "번 조회함"] }
+    ]
+  ],
+  "7bbeb61fad74ca9b": [
+    [
+      "status",
+      "select",
+      { "completed": "워크플로 실행함", "inProgress": "워크플로 실행 중", "other": "워크플로 실행" }
+    ]
+  ],
+  "7d4879240343faf6": [["count", "plural", { "other": ["워크플로 ", ["count"], "개 실행함"] }]],
+  "467c8755f0e8acb7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "워크트리로 이동함",
+        "inProgress": "워크트리로 이동 중",
+        "other": "워크트리로 이동"
+      }
+    ]
+  ],
+  "d4bcdba7803542f0": [["count", "plural", { "other": ["워크트리 ", ["count"], "개로 이동함"] }]],
+  "4247fe1a483418b0": [
+    [
+      "status",
+      "select",
+      { "completed": "결과 보고함", "inProgress": "결과 보고 중", "other": "결과 보고" }
+    ]
+  ],
+  "345a827349b1a1ac": [["count", "plural", { "other": ["결과 ", ["count"], "개 보고함"] }]],
   "0a8819ea096ec814": [["target"], "에서 ", ["query"], " 검색함"],
   "e7b09b2e4c6c3bf5": [["target"], "에서 파일 ", ["glob"], " 검색함"],
   "dc0e44a1bcde38ca": ["파일 ", ["glob"], " 검색함"],

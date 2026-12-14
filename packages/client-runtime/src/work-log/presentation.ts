@@ -38,6 +38,7 @@ import {
 } from "@t3tools/client-runtime/t3ToolSummary";
 import { mSource, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
+import { claudeToolGroupLabel, isClaudeTool } from "@t3tools/shared/toolActivityCopy";
 import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
@@ -931,10 +932,11 @@ export function summarizeToolGroup(
   }
   entries = summarizedSteps(toolEntries);
   const groups = new Map<
-    ToolGroupAction | T3McpToolSummaryAction,
+    string,
     {
       action: ToolGroupAction;
       t3Action: T3McpToolSummaryAction | null;
+      claudeTool: string | null;
       entries: WorkLogPresentationEntry[];
     }
   >();
@@ -949,23 +951,27 @@ export function summarizeToolGroup(
       continue;
     }
     const action = toolGroupAction(entry);
-    const key = t3Action ?? action;
+    const toolName = workEntryToolName(entry);
+    const claudeTool = t3Action === null && isClaudeTool(toolName) ? toolName : null;
+    const key = t3Action ?? (claudeTool === null ? action : `claude:${claudeTool}`);
     const group = groups.get(key);
     if (group) group.entries.push(entry);
-    else groups.set(key, { action, t3Action, entries: [entry] });
+    else groups.set(key, { action, t3Action, claudeTool, entries: [entry] });
   }
-  const summaries = [...groups].map(([action, group], index) => ({
+  const summaries = [...groups.values()].map((group, index) => ({
     index,
     count: group.entries.length,
-    priority: summaryActionPriority(action),
+    priority: group.claudeTool === null ? summaryActionPriority(group.t3Action ?? group.action) : 1,
     ...(group.t3Action
       ? summarizeT3ToolCalls(group.t3Action, group.entries.map(t3ToolSummaryCall), resolve)
       : {
-          label: toolGroupActionLabel(
-            group.action,
-            toolGroupActionCount(group.action, group.entries),
-            resolve,
-          ),
+          label:
+            claudeToolGroupLabel(group.claudeTool, group.entries.length, resolve) ??
+            toolGroupActionLabel(
+              group.action,
+              toolGroupActionCount(group.action, group.entries),
+              resolve,
+            ),
           failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
         }),
   }));

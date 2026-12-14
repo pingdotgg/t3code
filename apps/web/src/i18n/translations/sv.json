@@ -5890,22 +5890,310 @@
   "2a69e5a7c987613a": "Datoranvändning",
   "cade4b3919fbf44c": "Kör JavaScript",
   "406c5498b85143cb": ["Färdighet: ", ["name"]],
-  "abf3b43d20c20dd8": "Läs in verktyg",
-  "bfaef42cc1be5510": "Sök verktyg",
-  "0fbee6dc3a971101": "Fråga rådgivaren",
-  "73e82e92dd066a1e": ["Lägg till uppgift: ", ["subject"]],
-  "4b913c7d6bac5048": "Lägg till uppgift",
-  "02acab58006f828d": "Uppdatera uppgift",
-  "ba3712a7dfd88661": "Stoppa bakgrundsuppgift",
-  "974b05357fa52b80": "Använd artefakter",
-  "0b6c3b4546c18302": "Kolla artefaktkommentarer",
-  "227b2e3b9020a1d1": ["Övervaka: ", ["description"]],
-  "8e2078a1e046572e": "Övervaka ett kommando",
-  "be498d45d1359e8a": "Skicka meddelande till en agent",
-  "f169e71398efd29a": "Lista agenter",
-  "a3589cb1706f3f89": "Kör ett arbetsflöde",
-  "7e474bd6490cdf71": "Gå in i ett worktree",
-  "07e1465e8eec31da": "Rapportera resultat",
+  "e923d89a0bdc24a7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste in verktyg",
+        "inProgress": "Läser in verktyg",
+        "other": "Läs in verktyg"
+      }
+    ]
+  ],
+  "6a2ba4b7173bc4be": [
+    [
+      "status",
+      "select",
+      { "completed": "Sökte verktyg", "inProgress": "Söker verktyg", "other": "Sök verktyg" }
+    ]
+  ],
+  "ffbbd962de1aa037": [
+    [
+      "count",
+      "plural",
+      { "=1": "Sökte verktyg", "other": ["Sökte verktyg ", ["count"], " gånger"] }
+    ]
+  ],
+  "bf2ec32538df8fe6": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Frågade rådgivaren",
+        "inProgress": "Frågar rådgivaren",
+        "other": "Fråga rådgivaren"
+      }
+    ]
+  ],
+  "a8ed7d35c7a97e32": [
+    [
+      "count",
+      "plural",
+      { "=1": "Frågade rådgivaren", "other": ["Frågade rådgivaren ", ["count"], " gånger"] }
+    ]
+  ],
+  "9d0b1c870e5a324d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Lade till uppgift: ", ["subject"]],
+        "inProgress": ["Lägger till uppgift: ", ["subject"]],
+        "other": ["Lägg till uppgift: ", ["subject"]]
+      }
+    ]
+  ],
+  "de0dfee39edc054d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Lade till uppgift",
+        "inProgress": "Lägger till uppgift",
+        "other": "Lägg till uppgift"
+      }
+    ]
+  ],
+  "682a120f84cd8e94": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lade till ", ["count"], " uppgift"],
+        "other": ["Lade till ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "8053d8c61c1180de": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uppdaterade uppgift",
+        "inProgress": "Uppdaterar uppgift",
+        "other": "Uppdatera uppgift"
+      }
+    ]
+  ],
+  "7338a144e8995f20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " uppgift"],
+        "other": ["Uppdaterade ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "04876da539c6f1d5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Stoppade bakgrundsuppgift",
+        "inProgress": "Stoppar bakgrundsuppgift",
+        "other": "Stoppa bakgrundsuppgift"
+      }
+    ]
+  ],
+  "61a2e9f5e7ba1456": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Stoppade ", ["count"], " bakgrundsuppgift"],
+        "other": ["Stoppade ", ["count"], " bakgrundsuppgifter"]
+      }
+    ]
+  ],
+  "042551f1f0bc54ad": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Använde artefakter",
+        "inProgress": "Använder artefakter",
+        "other": "Använd artefakter"
+      }
+    ]
+  ],
+  "03c51fee19cc0682": [
+    [
+      "count",
+      "plural",
+      { "=1": "Använde artefakter", "other": ["Använde artefakter ", ["count"], " gånger"] }
+    ]
+  ],
+  "6c6473c77f1b5b4e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Kollade artefaktkommentarer",
+        "inProgress": "Kollar artefaktkommentarer",
+        "other": "Kolla artefaktkommentarer"
+      }
+    ]
+  ],
+  "542c1d60114cf3f6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Kollade artefaktkommentarer",
+        "other": ["Kollade artefaktkommentarer ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "df6e93d2edd63c6a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ställde en fråga",
+        "inProgress": "Ställer en fråga",
+        "other": "Ställ en fråga"
+      }
+    ]
+  ],
+  "02dd95ad9b6d0de3": [
+    [
+      "count",
+      "plural",
+      { "one": ["Ställde ", ["count"], " fråga"], "other": ["Ställde ", ["count"], " frågor"] }
+    ]
+  ],
+  "99cea4f02d0565bb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Övervakade: ", ["description"]],
+        "inProgress": ["Övervakar: ", ["description"]],
+        "other": ["Övervaka: ", ["description"]]
+      }
+    ]
+  ],
+  "f3a1c04fa345e61e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Övervakade ett kommando",
+        "inProgress": "Övervakar ett kommando",
+        "other": "Övervaka ett kommando"
+      }
+    ]
+  ],
+  "c3bb7d545175fc70": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Övervakade ", ["count"], " kommando"],
+        "other": ["Övervakade ", ["count"], " kommandon"]
+      }
+    ]
+  ],
+  "c2ed74ee44aa7f03": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skickade meddelande till en agent",
+        "inProgress": "Skickar meddelande till en agent",
+        "other": "Skicka meddelande till en agent"
+      }
+    ]
+  ],
+  "b37e244166adc106": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skickade ", ["count"], " meddelande till en agent"],
+        "other": ["Skickade ", ["count"], " meddelanden till agenter"]
+      }
+    ]
+  ],
+  "c2ee42bfd6a4e802": [
+    [
+      "status",
+      "select",
+      { "completed": "Listade agenter", "inProgress": "Listar agenter", "other": "Lista agenter" }
+    ]
+  ],
+  "11ae4dc3f6797587": [
+    [
+      "count",
+      "plural",
+      { "=1": "Listade agenter", "other": ["Listade agenter ", ["count"], " gånger"] }
+    ]
+  ],
+  "7bbeb61fad74ca9b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Körde ett arbetsflöde",
+        "inProgress": "Kör ett arbetsflöde",
+        "other": "Kör ett arbetsflöde"
+      }
+    ]
+  ],
+  "7d4879240343faf6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körde ", ["count"], " arbetsflöde"],
+        "other": ["Körde ", ["count"], " arbetsflöden"]
+      }
+    ]
+  ],
+  "467c8755f0e8acb7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gick in i ett worktree",
+        "inProgress": "Går in i ett worktree",
+        "other": "Gå in i ett worktree"
+      }
+    ]
+  ],
+  "d4bcdba7803542f0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Gick in i ", ["count"], " worktree"],
+        "other": ["Gick in i ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "4247fe1a483418b0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Rapporterade resultat",
+        "inProgress": "Rapporterar resultat",
+        "other": "Rapportera resultat"
+      }
+    ]
+  ],
+  "345a827349b1a1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Rapporterade ", ["count"], " resultat"],
+        "other": ["Rapporterade ", ["count"], " resultat"]
+      }
+    ]
+  ],
   "0a8819ea096ec814": ["Sökte efter ", ["query"], " i ", ["target"]],
   "e7b09b2e4c6c3bf5": ["Sökte efter filer ", ["glob"], " i ", ["target"]],
   "dc0e44a1bcde38ca": ["Sökte efter filer ", ["glob"]],

@@ -11227,22 +11227,330 @@
   "2a69e5a7c987613a": "Korzystanie z komputera",
   "cade4b3919fbf44c": "Wykonaj JavaScript",
   "406c5498b85143cb": ["Umiejętność: ", ["name"]],
-  "abf3b43d20c20dd8": "Wczytaj narzędzia",
-  "bfaef42cc1be5510": "Wyszukaj narzędzia",
-  "0fbee6dc3a971101": "Zapytaj doradcę",
-  "73e82e92dd066a1e": ["Dodaj zadanie: ", ["subject"]],
-  "4b913c7d6bac5048": "Dodaj zadanie",
-  "02acab58006f828d": "Zaktualizuj zadanie",
-  "ba3712a7dfd88661": "Zatrzymaj zadanie w tle",
-  "974b05357fa52b80": "Użyj artefaktów",
-  "0b6c3b4546c18302": "Sprawdź komentarze artefaktu",
-  "227b2e3b9020a1d1": ["Monitoruj: ", ["description"]],
-  "8e2078a1e046572e": "Monitoruj polecenie",
-  "be498d45d1359e8a": "Wyślij wiadomość do agenta",
-  "f169e71398efd29a": "Wyświetl listę agentów",
-  "a3589cb1706f3f89": "Uruchom przepływ pracy",
-  "7e474bd6490cdf71": "Przejdź do worktree",
-  "07e1465e8eec31da": "Zgłoś wynik",
+  "e923d89a0bdc24a7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wczytano narzędzia",
+        "inProgress": "Wczytywanie narzędzi",
+        "other": "Wczytaj narzędzia"
+      }
+    ]
+  ],
+  "6a2ba4b7173bc4be": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyszukano narzędzia",
+        "inProgress": "Wyszukiwanie narzędzi",
+        "other": "Wyszukaj narzędzia"
+      }
+    ]
+  ],
+  "ffbbd962de1aa037": [
+    [
+      "count",
+      "plural",
+      { "=1": "Wyszukano narzędzia", "other": ["Wyszukano narzędzia ", ["count"], " razy"] }
+    ]
+  ],
+  "bf2ec32538df8fe6": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zapytano doradcę",
+        "inProgress": "Pytanie doradcy",
+        "other": "Zapytaj doradcę"
+      }
+    ]
+  ],
+  "a8ed7d35c7a97e32": [
+    [
+      "count",
+      "plural",
+      { "=1": "Zapytano doradcę", "other": ["Zapytano doradcę ", ["count"], " razy"] }
+    ]
+  ],
+  "9d0b1c870e5a324d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Dodano zadanie: ", ["subject"]],
+        "inProgress": ["Dodawanie zadania: ", ["subject"]],
+        "other": ["Dodaj zadanie: ", ["subject"]]
+      }
+    ]
+  ],
+  "de0dfee39edc054d": [
+    [
+      "status",
+      "select",
+      { "completed": "Dodano zadanie", "inProgress": "Dodawanie zadania", "other": "Dodaj zadanie" }
+    ]
+  ],
+  "682a120f84cd8e94": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Dodano ", ["count"], " zadania"],
+        "many": ["Dodano ", ["count"], " zadań"],
+        "one": ["Dodano ", ["count"], " zadanie"],
+        "other": ["Dodano ", ["count"], " zadania"]
+      }
+    ]
+  ],
+  "8053d8c61c1180de": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zaktualizowano zadanie",
+        "inProgress": "Aktualizowanie zadania",
+        "other": "Zaktualizuj zadanie"
+      }
+    ]
+  ],
+  "7338a144e8995f20": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zaktualizowano ", ["count"], " zadania"],
+        "many": ["Zaktualizowano ", ["count"], " zadań"],
+        "one": ["Zaktualizowano ", ["count"], " zadanie"],
+        "other": ["Zaktualizowano ", ["count"], " zadania"]
+      }
+    ]
+  ],
+  "04876da539c6f1d5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zatrzymano zadanie w tle",
+        "inProgress": "Zatrzymywanie zadania w tle",
+        "other": "Zatrzymaj zadanie w tle"
+      }
+    ]
+  ],
+  "61a2e9f5e7ba1456": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zatrzymano ", ["count"], " zadania w tle"],
+        "many": ["Zatrzymano ", ["count"], " zadań w tle"],
+        "one": ["Zatrzymano ", ["count"], " zadanie w tle"],
+        "other": ["Zatrzymano ", ["count"], " zadania w tle"]
+      }
+    ]
+  ],
+  "042551f1f0bc54ad": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Użyto artefaktów",
+        "inProgress": "Używanie artefaktów",
+        "other": "Użyj artefaktów"
+      }
+    ]
+  ],
+  "03c51fee19cc0682": [
+    [
+      "count",
+      "plural",
+      { "=1": "Użyto artefaktów", "other": ["Użyto artefaktów ", ["count"], " razy"] }
+    ]
+  ],
+  "6c6473c77f1b5b4e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sprawdzono komentarze artefaktu",
+        "inProgress": "Sprawdzanie komentarzy artefaktu",
+        "other": "Sprawdź komentarze artefaktu"
+      }
+    ]
+  ],
+  "542c1d60114cf3f6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Sprawdzono komentarze artefaktu",
+        "other": ["Sprawdzono komentarze artefaktu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "df6e93d2edd63c6a": [
+    [
+      "status",
+      "select",
+      { "completed": "Zadano pytanie", "inProgress": "Zadawanie pytania", "other": "Zadaj pytanie" }
+    ]
+  ],
+  "02dd95ad9b6d0de3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zadano ", ["count"], " pytania"],
+        "many": ["Zadano ", ["count"], " pytań"],
+        "one": ["Zadano ", ["count"], " pytanie"],
+        "other": ["Zadano ", ["count"], " pytania"]
+      }
+    ]
+  ],
+  "99cea4f02d0565bb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Monitorowano: ", ["description"]],
+        "inProgress": ["Monitorowanie: ", ["description"]],
+        "other": ["Monitoruj: ", ["description"]]
+      }
+    ]
+  ],
+  "f3a1c04fa345e61e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Monitorowano polecenie",
+        "inProgress": "Monitorowanie polecenia",
+        "other": "Monitoruj polecenie"
+      }
+    ]
+  ],
+  "c3bb7d545175fc70": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Monitorowano ", ["count"], " polecenia"],
+        "many": ["Monitorowano ", ["count"], " poleceń"],
+        "one": ["Monitorowano ", ["count"], " polecenie"],
+        "other": ["Monitorowano ", ["count"], " polecenia"]
+      }
+    ]
+  ],
+  "c2ed74ee44aa7f03": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wysłano wiadomość do agenta",
+        "inProgress": "Wysyłanie wiadomości do agenta",
+        "other": "Wyślij wiadomość do agenta"
+      }
+    ]
+  ],
+  "b37e244166adc106": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wysłano ", ["count"], " wiadomości do agentów"],
+        "many": ["Wysłano ", ["count"], " wiadomości do agentów"],
+        "one": ["Wysłano ", ["count"], " wiadomość do agenta"],
+        "other": ["Wysłano ", ["count"], " wiadomości do agentów"]
+      }
+    ]
+  ],
+  "c2ee42bfd6a4e802": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono listę agentów",
+        "inProgress": "Wyświetlanie listy agentów",
+        "other": "Wyświetl listę agentów"
+      }
+    ]
+  ],
+  "11ae4dc3f6797587": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Wyświetlono listę agentów",
+        "other": ["Wyświetlono listę agentów ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "7bbeb61fad74ca9b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uruchomiono przepływ pracy",
+        "inProgress": "Uruchamianie przepływu pracy",
+        "other": "Uruchom przepływ pracy"
+      }
+    ]
+  ],
+  "7d4879240343faf6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Uruchomiono ", ["count"], " przepływy pracy"],
+        "many": ["Uruchomiono ", ["count"], " przepływów pracy"],
+        "one": ["Uruchomiono ", ["count"], " przepływ pracy"],
+        "other": ["Uruchomiono ", ["count"], " przepływu pracy"]
+      }
+    ]
+  ],
+  "467c8755f0e8acb7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Przełączono na worktree",
+        "inProgress": "Przełączanie na worktree",
+        "other": "Przełącz na worktree"
+      }
+    ]
+  ],
+  "d4bcdba7803542f0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przełączono na ", ["count"], " worktree"],
+        "many": ["Przełączono na ", ["count"], " worktree"],
+        "one": ["Przełączono na ", ["count"], " worktree"],
+        "other": ["Przełączono na ", ["count"], " worktree"]
+      }
+    ]
+  ],
+  "4247fe1a483418b0": [
+    [
+      "status",
+      "select",
+      { "completed": "Zgłoszono wynik", "inProgress": "Zgłaszanie wyniku", "other": "Zgłoś wynik" }
+    ]
+  ],
+  "345a827349b1a1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zgłoszono ", ["count"], " wyniki"],
+        "many": ["Zgłoszono ", ["count"], " wyników"],
+        "one": ["Zgłoszono ", ["count"], " wynik"],
+        "other": ["Zgłoszono ", ["count"], " wyniku"]
+      }
+    ]
+  ],
   "0a8819ea096ec814": ["Przeszukano ", ["query"], " w ", ["target"]],
   "e7b09b2e4c6c3bf5": ["Przeszukano pliki ", ["glob"], " w ", ["target"]],
   "dc0e44a1bcde38ca": ["Przeszukano pliki ", ["glob"]],

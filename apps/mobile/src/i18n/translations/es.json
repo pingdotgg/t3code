@@ -10450,22 +10450,327 @@
   "2a69e5a7c987613a": "Uso del ordenador",
   "cade4b3919fbf44c": "Ejecutar JavaScript",
   "406c5498b85143cb": ["Skill: ", ["name"]],
-  "abf3b43d20c20dd8": "Cargar herramientas",
-  "bfaef42cc1be5510": "Buscar herramientas",
-  "0fbee6dc3a971101": "Consultar al asesor",
-  "73e82e92dd066a1e": ["Añadir tarea: ", ["subject"]],
-  "4b913c7d6bac5048": "Añadir tarea",
-  "02acab58006f828d": "Actualizar tarea",
-  "ba3712a7dfd88661": "Detener tarea en segundo plano",
-  "974b05357fa52b80": "Usar artefactos",
-  "0b6c3b4546c18302": "Revisar comentarios del artefacto",
-  "227b2e3b9020a1d1": ["Supervisar: ", ["description"]],
-  "8e2078a1e046572e": "Supervisar un comando",
-  "be498d45d1359e8a": "Enviar un mensaje a un agente",
-  "f169e71398efd29a": "Listar agentes",
-  "a3589cb1706f3f89": "Ejecutar un flujo de trabajo",
-  "7e474bd6490cdf71": "Entrar en un worktree",
-  "07e1465e8eec31da": "Informar del resultado",
+  "e923d89a0bdc24a7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se cargaron herramientas",
+        "inProgress": "Cargando herramientas",
+        "other": "Cargar herramientas"
+      }
+    ]
+  ],
+  "6a2ba4b7173bc4be": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se buscaron herramientas",
+        "inProgress": "Buscando herramientas",
+        "other": "Buscar herramientas"
+      }
+    ]
+  ],
+  "ffbbd962de1aa037": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Se buscaron herramientas",
+        "other": ["Se buscaron herramientas ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "bf2ec32538df8fe6": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se consultó al asesor",
+        "inProgress": "Consultando al asesor",
+        "other": "Consultar al asesor"
+      }
+    ]
+  ],
+  "a8ed7d35c7a97e32": [
+    [
+      "count",
+      "plural",
+      { "=1": "Se consultó al asesor", "other": ["Se consultó al asesor ", ["count"], " veces"] }
+    ]
+  ],
+  "9d0b1c870e5a324d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Se añadió la tarea: ", ["subject"]],
+        "inProgress": ["Añadiendo tarea: ", ["subject"]],
+        "other": ["Añadir tarea: ", ["subject"]]
+      }
+    ]
+  ],
+  "de0dfee39edc054d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se añadió una tarea",
+        "inProgress": "Añadiendo tarea",
+        "other": "Añadir tarea"
+      }
+    ]
+  ],
+  "682a120f84cd8e94": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se añadió ", ["count"], " tarea"],
+        "other": ["Se añadieron ", ["count"], " tareas"]
+      }
+    ]
+  ],
+  "8053d8c61c1180de": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se actualizó la tarea",
+        "inProgress": "Actualizando tarea",
+        "other": "Actualizar tarea"
+      }
+    ]
+  ],
+  "7338a144e8995f20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se actualizó ", ["count"], " tarea"],
+        "other": ["Se actualizaron ", ["count"], " tareas"]
+      }
+    ]
+  ],
+  "04876da539c6f1d5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se detuvo la tarea en segundo plano",
+        "inProgress": "Deteniendo tarea en segundo plano",
+        "other": "Detener tarea en segundo plano"
+      }
+    ]
+  ],
+  "61a2e9f5e7ba1456": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se detuvo ", ["count"], " tarea en segundo plano"],
+        "other": ["Se detuvieron ", ["count"], " tareas en segundo plano"]
+      }
+    ]
+  ],
+  "042551f1f0bc54ad": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se usaron artefactos",
+        "inProgress": "Usando artefactos",
+        "other": "Usar artefactos"
+      }
+    ]
+  ],
+  "03c51fee19cc0682": [
+    [
+      "count",
+      "plural",
+      { "=1": "Se usaron artefactos", "other": ["Se usaron artefactos ", ["count"], " veces"] }
+    ]
+  ],
+  "6c6473c77f1b5b4e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se revisaron los comentarios del artefacto",
+        "inProgress": "Revisando comentarios del artefacto",
+        "other": "Revisar comentarios del artefacto"
+      }
+    ]
+  ],
+  "542c1d60114cf3f6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Se revisaron los comentarios del artefacto",
+        "other": ["Se revisaron los comentarios del artefacto ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "df6e93d2edd63c6a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se hizo una pregunta",
+        "inProgress": "Haciendo una pregunta",
+        "other": "Hacer una pregunta"
+      }
+    ]
+  ],
+  "02dd95ad9b6d0de3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se hizo ", ["count"], " pregunta"],
+        "other": ["Se hicieron ", ["count"], " preguntas"]
+      }
+    ]
+  ],
+  "99cea4f02d0565bb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Supervisado: ", ["description"]],
+        "inProgress": ["Supervisando: ", ["description"]],
+        "other": ["Supervisar: ", ["description"]]
+      }
+    ]
+  ],
+  "f3a1c04fa345e61e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se supervisó un comando",
+        "inProgress": "Supervisando un comando",
+        "other": "Supervisar un comando"
+      }
+    ]
+  ],
+  "c3bb7d545175fc70": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se supervisó ", ["count"], " comando"],
+        "other": ["Se supervisaron ", ["count"], " comandos"]
+      }
+    ]
+  ],
+  "c2ed74ee44aa7f03": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se envió un mensaje a un agente",
+        "inProgress": "Enviando un mensaje a un agente",
+        "other": "Enviar un mensaje a un agente"
+      }
+    ]
+  ],
+  "b37e244166adc106": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se envió ", ["count"], " mensaje a un agente"],
+        "other": ["Se enviaron ", ["count"], " mensajes a agentes"]
+      }
+    ]
+  ],
+  "c2ee42bfd6a4e802": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se listaron los agentes",
+        "inProgress": "Listando agentes",
+        "other": "Listar agentes"
+      }
+    ]
+  ],
+  "11ae4dc3f6797587": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Se listaron los agentes",
+        "other": ["Se listaron los agentes ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "7bbeb61fad74ca9b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se ejecutó un flujo de trabajo",
+        "inProgress": "Ejecutando un flujo de trabajo",
+        "other": "Ejecutar un flujo de trabajo"
+      }
+    ]
+  ],
+  "7d4879240343faf6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se ejecutó ", ["count"], " flujo de trabajo"],
+        "other": ["Se ejecutaron ", ["count"], " flujos de trabajo"]
+      }
+    ]
+  ],
+  "467c8755f0e8acb7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se entró en un worktree",
+        "inProgress": "Entrando en un worktree",
+        "other": "Entrar en un worktree"
+      }
+    ]
+  ],
+  "d4bcdba7803542f0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se entró en ", ["count"], " worktree"],
+        "other": ["Se entró en ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "4247fe1a483418b0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se informó del resultado",
+        "inProgress": "Informando del resultado",
+        "other": "Informar del resultado"
+      }
+    ]
+  ],
+  "345a827349b1a1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se informó de ", ["count"], " resultado"],
+        "other": ["Se informó de ", ["count"], " resultados"]
+      }
+    ]
+  ],
   "0a8819ea096ec814": ["Buscó ", ["query"], " en ", ["target"]],
   "e7b09b2e4c6c3bf5": ["Buscó archivos ", ["glob"], " en ", ["target"]],
   "dc0e44a1bcde38ca": ["Buscó archivos ", ["glob"]],

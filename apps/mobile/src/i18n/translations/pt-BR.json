@@ -10450,22 +10450,310 @@
   "2a69e5a7c987613a": "Uso do computador",
   "cade4b3919fbf44c": "Executar JavaScript",
   "406c5498b85143cb": ["Skill: ", ["name"]],
-  "abf3b43d20c20dd8": "Carregar ferramentas",
-  "bfaef42cc1be5510": "Pesquisar ferramentas",
-  "0fbee6dc3a971101": "Perguntar ao consultor",
-  "73e82e92dd066a1e": ["Adicionar tarefa: ", ["subject"]],
-  "4b913c7d6bac5048": "Adicionar tarefa",
-  "02acab58006f828d": "Atualizar tarefa",
-  "ba3712a7dfd88661": "Parar tarefa em segundo plano",
-  "974b05357fa52b80": "Usar artefatos",
-  "0b6c3b4546c18302": "Verificar comentários do artefato",
-  "227b2e3b9020a1d1": ["Monitorar: ", ["description"]],
-  "8e2078a1e046572e": "Monitorar um comando",
-  "be498d45d1359e8a": "Enviar mensagem a um agente",
-  "f169e71398efd29a": "Listar agentes",
-  "a3589cb1706f3f89": "Executar um workflow",
-  "7e474bd6490cdf71": "Entrar em um worktree",
-  "07e1465e8eec31da": "Relatar o resultado",
+  "e923d89a0bdc24a7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Carregou ferramentas",
+        "inProgress": "Carregando ferramentas",
+        "other": "Carregar ferramentas"
+      }
+    ]
+  ],
+  "6a2ba4b7173bc4be": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pesquisou ferramentas",
+        "inProgress": "Pesquisando ferramentas",
+        "other": "Pesquisar ferramentas"
+      }
+    ]
+  ],
+  "ffbbd962de1aa037": [
+    [
+      "count",
+      "plural",
+      { "=1": "Pesquisou ferramentas", "other": ["Pesquisou ferramentas ", ["count"], " vezes"] }
+    ]
+  ],
+  "bf2ec32538df8fe6": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Perguntou ao consultor",
+        "inProgress": "Perguntando ao consultor",
+        "other": "Perguntar ao consultor"
+      }
+    ]
+  ],
+  "a8ed7d35c7a97e32": [
+    [
+      "count",
+      "plural",
+      { "=1": "Perguntou ao consultor", "other": ["Perguntou ao consultor ", ["count"], " vezes"] }
+    ]
+  ],
+  "9d0b1c870e5a324d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Adicionou tarefa: ", ["subject"]],
+        "inProgress": ["Adicionando tarefa: ", ["subject"]],
+        "other": ["Adicionar tarefa: ", ["subject"]]
+      }
+    ]
+  ],
+  "de0dfee39edc054d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Adicionou tarefa",
+        "inProgress": "Adicionando tarefa",
+        "other": "Adicionar tarefa"
+      }
+    ]
+  ],
+  "682a120f84cd8e94": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Adicionou ", ["count"], " tarefa"],
+        "other": ["Adicionou ", ["count"], " tarefas"]
+      }
+    ]
+  ],
+  "8053d8c61c1180de": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Atualizou tarefa",
+        "inProgress": "Atualizando tarefa",
+        "other": "Atualizar tarefa"
+      }
+    ]
+  ],
+  "7338a144e8995f20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Atualizou ", ["count"], " tarefa"],
+        "other": ["Atualizou ", ["count"], " tarefas"]
+      }
+    ]
+  ],
+  "04876da539c6f1d5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Parou tarefa em segundo plano",
+        "inProgress": "Parando tarefa em segundo plano",
+        "other": "Parar tarefa em segundo plano"
+      }
+    ]
+  ],
+  "61a2e9f5e7ba1456": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Parou ", ["count"], " tarefa em segundo plano"],
+        "other": ["Parou ", ["count"], " tarefas em segundo plano"]
+      }
+    ]
+  ],
+  "042551f1f0bc54ad": [
+    [
+      "status",
+      "select",
+      { "completed": "Usou artefatos", "inProgress": "Usando artefatos", "other": "Usar artefatos" }
+    ]
+  ],
+  "03c51fee19cc0682": [
+    [
+      "count",
+      "plural",
+      { "=1": "Usou artefatos", "other": ["Usou artefatos ", ["count"], " vezes"] }
+    ]
+  ],
+  "6c6473c77f1b5b4e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Verificou comentários do artefato",
+        "inProgress": "Verificando comentários do artefato",
+        "other": "Verificar comentários do artefato"
+      }
+    ]
+  ],
+  "542c1d60114cf3f6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Verificou comentários do artefato",
+        "other": ["Verificou comentários do artefato ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "df6e93d2edd63c6a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Fez uma pergunta",
+        "inProgress": "Fazendo uma pergunta",
+        "other": "Fazer uma pergunta"
+      }
+    ]
+  ],
+  "02dd95ad9b6d0de3": [
+    [
+      "count",
+      "plural",
+      { "one": ["Fez ", ["count"], " pergunta"], "other": ["Fez ", ["count"], " perguntas"] }
+    ]
+  ],
+  "99cea4f02d0565bb": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Monitorou: ", ["description"]],
+        "inProgress": ["Monitorando: ", ["description"]],
+        "other": ["Monitorar: ", ["description"]]
+      }
+    ]
+  ],
+  "f3a1c04fa345e61e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Monitorou um comando",
+        "inProgress": "Monitorando um comando",
+        "other": "Monitorar um comando"
+      }
+    ]
+  ],
+  "c3bb7d545175fc70": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Monitorou ", ["count"], " comando"],
+        "other": ["Monitorou ", ["count"], " comandos"]
+      }
+    ]
+  ],
+  "c2ed74ee44aa7f03": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Enviou mensagem a um agente",
+        "inProgress": "Enviando mensagem a um agente",
+        "other": "Enviar mensagem a um agente"
+      }
+    ]
+  ],
+  "b37e244166adc106": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Enviou ", ["count"], " mensagem a um agente"],
+        "other": ["Enviou ", ["count"], " mensagens a agentes"]
+      }
+    ]
+  ],
+  "c2ee42bfd6a4e802": [
+    [
+      "status",
+      "select",
+      { "completed": "Listou agentes", "inProgress": "Listando agentes", "other": "Listar agentes" }
+    ]
+  ],
+  "11ae4dc3f6797587": [
+    [
+      "count",
+      "plural",
+      { "=1": "Listou agentes", "other": ["Listou agentes ", ["count"], " vezes"] }
+    ]
+  ],
+  "7bbeb61fad74ca9b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Executou um workflow",
+        "inProgress": "Executando um workflow",
+        "other": "Executar um workflow"
+      }
+    ]
+  ],
+  "7d4879240343faf6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Executou ", ["count"], " workflow"],
+        "other": ["Executou ", ["count"], " workflows"]
+      }
+    ]
+  ],
+  "467c8755f0e8acb7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Entrou em um worktree",
+        "inProgress": "Entrando em um worktree",
+        "other": "Entrar em um worktree"
+      }
+    ]
+  ],
+  "d4bcdba7803542f0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Entrou em ", ["count"], " worktree"],
+        "other": ["Entrou em ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "4247fe1a483418b0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Relatou o resultado",
+        "inProgress": "Relatando o resultado",
+        "other": "Relatar o resultado"
+      }
+    ]
+  ],
+  "345a827349b1a1ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Relatou ", ["count"], " resultado"],
+        "other": ["Relatou ", ["count"], " resultados"]
+      }
+    ]
+  ],
   "0a8819ea096ec814": ["Pesquisou ", ["query"], " em ", ["target"]],
   "e7b09b2e4c6c3bf5": ["Pesquisou arquivos ", ["glob"], " em ", ["target"]],
   "dc0e44a1bcde38ca": ["Pesquisou arquivos ", ["glob"]],
