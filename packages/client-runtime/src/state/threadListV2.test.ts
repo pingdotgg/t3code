@@ -98,7 +98,11 @@ describe("buildThreadListV2Items", () => {
     const wakeAt = "2026-06-03T09:00:00.000Z";
     const threads = [
       { ...active!, group: groupA },
-      { ...working!, group: groupA },
+      {
+        ...working!,
+        group: groupA,
+        pullRequests: [...working!.pullRequests, ...pinned!.pullRequests],
+      },
       { ...pinned!, pinnedAt: null, group: null },
       {
         ...settledOther!,
@@ -130,6 +134,7 @@ describe("buildThreadListV2Items", () => {
       snoozeLabelNow: NOW,
     });
 
+    expect(rows[0]).toMatchObject({ heading: { pullRequestCount: 2 } });
     // Active groupA is toggled collapsed (no selected thread -> 0 rows under its heading).
     // Snoozed groupB starts collapsed, keeping only the selected thread with groupEnd/groupActive.
     expect(
