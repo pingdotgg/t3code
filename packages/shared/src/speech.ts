@@ -198,6 +198,56 @@ export function resolveSpeechVocabulary(input: {
   return { speechCustomWords, speechHints };
 }
 
+/** Rounds Float32 samples to the 16-bit PCM a live stream sends, halving its bytes. */
+export function encodeSpeechPcm16(pcm: Float32Array): Uint8Array<ArrayBuffer> {
+  const samples = new Int16Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) {
+    const sample = Math.max(-1, Math.min(1, pcm[i]!));
+    samples[i] = Math.round(sample < 0 ? sample * 32768 : sample * 32767);
+  }
+  return new Uint8Array(samples.buffer);
+}
+
+/** Encodes the recorder's 16 kHz mono samples as PCM16 WAV. */
+export function encodeSpeechWav(samples: Float32Array | { readonly s16le: Uint8Array }) {
+  const pcm = samples instanceof Float32Array ? encodeSpeechPcm16(samples) : samples.s16le;
+  const buffer = new ArrayBuffer(44 + pcm.byteLength);
+  const view = new DataView(buffer);
+  const tag = (at: number, value: string) =>
+    new Uint8Array(buffer, at, 4).set(new TextEncoder().encode(value));
+  tag(0, "RIFF");
+  view.setUint32(4, buffer.byteLength - 8, true);
+  tag(8, "WAVE");
+  tag(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16_000, true);
+  view.setUint32(28, 32_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, "data");
+  view.setUint32(40, buffer.byteLength - 44, true);
+  new Uint8Array(buffer, 44).set(pcm);
+  return new Uint8Array(buffer);
+}
+
+/** Recorder WAVs have a fixed 44-byte header and 32,000 bytes per second. */
+export function voiceMessageDuration(file: {
+  readonly name: string;
+  readonly mimeType?: string | undefined;
+  readonly sizeBytes: number;
+}): number | null {
+  if (
+    (file.mimeType && file.mimeType !== "audio/wav") ||
+    !/^(?:Voice(?: [1-9]\d*)?|recording-\d{13})\.wav$/.test(file.name) ||
+    file.sizeBytes <= 44 ||
+    file.sizeBytes % 2 !== 0
+  )
+    return null;
+  return (file.sizeBytes - 44) / 32_000;
+}
+
 /** 16 kHz mono PCM: Float32 bytes, or the 16-bit samples a phone records. */
 export type SpeechPcm = Uint8Array | { readonly s16le: Uint8Array };
 
@@ -205,7 +255,7 @@ export type SpeechPcm = Uint8Array | { readonly s16le: Uint8Array };
 export function speechPcm16ToFloat32(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   if (bytes.byteLength % 2 !== 0) throw new Error("Invalid 16-bit PCM audio length.");
   // Samples that start on an odd byte are copied, because a typed array view must be aligned.
-  const aligned = bytes.byteOffset % 2 === 0 ? bytes : bytes.slice();
+  const aligned = bytes.byteOffset % 2 === 0 ? bytes : Uint8Array.from(bytes);
   const samples = new Int16Array(aligned.buffer, aligned.byteOffset, aligned.byteLength / 2);
   const pcm = new Float32Array(samples.length);
   for (let i = 0; i < samples.length; i++) pcm[i] = samples[i]! / 32768;
