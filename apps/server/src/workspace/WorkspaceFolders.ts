@@ -457,6 +457,57 @@ export const sameProjectFolders = (
     );
   });
 
+/**
+ * The recorded repositories a task folder's thread works without. The repositories inside a
+ * project are the ones its folder holds now, so a record for one the project no longer has is
+ * stale once its worktree is not there to keep working in: the repository is gone, or the
+ * checkout is missing or a package manager's own clone. `folders` is read only when one may be.
+ */
+export const staleTaskFolderRepositories = Effect.fn("WorkspaceFolders.staleRepositories")(
+  function* <E>(
+    taskFolder: TaskFolder,
+    folders: Effect.Effect<ReadonlyArray<ProjectTrackedFolder>, E>,
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const gitEntry = (folder: string) =>
+      fileSystem.lstat(path.join(folder, ".git")).pipe(
+        Effect.map((info) => info.type),
+        Effect.orElseSucceed(() => null),
+      );
+    const unusable = yield* Effect.filter(
+      taskFolder.repositories,
+      Effect.fnUntraced(function* (repository) {
+        if (
+          !isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) ||
+          !isWithinRoot(path, repository.worktreePath, taskFolder.projectPath)
+        )
+          return false;
+        const source = yield* gitEntry(repository.repositoryPath);
+        // Tools can leave a `.git` folder holding only `info/exclude` where a repository was.
+        const gone =
+          source === null ||
+          (source === "Directory" &&
+            !(yield* fileSystem
+              .exists(path.join(repository.repositoryPath, ".git", "HEAD"))
+              .pipe(Effect.orElseSucceed(() => false))));
+        if (gone) return true;
+        const checkout = yield* gitEntry(repository.worktreePath);
+        return checkout === null || checkout === "Directory";
+      }),
+      { concurrency: DETECTION_CONCURRENCY },
+    );
+    // A project folder that is not there (an unmounted drive) says nothing about what it holds.
+    if (
+      unusable.length === 0 ||
+      !(yield* fileSystem.exists(taskFolder.projectRoot).pipe(Effect.orElseSucceed(() => false)))
+    )
+      return [];
+    const kept = new Set((yield* folders).map((folder) => path.resolve(folder.path)));
+    return unusable.filter((repository) => !kept.has(path.resolve(repository.repositoryPath)));
+  },
+);
+
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -584,12 +635,25 @@ const make = Effect.gen(function* () {
   // and checkpoints only those, never the checkouts they were made from.
   const forTaskFolder = Effect.fnUntraced(function* (worktreePath: string, taskFolder: TaskFolder) {
     const cwd = yield* realPath(worktreePath);
-    const recorded = taskFolder.repositories.map((repository) => ({
-      name: repository.name,
-      path: repository.worktreePath,
-      isGitRepository: true,
-      repositoryPath: repository.repositoryPath,
-    }));
+    // Restore drops these from the record when the thread next starts a turn; a thread that has
+    // not started one yet must not be told about them either.
+    const stale = yield* staleTaskFolderRepositories(
+      taskFolder,
+      readProject(taskFolder.projectId).pipe(Effect.flatMap(foldersOf)),
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      // Without its project there is nothing to hold the record against.
+      Effect.orElseSucceed((): TaskFolder["repositories"] => []),
+    );
+    const recorded = taskFolder.repositories
+      .filter((repository) => !stale.includes(repository))
+      .map((repository) => ({
+        name: repository.name,
+        path: repository.worktreePath,
+        isGitRepository: true,
+        repositoryPath: repository.repositoryPath,
+      }));
     const folders = [...recorded, ...(yield* checkedOutSince(cwd, taskFolder))];
     const outside = yield* Effect.forEach(
       folders,

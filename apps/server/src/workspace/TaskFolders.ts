@@ -56,7 +56,11 @@ import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
-import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
+import {
+  projectFolders,
+  parseGitmodulesPaths,
+  staleTaskFolderRepositories,
+} from "./WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
@@ -1916,42 +1920,22 @@ const make = Effect.gen(function* () {
     recreate,
   }) {
     const restoreFailed = fail("create", "Could not restore the worktrees");
-    // The repositories inside a project are the ones its folder holds now. A record for one the
-    // project no longer has is dropped once its worktree is not there to keep working in: the
-    // repository is gone, or the checkout is missing or a package manager's own clone. Files stay.
-    const unusable = yield* Effect.filter(
-      taskFolder.repositories,
-      Effect.fnUntraced(function* (repository) {
-        if (
-          !isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) ||
-          !isWithinRoot(path, repository.worktreePath, taskFolder.projectPath)
-        )
-          return false;
-        if (!(yield* isRepository(repository.repositoryPath))) return true;
-        return yield* fileSystem.lstat(path.join(repository.worktreePath, ".git")).pipe(
-          Effect.map((stat) => stat.type === "Directory"),
-          Effect.orElseSucceed(() => true),
-        );
-      }),
+    // Files stay: only the record goes, so the thread resumes without the repository.
+    const stale = yield* staleTaskFolderRepositories(
+      taskFolder,
+      readProject("create", taskFolder.projectId).pipe(Effect.flatMap(trackedFolders)),
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
     );
     let repositories = taskFolder.repositories;
-    // A project folder that is not there (an unmounted drive) says nothing about what it holds.
-    if (unusable.length > 0 && (yield* exists(taskFolder.projectRoot))) {
-      const project = yield* readProject("create", taskFolder.projectId);
-      const kept = new Set(
-        (yield* trackedFolders(project)).map((folder) => path.resolve(folder.path)),
-      );
-      const stale = unusable.filter(
-        (repository) => !kept.has(path.resolve(repository.repositoryPath)),
-      );
-      if (stale.length > 0) {
-        yield* Effect.logWarning("Dropping repositories the project no longer has", {
-          root: taskFolder.root,
-          repositories: stale.map((repository) => repository.repositoryPath),
-        });
-        repositories = repositories.filter((repository) => !stale.includes(repository));
-        yield* store.put({ ...taskFolder, repositories });
-      }
+    if (stale.length > 0) {
+      yield* Effect.logWarning("Dropping repositories the project no longer has", {
+        root: taskFolder.root,
+        repositories: stale.map((repository) => repository.repositoryPath),
+      });
+      repositories = repositories.filter((repository) => !stale.includes(repository));
+      yield* store.put({ ...taskFolder, repositories });
     }
     // A project that lays its own folder out rebuilds it; whatever is still missing after that
     // comes back as a plain checkout below.

@@ -535,6 +535,13 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
               worktreePath: path.join(taskRoot, "ctx", "vendor", "lib"),
               name: "lib",
             },
+            // Deleted from the project and from the thread's folder since it was recorded. A
+            // thread bound to this folder reads its repositories before any turn restores it.
+            {
+              repositoryPath: path.join(ctx, "deps", "gone"),
+              worktreePath: path.join(taskRoot, "ctx", "deps", "gone"),
+              name: "gone",
+            },
           ],
         };
         yield* taskFolders.put(taskFolder);
