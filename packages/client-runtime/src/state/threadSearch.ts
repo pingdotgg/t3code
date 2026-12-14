@@ -400,9 +400,10 @@ const LATE_ROOM = 3;
 
 /**
  * How long multi-environment message results may freely re-rank after the first
- * environment responds (until the user navigates/hovers into results).
+ * environment responds (until the user navigates/hovers into results). Linked
+ * servers with large histories take about a second to answer a message search.
  */
-export const THREAD_SEARCH_SETTLE_MS = 250;
+export const THREAD_SEARCH_SETTLE_MS = 1500;
 
 /**
  * Keep shown rows in place once `locked` (after user interaction or the settle
