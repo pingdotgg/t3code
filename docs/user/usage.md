@@ -38,17 +38,13 @@ Dates are inclusive UTC. Check `unpricedRecords` for missing prices and `accessR
 
 Use `/usage-limits` for the current model. Pure API keys rarely report quotas. Antigravity can count the same Google account once per environment. **Use reset** spends banked Codex or Claude reset credits where supported.
 
-When the default model's account is out of usage, new threads start on the **Fallback model**
-set in **Settings → Threads**.
+### Continue on another account
 
-If you have several accounts of the same provider, turn on **Switch to an account with usage
-left** there. When the account you picked is out of usage, your message goes to the same model
-on another account of that provider with usage left, or to another provider's default model when
-none has any. A thread that hits a 5-hour or weekly limit while working continues the same way
-right away instead of waiting for the reset; the thread shows the account switch. Only accounts
-that report limits under **Usage → Limits** are picked, and an account that just hit a limit is
-skipped until it resets. Pick the account in the model picker to move back.
+In **Settings → Threads**, turn on **Switch to an account with usage left** to move sends and scheduled runs off exhausted accounts. New threads try your **Fallback model** first.
 
+T3 Code prefers the same model on another account of the provider, then another model from that provider, then another provider. Only accounts that report usage qualify. Agent-created threads keep their provider and model.
+
+If a run hits a limit, T3 Code can continue it on another account for up to ten minutes after the failure. To switch back later, choose the original account in the model picker.
 
 ## Connect a CLIProxyAPI hub
 
