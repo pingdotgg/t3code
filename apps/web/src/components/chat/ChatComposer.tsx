@@ -944,26 +944,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const openPrLink = useOpenPrLink(routeThreadRef);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
-  const composerContextActions = {
+  const expandComposerImage = (imageId: string) => {
+    const preview =
+      buildExpandedImagePreview(
+        composerImages,
+        imageId,
+        copyComposerSnapshotStable,
+        saveComposerImageEditStable,
+      ) ??
+      buildExpandedImagePreview(
+        (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
+          isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
+        ),
+        imageId,
+      );
+    if (preview) onExpandImage(preview);
+  };
+  const composerContextActionsBase = {
     environmentId,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
-    expandImage: (imageId: string) => {
-      const preview =
-        buildExpandedImagePreview(
-          composerImages,
-          imageId,
-          copyComposerSnapshotStable,
-          saveComposerImageEditStable,
-        ) ??
-        buildExpandedImagePreview(
-          (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
-            isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
-          ),
-          imageId,
-        );
-      if (preview) onExpandImage(preview);
-    },
     openFile: (fileId: string) => {
       if (composerFiles.some((file) => file.id === fileId)) {
         setPreviewFileId(fileId);
@@ -1707,6 +1707,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return stored ? { src: stored.previewUrl, file: stored.file } : null;
   };
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
+  // Stable after the callbacks it reads, so the compiler can cache the actions every chip reads.
+  const expandImageStable = useStableCallback(expandComposerImage);
+  const composerContextActions = { ...composerContextActionsBase, expandImage: expandImageStable };
   const buildContextClipboardFragmentStable = useStableCallback(buildContextClipboardFragment);
   const {
     loadThreadTranscript,
