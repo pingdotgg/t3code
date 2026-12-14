@@ -24,10 +24,18 @@ type CellPoint = readonly [x: number, y: number];
 type PowerlineShape =
   | { readonly kind: "fill"; readonly points: readonly CellPoint[] }
   | { readonly kind: "stroke"; readonly points: readonly CellPoint[] }
-  | { readonly kind: "cap"; readonly flatEdge: "left" | "right"; readonly filled: boolean };
+  | { readonly kind: "cap"; readonly flatEdge: "left" | "right"; readonly filled: boolean }
+  | { readonly kind: "rects"; readonly rects: readonly CellRect[] };
+type CellRect = readonly [x0: number, y0: number, x1: number, y1: number];
+
+const UPPER_LEFT: CellRect = [0, 0, 0.5, 0.5];
+const UPPER_RIGHT: CellRect = [0.5, 0, 1, 0.5];
+const LOWER_LEFT: CellRect = [0, 0.5, 0.5, 1];
+const LOWER_RIGHT: CellRect = [0.5, 0.5, 1, 1];
+const eighths = [1, 2, 3, 4, 5, 6, 7] as const;
 
 // prettier-ignore
-const POWERLINE_SHAPES: ReadonlyMap<string, PowerlineShape> = new Map([
+const POWERLINE_SHAPES: ReadonlyMap<string, PowerlineShape> = new Map<string, PowerlineShape>([
   ["\ue0b0", { kind: "fill", points: [[0, 0], [1, 0.5], [0, 1]] }],
   ["\ue0b1", { kind: "stroke", points: [[0, 0], [1, 0.5], [0, 1]] }],
   ["\ue0b2", { kind: "fill", points: [[1, 0], [0, 0.5], [1, 1]] }],
@@ -44,6 +52,24 @@ const POWERLINE_SHAPES: ReadonlyMap<string, PowerlineShape> = new Map([
   ["\ue0bd", { kind: "stroke", points: [[1, 0], [0, 1]] }],
   ["\ue0be", { kind: "fill", points: [[0, 0], [1, 0], [1, 1]] }],
   ["\ue0bf", { kind: "stroke", points: [[0, 0], [1, 1]] }],
+  // Block elements (U+2580–U+2595, without the shades) fill exact fractions of the cell.
+  ["\u2580", { kind: "rects", rects: [[0, 0, 1, 0.5]] }],
+  ...eighths.map((n): [string, PowerlineShape] => [String.fromCharCode(0x2580 + n), { kind: "rects", rects: [[0, 1 - n / 8, 1, 1]] }]),
+  ["\u2588", { kind: "rects", rects: [[0, 0, 1, 1]] }],
+  ...eighths.map((n): [string, PowerlineShape] => [String.fromCharCode(0x2590 - n), { kind: "rects", rects: [[0, 0, n / 8, 1]] }]),
+  ["\u2590", { kind: "rects", rects: [[0.5, 0, 1, 1]] }],
+  ["\u2594", { kind: "rects", rects: [[0, 0, 1, 0.125]] }],
+  ["\u2595", { kind: "rects", rects: [[0.875, 0, 1, 1]] }],
+  ["\u2596", { kind: "rects", rects: [LOWER_LEFT] }],
+  ["\u2597", { kind: "rects", rects: [LOWER_RIGHT] }],
+  ["\u2598", { kind: "rects", rects: [UPPER_LEFT] }],
+  ["\u2599", { kind: "rects", rects: [UPPER_LEFT, LOWER_LEFT, LOWER_RIGHT] }],
+  ["\u259a", { kind: "rects", rects: [UPPER_LEFT, LOWER_RIGHT] }],
+  ["\u259b", { kind: "rects", rects: [UPPER_LEFT, UPPER_RIGHT, LOWER_LEFT] }],
+  ["\u259c", { kind: "rects", rects: [UPPER_LEFT, UPPER_RIGHT, LOWER_RIGHT] }],
+  ["\u259d", { kind: "rects", rects: [UPPER_RIGHT] }],
+  ["\u259e", { kind: "rects", rects: [UPPER_RIGHT, LOWER_LEFT] }],
+  ["\u259f", { kind: "rects", rects: [UPPER_RIGHT, LOWER_LEFT, LOWER_RIGHT] }],
 ]);
 
 export function cssColor(color: GhosttyColor): string {
@@ -60,8 +86,8 @@ function sameTextStyle(left: GhosttyCell, right: GhosttyCell): boolean {
   );
 }
 
-// Fonts inset or scale these private-use glyphs, leaving gaps where they should
-// meet the neighboring cells. Draw them from the cell's own edges, as Ghostty does.
+// Fonts inset or scale these glyphs, and a font's block glyph is shorter than the row, leaving
+// gaps where they should meet the neighboring cells. Draw them from the cell's edges, as Ghostty does.
 function drawPowerlineShape(
   context: CanvasRenderingContext2D,
   shape: PowerlineShape,
@@ -72,6 +98,21 @@ function drawPowerlineShape(
   height: number,
   seamOverlap: number,
 ): void {
+  if (shape.kind === "rects") {
+    // Snap outward to whole pixels so adjacent blocks overlap instead of leaving a seam.
+    context.fillStyle = color;
+    for (const [x0, y0, x1, y1] of shape.rects) {
+      const rectLeft = Math.floor(left + x0 * width);
+      const rectTop = Math.floor(top + y0 * height);
+      context.fillRect(
+        rectLeft,
+        rectTop,
+        Math.ceil(left + x1 * width) - rectLeft,
+        Math.ceil(top + y1 * height) - rectTop,
+      );
+    }
+    return;
+  }
   const filled = shape.kind === "fill" || (shape.kind === "cap" && shape.filled);
   context.save();
   if (!filled) {
