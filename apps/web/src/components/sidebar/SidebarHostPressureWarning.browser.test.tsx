@@ -87,6 +87,14 @@ const warning = (
   </SidebarMenu>
 );
 
+const idleShell = {
+  title: "Big build",
+  handoff: null,
+  runtime: null,
+  archivedAt: null,
+  pendingBackgroundTasks: [],
+};
+
 describe("SidebarHostPressureWarning", () => {
   it("names the strained machine on the icon and in the details", async () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
@@ -117,7 +125,7 @@ describe("SidebarHostPressureWarning", () => {
 
   it("offers to move an idle heavy thread to another machine", async () => {
     using _shell = { [Symbol.dispose]: () => (state.shell = null) };
-    state.shell = { title: "Big build", handoff: null, runtime: null, source: {} };
+    state.shell = { ...idleShell, source: {} };
     setup({ cups: { memory: "severe" } });
     await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
     await screen.getByRole("button", { name: "cups is low on memory" }).click();
@@ -128,14 +136,15 @@ describe("SidebarHostPressureWarning", () => {
     });
   });
 
-  it("does not offer Move while a follow-up is held after Stop, which the server refuses", async () => {
+  it.each([
+    ["a follow-up is held after Stop", { source: { handoffBlocked: true } }],
+    [
+      "a subagent still works after the turn",
+      { source: {}, pendingBackgroundTasks: [{ kind: "subagent" }] },
+    ],
+  ])("does not offer Move while %s, which the server refuses", async (_, blocked) => {
     using _shell = { [Symbol.dispose]: () => (state.shell = null) };
-    state.shell = {
-      title: "Big build",
-      handoff: null,
-      runtime: { status: "interrupted" },
-      source: { handoffBlocked: true },
-    };
+    state.shell = { ...idleShell, ...blocked };
     setup({ cups: { memory: "severe" } });
     await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
     await screen.getByRole("button", { name: "cups is low on memory" }).click();

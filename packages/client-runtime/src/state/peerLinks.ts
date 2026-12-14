@@ -241,13 +241,19 @@ export const threadAwaitsAdoption = (thread: {
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
   handoff == null || handoff.state === "failed";
 
-/** Whether a move the user starts now would be accepted: no move under way and no run open. */
+/** Whether ThreadHandoff.start would accept a move the user starts now; mirror its refusals. */
 export const threadCanMoveNow = (
-  thread: Pick<EnvironmentThreadShell, "handoff" | "runtime" | "source">,
+  thread: Pick<
+    EnvironmentThreadShell,
+    "handoff" | "runtime" | "source" | "archivedAt" | "pendingBackgroundTasks"
+  >,
 ): boolean =>
+  thread.archivedAt === null &&
+  (thread.source.linkOrigin === undefined || !linkOriginIsFenced(thread.source.linkOrigin)) &&
   threadCanStartHandoff(thread.handoff) &&
   !threadRuntimeIsActive(thread.runtime) &&
-  thread.source.handoffBlocked !== true;
+  thread.source.handoffBlocked !== true &&
+  !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");
 
 /**
  * The machine a move starts on before the user picks: `preferred` while it can take the thread,
