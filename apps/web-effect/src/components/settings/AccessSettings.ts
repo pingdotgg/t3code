@@ -1392,6 +1392,7 @@ const CreateDialog = (
                 onUpdate: (value) => AccessSettingsMessage.ChangedPairingLabel({ value }),
               })
                 .attr("placeholder", m(msg("e.g. Living room iPad")))
+                .attr("dir", "auto")
                 .attr("autofocus", "")
                 .on("keydown", ({ key, composing }) =>
                   key === "Enter" && !composing
