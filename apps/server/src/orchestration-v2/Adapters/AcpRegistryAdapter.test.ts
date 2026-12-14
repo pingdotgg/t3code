@@ -927,8 +927,7 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  // regression: #26695 cancelling a Copilot prompt kills its background agents
-  it.effect("never steers Copilot by cancelling its prompt", () =>
+  it.effect("steers Copilot by interrupt and restart like other ACP Registry agents", () =>
     Effect.gen(function* () {
       const steering = Effect.fn("steering")(function* (config: Record<string, unknown>) {
         const adapter = yield* AcpRegistryAdapterDriver.create({
@@ -951,20 +950,17 @@ describe("AcpRegistryAdapter", () => {
           supportsSteeringByInterruptRestart: turns.supportsSteeringByInterruptRestart,
         };
       });
-      const copilot = {
+      const expected = {
         supportsInterrupt: true,
         supportsActiveSteering: false,
-        supportsSteeringByInterruptRestart: false,
+        supportsSteeringByInterruptRestart: true,
       };
-      assert.deepEqual(yield* steering({ agentId: "github-copilot-cli" }), copilot);
+      assert.deepEqual(yield* steering({ agentId: "github-copilot-cli" }), expected);
       assert.deepEqual(
         yield* steering({ source: "local", commandPath: "C:\\tools\\copilot.cmd" }),
-        copilot,
+        expected,
       );
-      assert.deepEqual(yield* steering({ agentId: "gemini" }), {
-        ...copilot,
-        supportsSteeringByInterruptRestart: true,
-      });
+      assert.deepEqual(yield* steering({ agentId: "gemini" }), expected);
     }).pipe(Effect.provide(layerTest)),
   );
 
