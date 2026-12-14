@@ -3,9 +3,10 @@ import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import * as DateTime from "effect/DateTime";
+import type { ServerDirectEndpoint } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -16,8 +17,13 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as Sqlite from "./persistence/Sqlite.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import * as ServerSettings from "./serverSettings.ts";
 import {
   acceptsPrivateNetworkConnection,
   closeNonPrivateNetworkConnections,
@@ -162,42 +168,69 @@ describe("closeNonPrivateNetworkConnections", () => {
 });
 
 describe("headlessServeOutput", () => {
+  const layerHttpServer = Layer.succeed(
+    HttpServer.HttpServer,
+    HttpServer.make({
+      address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+      serve: () => Effect.void,
+    }),
+  );
+
+  const layerHeadlessServe = (options?: {
+    readonly configOverrides?: Partial<ServerConfig.ServerConfig["Service"]>;
+    readonly resolveEndpoints?: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
+  }) => {
+    const resolveEndpoints = options?.resolveEndpoints ?? (() => Effect.succeed([]));
+    const layerConfig = Layer.effect(
+      ServerConfig.ServerConfig,
+      Effect.map(ServerConfig.ServerConfig, (config) => ({
+        ...config,
+        ...options?.configOverrides,
+      })),
+    ).pipe(
+      Layer.provide(
+        ServerConfig.layerTest(process.cwd(), {
+          prefix: "t3code-startup-access-test-",
+        }).pipe(Layer.provide(NodeServices.layer)),
+      ),
+    );
+    const layerAuth = EnvironmentAuth.layer.pipe(
+      Layer.provide(ManagedPolicy.layerTest()),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(Sqlite.layerMemory),
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(ServerEnvironment.layerIdentity),
+      Layer.provideMerge(layerConfig),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    return Layer.mergeAll(
+      layerAuth,
+      layerHttpServer,
+      Layer.succeed(
+        DirectEndpoints.DirectEndpoints,
+        DirectEndpoints.DirectEndpoints.of({
+          resolve: resolveEndpoints,
+          resolveAvailable: resolveEndpoints,
+        }),
+      ),
+    );
+  };
+
   const output = (serviceManaged: boolean) =>
     Effect.gen(function* () {
-      let issued = 0;
-      const text = yield* headlessServeOutput({ serviceManaged }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-              issueStartupPairingCredential: () =>
-                Effect.sync(() => {
-                  issued += 1;
-                  return {
-                    id: "startup",
-                    credential: "FIXTURECODE1",
-                    expiresAt: DateTime.makeUnsafe("2026-01-01T00:05:00Z"),
-                  };
-                }),
-            }),
-            Layer.mock(HttpServer.HttpServer)({
-              address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-            }),
-            Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-            ServerConfig.layerTest(process.cwd(), { prefix: "t3code-startup-access-test-" }).pipe(
-              Layer.provide(NodeServices.layer),
-            ),
-          ),
-        ),
-      );
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const text = yield* headlessServeOutput({ serviceManaged });
+      const issued = (yield* auth.listPairingLinks({ excludeSubjects: [] })).length;
       return { text, issued };
-    });
+    }).pipe(Effect.provide(layerHeadlessServe()));
 
   it.effect("prints pairing details for a server run in a terminal", () =>
     Effect.gen(function* () {
       const { text, issued } = yield* output(false);
       expect(issued).toBe(1);
-      expect(text).toContain("Token: FIXTURECODE1");
-      expect(text).toContain("#token=FIXTURECODE1");
+      const tokenMatch = /Token: (\S+)/.exec(text);
+      expect(tokenMatch?.[1]).toBeTruthy();
+      expect(text).toContain(`#token=${tokenMatch![1]}`);
     }),
   );
 
@@ -206,39 +239,15 @@ describe("headlessServeOutput", () => {
       const servedUrl = "https://devbox.tail1234.ts.net:8443";
       const text = yield* headlessServeOutput({ serviceManaged: false }).pipe(
         Effect.provide(
-          Layer.mergeAll(
-            Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-              issueStartupPairingCredential: () =>
-                Effect.succeed({
-                  id: "startup",
-                  credential: "FIXTURECODE1",
-                  expiresAt: DateTime.makeUnsafe("2026-01-01T00:05:00Z"),
-                }),
-            }),
-            Layer.mock(HttpServer.HttpServer)({
-              address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-            }),
-            Layer.mock(DirectEndpoints.DirectEndpoints)({
-              resolve: () => Effect.succeed([{ kind: "tailnet", httpBaseUrl: servedUrl }]),
-              resolveAvailable: () => Effect.succeed([{ kind: "tailnet", httpBaseUrl: servedUrl }]),
-            }),
-            Layer.effect(
-              ServerConfig.ServerConfig,
-              Effect.gen(function* () {
-                const config = yield* ServerConfig.ServerConfig;
-                return { ...config, tailscaleServeEnabled: true, tailscaleServePort: 8443 };
-              }),
-            ).pipe(
-              Layer.provide(
-                ServerConfig.layerTest(process.cwd(), {
-                  prefix: "t3code-startup-access-test-",
-                }).pipe(Layer.provide(NodeServices.layer)),
-              ),
-            ),
-          ),
+          layerHeadlessServe({
+            configOverrides: { tailscaleServeEnabled: true, tailscaleServePort: 8443 },
+            resolveEndpoints: () => Effect.succeed([{ kind: "tailnet", httpBaseUrl: servedUrl }]),
+          }),
         ),
       );
-      expect(text).toContain(`Pairing URL: ${servedUrl}/pair#token=FIXTURECODE1`);
+      const tokenMatch = /Token: (\S+)/.exec(text);
+      expect(tokenMatch?.[1]).toBeTruthy();
+      expect(text).toContain(`Pairing URL: ${servedUrl}/pair#token=${tokenMatch![1]}`);
     }),
   );
 
@@ -251,39 +260,14 @@ describe("headlessServeOutput", () => {
         awaitTailscaleServePublished,
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(
-            Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-              issueStartupPairingCredential: () =>
-                Effect.succeed({
-                  id: "startup",
-                  credential: "FIXTURECODE1",
-                  expiresAt: DateTime.makeUnsafe("2026-01-01T00:05:00Z"),
-                }),
-            }),
-            Layer.mock(HttpServer.HttpServer)({
-              address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-            }),
-            Layer.mock(DirectEndpoints.DirectEndpoints)({
-              resolve: () =>
-                Effect.sync(() => {
-                  resolved += 1;
-                  return [{ kind: "tailnet", httpBaseUrl: servedUrl }];
-                }),
-            }),
-            Layer.effect(
-              ServerConfig.ServerConfig,
-              Effect.gen(function* () {
-                const config = yield* ServerConfig.ServerConfig;
-                return { ...config, tailscaleServeEnabled: true, tailscaleServePort: 8443 };
+          layerHeadlessServe({
+            configOverrides: { tailscaleServeEnabled: true, tailscaleServePort: 8443 },
+            resolveEndpoints: () =>
+              Effect.sync(() => {
+                resolved += 1;
+                return [{ kind: "tailnet", httpBaseUrl: servedUrl }];
               }),
-            ).pipe(
-              Layer.provide(
-                ServerConfig.layerTest(process.cwd(), {
-                  prefix: "t3code-startup-access-test-",
-                }).pipe(Layer.provide(NodeServices.layer)),
-              ),
-            ),
-          ),
+          }),
         ),
         Effect.forkChild({ startImmediately: true }),
       );
@@ -312,7 +296,9 @@ describe("headlessServeOutput", () => {
       const { fiber, resolved } = yield* serveOutput(Effect.succeed(false));
       const text = yield* Fiber.join(fiber);
       expect(resolved()).toBe(0);
-      expect(text).toContain("Pairing URL: http://127.0.0.1:3773/pair#token=FIXTURECODE1");
+      const tokenMatch = /Token: (\S+)/.exec(text);
+      expect(tokenMatch?.[1]).toBeTruthy();
+      expect(text).toContain(`Pairing URL: http://127.0.0.1:3773/pair#token=${tokenMatch![1]}`);
     }),
   );
 

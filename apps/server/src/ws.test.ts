@@ -56,6 +56,7 @@ import {
   expandCompactServerConfig,
   expandProviderModelCapabilities,
   type AuthAccessStreamEvent,
+  type AuthClientSession,
   type OrchestrationV2AppThread,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
@@ -68,6 +69,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationProjectShell,
+  type Project,
   type ProviderOptionDescriptor,
   type ServerProvider,
   UsageLimitSourceId,
@@ -108,11 +110,9 @@ import {
   mergeShellSnapshotProjects,
 } from "../../../packages/client-runtime/src/state/shellReducer.ts";
 import * as Statement from "effect/sql/Statement";
-import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
-import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -326,6 +326,648 @@ it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches rea
     ),
   );
 });
+const unusedEffect = Effect.die("unused");
+const unusedMethod = () => unusedEffect;
+const unusedStream = Stream.die("unused");
+const unusedStreamMethod = () => unusedStream;
+
+const TEST_DEFAULT_ISO = "2026-10-27T00:00:00.000Z";
+const TEST_DEFAULT_DATE = DateTime.makeUnsafe(TEST_DEFAULT_ISO);
+
+const makeTestThreadShell = (
+  overrides: Partial<OrchestrationV2ThreadShell> & { readonly id: ThreadId },
+): OrchestrationV2ThreadShell => {
+  const instanceId = overrides.providerInstanceId ?? ProviderInstanceId.make("codex");
+  return {
+    createdBy: "user",
+    creationSource: "web",
+    projectId: ProjectId.make("project:test"),
+    title: overrides.id,
+    providerInstanceId: instanceId,
+    modelSelection: { instanceId, model: "default" },
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: overrides.id },
+    forkedFrom: null,
+    activeProviderThreadId: null,
+    latestRunId: null,
+    activeRunId: null,
+    status: "completed",
+    pendingRuntimeRequest: null,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    hasActionableProposedPlan: false,
+    pendingBackgroundTasks: [],
+    providerInstanceHistory: [],
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt: TEST_DEFAULT_DATE,
+    updatedAt: TEST_DEFAULT_DATE,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    deletedAt: null,
+    ...overrides,
+  };
+};
+
+const makeTestProjectShell = (
+  overrides: Partial<OrchestrationProjectShell> & { readonly id: ProjectId },
+): OrchestrationProjectShell => ({
+  title: overrides.id,
+  workspaceRoot: `/tmp/${overrides.id}`,
+  defaultModelSelection: null,
+  scripts: [],
+  createdAt: TEST_DEFAULT_ISO,
+  updatedAt: TEST_DEFAULT_ISO,
+  ...overrides,
+});
+
+const makeEmptyThreadProjection = (
+  thread: OrchestrationV2AppThread,
+): OrchestrationV2ThreadProjection => ({
+  thread,
+  runs: [],
+  attempts: [],
+  nodes: [],
+  messages: [],
+  turnItems: [],
+  visibleTurnItems: [],
+  checkpointScopes: [],
+  checkpoints: [],
+  plans: [],
+  subagents: [],
+  runtimeRequests: [],
+  contextHandoffs: [],
+  contextTransfers: [],
+  providerSessions: [],
+  providerThreads: [],
+  providerTurns: [],
+  updatedAt: thread.updatedAt,
+});
+
+const makeTestServerProvider = (overrides: Partial<ServerProvider> = {}): ServerProvider => ({
+  instanceId: ProviderInstanceId.make("codex"),
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  version: "1.0.0",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: TEST_DEFAULT_ISO,
+  models: [],
+  slashCommands: [],
+  skills: [],
+  ...overrides,
+});
+
+const makeTestAcpSessionManagement = (
+  overrides: Partial<NonNullable<ProviderInstance["acpSessionManagement"]>> = {},
+): NonNullable<ProviderInstance["acpSessionManagement"]> => ({
+  listSessions: unusedMethod,
+  logout: unusedMethod,
+  deleteSession: unusedMethod,
+  listProviders: unusedMethod,
+  setProvider: unusedMethod,
+  disableProvider: unusedMethod,
+  ...overrides,
+});
+
+const makeTestProviderInstance = (overrides: Partial<ProviderInstance> = {}): ProviderInstance => {
+  const instanceId = overrides.instanceId ?? ProviderInstanceId.make("codex");
+  const driverKind = overrides.driverKind ?? ProviderDriverKind.make("codex");
+  return {
+    instanceId,
+    driverKind,
+    continuationIdentity: { driverKind, continuationKey: instanceId },
+    displayName: undefined,
+    enabled: true,
+    snapshot: {
+      resolveMaintenance: unusedMethod,
+      getSnapshot: Effect.succeed(makeTestServerProvider({ instanceId, driver: driverKind })),
+      refresh: unusedEffect,
+      streamChanges: unusedStream,
+      applyUsageLimits: unusedMethod,
+    },
+    orchestrationAdapter: {
+      instanceId,
+      driver: driverKind,
+      getCapabilities: unusedMethod,
+      planSelectionTransition: unusedMethod,
+      openSession: unusedMethod,
+    },
+    textGeneration: {
+      generateTranscriptionPostProcessing: unusedMethod,
+      generateCommitMessage: unusedMethod,
+      generatePrContent: unusedMethod,
+      generateBranchName: unusedMethod,
+      generateThreadTitle: unusedMethod,
+      generateReviewGuide: unusedMethod,
+    },
+    ...overrides,
+  };
+};
+
+const makeAcpRegistryRuntimeCoordinator = (
+  overrides: Partial<AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator["Service"]> = {},
+): AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator["Service"] =>
+  AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator.of({
+    withForegroundStartup: unusedMethod,
+    runBackgroundProbe: unusedMethod,
+    withSessionMutation: unusedMethod,
+    clearAvailableCommands: unusedMethod,
+    publishAvailableCommands: unusedMethod,
+    getAvailableCommands: unusedMethod,
+    watchAvailableCommands: unusedMethod,
+    clearLiveConfiguration: unusedMethod,
+    clearLiveConfigurationIfRevision: unusedMethod,
+    publishLiveConfiguration: unusedMethod,
+    getLiveConfiguration: unusedMethod,
+    getLiveConfigurationWithRevision: unusedMethod,
+    watchLiveConfiguration: unusedMethod,
+    requestUrlAuthentication: unusedMethod,
+    acceptUrlAuthentication: unusedMethod,
+    getUrlAuthAction: unusedMethod,
+    watchUrlAuthAction: unusedMethod,
+    ...overrides,
+  });
+
+const makeAcpRegistrySessions = (
+  overrides: Partial<AcpRegistrySessions.AcpRegistrySessions["Service"]> = {},
+): AcpRegistrySessions.AcpRegistrySessions["Service"] =>
+  AcpRegistrySessions.AcpRegistrySessions.of({
+    project: unusedMethod,
+    sessionManager: unusedMethod,
+    findOwner: unusedMethod,
+    importSession: unusedMethod,
+    ...overrides,
+  });
+
+const makeAcpRegistryCatalog = (
+  overrides: Partial<AcpRegistrySupport.AcpRegistryCatalog["Service"]> = {},
+): AcpRegistrySupport.AcpRegistryCatalog["Service"] =>
+  AcpRegistrySupport.AcpRegistryCatalog.of({
+    search: unusedMethod,
+    prepare: unusedMethod,
+    refreshIndex: unusedMethod,
+    invalidateIndex: unusedMethod,
+    inspect: unusedMethod,
+    resolve: unusedMethod,
+    uninstallManagedBinary: unusedMethod,
+    ...overrides,
+  });
+
+const makeAgentSessionImporter = (
+  overrides: Partial<AgentSessionImporter.AgentSessionImporter["Service"]> = {},
+): AgentSessionImporter.AgentSessionImporter["Service"] =>
+  AgentSessionImporter.AgentSessionImporter.of({
+    importRecentAgentThreads: unusedMethod,
+    importNativeHistory: unusedMethod,
+    ...overrides,
+  });
+
+const makeAnalyticsService = (
+  overrides: Partial<AnalyticsService.AnalyticsService["Service"]> = {},
+): AnalyticsService.AnalyticsService["Service"] =>
+  AnalyticsService.AnalyticsService.of({
+    record: unusedMethod,
+    flush: unusedEffect,
+    recordOwners: unusedMethod,
+    ...overrides,
+  });
+
+const makeDirectEndpoints = (
+  overrides: Partial<DirectEndpoints.DirectEndpoints["Service"]> = {},
+): DirectEndpoints.DirectEndpoints["Service"] =>
+  DirectEndpoints.DirectEndpoints.of({
+    resolveAvailable: unusedMethod,
+    resolve: unusedMethod,
+    ...overrides,
+  });
+
+const makeEnvironmentAuth = (
+  overrides: Partial<EnvironmentAuth.EnvironmentAuth["Service"]> = {},
+): EnvironmentAuth.EnvironmentAuth["Service"] =>
+  EnvironmentAuth.EnvironmentAuth.of({
+    getDescriptor: unusedMethod,
+    getSessionState: unusedMethod,
+    createBrowserSession: unusedMethod,
+    exchangeBootstrapCredentialForAccessToken: unusedMethod,
+    renewAccessToken: unusedMethod,
+    createPairingLink: unusedMethod,
+    issueConnectCredential: unusedMethod,
+    approveConnectDevice: unusedMethod,
+    connectRequestsShowingCode: unusedMethod,
+    connectDevicesShowingCode: unusedMethod,
+    listConnectDevices: unusedMethod,
+    revokeConnectDevice: unusedMethod,
+    issuePairingCredential: unusedMethod,
+    issueStartupPairingCredential: unusedMethod,
+    listPairingLinks: unusedMethod,
+    revokePairingLink: unusedMethod,
+    issueSession: unusedMethod,
+    listSessions: unusedMethod,
+    revokeSession: unusedMethod,
+    listClientSessions: unusedMethod,
+    revokeClient: unusedMethod,
+    revokeClientSession: unusedMethod,
+    revokeOtherClientSessions: unusedMethod,
+    authenticateHttpRequest: unusedMethod,
+    authenticateWebSocketUpgrade: unusedMethod,
+    issueWebSocketTicket: unusedMethod,
+    issueStartupPairingUrl: unusedMethod,
+    authenticateMcpClient: unusedMethod,
+    revokeMcpClientToken: unusedMethod,
+    otherSessionRevocationCount: unusedEffect,
+    issueMcpClientSession: unusedMethod,
+    consumeMcpApprovalCode: unusedMethod,
+    ...overrides,
+  });
+
+const makeExternalLauncher = (
+  overrides: Partial<ExternalLauncher.ExternalLauncher["Service"]> = {},
+): ExternalLauncher.ExternalLauncher["Service"] =>
+  ExternalLauncher.ExternalLauncher.of({
+    resolveAvailableEditors: unusedMethod,
+    resolveFileManagerRevealKind: unusedMethod,
+    resolveSettledAvailableEditors: unusedMethod,
+    resolveSettledFileManagerRevealKind: unusedMethod,
+    launchBrowser: unusedMethod,
+    launchEditor: unusedMethod,
+    ...overrides,
+  });
+
+const makeGitWorkflowService = (
+  overrides: Partial<GitWorkflowService.GitWorkflowService["Service"]> = {},
+): GitWorkflowService.GitWorkflowService["Service"] =>
+  GitWorkflowService.GitWorkflowService.of({
+    repositoryRoot: unusedMethod,
+    hasCommit: unusedMethod,
+    hasRefNamed: unusedMethod,
+    status: unusedMethod,
+    localStatus: unusedMethod,
+    currentBranch: unusedMethod,
+    upstreamDivergence: unusedMethod,
+    remoteStatus: unusedMethod,
+    invalidateLocalStatus: unusedMethod,
+    invalidateRemoteStatus: unusedMethod,
+    readStatusRefreshRefs: unusedMethod,
+    readStatusPoll: unusedMethod,
+    readRefSnapshot: unusedMethod,
+    invalidateStatus: unusedMethod,
+    headPath: unusedMethod,
+    pullCurrentBranch: unusedMethod,
+    autoPullDefaultBranch: unusedMethod,
+    runStackedAction: unusedMethod,
+    resolvePullRequest: unusedMethod,
+    preparePullRequestThread: unusedMethod,
+    listRefs: unusedMethod,
+    createWorktree: unusedMethod,
+    updateWorktreeSubmodules: unusedMethod,
+    listLocalBranchNames: unusedMethod,
+    fetchRemote: unusedMethod,
+    remoteExists: unusedMethod,
+    remoteBranchExists: unusedMethod,
+    resolvePrimaryRemoteName: unusedMethod,
+    resolvePublishedBranchRef: unusedMethod,
+    resolveRemoteTrackingCommit: unusedMethod,
+    resolveWorktreeBaseRemote: unusedMethod,
+    fetchWorktreeBaseCommit: unusedMethod,
+    resolveDefaultBranchName: unusedMethod,
+    removeWorktree: unusedMethod,
+    pruneWorktrees: unusedMethod,
+    deleteLocalBranch: unusedMethod,
+    createRef: unusedMethod,
+    switchRef: unusedMethod,
+    renameBranch: unusedMethod,
+    ...overrides,
+  });
+
+const makeLayoutCommandApprovalWrites = (
+  overrides: Partial<LayoutCommandApprovalWrites.LayoutCommandApprovalWrites["Service"]> = {},
+): LayoutCommandApprovalWrites.LayoutCommandApprovalWrites["Service"] =>
+  LayoutCommandApprovalWrites.LayoutCommandApprovalWrites.of({
+    set: unusedMethod,
+    ...overrides,
+  });
+
+const makeManagedProjectFolders = (
+  overrides: Partial<ManagedProjectFolders.ManagedProjectFolders["Service"]> = {},
+): ManagedProjectFolders.ManagedProjectFolders["Service"] =>
+  ManagedProjectFolders.ManagedProjectFolders.of({
+    scratchRoot: unusedEffect,
+    settledScratchRoot: unusedEffect,
+    ensureScratchProject: unusedEffect,
+    isScratchProject: unusedMethod,
+    folderForThread: unusedMethod,
+    namedProjectsRoot: "/unused",
+    createNamedProject: unusedMethod,
+    ...overrides,
+  });
+
+const makePairingGrantStore = (
+  overrides: Partial<PairingGrantStore.PairingGrantStore["Service"]> = {},
+): PairingGrantStore.PairingGrantStore["Service"] =>
+  PairingGrantStore.PairingGrantStore.of({
+    issueOneTimeToken: unusedMethod,
+    findPendingConnect: unusedMethod,
+    recordConnectRequestClient: unusedMethod,
+    approveConnectRequest: unusedMethod,
+    isConnectDeviceTrusted: unusedMethod,
+    trustConnectDevice: unusedMethod,
+    listConnectDevices: unusedMethod,
+    revokeConnectDevice: unusedMethod,
+    revokeConnectDevicesExcept: unusedMethod,
+    listActive: unusedMethod,
+    streamChanges: unusedStream,
+    revoke: unusedMethod,
+    consume: unusedMethod,
+    ...overrides,
+  });
+
+const makeProjectEnrichmentService = (
+  overrides: Partial<ProjectEnrichment.ProjectEnrichmentService["Service"]> = {},
+): ProjectEnrichment.ProjectEnrichmentService["Service"] =>
+  ProjectEnrichment.ProjectEnrichmentService.of({
+    peek: unusedMethod,
+    request: unusedMethod,
+    getAvailable: unusedMethod,
+    readRepositoryIdentity: unusedMethod,
+    invalidate: unusedMethod,
+    refreshRepositoryIdentity: unusedMethod,
+    subscribeChanges: unusedEffect,
+    ...overrides,
+  });
+
+const makeProjectService = (
+  overrides: Partial<ProjectService.ProjectService["Service"]> = {},
+): ProjectService.ProjectService["Service"] =>
+  ProjectService.ProjectService.of({
+    create: unusedMethod,
+    bootstrap: unusedMethod,
+    update: unusedMethod,
+    finishClone: unusedMethod,
+    delete: unusedMethod,
+    getById: unusedMethod,
+    getByWorkspaceRoot: unusedMethod,
+    workspaceScanDirectory: unusedMethod,
+    snapshot: unusedEffect,
+    listPage: unusedMethod,
+    getShell: unusedMethod,
+    listShells: unusedMethod,
+    topologyRevision: unusedEffect,
+    ...overrides,
+  });
+
+const makeProjectStoreV2 = (
+  overrides: Partial<ProjectStore.ProjectStoreV2["Service"]> = {},
+): ProjectStore.ProjectStoreV2["Service"] =>
+  ProjectStore.ProjectStoreV2.of({
+    apply: unusedMethod,
+    get: unusedMethod,
+    list: unusedMethod,
+    findActiveByWorkspaceRoot: unusedMethod,
+    getShell: unusedMethod,
+    listShells: unusedMethod,
+    ...overrides,
+  });
+
+const makeProviderInstanceRegistry = (
+  overrides: Partial<ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]> = {},
+): ProviderInstanceRegistry.ProviderInstanceRegistry["Service"] =>
+  ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+    getInstance: unusedMethod,
+    listInstances: unusedEffect,
+    listUnavailable: unusedEffect,
+    streamChanges: unusedStream,
+    subscribeChanges: unusedEffect,
+    ...overrides,
+  });
+
+const makeProviderRegistry = (
+  overrides: Partial<ProviderRegistry.ProviderRegistry["Service"]> = {},
+): ProviderRegistry.ProviderRegistry["Service"] =>
+  ProviderRegistry.ProviderRegistry.of({
+    getProviders: unusedEffect,
+    refresh: unusedMethod,
+    refreshInstance: unusedMethod,
+    reloadSecretsAndRefresh: unusedMethod,
+    rebuildMissingAndRefresh: unusedEffect,
+    applySecretAndRefresh: unusedMethod,
+    prepareUpdate: unusedMethod,
+    refreshAfterUpdate: unusedMethod,
+    refreshWorkspaceSnapshot: unusedMethod,
+    runtimeModeLimits: unusedMethod,
+    invalidateModelCaches: unusedMethod,
+    refreshModelCatalog: unusedEffect,
+    refreshUsageLimits: unusedMethod,
+    getProviderMaintenanceCapabilitiesForInstance: unusedMethod,
+    setProviderMaintenanceActionState: unusedMethod,
+    streamChanges: unusedStream,
+    ...overrides,
+  });
+
+const makeRemoteOpenTargets = (
+  overrides: Partial<RemoteOpenTargets.RemoteOpenTargets["Service"]> = {},
+): RemoteOpenTargets.RemoteOpenTargets["Service"] =>
+  RemoteOpenTargets.RemoteOpenTargets.of({
+    resolveTargets: unusedMethod,
+    resolveSettledTargets: unusedMethod,
+    ...overrides,
+  });
+
+const makeServerBrowser = (
+  overrides: Partial<ServerBrowser.ServerBrowser["Service"]> = {},
+): ServerBrowser.ServerBrowser["Service"] =>
+  ServerBrowser.ServerBrowser.of({
+    attachViewer: unusedMethod,
+    answerFileChooser: unusedMethod,
+    openDownload: unusedMethod,
+    clearProfile: unusedMethod,
+    profileReporter: unusedEffect,
+    ...overrides,
+  });
+
+const layerDefaultServerBrowser = Layer.succeed(ServerBrowser.ServerBrowser, makeServerBrowser());
+
+const makeServerEnvironment = (
+  overrides: Partial<ServerEnvironment.ServerEnvironment["Service"]> = {},
+): ServerEnvironment.ServerEnvironment["Service"] =>
+  ServerEnvironment.ServerEnvironment.of({
+    getEnvironmentId: unusedEffect,
+    getDescriptor: unusedEffect,
+    ...overrides,
+  });
+
+const makeSessionStore = (
+  overrides: Partial<SessionStore.SessionStore["Service"]> = {},
+): SessionStore.SessionStore["Service"] =>
+  SessionStore.SessionStore.of({
+    cookieName: "config-test",
+    legacyCookieName: undefined,
+    issue: unusedMethod,
+    renew: unusedMethod,
+    verify: unusedMethod,
+    extend: unusedMethod,
+    issueWebSocketToken: unusedMethod,
+    verifyWebSocketToken: unusedMethod,
+    listActive: unusedMethod,
+    streamChanges: unusedStream,
+    awaitInvalidation: unusedMethod,
+    revoke: unusedMethod,
+    revokeAllExcept: unusedMethod,
+    proofKeyThumbprintOf: unusedMethod,
+    revokeByProofKey: unusedMethod,
+    markConnected: unusedMethod,
+    markDisconnected: unusedMethod,
+    ...overrides,
+  });
+
+const makeTaskFolders = (
+  overrides: Partial<TaskFolders.TaskFolders["Service"]> = {},
+): TaskFolders.TaskFolders["Service"] =>
+  TaskFolders.TaskFolders.of({
+    plan: unusedMethod,
+    create: unusedMethod,
+    createForProjectFolder: unusedMethod,
+    addRepository: unusedMethod,
+    find: unusedMethod,
+    remove: unusedMethod,
+    removeWorktree: unusedMethod,
+    worktreeThreadIds: unusedMethod,
+    renameBranch: unusedMethod,
+    restore: unusedMethod,
+    layoutCommands: unusedMethod,
+    ...overrides,
+  });
+
+const makeThreadManagementService = (
+  overrides: Partial<ThreadManagement.ThreadManagementService["Service"]> = {},
+): ThreadManagement.ThreadManagementService["Service"] =>
+  ThreadManagement.ThreadManagementService.of({
+    searchThreadStream: unusedStreamMethod,
+    searchThread: unusedMethod,
+    ensureLegacyTranscript: unusedMethod,
+    dispatch: unusedMethod,
+    getThreadHistoryPage: unusedMethod,
+    getTimelinePage: unusedMethod,
+    getMessageCount: unusedMethod,
+    getRunCount: unusedMethod,
+    getMessagesById: unusedMethod,
+    getTurnItem: unusedMethod,
+    getThreadRecords: unusedMethod,
+    getWorkspaceMoveBlocker: unusedMethod,
+    hasUnsettledCheckpointCapture: unusedMethod,
+    hasUnreadSteer: unusedMethod,
+    awaitActiveSteerDelivery: unusedMethod,
+    getThreadProjection: unusedMethod,
+    getCheckpointContext: unusedMethod,
+    getThreadSnapshot: unusedMethod,
+    getThreadTranscript: unusedMethod,
+    getThreadSnapshotWindow: unusedMethod,
+    getProjectThreadRecords: unusedMethod,
+    getAgentAwarenessSnapshot: unusedMethod,
+    getShellSnapshot: unusedMethod,
+    listActiveSubagentThreadIds: unusedMethod,
+    countThreads: unusedMethod,
+    listActiveShellIndex: unusedMethod,
+    listOlderSettledThreads: unusedMethod,
+    readShellSnapshot: unusedMethod,
+    getThreadShell: unusedMethod,
+    listAppOwnedChildThreadIds: unusedMethod,
+    findAppOwnedTaskThreadId: unusedMethod,
+    getThreadLinkMetadata: unusedMethod,
+    getThreadTitles: unusedMethod,
+    listProjectThreads: unusedMethod,
+    sendToThread: unusedMethod,
+    steerQueuedRun: unusedMethod,
+    submitRunOutput: unusedMethod,
+    assertProviderInstanceEnabled: unusedMethod,
+    isProviderInstanceEnabledForProject: unusedMethod,
+    hasReceipt: unusedMethod,
+    waitForThread: unusedMethod,
+    settleAfterRun: unusedMethod,
+    settleThread: unusedMethod,
+    interruptThread: unusedMethod,
+    stopWorkflow: unusedMethod,
+    forceStopThread: unusedMethod,
+    awaitBackgroundTasks: unusedMethod,
+    stopDelegatedTasks: unusedMethod,
+    getThreadEventSequence: unusedMethod,
+    recoverDelegatedTask: unusedMethod,
+    cancelDelegatedTask: unusedMethod,
+    delegatedTaskResultPending: unusedMethod,
+    streamStoredEvents: unusedStream,
+    streamStoredEventsFrom: unusedStreamMethod,
+    streamDomainEvents: unusedStream,
+    streamDomainEventsFrom: unusedStreamMethod,
+    ...overrides,
+  });
+
+const makeUsageLimitSources = (
+  overrides: Partial<UsageLimitSources.UsageLimitSources["Service"]> = {},
+): UsageLimitSources.UsageLimitSources["Service"] =>
+  UsageLimitSources.UsageLimitSources.of({
+    current: unusedEffect,
+    streamChanges: unusedStream,
+    refresh: unusedEffect,
+    consumeResetCredit: unusedMethod,
+    ...overrides,
+  });
+
+const makeVcsProcess = (
+  overrides: Partial<VcsProcess.VcsProcess["Service"]> = {},
+): VcsProcess.VcsProcess["Service"] =>
+  VcsProcess.VcsProcess.of({
+    run: unusedMethod,
+    ...overrides,
+  });
+
+const makeVcsStatusBroadcaster = (
+  overrides: Partial<VcsStatusBroadcaster.VcsStatusBroadcaster["Service"]> = {},
+): VcsStatusBroadcaster.VcsStatusBroadcaster["Service"] =>
+  VcsStatusBroadcaster.VcsStatusBroadcaster.of({
+    streamBranchStatus: unusedStreamMethod,
+    refreshBranchStatus: unusedMethod,
+    streamBranchChanges: unusedStream,
+    getStatus: unusedMethod,
+    refreshLocalStatus: unusedMethod,
+    refreshAfterCheckout: unusedMethod,
+    refreshStatus: unusedMethod,
+    refreshPullRequestStatus: unusedMethod,
+    streamStatus: unusedStreamMethod,
+    ...overrides,
+  });
+
+const makeWorkflows = (
+  overrides: Partial<Workflows.Workflows["Service"]> = {},
+): Workflows.Workflows["Service"] =>
+  Workflows.Workflows.of({
+    start: unusedMethod,
+    signal: unusedMethod,
+    answer: unusedMethod,
+    resume: unusedMethod,
+    cancel: unusedMethod,
+    withdraw: unusedMethod,
+    get: unusedMethod,
+    list: unusedMethod,
+    about: unusedMethod,
+    waitFor: unusedMethod,
+    questions: unusedEffect,
+    unfinished: unusedEffect,
+    hooks: unusedEffect,
+    deliver: unusedMethod,
+    stored: unusedMethod,
+    storeSet: unusedMethod,
+    storeDelete: unusedMethod,
+    watch: unusedStream,
+    counts: unusedStream,
+    sweep: unusedEffect,
+    ...overrides,
+  });
+
 const ReplayTestLayer = OrchestrationEventStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
@@ -365,7 +1007,7 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
     yield* insert(1, true);
     const [after] = yield* insert(2);
     const [highWater] = yield* insert(3, true);
-    const updates = yield* PubSub.unbounded();
+    const updates = yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
     let liveSequence = 0;
     const consume = <A extends { readonly kind: string; readonly sequence?: number }, E, R>(
       stream: Stream.Stream<A, E, R>,
@@ -406,30 +1048,39 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
           }).pipe(Effect.flatMap(consume));
     });
     const items = yield* subscription.pipe(
-      Effect.provideService(ThreadManagement.ThreadManagementService, {
-        ensureLegacyTranscript: () => Effect.void,
-        getShellSnapshot: () => Effect.die("shell resume must not load a full snapshot"),
-        listActiveSubagentThreadIds: () => Effect.succeed([]),
-        streamStoredEventsFrom: (
-          input: Parameters<
-            ThreadManagement.ThreadManagementService["Service"]["streamStoredEventsFrom"]
-          >[0],
-        ) => {
-          assert.equal(input?.afterSequence, highWater!.sequence);
-          return store
-            .streamApplicationEvents({ afterSequence: input?.afterSequence ?? 0 })
-            .pipe(Stream.filter((event): event is OrchestrationV2StoredEvent => "event" in event));
-        },
-      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-      Effect.provideService(ProjectStore.ProjectStoreV2, {
-        listShells: () => Effect.succeed([]),
-      } as unknown as ProjectStore.ProjectStoreV2["Service"]),
-      Effect.provideService(ProjectService.ProjectService, {
-        getShell: () => Effect.succeedSome(project),
-      } as unknown as ProjectService.ProjectService["Service"]),
-      Effect.provideService(ProjectEnrichment.ProjectEnrichmentService, {
-        subscribeChanges: PubSub.subscribe(updates),
-      } as ProjectEnrichment.ProjectEnrichmentService["Service"]),
+      Effect.provideService(
+        ThreadManagement.ThreadManagementService,
+        makeThreadManagementService({
+          ensureLegacyTranscript: () => Effect.void,
+          getShellSnapshot: () => Effect.die("shell resume must not load a full snapshot"),
+          listActiveSubagentThreadIds: () => Effect.succeed([]),
+          streamStoredEventsFrom: (input) => {
+            assert.equal(input?.afterSequence, highWater!.sequence);
+            return store.streamApplicationEvents({ afterSequence: input?.afterSequence ?? 0 }).pipe(
+              Stream.filter((event): event is OrchestrationV2StoredEvent => "event" in event),
+              Stream.orDie,
+            );
+          },
+        }),
+      ),
+      Effect.provideService(
+        ProjectStore.ProjectStoreV2,
+        makeProjectStoreV2({
+          listShells: () => Effect.succeed([]),
+        }),
+      ),
+      Effect.provideService(
+        ProjectService.ProjectService,
+        makeProjectService({
+          getShell: () => Effect.succeedSome(project),
+        }),
+      ),
+      Effect.provideService(
+        ProjectEnrichment.ProjectEnrichmentService,
+        makeProjectEnrichmentService({
+          subscribeChanges: PubSub.subscribe(updates),
+        }),
+      ),
     );
     assert.deepEqual(
       items.map((item) => item.kind),
@@ -496,17 +1147,20 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
       requestCompletionMarker: true,
     }).pipe(
       Effect.flatMap(Stream.runCollect),
-      Effect.provideService(ThreadManagement.ThreadManagementService, {
-        ensureLegacyTranscript: () => Effect.void,
-        streamStoredEventsFrom: () =>
-          Stream.unwrap(
-            insert(4, "Next", false).pipe(
-              Effect.map(() =>
-                store.readAgentEvents({ threadId, afterSequence: completed!.sequence }),
+      Effect.provideService(
+        ThreadManagement.ThreadManagementService,
+        makeThreadManagementService({
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: () =>
+            Stream.unwrap(
+              insert(4, "Next", false).pipe(
+                Effect.map(() =>
+                  store.readAgentEvents({ threadId, afterSequence: completed!.sequence }),
+                ),
               ),
-            ),
-          ),
-      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+            ).pipe(Stream.orDie),
+        }),
+      ),
     );
     assert.deepEqual(
       items.map((item) =>
@@ -543,11 +1197,10 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
         )}, '{}', 2
       ) RETURNING sequence
     `.pipe(Effect.map(([row]) => row!.sequence));
-    const shell = (id: string, archivedAt: string | null = null) =>
-      ({ id: ThreadId.make(id), archivedAt }) as unknown as OrchestrationV2ThreadShell;
-    const project = {
-      id: ProjectId.make("project:group"),
-    } as unknown as OrchestrationProjectShell;
+    const archivedDate = DateTime.makeUnsafe(now);
+    const shell = (id: string, archivedAt: DateTime.Utc | null = null) =>
+      makeTestThreadShell({ id: ThreadId.make(id), archivedAt });
+    const project = makeTestProjectShell({ id: ProjectId.make("project:group") });
 
     const after = yield* insert("project", "project:before", 0);
     yield* insert("thread", "thread:active", 0);
@@ -566,42 +1219,55 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
             Stream.runCollect,
           ),
         ),
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          listActiveSubagentThreadIds: () => Effect.succeed([]),
-          getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
-            Effect.suspend(() => {
-              shellReads.push(options?.threadIds);
-              return batchFails
-                ? Effect.fail("batch failed")
-                : Effect.succeed({
-                    schemaVersion: 1,
-                    snapshotSequence: Number.MAX_SAFE_INTEGER,
-                    threads: [shell("thread:active")],
-                    archivedThreads: [shell("thread:archived", now)],
-                  });
-            }),
-          getThreadShell: (threadId: string) =>
-            Effect.sync(() => {
-              shellReads.push([`scalar:${threadId}`]);
-              return threadId === "thread:missing"
-                ? null
-                : shell(threadId, threadId === "thread:archived" ? now : null);
-            }),
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
-          listShells: () => Effect.succeed([]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
-        Effect.provideService(ProjectService.ProjectService, {
-          getShell: () => Effect.succeedSome(project),
-        } as unknown as ProjectService.ProjectService["Service"]),
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          makeThreadManagementService({
+            listActiveSubagentThreadIds: () => Effect.succeed([]),
+            getShellSnapshot: (options) =>
+              Effect.suspend(() => {
+                shellReads.push(options?.threadIds);
+                return batchFails
+                  ? Effect.fail(
+                      new Orchestrator.OrchestratorProjectionError({
+                        threadId: ThreadId.make("thread:shell"),
+                        cause: "batch failed",
+                      }),
+                    )
+                  : Effect.succeed({
+                      schemaVersion: 1,
+                      snapshotSequence: Number.MAX_SAFE_INTEGER,
+                      threads: [shell("thread:active")],
+                      archivedThreads: [shell("thread:archived", archivedDate)],
+                    });
+              }),
+            getThreadShell: (threadId) =>
+              Effect.sync(() => {
+                shellReads.push([`scalar:${threadId}`]);
+                return threadId === "thread:missing"
+                  ? null
+                  : shell(threadId, threadId === "thread:archived" ? archivedDate : null);
+              }),
+          }),
+        ),
+        Effect.provideService(
+          ProjectStore.ProjectStoreV2,
+          makeProjectStoreV2({
+            listShells: () => Effect.succeed([]),
+          }),
+        ),
+        Effect.provideService(
+          ProjectService.ProjectService,
+          makeProjectService({
+            getShell: () => Effect.succeedSome(project),
+          }),
+        ),
         Effect.provideServiceEffect(
           ProjectEnrichment.ProjectEnrichmentService,
-          PubSub.unbounded().pipe(
-            Effect.map(
-              (changes) =>
-                ({
-                  subscribeChanges: PubSub.subscribe(changes),
-                }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+          PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>().pipe(
+            Effect.map((changes) =>
+              makeProjectEnrichmentService({
+                subscribeChanges: PubSub.subscribe(changes),
+              }),
             ),
           ),
         ),
@@ -773,34 +1439,42 @@ it.effect(
         subscribeOrchestrationV2Shell(input).pipe(
           Effect.flatMap(Stream.runCollect),
           Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, eventStore),
-          Effect.provideService(ThreadManagement.ThreadManagementService, {
-            listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
-            listActiveShellIndex: () => Effect.succeed([]),
-            readShellSnapshot: () =>
-              Effect.succeed(
-                Effect.succeed({
-                  schemaVersion: 2,
-                  snapshotSequence: afterFiltered,
-                  threads: [],
-                  archivedThreads: [],
-                }),
-              ),
-          } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-          Effect.provideService(ProjectStore.ProjectStoreV2, {
-            listShells: () => Effect.succeed([]),
-          } as unknown as ProjectStore.ProjectStoreV2["Service"]),
-          Effect.provideService(ProjectService.ProjectService, {
-            getShell: () => Effect.succeedSome(project),
-          } as unknown as ProjectService.ProjectService["Service"]),
+          Effect.provideService(
+            ThreadManagement.ThreadManagementService,
+            makeThreadManagementService({
+              listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
+              listActiveShellIndex: () => Effect.succeed([]),
+              readShellSnapshot: () =>
+                Effect.succeed(
+                  Effect.succeed({
+                    schemaVersion: 2,
+                    snapshotSequence: afterFiltered,
+                    threads: [],
+                    archivedThreads: [],
+                  }),
+                ),
+            }),
+          ),
+          Effect.provideService(
+            ProjectStore.ProjectStoreV2,
+            makeProjectStoreV2({
+              listShells: () => Effect.succeed([]),
+            }),
+          ),
+          Effect.provideService(
+            ProjectService.ProjectService,
+            makeProjectService({
+              getShell: () => Effect.succeedSome(project),
+            }),
+          ),
           Effect.provideServiceEffect(
             ProjectEnrichment.ProjectEnrichmentService,
-            PubSub.unbounded().pipe(
+            PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>().pipe(
               Effect.tap(PubSub.shutdown),
-              Effect.map(
-                (changes) =>
-                  ({
-                    subscribeChanges: PubSub.subscribe(changes),
-                  }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+              Effect.map((changes) =>
+                makeProjectEnrichmentService({
+                  subscribeChanges: PubSub.subscribe(changes),
+                }),
               ),
             ),
           ),
@@ -902,23 +1576,37 @@ it.effect(
               ...store,
               streamProjectedApplicationEvents: () => Stream.empty,
             }),
-            Effect.provideService(ThreadManagement.ThreadManagementService, {
-              listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
-            } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-            Effect.provideService(ProjectStore.ProjectStoreV2, {
-              listShells: () => Effect.succeed([]),
-            } as unknown as ProjectStore.ProjectStoreV2["Service"]),
-            Effect.provideService(ProjectService.ProjectService, {
-              getShell: () => Effect.fail("project read failed"),
-            } as unknown as ProjectService.ProjectService["Service"]),
+            Effect.provideService(
+              ThreadManagement.ThreadManagementService,
+              makeThreadManagementService({
+                listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
+              }),
+            ),
+            Effect.provideService(
+              ProjectStore.ProjectStoreV2,
+              makeProjectStoreV2({
+                listShells: () => Effect.succeed([]),
+              }),
+            ),
+            Effect.provideService(
+              ProjectService.ProjectService,
+              makeProjectService({
+                getShell: () =>
+                  Effect.fail(
+                    new ProjectService.ProjectOperationError({
+                      operation: "read-project",
+                      cause: "project read failed",
+                    }),
+                  ),
+              }),
+            ),
             Effect.provideServiceEffect(
               ProjectEnrichment.ProjectEnrichmentService,
-              PubSub.unbounded().pipe(
-                Effect.map(
-                  (changes) =>
-                    ({
-                      subscribeChanges: PubSub.subscribe(changes),
-                    }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+              PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>().pipe(
+                Effect.map((changes) =>
+                  makeProjectEnrichmentService({
+                    subscribeChanges: PubSub.subscribe(changes),
+                  }),
                 ),
               ),
             ),
@@ -1104,7 +1792,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
           );
         });
       const shell = (id: string, parent: string | null, title: string | null = null) =>
-        ({
+        makeTestThreadShell({
           id: ThreadId.make(id),
           projectId: ProjectId.make("project:wake"),
           title: title ?? id,
@@ -1122,7 +1810,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
           activityRunStatus: title === null ? null : "running",
           pendingRuntimeRequest: null,
           pendingBackgroundTasks: [],
-        }) as unknown as OrchestrationV2ThreadShell;
+        });
       const root = shell("thread:root", null);
       const middle = shell("thread:middle", "thread:root");
       let child = shell("thread:child", "thread:middle");
@@ -1173,50 +1861,52 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
             Stream.runCollect,
           ),
         ),
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          listActiveSubagentThreadIds: () => Effect.succeed([middle.id, child.id]),
-          getThreadShell: (threadId: string) =>
-            Effect.sync(() => rows().find((row) => row.id === threadId) ?? null),
-          getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
-            Effect.sync(() => ({
-              schemaVersion: 1,
-              snapshotSequence: 0,
-              threads: rows().filter((row) => options?.threadIds?.includes(row.id) ?? true),
-              archivedThreads: [],
-            })),
-          listActiveShellIndex: () =>
-            Effect.sync(() =>
-              rows().map((row) => ({
-                ...row,
-                mayBeLive: row.activityRunStatus !== null,
-                hasRemoteTasks: false,
-              })),
-            ),
-          readShellSnapshot: (options: { readonly threadIds?: ReadonlyArray<string> }) =>
-            Effect.succeed(
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          makeThreadManagementService({
+            listActiveSubagentThreadIds: () => Effect.succeed([middle.id, child.id]),
+            getThreadShell: (threadId) =>
+              Effect.sync(() => rows().find((row) => row.id === threadId) ?? null),
+            getShellSnapshot: (options) =>
               Effect.sync(() => ({
                 schemaVersion: 1,
                 snapshotSequence: 0,
-                threads: rows().filter((row) => options.threadIds?.includes(row.id) ?? true),
+                threads: rows().filter((row) => options?.threadIds?.includes(row.id) ?? true),
                 archivedThreads: [],
               })),
-            ),
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
-          listShells: () => Effect.succeed([]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
-        Effect.provideService(
-          ProjectService.ProjectService,
-          {} as unknown as ProjectService.ProjectService["Service"],
+            listActiveShellIndex: () =>
+              Effect.sync(() =>
+                rows().map((row) => ({
+                  ...row,
+                  mayBeLive: row.activityRunStatus !== null,
+                  hasRemoteTasks: false,
+                })),
+              ),
+            readShellSnapshot: (options) =>
+              Effect.succeed(
+                Effect.sync(() => ({
+                  schemaVersion: 1,
+                  snapshotSequence: 0,
+                  threads: rows().filter((row) => options?.threadIds?.includes(row.id) ?? true),
+                  archivedThreads: [],
+                })),
+              ),
+          }),
         ),
+        Effect.provideService(
+          ProjectStore.ProjectStoreV2,
+          makeProjectStoreV2({
+            listShells: () => Effect.succeed([]),
+          }),
+        ),
+        Effect.provideService(ProjectService.ProjectService, makeProjectService()),
         Effect.provideServiceEffect(
           ProjectEnrichment.ProjectEnrichmentService,
-          PubSub.unbounded().pipe(
-            Effect.map(
-              (changes) =>
-                ({
-                  subscribeChanges: PubSub.subscribe(changes),
-                }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+          PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>().pipe(
+            Effect.map((changes) =>
+              makeProjectEnrichmentService({
+                subscribeChanges: PubSub.subscribe(changes),
+              }),
             ),
           ),
         ),
@@ -1301,7 +1991,8 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
       }
       return value;
     };
-    const live: ReadonlyArray<OrchestrationV2StoredEvent> = freeze([
+    let serializedEvents = 0;
+    const rawLive: ReadonlyArray<OrchestrationV2StoredEvent> = [
       {
         sequence: 1,
         commandId: null,
@@ -1349,20 +2040,28 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
           },
         },
       },
-    ] as ReadonlyArray<OrchestrationV2StoredEvent>);
-    const stringify = yield* Effect.acquireRelease(
-      Effect.sync(() => vi.spyOn(JSON, "stringify")),
-      (spy) => Effect.sync(() => spy.mockRestore()),
-    );
+    ];
+    for (const entry of rawLive) {
+      Object.defineProperty(entry.event, "toJSON", {
+        value() {
+          serializedEvents += 1;
+          return { ...entry.event };
+        },
+      });
+    }
+    const live = freeze(rawLive);
     // The EventSink hands every subscriber the same projected objects.
     const subscribe = (acceptDedupedBodies: boolean) =>
       subscribeOrchestrationV2Thread({ threadId, afterSequence: 0, acceptDedupedBodies }).pipe(
         Effect.flatMap(Stream.runCollect),
         Effect.map((items) => Array.from(items)),
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          ensureLegacyTranscript: () => Effect.void,
-          streamStoredEventsFrom: () => Stream.fromIterable(live),
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          makeThreadManagementService({
+            ensureLegacyTranscript: () => Effect.void,
+            streamStoredEventsFrom: () => Stream.fromIterable(live),
+          }),
+        ),
       );
     const [deduped, first, second] = yield* Effect.forEach([true, false, false], subscribe);
 
@@ -1378,10 +2077,7 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
       textOmitted: true,
     });
     // The live buffer sizes each shared item once, not once per subscriber.
-    assert.lengthOf(
-      stringify.mock.calls.filter(([value]) => value?.kind === "event"),
-      live.length,
-    );
+    assert.equal(serializedEvents, live.length);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
@@ -1428,9 +2124,12 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
       afterSequence: 0,
       requestCompletionMarker: true,
     }).pipe(
-      Effect.provideService(ThreadManagement.ThreadManagementService, {
-        listActiveSubagentThreadIds: () => Effect.succeed([]),
-      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      Effect.provideService(
+        ThreadManagement.ThreadManagementService,
+        makeThreadManagementService({
+          listActiveSubagentThreadIds: () => Effect.succeed([]),
+        }),
+      ),
       Effect.provideService(ProjectStore.ProjectStoreV2, {
         ...projects,
         listShells: (options) =>
@@ -1438,14 +2137,14 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
             .listShells(options)
             .pipe(Effect.tap((rows) => Effect.sync(() => rowsRead.push(rows.length)))),
       }),
+      Effect.provideService(ProjectService.ProjectService, makeProjectService()),
       Effect.provideService(
-        ProjectService.ProjectService,
-        {} as ProjectService.ProjectService["Service"],
+        ProjectEnrichment.ProjectEnrichmentService,
+        makeProjectEnrichmentService({
+          subscribeChanges: PubSub.subscribe(changes),
+          getAvailable: () => Effect.succeed(unresolved),
+        }),
       ),
-      Effect.provideService(ProjectEnrichment.ProjectEnrichmentService, {
-        subscribeChanges: PubSub.subscribe(changes),
-        getAvailable: () => Effect.succeed(unresolved),
-      } as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"]),
     );
     const [refresh] = yield* stream.pipe(
       Stream.tap((item) =>
@@ -1480,9 +2179,9 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       settledDaysAgo: number | null = null,
       root = parent ?? id,
     ) =>
-      ({
+      makeTestThreadShell({
         id: ThreadId.make(id),
-        projectId: "project",
+        projectId: ProjectId.make("project"),
         archivedAt: null,
         status: activityRunStatus ?? "completed",
         activityRunStatus,
@@ -1496,7 +2195,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
           relationshipToParent: parent === null ? null : "subagent",
           rootThreadId: ThreadId.make(root),
         },
-      }) as unknown as OrchestrationV2ThreadShell;
+      });
     const threads = [
       shell("parent", null, null),
       shell("idle", "parent", null),
@@ -1520,43 +2219,51 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       subscribeOrchestrationV2Shell(input).pipe(
         Effect.flatMap((stream) => stream.pipe(Stream.take(1), Stream.runCollect)),
         Effect.map(([item]) => (item?.kind === "snapshot" ? item.snapshot : null)),
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          listActiveShellIndex: () =>
-            Effect.succeed(
-              threads.map((thread) => ({
-                ...thread,
-                pinnedAt: null,
-                snoozedUntil: null,
-                mayBeLive: thread.activityRunStatus !== null,
-                hasRemoteTasks: thread.id.startsWith("remote-"),
-              })),
-            ),
-          readShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
-            Effect.succeed(
-              Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: threads.filter(
-                  (thread) => options?.threadIds?.includes(thread.id) ?? true,
-                ),
-                archivedThreads: [],
-              }),
-            ),
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
-          listShells: () => Effect.succeed([]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
-        Effect.provideService(ProjectService.ProjectService, {
-          getShell: () => Effect.succeedNone,
-        } as unknown as ProjectService.ProjectService["Service"]),
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          makeThreadManagementService({
+            listActiveShellIndex: () =>
+              Effect.succeed(
+                threads.map((thread) => ({
+                  ...thread,
+                  pinnedAt: null,
+                  snoozedUntil: null,
+                  mayBeLive: thread.activityRunStatus !== null,
+                  hasRemoteTasks: thread.id.startsWith("remote-"),
+                })),
+              ),
+            readShellSnapshot: (options) =>
+              Effect.succeed(
+                Effect.succeed({
+                  schemaVersion: 1,
+                  snapshotSequence: 0,
+                  threads: threads.filter(
+                    (thread) => options?.threadIds?.includes(thread.id) ?? true,
+                  ),
+                  archivedThreads: [],
+                }),
+              ),
+          }),
+        ),
+        Effect.provideService(
+          ProjectStore.ProjectStoreV2,
+          makeProjectStoreV2({
+            listShells: () => Effect.succeed([]),
+          }),
+        ),
+        Effect.provideService(
+          ProjectService.ProjectService,
+          makeProjectService({
+            getShell: () => Effect.succeedNone,
+          }),
+        ),
         Effect.provideServiceEffect(
           ProjectEnrichment.ProjectEnrichmentService,
-          PubSub.unbounded().pipe(
-            Effect.map(
-              (changes) =>
-                ({
-                  subscribeChanges: PubSub.subscribe(changes),
-                }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+          PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>().pipe(
+            Effect.map((changes) =>
+              makeProjectEnrichmentService({
+                subscribeChanges: PubSub.subscribe(changes),
+              }),
             ),
           ),
         ),
@@ -1607,117 +2314,800 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 );
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
-const layerUnusedConfigRpcServices = Layer.mergeAll(
-  Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
-  Layer.mock(DocumentText.DocumentText)({}),
-  Layer.mock(ServerSecretStore.ServerSecretStore)({}),
-  Layer.mock(SecretCheck.SecretCheck)({}),
-  Layer.mock(WorkspacePaths.WorkspacePaths)({}),
-  Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
-  Layer.mock(TriageService.TriageService)({}),
-  Layer.mock(TextGenerators.TextGenerators)({}),
-  Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
-  Layer.mock(ProjectEnrichment.ProjectEnrichmentService)({}),
-  Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({}),
-  Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({}),
-  Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
-  Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
-  Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
-  Layer.mock(AnalyticsService.AnalyticsService)({}),
-  Layer.mock(AntigravityInstallation.AntigravityInstallation)({
-    managedDirectory: "/unused",
-    supported: true,
-  }),
-  Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
-  Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
-  Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
-  Layer.mock(CommandOutputHub.CommandOutputHub)({}),
+const layerWsRpcTestDefaults = Layer.mergeAll(
+  ModelManifest.layerTest,
+  PortScanner.layerTest,
+  ProviderInstanceRegistry.layerEmpty,
+  ProviderRegistry.layerEmpty,
+  ServerLifecycleEvents.layer,
+  WorktreeSetupTracker.layer,
   ThreadViewers.layer,
-  Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
-  Layer.mock(DeviceService.DeviceService)({}),
-  Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
-  Layer.mock(GitWorkflowService.GitWorkflowService)({}),
-  Layer.mock(HostResources.HostResources)({}),
-  Layer.mock(McpAppRequests.McpAppRequests)({}),
-  Layer.mock(McpSignIn.McpSignIn)({}),
   McpProviderSessions.layer,
-  Layer.mock(AgentMcpServers.AgentMcpServers)({}),
-  Layer.mock(ModelManifest.ModelManifest)({}),
-  Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
-  Layer.mock(Orchestrator.OrchestratorV2)({}),
-  Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
-  Layer.mock(PairingGrantStore.PairingGrantStore)({}),
-  Layer.mock(PeerLinks.PeerLinks)({}),
-  Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-  Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
-  Layer.mock(PeerClientPairing.PeerClientPairing)({}),
-  Layer.mock(ThreadHandoff.ThreadHandoff)({}),
-  Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
-  Layer.mock(PreviewManager.PreviewManager)({}),
-  Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
-  Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({}),
-  Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
-  Layer.mock(ProjectService.ProjectService)({}),
-  Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
-  Layer.mock(ProjectStore.ProjectStoreV2)({}),
-  Layer.mock(ProviderAuthService.ProviderAuthService)({}),
-  Layer.mock(ProviderInstallation.ProviderInstallation)({}),
-  Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
-  Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({}),
-  Layer.mock(ProviderMaintenanceRunner.ProviderMaintenanceRunner)({}),
-  Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
-  Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
-  Layer.mock(PullRequestService.PullRequestService)({}),
-  Layer.mock(IssueService.IssueService)({}),
-  Layer.mock(ThreadIssueService.ThreadIssueService)({}),
-  Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
-  Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
-  Layer.mock(RelayClient.RelayClient)({}),
-  Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
-  Layer.mock(ResourceTelemetry.ResourceTelemetry)({}),
-  Layer.mock(ReviewService.ReviewService)({}),
-  Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Workflows.layerDisabled,
-  Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
-  Layer.mock(SecretRequests.SecretRequests)({}),
-  Layer.mock(FeedbackStore.FeedbackStore)({}),
-  Layer.mock(SecretResolver.SecretResolver)({}),
-  Layer.mock(GuestShareService.GuestShareService)({}),
-  Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({}),
-  Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
-  Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
-  Layer.mock(NpmRelease.NpmRelease)({}),
-  Layer.mock(SessionStore.SessionStore)({ cookieName: "config-test", legacyCookieName: undefined }),
-  Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
-  Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
-  Layer.mock(SourceControlSignIn.SourceControlSignIn)({}),
-  Layer.mock(StorageCleanup.StorageCleanup)({}),
-  Layer.mock(DatabaseStorage.DatabaseStorage)({}),
-  Layer.mock(TerminalManager.TerminalManager)({}),
-  Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-  Layer.mock(ThreadManagement.ThreadManagementService)({}),
-  Layer.mock(ThreadSearch.ThreadSearch)({}),
-  Layer.mock(UsageService.UsageService)({}),
-  Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
-  Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
-  Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
-  Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
-  Layer.mock(TaskFolders.TaskFolders)({}),
-  Layer.mock(ThreadWorktreeRestore)({}),
-  Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
-  Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
-  Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
   FeatureFlags.layerTest(),
+  Layer.succeed(
+    AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
+    makeAcpRegistryRuntimeCoordinator(),
+  ),
+  Layer.succeed(AcpRegistrySessions.AcpRegistrySessions, makeAcpRegistrySessions()),
+  Layer.succeed(AcpRegistrySupport.AcpRegistryCatalog, makeAcpRegistryCatalog()),
+  Layer.succeed(AgentSessionImporter.AgentSessionImporter, makeAgentSessionImporter()),
+  Layer.succeed(
+    AgentSessionScanner.AgentSessionScanner,
+    AgentSessionScanner.AgentSessionScanner.of({
+      scan: unusedEffect,
+      recentThreads: unusedStreamMethod,
+    }),
+  ),
+  Layer.succeed(AnalyticsService.AnalyticsService, makeAnalyticsService()),
+  Layer.succeed(
+    AntigravityInstallation.AntigravityInstallation,
+    AntigravityInstallation.AntigravityInstallation.of({
+      managedDirectory: "/unused",
+      supported: true,
+      resolve: unusedMethod,
+      acquire: unusedMethod,
+      compatibility: unusedMethod,
+      resolveCompatiblePath: unusedMethod,
+      start: unusedEffect,
+      cancel: unusedMethod,
+      state: unusedEffect,
+      changes: unusedStream,
+      latestVersion: unusedEffect,
+      latestVersionChanges: unusedStream,
+      checkForUpdate: unusedEffect,
+      fetchChannelVersion: unusedEffect,
+      invalidateUpdateCheck: unusedEffect,
+      remove: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    BackgroundPolicy.BackgroundPolicy,
+    BackgroundPolicy.BackgroundPolicy.of({
+      reportClientActivity: unusedMethod,
+      removeRpcClient: unusedMethod,
+      snapshot: unusedEffect,
+      shouldRunScopeWork: unusedMethod,
+      shouldRunOpportunisticWork: unusedEffect,
+      shouldRunHostWork: unusedEffect,
+    }),
+  ),
+  Layer.succeed(
+    BuiltInDrivers.SourceControlDrivers,
+    BuiltInDrivers.SourceControlDrivers.of({
+      kinds: [],
+      get: unusedMethod,
+      loaded: () => [],
+    }),
+  ),
+  Layer.succeed(
+    CheckpointDiffQuery.CheckpointDiffQuery,
+    CheckpointDiffQuery.CheckpointDiffQuery.of({
+      getTurnDiff: unusedMethod,
+      getFullThreadDiff: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    CodexInstallation.CodexInstallation,
+    CodexInstallation.CodexInstallation.of({
+      managedDirectory: "/unused",
+      resolve: unusedMethod,
+      acquire: unusedMethod,
+      compatibility: unusedMethod,
+      start: unusedEffect,
+      cancel: unusedMethod,
+      state: unusedEffect,
+      changes: unusedStream,
+      checkForUpdate: unusedEffect,
+      remove: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    CommandOutputHub.CommandOutputHub,
+    CommandOutputHub.CommandOutputHub.of({
+      append: unusedMethod,
+      finish: unusedMethod,
+      withLiveOutput: unusedMethod,
+      subscribe: unusedStreamMethod,
+    }),
+  ),
+  Layer.succeed(
+    DatabaseStorage.DatabaseStorage,
+    DatabaseStorage.DatabaseStorage.of({
+      reclaim: unusedEffect,
+      status: unusedStream,
+      requestReclaim: unusedEffect,
+    }),
+  ),
+  Layer.succeed(
+    DeviceService.DeviceService,
+    DeviceService.DeviceService.of({
+      testHost: unusedMethod,
+      easAccount: unusedMethod,
+      simlockIdentity: unusedMethod,
+      agentTarget: unusedMethod,
+      agentLauncher: unusedMethod,
+      state: unusedEffect,
+      subscribe: unusedEffect,
+      configure: unusedMethod,
+      list: unusedEffect,
+      updateTool: unusedMethod,
+      inspect: unusedEffect,
+      retryHost: unusedMethod,
+      open: unusedMethod,
+      close: unusedMethod,
+      shutdown: unusedMethod,
+      detail: unusedMethod,
+      action: unusedMethod,
+      screenshot: unusedMethod,
+      locateDevice: unusedMethod,
+      locateSession: unusedMethod,
+      readiness: unusedMethod,
+      readinessIfSupported: unusedMethod,
+      agentReadinessIfSupported: unusedMethod,
+      currentReadiness: unusedMethod,
+      sessionsForThread: unusedMethod,
+      agentClaims: unusedMethod,
+      releaseIdleClaim: unusedMethod,
+    }),
+  ),
+  Layer.succeed(DirectEndpoints.DirectEndpoints, makeDirectEndpoints()),
+  Layer.succeed(EnvironmentAuth.EnvironmentAuth, makeEnvironmentAuth()),
+  Layer.succeed(
+    EnvironmentTheme.EnvironmentThemeService,
+    EnvironmentTheme.EnvironmentThemeService.of({
+      current: unusedEffect,
+      read: unusedMethod,
+      apply: unusedMethod,
+      streamChanges: unusedStream,
+    }),
+  ),
+  Layer.succeed(ExternalLauncher.ExternalLauncher, makeExternalLauncher()),
+  Layer.succeed(
+    FeedbackStore.FeedbackStore,
+    FeedbackStore.FeedbackStore.of({
+      store: unusedMethod,
+      showCard: unusedMethod,
+      answer: unusedMethod,
+    }),
+  ),
+  Layer.succeed(GitWorkflowService.GitWorkflowService, makeGitWorkflowService()),
+  Layer.succeed(
+    GuestShareService.GuestShareService,
+    GuestShareService.GuestShareService.of({
+      create: unusedMethod,
+      redeem: unusedMethod,
+      check: unusedMethod,
+      submit: unusedMethod,
+      stream: unusedMethod,
+      render: unusedMethod,
+      item: unusedMethod,
+      history: unusedMethod,
+      commandOutput: unusedMethod,
+      attachment: unusedMethod,
+      media: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    HostResources.HostResources,
+    HostResources.HostResources.of({
+      read: unusedEffect,
+      pressure: unusedStream,
+      readPressure: unusedEffect,
+    }),
+  ),
+  Layer.succeed(
+    IssueService.IssueService,
+    IssueService.IssueService.of({
+      list: unusedMethod,
+      summaries: unusedMethod,
+      detail: unusedMethod,
+      linkMetadata: unusedMethod,
+      comments: unusedMethod,
+      templates: unusedMethod,
+      candidates: unusedMethod,
+      create: unusedMethod,
+      comment: unusedMethod,
+      update: unusedMethod,
+      setState: unusedMethod,
+      react: unusedMethod,
+      projectScope: unusedMethod,
+      resolveUrl: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    IssueTrackerConnections.IssueTrackerConnections,
+    IssueTrackerConnections.IssueTrackerConnections.of({
+      list: unusedEffect,
+      connect: unusedMethod,
+      bindProject: unusedMethod,
+    }),
+  ),
+  Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, makeManagedProjectFolders()),
+  Layer.succeed(
+    McpAppRequests.McpAppRequests,
+    McpAppRequests.McpAppRequests.of({
+      callTool: unusedMethod,
+      toolInfo: unusedMethod,
+      readResource: unusedMethod,
+      updateModelContext: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    McpSignIn.McpSignIn,
+    McpSignIn.McpSignIn.of({
+      start: unusedMethod,
+      complete: unusedMethod,
+      gatewayServers: unusedEffect,
+      serverIcons: unusedEffect,
+      gatewaySignInStart: unusedMethod,
+      gatewaySignInComplete: unusedMethod,
+      gatewaySignOut: unusedMethod,
+      saveServer: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    NativeChildWorkQuery.NativeChildWorkQuery,
+    NativeChildWorkQuery.NativeChildWorkQuery.of({
+      getNativeChildWork: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    NpmRelease.NpmRelease,
+    NpmRelease.NpmRelease.of({
+      get: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    Orchestrator.OrchestratorV2,
+    Orchestrator.OrchestratorV2.of({
+      resumeQueuedRuns: unusedEffect,
+      recoverDelegatedTasks: unusedEffect,
+      recoverDelegatedTask: unusedMethod,
+      cancelDelegatedTask: unusedMethod,
+      delegatedTaskResultPending: unusedMethod,
+      interruptRunFollowingRestart: unusedMethod,
+      restartContinuationPending: unusedMethod,
+      awaitRestartContinuation: unusedMethod,
+      dispatch: unusedMethod,
+      autoArmLimitRecovery: unusedMethod,
+      searchThreadStream: unusedStreamMethod,
+      searchThread: unusedMethod,
+      getThreadHistoryPage: unusedMethod,
+      getTimelinePage: unusedMethod,
+      getMessageCount: unusedMethod,
+      getRunCount: unusedMethod,
+      getMessagesById: unusedMethod,
+      getTranscriptByteFloor: unusedMethod,
+      getTurnItem: unusedMethod,
+      getThreadRecords: unusedMethod,
+      getWorkspaceMoveBlocker: unusedMethod,
+      hasUnsettledCheckpointCapture: unusedMethod,
+      hasUnreadSteer: unusedMethod,
+      awaitActiveSteerDelivery: unusedMethod,
+      listAppOwnedChildThreadIds: unusedMethod,
+      findAppOwnedTaskThreadId: unusedMethod,
+      getThreadProjection: unusedMethod,
+      getCheckpointContext: unusedMethod,
+      getThreadSnapshot: unusedMethod,
+      getThreadSnapshotWindow: unusedMethod,
+      getPullRequestSnapshot: unusedMethod,
+      getAgentAwarenessSnapshot: unusedMethod,
+      getShellSnapshot: unusedMethod,
+      listActiveSubagentThreadIds: unusedMethod,
+      countThreads: unusedMethod,
+      listActiveShellIndex: unusedMethod,
+      listActiveThreads: unusedMethod,
+      listOlderSettledThreads: unusedMethod,
+      readShellSnapshot: unusedMethod,
+      getThreadShell: unusedMethod,
+      findGuestShareThreadId: unusedMethod,
+      getThreadLinkMetadata: unusedMethod,
+      getThreadTitles: unusedMethod,
+      getThreadEventSequence: unusedMethod,
+      streamStoredEvents: unusedStream,
+      streamStoredEventsFrom: unusedStreamMethod,
+      streamDomainEvents: unusedStream,
+      streamDomainEventsFrom: unusedStreamMethod,
+    }),
+  ),
+  Layer.succeed(
+    OtlpEndpointCheck.OtlpEndpointCheck,
+    OtlpEndpointCheck.OtlpEndpointCheck.of({
+      check: unusedMethod,
+    }),
+  ),
+  Layer.succeed(PairingGrantStore.PairingGrantStore, makePairingGrantStore()),
+  Layer.succeed(
+    PeerClientPairing.PeerClientPairing,
+    PeerClientPairing.PeerClientPairing.of({
+      request: unusedMethod,
+      requestForLink: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    PeerLinkRequests.PeerLinkRequests,
+    PeerLinkRequests.PeerLinkRequests.of({
+      request: unusedMethod,
+      answer: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    PeerLinks.PeerLinks,
+    PeerLinks.PeerLinks.of({
+      link: unusedMethod,
+      linkUnlessLinked: unusedMethod,
+      list: unusedEffect,
+      names: unusedEffect,
+      get: unusedMethod,
+      unlink: unusedMethod,
+      resolve: unusedMethod,
+      recordOutcome: unusedMethod,
+      recordExpiry: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    PeerThreadRelay.PeerThreadRelay,
+    PeerThreadRelay.PeerThreadRelay.of({
+      subscribe: unusedStreamMethod,
+      historyPage: unusedMethod,
+      item: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ProcessDiagnostics.ProcessDiagnostics,
+    ProcessDiagnostics.ProcessDiagnostics.of({
+      read: unusedEffect,
+      signal: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ProcessResourceMonitor.ProcessResourceMonitor,
+    ProcessResourceMonitor.ProcessResourceMonitor.of({
+      readHistory: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ProjectCloneTracker.ProjectCloneTracker,
+    ProjectCloneTracker.ProjectCloneTracker.of({
+      start: unusedMethod,
+      cancel: unusedMethod,
+      retry: unusedMethod,
+      discard: unusedMethod,
+      get: unusedMethod,
+      stream: unusedStream,
+    }),
+  ),
+  Layer.succeed(ProjectEnrichment.ProjectEnrichmentService, makeProjectEnrichmentService()),
+  Layer.succeed(
+    ProjectFaviconResolver.ProjectFaviconResolver,
+    ProjectFaviconResolver.ProjectFaviconResolver.of({
+      resolvePath: unusedMethod,
+      invalidate: unusedMethod,
+    }),
+  ),
+  Layer.succeed(ProjectService.ProjectService, makeProjectService()),
+  Layer.succeed(
+    ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+    ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+      runForThread: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ProviderAuthService.ProviderAuthService,
+    ProviderAuthService.ProviderAuthService.of({
+      reconnectProfile: unusedMethod,
+      importProfile: unusedMethod,
+      start: unusedMethod,
+      complete: unusedMethod,
+      respond: unusedMethod,
+      cancel: unusedMethod,
+      removeMethod: unusedMethod,
+      logout: unusedMethod,
+      subscribe: unusedStreamMethod,
+      tryHandlePromptCommand: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ProviderInstallation.ProviderInstallation,
+    ProviderInstallation.ProviderInstallation.of({
+      start: unusedMethod,
+      cancel: unusedMethod,
+      subscribe: unusedStreamMethod,
+      remove: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ProviderLatestVersions.ProviderLatestVersions,
+    ProviderLatestVersions.ProviderLatestVersions.of({
+      cached: unusedMethod,
+      lastKnown: unusedMethod,
+      invalidate: unusedMethod,
+      invalidateAll: unusedEffect,
+    }),
+  ),
+  Layer.succeed(
+    ProviderMaintenanceRunner.ProviderMaintenanceRunner,
+    ProviderMaintenanceRunner.ProviderMaintenanceRunner.of({
+      updateProvider: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ProviderSessionManager.ProviderSessionManagerV2,
+    ProviderSessionManager.ProviderSessionManagerV2.of({
+      shutdown: unusedEffect,
+      open: unusedMethod,
+      checkCompatible: unusedMethod,
+      get: unusedMethod,
+      isLive: unusedMethod,
+      close: unusedMethod,
+      closeInstance: unusedMethod,
+      release: unusedMethod,
+      detach: unusedMethod,
+      holdForTurnStart: unusedMethod,
+      releaseUnlessBusy: unusedMethod,
+      otherWorkingThreads: unusedMethod,
+      forgetLoadedProviderThread: unusedMethod,
+      subscribePromptSuggestion: unusedStreamMethod,
+    }),
+  ),
+  Layer.succeed(
+    PullRequestReviewGuideService.PullRequestReviewGuideService,
+    PullRequestReviewGuideService.PullRequestReviewGuideService.of({
+      get: unusedMethod,
+      generate: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    PullRequestService.PullRequestService,
+    PullRequestService.PullRequestService.of({
+      list: unusedMethod,
+      listStats: unusedMethod,
+      filterOptions: unusedMethod,
+      routing: unusedMethod,
+      routingIdentity: unusedMethod,
+      withRoutingCredential: unusedMethod,
+      summary: unusedMethod,
+      batchesReads: unusedMethod,
+      stack: unusedMethod,
+      subscribeMerges: unusedEffect,
+      subscribeStateChanges: unusedEffect,
+      reportState: unusedMethod,
+      subscribeRefreshes: unusedStream,
+      subscribeRefreshEvents: unusedStream,
+      subscribeLinkedThreadRefreshes: unusedStream,
+      notifyLinkedThreadsChanged: unusedEffect,
+      refreshAfterTurn: unusedMethod,
+      withSharedProjectReads: unusedMethod,
+      detail: unusedMethod,
+      preview: unusedMethod,
+      checks: unusedMethod,
+      watchFingerprint: unusedMethod,
+      activity: unusedMethod,
+      changes: unusedStreamMethod,
+      servesProject: unusedMethod,
+      addressedProject: unusedMethod,
+      threadComments: unusedMethod,
+      diff: unusedMethod,
+      diffFileContents: unusedMethod,
+      filesViewed: unusedMethod,
+      setFilesViewed: unusedMethod,
+      changeBreakdown: unusedMethod,
+      runAction: unusedMethod,
+      checkLogs: unusedMethod,
+      rerunChecks: unusedMethod,
+      update: unusedMethod,
+      comment: unusedMethod,
+      updateComment: unusedMethod,
+      submitReview: unusedMethod,
+      replyToThread: unusedMethod,
+      setThreadResolution: unusedMethod,
+      setReaction: unusedMethod,
+      reviewerCandidates: unusedMethod,
+      requestReviewers: unusedMethod,
+      labelCandidates: unusedMethod,
+      setLabels: unusedMethod,
+      invalidate: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    PullRequestSyncReactor.PullRequestSyncReactor,
+    PullRequestSyncReactor.PullRequestSyncReactor.of({
+      start: unusedMethod,
+      drain: unusedEffect,
+      requestSync: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    RelayClient.RelayClient,
+    RelayClient.RelayClient.of({
+      resolve: unusedEffect,
+      install: unusedEffect,
+      installWithProgress: unusedMethod,
+      pruneManagedVersions: unusedEffect,
+    }),
+  ),
+  Layer.succeed(RemoteOpenTargets.RemoteOpenTargets, makeRemoteOpenTargets()),
+  Layer.succeed(
+    RepositoryIdentityResolver.RepositoryIdentityResolver,
+    RepositoryIdentityResolver.RepositoryIdentityResolver.of({
+      resolve: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ResourceTelemetry.ResourceTelemetry,
+    ResourceTelemetry.ResourceTelemetry.of({
+      latest: unusedEffect,
+      changes: unusedStream,
+      subscribe: unusedEffect,
+      readHistory: unusedMethod,
+      refresh: unusedEffect,
+      retry: unusedEffect,
+    }),
+  ),
+  Layer.succeed(
+    ReviewService.ReviewService,
+    ReviewService.ReviewService.of({
+      getBranchCommits: unusedMethod,
+      getDiffPreview: unusedMethod,
+      getDiffFileContents: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ScheduledTasks.ScheduledTaskService,
+    ScheduledTasks.ScheduledTaskService.of({
+      list: unusedMethod,
+      find: unusedMethod,
+      findSettled: unusedMethod,
+      subscribeList: unusedStreamMethod,
+      upsert: unusedMethod,
+      setEnabled: unusedMethod,
+      delete: unusedMethod,
+      deleteForThread: unusedMethod,
+      moveThreadTasks: unusedMethod,
+      runNow: unusedMethod,
+      rotateWebhookToken: unusedMethod,
+      listWebhookDeliveries: unusedMethod,
+      getWebhookDelivery: unusedMethod,
+      triggerWebhook: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    SecretCheck.SecretCheck,
+    SecretCheck.SecretCheck.of({
+      check: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    SecretRequests.SecretRequests,
+    SecretRequests.SecretRequests.of({
+      answer: unusedMethod,
+      savedRef: unusedMethod,
+      consume: unusedMethod,
+      saveToFile: unusedMethod,
+      savePasted: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    SecretResolver.SecretResolver,
+    SecretResolver.SecretResolver.of({
+      read: unusedMethod,
+      invalidate: unusedMethod,
+      label: unusedMethod,
+    }),
+  ),
+  layerDefaultServerBrowser,
+  Layer.succeed(ServerEnvironment.ServerEnvironment, makeServerEnvironment()),
+  Layer.succeed(
+    ServerRuntimeStartup.ServerRuntimeStartup,
+    ServerRuntimeStartup.ServerRuntimeStartup.of({
+      awaitCommandReady: unusedEffect,
+      markHttpListening: unusedEffect,
+      enqueueCommand: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ServerSelfUpdate.ServerSelfUpdate,
+    ServerSelfUpdate.ServerSelfUpdate.of({
+      update: unusedMethod,
+      commitDesktopUpdate: unusedMethod,
+    }),
+  ),
+  Layer.succeed(SessionStore.SessionStore, makeSessionStore()),
+  Layer.succeed(
+    SourceControlDiscovery.SourceControlDiscovery,
+    SourceControlDiscovery.SourceControlDiscovery.of({
+      discover: unusedEffect,
+    }),
+  ),
+  Layer.succeed(
+    SourceControlRepositoryService.SourceControlRepositoryService,
+    SourceControlRepositoryService.SourceControlRepositoryService.of({
+      lookupRepository: unusedMethod,
+      prepareClone: unusedMethod,
+      cloneRepository: unusedMethod,
+      discardClone: unusedMethod,
+      publishRepository: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    SourceControlSignIn.SourceControlSignIn,
+    SourceControlSignIn.SourceControlSignIn.of({
+      start: unusedMethod,
+      wait: unusedMethod,
+      cancel: unusedMethod,
+      access: unusedMethod,
+      starred: unusedMethod,
+      star: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    StorageCleanup.StorageCleanup,
+    StorageCleanup.StorageCleanup.of({
+      runNow: unusedEffect,
+      latestReport: unusedEffect,
+      reports: unusedStream,
+      drain: unusedEffect,
+    }),
+  ),
+  Layer.succeed(TaskFolders.TaskFolders, makeTaskFolders()),
+  Layer.succeed(
+    TerminalManager.TerminalManager,
+    TerminalManager.TerminalManager.of({
+      open: unusedMethod,
+      getShell: unusedMethod,
+      attachStream: unusedMethod,
+      attachOutputStream: unusedStreamMethod,
+      observeStream: unusedMethod,
+      resyncStream: unusedMethod,
+      write: unusedMethod,
+      writeAuthorized: unusedMethod,
+      resize: unusedMethod,
+      clear: unusedMethod,
+      close: unusedMethod,
+      closeOnSettle: unusedMethod,
+      closeIdle: unusedMethod,
+      hasActiveSubprocess: unusedMethod,
+      subscribe: unusedMethod,
+      listMetadata: unusedEffect,
+      subscribeMetadata: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    TextGenerators.TextGenerators,
+    TextGenerators.TextGenerators.of({
+      runner: unusedMethod,
+      listModels: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ThreadHandoff.ThreadHandoff,
+    ThreadHandoff.ThreadHandoff.of({
+      options: unusedMethod,
+      propose: unusedMethod,
+      start: unusedMethod,
+      cancel: unusedMethod,
+      adopt: unusedMethod,
+      start_: unusedMethod,
+      settle: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ThreadIssueService.ThreadIssueService,
+    ThreadIssueService.ThreadIssueService.of({
+      link: unusedMethod,
+      unlink: unusedMethod,
+      linkedThreads: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ThreadLaunchService.ThreadLaunchService,
+    ThreadLaunchService.ThreadLaunchService.of({
+      launch: unusedMethod,
+      checkWorktreeBase: unusedMethod,
+      isNonGitProject: unusedMethod,
+      childWorktreeRepositories: unusedMethod,
+      resolveClientWorkspaceStrategy: unusedMethod,
+      retryPreparation: unusedMethod,
+      prepareRun: unusedMethod,
+    }),
+  ),
+  Layer.succeed(ThreadManagement.ThreadManagementService, makeThreadManagementService()),
+  Layer.succeed(
+    ThreadWorkspaceService.ThreadWorkspaceService,
+    ThreadWorkspaceService.ThreadWorkspaceService.of({
+      moveWorkspace: unusedMethod,
+      promote: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ThreadWorktreeRestore,
+    ThreadWorktreeRestore.of({
+      restore: unusedMethod,
+      restoreLeased: unusedMethod,
+      markSetupPending: unusedMethod,
+      pendingSetup: unusedMethod,
+      setupDone: unusedMethod,
+      runSetupOnce: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    TriageService.TriageService,
+    TriageService.TriageService.of({
+      prepare: unusedMethod,
+    }),
+  ),
+  Layer.succeed(UsageLimitSources.UsageLimitSources, makeUsageLimitSources()),
+  Layer.succeed(
+    UsageService.UsageService,
+    UsageService.UsageService.of({
+      readSummary: unusedMethod,
+      refreshRates: unusedEffect,
+    }),
+  ),
+  Layer.succeed(VcsProcess.VcsProcess, makeVcsProcess()),
+  Layer.succeed(
+    VcsProvisioningService.VcsProvisioningService,
+    VcsProvisioningService.VcsProvisioningService.of({
+      initRepository: unusedMethod,
+    }),
+  ),
+  Layer.succeed(VcsStatusBroadcaster.VcsStatusBroadcaster, makeVcsStatusBroadcaster()),
+  Layer.succeed(
+    WorkflowRuntime.WorkflowDefinitions,
+    WorkflowRuntime.WorkflowDefinitions.of({
+      read: unusedEffect,
+      save: unusedMethod,
+      remove: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    WorkspaceEntries.WorkspaceEntries,
+    WorkspaceEntries.WorkspaceEntries.of({
+      browse: unusedMethod,
+      list: unusedMethod,
+      search: unusedMethod,
+      listIgnoredFiles: unusedMethod,
+      searchContents: unusedMethod,
+      refresh: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    WorkspaceFileSystem.WorkspaceFileSystem,
+    WorkspaceFileSystem.WorkspaceFileSystem.of({
+      getMetadata: unusedMethod,
+      readFile: unusedMethod,
+      writeFile: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    WorkspaceFolders.WorkspaceFolders,
+    WorkspaceFolders.WorkspaceFolders.of({
+      forThread: unusedMethod,
+      submodules: unusedMethod,
+      list: unusedMethod,
+      scan: unusedMethod,
+    }),
+  ),
 );
 
 const layerConfigSources = Layer.mergeAll(
   Keybindings.layer,
-  AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer)),
+  AssetSigner.layer,
   WorkspacePreviewRevisions.layer,
-  ServerSettings.layer.pipe(
-    Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
-  ),
+  ServerSettings.layer.pipe(Layer.provide(ManagedPolicy.layerTest())),
+  OrchestrationEventStore.layer,
+  ProjectStore.layer,
+  ThreadSearch.layer,
+  LayoutCommandApprovalWrites.layer,
+  PreviewManager.layer,
+  TraceDiagnostics.layer,
+  WorkspacePaths.layer,
+  DocumentText.layer,
+  AgentMcpServers.layer,
+  layerDefaultServerBrowser,
 ).pipe(
+  Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
   Layer.provideMerge(
     Layer.fresh(
@@ -1735,48 +3125,59 @@ it.live.each([
   ({ subject, extensions, framed }) =>
     Effect.gen(function* () {
       const services = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(ServerBrowser.ServerBrowser)({
-          profileReporter: Effect.succeed(() => Effect.void),
-        }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          authenticateWebSocketUpgrade: () =>
-            Effect.succeed({
-              sessionId: AuthSessionId.make("compression-test"),
-              subject,
-              method: "bearer-access-token",
-              scopes: [],
-            }),
-        }),
-        Layer.mock(SessionStore.SessionStore)({
-          cookieName: "compression-test",
-          legacyCookieName: undefined,
-          markConnected: () => Effect.void,
-          markDisconnected: () => Effect.void,
-          awaitInvalidation: () => Effect.never,
-        }),
-        Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: process.cwd(),
-        }),
-        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-        Layer.mock(VcsProcess.VcsProcess)({
-          run: (input) =>
-            Effect.fail(
-              new VcsProcessSpawnError({
-                operation: input.operation,
-                command: input.command,
-                cwd: input.cwd,
-                cause: "No VCS commands in the compression fixture",
+        layerWsRpcTestDefaults,
+        Layer.succeed(
+          ServerBrowser.ServerBrowser,
+          makeServerBrowser({
+            profileReporter: Effect.succeed(() => Effect.void),
+          }),
+        ),
+        Layer.succeed(
+          EnvironmentAuth.EnvironmentAuth,
+          makeEnvironmentAuth({
+            authenticateWebSocketUpgrade: () =>
+              Effect.succeed({
+                sessionId: AuthSessionId.make("compression-test"),
+                subject,
+                method: "bearer-access-token",
+                scopes: [],
               }),
-            ),
-        }),
+          }),
+        ),
+        Layer.succeed(
+          SessionStore.SessionStore,
+          makeSessionStore({
+            cookieName: "compression-test",
+            legacyCookieName: undefined,
+            markConnected: () => Effect.void,
+            markDisconnected: () => Effect.void,
+            awaitInvalidation: () => Effect.never,
+          }),
+        ),
+        Layer.succeed(
+          AnalyticsService.AnalyticsService,
+          makeAnalyticsService({ recordOwners: () => Effect.void }),
+        ),
+        Layer.succeed(
+          ManagedProjectFolders.ManagedProjectFolders,
+          makeManagedProjectFolders({
+            namedProjectsRoot: process.cwd(),
+          }),
+        ),
+        Layer.succeed(
+          VcsProcess.VcsProcess,
+          makeVcsProcess({
+            run: (input) =>
+              Effect.fail(
+                new VcsProcessSpawnError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  cause: "No VCS commands in the compression fixture",
+                }),
+              ),
+          }),
+        ),
         ProviderInstallationGate.layer,
         FetchHttpClient.layer,
       );
@@ -1868,102 +3269,127 @@ it.effect.each([
       let resolveAvailableCalls = 0;
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(ExternalLauncher.ExternalLauncher)({
-          // An expired cache answers stale at once; only the settled read sees its refresh.
-          resolveAvailableEditors: () =>
-            Deferred.succeed(discoveryStarted, undefined).pipe(
-              Effect.andThen(
-                discovery === "expired-editors" ? Effect.void : Deferred.await(finishDiscovery),
+        layerWsRpcTestDefaults,
+        Layer.succeed(
+          ExternalLauncher.ExternalLauncher,
+          makeExternalLauncher({
+            // An expired cache answers stale at once; only the settled read sees its refresh.
+            resolveAvailableEditors: () =>
+              Deferred.succeed(discoveryStarted, undefined).pipe(
+                Effect.andThen(
+                  discovery === "expired-editors" ? Effect.void : Deferred.await(finishDiscovery),
+                ),
+                Effect.as(discovery === "expired-editors" ? [] : (["file-manager"] as const)),
               ),
-              Effect.as(discovery === "expired-editors" ? [] : (["file-manager"] as const)),
-            ),
-          resolveSettledAvailableEditors: () =>
-            Deferred.await(finishDiscovery).pipe(Effect.as(["file-manager"] as const)),
-          resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
-          resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
-        }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([]),
-          streamChanges: Stream.never,
-        }),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
-          resolveTargets: () =>
-            Deferred.succeed(remoteDiscoveryStarted, undefined).pipe(
-              Effect.andThen(
-                discovery === "cached" || direct || discovery === "expired-targets"
-                  ? Effect.void
-                  : Deferred.await(finishRemoteDiscovery),
-              ),
-              Effect.as(discovery === "expired-targets" ? [] : targets),
-            ),
-          resolveSettledTargets: () =>
-            (discovery === "cached" || direct
-              ? Effect.void
-              : Deferred.await(finishRemoteDiscovery)
-            ).pipe(Effect.as(targets)),
-        }),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({
-          resolveAvailable: () =>
-            Effect.suspend(() => {
-              resolveAvailableCalls += 1;
-              return discovery === "direct-reversed-completion"
-                ? Deferred.succeed(availableStarted, undefined).pipe(
-                    Effect.andThen(Deferred.await(finishAvailable)),
-                    Effect.as(bound),
-                  )
-                : Effect.succeed(discovery === "direct-cached" ? endpoints : bound);
-            }),
-          resolve: () =>
-            direct
-              ? Deferred.succeed(directStarted, undefined).pipe(
-                  Effect.andThen(
-                    discovery === "direct-cached" || discovery === "direct-settled"
-                      ? Effect.void
-                      : discovery === "direct-reversed-completion"
-                        ? Deferred.await(availableStarted)
-                        : Deferred.await(finishDirect),
-                  ),
-                  Effect.andThen(
-                    discovery === "direct-failed"
-                      ? Effect.die("probe failed")
-                      : Effect.succeed(
-                          discovery === "direct-reversed-completion" ? mergedEndpoints : endpoints,
-                        ),
-                  ),
-                  Effect.tap(() =>
-                    discovery === "direct-reversed-completion"
-                      ? Deferred.succeed(finishAvailable, undefined)
-                      : Effect.void,
-                  ),
-                  Effect.onExit(() => Deferred.succeed(directStopped, undefined)),
-                )
-              : Effect.succeed(bound),
-        }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          scratchRoot: Effect.succeedNone,
-          namedProjectsRoot: process.cwd(),
-        }),
-        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("config-test"),
-            label: "Config test",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "0.0.0",
-            capabilities: { repositoryIdentity: false },
+            resolveSettledAvailableEditors: () =>
+              Deferred.await(finishDiscovery).pipe(Effect.as(["file-manager"] as const)),
+            resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
+            resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
           }),
-        }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          getDescriptor: () =>
-            Effect.succeed({
-              policy: "loopback-browser",
-              bootstrapMethods: [],
-              sessionMethods: ["browser-session-cookie"],
-              sessionCookieName: "config-test-session",
+        ),
+        Layer.succeed(
+          ProviderRegistry.ProviderRegistry,
+          makeProviderRegistry({
+            getProviders: Effect.succeed([]),
+            streamChanges: Stream.never,
+          }),
+        ),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          makeUsageLimitSources({ streamChanges: Stream.make([]) }),
+        ),
+        Layer.succeed(
+          RemoteOpenTargets.RemoteOpenTargets,
+          makeRemoteOpenTargets({
+            resolveTargets: () =>
+              Deferred.succeed(remoteDiscoveryStarted, undefined).pipe(
+                Effect.andThen(
+                  discovery === "cached" || direct || discovery === "expired-targets"
+                    ? Effect.void
+                    : Deferred.await(finishRemoteDiscovery),
+                ),
+                Effect.as(discovery === "expired-targets" ? [] : targets),
+              ),
+            resolveSettledTargets: () =>
+              (discovery === "cached" || direct
+                ? Effect.void
+                : Deferred.await(finishRemoteDiscovery)
+              ).pipe(Effect.as(targets)),
+          }),
+        ),
+        Layer.succeed(
+          DirectEndpoints.DirectEndpoints,
+          makeDirectEndpoints({
+            resolveAvailable: () =>
+              Effect.suspend(() => {
+                resolveAvailableCalls += 1;
+                return discovery === "direct-reversed-completion"
+                  ? Deferred.succeed(availableStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(finishAvailable)),
+                      Effect.as(bound),
+                    )
+                  : Effect.succeed(discovery === "direct-cached" ? endpoints : bound);
+              }),
+            resolve: () =>
+              direct
+                ? Deferred.succeed(directStarted, undefined).pipe(
+                    Effect.andThen(
+                      discovery === "direct-cached" || discovery === "direct-settled"
+                        ? Effect.void
+                        : discovery === "direct-reversed-completion"
+                          ? Deferred.await(availableStarted)
+                          : Deferred.await(finishDirect),
+                    ),
+                    Effect.andThen(
+                      discovery === "direct-failed"
+                        ? Effect.die("probe failed")
+                        : Effect.succeed(
+                            discovery === "direct-reversed-completion"
+                              ? mergedEndpoints
+                              : endpoints,
+                          ),
+                    ),
+                    Effect.tap(() =>
+                      discovery === "direct-reversed-completion"
+                        ? Deferred.succeed(finishAvailable, undefined)
+                        : Effect.void,
+                    ),
+                    Effect.onExit(() => Deferred.succeed(directStopped, undefined)),
+                  )
+                : Effect.succeed(bound),
+          }),
+        ),
+        Layer.succeed(
+          ManagedProjectFolders.ManagedProjectFolders,
+          makeManagedProjectFolders({
+            scratchRoot: Effect.succeedNone,
+            namedProjectsRoot: process.cwd(),
+          }),
+        ),
+        Layer.succeed(
+          ServerEnvironment.ServerEnvironment,
+          makeServerEnvironment({
+            getDescriptor: Effect.succeed({
+              environmentId: EnvironmentId.make("config-test"),
+              label: "Config test",
+              platform: { os: "linux", arch: "x64" },
+              serverVersion: "0.0.0",
+              capabilities: { repositoryIdentity: false },
             }),
-        }),
+          }),
+        ),
+        Layer.succeed(
+          EnvironmentAuth.EnvironmentAuth,
+          makeEnvironmentAuth({
+            getDescriptor: () =>
+              Effect.succeed({
+                policy: "loopback-browser",
+                bootstrapMethods: [],
+                sessionMethods: ["browser-session-cookie"],
+                sessionCookieName: "config-test-session",
+              }),
+          }),
+        ),
         // Signal subscription on either accessor so the test also fails, rather
         // than hangs, against a handler that subscribes after the snapshot.
         Layer.succeed(Keybindings.Keybindings, {
@@ -2127,15 +3553,7 @@ it.effect.each([
       yield* acknowledge;
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
       if (direct) yield* Deferred.await(directStopped);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.fresh(layerConfigSources),
-          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect(
@@ -2153,51 +3571,74 @@ it.effect(
       ];
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(ExternalLauncher.ExternalLauncher)({
-          resolveAvailableEditors: () =>
-            Deferred.await(finishEditors).pipe(Effect.as(["file-manager"] as const)),
-          resolveSettledAvailableEditors: () =>
-            Deferred.await(finishEditors).pipe(Effect.as(["file-manager"] as const)),
-          resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
-          resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
-        }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([]),
-          streamChanges: Stream.never,
-        }),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
-          resolveTargets: () => Deferred.await(finishRemote).pipe(Effect.as(targets)),
-          resolveSettledTargets: () => Deferred.await(finishRemote).pipe(Effect.as(targets)),
-        }),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({
-          resolveAvailable: () => Effect.succeed(bound),
-          resolve: () => Deferred.await(finishDirect).pipe(Effect.as(endpoints)),
-        }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          scratchRoot: Effect.succeedNone,
-          namedProjectsRoot: process.cwd(),
-        }),
-        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("config-delta-test"),
-            label: "Config delta test",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "0.0.0",
-            capabilities: { repositoryIdentity: false },
+        layerWsRpcTestDefaults,
+        Layer.succeed(
+          ExternalLauncher.ExternalLauncher,
+          makeExternalLauncher({
+            resolveAvailableEditors: () =>
+              Deferred.await(finishEditors).pipe(Effect.as(["file-manager"] as const)),
+            resolveSettledAvailableEditors: () =>
+              Deferred.await(finishEditors).pipe(Effect.as(["file-manager"] as const)),
+            resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
+            resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
           }),
-        }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          getDescriptor: () =>
-            Effect.succeed({
-              policy: "loopback-browser",
-              bootstrapMethods: [],
-              sessionMethods: ["browser-session-cookie"],
-              sessionCookieName: "config-delta-test-session",
+        ),
+        Layer.succeed(
+          ProviderRegistry.ProviderRegistry,
+          makeProviderRegistry({
+            getProviders: Effect.succeed([]),
+            streamChanges: Stream.never,
+          }),
+        ),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          makeUsageLimitSources({ streamChanges: Stream.make([]) }),
+        ),
+        Layer.succeed(
+          RemoteOpenTargets.RemoteOpenTargets,
+          makeRemoteOpenTargets({
+            resolveTargets: () => Deferred.await(finishRemote).pipe(Effect.as(targets)),
+            resolveSettledTargets: () => Deferred.await(finishRemote).pipe(Effect.as(targets)),
+          }),
+        ),
+        Layer.succeed(
+          DirectEndpoints.DirectEndpoints,
+          makeDirectEndpoints({
+            resolveAvailable: () => Effect.succeed(bound),
+            resolve: () => Deferred.await(finishDirect).pipe(Effect.as(endpoints)),
+          }),
+        ),
+        Layer.succeed(
+          ManagedProjectFolders.ManagedProjectFolders,
+          makeManagedProjectFolders({
+            scratchRoot: Effect.succeedNone,
+            namedProjectsRoot: process.cwd(),
+          }),
+        ),
+        Layer.succeed(
+          ServerEnvironment.ServerEnvironment,
+          makeServerEnvironment({
+            getDescriptor: Effect.succeed({
+              environmentId: EnvironmentId.make("config-delta-test"),
+              label: "Config delta test",
+              platform: { os: "linux", arch: "x64" },
+              serverVersion: "0.0.0",
+              capabilities: { repositoryIdentity: false },
             }),
-        }),
+          }),
+        ),
+        Layer.succeed(
+          EnvironmentAuth.EnvironmentAuth,
+          makeEnvironmentAuth({
+            getDescriptor: () =>
+              Effect.succeed({
+                policy: "loopback-browser",
+                bootstrapMethods: [],
+                sessionMethods: ["browser-session-cookie"],
+                sessionCookieName: "config-delta-test-session",
+              }),
+          }),
+        ),
       );
       const server = yield* RpcServer.makeNoSerialization(
         RpcGroup.make(WsSubscribeServerConfigRpc),
@@ -2276,15 +3717,7 @@ it.effect(
       assert.isBelow(deltaBytes, snapshotBytes * 0.25);
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.fresh(layerConfigSources),
-          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect("a scratch folder whose Git check recovers after the snapshot reaches the client", () =>
@@ -2292,50 +3725,75 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
     const gitAnswers = yield* Deferred.make<void>();
     const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
     const configRpcServices = Layer.mergeAll(
-      layerUnusedConfigRpcServices,
-      Layer.mock(ExternalLauncher.ExternalLauncher)({
-        resolveAvailableEditors: () => Effect.succeed([]),
-        resolveSettledAvailableEditors: () => Effect.succeed([]),
-        resolveFileManagerRevealKind: () => Effect.undefined,
-        resolveSettledFileManagerRevealKind: () => Effect.undefined,
-      }),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({
-        getProviders: Effect.succeed([]),
-        streamChanges: Stream.never,
-      }),
-      Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
-      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
-        resolveTargets: () => Effect.succeed([]),
-        resolveSettledTargets: () => Effect.succeed([]),
-      }),
-      Layer.mock(DirectEndpoints.DirectEndpoints)({
-        resolve: () => Effect.succeed([]),
-        resolveAvailable: () => Effect.succeed([]),
-      }),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-        scratchRoot: Effect.succeedNone,
-        settledScratchRoot: Deferred.await(gitAnswers).pipe(Effect.as(Option.some("/t3/scratch"))),
-        namedProjectsRoot: process.cwd(),
-      }),
-      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({
-        getDescriptor: Effect.succeed({
-          environmentId: EnvironmentId.make("config-scratch-test"),
-          label: "Config scratch test",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.0.0",
-          capabilities: { repositoryIdentity: false },
+      layerWsRpcTestDefaults,
+      Layer.succeed(
+        ExternalLauncher.ExternalLauncher,
+        makeExternalLauncher({
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveSettledAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+          resolveSettledFileManagerRevealKind: () => Effect.undefined,
         }),
-      }),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-        getDescriptor: () =>
-          Effect.succeed({
-            policy: "loopback-browser",
-            bootstrapMethods: [],
-            sessionMethods: ["browser-session-cookie"],
-            sessionCookieName: "config-scratch-test-session",
+      ),
+      Layer.succeed(
+        ProviderRegistry.ProviderRegistry,
+        makeProviderRegistry({
+          getProviders: Effect.succeed([]),
+          streamChanges: Stream.never,
+        }),
+      ),
+      Layer.succeed(
+        UsageLimitSources.UsageLimitSources,
+        makeUsageLimitSources({ streamChanges: Stream.make([]) }),
+      ),
+      Layer.succeed(
+        RemoteOpenTargets.RemoteOpenTargets,
+        makeRemoteOpenTargets({
+          resolveTargets: () => Effect.succeed([]),
+          resolveSettledTargets: () => Effect.succeed([]),
+        }),
+      ),
+      Layer.succeed(
+        DirectEndpoints.DirectEndpoints,
+        makeDirectEndpoints({
+          resolve: () => Effect.succeed([]),
+          resolveAvailable: () => Effect.succeed([]),
+        }),
+      ),
+      Layer.succeed(
+        ManagedProjectFolders.ManagedProjectFolders,
+        makeManagedProjectFolders({
+          scratchRoot: Effect.succeedNone,
+          settledScratchRoot: Deferred.await(gitAnswers).pipe(
+            Effect.as(Option.some("/t3/scratch")),
+          ),
+          namedProjectsRoot: process.cwd(),
+        }),
+      ),
+      Layer.succeed(
+        ServerEnvironment.ServerEnvironment,
+        makeServerEnvironment({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("config-scratch-test"),
+            label: "Config scratch test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: { repositoryIdentity: false },
           }),
-      }),
+        }),
+      ),
+      Layer.succeed(
+        EnvironmentAuth.EnvironmentAuth,
+        makeEnvironmentAuth({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "config-scratch-test-session",
+            }),
+        }),
+      ),
     );
     const server = yield* RpcServer.makeNoSerialization(RpcGroup.make(WsSubscribeServerConfigRpc), {
       ...WS_RPC_SERVER_OPTIONS,
@@ -2381,15 +3839,7 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
     assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
 
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.fresh(layerConfigSources),
-        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-        Layer.mock(ServerBrowser.ServerBrowser)({}),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect("access changes made while the snapshot loads reach the client after it", () =>
@@ -2435,35 +3885,34 @@ it.effect("access changes made while the snapshot loads reach the client after i
           Layer.merge(RpcAuthorization.layer([AuthAccessReadScope])),
           Layer.provide(
             Layer.mergeAll(
-              layerUnusedConfigRpcServices,
-              Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-              Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-              Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-              Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-              Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-              Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-                namedProjectsRoot: "/unused",
-              }),
-              Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-              Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-              Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-                listPairingLinks: () => Effect.succeed([]),
-                listConnectDevices: () => Effect.succeed([]),
-                // Another client revokes a session after the snapshot read it.
-                listClientSessions: () =>
-                  PubSub.publish(sessionChanges, {
-                    type: "clientRemoved",
-                    sessionId: revokedElsewhere,
-                  }).pipe(Effect.as([])),
-              }),
-              Layer.mock(PairingGrantStore.PairingGrantStore)({
-                streamChanges: subscribe(pairingChanges),
-              }),
-              Layer.mock(SessionStore.SessionStore)({
-                cookieName: "auth-access-test",
-                legacyCookieName: undefined,
-                streamChanges: subscribe(sessionChanges),
-              }),
+              layerWsRpcTestDefaults,
+              Layer.succeed(
+                EnvironmentAuth.EnvironmentAuth,
+                makeEnvironmentAuth({
+                  listPairingLinks: () => Effect.succeed([]),
+                  listConnectDevices: () => Effect.succeed([]),
+                  // Another client revokes a session after the snapshot read it.
+                  listClientSessions: () =>
+                    PubSub.publish(sessionChanges, {
+                      type: "clientRemoved",
+                      sessionId: revokedElsewhere,
+                    }).pipe(Effect.as([])),
+                }),
+              ),
+              Layer.succeed(
+                PairingGrantStore.PairingGrantStore,
+                makePairingGrantStore({
+                  streamChanges: subscribe(pairingChanges),
+                }),
+              ),
+              Layer.succeed(
+                SessionStore.SessionStore,
+                makeSessionStore({
+                  cookieName: "auth-access-test",
+                  legacyCookieName: undefined,
+                  streamChanges: subscribe(sessionChanges),
+                }),
+              ),
             ),
           ),
         ),
@@ -2505,15 +3954,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
       payload: { pairingLinks: [], clientSessions: [], connectDevices: [] },
     });
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.fresh(layerConfigSources),
-        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-        Layer.mock(ServerBrowser.ServerBrowser)({}),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect("on-demand clients get provider config without workspace snapshots", () =>
@@ -2554,75 +3995,100 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
     const pulled = yield* Queue.unbounded<void>();
     const responses = yield* Queue.unbounded<unknown>();
+    const makeOnDemandInstance = () =>
+      makeTestProviderInstance({
+        instanceId,
+        driverKind: ProviderDriverKind.make("claudeAgent"),
+        ...(scansCwd ? { snapshotForCwd: () => Effect.die("unused") } : {}),
+      });
     const configRpcServices = Layer.mergeAll(
-      layerUnusedConfigRpcServices,
-      Layer.mock(ExternalLauncher.ExternalLauncher)({
-        resolveAvailableEditors: () => Effect.succeed([]),
-        resolveSettledAvailableEditors: () => Effect.succeed([]),
-        resolveFileManagerRevealKind: () => Effect.undefined,
-        resolveSettledFileManagerRevealKind: () => Effect.undefined,
-      }),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({
-        getProviders: Effect.sync(() => registryProviders),
-        streamChanges: Stream.fromQueue(providerChanges).pipe(
-          Stream.tap(() => Queue.offer(pulled, undefined)),
-        ),
-        refresh: () => Effect.sync(() => registryProviders),
-        refreshWorkspaceSnapshot: () => Effect.sync(() => registryProviders),
-      }),
-      Layer.mock(ProjectService.ProjectService)({
-        workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
-      }),
-      Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-        listInstances: Effect.sync(() => [
-          (scansCwd
-            ? { instanceId, snapshotForCwd: () => Effect.die("unused") }
-            : { instanceId }) as never,
-        ]),
-        getInstance: () =>
-          Effect.sync(
-            () =>
-              (scansCwd
-                ? { instanceId, snapshotForCwd: () => Effect.die("unused") }
-                : { instanceId }) as never,
-          ),
-      }),
-      Layer.mock(UsageLimitSources.UsageLimitSources)({
-        current: Effect.succeed([]),
-        streamChanges: Stream.make([]),
-        refresh: Effect.void,
-      }),
-      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
-        resolveTargets: () => Effect.succeed([]),
-        resolveSettledTargets: () => Effect.succeed([]),
-      }),
-      Layer.mock(DirectEndpoints.DirectEndpoints)({
-        resolve: () => Effect.succeed([]),
-        resolveAvailable: () => Effect.succeed([]),
-      }),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-        scratchRoot: Effect.succeedNone,
-        namedProjectsRoot: process.cwd(),
-      }),
-      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({
-        getDescriptor: Effect.succeed({
-          environmentId: EnvironmentId.make("config-test"),
-          label: "Config test",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.0.0",
-          capabilities: { repositoryIdentity: false },
+      layerWsRpcTestDefaults,
+      Layer.succeed(
+        ExternalLauncher.ExternalLauncher,
+        makeExternalLauncher({
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveSettledAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+          resolveSettledFileManagerRevealKind: () => Effect.undefined,
         }),
-      }),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-        getDescriptor: () =>
-          Effect.succeed({
-            policy: "loopback-browser",
-            bootstrapMethods: [],
-            sessionMethods: ["browser-session-cookie"],
-            sessionCookieName: "config-test-session",
+      ),
+      Layer.succeed(
+        ProviderRegistry.ProviderRegistry,
+        makeProviderRegistry({
+          getProviders: Effect.sync(() => registryProviders),
+          streamChanges: Stream.fromQueue(providerChanges).pipe(
+            Stream.tap(() => Queue.offer(pulled, undefined)),
+          ),
+          refresh: () => Effect.sync(() => registryProviders),
+          refreshWorkspaceSnapshot: () => Effect.sync(() => registryProviders),
+        }),
+      ),
+      Layer.succeed(
+        ProjectService.ProjectService,
+        makeProjectService({
+          workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+        }),
+      ),
+      Layer.succeed(
+        ProviderInstanceRegistry.ProviderInstanceRegistry,
+        makeProviderInstanceRegistry({
+          listInstances: Effect.sync(() => [makeOnDemandInstance()]),
+          getInstance: () => Effect.sync(() => makeOnDemandInstance()),
+        }),
+      ),
+      Layer.succeed(
+        UsageLimitSources.UsageLimitSources,
+        makeUsageLimitSources({
+          current: Effect.succeed([]),
+          streamChanges: Stream.make([]),
+          refresh: Effect.void,
+        }),
+      ),
+      Layer.succeed(
+        RemoteOpenTargets.RemoteOpenTargets,
+        makeRemoteOpenTargets({
+          resolveTargets: () => Effect.succeed([]),
+          resolveSettledTargets: () => Effect.succeed([]),
+        }),
+      ),
+      Layer.succeed(
+        DirectEndpoints.DirectEndpoints,
+        makeDirectEndpoints({
+          resolve: () => Effect.succeed([]),
+          resolveAvailable: () => Effect.succeed([]),
+        }),
+      ),
+      Layer.succeed(
+        ManagedProjectFolders.ManagedProjectFolders,
+        makeManagedProjectFolders({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+      ),
+      Layer.succeed(
+        ServerEnvironment.ServerEnvironment,
+        makeServerEnvironment({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("config-test"),
+            label: "Config test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: { repositoryIdentity: false },
           }),
-      }),
+        }),
+      ),
+      Layer.succeed(
+        EnvironmentAuth.EnvironmentAuth,
+        makeEnvironmentAuth({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "config-test-session",
+            }),
+        }),
+      ),
     );
     const server = yield* RpcServer.makeNoSerialization(
       RpcGroup.make(WsSubscribeServerConfigRpc, WsServerRefreshProvidersRpc),
@@ -2936,15 +4402,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       slim.config.providers[0]?.models.map((model) => model.capabilities),
       [0, 1, 2].map(() => ({ optionProfileId: "p0" })),
     );
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.fresh(layerConfigSources),
-        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-        Layer.mock(ServerBrowser.ServerBrowser)({}),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect(
@@ -3030,68 +4488,93 @@ it.effect(
       const sourceChanges = yield* PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(ExternalLauncher.ExternalLauncher)({
-          resolveAvailableEditors: () => Effect.succeed([]),
-          resolveSettledAvailableEditors: () => Effect.succeed([]),
-          resolveFileManagerRevealKind: () => Effect.undefined,
-          resolveSettledFileManagerRevealKind: () => Effect.undefined,
-        }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([initialProvider]),
-          streamChanges: Stream.fromQueue(providerChanges).pipe(
-            Stream.tap(() => Queue.offer(providerPulled, undefined)),
-          ),
-        }),
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-          listInstances: Effect.succeed([
-            {
-              instanceId,
-              snapshotForCwd: () => Effect.undefined,
-            } as unknown as ProviderInstance,
-          ]),
-        }),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({
-          current: Effect.succeed([initialSource]),
-          get streamChanges() {
-            return Stream.unwrap(
+        layerWsRpcTestDefaults,
+        Layer.succeed(
+          ExternalLauncher.ExternalLauncher,
+          makeExternalLauncher({
+            resolveAvailableEditors: () => Effect.succeed([]),
+            resolveSettledAvailableEditors: () => Effect.succeed([]),
+            resolveFileManagerRevealKind: () => Effect.undefined,
+            resolveSettledFileManagerRevealKind: () => Effect.undefined,
+          }),
+        ),
+        Layer.succeed(
+          ProviderRegistry.ProviderRegistry,
+          makeProviderRegistry({
+            getProviders: Effect.succeed([initialProvider]),
+            streamChanges: Stream.fromQueue(providerChanges).pipe(
+              Stream.tap(() => Queue.offer(providerPulled, undefined)),
+            ),
+          }),
+        ),
+        Layer.succeed(
+          ProviderInstanceRegistry.ProviderInstanceRegistry,
+          makeProviderInstanceRegistry({
+            listInstances: Effect.succeed([
+              makeTestProviderInstance({
+                instanceId,
+                driverKind: ProviderDriverKind.make("claudeAgent"),
+                snapshotForCwd: () => Effect.die("unused"),
+              }),
+            ]),
+          }),
+        ),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          makeUsageLimitSources({
+            current: Effect.succeed([initialSource]),
+            streamChanges: Stream.unwrap(
               Effect.map(PubSub.subscribe(sourceChanges), (subscription) =>
                 Stream.concat(Stream.make([initialSource]), Stream.fromSubscription(subscription)),
               ),
-            );
-          },
-        }),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
-          resolveTargets: () => Effect.succeed([]),
-          resolveSettledTargets: () => Effect.succeed([]),
-        }),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({
-          resolveAvailable: () => Effect.succeed([]),
-          resolve: () => Effect.succeed([]),
-        }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          scratchRoot: Effect.succeedNone,
-          namedProjectsRoot: process.cwd(),
-        }),
-        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("check-stamp-delta-test"),
-            label: "Check stamp delta test",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "0.0.0",
-            capabilities: { repositoryIdentity: false },
+            ),
           }),
-        }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          getDescriptor: () =>
-            Effect.succeed({
-              policy: "loopback-browser",
-              bootstrapMethods: [],
-              sessionMethods: ["browser-session-cookie"],
-              sessionCookieName: "check-stamp-delta-test-session",
+        ),
+        Layer.succeed(
+          RemoteOpenTargets.RemoteOpenTargets,
+          makeRemoteOpenTargets({
+            resolveTargets: () => Effect.succeed([]),
+            resolveSettledTargets: () => Effect.succeed([]),
+          }),
+        ),
+        Layer.succeed(
+          DirectEndpoints.DirectEndpoints,
+          makeDirectEndpoints({
+            resolveAvailable: () => Effect.succeed([]),
+            resolve: () => Effect.succeed([]),
+          }),
+        ),
+        Layer.succeed(
+          ManagedProjectFolders.ManagedProjectFolders,
+          makeManagedProjectFolders({
+            scratchRoot: Effect.succeedNone,
+            namedProjectsRoot: process.cwd(),
+          }),
+        ),
+        Layer.succeed(
+          ServerEnvironment.ServerEnvironment,
+          makeServerEnvironment({
+            getDescriptor: Effect.succeed({
+              environmentId: EnvironmentId.make("check-stamp-delta-test"),
+              label: "Check stamp delta test",
+              platform: { os: "linux", arch: "x64" },
+              serverVersion: "0.0.0",
+              capabilities: { repositoryIdentity: false },
             }),
-        }),
+          }),
+        ),
+        Layer.succeed(
+          EnvironmentAuth.EnvironmentAuth,
+          makeEnvironmentAuth({
+            getDescriptor: () =>
+              Effect.succeed({
+                policy: "loopback-browser",
+                bootstrapMethods: [],
+                sessionMethods: ["browser-session-cookie"],
+                sessionCookieName: "check-stamp-delta-test-session",
+              }),
+          }),
+        ),
       );
 
       const server = yield* RpcServer.makeNoSerialization(
@@ -3259,15 +4742,7 @@ it.effect(
       assert.equal(realSourceUpdate.type, "usageLimitSourcesUpdated");
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.fresh(layerConfigSources),
-          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect(
@@ -3279,26 +4754,23 @@ it.effect(
         const seen: TaskFolders.ProjectCommandsNow[] = [];
         const exits = yield* Queue.unbounded<string>();
         const services = Layer.mergeAll(
-          layerUnusedConfigRpcServices,
-          Layer.mock(TaskFolders.TaskFolders)({
-            createForProjectFolder: (_input, options) =>
-              Effect.sync(() => seen.push(options.projectCommands)).pipe(
-                Effect.as({ worktree: { path: "/repo-worktrees/feature", refName: "feature" } }),
-              ),
-            removeWorktree: (input) => Effect.sync(() => seen.push(input.projectCommands)),
-          }),
-          Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
-            refreshStatus: () => Effect.die("unused"),
-          }),
-          Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-          Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-          Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-          Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-          Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-          Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-          Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-          Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+          layerWsRpcTestDefaults,
+          Layer.succeed(
+            TaskFolders.TaskFolders,
+            makeTaskFolders({
+              createForProjectFolder: (_input, options) =>
+                Effect.sync(() => seen.push(options.projectCommands)).pipe(
+                  Effect.as({ worktree: { path: "/repo-worktrees/feature", refName: "feature" } }),
+                ),
+              removeWorktree: (input) => Effect.sync(() => seen.push(input.projectCommands)),
+            }),
+          ),
+          Layer.succeed(
+            VcsStatusBroadcaster.VcsStatusBroadcaster,
+            makeVcsStatusBroadcaster({
+              refreshStatus: () => Effect.die("unused"),
+            }),
+          ),
         );
         const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
           ...WS_RPC_SERVER_OPTIONS,
@@ -3351,15 +4823,7 @@ it.effect(
         "permitted",
         "permitted",
       ]);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.fresh(layerConfigSources),
-          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect(
@@ -3373,23 +4837,19 @@ it.effect(
         const recorded: unknown[] = [];
         const exits = yield* Queue.unbounded<string>();
         const services = Layer.mergeAll(
-          layerUnusedConfigRpcServices,
-          Layer.mock(TaskFolders.TaskFolders)({
-            layoutCommands: () => Effect.succeed({ commands: [{ ...approval, approved: true }] }),
-          }),
-          Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({
-            set: (input) => Effect.sync(() => void recorded.push(input)),
-          }),
-          Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
-          Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-          Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-          Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-          Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-          Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-          Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-          Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-          Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+          layerWsRpcTestDefaults,
+          Layer.succeed(
+            TaskFolders.TaskFolders,
+            makeTaskFolders({
+              layoutCommands: () => Effect.succeed({ commands: [{ ...approval, approved: true }] }),
+            }),
+          ),
+          Layer.succeed(
+            LayoutCommandApprovalWrites.LayoutCommandApprovalWrites,
+            makeLayoutCommandApprovalWrites({
+              set: (input) => Effect.sync(() => void recorded.push(input)),
+            }),
+          ),
         );
         const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
           ...WS_RPC_SERVER_OPTIONS,
@@ -3436,15 +4896,7 @@ it.effect(
         exit: "Success",
         recorded: [{ projectId, ...approval }],
       });
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.fresh(layerConfigSources),
-          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect("a git action that fails partway still refreshes the repository status", () =>
@@ -3458,23 +4910,20 @@ it.effect("a git action that fails partway still refreshes the repository status
     const refreshed = yield* Deferred.make<string>();
     const exits = yield* Queue.unbounded<Exit.Exit<unknown, unknown>>();
     const services = Layer.mergeAll(
-      layerUnusedConfigRpcServices,
-      Layer.mock(GitWorkflowService.GitWorkflowService)({
-        runStackedAction: () => Effect.fail(failure),
-      }),
-      Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
-        refreshStatus: (cwd) =>
-          Deferred.succeed(refreshed, cwd).pipe(Effect.andThen(Effect.fail(refreshFailure))),
-      }),
-      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      layerWsRpcTestDefaults,
+      Layer.succeed(
+        GitWorkflowService.GitWorkflowService,
+        makeGitWorkflowService({
+          runStackedAction: () => Effect.fail(failure),
+        }),
+      ),
+      Layer.succeed(
+        VcsStatusBroadcaster.VcsStatusBroadcaster,
+        makeVcsStatusBroadcaster({
+          refreshStatus: (cwd) =>
+            Deferred.succeed(refreshed, cwd).pipe(Effect.andThen(Effect.fail(refreshFailure))),
+        }),
+      ),
     );
     const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
       ...WS_RPC_SERVER_OPTIONS,
@@ -3509,15 +4958,7 @@ it.effect("a git action that fails partway still refreshes the repository status
     const exit = yield* Queue.take(exits);
     assert.deepEqual(Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit, failure);
     assert.equal(yield* Deferred.await(refreshed), "/repo");
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.fresh(layerConfigSources),
-        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-        Layer.mock(ServerBrowser.ServerBrowser)({}),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 // Pruned history cannot be replayed: a cursor below the boundary must resync from a snapshot,
@@ -3566,23 +5007,31 @@ it.effect.each([
         return items;
       });
       const exit = yield* subscription.pipe(
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          ensureLegacyTranscript: () => Effect.void,
-          getThreadSnapshot: () => Effect.die("snapshot"),
-          listActiveShellIndex: () => Effect.die("snapshot"),
-          readShellSnapshot: () => Effect.die("snapshot"),
-          listActiveSubagentThreadIds: () => Effect.die("replay"),
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
-          listShells: () => Effect.succeed([]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
         Effect.provideService(
-          ProjectService.ProjectService,
-          {} as ProjectService.ProjectService["Service"],
+          ThreadManagement.ThreadManagementService,
+          makeThreadManagementService({
+            ensureLegacyTranscript: () => Effect.void,
+            getThreadSnapshot: () => Effect.die("snapshot"),
+            listActiveShellIndex: () => Effect.die("snapshot"),
+            readShellSnapshot: () => Effect.die("snapshot"),
+            listActiveSubagentThreadIds: () => Effect.die("replay"),
+          }),
         ),
-        Effect.provideService(ProjectEnrichment.ProjectEnrichmentService, {
-          subscribeChanges: PubSub.subscribe(yield* PubSub.unbounded()),
-        } as ProjectEnrichment.ProjectEnrichmentService["Service"]),
+        Effect.provideService(
+          ProjectStore.ProjectStoreV2,
+          makeProjectStoreV2({
+            listShells: () => Effect.succeed([]),
+          }),
+        ),
+        Effect.provideService(ProjectService.ProjectService, makeProjectService()),
+        Effect.provideService(
+          ProjectEnrichment.ProjectEnrichmentService,
+          makeProjectEnrichmentService({
+            subscribeChanges: PubSub.subscribe(
+              yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>(),
+            ),
+          }),
+        ),
         Effect.exit,
       );
       assert.deepEqual(
@@ -3635,10 +5084,13 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
 
     const items = yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }).pipe(
       Effect.flatMap(Stream.runCollect),
-      Effect.provideService(ThreadManagement.ThreadManagementService, {
-        ensureLegacyTranscript: () => Effect.void,
-        streamStoredEventsFrom: () => Stream.empty,
-      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      Effect.provideService(
+        ThreadManagement.ThreadManagementService,
+        makeThreadManagementService({
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: () => Stream.empty,
+        }),
+      ),
     );
     assert.deepEqual(
       Array.from(items).map((item) => item.kind === "event" && item.event.type),
@@ -3771,10 +5223,13 @@ it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in",
       }).pipe(
         Effect.flatMap(Stream.runCollect),
         Effect.map((items) => Array.from(items)),
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          ensureLegacyTranscript: () => Effect.void,
-          streamStoredEventsFrom: () => Stream.fromIterable(liveEvents),
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          makeThreadManagementService({
+            ensureLegacyTranscript: () => Effect.void,
+            streamStoredEventsFrom: () => Stream.fromIterable(liveEvents),
+          }),
+        ),
       );
 
     const legacyItems = yield* collect(false);
@@ -3863,10 +5318,13 @@ it.effect(
         }).pipe(
           Effect.flatMap(Stream.runCollect),
           Effect.map((items) => Array.from(items)),
-          Effect.provideService(ThreadManagement.ThreadManagementService, {
-            ensureLegacyTranscript: () => Effect.void,
-            streamStoredEventsFrom: () => Stream.fromIterable(live),
-          } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+          Effect.provideService(
+            ThreadManagement.ThreadManagementService,
+            makeThreadManagementService({
+              ensureLegacyTranscript: () => Effect.void,
+              streamStoredEventsFrom: () => Stream.fromIterable(live),
+            }),
+          ),
         );
       const finalDelta = (sequence: number) => ({
         kind: "text-delta" as const,
@@ -4055,18 +5513,14 @@ it.effect(
         events: ReadonlyArray<OrchestrationV2StoredEvent>,
         onAfterSequence?: (afterSequence: number | undefined) => void,
       ) =>
-        ({
+        makeThreadManagementService({
           ensureLegacyTranscript: () => Effect.void,
-          streamStoredEventsFrom: (
-            input: Parameters<
-              ThreadManagement.ThreadManagementService["Service"]["streamStoredEventsFrom"]
-            >[0],
-          ) => {
+          streamStoredEventsFrom: (input) => {
             onAfterSequence?.(input?.afterSequence);
             const afterSequence = input?.afterSequence ?? 0;
             return Stream.fromIterable(events.filter((event) => event.sequence > afterSequence));
           },
-        }) as unknown as ThreadManagement.ThreadManagementService["Service"];
+        });
 
       let preDropTailAfterSequence: number | undefined;
       const preDropItems = yield* subscribeOrchestrationV2Thread({
@@ -4323,23 +5777,31 @@ it.effect.each(["thread", "shell"] as const)(
         return stream;
       }).pipe(
         Effect.provideService(Statement.CurrentTransformer, gateReplayRead),
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          ensureLegacyTranscript: () => Effect.void,
-          getThreadSnapshot: () => Effect.die("snapshot"),
-          listActiveShellIndex: () => Effect.die("snapshot"),
-          readShellSnapshot: () => Effect.die("snapshot"),
-          listActiveSubagentThreadIds: () => Effect.succeed([]),
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
-          listShells: () => Effect.succeed([]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
         Effect.provideService(
-          ProjectService.ProjectService,
-          {} as ProjectService.ProjectService["Service"],
+          ThreadManagement.ThreadManagementService,
+          makeThreadManagementService({
+            ensureLegacyTranscript: () => Effect.void,
+            getThreadSnapshot: () => Effect.die("snapshot"),
+            listActiveShellIndex: () => Effect.die("snapshot"),
+            readShellSnapshot: () => Effect.die("snapshot"),
+            listActiveSubagentThreadIds: () => Effect.succeed([]),
+          }),
         ),
-        Effect.provideService(ProjectEnrichment.ProjectEnrichmentService, {
-          subscribeChanges: PubSub.subscribe(yield* PubSub.unbounded()),
-        } as ProjectEnrichment.ProjectEnrichmentService["Service"]),
+        Effect.provideService(
+          ProjectStore.ProjectStoreV2,
+          makeProjectStoreV2({
+            listShells: () => Effect.succeed([]),
+          }),
+        ),
+        Effect.provideService(ProjectService.ProjectService, makeProjectService()),
+        Effect.provideService(
+          ProjectEnrichment.ProjectEnrichmentService,
+          makeProjectEnrichmentService({
+            subscribeChanges: PubSub.subscribe(
+              yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>(),
+            ),
+          }),
+        ),
         Effect.exit,
         Effect.forkChild,
       );
@@ -4449,30 +5911,38 @@ it.effect.each([
         );
       });
       const exit = yield* subscription.pipe(
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          ensureLegacyTranscript: () => Effect.void,
-          getThreadSnapshot: () => Effect.die("snapshot"),
-          listActiveShellIndex: () => Effect.die("snapshot"),
-          readShellSnapshot: () => Effect.die("snapshot"),
-          listActiveSubagentThreadIds: () => Effect.succeed([]),
-          streamStoredEventsFrom: () => Stream.empty,
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
-          listShells: () => Effect.succeed([project]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
         Effect.provideService(
-          ProjectService.ProjectService,
-          {} as ProjectService.ProjectService["Service"],
+          ThreadManagement.ThreadManagementService,
+          makeThreadManagementService({
+            ensureLegacyTranscript: () => Effect.void,
+            getThreadSnapshot: () => Effect.die("snapshot"),
+            listActiveShellIndex: () => Effect.die("snapshot"),
+            readShellSnapshot: () => Effect.die("snapshot"),
+            listActiveSubagentThreadIds: () => Effect.succeed([]),
+            streamStoredEventsFrom: () => Stream.empty,
+          }),
         ),
-        Effect.provideService(ProjectEnrichment.ProjectEnrichmentService, {
-          subscribeChanges: PubSub.subscribe(yield* PubSub.unbounded()),
-          getAvailable: () =>
-            Effect.succeed({
-              repositoryIdentity: identity,
-              faviconPath: null,
-              repositoryIdentityResolved: true,
-            }),
-        } as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"]),
+        Effect.provideService(
+          ProjectStore.ProjectStoreV2,
+          makeProjectStoreV2({
+            listShells: () => Effect.succeed([project]),
+          }),
+        ),
+        Effect.provideService(ProjectService.ProjectService, makeProjectService()),
+        Effect.provideService(
+          ProjectEnrichment.ProjectEnrichmentService,
+          makeProjectEnrichmentService({
+            subscribeChanges: PubSub.subscribe(
+              yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>(),
+            ),
+            getAvailable: () =>
+              Effect.succeed({
+                repositoryIdentity: identity,
+                faviconPath: null,
+                repositoryIdentityResolved: true,
+              }),
+          }),
+        ),
         Effect.exit,
       );
       // A snapshot load dies with "snapshot", so success means the resume replayed nothing.
@@ -4637,15 +6107,24 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       updatedAt: null,
       importedThreadId: null,
     });
-    const instance = {
+    const instance = makeTestProviderInstance({
+      instanceId: acpInstanceId,
       driverKind: acpDriver,
       snapshot: {
-        getSnapshot: Effect.succeed({
-          nativeSessions: { canList: true, canLoad: true, canDelete: true },
-        }),
+        resolveMaintenance: unusedMethod,
+        getSnapshot: Effect.succeed(
+          makeTestServerProvider({
+            instanceId: acpInstanceId,
+            driver: acpDriver,
+            nativeSessions: { canList: true, canLoad: true, canResume: true, canDelete: true },
+          }),
+        ),
+        refresh: unusedEffect,
+        streamChanges: unusedStream,
+        applyUsageLimits: unusedMethod,
       },
-      acpSessionManagement: {
-        listSessions: ({ cwd }: { readonly cwd: string }) =>
+      acpSessionManagement: makeTestAcpSessionManagement({
+        listSessions: ({ cwd }) =>
           Effect.succeed({
             sessions:
               cwd === "/workspace/acp"
@@ -4658,59 +6137,63 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
             canResume: true,
             canDelete: true,
           }),
-        deleteSession: ({ sessionId }: { readonly sessionId: string }) =>
+        deleteSession: ({ sessionId }) =>
           Effect.sync(() => {
             deleted.push(sessionId);
           }),
-      },
-    } as unknown as ProviderInstance;
+      }),
+    });
     const dependencies = Layer.mergeAll(
-      layerUnusedConfigRpcServices,
+      layerWsRpcTestDefaults,
       Layer.fresh(layerConfigSources),
-      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-      Layer.mock(ProjectService.ProjectService)({
-        getById: (id) =>
-          Effect.succeedSome({
-            id,
-            title: "ACP",
-            workspaceRoot: id === acpProjectId ? ownerRoot : "/workspace/acp",
-            defaultModelSelection: null,
-            scripts: [],
-            createdAt: "2026-10-23T00:00:00.000Z",
-            updatedAt: "2026-10-23T00:00:00.000Z",
-            deletedAt: null,
-          }),
-      }),
-      Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-        getInstance: () => Effect.succeed(instance),
-      }),
-      Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({
-        withSessionMutation: (effect) => effect,
-      }),
-      Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadShell: (threadId) =>
-          projections
-            .getThreadShell(threadId)
-            .pipe(
-              Effect.mapError(
-                (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
+      Layer.succeed(
+        ProjectService.ProjectService,
+        makeProjectService({
+          getById: (id) =>
+            Effect.succeedSome({
+              id,
+              title: "ACP",
+              workspaceRoot: id === acpProjectId ? ownerRoot : "/workspace/acp",
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: "2026-10-23T00:00:00.000Z",
+              updatedAt: "2026-10-23T00:00:00.000Z",
+              deletedAt: null,
+            }),
+        }),
+      ),
+      Layer.succeed(
+        ProviderInstanceRegistry.ProviderInstanceRegistry,
+        makeProviderInstanceRegistry({
+          getInstance: () => Effect.succeed(instance),
+        }),
+      ),
+      Layer.succeed(
+        AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
+        makeAcpRegistryRuntimeCoordinator({
+          withSessionMutation: (effect) => effect,
+        }),
+      ),
+      Layer.succeed(
+        ThreadManagement.ThreadManagementService,
+        makeThreadManagementService({
+          getThreadShell: (threadId) =>
+            projections
+              .getThreadShell(threadId)
+              .pipe(
+                Effect.mapError(
+                  (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
+                ),
               ),
-            ),
-      }),
-      // Repairing an existing thread must not launch another one.
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-      Layer.mock(AgentSessionImporter.AgentSessionImporter)({
-        importNativeHistory: ({ threadId, workspaceRoot }) =>
-          Effect.sync(() => repaired.push({ threadId, workspaceRoot })).pipe(Effect.as(1)),
-      }),
+        }),
+      ),
+      Layer.succeed(
+        AgentSessionImporter.AgentSessionImporter,
+        makeAgentSessionImporter({
+          importNativeHistory: ({ threadId, workspaceRoot }) =>
+            Effect.sync(() => repaired.push({ threadId, workspaceRoot })).pipe(Effect.as(1)),
+        }),
+      ),
       Layer.succeed(SqlClient.SqlClient, sql),
     );
     const services = AcpRegistrySessions.layer.pipe(Layer.provideMerge(dependencies));
@@ -4804,8 +6287,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     Effect.provide(
       Layer.mergeAll(
         EventSink.layer.pipe(Layer.provideMerge(acpStores)),
-        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-        Layer.mock(ServerBrowser.ServerBrowser)({}),
+        layerDefaultServerBrowser,
       ),
     ),
   ),
@@ -4863,39 +6345,59 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   calls: Array<unknown>,
 ) {
+  const workflowSessions: ReadonlyArray<AuthClientSession> = [
+    {
+      sessionId: AuthSessionId.make("desktop-session"),
+      subject: "desktop",
+      scopes: [...scopes],
+      method: "browser-session-cookie",
+      client: { label: "Desktop", deviceType: "desktop" },
+      issuedAt: TEST_DEFAULT_DATE,
+      expiresAt: TEST_DEFAULT_DATE,
+      lastConnectedAt: TEST_DEFAULT_DATE,
+      connected: true,
+      current: false,
+    },
+    {
+      sessionId: AuthSessionId.make("workflow-test"),
+      subject: "workflow-test",
+      scopes: [...scopes],
+      method: "browser-session-cookie",
+      client: { label: "Pixel 9", deviceType: "mobile" },
+      issuedAt: TEST_DEFAULT_DATE,
+      expiresAt: TEST_DEFAULT_DATE,
+      lastConnectedAt: TEST_DEFAULT_DATE,
+      connected: true,
+      current: true,
+    },
+  ];
   const services = Layer.mergeAll(
-    layerUnusedConfigRpcServices,
-    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-    Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-      // Another client's session beside this one: the answer names only the one that sent it.
-      listClientSessions: () =>
-        Effect.succeed([
-          { current: false, client: { label: "Desktop", deviceType: "desktop" } },
-          { current: true, client: { label: "Pixel 9", deviceType: "mobile" } },
-        ] as never),
-    }),
-    Layer.mock(Workflows.Workflows)({
-      get: (runId) =>
-        runId === workflowRun.runId
-          ? Effect.succeed({
-              run: workflowRun,
-              steps: [workflowStep],
-              references: [],
-              questions: [],
-            })
-          : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId })),
-      answer: (runId, name, value, answeredBy) =>
-        Effect.sync(() => calls.push({ answer: [runId, name], value, answeredBy })),
-      resume: (runId) => Effect.sync(() => calls.push({ resume: runId })),
-      cancel: (runId, reason) => Effect.sync(() => calls.push({ cancel: runId, reason })),
-    }),
+    layerWsRpcTestDefaults,
+    Layer.succeed(
+      EnvironmentAuth.EnvironmentAuth,
+      makeEnvironmentAuth({
+        // Another client's session beside this one: the answer names only the one that sent it.
+        listClientSessions: () => Effect.succeed(workflowSessions),
+      }),
+    ),
+    Layer.succeed(
+      Workflows.Workflows,
+      makeWorkflows({
+        get: (runId) =>
+          runId === workflowRun.runId
+            ? Effect.succeed({
+                run: workflowRun,
+                steps: [workflowStep],
+                references: [],
+                questions: [],
+              })
+            : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId })),
+        answer: (runId, name, value, answeredBy) =>
+          Effect.sync(() => calls.push({ answer: [runId, name], value, answeredBy })),
+        resume: (runId) => Effect.sync(() => calls.push({ resume: runId })),
+        cancel: (runId, reason) => Effect.sync(() => calls.push({ cancel: runId, reason })),
+      }),
+    ),
   );
   return yield* RpcTest.makeClient(workflowRpcs).pipe(
     Effect.provide(
@@ -4914,11 +6416,7 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
     ),
   );
 });
-const layerWorkflowRpcTest = Layer.mergeAll(
-  Layer.fresh(layerConfigSources),
-  Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-  Layer.mock(ServerBrowser.ServerBrowser)({}),
-);
+const layerWorkflowRpcTest = Layer.fresh(layerConfigSources);
 
 /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */
 const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* (
@@ -4929,41 +6427,76 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
   },
 ) {
   const scopes = [AuthOrchestrationReadScope, AuthProvidersManageScope];
-  const instance = {
+  const acpProject: Project = {
+    id: acpProjectId,
+    title: "ACP",
+    workspaceRoot: "/workspace/acp",
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: TEST_DEFAULT_ISO,
+    updatedAt: TEST_DEFAULT_ISO,
+    deletedAt: null,
+  };
+  const instance = makeTestProviderInstance({
+    instanceId: acpInstanceId,
     driverKind: acpDriver,
-    snapshot: { getSnapshot: Effect.succeed({ nativeSessions: options.nativeSessions }) },
-  } as unknown as ProviderInstance;
-  const services = Layer.mergeAll(
-    layerUnusedConfigRpcServices,
-    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-    ServerSettings.layerTest({}, options.managedPolicy),
-    Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
-      prepare: ({ agentId }) =>
-        Effect.sync(() => calls.push(`prepare:${agentId}`)).pipe(
-          Effect.as({ agentId, version: "1.0.0", distribution: "npx", prepared: true } as const),
-        ),
-    }),
-    Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({
-      project: () => Effect.succeed({ workspaceRoot: "/workspace/acp" } as never),
-      sessionManager: () =>
-        Effect.succeed({
-          instance,
-          manager: {
-            listSessions: () =>
-              Effect.sync(() => calls.push("listSessions")).pipe(
-                Effect.as({ sessions: [], nextCursor: null }),
-              ),
-          } as unknown as NonNullable<ProviderInstance["acpSessionManagement"]>,
+    snapshot: {
+      resolveMaintenance: unusedMethod,
+      getSnapshot: Effect.succeed(
+        makeTestServerProvider({
+          instanceId: acpInstanceId,
+          driver: acpDriver,
+          ...(options.nativeSessions === undefined
+            ? {}
+            : {
+                nativeSessions: {
+                  canList: options.nativeSessions.canList,
+                  canLoad: false,
+                  canResume: false,
+                  canDelete: false,
+                },
+              }),
         }),
-    }),
+      ),
+      refresh: unusedEffect,
+      streamChanges: unusedStream,
+      applyUsageLimits: unusedMethod,
+    },
+  });
+  const services = Layer.mergeAll(
+    layerWsRpcTestDefaults,
+    ServerSettings.layerTest({}, options.managedPolicy),
+    Layer.succeed(
+      AcpRegistrySupport.AcpRegistryCatalog,
+      makeAcpRegistryCatalog({
+        prepare: ({ agentId }) =>
+          Effect.sync(() => calls.push(`prepare:${agentId}`)).pipe(
+            Effect.as({ agentId, version: "1.0.0", distribution: "npx", prepared: true } as const),
+          ),
+      }),
+    ),
+    Layer.succeed(
+      AcpRegistrySessions.AcpRegistrySessions,
+      makeAcpRegistrySessions({
+        project: () => Effect.succeed(acpProject),
+        sessionManager: () =>
+          Effect.succeed({
+            instance,
+            manager: makeTestAcpSessionManagement({
+              listSessions: () =>
+                Effect.sync(() => calls.push("listSessions")).pipe(
+                  Effect.as({
+                    sessions: [],
+                    nextCursor: null,
+                    canLoad: false,
+                    canResume: false,
+                    canDelete: false,
+                  }),
+                ),
+            }),
+          }),
+      }),
+    ),
   );
   return yield* RpcTest.makeClient(acpSessionRpcs).pipe(
     Effect.provide(
@@ -5149,31 +6682,28 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
       cause,
     });
   const services = Layer.mergeAll(
-    layerUnusedConfigRpcServices,
+    layerWsRpcTestDefaults,
     Layer.fresh(layerConfigSources),
-    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-    Layer.mock(ThreadManagement.ThreadManagementService)({
-      readShellSnapshot: (options) =>
-        projections
-          .readShellSnapshot(options)
-          .pipe(Effect.mapError(projectionError), Effect.map(Effect.mapError(projectionError))),
-    }),
-    Layer.mock(TaskFolders.TaskFolders)({
-      worktreeThreadIds: (worktreePath) =>
-        projections.getThreadWorktreePaths({ includeArchived: true }).pipe(
-          Effect.orDie,
-          Effect.flatMap((bindings) => TaskFolders.findWorktreeThreadIds(bindings, worktreePath)),
-          Effect.provide(NodeServices.layer),
-        ),
-    }),
+    Layer.succeed(
+      ThreadManagement.ThreadManagementService,
+      makeThreadManagementService({
+        readShellSnapshot: (options) =>
+          projections
+            .readShellSnapshot(options)
+            .pipe(Effect.mapError(projectionError), Effect.map(Effect.mapError(projectionError))),
+      }),
+    ),
+    Layer.succeed(
+      TaskFolders.TaskFolders,
+      makeTaskFolders({
+        worktreeThreadIds: (worktreePath) =>
+          projections.getThreadWorktreePaths({ includeArchived: true }).pipe(
+            Effect.orDie,
+            Effect.flatMap((bindings) => TaskFolders.findWorktreeThreadIds(bindings, worktreePath)),
+            Effect.provide(NodeServices.layer),
+          ),
+      }),
+    ),
     Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, applicationEvents),
     Layer.succeed(SqlClient.SqlClient, sql),
   );
@@ -5238,8 +6768,7 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
 
 const layerOmittableShellTest = Layer.mergeAll(
   EventSink.layer.pipe(Layer.provideMerge(Layer.fresh(omittableShellStores))),
-  Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-  Layer.mock(ServerBrowser.ServerBrowser)({}),
+  layerDefaultServerBrowser,
 );
 
 it.effect(
@@ -5431,6 +6960,29 @@ const compactConfigRpcs = WsRpcGroup.omit(
   ),
 );
 type CompactConfigRpcError = Rpc.ErrorExit<RpcGroup.Rpcs<typeof compactConfigRpcs>>;
+type CompactConfigRpcSuccess = Rpc.SuccessExit<RpcGroup.Rpcs<typeof compactConfigRpcs>>;
+
+const takeSettingsUpdateReply = (
+  unaryReplies: Queue.Queue<readonly [string, CompactConfigRpcSuccess], CompactConfigRpcError>,
+) =>
+  Queue.take(unaryReplies).pipe(
+    Effect.flatMap(([, value]) =>
+      value === undefined || "keybindings" in value
+        ? Effect.die("Expected serverUpdateSettings reply")
+        : Effect.succeed(value),
+    ),
+  );
+
+const takeKeybindingReply = (
+  unaryReplies: Queue.Queue<readonly [string, CompactConfigRpcSuccess], CompactConfigRpcError>,
+) =>
+  Queue.take(unaryReplies).pipe(
+    Effect.flatMap(([, value]) =>
+      value !== undefined && "keybindings" in value
+        ? Effect.succeed(value)
+        : Effect.die("Expected keybinding mutation reply"),
+    ),
+  );
 
 const makeCompactConfigResponseHandler =
   (
@@ -5438,7 +6990,7 @@ const makeCompactConfigResponseHandler =
       RpcMessage.RequestId,
       Queue.Queue<ServerConfigStreamEvent, CompactConfigRpcError>
     >,
-    unaryReplies: Queue.Queue<readonly [string, unknown], CompactConfigRpcError>,
+    unaryReplies: Queue.Queue<readonly [string, CompactConfigRpcSuccess], CompactConfigRpcError>,
   ) =>
   (
     response: RpcMessage.FromServer<RpcGroup.Rpcs<typeof compactConfigRpcs>>,
@@ -5598,7 +7150,7 @@ it.effect(
         CompactConfigRpcError
       >();
       const unaryReplies = yield* Queue.unbounded<
-        readonly [string, unknown],
+        readonly [string, CompactConfigRpcSuccess],
         CompactConfigRpcError
       >();
       const legacyRequestId = RpcMessage.RequestId("legacy-config");
@@ -5609,58 +7161,81 @@ it.effect(
       ]);
       const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
       const services = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(ExternalLauncher.ExternalLauncher)({
-          resolveAvailableEditors: () => Effect.succeed([]),
-          resolveSettledAvailableEditors: () => Effect.succeed([]),
-          resolveFileManagerRevealKind: () => Effect.undefined,
-          resolveSettledFileManagerRevealKind: () => Effect.undefined,
-        }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.sync(() => currentProviders),
-          streamChanges: Stream.unwrap(
-            PubSub.subscribe(providerChanges).pipe(
-              Effect.tap(() => Queue.offer(providerSubscribed, undefined)),
-              Effect.map((subscription) =>
-                Stream.fromSubscription(subscription).pipe(
-                  Stream.tap(() => Queue.offer(providerPulled, undefined)),
+        layerWsRpcTestDefaults,
+        Layer.succeed(
+          ExternalLauncher.ExternalLauncher,
+          makeExternalLauncher({
+            resolveAvailableEditors: () => Effect.succeed([]),
+            resolveSettledAvailableEditors: () => Effect.succeed([]),
+            resolveFileManagerRevealKind: () => Effect.undefined,
+            resolveSettledFileManagerRevealKind: () => Effect.undefined,
+          }),
+        ),
+        Layer.succeed(
+          ProviderRegistry.ProviderRegistry,
+          makeProviderRegistry({
+            getProviders: Effect.sync(() => currentProviders),
+            streamChanges: Stream.unwrap(
+              PubSub.subscribe(providerChanges).pipe(
+                Effect.tap(() => Queue.offer(providerSubscribed, undefined)),
+                Effect.map((subscription) =>
+                  Stream.fromSubscription(subscription).pipe(
+                    Stream.tap(() => Queue.offer(providerPulled, undefined)),
+                  ),
                 ),
               ),
             ),
-          ),
-        }),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
-          resolveTargets: () => Effect.succeed([]),
-          resolveSettledTargets: () => Effect.succeed([]),
-        }),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({
-          resolve: () => Effect.succeed([]),
-          resolveAvailable: () => Effect.succeed([]),
-        }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          scratchRoot: Effect.succeedNone,
-          namedProjectsRoot: process.cwd(),
-        }),
-        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("compact-config-test"),
-            label: "Compact Config Test",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "1.0.0",
-            capabilities: { repositoryIdentity: false },
           }),
-        }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          getDescriptor: () =>
-            Effect.succeed({
-              policy: "loopback-browser",
-              bootstrapMethods: [],
-              sessionMethods: ["browser-session-cookie"],
-              sessionCookieName: "compact-config-session",
+        ),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          makeUsageLimitSources({ streamChanges: Stream.make([]) }),
+        ),
+        Layer.succeed(
+          RemoteOpenTargets.RemoteOpenTargets,
+          makeRemoteOpenTargets({
+            resolveTargets: () => Effect.succeed([]),
+            resolveSettledTargets: () => Effect.succeed([]),
+          }),
+        ),
+        Layer.succeed(
+          DirectEndpoints.DirectEndpoints,
+          makeDirectEndpoints({
+            resolve: () => Effect.succeed([]),
+            resolveAvailable: () => Effect.succeed([]),
+          }),
+        ),
+        Layer.succeed(
+          ManagedProjectFolders.ManagedProjectFolders,
+          makeManagedProjectFolders({
+            scratchRoot: Effect.succeedNone,
+            namedProjectsRoot: process.cwd(),
+          }),
+        ),
+        Layer.succeed(
+          ServerEnvironment.ServerEnvironment,
+          makeServerEnvironment({
+            getDescriptor: Effect.succeed({
+              environmentId: EnvironmentId.make("compact-config-test"),
+              label: "Compact Config Test",
+              platform: { os: "linux", arch: "x64" },
+              serverVersion: "1.0.0",
+              capabilities: { repositoryIdentity: false },
             }),
-        }),
+          }),
+        ),
+        Layer.succeed(
+          EnvironmentAuth.EnvironmentAuth,
+          makeEnvironmentAuth({
+            getDescriptor: () =>
+              Effect.succeed({
+                policy: "loopback-browser",
+                bootstrapMethods: [],
+                sessionMethods: ["browser-session-cookie"],
+                sessionCookieName: "compact-config-session",
+              }),
+          }),
+        ),
       );
       const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
         ...WS_RPC_SERVER_OPTIONS,
@@ -5751,7 +7326,7 @@ it.effect(
         payload: { patch: { defaultAutoPull: true } },
         headers: Headers.empty,
       });
-      const [, legacyReplyValue] = yield* Queue.take(unaryReplies);
+      const legacyReplyValue = yield* takeSettingsUpdateReply(unaryReplies);
       const legacySettingsEvent = yield* Queue.take(legacyEvents);
       const compactSettingsEvent = yield* Queue.take(compactEvents);
       yield* server.write(0, { _tag: "Ack", requestId: legacyRequestId });
@@ -5768,7 +7343,7 @@ it.effect(
         },
         headers: Headers.empty,
       });
-      const [, compactReplyValue] = yield* Queue.take(unaryReplies);
+      const compactReplyValue = yield* takeSettingsUpdateReply(unaryReplies);
       const legacySettingsEvent2 = yield* Queue.take(legacyEvents);
       const compactSettingsEvent2 = yield* Queue.take(compactEvents);
       yield* server.write(0, { _tag: "Ack", requestId: legacyRequestId });
@@ -5799,7 +7374,7 @@ it.effect(
       assert.deepEqual(afterSecondPatch, legacySettingsEvent2.payload.settings);
 
       const legacyFirstReplyWire = JSON.stringify(
-        encodeServerSettingsUpdateResultJson(legacyReplyValue as never),
+        encodeServerSettingsUpdateResultJson(legacyReplyValue),
       );
       assert.isUndefined((JSON.parse(legacyFirstReplyWire) as Record<string, unknown>)._tag);
       assert.deepEqual(
@@ -5813,7 +7388,7 @@ it.effect(
       );
       assert.isUndefined((JSON.parse(legacyReplyWire) as Record<string, unknown>)._tag);
       const compactReplyWire = JSON.stringify(
-        encodeServerSettingsUpdateResultJson(compactReplyValue as never),
+        encodeServerSettingsUpdateResultJson(compactReplyValue),
       );
       assert.deepEqual(
         decodeServerSettingsUpdateResultJson(JSON.parse(compactReplyWire)),
@@ -5842,7 +7417,7 @@ it.effect(
         },
         headers: Headers.empty,
       });
-      const [, upsertReply] = yield* Queue.take(unaryReplies);
+      const upsertReply = yield* takeKeybindingReply(unaryReplies);
       const legacyKbEvent = yield* Queue.take(legacyEvents);
       const compactKbEvent = yield* Queue.take(compactEvents);
       yield* server.write(0, { _tag: "Ack", requestId: legacyRequestId });
@@ -5858,11 +7433,8 @@ it.effect(
       }
       assert.equal(compactKbEvent.payload.keybindings.length, 1);
       assert.equal(compactKbEvent.payload.overridesOnly, true);
-      assert.deepEqual(
-        (upsertReply as { readonly keybindings: unknown }).keybindings,
-        compactKbEvent.payload.keybindings,
-      );
-      assert.equal((upsertReply as { readonly overridesOnly?: boolean }).overridesOnly, true);
+      assert.deepEqual(upsertReply.keybindings, compactKbEvent.payload.keybindings);
+      assert.equal(upsertReply.overridesOnly, true);
       assert.equal(
         mergeWithDefaultKeybindings(compactKbEvent.payload.keybindings).length,
         DEFAULT_RESOLVED_KEYBINDINGS.length,
@@ -5909,16 +7481,7 @@ it.effect(
 
       yield* server.write(0, { _tag: "Interrupt", requestId: legacyRequestId, interruptors: [] });
       yield* server.write(0, { _tag: "Interrupt", requestId: compactRequestId, interruptors: [] });
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.fresh(layerConfigSources),
-          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
-        ),
-      ),
-      Effect.scoped,
-    ),
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
 it.effect(
@@ -5978,7 +7541,7 @@ it.effect(
         CompactConfigRpcError
       >();
       const unaryReplies = yield* Queue.unbounded<
-        readonly [string, unknown],
+        readonly [string, CompactConfigRpcSuccess],
         CompactConfigRpcError
       >();
       const missingRequestId = RpcMessage.RequestId("missing-digest-config");
@@ -5989,49 +7552,72 @@ it.effect(
       ]);
       const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
       const services = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(ExternalLauncher.ExternalLauncher)({
-          resolveAvailableEditors: () => Effect.succeed([]),
-          resolveSettledAvailableEditors: () => Effect.succeed([]),
-          resolveFileManagerRevealKind: () => Effect.undefined,
-          resolveSettledFileManagerRevealKind: () => Effect.undefined,
-        }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed(providers),
-          streamChanges: Stream.never,
-        }),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
-          resolveTargets: () => Effect.succeed([]),
-          resolveSettledTargets: () => Effect.succeed([]),
-        }),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({
-          resolve: () => Effect.succeed([]),
-          resolveAvailable: () => Effect.succeed([]),
-        }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          scratchRoot: Effect.succeedNone,
-          namedProjectsRoot: process.cwd(),
-        }),
-        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("digest-mismatch-test"),
-            label: "Digest Mismatch Test",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "1.0.0",
-            capabilities: { repositoryIdentity: false },
+        layerWsRpcTestDefaults,
+        Layer.succeed(
+          ExternalLauncher.ExternalLauncher,
+          makeExternalLauncher({
+            resolveAvailableEditors: () => Effect.succeed([]),
+            resolveSettledAvailableEditors: () => Effect.succeed([]),
+            resolveFileManagerRevealKind: () => Effect.undefined,
+            resolveSettledFileManagerRevealKind: () => Effect.undefined,
           }),
-        }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          getDescriptor: () =>
-            Effect.succeed({
-              policy: "loopback-browser",
-              bootstrapMethods: [],
-              sessionMethods: ["browser-session-cookie"],
-              sessionCookieName: "digest-mismatch-session",
+        ),
+        Layer.succeed(
+          ProviderRegistry.ProviderRegistry,
+          makeProviderRegistry({
+            getProviders: Effect.succeed(providers),
+            streamChanges: Stream.never,
+          }),
+        ),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          makeUsageLimitSources({ streamChanges: Stream.make([]) }),
+        ),
+        Layer.succeed(
+          RemoteOpenTargets.RemoteOpenTargets,
+          makeRemoteOpenTargets({
+            resolveTargets: () => Effect.succeed([]),
+            resolveSettledTargets: () => Effect.succeed([]),
+          }),
+        ),
+        Layer.succeed(
+          DirectEndpoints.DirectEndpoints,
+          makeDirectEndpoints({
+            resolve: () => Effect.succeed([]),
+            resolveAvailable: () => Effect.succeed([]),
+          }),
+        ),
+        Layer.succeed(
+          ManagedProjectFolders.ManagedProjectFolders,
+          makeManagedProjectFolders({
+            scratchRoot: Effect.succeedNone,
+            namedProjectsRoot: process.cwd(),
+          }),
+        ),
+        Layer.succeed(
+          ServerEnvironment.ServerEnvironment,
+          makeServerEnvironment({
+            getDescriptor: Effect.succeed({
+              environmentId: EnvironmentId.make("digest-mismatch-test"),
+              label: "Digest Mismatch Test",
+              platform: { os: "linux", arch: "x64" },
+              serverVersion: "1.0.0",
+              capabilities: { repositoryIdentity: false },
             }),
-        }),
+          }),
+        ),
+        Layer.succeed(
+          EnvironmentAuth.EnvironmentAuth,
+          makeEnvironmentAuth({
+            getDescriptor: () =>
+              Effect.succeed({
+                policy: "loopback-browser",
+                bootstrapMethods: [],
+                sessionMethods: ["browser-session-cookie"],
+                sessionCookieName: "digest-mismatch-session",
+              }),
+          }),
+        ),
       );
       const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
         ...WS_RPC_SERVER_OPTIONS,
@@ -6101,7 +7687,7 @@ it.effect(
         payload: { patch: { defaultAutoPull: true }, sparseResult: true },
         headers: Headers.empty,
       });
-      const [, missingUpdateReply] = yield* Queue.take(unaryReplies);
+      const missingUpdateReply = yield* takeSettingsUpdateReply(unaryReplies);
       const missingSettingsEvent = yield* Queue.take(missingEvents);
       const mismatchedSettingsEvent = yield* Queue.take(mismatchedEvents);
       yield* server.write(0, { _tag: "Ack", requestId: missingRequestId });
@@ -6118,7 +7704,7 @@ it.effect(
         },
         headers: Headers.empty,
       });
-      const [, mismatchedUpdateReply] = yield* Queue.take(unaryReplies);
+      const mismatchedUpdateReply = yield* takeSettingsUpdateReply(unaryReplies);
       const missingSettingsEvent2 = yield* Queue.take(missingEvents);
       const mismatchedSettingsEvent2 = yield* Queue.take(mismatchedEvents);
       yield* server.write(0, { _tag: "Ack", requestId: missingRequestId });
@@ -6130,10 +7716,10 @@ it.effect(
       assert.equal(mismatchedSettingsEvent2.type, "settingsUpdated");
 
       const missingReplyWire = JSON.parse(
-        JSON.stringify(encodeServerSettingsUpdateResultJson(missingUpdateReply as never)),
+        JSON.stringify(encodeServerSettingsUpdateResultJson(missingUpdateReply)),
       ) as Record<string, unknown>;
       const mismatchedReplyWire = JSON.parse(
-        JSON.stringify(encodeServerSettingsUpdateResultJson(mismatchedUpdateReply as never)),
+        JSON.stringify(encodeServerSettingsUpdateResultJson(mismatchedUpdateReply)),
       ) as Record<string, unknown>;
       assert.isUndefined(missingReplyWire._tag);
       assert.isUndefined(mismatchedReplyWire._tag);
@@ -6153,7 +7739,7 @@ it.effect(
         },
         headers: Headers.empty,
       });
-      const [, mismatchedUpsertReply] = yield* Queue.take(unaryReplies);
+      const upsertResult = yield* takeKeybindingReply(unaryReplies);
       const missingKbEvent = yield* Queue.take(missingEvents);
       const mismatchedKbEvent = yield* Queue.take(mismatchedEvents);
       yield* server.write(0, { _tag: "Ack", requestId: missingRequestId });
@@ -6174,10 +7760,6 @@ it.effect(
         mismatchedKbEvent.payload.keybindings.length,
         DEFAULT_RESOLVED_KEYBINDINGS.length,
       );
-      const upsertResult = mismatchedUpsertReply as {
-        readonly keybindings: ReadonlyArray<unknown>;
-        readonly overridesOnly?: boolean;
-      };
       assert.isUndefined(upsertResult.overridesOnly);
       assert.equal(upsertResult.keybindings.length, DEFAULT_RESOLVED_KEYBINDINGS.length);
 
@@ -6187,16 +7769,7 @@ it.effect(
         requestId: mismatchedRequestId,
         interruptors: [],
       });
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.fresh(layerConfigSources),
-          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
-        ),
-      ),
-      Effect.scoped,
-    ),
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
 const txCleanupTags = [
@@ -6507,42 +8080,34 @@ it.effect(
       const deletedThreadId = ThreadId.make("thread-targeted-deleted");
 
       const services = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          getThreadRecords: (requestedThreadId, fields, filter) =>
-            Effect.sync(() => {
-              recordCalls.push({ fields, filter });
-              return (
-                requestedThreadId === deletedThreadId
+        layerWsRpcTestDefaults,
+        Layer.succeed(
+          ThreadManagement.ThreadManagementService,
+          makeThreadManagementService({
+            getThreadRecords: (requestedThreadId, fields, filter) =>
+              Effect.sync(() => {
+                recordCalls.push({ fields, filter });
+                return requestedThreadId === deletedThreadId
                   ? {
                       ...fullProjection,
                       thread: { ...thread, id: deletedThreadId, deletedAt: now },
                     }
-                  : fullProjection
-              ) as never;
-            }),
-          getThreadSnapshotWindow: () =>
-            Effect.sync(() => {
-              snapshotWindowCalls += 1;
-              return {
-                schemaVersion: 1,
-                snapshotSequence: 1,
-                projection: fullProjection,
-                historyCursor: null,
-                hasMoreHistory: false,
-                latestLocalTurnOrdinal: null,
-              };
-            }),
-        }),
+                  : fullProjection;
+              }),
+            getThreadSnapshotWindow: () =>
+              Effect.sync(() => {
+                snapshotWindowCalls += 1;
+                return {
+                  schemaVersion: 1,
+                  snapshotSequence: 1,
+                  projection: fullProjection,
+                  historyCursor: null,
+                  hasMoreHistory: false,
+                  latestLocalTurnOrdinal: null,
+                };
+              }),
+          }),
+        ),
       );
       const client = yield* RpcTest.makeClient(txCleanupRpcs).pipe(
         Effect.provide(
@@ -6776,104 +8341,133 @@ it.effect(
         match: null,
       };
       const services = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(ExternalLauncher.ExternalLauncher)({
-          resolveAvailableEditors: () => Effect.succeed([]),
-          resolveFileManagerRevealKind: () => Effect.undefined,
-        }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed(providers),
-        }),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({
-          current: Effect.succeed([]),
-        }),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
-          resolveTargets: () => Effect.succeed([]),
-          resolveSettledTargets: () => Effect.succeed([]),
-        }),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({
-          resolve: () => Effect.succeed([]),
-        }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          scratchRoot: Effect.succeedNone,
-          namedProjectsRoot: "/unused",
-        }),
-        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("search-skills-test"),
-            label: "Search skills test",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "0.0.0",
-            capabilities: { repositoryIdentity: false },
+        layerWsRpcTestDefaults,
+        Layer.succeed(
+          ExternalLauncher.ExternalLauncher,
+          makeExternalLauncher({
+            resolveAvailableEditors: () => Effect.succeed([]),
+            resolveFileManagerRevealKind: () => Effect.undefined,
           }),
-        }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          getDescriptor: () =>
-            Effect.succeed({
-              policy: "loopback-browser",
-              bootstrapMethods: [],
-              sessionMethods: ["browser-session-cookie"],
-              sessionCookieName: "search-skills-session",
+        ),
+        Layer.succeed(
+          ProviderRegistry.ProviderRegistry,
+          makeProviderRegistry({
+            getProviders: Effect.succeed(providers),
+          }),
+        ),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          makeUsageLimitSources({
+            current: Effect.succeed([]),
+          }),
+        ),
+        Layer.succeed(
+          RemoteOpenTargets.RemoteOpenTargets,
+          makeRemoteOpenTargets({
+            resolveTargets: () => Effect.succeed([]),
+            resolveSettledTargets: () => Effect.succeed([]),
+          }),
+        ),
+        Layer.succeed(
+          DirectEndpoints.DirectEndpoints,
+          makeDirectEndpoints({
+            resolve: () => Effect.succeed([]),
+          }),
+        ),
+        Layer.succeed(
+          ManagedProjectFolders.ManagedProjectFolders,
+          makeManagedProjectFolders({
+            scratchRoot: Effect.succeedNone,
+            namedProjectsRoot: "/unused",
+          }),
+        ),
+        Layer.succeed(
+          ServerEnvironment.ServerEnvironment,
+          makeServerEnvironment({
+            getDescriptor: Effect.succeed({
+              environmentId: EnvironmentId.make("search-skills-test"),
+              label: "Search skills test",
+              platform: { os: "linux", arch: "x64" },
+              serverVersion: "0.0.0",
+              capabilities: { repositoryIdentity: false },
             }),
-        }),
-        Layer.mock(ProjectService.ProjectService)({
-          getById: (id) =>
-            Effect.succeedSome({
-              id,
-              title: "Search",
-              workspaceRoot: "/workspace/project-root",
-              defaultModelSelection: null,
-              scripts: [],
-              createdAt: "2026-11-05T00:00:00.000Z",
-              updatedAt: "2026-11-05T00:00:00.000Z",
-              deletedAt: null,
-            }),
-        }),
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          getThreadRecords: () =>
-            Effect.succeed({
-              thread: {
-                createdBy: "user",
-                creationSource: "web",
-                id: threadId,
-                projectId,
+          }),
+        ),
+        Layer.succeed(
+          EnvironmentAuth.EnvironmentAuth,
+          makeEnvironmentAuth({
+            getDescriptor: () =>
+              Effect.succeed({
+                policy: "loopback-browser",
+                bootstrapMethods: [],
+                sessionMethods: ["browser-session-cookie"],
+                sessionCookieName: "search-skills-session",
+              }),
+          }),
+        ),
+        Layer.succeed(
+          ProjectService.ProjectService,
+          makeProjectService({
+            getById: (id) =>
+              Effect.succeedSome({
+                id,
                 title: "Search",
-                providerInstanceId: defaultProviderId,
-                modelSelection: { instanceId: defaultProviderId, model: "claude-sonnet-4-5" },
-                runtimeMode: "full-access",
-                interactionMode: "default",
-                branch: null,
-                worktreePath,
-                activeProviderThreadId: null,
-                lineage: {
-                  parentThreadId: null,
-                  relationshipToParent: null,
-                  rootThreadId: threadId,
-                },
-                forkedFrom: null,
-                createdAt: now,
-                updatedAt: now,
-                archivedAt: null,
+                workspaceRoot: "/workspace/project-root",
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: "2026-11-05T00:00:00.000Z",
+                updatedAt: "2026-11-05T00:00:00.000Z",
                 deletedAt: null,
-                settledOverride: null,
-                settledAt: null,
-                lastVisitedAt: null,
-              },
-            } as never),
-          searchThread: (input) =>
-            Effect.sync(() => {
-              receivedSearchInputs.push(input);
-              return emptyResult;
-            }),
-          searchThreadStream: (input) =>
-            Stream.fromEffect(
+              }),
+          }),
+        ),
+        Layer.succeed(
+          ThreadManagement.ThreadManagementService,
+          makeThreadManagementService({
+            getThreadRecords: () =>
+              Effect.sync(() =>
+                makeEmptyThreadProjection({
+                  createdBy: "user",
+                  creationSource: "web",
+                  id: threadId,
+                  projectId,
+                  title: "Search",
+                  providerInstanceId: defaultProviderId,
+                  modelSelection: { instanceId: defaultProviderId, model: "claude-sonnet-4-5" },
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  branch: null,
+                  worktreePath,
+                  activeProviderThreadId: null,
+                  lineage: {
+                    parentThreadId: null,
+                    relationshipToParent: null,
+                    rootThreadId: threadId,
+                  },
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                  archivedAt: null,
+                  deletedAt: null,
+                  settledOverride: null,
+                  settledAt: null,
+                  lastVisitedAt: null,
+                }),
+              ),
+            searchThread: (input) =>
               Effect.sync(() => {
-                receivedStreamInputs.push(input);
+                receivedSearchInputs.push(input);
                 return emptyResult;
               }),
-            ),
-        }),
+            searchThreadStream: (input) =>
+              Stream.fromEffect(
+                Effect.sync(() => {
+                  receivedStreamInputs.push(input);
+                  return emptyResult;
+                }),
+              ),
+          }),
+        ),
       );
       const client = yield* RpcTest.makeClient(txCleanupRpcs).pipe(
         Effect.provide(
@@ -6972,28 +8566,22 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
     };
     let includeRefsDigest = true;
     const services = Layer.mergeAll(
-      layerUnusedConfigRpcServices,
-      Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
-        refreshStatus: (cwd, options) =>
-          Effect.sync(() => {
-            calls.push({
-              cwd,
-              ...(options?.localOnly === undefined ? {} : { localOnly: options.localOnly }),
-            });
-            if (includeRefsDigest) return fullStatus;
-            const { refsDigest: _refsDigest, ...withoutDigest } = fullStatus;
-            return withoutDigest;
-          }),
-      }),
-      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      layerWsRpcTestDefaults,
+      Layer.succeed(
+        VcsStatusBroadcaster.VcsStatusBroadcaster,
+        makeVcsStatusBroadcaster({
+          refreshStatus: (cwd, options) =>
+            Effect.sync(() => {
+              calls.push({
+                cwd,
+                ...(options?.localOnly === undefined ? {} : { localOnly: options.localOnly }),
+              });
+              if (includeRefsDigest) return fullStatus;
+              const { refsDigest: _refsDigest, ...withoutDigest } = fullStatus;
+              return withoutDigest;
+            }),
+        }),
+      ),
     );
     const client = yield* RpcTest.makeClient(vcsRefreshStatusRpcs).pipe(
       Effect.provide(
