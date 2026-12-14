@@ -8,8 +8,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type {
@@ -19,6 +21,7 @@ import type {
 } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { ServerSettings } from "@t3tools/contracts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
 
@@ -200,6 +203,7 @@ const sshAliasHost = {
 } as SourceControlProvider["Service"];
 
 function makeService(input: {
+  readonly baseDir?: string;
   readonly settings?: ServerSettings;
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly providers: ReadonlyArray<PullRequestProviderApi>;
@@ -215,6 +219,9 @@ function makeService(input: {
     Layer.build(
       Layer.mergeAll(
         NodeCrypto.layer,
+        ServerConfig.layerTest(process.cwd(), input.baseDir ?? { prefix: "pr-service-test-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
         Layer.mock(ServerSettingsService.ServerSettingsService)({
           getSettings: Effect.succeed(input.settings ?? DEFAULT_SERVER_SETTINGS),
         }),
@@ -359,6 +366,78 @@ it.effect(
     }),
 );
 
+it.effect("excludes the No project scratch folder from workspace pull request listings", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "pr-scratch-test-" }),
+    );
+    const realBaseDir = path.join(tmp, "t3-home-real");
+    const linkedBaseDir = path.join(tmp, "t3-home-link");
+    yield* fileSystem.makeDirectory(realBaseDir, { recursive: true });
+    yield* fileSystem.symlink(realBaseDir, linkedBaseDir);
+    // `scratch` does not exist yet at startup, while the shell stores the canonical spelling.
+    const scratchRoot = path.join(realBaseDir, "scratch");
+    const scratchRepo = path.join(scratchRoot, "2026-11-08-thread");
+
+    const identityOf = (repository: string) =>
+      project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
+    const listedRepositories: Array<string> = [];
+    const service = yield* makeService({
+      baseDir: linkedBaseDir,
+      projects: [
+        project({
+          id: "p-app",
+          title: "app",
+          workspaceRoot: "/work/app",
+          repository: "acme/app",
+          host: "github.example.test",
+        }),
+        {
+          ...project({ id: "p-scratch", title: "No project", workspaceRoot: scratchRoot }),
+          trackedFolders: [{ name: "2026-11-08-thread", path: scratchRepo, discovered: true }],
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          readsPublicHostWithoutCheckout: true,
+          listChangeRequests: ({ repository }) =>
+            Effect.sync(() => {
+              listedRepositories.push(repository);
+              return {
+                items: [changeRequest(repository === "acme/app" ? 1 : 99, "2026-07-02T00:00:00Z")],
+                truncated: false,
+                continues: false,
+              };
+            }),
+          getChangeRequest: ({ number }) => Effect.succeed(hostedChangeRequest(`Body ${number}`)),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(cwd === scratchRepo ? identityOf("pingdotgg/t3code") : null),
+    });
+
+    const result = yield* service.list({ state: "open" });
+    assert.deepStrictEqual(listedRepositories, ["acme/app"]);
+    assert.deepStrictEqual(
+      result.entries.map(
+        ({ projectId, repository, number }) => `${projectId} ${repository}#${number}`,
+      ),
+      ["p-app acme/app#1"],
+    );
+    assert.isFalse(yield* service.servesProject("p-scratch" as ProjectId));
+
+    // No project is on github.com, so this read must use the public-host fallback.
+    const detail = yield* service.detail({
+      projectId: "p-scratch" as ProjectId,
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number: 49009,
+    });
+    assert.strictEqual(detail.body, "Body 49009");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
