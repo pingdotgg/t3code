@@ -27,6 +27,7 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
+import { useManualSteps } from "../state/manualSteps";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -43,6 +44,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
 });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
+vi.mock("../state/manualSteps", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
@@ -667,6 +669,42 @@ it("keeps persistent automation failures reachable without a details column", as
   const repairs = screen.getByRole("region", { name: "Automation could not fix these problems" });
   await userEvent.click(repairs.getByText(/Background upload failed/));
   await expect.element(repairs.getByRole("button", { name: "Thread 0" })).toBeVisible();
+});
+
+it("keeps system items reachable without a details column", async () => {
+  using stack = new DisposableStack();
+  stack.defer(() => vi.mocked(useManualSteps).mockReset());
+  vi.mocked(useProjects).mockReturnValue([project("active")]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  vi.mocked(useManualSteps).mockReturnValue({
+    state: {
+      view: { status: "not-connected" },
+      refreshing: false,
+      memoryStarvations: [
+        {
+          environmentId: EnvironmentId.make("local"),
+          machine: "Mac",
+          since: "2024-01-01T04:05:00.000Z",
+          latestAt: "2024-01-01T05:10:00.000Z",
+          shortage: { kind: "pressure", totalBytes: 24 * 1024 ** 3, pressure: "warn" },
+          holder: null,
+        },
+      ],
+    },
+    refresh: () => {},
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar
+        routeReveal={{ observedKey: null, pendingKey: null, widenedKey: null }}
+        needsYouPanelTarget={null}
+      />
+    </SidebarProvider>,
+    { router: "/" },
+  );
+  await expect
+    .element(screen.getByRole("link", { name: "Open scheduled tasks on Mac" }))
+    .toBeVisible();
 });
 
 describe("sidebar filter menu", () => {

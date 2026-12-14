@@ -5489,19 +5489,30 @@ export default function Sidebar({
                       repairGroups.length > 0 ? (
                         <AutomationRepairRows groups={repairGroups} onOpen={navigateToThread} />
                       ) : null;
-                    if (needsYouPanelTarget === null && (needsYouThreads.length > 0 || repairs)) {
+                    const systemCount = operatorBlockers.blockers.length;
+                    const needsYouNowCount = needsYouNowThreads.length + systemCount;
+                    if (
+                      needsYouPanelTarget === null &&
+                      (needsYouThreads.length > 0 || repairs || systemCount > 0)
+                    ) {
                       items.push(
-                        ...(needsYouNowThreads.length > 0
+                        ...(needsYouNowCount > 0
                           ? [
                               <SidebarNeedsYouHeader
                                 key="needs-you-header"
-                                count={needsYouNowThreads.length}
+                                count={needsYouNowCount}
                               />,
                               ...needsYouNowThreads.map((thread) =>
                                 renderThreadRow(thread, "needs-you"),
                               ),
                             ]
                           : []),
+                        <li key="needs-you-system" role="none">
+                          <SidebarNeedsYouSystemGroup
+                            selection={operatorBlockers}
+                            onSignIn={signInWalk.start}
+                          />
+                        </li>,
                         ...(needsYouLaterThreads.length > 0
                           ? [
                               <SidebarNeedsYouLaterHeader
