@@ -2,17 +2,6 @@ import type * as Electron from "electron";
 
 import { holdBackgroundThrottlingOff } from "../window/backgroundThrottling.ts";
 
-type DrivenGuest = Pick<
-  Electron.WebContents,
-  | "id"
-  | "hostWebContents"
-  | "once"
-  | "off"
-  | "isDestroyed"
-  | "getBackgroundThrottling"
-  | "setBackgroundThrottling"
->;
-
 const drivenGuests = new Map<number, () => void>();
 
 /**
@@ -21,7 +10,7 @@ const drivenGuests = new Map<number, () => void>();
  * that paints it stay unthrottled while the agent drives it. macOS keeps drawing them.
  */
 export function keepDrivenGuestPainting(
-  guest: DrivenGuest,
+  guest: Electron.WebContents,
   driven: boolean,
   platform: NodeJS.Platform,
 ): void {
