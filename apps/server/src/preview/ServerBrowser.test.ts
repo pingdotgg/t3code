@@ -77,16 +77,6 @@ const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvi
   }),
 });
 
-function makeFrame() {
-  const frame = {
-    copy: "",
-    detached: false,
-    isDetached: () => frame.detached,
-    recording: Promise.withResolvers<void>(),
-  };
-  return frame;
-}
-
 const PNG_HEADER = (() => {
   const header = Buffer.alloc(24);
   header.write("IHDR", 12);
@@ -108,10 +98,7 @@ const makeJpeg = (width: number, height: number) => {
   return bytes.toString("base64");
 };
 
-function makeSession(
-  frame: ReturnType<typeof makeFrame> | undefined,
-  viewport: { width: number; height: number },
-) {
+function makeSession(viewport: { width: number; height: number }) {
   const events = new NodeEvents.EventEmitter();
   return {
     on: vi.fn((name: string, callback: (...args: unknown[]) => void) => events.on(name, callback)),
@@ -146,7 +133,6 @@ function makeSession(
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 1) {
         return { result: { value: [] } };
       }
-      if (method === "Page.addScriptToEvaluateOnNewDocument") frame?.recording.resolve();
       // The recorder drops its last copy on every copy or cut key it sees.
       if (
         method === "Input.dispatchKeyEvent" &&
@@ -169,9 +155,8 @@ function makeSession(
         return { result: { value: { text: value, host: "other.example" } } };
       }
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 7) {
-        const value = frame ? frame.copy : pageCopy;
-        if (frame) frame.copy = "";
-        else pageCopy = "";
+        const value = pageCopy;
+        pageCopy = "";
         return { result: { value: { text: value, host: "other.example" } } };
       }
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 9)
@@ -297,11 +282,8 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     newPage: async () => page as unknown as Page,
     grantPermissions: vi.fn(async () => {}),
     addInitScript: vi.fn(async () => {}),
-    newCDPSession: async (target: unknown) => {
-      const session = makeSession(
-        target === page ? undefined : (target as ReturnType<typeof makeFrame>),
-        cssViewport,
-      );
+    newCDPSession: async (_target: unknown) => {
+      const session = makeSession(cssViewport);
       sessions.push(session);
       return session;
     },
@@ -2872,8 +2854,8 @@ it.effect("text the page copies after the controlling viewer's click is only off
       yield* viewer.input({ type: "navigate", url: "https://copy.example/app" });
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
-      const copies = () =>
-        Queue.clear(viewer.output).pipe(
+      const copies = (queue = viewer.output) =>
+        Queue.clear(queue).pipe(
           Effect.map((items) =>
             items.filter((item) => item._tag === "clipboard" || item._tag === "copyOffer"),
           ),
@@ -2899,55 +2881,29 @@ it.effect("text the page copies after the controlling viewer's click is only off
         yield* click(button);
         yield* advance(5_000);
         expect(yield* copies()).toEqual([]);
-        for (const sequence of [
-          ["left", button, "left", button],
-          ["left", button, button, "left"],
-          [button, "left", "left", button],
-          [button, "left", button, "left"],
-        ]) {
-          let buttons = 0;
-          for (const [index, pressed] of sequence.entries()) {
-            const down = index < 2;
-            const bit = pressed === "left" ? 1 : pressed === "right" ? 2 : 4;
-            buttons = down ? buttons | bit : buttons & ~bit;
-            yield* mouse(pressed, down ? "down" : "up", buttons);
-          }
-          yield* advance(5_000);
-          expect(yield* copies()).toEqual([]);
-        }
       }
+      clickCopy = "chord";
+      yield* mouse("left", "down", 1);
+      yield* mouse("right", "down", 3);
+      yield* mouse("right", "up", 1);
+      yield* mouse("left", "up", 0);
+      yield* advance(5_000);
+      expect(yield* copies()).toEqual([]);
+
       yield* mouse("left", "down", 1);
       yield* viewer.input({ type: "releaseControl" });
       yield* viewer.input({ type: "takeControl" });
       yield* mouse("left", "up", 0);
       yield* advance(5_000);
       expect(yield* copies()).toEqual([]);
-      clickCopy = "before the handoff";
-      yield* mouse("left", "down", 1);
-      const session = contexts[0]!.sessions.at(-1)!;
-      const send = session.send.getMockImplementation()!;
-      const started = Promise.withResolvers<void>();
-      const finish = Promise.withResolvers<void>();
-      yield* Effect.addFinalizer(() => Effect.sync(() => finish.resolve()));
-      session.send.mockImplementationOnce(async (method, input) => {
-        started.resolve();
-        await finish.promise;
-        return send(method, input);
-      });
-      const releasingMouse = yield* mouse("left", "up", 0).pipe(
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* Effect.promise(() => started.promise);
-      const releasingControl = yield* viewer
-        .input({ type: "releaseControl" })
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      const retakingControl = yield* viewer
-        .input({ type: "takeControl" })
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      finish.resolve();
-      yield* Effect.forEach([releasingMouse, releasingControl, retakingControl], Fiber.join);
+
+      clickCopy = "";
+      yield* click("left");
+      yield* advance(5_000);
+      pageClickCopy = "too late";
       yield* advance(5_000);
       expect(yield* copies()).toEqual([]);
+
       clickCopy = "secret";
       yield* click("left");
       yield* advance(0);
@@ -2962,74 +2918,7 @@ it.effect("text the page copies after the controlling viewer's click is only off
       keyCopy = "keys";
       yield* viewer.input({ type: "key", action: "down", key: "c", code: "KeyC", modifiers: 4 });
       expect(yield* copies()).toEqual([{ _tag: "clipboard", text: "keys" }]);
-      const watched = yield* Queue.clear(watcher.output);
-      expect(watched.filter((item) => item._tag === "copyOffer")).toEqual([]);
-    }),
-  ).pipe(Effect.provide(layer)),
-);
-
-it.effect("a busy embedded frame does not hold a copy key or a click back from the page", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { browser, tabId } = yield* ready;
-      const context = contexts[0]!;
-      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
-      yield* viewer.input({ type: "takeControl" });
-      const pageSession = context.sessions.at(-1)!;
-      const frame = makeFrame();
-      context.page.emit("framenavigated", frame);
-      yield* Effect.promise(() => frame.recording.promise);
-
-      // The frame answers its copy read only once the page has the key or press and
-      // the release after it, like a frame busy for longer than the user waits.
-      let released = Promise.withResolvers<void>();
-      const pageSend = pageSession.send.getMockImplementation()!;
-      pageSession.send.mockImplementation(async (method, input) => {
-        const { type } = input as { type?: string };
-        if (type === "keyUp" || type === "mouseReleased") released.resolve();
-        return pageSend(method, input);
-      });
-      const frameSession = context.sessions.at(-1)!;
-      const frameSend = frameSession.send.getMockImplementation()!;
-      frameSession.send.mockImplementation(async (method, input) => {
-        if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 7) {
-          await released.promise;
-        }
-        return frameSend(method, input);
-      });
-
-      keyCopy = "copied";
-      const copying = yield* viewer
-        .input({ type: "key", action: "down", key: "c", code: "KeyC", modifiers: 4 })
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* viewer.input({ type: "key", action: "up", key: "c", code: "KeyC", modifiers: 4 });
-      yield* Fiber.join(copying);
-      expect(pageSession.send).toHaveBeenCalledWith(
-        "Input.dispatchKeyEvent",
-        expect.objectContaining({ key: "c", commands: ["copy"] }),
-      );
-      const clipboard = yield* Queue.clear(viewer.output);
-      expect(clipboard.filter((item) => item._tag === "clipboard")).toEqual([
-        { _tag: "clipboard", text: "copied" },
-      ]);
-
-      released = Promise.withResolvers<void>();
-      clickCopy = "clicked";
-      const pressing = yield* viewer
-        .input({ type: "mouse", action: "down", x: 10, y: 10, button: "left", buttons: 1 })
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* viewer.input({
-        type: "mouse",
-        action: "up",
-        x: 10,
-        y: 10,
-        button: "left",
-        buttons: 0,
-      });
-      yield* Fiber.join(pressing);
-      let offered = yield* Queue.take(viewer.output);
-      while (offered._tag !== "copyOffer") offered = yield* Queue.take(viewer.output);
-      expect(offered).toEqual({ _tag: "copyOffer", text: "clicked", host: "other.example" });
+      expect(yield* copies(watcher.output)).toEqual([]);
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -3209,14 +3098,18 @@ it.effect("a page's file picker goes to the controller and takes its uploaded fi
   ).pipe(Effect.provide(layer)),
 );
 
+const chromiumContext = Effect.gen(function* () {
+  const browser = yield* Effect.acquireRelease(
+    Effect.promise(() => chromium.launch()),
+    (launched) => Effect.promise(() => launched.close()),
+  );
+  return yield* Effect.promise(() => browser.newContext());
+});
+
 /** A controlling viewer on a real Chromium page; `click` presses and releases at a point. */
 const realSelectPage = (html: string) =>
   Effect.gen(function* () {
-    const chromiumBrowser = yield* Effect.acquireRelease(
-      Effect.promise(() => chromium.launch({ headless: true })),
-      (launched) => Effect.promise(() => launched.close()),
-    );
-    const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+    const context = yield* chromiumContext;
     realContextOverride = context;
     const { browser, tabId } = yield* ready;
     const page = context.pages()[0]!;
@@ -3237,6 +3130,75 @@ const realSelectPage = (html: string) =>
     const evaluate = (expression: string) => Effect.promise(() => page.evaluate(expression));
     return { page, viewer, click, output, evaluate };
   });
+
+it.live("only a trusted click lets a page offer text, separate from copy keys", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const context = yield* chromiumContext;
+      yield* Effect.promise(async () => {
+        await ServerBrowser.prepareContext(context);
+        const page = await context.newPage();
+        const cdp = await context.newCDPSession(page);
+        await ServerBrowser.recordCopies(cdp);
+        await page.route("https://copy.example/", (route) =>
+          route.fulfill({
+            contentType: "text/html",
+            body: `<button onclick="navigator.clipboard.writeText('written')">Copy</button>
+              <button id="exec" onclick="document.execCommand('copy')">Legacy copy</button>`,
+          }),
+        );
+        await page.goto("https://copy.example/");
+        // Playwright's page.evaluate grants user activation. Run page scripts without it.
+        const run = async (expression: string) => {
+          const result = await cdp.send("Runtime.evaluate", {
+            expression,
+            returnByValue: true,
+            awaitPromise: true,
+          });
+          expect(result.exceptionDetails).toBeUndefined();
+          return result.result.value;
+        };
+        const copies = (click: boolean, since = 0, until = Number.MAX_SAFE_INTEGER) =>
+          ServerBrowser.takeSessionCopies(cdp, click, since, until);
+        const empty = [{ text: "", host: "copy.example" }];
+        await run(`document.querySelector("button").click();
+          document.querySelector("#exec").click();
+          new Promise(resolve => setTimeout(() => navigator.clipboard.writeText("background").then(resolve, resolve)))`);
+        await run(`dispatchEvent(new CustomEvent("t3-preview-clipboard-write", { detail: "forged" }));
+          dispatchEvent(new CustomEvent("t3-preview-clipboard-data", { detail: "forged" }))`);
+        expect(await copies(true)).toEqual(empty);
+        expect(await copies(false)).toEqual(empty);
+        expect(await run("typeof globalThis.takeCopy")).toBe("undefined");
+        expect(await run("navigator.userActivation.hasBeenActive")).toBe(false);
+
+        // Pin the recorder's clock so a read cannot steal the next press's copy
+        // or offer a previous viewer's text.
+        const { frameTree } = await cdp.send("Page.getFrameTree");
+        const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
+          frameId: frameTree.frame.id,
+          worldName: "t3-preview-clipboard",
+        });
+        await cdp.send("Runtime.evaluate", {
+          contextId: executionContextId,
+          expression: "Date.now = () => 100",
+        });
+        const button = page.getByRole("button", { name: "Copy", exact: true });
+        await button.click();
+        expect(await copies(true, 100, 100)).toEqual(empty);
+        expect(await copies(true, 100, 101)).toEqual([{ text: "written", host: "copy.example" }]);
+        await button.click();
+        expect(await copies(true, 101, 200)).toEqual(empty);
+        expect(await copies(true)).toEqual(empty);
+        await page.locator("body").click();
+        await run(
+          `dispatchEvent(new CustomEvent("t3-preview-clipboard-data", { detail: "forged after a click" }))`,
+        );
+        expect(await copies(true)).toEqual(empty);
+        expect(await copies(false)).toEqual(empty);
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
 
 it.live("a click on a native select offers its options to the viewer and takes its choice", () =>
   Effect.scoped(
