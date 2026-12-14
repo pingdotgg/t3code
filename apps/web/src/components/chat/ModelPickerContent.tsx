@@ -195,12 +195,13 @@ const LIST_CHROME_UNITS = 13.5;
 const DOCKED_ROW_STEP_UNITS = 9;
 // Two-line sub-provider headers are ~14px taller than a standard model row.
 const DOCKED_SUB_PROVIDER_HEADER_EXTRA_UNITS = 3.5;
-// py-1.5 (3 units) minus one trailing separator (0.5) plus 0.25 rounding buffer.
+// 6px top/bottom content padding (3 units) minus one trailing separator (0.5) plus 0.25 rounding buffer.
 const DOCKED_LIST_FIT_CHROME_UNITS = 2.75;
-const DOCKED_LIST_SCROLLING_CHROME_UNITS = 1.5;
 const DOCKED_LIST_MAX_ROWS = 6;
 const DOCKED_LIST_MAX_UNITS =
-  DOCKED_LIST_MAX_ROWS * DOCKED_ROW_STEP_UNITS + DOCKED_LIST_SCROLLING_CHROME_UNITS;
+  DOCKED_LIST_MAX_ROWS * DOCKED_ROW_STEP_UNITS + DOCKED_LIST_FIT_CHROME_UNITS;
+// Keep vertical padding on LegendList's content container so its measured contentLength matches scrollHeight.
+const MODEL_LIST_CONTENT_STYLE = { paddingTop: 6, paddingBottom: 6 } as const;
 
 function ModelListSeparator() {
   return <div className="h-0.5" />;
@@ -332,9 +333,9 @@ function ModelPickerList({
   const updateScrollFades = () => {
     const metrics = listRef.current?.getState();
     if (!metrics) return;
-    const top = !metrics.isAtStart;
-    const bottom = !metrics.isAtEnd;
-    const overflows = top || bottom || metrics.contentLength > metrics.scrollLength + 1;
+    const overflows = metrics.scrollLength > 0 && metrics.contentLength > metrics.scrollLength + 1;
+    const top = overflows && !metrics.isAtStart;
+    const bottom = overflows && !metrics.isAtEnd;
     setScrollState((current) =>
       current.top === top && current.bottom === bottom && current.overflows === overflows
         ? current
@@ -363,13 +364,14 @@ function ModelPickerList({
           estimatedItemSize={estimatedItemSize}
           drawDistance={480}
           recycleItems
+          contentContainerStyle={MODEL_LIST_CONTENT_STYLE}
           contentContainerClassName={scrollState.overflows ? "ps-2 pe-1" : "px-2"}
           ItemSeparatorComponent={ModelListSeparator}
           onLayout={updateScrollFades}
           onScroll={updateScrollFades}
           onReady={updateScrollFades}
           className={cn(
-            "h-full overflow-x-hidden overscroll-y-contain py-1.5 [&::-webkit-scrollbar-track]:my-1.5",
+            "h-full overflow-x-hidden overscroll-y-contain [&::-webkit-scrollbar-track]:my-1.5",
             scrollState.overflows && "scrollbar-gutter-stable",
             getVirtualizedScrollFadeClassName({
               top: scrollState.top,
