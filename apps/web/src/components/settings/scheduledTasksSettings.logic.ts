@@ -24,6 +24,7 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-react";
 
@@ -41,17 +42,9 @@ import {
 
 import type { ResolvedSettingsScope } from "./settingsScope";
 
-const weekdayFormatters = new Map<string, Intl.DateTimeFormat>();
-
 /** Abbreviated weekday name, 0 = Sunday. */
 export function weekdayShortLabel(day: number, locale: string = getActiveLocale()): string {
-  let formatter = weekdayFormatters.get(locale);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
-    weekdayFormatters.set(locale, formatter);
-  }
-  // 2024-01-07 was a Sunday.
-  return formatter.format(new Date(Date.UTC(2024, 0, 7 + day)));
+  return sharedWeekdayShortLabel(day, locale);
 }
 
 export function scheduleLabel(
