@@ -257,12 +257,19 @@ export function partitionThreadList<T extends PartitionableThread>(
       snoozed: isSnoozed,
       settled: isSettled,
       pinned: isPinned,
-      working: !isSnoozed && !isSettled && !isPinned && workingShelfEnabled && checkWorking(thread),
+      // A group stays in place while its members work, so its threads never wait in Working.
+      working:
+        !isSnoozed &&
+        !isSettled &&
+        !isPinned &&
+        workingShelfEnabled &&
+        !thread.group &&
+        checkWorking(thread),
     });
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
-  placePinnedGroups(pinned, active, working);
+  placePinnedGroups(pinned, active);
   const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
   const activeThreads = adjacentGroupMembers(
     input.sortActiveBySend
