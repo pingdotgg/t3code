@@ -23480,10 +23480,5 @@
   ],
   "f413d30365e4c579": ["Até ", ["percent"], "% do seu limite semanal"],
   "82434a29a0f08eaf": ["Até ", ["percent"], "% do seu limite ", ["limit"]],
-  "ac3475d8f90ac9a0": [
-    ["labels"],
-    " usaram ",
-    ["percent"],
-    "% deste limite, exibidos em tom mais claro."
-  ]
+  "28431d9a227b5874": [["labels"], " usou ", ["percent"], "%"]
 }

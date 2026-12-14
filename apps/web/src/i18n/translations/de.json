@@ -23542,10 +23542,5 @@
   "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."],
   "f413d30365e4c579": ["Bis zu ", ["percent"], "% deines Wochenlimits"],
   "82434a29a0f08eaf": ["Bis zu ", ["percent"], "% deines ", ["limit"], "-Limits"],
-  "ac3475d8f90ac9a0": [
-    ["labels"],
-    " haben ",
-    ["percent"],
-    "% davon verbraucht, heller dargestellt."
-  ]
+  "28431d9a227b5874": [["labels"], " hat ", ["percent"], "% verbraucht"]
 }

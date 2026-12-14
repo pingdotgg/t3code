@@ -957,7 +957,9 @@ export function sharedUsage(
   const sharing = windows.filter((other) => other.share?.ofWindowId === window.id);
   const used = sharing.reduce((sum, other) => sum + (other.share?.usedPercent ?? 0), 0);
   const percent = Math.min(Math.round(used), 100 - remainingPercent(window));
-  return percent > 0 ? { percent, labels: sharing.map((other) => other.label) } : null;
+  // "Weekly · Fable" reads as "Fable" under Weekly.
+  const labels = sharing.map((other) => other.label.replace(`${window.label} · `, ""));
+  return percent > 0 ? { percent, labels } : null;
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {

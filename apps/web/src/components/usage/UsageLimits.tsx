@@ -24,7 +24,6 @@ import { Fragment, useLayoutEffect, useState } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
-import { cn } from "../../lib/utils";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -127,12 +126,10 @@ function usePaceMark(timeLeft: number | null) {
 function WindowBar({
   color,
   window,
-  shared,
   now,
 }: {
   readonly color: string;
   readonly window: ServerProviderUsageWindow;
-  readonly shared: ReturnType<typeof sharedUsage>;
   readonly now: number;
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
@@ -141,8 +138,6 @@ function WindowBar({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
-  // The shared part is the end of what is used, or sits right after what is left.
-  const solid = showUsed ? displayed - (shared?.percent ?? 0) : displayed;
   const timeLeft = paceRemainingPercent(window, now);
   const [barRef, paceMark] = usePaceMark(
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
@@ -168,17 +163,13 @@ function WindowBar({
         ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
         : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
 
-  const sharedNote = shared
-    ? gt`${{ labels: shared.labels.join(", ") }} used ${{ percent: shared.percent }}% of this, shown lighter.`
-    : null;
-
   return (
     <SharedTooltipTrigger
       render={
         <div
           ref={barRef}
           role="img"
-          aria-label={sharedNote ? `${summary}. ${sharedNote}` : summary}
+          aria-label={summary}
           tabIndex={0}
           className="relative h-6 cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         />
@@ -200,7 +191,6 @@ function WindowBar({
                 <T>The line is where even spending would be.</T>
               </span>
             ) : null}
-            {sharedNote ? <span className="text-muted-foreground">{sharedNote}</span> : null}
             {resetsAt ? (
               <span className="text-muted-foreground">
                 {resetsIn
@@ -215,24 +205,10 @@ function WindowBar({
       {/* Clip both layers so the gap exposes even a translucent composer surface. */}
       <div className="absolute inset-0" style={paceMark?.gap}>
         <div className="absolute inset-x-0 inset-y-1.5 rounded-full bg-muted" />
-        {solid > 0 ? (
+        {displayed > 0 ? (
           <div
-            className={cn(
-              "absolute inset-y-1.5 left-0",
-              shared ? "rounded-l-full" : "rounded-full",
-              // A window drawing from a shared limit takes the tint of its part of that limit.
-              window.share && "opacity-40",
-            )}
-            style={{ width: `${solid}%`, backgroundColor: color }}
-          />
-        ) : null}
-        {shared ? (
-          <div
-            className={cn(
-              "absolute inset-y-1.5 opacity-40",
-              solid > 0 ? "rounded-r-full" : "rounded-full",
-            )}
-            style={{ left: `${solid}%`, width: `${shared.percent}%`, backgroundColor: color }}
+            className="absolute inset-y-1.5 left-0 rounded-full"
+            style={{ width: `${displayed}%`, backgroundColor: color }}
           />
         ) : null}
       </div>
@@ -274,7 +250,10 @@ export function LimitWindows({
     >
       {windows.map((window) => {
         const pace = paceOf(window, now);
-        const shareSummary = usageShareSummary(window.share, windows, m);
+        const shared = sharedUsage(window, windows);
+        const shareNote = shared
+          ? gt`${{ labels: shared.labels.join(", ") }} used ${{ percent: shared.percent }}%`
+          : usageShareSummary(window.share, windows, m);
         const resetsIn = formatResetsIn(window, now, m);
         return (
           <Fragment key={window.id}>
@@ -286,19 +265,14 @@ export function LimitWindows({
                   : gt`${{ remaining: remainingPercent(window) }}% left`}
               </span>
             </span>
-            <WindowBar
-              color={color}
-              window={window}
-              shared={sharedUsage(window, windows)}
-              now={now}
-            />
+            <WindowBar color={color} window={window} now={now} />
             <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               {pace ? <PaceIcon pace={pace} /> : null}
               <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
             </span>
-            {shareSummary ? (
+            {shareNote ? (
               <span className="col-span-full -mt-1 text-2xs text-muted-foreground">
-                {shareSummary}
+                {shareNote}
               </span>
             ) : null}
           </Fragment>
