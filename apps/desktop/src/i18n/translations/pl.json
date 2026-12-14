@@ -1,211 +1,165 @@
 {
-  "64e0499bb84f2dbc": "Podaj główny adres URL działającego serwera deweloperskiego T3 Code na tym urządzeniu, w sieci LAN lub w sieci Tailscale.",
+  "024fa02793c1b71e": "Cue couldn't start",
+  "0af704cd65240054": "Cue couldn't start{reason}. Reinstall the latest version, and if that doesn't help, send us the log at {logDir}.\n\nStep: {stage}",
+  "2ea77d179483642d": "Cue couldn't start{reason}. Reinstall the latest version, and if that doesn't help, send us the log.\n\nStep: {stage}",
+  "166aaf06fd5021ce": "Ten katalog domowy Cue jest niedostępny",
+  "0432a1d84a0b9b8a": "Enter the root URL of a running Cue development server on this device, your LAN or your tailnet.",
   "be9c862bf6362cf6": "Podaj pełną ścieżkę do folderu kompilacji z plikiem index.html.",
   "2fcf62b16083c240": "Nie udało się zapisać wyboru interfejsu",
   "e65bbe9fcd576a10": "OK",
   "0d4569fb5cff90e0": "Sprawdzanie, czy jest nowsza wersja…",
-  "be924a534cb8ecc5": [
-    "Wersja ",
-    [
-      "version"
-    ],
-    " jest dostępna. Może zawierać poprawkę."
+  "be924a534cb8ecc5": ["Wersja ", ["version"], " jest dostępna. Może zawierać poprawkę."],
+  "72dea87608e4858d": ["Zaktualizuj do wersji ", ["version"]],
+  "c8c46d877ff28657": [
+    "Pobieranie wersji ",
+    ["version"],
+    ". Cue uruchomi się ponownie po zakończeniu pobierania."
   ],
-  "72dea87608e4858d": [
-    "Zaktualizuj do wersji ",
-    [
-      "version"
-    ]
+  "323b3dd40a1998b3": [
+    "Pobieranie wersji ",
+    ["version"],
+    " (",
+    ["percent"],
+    "%). Cue uruchomi się ponownie po zakończeniu pobierania."
   ],
   "bf2b26aeee1552f1": [
     "Wersja ",
-    [
-      "version"
-    ],
+    ["version"],
     " działała poprawnie na tym komputerze. Pobierz ją i zainstaluj, aby przywrócić starszą wersję."
   ],
-  "518893f91e445430": [
-    "Pobierz wersję ",
-    [
-      "version"
-    ]
-  ],
+  "518893f91e445430": ["Pobierz wersję ", ["version"]],
   "60372d4553a730fd": "Inną wersję znajdziesz na stronie wydań.",
   "c53bda742e62e95f": "Otwórz stronę wydań",
+  "c4a4e3f32e7c865f": "Zarządzana zasada Twojej organizacji zablokowała uruchomienie Cue. Przekaż poniższe szczegóły administratorowi IT.",
+  "56da915de651d053": "Nie udało się uruchomić Cue",
   "2a1bb6d6e945a5e9": "Skopiuj szczegóły",
   "36376190a4b2e0fa": "Zakończ",
   "8ac85f6f6b935f15": "Serwer nie zwrócił żadnych komunikatów.",
-  "8d0e24a49eef1cd1": "Sprawdź serwer deweloperski i spróbuj ponownie.",
-  "84da4a267b180590": "Zbuduj aplikację webową do tego folderu. Okno przeładuje się, gdy pojawi się index.html.",
-  "248cca9d2ff58753": "Własny frontend jest niedostępny",
-  "54aa046892677e0e": "Spróbuj ponownie",
-  "986a47a9a75b3176": "Użyj wbudowanego frontendu",
+  "466b8c158589c3b4": [
+    "Wersja ",
+    ["version"],
+    ". Cue spróbuje ponownie w tle. Dzienniki: ",
+    ["logDir"]
+  ],
+  "b3b32bfa7854fcce": "WSL isn't available",
+  "6c3c34f7555101f9": "Cue couldn't start in WSL ({reason}), so it's running on Windows for this launch. It tries WSL again the next time the app starts.",
+  "1ac9ad9a0d7df214": "Cue couldn't start in WSL ({reason}), so it's running on Windows for now. Fix WSL, then turn it back on in Settings > Sharing & access.",
+  "427c56f43d4d6f0c": "Another Cue server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `cue update`. If the older launcher cannot update, run `cue service uninstall` and optionally reinstall with `cue service install` from a current CLI. Get the current CLI from https://github.com/ImLukeF/cue/releases if `cue` is missing or outdated, and pass `--base-dir` with the service's Cue home to each command. Then reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server.",
+  "24dddab337fe9d90": [
+    "The Cue background service is using this Cue home (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    ", version ",
+    ["version"],
+    "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "ac37d96bf35d0a7a": [
+    "The Cue background service is using this Cue home (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "7c0ca541577e6847": [
+    "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    ", version ",
+    ["version"],
+    "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "c51f559c5d182039": [
+    "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
   "90ccaf218f2b1927": "Skonfiguruj nagrywanie ekranu",
   "bec9cd92b8557fb9": "Skonfiguruj dostępność",
   "b4083a48aa3b4572": "Skonfiguruj pełny dostęp do dysku",
   "399c67c8d01fcfa7": "Zamknij pomocnika uprawnień",
+  "85860d79b8948dff": "↑ Przeciągnij Cue na powyższą listę",
+  "7924ec9f7968ddd1": "Przeciągnij Cue do Ustawień systemowych albo kliknij, aby pokazać go w Finderze",
   "8930286b4c6e67d8": "Tego certyfikatu nie wydał żaden zaufany urząd.",
   "fafa28a9a0c86ad8": "Ten certyfikat nie jest przeznaczony dla tego adresu.",
   "534feb3050ddeb82": "Ten certyfikat wygasł albo jeszcze nie obowiązuje.",
-  "b5c3a0e2519a5be0": [
-    [
-      "origin"
-    ],
-    " chce korzystać z Twojej kamery i mikrofonu"
-  ],
-  "b1ae3d5ae4066f18": [
-    [
-      "origin"
-    ],
-    " chce korzystać z Twojego mikrofonu"
-  ],
-  "fae6dfa023d0a4a4": [
-    [
-      "origin"
-    ],
-    " chce korzystać z Twojej kamery"
-  ],
+  "b5c3a0e2519a5be0": [["origin"], " chce korzystać z Twojej kamery i mikrofonu"],
+  "b1ae3d5ae4066f18": [["origin"], " chce korzystać z Twojego mikrofonu"],
+  "fae6dfa023d0a4a4": [["origin"], " chce korzystać z Twojej kamery"],
+  "96d7b730a5816ed0": "macOS zablokował Cue możliwość korzystania z kamery i mikrofonu",
+  "ef19d58254ba7fa0": "macOS zablokował Cue możliwość korzystania z mikrofonu",
+  "67ad4ef0750185b7": "macOS zablokował Cue możliwość korzystania z kamery",
   "c345d00924a92be1": "Otwórz",
   "744985ab3a0d1e4e": "Anuluj",
-  "7fbe6d61df6b59b8": [
-    "Otworzyć ten link ",
-    [
-      "protocol"
-    ],
-    "?"
-  ],
-  "e2bde7802b0fb8b2": [
-    "Strona w przeglądarce chce otworzyć inną aplikację:\n\n",
-    [
-      "url"
-    ]
-  ],
+  "7fbe6d61df6b59b8": ["Otworzyć ten link ", ["protocol"], "?"],
+  "e2bde7802b0fb8b2": ["Strona w przeglądarce chce otworzyć inną aplikację:\n\n", ["url"]],
   "c4e4ae0b8fe1b147": "Zaufaj i zapamiętaj",
-  "1c99bdb4ea717497": [
-    [
-      "host"
-    ],
-    " używa niezaufanego certyfikatu"
-  ],
-  "cf80c5ce72c27154": [
-    "Wydany dla: ",
-    [
-      "name"
-    ]
-  ],
-  "b6276c40af82225c": [
-    "Wydany przez: ",
-    [
-      "name"
-    ]
-  ],
-  "d6aea91e5a2a33c0": [
-    "Ważność: ",
-    [
-      "start"
-    ],
-    " – ",
-    [
-      "end"
-    ]
-  ],
-  "b6885e2f5a4dda1a": [
-    "Odcisk: ",
-    [
-      "fingerprint"
-    ]
-  ],
+  "1c99bdb4ea717497": [["host"], " używa niezaufanego certyfikatu"],
+  "cf80c5ce72c27154": ["Wydany dla: ", ["name"]],
+  "b6276c40af82225c": ["Wydany przez: ", ["name"]],
+  "d6aea91e5a2a33c0": ["Ważność: ", ["start"], " – ", ["end"]],
+  "b6885e2f5a4dda1a": ["Odcisk: ", ["fingerprint"]],
   "adb80c5e0028772a": "Zaufaj, tylko jeśli wiesz, że ten certyfikat należy do tej witryny. Wyczyszczenie plików cookie tego profilu przeglądarki spowoduje utratę zaufania.",
-  "08b5d738539b7463": [
-    "Nie udało się oznaczyć certyfikatu dla ",
-    [
-      "host"
-    ],
-    " jako zaufanego"
-  ],
+  "08b5d738539b7463": ["Nie udało się oznaczyć certyfikatu dla ", ["host"], " jako zaufanego"],
+  "4dfc6791eca1272b": "Cue nie mógł zapisać tej zgody, więc strona pozostaje zablokowana. Sprawdź, czy dysk nie jest pełny i czy folder danych umożliwia zapis, a następnie spróbuj ponownie.",
   "68efd8afc5acda41": "Zezwól",
   "b99b41c2bbd45a69": "Zablokuj",
-  "50f30c68d9047924": [
-    [
-      "origin"
-    ],
-    " chce poznać Twoją lokalizację"
-  ],
-  "d2531b5fc19c58b3": [
-    [
-      "origin"
-    ],
-    " chce zobaczyć tekst i obrazy skopiowane do schowka"
-  ],
+  "50f30c68d9047924": [["origin"], " chce poznać Twoją lokalizację"],
+  "d2531b5fc19c58b3": [["origin"], " chce zobaczyć tekst i obrazy skopiowane do schowka"],
+  "b413b6902ef39fb7": "Zezwól Cue w Ustawieniach systemowych › Prywatność i ochrona, a następnie uruchom Cue ponownie.",
   "3dc72d36f773ee32": "Opuść",
   "21da1557b49dac2b": "Zostań",
   "91e43e48467582a4": "Opuścić tę stronę?",
   "024cc23f99870bbd": "Wprowadzone zmiany mogą nie zostać zapisane.",
-  "2605288cfd106cc8": [
-    "Podgląd · ",
-    [
-      "title"
-    ]
-  ],
+  "2605288cfd106cc8": ["Podgląd · ", ["title"]],
   "5fc83e63e028cfed": "Podgląd w przeglądarce",
   "9a977b37cce7d9ea": "Klucz dostępu bez nazwy",
   "8cfcc2b2943aae3e": "Wybierz klucz dostępu",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stabilna",
   "401d077e95c45668": "Masz najnowszą wersję!",
+  "1036cca19943d098": ["Cue ", ["version"], " to obecnie najnowsza dostępna wersja."],
   "bc180ba81f137d59": "Dostępna aktualizacja",
+  "b425aa9e1230a06d": "Dostępna jest nowa wersja Cue.",
+  "a95f264b06e5e3af": ["Dostępny jest Cue ", ["version"], "."],
+  "6825ce1153db26bf": ["Korzystasz z Cue ", ["version"], "."],
   "716c7a6c7bba40ad": "Pobierz",
   "e821adbeb7085e2f": "Później",
   "6b1b0f96f8c91702": "Pobieranie aktualizacji",
+  "7e234e0be400ae76": "Nowa wersja Cue już się pobiera.",
+  "5adebb44c2a9d68c": ["Cue ", ["version"], " już się pobiera."],
   "e53efea34895f488": "Aktualizacja gotowa",
+  "c1bb1e6f10aea253": "Nowa wersja Cue jest gotowa do instalacji.",
+  "8fb44b9a0c10b12f": ["Cue ", ["version"], " jest gotowy do instalacji."],
+  "a62432225a27e5c5": "Cue uruchomi się ponownie, aby ją zainstalować. Wszystkie uruchomione zadania zostaną przerwane.",
   "2a756fa33474e953": "Uruchom ponownie",
   "ff98238d55935e08": "Nie udało się sprawdzić aktualizacji",
   "fd5639b545281ae6": "Nie można sprawdzić aktualizacji.",
   "e370358afa225f8f": [
     "Ta kompilacja ",
-    [
-      "build"
-    ],
+    ["build"],
     " nie może samodzielnie zaktualizować się z kanału ",
-    [
-      "saved"
-    ],
+    ["saved"],
     ". Przełącz kanał aktualizacji z powrotem na ",
-    [
-      "build"
-    ],
+    ["build"],
     " albo użyj opcji Przejrzyj obok ustawienia Kanał aktualizacji, aby ponowić przełączenie na ",
-    [
-      "saved"
-    ],
+    ["saved"],
     "."
   ],
   "1f5f812f6dfbddce": "Wystąpił nieznany błąd. Spróbuj ponownie później.",
   "21f3082feec7a4a3": "Aktualizacje niedostępne",
   "f50c240922fc42a6": "Automatyczne aktualizacje są obecnie niedostępne.",
-  "461d2709ee66419a": [
-    "O aplikacji ",
-    [
-      "appName"
-    ]
-  ],
+  "461d2709ee66419a": ["O aplikacji ", ["appName"]],
   "7899be6b2ab267c9": "Sprawdź aktualizacje...",
   "87111169e6f002e4": "Ustawienia...",
   "4a68edd86ac8138e": "Usługi",
-  "ea5807311cde5ccb": [
-    "Ukryj ",
-    [
-      "appName"
-    ]
-  ],
+  "ea5807311cde5ccb": ["Ukryj ", ["appName"]],
   "ed6261c81e85b1be": "Ukryj pozostałe",
   "683ee862a8f20cb3": "Pokaż wszystkie",
-  "3b81d07d6c446645": [
-    "Zakończ ",
-    [
-      "appName"
-    ]
-  ],
+  "3b81d07d6c446645": ["Zakończ ", ["appName"]],
   "0d91c5bf1f88e860": "Plik",
   "3d4f5cfdfbc1ee83": "Zamknij narzędzia deweloperskie",
   "2fc9e196cf9b50a6": "Zamknij okno",
@@ -241,7 +195,7 @@
   "212f81a832f97856": "Umieść wszystkie na wierzchu",
   "b6cdad5a66a21f36": "Pomoc",
   "cfbdf75fdb0c8102": "Własny interfejs",
-  "a2177e063575e325": "T3 Code wczyta ten interfejs przy uruchomieniu. W każdej chwili możesz wrócić do wbudowanego interfejsu w menu Widok.",
+  "6ccad947d136ab42": "Cue will load this frontend at startup. Switch back anytime from View.",
   "8186594f19285dea": "Adres URL serwera deweloperskiego lub folder kompilacji",
   "d0e24bc088b596e9": "Przeglądaj…",
   "823f1de841139edb": "Używaj tylko zaufanego kodu.",
@@ -250,150 +204,19 @@
   "5b9857a9cd0e7a6f": "Warunki korzystania z usługi",
   "da5fddb339325f89": "Przewodnik po własnych interfejsach",
   "cb27bf7770f47446": "Zaufaj i użyj",
-  "0b5b18ce5695dd0c": "Zmieniła się tożsamość serwera interfejsu",
-  "15966797423d9820": "Ufać temu serwerowi interfejsu?",
+  "248cca9d2ff58753": "Własny frontend jest niedostępny",
+  "8d0e24a49eef1cd1": "Sprawdź serwer deweloperski i spróbuj ponownie.",
+  "84da4a267b180590": "Zbuduj aplikację webową do tego folderu. Okno przeładuje się, gdy pojawi się index.html.",
+  "54aa046892677e0e": "Spróbuj ponownie",
+  "986a47a9a75b3176": "Użyj wbudowanego frontendu",
   "b98a6454af6f04d4": "Nieszyfrowany protokół HTTP może ujawnić Twój kod i ruch związany z przeładowywaniem na żywo. W sieciach współdzielonych korzystaj z HTTPS lub Tailscale.",
   "4a406815f8830c75": "Porównaj ten odcisk klucza z widocznym w terminalu serwera. Kontynuuj tylko wtedy, gdy są zgodne i ufasz sieci.",
+  "0b5b18ce5695dd0c": "Zmieniła się tożsamość serwera interfejsu",
+  "15966797423d9820": "Ufać temu serwerowi interfejsu?",
   "45e4a6de6b15817b": "Brak podpowiedzi",
   "65f3b974446a77d7": "Kopiuj link",
   "699e785bd8e7ccee": "Kopiuj adres e-mail",
   "7b82ecc522028dbb": "Kopiuj obraz",
   "a99041bf11de0677": "Konfiguracja pulpitu",
-  "4188ef53a7b02ef1": "Obrazy",
-  "024fa02793c1b71e": "Cue couldn't start",
-  "0af704cd65240054": "Cue couldn't start{reason}. Reinstall the latest version, and if that doesn't help, send us the log at {logDir}.\n\nStep: {stage}",
-  "2ea77d179483642d": "Cue couldn't start{reason}. Reinstall the latest version, and if that doesn't help, send us the log.\n\nStep: {stage}",
-  "166aaf06fd5021ce": "Ten katalog domowy Cue jest niedostępny",
-  "c8c46d877ff28657": [
-    "Pobieranie wersji ",
-    [
-      "version"
-    ],
-    ". Cue uruchomi się ponownie po zakończeniu pobierania."
-  ],
-  "323b3dd40a1998b3": [
-    "Pobieranie wersji ",
-    [
-      "version"
-    ],
-    " (",
-    [
-      "percent"
-    ],
-    "%). Cue uruchomi się ponownie po zakończeniu pobierania."
-  ],
-  "c4a4e3f32e7c865f": "Zarządzana zasada Twojej organizacji zablokowała uruchomienie Cue. Przekaż poniższe szczegóły administratorowi IT.",
-  "56da915de651d053": "Nie udało się uruchomić Cue",
-  "466b8c158589c3b4": [
-    "Wersja ",
-    [
-      "version"
-    ],
-    ". Cue spróbuje ponownie w tle. Dzienniki: ",
-    [
-      "logDir"
-    ]
-  ],
-  "b3b32bfa7854fcce": "WSL isn't available",
-  "6c3c34f7555101f9": "Cue couldn't start in WSL ({reason}), so it's running on Windows for this launch. It tries WSL again the next time the app starts.",
-  "1ac9ad9a0d7df214": "Cue couldn't start in WSL ({reason}), so it's running on Windows for now. Fix WSL, then turn it back on in Settings > Sharing & access.",
-  "427c56f43d4d6f0c": "Another Cue server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `cue update`. If the older launcher cannot update, run `cue service uninstall` and optionally reinstall with `cue service install` from a current CLI. Get the current CLI from https://github.com/ImLukeF/cue/releases if `cue` is missing or outdated, and pass `--base-dir` with the service's Cue home to each command. Then reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server.",
-  "24dddab337fe9d90": [
-    "The Cue background service is using this Cue home (PID ",
-    [
-      "pid"
-    ],
-    ", port ",
-    [
-      "port"
-    ],
-    ", version ",
-    [
-      "version"
-    ],
-    "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
-  "ac37d96bf35d0a7a": [
-    "The Cue background service is using this Cue home (PID ",
-    [
-      "pid"
-    ],
-    ", port ",
-    [
-      "port"
-    ],
-    "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
-  "7c0ca541577e6847": [
-    "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
-    [
-      "pid"
-    ],
-    ", port ",
-    [
-      "port"
-    ],
-    ", version ",
-    [
-      "version"
-    ],
-    "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
-  "c51f559c5d182039": [
-    "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
-    [
-      "pid"
-    ],
-    ", port ",
-    [
-      "port"
-    ],
-    "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
-  "85860d79b8948dff": "↑ Przeciągnij Cue na powyższą listę",
-  "7924ec9f7968ddd1": "Przeciągnij Cue do Ustawień systemowych albo kliknij, aby pokazać go w Finderze",
-  "96d7b730a5816ed0": "macOS zablokował Cue możliwość korzystania z kamery i mikrofonu",
-  "ef19d58254ba7fa0": "macOS zablokował Cue możliwość korzystania z mikrofonu",
-  "67ad4ef0750185b7": "macOS zablokował Cue możliwość korzystania z kamery",
-  "4dfc6791eca1272b": "Cue nie mógł zapisać tej zgody, więc strona pozostaje zablokowana. Sprawdź, czy dysk nie jest pełny i czy folder danych umożliwia zapis, a następnie spróbuj ponownie.",
-  "b413b6902ef39fb7": "Zezwól Cue w Ustawieniach systemowych › Prywatność i ochrona, a następnie uruchom Cue ponownie.",
-  "1036cca19943d098": [
-    "Cue ",
-    [
-      "version"
-    ],
-    " to obecnie najnowsza dostępna wersja."
-  ],
-  "b425aa9e1230a06d": "Dostępna jest nowa wersja Cue.",
-  "a95f264b06e5e3af": [
-    "Dostępny jest Cue ",
-    [
-      "version"
-    ],
-    "."
-  ],
-  "6825ce1153db26bf": [
-    "Korzystasz z Cue ",
-    [
-      "version"
-    ],
-    "."
-  ],
-  "7e234e0be400ae76": "Nowa wersja Cue już się pobiera.",
-  "5adebb44c2a9d68c": [
-    "Cue ",
-    [
-      "version"
-    ],
-    " już się pobiera."
-  ],
-  "c1bb1e6f10aea253": "Nowa wersja Cue jest gotowa do instalacji.",
-  "8fb44b9a0c10b12f": [
-    "Cue ",
-    [
-      "version"
-    ],
-    " jest gotowy do instalacji."
-  ],
-  "a62432225a27e5c5": "Cue uruchomi się ponownie, aby ją zainstalować. Wszystkie uruchomione zadania zostaną przerwane."
+  "4188ef53a7b02ef1": "Obrazy"
 }
