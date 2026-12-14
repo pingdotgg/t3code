@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { formatBytes } from "../../lib/formatBytes";
 import { useEnvironmentQuery } from "../../state/query";
@@ -20,6 +20,34 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
 } from "../ui/alert-dialog";
+import { toastManager } from "../ui/toast";
+
+const activeResidualCleanups = new Set<EnvironmentId>();
+const residualCleanupListeners = new Set<() => void>();
+
+function subscribeActiveResidualCleanups(listener: () => void) {
+  residualCleanupListeners.add(listener);
+  return () => {
+    residualCleanupListeners.delete(listener);
+  };
+}
+
+function setResidualCleanupActive(environmentId: EnvironmentId, active: boolean) {
+  const changed = active
+    ? !activeResidualCleanups.has(environmentId) &&
+      (activeResidualCleanups.add(environmentId), true)
+    : activeResidualCleanups.delete(environmentId);
+  if (!changed) return;
+  for (const listener of residualCleanupListeners) listener();
+}
+
+function useResidualCleanupActive(environmentId: EnvironmentId) {
+  return useSyncExternalStore(
+    subscribeActiveResidualCleanups,
+    () => activeResidualCleanups.has(environmentId),
+    () => false,
+  );
+}
 
 export function ResidualWorktreesSettings({ environmentId }: { environmentId: EnvironmentId }) {
   const t = useUiTranslation();
@@ -34,24 +62,55 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirmation, setConfirmation] = useState<ReadonlyArray<ResidualWorktree> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const busy = useResidualCleanupActive(environmentId);
+  const backgroundedCleanupRef = useRef(false);
   const rows = query.data?.directories ?? [];
   const results = query.data?.results ?? [];
   const eligible = rows.filter((row) => row.reason === null);
   const allSelected = eligible.length > 0 && eligible.every((row) => selected.has(row.id));
   const selection = eligible.filter((row) => selected.has(row.id));
+  const dismissConfirmation = () => {
+    if (busy && !backgroundedCleanupRef.current) {
+      backgroundedCleanupRef.current = true;
+      toastManager.add({
+        type: "info",
+        title: t("Cleaning worktrees in the background"),
+      });
+    }
+    setConfirmation(null);
+  };
   const clean = async () => {
     if (!confirmation || busy) return;
-    setBusy(true);
+    const targets = confirmation.map(({ id, fingerprint }) => ({ id, fingerprint }));
+    backgroundedCleanupRef.current = false;
+    setResidualCleanupActive(environmentId, true);
     setError(null);
     const result = await remove({
       environmentId,
-      input: { targets: confirmation.map(({ id, fingerprint }) => ({ id, fingerprint })) },
-    }).finally(() => setBusy(false));
+      input: { targets },
+    }).finally(() => setResidualCleanupActive(environmentId, false));
+    const ranInBackground = backgroundedCleanupRef.current;
+    backgroundedCleanupRef.current = false;
     if (result._tag === "Success") {
       setConfirmation(null);
       setSelected(new Set());
       query.refresh();
+      if (ranInBackground) {
+        const removedCount = result.value.filter((entry) => entry.outcome === "removed").length;
+        const failedCount = result.value.filter((entry) => entry.outcome !== "removed").length;
+        toastManager.add({
+          type: failedCount > 0 ? "warning" : "success",
+          title: t("Worktree cleanup finished"),
+          description:
+            failedCount > 0
+              ? t("Shown results: {removed} removed, {kept} retained, {failed} failed", {
+                  removed: removedCount,
+                  kept: result.value.filter((entry) => entry.outcome === "skipped").length,
+                  failed: result.value.filter((entry) => entry.outcome === "failed").length,
+                })
+              : t("{count} items removed", { count: removedCount }),
+        });
+      }
     } else if (!isAtomCommandInterrupted(result))
       setError(String(squashAtomCommandFailure(result)));
   };
@@ -100,6 +159,11 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
               </label>
             ) : null}
           </div>
+          {busy && confirmation === null ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              {t("Cleaning worktrees in the background...")}
+            </p>
+          ) : null}
           {query.isPending ? (
             <p role="status" className="text-xs">
               {t("Checking worktrees...")}
@@ -192,10 +256,10 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
       <AlertDialog
         open={confirmation !== null}
         onOpenChange={(value) => {
-          if (!value && !busy) setConfirmation(null);
+          if (!value) dismissConfirmation();
         }}
       >
-        <AlertDialogPopup>
+        <AlertDialogPopup showCloseButton>
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t("Permanently delete {count} folders?", { count: confirmation?.length ?? 0 })}
@@ -241,8 +305,8 @@ export function ResidualWorktreesSettings({ environmentId }: { environmentId: En
             </p>
           ) : null}
           <AlertDialogFooter>
-            <Button variant="outline" disabled={busy} onClick={() => setConfirmation(null)}>
-              {t("Cancel")}
+            <Button variant="outline" onClick={dismissConfirmation}>
+              {busy ? t("Continue in background") : t("Cancel")}
             </Button>
             <Button variant="destructive" disabled={!allowed || busy} onClick={() => void clean()}>
               {t(busy ? "Cleaning..." : "Permanently delete")}

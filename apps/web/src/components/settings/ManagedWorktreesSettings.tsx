@@ -13,7 +13,7 @@ import type {
   ProjectId,
 } from "@t3tools/contracts";
 import { ChevronRightIcon, RefreshCwIcon, RotateCcwIcon, Trash2Icon, CopyIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ResidualWorktreesSettings } from "./ResidualWorktreesSettings";
 import { CleanupResults } from "./StorageSettings";
@@ -32,9 +32,37 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
 } from "../ui/alert-dialog";
+import { toastManager } from "../ui/toast";
 import { SettingsSection } from "./settingsLayout";
 import { Badge } from "../ui/badge";
 import { useSettingsScope } from "./SettingsScopeContext";
+
+const activeWorktreeCleanups = new Set<EnvironmentId>();
+const worktreeCleanupListeners = new Set<() => void>();
+
+function subscribeActiveWorktreeCleanups(listener: () => void) {
+  worktreeCleanupListeners.add(listener);
+  return () => {
+    worktreeCleanupListeners.delete(listener);
+  };
+}
+
+function setWorktreeCleanupActive(environmentId: EnvironmentId, active: boolean) {
+  const changed = active
+    ? !activeWorktreeCleanups.has(environmentId) &&
+      (activeWorktreeCleanups.add(environmentId), true)
+    : activeWorktreeCleanups.delete(environmentId);
+  if (!changed) return;
+  for (const listener of worktreeCleanupListeners) listener();
+}
+
+function useWorktreeCleanupActive(environmentId: EnvironmentId) {
+  return useSyncExternalStore(
+    subscribeActiveWorktreeCleanups,
+    () => activeWorktreeCleanups.has(environmentId),
+    () => false,
+  );
+}
 
 const statusLabels = {
   ready: "Ready to clean",
@@ -288,7 +316,10 @@ function EnvironmentWorktrees({
     null,
   );
   const [deleteIgnored, setDeleteIgnored] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [rebuilding, setRebuilding] = useState(false);
+  const cleaning = useWorktreeCleanupActive(environmentId);
+  const busy = cleaning || rebuilding;
+  const backgroundedCleanupRef = useRef(false);
   const [results, setResults] = useState<ReadonlyArray<ManagedWorktreeResult>>([]);
   const rows = query.data ?? [];
   const currentCount = rows.reduce(
@@ -340,31 +371,61 @@ function EnvironmentWorktrees({
     setDeleteIgnored(false);
     setConfirmation(targets);
   };
+  const dismissConfirmation = () => {
+    if (cleaning && !backgroundedCleanupRef.current) {
+      backgroundedCleanupRef.current = true;
+      toastManager.add({
+        type: "info",
+        title: t("Cleaning worktrees in the background"),
+      });
+    }
+    setConfirmation(null);
+  };
   const clean = async () => {
-    if (!confirmation) return;
-    setBusy(true);
+    if (!confirmation || busy) return;
+    const targets = confirmation.map(({ id, fingerprint }) => ({ id, fingerprint }));
+    backgroundedCleanupRef.current = false;
+    setWorktreeCleanupActive(environmentId, true);
     const result = await remove({
       environmentId,
       input: {
-        targets: confirmation.map(({ id, fingerprint }) => ({ id, fingerprint })),
+        targets,
         deleteIgnoredFiles: deleteIgnored,
       },
     }).finally(() => {
-      setBusy(false);
+      setWorktreeCleanupActive(environmentId, false);
     });
+    const ranInBackground = backgroundedCleanupRef.current;
+    backgroundedCleanupRef.current = false;
     if (result._tag === "Success") {
       setResults(result.value);
       setConfirmation(null);
       setSelected(new Set());
       query.refresh();
+      if (ranInBackground) {
+        const removedCount = result.value.filter((entry) => entry.outcome === "removed").length;
+        const failedCount = result.value.filter((entry) => entry.outcome !== "removed").length;
+        toastManager.add({
+          type: failedCount > 0 ? "warning" : "success",
+          title: t("Worktree cleanup finished"),
+          description:
+            failedCount > 0
+              ? t("Shown results: {removed} removed, {kept} retained, {failed} failed", {
+                  removed: removedCount,
+                  kept: result.value.filter((entry) => entry.outcome === "skipped").length,
+                  failed: result.value.filter((entry) => entry.outcome === "failed").length,
+                })
+              : t("{count} items removed", { count: removedCount }),
+        });
+      }
     }
   };
   const rebuild = async (group: ManagedWorktreeGroup) => {
     const thread = group.threads[0];
     if (!thread) return;
-    setBusy(true);
+    setRebuilding(true);
     const result = await restore({ environmentId, input: { threadId: thread.id } }).finally(() => {
-      setBusy(false);
+      setRebuilding(false);
     });
     if (result._tag === "Success") {
       setResults((current) => current.filter((entry) => entry.id !== group.id));
@@ -399,6 +460,11 @@ function EnvironmentWorktrees({
           {t("Refresh")}
         </Button>
       </div>
+      {cleaning && confirmation === null ? (
+        <p role="status" className="py-2 text-xs text-muted-foreground">
+          {t("Cleaning worktrees in the background...")}
+        </p>
+      ) : null}
       {query.isPending ? (
         <p role="status" className="py-2 text-xs text-muted-foreground">
           {t("Checking worktrees...")}
@@ -582,10 +648,10 @@ function EnvironmentWorktrees({
       <AlertDialog
         open={confirmation !== null}
         onOpenChange={(open) => {
-          if (!open && !busy) setConfirmation(null);
+          if (!open) dismissConfirmation();
         }}
       >
-        <AlertDialogPopup>
+        <AlertDialogPopup showCloseButton>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("Clean worktrees")}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -613,7 +679,11 @@ function EnvironmentWorktrees({
             ))}
             {ignored ? (
               <label className="flex items-start gap-2 text-sm">
-                <Checkbox checked={deleteIgnored} onCheckedChange={setDeleteIgnored} />
+                <Checkbox
+                  checked={deleteIgnored}
+                  disabled={busy}
+                  onCheckedChange={setDeleteIgnored}
+                />
                 <span>
                   {t(
                     "Also delete ignored files, including .env and installed dependencies. These files cannot be restored.",
@@ -623,15 +693,15 @@ function EnvironmentWorktrees({
             ) : null}
           </div>
           <AlertDialogFooter>
-            <Button variant="outline" disabled={busy} onClick={() => setConfirmation(null)}>
-              {t("Cancel")}
+            <Button variant="outline" onClick={dismissConfirmation}>
+              {cleaning ? t("Continue in background") : t("Cancel")}
             </Button>
             <Button
               variant="destructive"
               disabled={!allowed || busy || (ignored && !deleteIgnored)}
               onClick={() => void clean()}
             >
-              {busy
+              {cleaning
                 ? t("Cleaning...")
                 : t("Clean {groups} groups ({count} worktrees)", {
                     groups: confirmation?.length ?? 0,

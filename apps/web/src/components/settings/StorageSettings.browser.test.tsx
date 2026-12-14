@@ -508,3 +508,69 @@ it("pads the residual worktrees confirmation dialog and supports selecting all c
     },
   });
 });
+
+it("lets the user close the worktree cleanup dialog via the top-right close button and continue in the background", async () => {
+  setup();
+  let resolveCleanup:
+    | ((value: {
+        _tag: "Success";
+        value: ReadonlyArray<{ id: string; outcome: "removed"; detail: string }>;
+      }) => void)
+    | null = null;
+  state.run.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveCleanup = resolve;
+      }),
+  );
+  state.residuals = {
+    directories: [
+      {
+        id: "/Users/dev/.t3/worktrees/workspace-bg/t3code",
+        path: "/Users/dev/.t3/worktrees/workspace-bg/t3code",
+        fingerprint: "fp-bg",
+        kind: "worktree",
+        bytes: 4096,
+        threads: [],
+        reason: null,
+      },
+    ],
+    results: [],
+  };
+
+  await using screen = await render(
+    <RegistryProvider>
+      <ResidualWorktreesSettings environmentId={EnvironmentId.make("env-a")} />
+    </RegistryProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Clean historical leftovers" }));
+  await expect.element(page.getByText("Select cleanable (1)")).toBeVisible();
+  await userEvent.click(page.getByText("Select cleanable (1)"));
+  await userEvent.click(screen.getByRole("button", { name: "Permanently delete selected (1)" }));
+
+  const closeButton = page.getByRole("button", { name: "Close" });
+  await expect.element(closeButton).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Permanently delete" }));
+  await expect.element(page.getByRole("button", { name: "Cleaning..." })).toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "Continue in background" })).toBeEnabled();
+
+  await userEvent.click(closeButton);
+  await expect.element(page.getByRole("button", { name: "Cleaning..." })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Cleaning worktrees in the background...")).toBeVisible();
+
+  resolveCleanup!({
+    _tag: "Success",
+    value: [
+      {
+        id: "/Users/dev/.t3/worktrees/workspace-bg/t3code",
+        outcome: "removed",
+        detail: "Removed.",
+      },
+    ],
+  });
+  await expect
+    .element(screen.getByText("Cleaning worktrees in the background..."))
+    .not.toBeInTheDocument();
+});

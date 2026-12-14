@@ -2285,6 +2285,10 @@ const zhCN: Readonly<Record<string, string>> = {
     "同时删除被忽略的文件，包括 .env 和已安装的依赖。这些文件无法恢复。",
   "Clean {groups} groups ({count} worktrees)": "清理 {groups} 个组（{count} 个 worktree）",
   "Cleaning...": "正在清理…",
+  "Continue in background": "后台清理",
+  "Cleaning worktrees in the background": "正在后台清理工作目录",
+  "Cleaning worktrees in the background...": "正在后台清理工作目录…",
+  "Worktree cleanup finished": "工作目录清理完成",
   "Environment offline": "环境离线",
   "Worktrees removed. Branches and thread history retained.":
     "工作目录已清理，分支和会话历史已保留。",

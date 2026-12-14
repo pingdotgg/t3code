@@ -296,26 +296,87 @@ const make = Effect.gen(function* () {
   const inventoryWithThreads = Effect.fn("ManagedWorktrees.inventory")(function* () {
     const resolveCanonical = makeCanonicalCache();
     const threads = yield* readThreads();
-    const rawGroups: Array<{ threads: CleanupThread[]; paths: string[] }> = [];
+    const uniqueRawPaths = [...new Set(threads.flatMap(threadPaths))];
+    const resolvedEntries = yield* Effect.forEach(
+      uniqueRawPaths,
+      (rawPath) =>
+        resolveCanonical(rawPath).pipe(Effect.map((resolved) => [rawPath, resolved] as const)),
+      { concurrency: 16 },
+    );
+    const resolvedByRaw = new Map(resolvedEntries);
+    const threadCanonicalPaths: Array<{ thread: CleanupThread; paths: string[] }> = [];
+    const distinctPathsSet = new Set<string>();
     for (const thread of threads) {
-      const paths = yield* Effect.forEach(threadPaths(thread), resolveCanonical);
+      const paths = [...new Set(threadPaths(thread).map((rawPath) => resolvedByRaw.get(rawPath)!))];
       if (paths.length === 0) continue;
-      const overlapping = rawGroups.filter((group) =>
-        group.paths.some((root) =>
-          paths.some((target) => contains(root, target) || contains(target, root)),
-        ),
-      );
-      const members = [thread, ...overlapping.flatMap((group) => group.threads)].sort(
-        (left, right) => left.id.localeCompare(right.id),
-      );
-      const combined = [
-        ...new Set([...paths, ...overlapping.flatMap((group) => group.paths)]),
-      ].sort();
-      for (const group of overlapping) rawGroups.splice(rawGroups.indexOf(group), 1);
-      rawGroups.push({ threads: members, paths: combined });
+      threadCanonicalPaths.push({ thread, paths });
+      for (const entry of paths) distinctPathsSet.add(entry);
     }
-    const groups = yield* Effect.forEach(rawGroups, (group) =>
-      fingerprint(group.paths).pipe(Effect.map((id) => ({ id, ...group }))),
+    // Replacing the separator with NUL keeps descendants contiguous after their ancestor.
+    const sortKey = (value: string) => value.replaceAll(path.sep, "\0");
+    const sortedPaths = [...distinctPathsSet].sort((left, right) => {
+      const a = sortKey(left);
+      const b = sortKey(right);
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+    const parent = new Map<string, string>();
+    const find = (value: string): string => {
+      let current = value;
+      while (parent.has(current) && parent.get(current) !== current) {
+        current = parent.get(current)!;
+      }
+      let cursor = value;
+      while (cursor !== current) {
+        const next = parent.get(cursor)!;
+        parent.set(cursor, current);
+        cursor = next;
+      }
+      return current;
+    };
+    const union = (left: string, right: string) => {
+      const rootLeft = find(left);
+      const rootRight = find(right);
+      if (rootLeft !== rootRight) parent.set(rootRight, rootLeft);
+    };
+    const ancestorStack: string[] = [];
+    for (const current of sortedPaths) {
+      parent.set(current, current);
+      while (
+        ancestorStack.length > 0 &&
+        !contains(ancestorStack[ancestorStack.length - 1]!, current)
+      ) {
+        ancestorStack.pop();
+      }
+      if (ancestorStack.length > 0) {
+        union(ancestorStack[ancestorStack.length - 1]!, current);
+      }
+      ancestorStack.push(current);
+    }
+    for (const { paths } of threadCanonicalPaths) {
+      const first = paths[0]!;
+      for (let index = 1; index < paths.length; index++) {
+        union(first, paths[index]!);
+      }
+    }
+    const groupsByRoot = new Map<string, { threads: CleanupThread[]; paths: Set<string> }>();
+    for (const { thread, paths } of threadCanonicalPaths) {
+      const root = find(paths[0]!);
+      let bucket = groupsByRoot.get(root);
+      if (!bucket) {
+        bucket = { threads: [], paths: new Set() };
+        groupsByRoot.set(root, bucket);
+      }
+      bucket.threads.push(thread);
+      for (const entry of paths) bucket.paths.add(entry);
+    }
+    const rawGroups = [...groupsByRoot.values()].map((bucket) => ({
+      threads: bucket.threads.sort((left, right) => left.id.localeCompare(right.id)),
+      paths: [...bucket.paths].sort(),
+    }));
+    const groups = yield* Effect.forEach(
+      rawGroups,
+      (group) => fingerprint(group.paths).pipe(Effect.map((id) => ({ id, ...group }))),
+      { concurrency: 16 },
     );
     return { groups, threads };
   });
@@ -707,21 +768,26 @@ const make = Effect.gen(function* () {
               targetPathSet.has(physical) ||
               targetContainers.some((container) => contains(container, physical));
           })();
-    for (const source of gitSources) {
-      // `git worktree list` returns every worktree of the repository, so skip sources
-      // already covered by an earlier repository scan in this same inspection pass.
-      if (registeredPaths.has(source)) continue;
-      const entry = yield* git
-        .listWorktreePaths(source, matchPath ? { matchPath } : undefined)
-        .pipe(Effect.option);
-      if (Option.isNone(entry)) {
-        registrationsComplete = false;
-        continue;
-      }
-      for (const worktreePath of entry.value) {
-        registeredPaths.add(worktreePath);
-      }
-    }
+    yield* Effect.forEach(
+      gitSources,
+      (source) =>
+        Effect.gen(function* () {
+          // `git worktree list` returns every worktree of the repository, so skip sources
+          // already covered by an earlier repository scan in this same inspection pass.
+          if (registeredPaths.has(source)) return;
+          const entry = yield* git
+            .listWorktreePaths(source, matchPath ? { matchPath } : undefined)
+            .pipe(Effect.option);
+          if (Option.isNone(entry)) {
+            registrationsComplete = false;
+            return;
+          }
+          for (const worktreePath of entry.value) {
+            registeredPaths.add(worktreePath);
+          }
+        }),
+      { concurrency: 8 },
+    );
     const saved = yield* snapshots();
     const relevantSaved =
       options?.targetGroupIds === undefined
@@ -1223,212 +1289,221 @@ const make = Effect.gen(function* () {
       readonly keepWhen: WorktreeKeepWhen;
     },
   ) {
-    const results: ManagedWorktreeResult[] = [];
     const initialGroups = input.targets.length > 0 ? yield* inventory() : [];
     const initialGroupsById = new Map(initialGroups.map((entry) => [entry.id, entry]));
-    for (const target of input.targets) {
-      const group = initialGroupsById.get(target.id);
-      if (!group) {
-        results.push({
-          id: target.id,
-          outcome: "skipped",
-          detail: "The worktree group changed. Refresh the list.",
-        });
-        continue;
-      }
-      const result = yield* (options?.beforeRemove ?? Effect.void).pipe(
-        Effect.andThen(assertIdle(group, { releaseIdleSessions: options?.releaseIdleSessions })),
-        Effect.andThen(
-          withWorkspaceLeases(
-            group.threads.flatMap(
-              (thread) =>
-                thread.workspace?.resources.map(
-                  (resource) => `checkout:${resource.checkoutRoot}`,
-                ) ?? [],
-            ),
-            withWorkspaceLeases(
-              group.paths,
-              Effect.gen(function* () {
-                const { groups: currentGroups, threads: currentThreads } =
-                  yield* inventoryWithThreads();
-                const current = currentGroups.find((entry) => entry.id === target.id);
-                if (!current)
-                  return yield* new ManagedWorktreeError({
-                    detail: "The worktree group changed. Refresh the list.",
-                  });
-                const checkedContext = yield* inspectionContext({
-                  threads: currentThreads,
-                  targetGroupIds: new Set([current.id]),
-                  targetThreadIds: new Set(
-                    current.threads
-                      .filter((thread) => thread.deletedAt === null)
-                      .map((thread) => thread.id),
-                  ),
-                  targetPaths: current.paths,
-                });
-                const checked = yield* inspect(current, checkedContext, options?.keepWhen);
-                if (checked.report.fingerprint !== target.fingerprint)
-                  return yield* new ManagedWorktreeError({
-                    detail: "The worktree changed since inspection. Refresh and confirm again.",
-                  });
-                if (!checked.report.actions?.remove)
-                  return yield* new ManagedWorktreeError({
-                    detail: checked.report.reason ?? "This group cannot be cleaned.",
-                  });
-                if (
-                  options === undefined &&
-                  !input.deleteIgnoredFiles &&
-                  checked.report.resources.some((resource) => resource.ignoredFiles)
-                )
-                  return yield* new ManagedWorktreeError({
-                    detail: "Confirm deletion of ignored files first.",
-                  });
-                if (
-                  checked.saved?.resources.some(
-                    (resource) => resource.restoredIdentity !== undefined,
-                  )
-                )
-                  return yield* new ManagedWorktreeError({
-                    detail: "Finish rebuilding this group before cleaning it again.",
-                  });
-                let snapshot: Snapshot = {
-                  id: current.id,
-                  threads: current.threads.map((thread) => ({
-                    id: thread.id,
-                    ...(thread.workspace ? { workspace: thread.workspace } : {}),
-                  })),
-                  resources: checked.identities,
-                };
-                for (const resource of snapshot.resources) {
-                  if (yield* fs.exists(resource.identity.checkoutRoot))
-                    yield* git.execute({
-                      operation: "ManagedWorktrees.retainCommit",
-                      cwd: resource.identity.checkoutRoot,
-                      args: ["update-ref", resource.ref, resource.commit],
-                    });
-                }
-                yield* save(snapshot);
-                for (const resource of snapshot.resources) {
-                  if (!(yield* fs.exists(resource.identity.checkoutRoot))) continue;
-                  yield* options?.beforeRemove ?? Effect.void;
-                  yield* assertIdle(current, { releaseIdleSessions: options?.releaseIdleSessions });
-                  yield* resolver.verify(resource.identity);
-                  const status = yield* git.execute({
-                    operation: "ManagedWorktrees.recheck",
-                    cwd: resource.identity.checkoutRoot,
-                    args: [
-                      "status",
-                      "--porcelain",
-                      "-z",
-                      "--untracked-files=normal",
-                      "--ignored",
-                      "--ignore-submodules=none",
-                    ],
-                    appendTruncationMarker: true,
-                  });
-                  if (
-                    status.stdoutTruncated ||
-                    (yield* hasProtectedWorktreeFiles(
-                      resource.identity.checkoutRoot,
-                      status.stdout.split("\0").filter(Boolean),
-                      options?.keepWhen,
-                      input.deleteIgnoredFiles,
-                    ))
-                  )
-                    return yield* new ManagedWorktreeError({
-                      detail:
-                        "Local changes appeared during cleanup. Remaining worktrees were retained.",
-                    });
-                  const head = yield* git.resolveCommit({
-                    cwd: resource.identity.checkoutRoot,
-                    revision: "HEAD",
-                  });
-                  const branch = yield* git.execute({
-                    operation: "ManagedWorktrees.recheckBranch",
-                    cwd: resource.identity.checkoutRoot,
-                    args: ["rev-parse", "--abbrev-ref", "HEAD"],
-                  });
-                  if (
-                    head.commitSha !== resource.commit ||
-                    branch.stdout.trim() !== (resource.branch ?? "HEAD")
-                  )
-                    return yield* new ManagedWorktreeError({
-                      detail: "The branch or commit changed during cleanup.",
-                    });
-                  if (yield* hasSubmoduleFiles(resource.identity))
-                    return yield* new ManagedWorktreeError({
-                      detail: "Worktrees containing submodules must be cleaned manually.",
-                    });
-                  if (options?.keepWhen === "tracked-changes")
-                    yield* cleanUntrackedCheckout(resource.identity.checkoutRoot);
-                  const removeTree = removeLinkedWorktree({
-                    stopWorktreeIndexRefresh: git.stopWorktreeIndexRefresh,
-                    operation: "ManagedWorktrees.remove",
-                    cwd: resource.identity.commonDir,
-                    repositoryGitDir: resource.identity.commonDir,
-                    worktreePath: resource.identity.checkoutRoot,
-                    force: false,
-                    execute: git.execute,
-                    run: (args, cwd) =>
-                      git.execute({
-                        operation: "ManagedWorktrees.remove",
-                        cwd,
-                        args,
-                      }),
-                  }).pipe(
-                    Effect.provideService(FileSystem.FileSystem, fs),
-                    Effect.provideService(Path.Path, path),
-                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                  );
-                  yield* removeTree.pipe(
-                    Effect.catchIf(
-                      (firstError) => firstError.message.includes("failed to delete"),
-                      (firstError) =>
-                        Effect.tryPromise({
-                          try: () => makeTreeWritable(NodeFSP, resource.identity.checkoutRoot),
-                          catch: () => firstError,
-                        }).pipe(Effect.andThen(removeTree)),
-                    ),
-                  );
-                  if (checkedContext.registrationsComplete) {
-                    const parent = path.dirname(resource.identity.checkoutRoot);
-                    yield* removeEmptyWorkspaceContainer({
-                      checkoutPath: resource.identity.checkoutRoot,
-                      managedRoots: checkedContext.managedRoots,
-                      projectPaths: checkedContext.projectPaths,
-                      otherRegisteredInsideParent: [...checkedContext.registeredPaths].some(
-                        (checkout) =>
-                          contains(parent, checkout) && !current.paths.includes(checkout),
-                      ),
-                      idleTarget: current,
-                    });
-                  }
-                  snapshot = Object.assign({}, snapshot, {
-                    resources: snapshot.resources.map((entry) =>
-                      entry.identity.checkoutRoot === resource.identity.checkoutRoot
-                        ? { ...entry, removed: true }
-                        : entry,
-                    ),
-                  });
-                  yield* save(snapshot);
-                }
-              }),
-            ),
-          ),
-        ),
-        Effect.result,
-      );
-      results.push(
-        result._tag === "Success"
-          ? {
+    return yield* Effect.forEach(
+      input.targets,
+      (target) =>
+        Effect.gen(function* () {
+          const group = initialGroupsById.get(target.id);
+          if (!group) {
+            return {
               id: target.id,
-              outcome: "removed",
-              detail: "Worktrees removed. Branches and thread history retained.",
-            }
-          : { id: target.id, outcome: "failed", detail: failure(result.failure).message },
-      );
-    }
-    return results;
+              outcome: "skipped" as const,
+              detail: "The worktree group changed. Refresh the list.",
+            };
+          }
+          const result = yield* (options?.beforeRemove ?? Effect.void).pipe(
+            Effect.andThen(
+              assertIdle(group, { releaseIdleSessions: options?.releaseIdleSessions }),
+            ),
+            Effect.andThen(
+              withWorkspaceLeases(
+                group.threads.flatMap(
+                  (thread) =>
+                    thread.workspace?.resources.map(
+                      (resource) => `checkout:${resource.checkoutRoot}`,
+                    ) ?? [],
+                ),
+                withWorkspaceLeases(
+                  group.paths,
+                  Effect.gen(function* () {
+                    const { groups: currentGroups, threads: currentThreads } =
+                      yield* inventoryWithThreads();
+                    const current = currentGroups.find((entry) => entry.id === target.id);
+                    if (!current)
+                      return yield* new ManagedWorktreeError({
+                        detail: "The worktree group changed. Refresh the list.",
+                      });
+                    const checkedContext = yield* inspectionContext({
+                      threads: currentThreads,
+                      targetGroupIds: new Set([current.id]),
+                      targetThreadIds: new Set(
+                        current.threads
+                          .filter((thread) => thread.deletedAt === null)
+                          .map((thread) => thread.id),
+                      ),
+                      targetPaths: current.paths,
+                    });
+                    const checked = yield* inspect(current, checkedContext, options?.keepWhen);
+                    if (checked.report.fingerprint !== target.fingerprint)
+                      return yield* new ManagedWorktreeError({
+                        detail: "The worktree changed since inspection. Refresh and confirm again.",
+                      });
+                    if (!checked.report.actions?.remove)
+                      return yield* new ManagedWorktreeError({
+                        detail: checked.report.reason ?? "This group cannot be cleaned.",
+                      });
+                    if (
+                      options === undefined &&
+                      !input.deleteIgnoredFiles &&
+                      checked.report.resources.some((resource) => resource.ignoredFiles)
+                    )
+                      return yield* new ManagedWorktreeError({
+                        detail: "Confirm deletion of ignored files first.",
+                      });
+                    if (
+                      checked.saved?.resources.some(
+                        (resource) => resource.restoredIdentity !== undefined,
+                      )
+                    )
+                      return yield* new ManagedWorktreeError({
+                        detail: "Finish rebuilding this group before cleaning it again.",
+                      });
+                    let snapshot: Snapshot = {
+                      id: current.id,
+                      threads: current.threads.map((thread) => ({
+                        id: thread.id,
+                        ...(thread.workspace ? { workspace: thread.workspace } : {}),
+                      })),
+                      resources: checked.identities,
+                    };
+                    for (const resource of snapshot.resources) {
+                      if (yield* fs.exists(resource.identity.checkoutRoot))
+                        yield* git.execute({
+                          operation: "ManagedWorktrees.retainCommit",
+                          cwd: resource.identity.checkoutRoot,
+                          args: ["update-ref", resource.ref, resource.commit],
+                        });
+                    }
+                    yield* save(snapshot);
+                    for (const resource of snapshot.resources) {
+                      if (!(yield* fs.exists(resource.identity.checkoutRoot))) continue;
+                      yield* options?.beforeRemove ?? Effect.void;
+                      yield* assertIdle(current, {
+                        releaseIdleSessions: options?.releaseIdleSessions,
+                      });
+                      yield* resolver.verify(resource.identity);
+                      const status = yield* git.execute({
+                        operation: "ManagedWorktrees.recheck",
+                        cwd: resource.identity.checkoutRoot,
+                        args: [
+                          "status",
+                          "--porcelain",
+                          "-z",
+                          "--untracked-files=normal",
+                          "--ignored",
+                          "--ignore-submodules=none",
+                        ],
+                        appendTruncationMarker: true,
+                      });
+                      if (
+                        status.stdoutTruncated ||
+                        (yield* hasProtectedWorktreeFiles(
+                          resource.identity.checkoutRoot,
+                          status.stdout.split("\0").filter(Boolean),
+                          options?.keepWhen,
+                          input.deleteIgnoredFiles,
+                        ))
+                      )
+                        return yield* new ManagedWorktreeError({
+                          detail:
+                            "Local changes appeared during cleanup. Remaining worktrees were retained.",
+                        });
+                      const head = yield* git.resolveCommit({
+                        cwd: resource.identity.checkoutRoot,
+                        revision: "HEAD",
+                      });
+                      const branch = yield* git.execute({
+                        operation: "ManagedWorktrees.recheckBranch",
+                        cwd: resource.identity.checkoutRoot,
+                        args: ["rev-parse", "--abbrev-ref", "HEAD"],
+                      });
+                      if (
+                        head.commitSha !== resource.commit ||
+                        branch.stdout.trim() !== (resource.branch ?? "HEAD")
+                      )
+                        return yield* new ManagedWorktreeError({
+                          detail: "The branch or commit changed during cleanup.",
+                        });
+                      if (yield* hasSubmoduleFiles(resource.identity))
+                        return yield* new ManagedWorktreeError({
+                          detail: "Worktrees containing submodules must be cleaned manually.",
+                        });
+                      if (options?.keepWhen === "tracked-changes")
+                        yield* cleanUntrackedCheckout(resource.identity.checkoutRoot);
+                      const removeTree = removeLinkedWorktree({
+                        stopWorktreeIndexRefresh: git.stopWorktreeIndexRefresh,
+                        operation: "ManagedWorktrees.remove",
+                        cwd: resource.identity.commonDir,
+                        repositoryGitDir: resource.identity.commonDir,
+                        worktreePath: resource.identity.checkoutRoot,
+                        force: false,
+                        makeWritable: true,
+                        execute: git.execute,
+                        run: (args, cwd) =>
+                          git.execute({
+                            operation: "ManagedWorktrees.remove",
+                            cwd,
+                            args,
+                          }),
+                      }).pipe(
+                        Effect.provideService(FileSystem.FileSystem, fs),
+                        Effect.provideService(Path.Path, path),
+                        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                      );
+                      yield* removeTree.pipe(
+                        Effect.catchIf(
+                          (firstError) => firstError.message.includes("failed to delete"),
+                          (firstError) =>
+                            Effect.tryPromise({
+                              try: () => makeTreeWritable(NodeFSP, resource.identity.checkoutRoot),
+                              catch: () => firstError,
+                            }).pipe(Effect.andThen(removeTree)),
+                        ),
+                      );
+                      if (checkedContext.registrationsComplete) {
+                        const parentDir = path.dirname(resource.identity.checkoutRoot);
+                        yield* removeEmptyWorkspaceContainer({
+                          checkoutPath: resource.identity.checkoutRoot,
+                          managedRoots: checkedContext.managedRoots,
+                          projectPaths: checkedContext.projectPaths,
+                          otherRegisteredInsideParent: [...checkedContext.registeredPaths].some(
+                            (checkout) =>
+                              contains(parentDir, checkout) && !current.paths.includes(checkout),
+                          ),
+                          idleTarget: current,
+                        });
+                      }
+                      snapshot = Object.assign({}, snapshot, {
+                        resources: snapshot.resources.map((entry) =>
+                          entry.identity.checkoutRoot === resource.identity.checkoutRoot
+                            ? { ...entry, removed: true }
+                            : entry,
+                        ),
+                      });
+                      yield* save(snapshot);
+                    }
+                  }),
+                ),
+              ),
+            ),
+            Effect.result,
+          );
+          return result._tag === "Success"
+            ? {
+                id: target.id,
+                outcome: "removed" as const,
+                detail: "Worktrees removed. Branches and thread history retained.",
+              }
+            : {
+                id: target.id,
+                outcome: "failed" as const,
+                detail: failure(result.failure).message,
+              };
+        }),
+      { concurrency: options === undefined ? 3 : 1 },
+    );
   }, Effect.mapError(failure));
   const restore = Effect.fn("ManagedWorktrees.restore")(function* (
     input: ManagedWorktreesRestoreInput,
@@ -1984,6 +2059,7 @@ const make = Effect.gen(function* () {
                   repositoryGitDir: identity.commonDir,
                   worktreePath: checked.path,
                   force: true,
+                  makeWritable: true,
                   execute: git.execute,
                   run: (args, cwd) =>
                     git.execute({

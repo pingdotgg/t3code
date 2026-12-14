@@ -66,17 +66,61 @@ function makeTreeWritableSync(fs: typeof NodeFS, targetPath: string): void {
   }
 }
 
+function assertTreeRemovableSync(fs: typeof NodeFS, targetPath: string): void {
+  fs.accessSync(NodePath.dirname(targetPath), fs.constants.W_OK | fs.constants.X_OK);
+  const stack = [targetPath];
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    if (entries.length === 0) continue;
+    fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        stack.push(NodePath.join(dir, entry.name));
+      }
+    }
+  }
+}
+
 /**
- * Removes a worktree's folder, or leaves it as it was. Deleting in place cannot be undone when
- * it stops partway, so every file is first moved into a folder beside the worktree and each
- * emptied directory removed. A file that cannot move, or a directory a running process keeps
- * writing into, stops that, and everything moves back. Only a folder that is gone is deleted.
+ * Removes a worktree's folder, or leaves it as it was. On POSIX, once directories are confirmed
+ * removable (or `makeWritable` is set), one atomic directory rename detaches the whole tree in O(1)
+ * instead of moving every file inside `node_modules` one by one; Windows and cross-device fallbacks
+ * move files into a sibling folder so any mid-flight failure can move them back.
  */
-export function removeWorktreeContents(worktreePath: string) {
+export function removeWorktreeContents(
+  worktreePath: string,
+  options?: { readonly makeWritable?: boolean },
+) {
   // Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
   const fs =
     (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
     process.getBuiltinModule("node:fs");
+  const removeAside = (aside: string) => {
+    try {
+      fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      makeTreeWritableSync(fs, aside);
+      fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
+    }
+  };
+  if (NodePath.sep === "/") {
+    if (!options?.makeWritable) {
+      assertTreeRemovableSync(fs, worktreePath);
+    }
+    const aside = fs.mkdtempSync(`${worktreePath}.removing-`);
+    const staged = NodePath.join(aside, "tree");
+    try {
+      fs.renameSync(worktreePath, staged);
+    } catch (cause) {
+      try {
+        fs.rmdirSync(aside);
+      } catch {}
+      throw cause;
+    }
+    removeAside(aside);
+    return;
+  }
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const moveTree = (from: string, to: string) => {
     const { mode } = fs.statSync(from);
@@ -110,10 +154,5 @@ export function removeWorktreeContents(worktreePath: string) {
     }
     throw cause;
   }
-  try {
-    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
-  } catch {
-    makeTreeWritableSync(fs, aside);
-    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
-  }
+  removeAside(aside);
 }

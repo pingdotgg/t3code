@@ -117,7 +117,10 @@ export const hasWorktreeSubmoduleFiles = Effect.fn("WorktreeRemoval.hasSubmodule
  * for minutes. A child process removes the folder instead, or leaves it as it was and returns
  * why (see `removeWorktreeContents`).
  */
-const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktreePath: string) {
+const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (
+  worktreePath: string,
+  options?: { readonly makeWritable?: boolean },
+) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
@@ -132,6 +135,7 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
       [
         ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
         "__remove-worktree-contents",
+        ...(options?.makeWritable ? ["--make-writable"] : []),
         worktreePath,
       ],
       {
@@ -169,6 +173,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly force: boolean;
   readonly stopWorktreeIndexRefresh: GitVcsDriver.GitVcsDriver["Service"]["stopWorktreeIndexRefresh"];
   readonly allowUntracked?: boolean;
+  readonly makeWritable?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -353,7 +358,10 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   }
 
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
-  const folderFailure = yield* removeFolder(worktreePath).pipe(
+  const folderFailure = yield* removeFolder(
+    worktreePath,
+    input.makeWritable ? { makeWritable: true } : undefined,
+  ).pipe(
     Effect.mapError(failedToDelete),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
