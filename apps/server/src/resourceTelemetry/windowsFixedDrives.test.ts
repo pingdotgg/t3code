@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import * as NodeWorkerThreads from "node:worker_threads";
 
 import {
   NativeModulePath,
@@ -24,7 +25,12 @@ const writeFakeKoffiModule = Effect.fn("writeFakeKoffiModule")(function* (body: 
 describe("readWindowsFixedDrivesNative", () => {
   it.effect("times out a stalled volume query and holds the admission slot until worker exit", () =>
     Effect.gen(function* () {
+      // terminate() interrupts JS waits such as Atomics.wait, but not a blocking native call.
+      // spawnSync stands in for a Win32 volume query that cannot abort until it returns.
+      const channelName = "windows-fixed-drives-stall";
       const stalledPath = yield* writeFakeKoffiModule(`
+const { BroadcastChannel } = require("node:worker_threads");
+const { spawnSync } = require("node:child_process");
 module.exports = {
   out: (type) => type,
   pointer: (type) => type,
@@ -34,8 +40,8 @@ module.exports = {
         if (name === "GetLogicalDrives") return () => 1 << 2;
         if (name === "GetDriveTypeW") return () => 3;
         return () => {
-          const lock = new Int32Array(new SharedArrayBuffer(4));
-          Atomics.wait(lock, 0, 0, 30_000);
+          new BroadcastChannel(${JSON.stringify(channelName)}).postMessage("stalled");
+          spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 5_000)"]);
           return 0;
         };
       },
@@ -50,9 +56,19 @@ module.exports = {
         Layer.succeed(NativeWorkerGate, gate),
       );
 
+      const stallChannel = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeWorkerThreads.BroadcastChannel(channelName)),
+        (channel) => Effect.sync(() => channel.close()),
+      );
+      const stalled = new Promise((resolve) => {
+        stallChannel.onmessage = resolve;
+      });
+
       const fiber = yield* Effect.forkChild(
         readWindowsFixedDrivesNative().pipe(Effect.provide(layer)),
       );
+      // Time out only after the worker is inside the stalled call, as a real stuck query would be.
+      yield* Effect.promise(() => stalled);
       yield* TestClock.adjust("2 seconds");
       const first = yield* Fiber.join(fiber);
       expect(first).toBeNull();
