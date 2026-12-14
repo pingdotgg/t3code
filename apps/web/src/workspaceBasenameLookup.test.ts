@@ -196,6 +196,7 @@ describe("agentWorkingDirectories", () => {
         item: { type: "command_execution", input },
       })),
       { sourceThreadId: "thread", sourceItemId: `item-${commands.length}` },
+      "/home/user/project",
     );
 
   it("lists the folders commands above the reply changed into, the latest first", () => {
@@ -210,8 +211,10 @@ describe("agentWorkingDirectories", () => {
         'bash -co "cd /work/ignored-co"',
         "cd -P /work/repo-a # not this; cd /work/commented",
         "cd /work/repo-c\npwd",
+        "cd ~/repo-f:1-2 && cd '~/quoted' && cd ~other/repo",
       ),
     ).toEqual([
+      "/home/user/repo-f:1-2",
       "/work/repo-c",
       "/work/repo-a",
       "/work/repo-e",
