@@ -34,6 +34,7 @@ export type ThreadActionMenuId =
   | "copy-branch"
   | "copy-thread"
   | "copy-thread-id"
+  | "triage-issue"
   | "archive"
   | "delete";
 
@@ -140,6 +141,8 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** The thread's environment supports `server.prepareTriage` and scratch threads. */
+  readonly canTriageIssue?: boolean;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
 }
@@ -507,6 +510,9 @@ export function buildSidebarThreadMenuItems(
         label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
         children: copyChildren(state.branch, resolve).map(({ icon: _icon, ...child }) => child),
       },
+      ...(state.canTriageIssue
+        ? [{ id: "triage-issue" as const, label: resolve(msg("Triage an issue")) }]
+        : []),
     ],
     [
       {
@@ -686,6 +692,9 @@ export function buildThreadActionMenuItems(
       icon: "copy",
       children: copyChildren(state.branch, resolve),
     },
+    ...(state.canTriageIssue
+      ? [{ id: "triage-issue" as const, label: resolve(msg("Triage an issue")), icon: "bug" }]
+      : []),
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
     {
       id: "archive",

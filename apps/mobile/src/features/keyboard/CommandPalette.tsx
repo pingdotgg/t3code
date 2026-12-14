@@ -409,7 +409,13 @@ export function CommandPalette(props: {
             ? gt`On ${{ environment: triageEnvironmentLabel }}`
             : gt`On this machine`,
         searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
-        run: () => void startTriage(triageEnvironmentId),
+        run: () =>
+          void startTriage(
+            triageEnvironmentId,
+            activeThreadRef?.environmentId === triageEnvironmentId
+              ? activeThreadRef.threadId
+              : undefined,
+          ),
       });
     }
     const projectByKey = new Map(

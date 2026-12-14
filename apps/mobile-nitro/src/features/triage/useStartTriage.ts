@@ -4,7 +4,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { AuthClientPresentationMetadata, EnvironmentId } from "@t3tools/contracts";
+import type { AuthClientPresentationMetadata, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
@@ -64,7 +64,10 @@ function showTriageFailure(message: string): void {
  * asks the server to prepare the triage session files and source checkout, opens the scratch
  * project, pre-fills a NewChat draft with the triage playbook prompt, and opens NewChat.
  */
-export async function startTriage(environmentId: EnvironmentId): Promise<void> {
+export async function startTriage(
+  environmentId: EnvironmentId,
+  threadId?: ThreadId,
+): Promise<void> {
   const scratch = await runAtomCommand(
     appAtomRegistry,
     projectEnvironment.openScratch,
@@ -86,7 +89,13 @@ export async function startTriage(environmentId: EnvironmentId): Promise<void> {
   const prepared = await runAtomCommand(
     appAtomRegistry,
     serverEnvironment.prepareTriage,
-    { environmentId, input: { client: nitroClientMetadata() } },
+    {
+      environmentId,
+      input: {
+        client: nitroClientMetadata(),
+        ...(threadId === undefined ? {} : { threadId }),
+      },
+    },
     { reportFailure: false },
   );
   if (prepared._tag === "Failure") {

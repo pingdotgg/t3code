@@ -963,7 +963,17 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(ThreadViewers.layer),
   Layer.provideMerge(layerResourceDiagnostics),
   Layer.provideMerge(TraceDiagnostics.layer),
-  Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
+  Layer.provideMerge(
+    TriageService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          GitVcsDriver.layer,
+          ProjectionStoreV2.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
+          contextAgentAppLayer,
+        ),
+      ),
+    ),
+  ),
   // Layers memoize by reference, so this is the same policy the settings layer reads.
   Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(ManagedPolicy.layer))),
   Layer.provideMerge(layerExternalLauncher),

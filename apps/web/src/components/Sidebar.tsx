@@ -139,6 +139,7 @@ import {
   useThreadActions,
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useStartTriage } from "../hooks/useStartTriage";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
@@ -1014,6 +1015,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     archiveThread,
     deleteThread,
   } = useThreadActions();
+  const startTriage = useStartTriage();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -3233,6 +3235,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              canTriageIssue:
+                serverConfigs.get(thread.environmentId)?.environment.capabilities.triage === true &&
+                (serverConfigs.get(thread.environmentId)?.scratchWorkspaceRoot ?? "").trim()
+                  .length > 0,
               canRename: !fromSearch,
               // With Labs off, an open window still offers its way back.
               canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
@@ -3369,6 +3375,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "copy-thread-id":
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
+            return;
+          case "triage-issue":
+            void startTriage(threadRef.environmentId, threadRef.threadId);
             return;
           case "archive": {
             // The Goal notice asks the same question when the archive stops the thread's Goal.

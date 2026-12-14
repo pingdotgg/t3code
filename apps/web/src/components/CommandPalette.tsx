@@ -1630,7 +1630,11 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Triage an issue`,
       description: gt`An agent investigates a Context Agent problem and helps file an issue`,
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
-      run: () => startTriage(triageEnvironmentId),
+      run: () =>
+        startTriage(
+          triageEnvironmentId,
+          activeThread?.environmentId === triageEnvironmentId ? activeThread.id : undefined,
+        ),
     });
   }
 

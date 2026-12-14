@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
 import { CLI_COMMAND_NAME } from "@t3tools/shared/cliCommand";
@@ -58,7 +58,7 @@ export function useStartTriage() {
     return state?.routes[state.index];
   };
 
-  return async (environmentId: EnvironmentId) => {
+  return async (environmentId: EnvironmentId, threadId?: ThreadId) => {
     // If the user goes elsewhere while this waits, the draft stays closed
     // instead of pulling them away. Split view changes params, not the route.
     const startRoute = activeRoute();
@@ -80,7 +80,7 @@ export function useStartTriage() {
       }
       return;
     }
-    const prepared = await prepare(environmentId);
+    const prepared = await prepare(environmentId, threadId);
     if (prepared._tag === "Failure") {
       if (!isAtomCommandInterrupted(prepared)) {
         pipe(

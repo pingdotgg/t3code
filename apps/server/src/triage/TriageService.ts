@@ -3,18 +3,38 @@ import {
   ServerPrepareTriageError,
   type ServerPrepareTriageInput,
   type ServerPrepareTriageResult,
+  type ThreadId,
 } from "@t3tools/contracts";
+import {
+  ContextAgentApp,
+  type ContextAgentReportEvidence,
+  readContextAgentReportEvidence,
+} from "@t3tools/provider-context-agent/server";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import { SOURCE_REPOSITORY_URL } from "@t3tools/shared/sourceRepository";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as HttpClient from "effect/http/HttpClient";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import { contextAgentAppUrlOf } from "../contextAgent/ContextAgentAccounts.ts";
+import { contextAgentConversation } from "../contextAgent/ContextAgentBoard.ts";
+import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { buildTriageAppPrompt, type TriageSourceClone } from "./triagePrompt.ts";
+import {
+  buildTriageAppPrompt,
+  type TriageReportDelivery,
+  type TriageSourceClone,
+  type TriageTargetThread,
+} from "./triagePrompt.ts";
 import { triageSourceCacheDir, writeTriageSession } from "./triageSession.ts";
 
 // No tty: a credential prompt would hang until the timeout, so git must fail
@@ -69,6 +89,9 @@ const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const projectionStore = yield* Effect.serviceOption(ProjectionStoreV2.ProjectionStoreV2);
+  const contextAgentApp = yield* Effect.serviceOption(ContextAgentApp);
+  const httpClient = yield* Effect.serviceOption(HttpClient.HttpClient);
   const sourceDir = triageSourceCacheDir(config.baseDir, path);
   // Beside the cache, not in it: the playbook has agents prune the cache, and a
   // clone in progress must not look like a stale entry. Same filesystem, so the
@@ -184,6 +207,94 @@ const make = Effect.gen(function* () {
     return { _tag: "cloning", directory, serverVersion, ...source } as const;
   });
 
+  const resolveThreadContext = Effect.fn("TriageService.resolveThreadContext")(function* (
+    threadId: ThreadId,
+  ) {
+    if (Option.isNone(projectionStore)) {
+      return {
+        targetThread: undefined,
+        contextAgentEvidence: undefined,
+        reportDelivery: undefined,
+      };
+    }
+    const recordsOption = yield* projectionStore.value
+      .getThreadRecords(threadId, ["runs", "providerThreads", "turnItems"], {
+        turnItemTypes: ["error"],
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(recordsOption)) {
+      return {
+        targetThread: undefined,
+        contextAgentEvidence: undefined,
+        reportDelivery: undefined,
+      };
+    }
+    const records = recordsOption.value;
+    const latestProviderThread = records.providerThreads.toSorted(
+      (left, right) => (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0),
+    )[0];
+    const latestRun =
+      latestExecutedRun(records.runs) ??
+      records.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
+      null;
+    const latestRunError = latestRootProviderFailure(latestRun, records.turnItems)?.message ?? null;
+
+    const targetThread: TriageTargetThread = {
+      threadId: records.thread.id,
+      title: records.thread.title,
+      projectId: records.thread.projectId,
+      branch: records.thread.branch,
+      worktreePath: records.thread.worktreePath,
+      providerDriver: latestProviderThread?.driver ?? null,
+      providerInstanceId:
+        latestProviderThread?.providerInstanceId ?? records.thread.providerInstanceId,
+      nativeSessionId: latestProviderThread?.nativeThreadRef?.nativeId ?? null,
+      runCount: records.runs.length,
+      latestRunStatus: latestRun?.status ?? null,
+      latestRunError,
+    };
+
+    let contextAgentEvidence: ContextAgentReportEvidence | undefined;
+    let reportDelivery: TriageReportDelivery | undefined;
+    const conversation = contextAgentConversation(records.providerThreads);
+    if (
+      Option.isSome(conversation) &&
+      Option.isSome(contextAgentApp) &&
+      Option.isSome(httpClient)
+    ) {
+      const appUrl = yield* contextAgentAppUrlOf(
+        contextAgentApp.value,
+        conversation.value.providerInstanceId,
+      ).pipe(
+        Effect.timeoutOption("5 seconds"),
+        Effect.catchCause(() => Effect.succeedNone),
+      );
+      if (Option.isSome(appUrl)) {
+        const evidence = yield* readContextAgentReportEvidence(
+          httpClient.value,
+          appUrl.value,
+          conversation.value.sessionId,
+        ).pipe(
+          Effect.timeoutOption("5 seconds"),
+          Effect.map(Option.flatten),
+          Effect.catchCause(() => Effect.succeedNone),
+        );
+        if (Option.isSome(evidence)) {
+          contextAgentEvidence = evidence.value;
+          if (evidence.value.delivery?.configured === true) {
+            reportDelivery = {
+              deliveryUrl: `${evidence.value.appUrl}/api/reports/delivery`,
+              webhookIdSuffix: evidence.value.delivery.webhookIdSuffix,
+              defectReports: evidence.value.delivery.defectReports,
+            };
+          }
+        }
+      }
+    }
+
+    return { targetThread, contextAgentEvidence, reportDelivery };
+  });
+
   const prepare: TriageService["Service"]["prepare"] = Effect.fn("TriageService.prepare")(
     function* (input) {
       const sourceClone = yield* startSourceClone().pipe(
@@ -195,12 +306,23 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
+      const threadContext =
+        input.threadId === undefined
+          ? {
+              targetThread: undefined,
+              contextAgentEvidence: undefined,
+              reportDelivery: undefined,
+            }
+          : yield* resolveThreadContext(input.threadId);
       const session = yield* writeTriageSession({
         baseDir: config.baseDir,
         paths: config,
         entry: { kind: "app", client: describeClient(input.client) },
         server: `running (pid ${String(process.pid)}, version ${serverVersion}); this session runs inside it`,
         sourceClone,
+        targetThread: threadContext.targetThread,
+        contextAgentEvidence: threadContext.contextAgentEvidence,
+        reportDelivery: threadContext.reportDelivery,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),

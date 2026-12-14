@@ -5,7 +5,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import { CLI_COMMAND_NAME } from "@t3tools/shared/cliCommand";
@@ -13,14 +13,23 @@ import { CLI_COMMAND_NAME } from "@t3tools/shared/cliCommand";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { currentClientMetadata } from "~/connection/platform";
 import { m } from "~/i18n/messages";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
-import { serverEnvironment } from "~/state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { writeTextToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useScratchProject } from "./useScratchProject";
 
 export const TRIAGE_CLI_COMMAND = `${CLI_COMMAND_NAME} triage`;
+
+export function canStartTriageOnEnvironment(environmentId: EnvironmentId): boolean {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  return (
+    config?.environment.capabilities.triage === true &&
+    (config.scratchWorkspaceRoot ?? "").trim().length > 0
+  );
+}
 
 const copyTriageCliCommand = () =>
   writeTextToClipboard(TRIAGE_CLI_COMMAND, {
@@ -75,10 +84,17 @@ export function useStartTriage() {
 
   // `routeChanged` tells the steps the user went elsewhere while they waited;
   // the draft then stays closed instead of pulling them away.
-  const openTriageDraft = async (environmentId: EnvironmentId, routeChanged: () => boolean) => {
+  const openTriageDraft = async (
+    environmentId: EnvironmentId,
+    threadId: ThreadId | undefined,
+    routeChanged: () => boolean,
+  ) => {
     const prepared = await prepare({
       environmentId,
-      input: { client: currentClientMetadata() },
+      input: {
+        client: currentClientMetadata(),
+        ...(threadId === undefined ? {} : { threadId }),
+      },
     });
     if (prepared._tag === "Failure") return failWith(prepared);
     const project = await openScratch({ environmentId, input: {} });
@@ -90,7 +106,7 @@ export function useStartTriage() {
     }).catch(() => fail(m(msg("Context Agent could not open a new thread."))));
   };
 
-  return async (environmentId: EnvironmentId) => {
+  return async (environmentId: EnvironmentId, threadId?: ThreadId) => {
     if (scratchWorkspaceRootFor(environmentId) === null) {
       fail(m(msg("This machine cannot start threads without a project.")));
       return;
@@ -108,6 +124,7 @@ export function useStartTriage() {
     }, 400);
     await openTriageDraft(
       environmentId,
+      threadId,
       () => router.state.location.href !== requestingRouteHref,
     ).finally(() => {
       clearTimeout(pendingTimer);

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import Constants from "expo-constants";
 
 import { authClientMetadata } from "../../lib/authClientMetadata";
@@ -11,9 +11,12 @@ import { useAtomCommand } from "../../state/use-atom-command";
  */
 export function usePrepareTriage() {
   const prepare = useAtomCommand(serverEnvironment.prepareTriage, { reportFailure: false });
-  return (environmentId: EnvironmentId) =>
+  return (environmentId: EnvironmentId, threadId?: ThreadId) =>
     prepare({
       environmentId,
-      input: { client: authClientMetadata(Constants.expoConfig?.version) },
+      input: {
+        client: authClientMetadata(Constants.expoConfig?.version),
+        ...(threadId === undefined ? {} : { threadId }),
+      },
     });
 }

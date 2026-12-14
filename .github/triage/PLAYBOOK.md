@@ -29,6 +29,10 @@ build the bug happened on: the user may run the desktop app, the background serv
 or a nightly. The server process line gives the local server's version when the
 server recorded one.
 
+When triage was started from a thread, the context file also describes the target
+thread and, for `context-agent` threads, links a pre-collected
+`context-agent-evidence.json` bundle.
+
 ## 3. Check for a newer playbook
 
 Fetch https://raw.githubusercontent.com/CreeJee/context-generactive-t3code/main/.github/triage/PLAYBOOK.md.
@@ -74,6 +78,10 @@ different code depending on it:
 
 Then work from evidence, not assumption. In rough order of value:
 
+- The `context-agent-evidence.json` bundle named in the context file (when present):
+  it is already secret-redacted and holds the session's `failedSpans`, `spanTotals`,
+  `defects`, `boards` card failures, and numbered `run-N/call-M` timeline. Map its
+  span paths, defect locations, and failure codes against the source clone first.
 - The trace file (`server.trace.ndjson`) around the time of the problem, plus the
   service log or desktop backend logs from the context file if they exist. Recent
   failures usually leave a trail here.
@@ -151,6 +159,15 @@ of `main` for that work, never the tag-pinned diagnosis clone.
   submitting. Print the URL, and open it in their browser only after they approve.
 - If the user pasted screenshots, remind them to drag the images into the issue
   after it is created; they cannot be attached from here.
+- If the context file includes `## Developer report webhook`, the local
+  `context-agent` engine can also deliver the approved report text and
+  `context-agent-evidence.json` bundle to the developer's Discord webhook (or do
+  this instead when the user prefers not to file a public GitHub issue). After
+  getting the user's explicit approval on the complete final report text, `POST`
+  to the local delivery URL named in the context file with JSON:
+  `{"type":"send","text":"<approved text>","evidence":<parsed context-agent-evidence.json or null>,"resend":false}`
+  and report whether Discord accepted it. Never pass `resend:true` without asking
+  first after a `duplicate` or `uncertain_duplicate` answer.
 
 ## 9. Redact
 

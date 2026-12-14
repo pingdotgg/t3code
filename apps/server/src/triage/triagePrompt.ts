@@ -1,3 +1,4 @@
+import type { ContextAgentReportBundle } from "@t3tools/provider-context-agent/server";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { SOURCE_REPOSITORY_URL } from "@t3tools/shared/sourceRepository";
 
@@ -33,6 +34,10 @@ the version of the \`ca-desktop\` that ran \`ca-desktop triage\`. It is often no
 build the bug happened on: the user may run the desktop app, the background service,
 or a nightly. The server process line gives the local server's version when the
 server recorded one.
+
+When triage was started from a thread, the context file also describes the target
+thread and, for \`context-agent\` threads, links a pre-collected
+\`context-agent-evidence.json\` bundle.
 
 ## 3. Check for a newer playbook
 
@@ -79,6 +84,10 @@ different code depending on it:
 
 Then work from evidence, not assumption. In rough order of value:
 
+- The \`context-agent-evidence.json\` bundle named in the context file (when present):
+  it is already secret-redacted and holds the session's \`failedSpans\`, \`spanTotals\`,
+  \`defects\`, \`boards\` card failures, and numbered \`run-N/call-M\` timeline. Map its
+  span paths, defect locations, and failure codes against the source clone first.
 - The trace file (\`server.trace.ndjson\`) around the time of the problem, plus the
   service log or desktop backend logs from the context file if they exist. Recent
   failures usually leave a trail here.
@@ -156,6 +165,15 @@ of \`main\` for that work, never the tag-pinned diagnosis clone.
   submitting. Print the URL, and open it in their browser only after they approve.
 - If the user pasted screenshots, remind them to drag the images into the issue
   after it is created; they cannot be attached from here.
+- If the context file includes \`## Developer report webhook\`, the local
+  \`context-agent\` engine can also deliver the approved report text and
+  \`context-agent-evidence.json\` bundle to the developer's Discord webhook (or do
+  this instead when the user prefers not to file a public GitHub issue). After
+  getting the user's explicit approval on the complete final report text, \`POST\`
+  to the local delivery URL named in the context file with JSON:
+  \`{"type":"send","text":"<approved text>","evidence":<parsed context-agent-evidence.json or null>,"resend":false}\`
+  and report whether Discord accepted it. Never pass \`resend:true\` without asking
+  first after a \`duplicate\` or \`uncertain_duplicate\` answer.
 
 ## 9. Redact
 
@@ -218,6 +236,36 @@ export type TriageSourceClone =
     }
   | { readonly _tag: "failed"; readonly serverVersion: string; readonly reason: string };
 
+/** The thread the user opened triage on, when triage targets a specific thread. */
+export interface TriageTargetThread {
+  readonly threadId: string;
+  readonly title: string;
+  readonly projectId: string;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly providerDriver: string | null;
+  readonly providerInstanceId: string | null;
+  readonly nativeSessionId: string | null;
+  readonly runCount: number;
+  readonly latestRunStatus: string | null;
+  readonly latestRunError: string | null;
+}
+
+/** A secret-redacted `ReportBundle` fetched from the context-agent engine for this session. */
+export interface TriageContextAgentReport {
+  readonly evidenceFilePath: string;
+  readonly projectId: string;
+  readonly sessionId: string;
+  readonly bundle: ContextAgentReportBundle;
+}
+
+/** Local developer Discord webhook endpoint on the running context-agent engine. */
+export interface TriageReportDelivery {
+  readonly deliveryUrl: string;
+  readonly webhookIdSuffix: string | null;
+  readonly defectReports: boolean;
+}
+
 export interface TriageContextInput {
   readonly generatedAt: string;
   readonly entry: TriageEntry;
@@ -225,6 +273,9 @@ export interface TriageContextInput {
   readonly nodeVersion: string;
   readonly server: string;
   readonly sourceClone?: TriageSourceClone | undefined;
+  readonly targetThread?: TriageTargetThread | undefined;
+  readonly contextAgentReport?: TriageContextAgentReport | undefined;
+  readonly reportDelivery?: TriageReportDelivery | undefined;
   readonly paths: {
     readonly stateDir: string;
     readonly dbPath: string;
@@ -298,6 +349,140 @@ session. When a fix needs one of those, give the user the exact steps and let
 them do it. The database is in use by that server: read it, never lock it.
 `;
 
+const singleLine = (value: string, maxChars = 400) => {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  return normalized.length <= maxChars ? normalized : `${normalized.slice(0, maxChars - 1)}…`;
+};
+
+const targetThreadSection = (thread: TriageTargetThread) => {
+  const lines = [
+    "",
+    "## Target thread",
+    "",
+    `- Thread ID: \`${thread.threadId}\``,
+    `- Title: ${singleLine(thread.title, 200)}`,
+    `- Project ID: \`${thread.projectId}\``,
+    ...(thread.branch === null ? [] : [`- Branch: \`${thread.branch}\``]),
+    ...(thread.worktreePath === null ? [] : [`- Worktree path: \`${thread.worktreePath}\``]),
+    `- Provider: ${thread.providerDriver ?? "unknown"}${
+      thread.providerInstanceId === null ? "" : ` (instance \`${thread.providerInstanceId}\`)`
+    }`,
+    ...(thread.nativeSessionId === null
+      ? []
+      : [`- Native session ID: \`${thread.nativeSessionId}\``]),
+    `- Runs: ${thread.runCount}${
+      thread.latestRunStatus === null ? "" : ` (latest: \`${thread.latestRunStatus}\`)`
+    }`,
+    ...(thread.latestRunError === null
+      ? []
+      : [`- Latest run error: ${singleLine(thread.latestRunError)}`]),
+    "",
+  ];
+  return lines.join("\n");
+};
+
+const contextAgentReportSection = (report: TriageContextAgentReport) => {
+  const { bundle } = report;
+  const { environment, session, defects, boards, integrations, loops, timeline } = bundle;
+  const failedIntegrations = integrations.items.filter(
+    (item) => item.status !== "ready" && item.status !== "connected",
+  );
+  const failingBoards = boards.items.map((board) => ({
+    ...board,
+    failingCards: board.cards.filter(
+      (card) => card.failureStreak > 0 || card.replans > 0 || card.reason !== null,
+    ),
+  }));
+  const notableRuns = timeline.items.filter(
+    (run) =>
+      run.error !== null ||
+      (run.failedSpans?.length ?? 0) > 0 ||
+      (run.spanTotals?.length ?? 0) > 0 ||
+      run.status !== "completed",
+  );
+  const lines = [
+    "",
+    "## Context-agent evidence bundle",
+    "",
+    `Pre-collected and secret-redacted \`ReportBundle\` (v${bundle.version}, collected at ${bundle.collectedAt}):`,
+    "",
+    `- File: ${report.evidenceFilePath}`,
+    `- Engine project / session: \`${report.projectId}\` / \`${report.sessionId}\` (ref \`${session.ref}\`, ${session.runCount} runs)`,
+    `- Engine environment: release ${environment.release}, ${environment.platform}, ${environment.runtime}, provider ${environment.provider ?? "unknown"}${environment.model === null ? "" : ` / ${environment.model}`}, kanban concurrency ${environment.kanbanConcurrency === null ? "default" : String(environment.kanbanConcurrency)}`,
+  ];
+  if (defects.items.length > 0) {
+    lines.push("", "### Recent defects");
+    for (const defect of defects.items.slice(0, 10)) {
+      lines.push(
+        `- \`${defect.tag}\` at \`${defect.location}\` (${defect.count}x, last at ${defect.lastAt})`,
+      );
+    }
+  }
+  if (failedIntegrations.length > 0) {
+    lines.push("", "### Non-ready integrations");
+    for (const integration of failedIntegrations.slice(0, 10)) {
+      lines.push(
+        `- ${integration.kind} \`${integration.name}\` (${integration.scope}): \`${integration.status}\`${
+          integration.code === null ? "" : ` (${integration.code})`
+        }`,
+      );
+    }
+  }
+  if (loops.items.length > 0) {
+    lines.push("", "### Loops");
+    for (const loop of loops.items) {
+      lines.push(`- \`${loop.loop}\`: ${loop.health}`);
+    }
+  }
+  if (failingBoards.length > 0) {
+    lines.push("", "### Kanban boards");
+    for (const board of failingBoards) {
+      lines.push(
+        `- Board \`${board.ref}\`: status \`${board.status}\`, health \`${board.health}\``,
+      );
+      for (const card of board.failingCards.slice(0, 10)) {
+        lines.push(
+          `  - Card \`${card.card}\`: failureStreak=${card.failureStreak}, replans=${card.replans}${
+            card.reason === null ? "" : `, reason: ${singleLine(card.reason, 240)}`
+          }`,
+        );
+      }
+    }
+  }
+  if (notableRuns.length > 0) {
+    lines.push("", "### Timeline errors & spans");
+    for (const run of notableRuns.slice(0, 5)) {
+      const errorPart =
+        run.error === null
+          ? ""
+          : `: error${run.error.code === null ? "" : ` [${run.error.code}]`}: ${singleLine(run.error.detail.text, 240)}`;
+      lines.push(`- \`run-${run.seq}\` (\`${run.ref}\`, \`${run.status}\`)${errorPart}`);
+      for (const span of (run.failedSpans ?? []).slice(0, 5)) {
+        lines.push(
+          `  - Failed span \`${span.path.join(" > ")}\`: \`${span.failure}\` (${Math.round(span.durationMs)}ms)`,
+        );
+      }
+      for (const total of (run.spanTotals ?? []).slice(0, 5)) {
+        lines.push(
+          `  - Span total \`${total.path.join(" > ")}\`: count=${total.count}, failed=${total.failed}, total=${Math.round(total.totalMs)}ms, max=${Math.round(total.maxMs)}ms`,
+        );
+      }
+    }
+  }
+  lines.push("");
+  return lines.join("\n");
+};
+
+const reportDeliverySection = (delivery: TriageReportDelivery) => `
+## Developer report webhook
+
+The running \`context-agent\` app has a developer Discord webhook configured:
+
+- Delivery endpoint: \`POST ${delivery.deliveryUrl}\`
+- Webhook ID suffix: ${delivery.webhookIdSuffix === null ? "configured" : `\`…${delivery.webhookIdSuffix}\``}
+- Automatic defect reports enabled: ${delivery.defectReports ? "yes" : "no"}
+`;
+
 export const buildTriageContext = (input: TriageContextInput) => {
   const entry = entryLines(input.entry);
   return `# Context Agent triage context
@@ -309,7 +494,7 @@ ${entry.before}
 - Node: ${input.nodeVersion}
 ${entry.after === undefined ? "" : `${entry.after}\n`}- Server process: ${input.server}
 - Repo: ${SOURCE_REPOSITORY_URL}
-${input.entry.kind === "app" ? IN_APP_SECTION : ""}${input.sourceClone === undefined ? "" : sourceSection(input.sourceClone)}
+${input.entry.kind === "app" ? IN_APP_SECTION : ""}${input.targetThread === undefined ? "" : targetThreadSection(input.targetThread)}${input.contextAgentReport === undefined ? "" : contextAgentReportSection(input.contextAgentReport)}${input.reportDelivery === undefined ? "" : reportDeliverySection(input.reportDelivery)}${input.sourceClone === undefined ? "" : sourceSection(input.sourceClone)}
 ## Paths
 
 - State dir: ${input.paths.stateDir}

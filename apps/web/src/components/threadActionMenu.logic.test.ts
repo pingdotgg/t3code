@@ -82,6 +82,18 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+
+  it("includes triage-issue when supported and disables it without operate permission", () => {
+    const enabledItems = buildThreadActionMenuItems({ ...baseState, canTriageIssue: true });
+    expect(enabledItems.find((item) => item.id === "triage-issue")?.disabled).toBeUndefined();
+
+    const readOnlyItems = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriageIssue: true,
+    });
+    expect(readOnlyItems.find((item) => item.id === "triage-issue")?.disabled).toBe(true);
+  });
 });
 
 describe("buildSidebarThreadMenuItems", () => {
@@ -95,6 +107,7 @@ describe("buildSidebarThreadMenuItems", () => {
       canShareWithGuest: true,
       canContinueElsewhere: true,
       canMoveWorkspace: true,
+      canTriageIssue: true,
       confirmsDelete: true,
     });
     const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
@@ -110,6 +123,7 @@ describe("buildSidebarThreadMenuItems", () => {
       "group",
       "move-workspace",
       "continue-elsewhere",
+      "triage-issue",
       "archive",
       "delete",
     ]);

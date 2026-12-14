@@ -481,7 +481,13 @@ function CommandPaletteContent() {
         title: m(msg("Triage an issue")),
         detail: label ? m(msg`On ${{ environment: label }}`) : m(msg("On this machine")),
         searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
-        run: () => void startTriage(triageEnvironmentId),
+        run: () =>
+          void startTriage(
+            triageEnvironmentId,
+            activeThreadRef?.environmentId === triageEnvironmentId
+              ? activeThreadRef.threadId
+              : undefined,
+          ),
       });
     }
 

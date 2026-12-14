@@ -792,6 +792,8 @@ export type OtlpEndpointCheckResult = typeof OtlpEndpointCheckResult.Type;
 /** The client tells the server what it is, so the triage context can name it. */
 export const ServerPrepareTriageInput = Schema.Struct({
   client: AuthClientPresentationMetadata,
+  /** The thread the user started triage from, when triage was opened on a thread. */
+  threadId: Schema.optionalKey(ThreadId),
 });
 export type ServerPrepareTriageInput = typeof ServerPrepareTriageInput.Type;
 

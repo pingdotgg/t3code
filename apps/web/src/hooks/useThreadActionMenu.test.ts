@@ -132,6 +132,10 @@ vi.mock("./useCopyToClipboard", () => ({
 vi.mock("./useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => recordEffect("draft"),
 }));
+vi.mock("./useStartTriage", () => ({
+  canStartTriageOnEnvironment: () => false,
+  useStartTriage: () => async () => recordEffect("triage-issue"),
+}));
 vi.mock("./useSettings", () => ({
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({

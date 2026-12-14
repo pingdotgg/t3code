@@ -68,6 +68,7 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import { canStartTriageOnEnvironment, useStartTriage } from "./useStartTriage";
 import { goalStopDeleteNotice, stopsGoal } from "../components/contextAgent/goalStopNotice";
 
 function failureToast(title: string, error: unknown) {
@@ -118,6 +119,7 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
+  const startTriage = useStartTriage();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
@@ -184,6 +186,7 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      canTriageIssue: canStartTriageOnEnvironment(threadRef.environmentId),
       ...(shortcutLabel ? { shortcutLabel } : {}),
     });
     const run = async (action: ThreadActionMenuId) => {
@@ -381,6 +384,9 @@ export function useThreadActionMenu(input: {
           return;
         case "copy-thread-id":
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
+          return;
+        case "triage-issue":
+          void startTriage(threadRef.environmentId, threadRef.threadId);
           return;
         case "archive": {
           // The Goal notice asks the same question when the archive stops the thread's Goal.

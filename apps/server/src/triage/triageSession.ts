@@ -1,6 +1,7 @@
 import * as NodeOS from "node:os";
 
 import { TRIAGE_PROMPT_FILE_NAME } from "@t3tools/contracts";
+import type { ContextAgentReportEvidence } from "@t3tools/provider-context-agent/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -15,8 +16,11 @@ import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntim
 import {
   buildTriageContext,
   buildTriageSeedPrompt,
+  type TriageContextAgentReport,
   type TriageEntry,
+  type TriageReportDelivery,
   type TriageSourceClone,
+  type TriageTargetThread,
 } from "./triagePrompt.ts";
 
 export const describeServerProcess = Effect.fn("triage.describeServerProcess")(function* (
@@ -50,6 +54,9 @@ export const writeTriageSession = Effect.fn("triage.writeTriageSession")(functio
   readonly entry: TriageEntry;
   readonly server: string;
   readonly sourceClone?: TriageSourceClone | undefined;
+  readonly targetThread?: TriageTargetThread | undefined;
+  readonly contextAgentEvidence?: ContextAgentReportEvidence | undefined;
+  readonly reportDelivery?: TriageReportDelivery | undefined;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -63,6 +70,18 @@ export const writeTriageSession = Effect.fn("triage.writeTriageSession")(functio
   );
   yield* fs.makeDirectory(sessionDir, { recursive: true });
 
+  let contextAgentReport: TriageContextAgentReport | undefined;
+  if (input.contextAgentEvidence !== undefined) {
+    const evidenceFilePath = path.join(sessionDir, "context-agent-evidence.json");
+    yield* fs.writeFileString(evidenceFilePath, input.contextAgentEvidence.rawJson);
+    contextAgentReport = {
+      evidenceFilePath,
+      projectId: input.contextAgentEvidence.projectId,
+      sessionId: input.contextAgentEvidence.sessionId,
+      bundle: input.contextAgentEvidence.bundle,
+    };
+  }
+
   const contextFilePath = path.join(sessionDir, "context.md");
   yield* fs.writeFileString(
     contextFilePath,
@@ -73,6 +92,9 @@ export const writeTriageSession = Effect.fn("triage.writeTriageSession")(functio
       nodeVersion: process.version,
       server: input.server,
       sourceClone: input.sourceClone,
+      targetThread: input.targetThread,
+      contextAgentReport,
+      reportDelivery: input.reportDelivery,
       paths: {
         stateDir: paths.stateDir,
         dbPath: paths.dbPath,
