@@ -27,16 +27,23 @@ const nativeControls =
       }>("T3NativeControls")
     : null;
 
-export function sharePullRequestLink(pr: PullRequestLink & { readonly title: string }) {
+/** Shares a link named by the title; the bare URL until the title is known. */
+export function sharePullRequestLink(pr: PullRequestLink) {
+  if (pr.title === null) {
+    // Android ignores `url`; iOS turns a `message` URL into plain text instead of a link preview.
+    Share.share(Platform.OS === "ios" ? { url: pr.url } : { message: pr.url }).catch(
+      (cause: unknown) => console.error("Failed to share pull request link.", cause),
+    );
+    return;
+  }
+  const title = pr.title;
   const name = `${pr.title} #${pr.number}`;
   const text = `${name}\n${pr.url}`;
   const shared = nativeControls?.shareHtmlText
-    ? nativeControls.shareHtmlText(text, changeRequestTitleLinkHtml(pr), pr.title)
+    ? nativeControls.shareHtmlText(text, changeRequestTitleLinkHtml({ ...pr, title }), title)
     : // Android ignores `url`; on iOS `url` keeps the link preview and `message` adds the title.
       Share.share(
-        Platform.OS === "ios"
-          ? { url: pr.url, message: name, title: pr.title }
-          : { message: text, title: pr.title },
+        Platform.OS === "ios" ? { url: pr.url, message: name, title } : { message: text, title },
       );
   shared.catch((cause: unknown) => console.error("Failed to share pull request link.", cause));
 }
