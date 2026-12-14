@@ -723,10 +723,13 @@ class ComposerEditText(context: Context) : EditText(context) {
     val safe = rawName.replace(Regex("[/\\\\:\\p{Cntrl}]"), "_").trim().trim('.')
     if (safe.isEmpty()) return "paste-${UUID.randomUUID()}.$ext"
     val dotIndex = safe.lastIndexOf('.')
-    val hasExt = dotIndex > 0 && dotIndex < safe.length - 1
-    val rawStem = if (hasExt) safe.substring(0, dotIndex) else safe
-    val rawExt = if (hasExt) safe.substring(dotIndex) else ".$ext"
-    val safeExt = if (rawExt.toByteArray(Charsets.UTF_8).size <= 24) rawExt else ".$ext"
+    val displayExt = if (dotIndex > 0) safe.substring(dotIndex + 1) else ""
+    // The importer infers the type from this suffix alone, so keep it only when it names `mime`.
+    val keepsDisplayExt = displayExt.isNotEmpty() &&
+      MimeTypeMap.getSingleton().getMimeTypeFromExtension(displayExt.lowercase())
+        .equals(mime, ignoreCase = true)
+    val rawStem = if (keepsDisplayExt) safe.substring(0, dotIndex) else safe
+    val safeExt = if (keepsDisplayExt) ".$displayExt" else ".$ext"
     val stem = truncateUtf8(rawStem, 160)
     return if (stem.isEmpty()) "paste-${UUID.randomUUID()}.$ext" else "$stem$safeExt"
   }
