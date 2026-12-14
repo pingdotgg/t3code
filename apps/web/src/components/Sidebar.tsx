@@ -133,7 +133,11 @@ import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
 } from "../threadSelectionStore";
-import { canTurnThreadIntoProject, useThreadActions } from "../hooks/useThreadActions";
+import {
+  canTurnThreadIntoProject,
+  useAcknowledgeThreadWoke,
+  useThreadActions,
+} from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -1073,6 +1077,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
+  const acknowledgeWoke = useAcknowledgeThreadWoke();
   // A Settings or Usage modal keeps the thread behind it current.
   const routeTarget = useShownThreadRouteTarget().shownTarget;
   // Read matches, not location, so this agrees with the params routeTarget reads.
@@ -3930,6 +3935,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onSnooze={attemptSnooze}
                           onUnsnooze={attemptUnsnooze}
                           onUnpin={attemptUnpin}
+                          onAcknowledgeWoke={acknowledgeWoke}
                           onFileDropThreads={handleThreadFileDrop}
                         />
                       );

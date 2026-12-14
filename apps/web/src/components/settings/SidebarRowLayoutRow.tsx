@@ -828,6 +828,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 onSnooze={noop}
                 onUnsnooze={noop}
                 onUnpin={noop}
+                onAcknowledgeWoke={noop}
               />
             ))}
           </ul>
