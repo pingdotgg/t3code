@@ -506,7 +506,7 @@ it.effect("decodes a JSON-stringified delegate target as the same object", () =>
     yield* callTool("delegate_task", { task, target });
     yield* callTool("delegate_task", { task, target: JSON.stringify(target) });
 
-    for (const invalidTarget of ["{model:", '{"model":42}']) {
+    for (const invalidTarget of ["{model:", '{"model":42}', null]) {
       const error = yield* Effect.flip(callTool("delegate_task", { task, target: invalidTarget }));
       expect(error).toBeInstanceOf(McpSchema.InvalidParams);
     }

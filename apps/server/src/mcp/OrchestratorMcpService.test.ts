@@ -3304,7 +3304,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               const error = yield* service
                 .delegateTask(scope, {
                   task: "Summarize the diff.",
-                  target,
+                  ...(target === undefined ? {} : { target }),
                   mode: "async",
                   clientRequestId: `delegate-select-${testCase.name}`,
                 })
@@ -3354,7 +3354,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             }
             const result = yield* service.delegateTask(scope, {
               task: "Summarize the diff.",
-              target,
+              ...(target === undefined ? {} : { target }),
               mode: "async",
               clientRequestId: `delegate-select-${testCase.name}`,
             });
