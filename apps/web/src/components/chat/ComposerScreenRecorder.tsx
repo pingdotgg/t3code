@@ -25,6 +25,7 @@ import {
   startScreenRecording,
 } from "~/screenRecording/screenRecorder";
 import {
+  type SystemAudioDestination,
   systemAudioTranscriptFile,
   transcribeSystemAudio,
 } from "~/screenRecording/systemAudioTranscript";
@@ -61,6 +62,11 @@ interface RecordingRun {
   /** Present only when this recording started the dictation; `started` settles once it records. */
   dictation: { readonly bound: BoundDictation; readonly started: Promise<void> } | null;
   transcription: AbortController | null;
+  /** The destination, consent grant and options at the start; buffered audio never follows a later choice. */
+  readonly systemTranscript: {
+    readonly destination: SystemAudioDestination;
+    readonly options: Parameters<typeof transcribeSystemAudio>[0]["options"];
+  } | null;
   discarded: boolean;
 }
 
@@ -133,13 +139,9 @@ function AudioRow({
           <span className="truncate font-normal text-muted-foreground text-xs">{detail}</span>
         ) : null}
       </span>
-      <Switch
-        size="sm"
-        className="ms-auto"
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={onToggle}
-      />
+      <span className="ms-auto flex">
+        <Switch size="sm" checked={checked} disabled={disabled} onCheckedChange={onToggle} />
+      </span>
     </label>
   );
 }
@@ -369,13 +371,7 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
     run.active = null;
     finishRef.current = null;
     changePhase("finishing");
-    const withTranscript = transcribe;
-    const destination = transcriptionDestination;
-    const options = {
-      speechLanguage: clientSettings.speechLanguage,
-      speechTranslateToEnglish: clientSettings.speechTranslateToEnglish,
-      speechCustomWords: clientSettings.speechCustomWords,
-    };
+    const systemTranscript = run.systemTranscript;
     // Claim the draft first: a Send queued behind the dictation waits until the clip is attached.
     pendingDraftWork.begin(run.draftKey);
     const dictation = run.dictation;
@@ -390,11 +386,11 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
       .stop()
       .then(async ({ video, systemPcm }) => {
         const files = [video];
-        if (withTranscript && destination && systemPcm) {
+        if (systemTranscript && systemPcm) {
           const text = await transcribeSystemAudio({
-            destination,
+            destination: systemTranscript.destination,
             pcm: systemPcm,
-            options,
+            options: systemTranscript.options,
             signal: abort.signal,
           }).catch((error: unknown) => {
             if (!abort.signal.aborted) {
@@ -438,6 +434,17 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
       active: null,
       dictation: null,
       transcription: null,
+      systemTranscript:
+        transcribe && transcriptionDestination
+          ? {
+              destination: transcriptionDestination,
+              options: {
+                speechLanguage: clientSettings.speechLanguage,
+                speechTranslateToEnglish: clientSettings.speechTranslateToEnglish,
+                speechCustomWords: clientSettings.speechCustomWords,
+              },
+            }
+          : null,
       discarded: false,
     };
     runRef.current = run;
@@ -566,7 +573,6 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
               type="button"
               variant="ghost"
               size="icon-xs"
-              className="-ms-0.5"
               aria-label={gt`Recording options`}
             />
           }

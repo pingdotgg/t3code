@@ -182,6 +182,10 @@ export async function startScreenRecording(options: {
     for (const track of desktop.getVideoTracks()) {
       track.addEventListener("ended", () => autoStop("source-ended"), { once: true });
     }
+    // A source that closed during setup missed its `ended` event; without this the clip is audio only.
+    if (desktop.getVideoTracks().some((track) => track.readyState === "ended")) {
+      throw new Error("The selected source closed before recording started.");
+    }
     const startedAt = Date.now();
     const durationTimer = window.setTimeout(
       () => autoStop("duration"),
