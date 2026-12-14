@@ -117,13 +117,6 @@ function formatThreadError(cause: Cause.Cause<unknown>): string {
     : THREAD_SYNC_ERROR;
 }
 
-function formatHistoryError(error: unknown): string {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
-  return HISTORY_LOAD_ERROR;
-}
-
 function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot): ThreadHistoryMeta {
   const historyCursor = snapshot.historyCursor ?? null;
   const hasMoreHistory = snapshot.hasMoreHistory ?? false;
@@ -1215,8 +1208,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           signer: dpopSigner,
           remoteAuthorization,
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
-        if (Result.isFailure(pageResult))
-          return yield* failLoad(formatHistoryError(pageResult.failure));
+        // Transport errors carry the request URL and cursor; the fetch span keeps them.
+        if (Result.isFailure(pageResult)) return yield* failLoad(HISTORY_LOAD_ERROR);
         const page = pageResult.success;
         if (workAnchorId !== undefined && expectsDeferredTurn && page.deferredTurn !== true) {
           yield* Ref.set(deferTurnsDisabled, true);
