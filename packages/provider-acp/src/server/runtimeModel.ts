@@ -1062,26 +1062,35 @@ function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallS
   return before !== after && JSON.stringify(before) !== JSON.stringify(after);
 }
 
+// A bounded tail is searched for where it continues the previous text; each try compares at
+// most the bound, so the tries are capped to keep one update's work small.
+const TOOL_CALL_TAIL_OVERLAP_TRIES = 8;
+
 const withoutTruncationMarker = (text: string) =>
   text.startsWith(TOOL_CALL_CONTENT_TRUNCATION_MARKER)
     ? text.slice(TOOL_CALL_CONTENT_TRUNCATION_MARKER.length)
     : text;
 
-/** What `after` adds to the end of `before`, or undefined when it does not continue it. */
-export function appendedToolOutput(before: string, after: string): string | undefined {
-  if (after.startsWith(before)) return after.slice(before.length);
-  // Bounded output is a tail: its front moves while the text only grows. Requiring half of
-  // `before` to carry over keeps a rewrite that happens to share an edge from passing.
+/** How many characters `after` adds to the end of `before`, or undefined when it does not continue it. */
+function toolOutputTextGrowth(before: string, after: string): number | undefined {
+  if (after.startsWith(before)) return after.length - before.length;
+  // Only output this module bounded is a tail whose front moves while the text grows. Requiring
+  // half of `before` to carry over keeps a rewrite that happens to share an edge from passing.
+  if (
+    !after.startsWith(TOOL_CALL_CONTENT_TRUNCATION_MARKER) ||
+    before.length > after.length + TOOL_CALL_CONTENT_MAX_CHARS
+  ) {
+    return undefined;
+  }
   const from = withoutTruncationMarker(before);
   const to = withoutTruncationMarker(after);
-  if (to.length < from.length) return undefined;
   const probe = to.slice(0, 64);
-  for (
-    let cut = from.indexOf(probe);
-    cut !== -1 && cut * 2 <= from.length;
-    cut = from.indexOf(probe, cut + 1)
-  ) {
-    if (to.startsWith(from.slice(cut))) return to.slice(from.length - cut);
+  let cut = from.indexOf(probe);
+  for (let tries = 0; tries < TOOL_CALL_TAIL_OVERLAP_TRIES; tries++) {
+    if (cut === -1 || cut * 2 > from.length) return undefined;
+    const added = to.length - (from.length - cut);
+    if (added >= 0 && to.startsWith(from.slice(cut))) return added;
+    cut = from.indexOf(probe, cut + 1);
   }
   return undefined;
 }
@@ -1130,9 +1139,9 @@ export function toolCallOutputGrowth(
   for (const field of fields) {
     const from = before.texts[field];
     const to = after.texts[field]!;
-    const added = from === undefined ? undefined : appendedToolOutput(from, to);
+    const added = from === undefined ? undefined : toolOutputTextGrowth(from, to);
     if (added === undefined) return undefined;
-    appended += added.length;
+    appended += added;
     size += to.length;
   }
   return { appended, size };

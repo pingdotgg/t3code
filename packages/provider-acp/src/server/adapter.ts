@@ -107,7 +107,6 @@ import {
   parsePermissionRequest,
   parseSessionUpdateEvent,
   sessionUpdateIsReplay,
-  appendedToolOutput,
   toolCallOutputGrowth,
   unreadToolCallUpdate,
   withTrackedChangedPaths,
@@ -3789,8 +3788,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const streamed = state.commandOutputStreamed.get(key);
             if (streamed === undefined ? output.length > 0 : streamed !== output) {
               state.commandOutputStreamed.set(key, output);
+              // Anything but an exact continuation replaces the tail, so no removed text stays.
               const chunk =
-                streamed === undefined ? undefined : appendedToolOutput(streamed, output);
+                streamed !== undefined && output.startsWith(streamed)
+                  ? output.slice(streamed.length)
+                  : undefined;
               yield* emitProviderEvent({
                 type: "command_output.delta",
                 driver,

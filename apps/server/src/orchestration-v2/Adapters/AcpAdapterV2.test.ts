@@ -1830,6 +1830,9 @@ describe("AcpAdapterV2", () => {
               ...Array.from({ length: shellChunks }, (_, i) =>
                 u.tcu("shell", { rawOutput: output(i + 1) }),
               ),
+              // A rewrite that keeps most of the old text must not leave the dropped line behind.
+              u.tcu("shell", { rawOutput: `old warning\n${output(20)}` }),
+              u.tcu("shell", { rawOutput: `${output(20)}step finished\n` }),
               u.tcu("shell", { rawOutput: "rewritten" }),
               u.tcu("shell", { rawOutput: "" }),
               u.tcu("shell", { rawOutput: "after" }),
@@ -1885,10 +1888,11 @@ describe("AcpAdapterV2", () => {
       const deltas = acp.eventsOf("command_output.delta").filter((d) => d.itemId === shell[0]?.id);
       const replay = (until: number) =>
         deltas.slice(0, until).reduce((text, d) => (d.replace ? d.chunk : text + d.chunk), "");
-      assert.equal(deltas.length, shellChunks + 3);
+      assert.equal(deltas.length, shellChunks + 5);
       assert.equal(replay(shellChunks), output(shellChunks));
-      assert.equal(replay(shellChunks + 1), "rewritten");
-      assert.deepInclude(deltas[shellChunks + 1], { chunk: "", replace: true });
+      assert.equal(replay(shellChunks + 2), `${output(20)}step finished\n`);
+      assert.equal(replay(shellChunks + 3), "rewritten");
+      assert.deepInclude(deltas[shellChunks + 3], { chunk: "", replace: true });
       assert.equal(replay(deltas.length), "after");
       for (const id of ["root-write", "child-write"]) {
         const writes = items.filter((i) => i.nativeItemRef?.nativeId?.endsWith(id));
