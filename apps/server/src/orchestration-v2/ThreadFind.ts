@@ -28,6 +28,11 @@ import {
   type ProjectionStoreV2Error,
 } from "./ProjectionStore.ts";
 
+/** The server adds its own `windowsDrivePaths` capability, which decides how inline `C:\x` renders. */
+export interface ThreadFindInput extends OrchestrationV2SearchThreadInput {
+  readonly windowsDrivePaths?: boolean;
+}
+
 interface FindRow {
   readonly position: number;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
@@ -269,7 +274,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         query: Schema.optional(Schema.String),
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
-        windowsDrivePaths: OrchestrationV2SearchThreadInput.fields.windowsDrivePaths,
+        windowsDrivePaths: Schema.optionalKey(Schema.Boolean),
       }),
     ),
   );
@@ -367,11 +372,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     return revision[0]?.sequence ?? 0;
   });
   const snapshot = Effect.fn("ThreadFind.snapshot")(
-    function* (
-      input: OrchestrationV2SearchThreadInput,
-      scans: CompletedScans,
-      renderedSnapshot: RenderedSnapshot,
-    ) {
+    function* (input: ThreadFindInput, scans: CompletedScans, renderedSnapshot: RenderedSnapshot) {
       const { threadId, theme, windowsDrivePaths } = input;
       const active = yield* sql<{ cwd: string | null }>`
       SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd
@@ -465,7 +466,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         ),
       ),
   );
-  const searchThreadStream = (input: OrchestrationV2SearchThreadInput) =>
+  const searchThreadStream = (input: ThreadFindInput) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const { scans, rendered: renderedSnapshot, ...textCache } = yield* RcRef.get(findCaches);
@@ -613,7 +614,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     );
   return {
     searchThreadStream,
-    searchThread: (input: OrchestrationV2SearchThreadInput) =>
+    searchThread: (input: ThreadFindInput) =>
       searchThreadStream(input).pipe(
         Stream.runCollect,
         Effect.map((results) => results[results.length - 1]!),

@@ -1,7 +1,6 @@
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
-  OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
   ProjectId,
@@ -253,6 +252,7 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import type { ThreadFindInput } from "./ThreadFind.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -524,10 +524,10 @@ export interface OrchestratorV2Shape {
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
   }) => Effect.Effect<void, OrchestratorV2Error>;
   readonly searchThreadStream: (
-    input: OrchestrationV2SearchThreadInput,
+    input: ThreadFindInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, OrchestratorV2Error>;
   readonly searchThread: (
-    input: OrchestrationV2SearchThreadInput,
+    input: ThreadFindInput,
   ) => Effect.Effect<OrchestrationV2SearchThreadResult, OrchestratorV2Error>;
   readonly getThreadHistoryPage: (
     threadId: ThreadId,
