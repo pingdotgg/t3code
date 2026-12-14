@@ -2585,7 +2585,7 @@ describe("PiAdapterV2", () => {
       assert.equal(terminal.status, "failed");
       assert.include(
         terminal.failure?.message,
-        "stopReason=length, provider=local-provider, model=reasoning-model, output tokens=8192, reasoning tokens=8100",
+        "stopReason=length, provider=local-provider, model=reasoning-model, output tokens=8192",
       );
     }),
   );
@@ -2606,6 +2606,14 @@ describe("PiAdapterV2", () => {
       {
         name: "text cut off at the output limit",
         events: [assistantMessage("length", [{ type: "text", text: "A partial answer" }])],
+        status: "failed",
+      },
+      {
+        name: "a tool call cut off at the output limit, then an answer",
+        events: [
+          assistantMessage("length", [toolCall]),
+          assistantMessage("stop", [{ type: "text", text: "Answer" }]),
+        ],
         status: "completed",
       },
       {
