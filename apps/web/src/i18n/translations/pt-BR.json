@@ -23477,5 +23477,16 @@
     "Atualize o T3 Code manualmente para a versão ",
     ["version"],
     " nesta máquina."
-  ]
+  ],
+  "4ba009b80a8f59ad": "Ditado global",
+  "43a8dc2ea8a76818": "Escolha um destino de transcrição disponível em Ajustes → Voz.",
+  "6704b7372fc67ad5": ["App em execução: ", ["_gt_1"]],
+  "c3033fb96706d911": "Permita o acesso para concluir a configuração",
+  "6e0d84b9a8b2c02e": "Abra cada permissão pendente e arraste o app do guia para a lista nos Ajustes do Sistema. Ative-o e escolha “Verificar novamente”. Se o macOS pedir para encerrar e reabrir o app, siga a orientação.",
+  "bbc058d13e6859f7": "Se já houver um app com o mesmo nome ativado em Acessibilidade, pode ser uma cópia com outra assinatura. Clique no app no guia para mostrar esta cópia no Finder, arraste-a para a lista de Acessibilidade, ative-a e escolha “Verificar novamente”.",
+  "9a4594b2bd946a02": "Abrir ajustes de Acessibilidade",
+  "26ec24d7cca520d9": "Abrir ajustes de Monitoramento de Entrada",
+  "961ee4815a0c9771": "Ditar em outros apps do Mac",
+  "10fbb4d54507339e": "Com o T3 aberto, mantenha a tecla Option direita pressionada para ditar em um campo de texto compatível de outro app. Solte para terminar. Requer permissões de Acessibilidade e Monitoramento de Entrada do macOS.",
+  "2e5ed056987a9632": "ditado global segundo plano voz option direita microfone"
 }

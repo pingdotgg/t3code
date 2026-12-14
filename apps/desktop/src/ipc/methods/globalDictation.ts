@@ -20,6 +20,17 @@ class GlobalDictationUnavailable extends Schema.TaggedError<GlobalDictationUnava
   { message: Schema.String },
 ) {}
 
+const DictationPermission = Schema.Literals(["accessibility", "inputMonitoring"]);
+
+class GlobalDictationPermissionError extends Schema.TaggedError<GlobalDictationPermissionError>()(
+  "GlobalDictationPermissionError",
+  { permission: DictationPermission, cause: Schema.Defect() },
+) {
+  override get message() {
+    return "Could not open the global dictation permission guide.";
+  }
+}
+
 export const installGlobalDictation = Effect.fn("desktop.ipc.installGlobalDictation")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
   const app = yield* ElectronApp;
@@ -75,7 +86,7 @@ export const installGlobalDictation = Effect.fn("desktop.ipc.installGlobalDictat
   yield* ipc.handle(
     DesktopIpc.makeIpcMethod({
       channel: Channels.GLOBAL_DICTATION_OPEN_PERMISSION,
-      payload: Schema.Literals(["accessibility", "inputMonitoring"]),
+      payload: DictationPermission,
       result: Schema.Void,
       handler: Effect.fn(function* (permission, event) {
         const main = yield* windows.main;
@@ -100,7 +111,7 @@ export const installGlobalDictation = Effect.fn("desktop.ipc.installGlobalDictat
                 await runPromise(permissions.showHelper(pane, owner, isGranted));
               },
             ),
-          catch: (cause) => new GlobalDictationUnavailable({ message: String(cause) }),
+          catch: (cause) => new GlobalDictationPermissionError({ permission, cause }),
         });
       }),
     }),

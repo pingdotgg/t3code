@@ -25147,5 +25147,20 @@
   "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "bfd4ecb7c3b3287e": "Otwórz stronę pobierania",
-  "f463760dbdf1e4fa": ["Zaktualizuj ręcznie T3 Code do wersji ", ["version"], " na tym komputerze."]
+  "f463760dbdf1e4fa": [
+    "Zaktualizuj ręcznie T3 Code do wersji ",
+    ["version"],
+    " na tym komputerze."
+  ],
+  "4ba009b80a8f59ad": "Dyktowanie globalne",
+  "43a8dc2ea8a76818": "Wybierz dostępne miejsce docelowe transkrypcji w Ustawienia → Głos.",
+  "6704b7372fc67ad5": ["Uruchomiona aplikacja: ", ["_gt_1"]],
+  "c3033fb96706d911": "Zezwól na dostęp, aby dokończyć konfigurację",
+  "6e0d84b9a8b2c02e": "Otwórz każde brakujące uprawnienie i przeciągnij aplikację z przewodnika na listę w Ustawieniach systemowych. Włącz ją i wybierz „Sprawdź ponownie”. Jeśli macOS poprosi o zamknięcie i ponowne otwarcie aplikacji, wykonaj polecenie.",
+  "bbc058d13e6859f7": "Jeśli w sekcji Dostępność jest już włączona aplikacja o tej samej nazwie, może to być kopia z innym podpisem. Kliknij aplikację w przewodniku, aby wyświetlić tę kopię w Finderze, przeciągnij ją na listę Dostępność, włącz i wybierz „Sprawdź ponownie”.",
+  "9a4594b2bd946a02": "Otwórz ustawienia dostępności",
+  "26ec24d7cca520d9": "Otwórz ustawienia monitorowania wprowadzania",
+  "961ee4815a0c9771": "Dyktuj w innych aplikacjach na Macu",
+  "10fbb4d54507339e": "Gdy T3 jest otwarte, przytrzymaj prawy klawisz Option, aby dyktować w obsługiwanym polu tekstowym innej aplikacji. Puść klawisz, aby zakończyć. Wymagane są uprawnienia macOS do dostępności i monitorowania wprowadzania.",
+  "2e5ed056987a9632": "dyktowanie globalne tło głos prawy Option mikrofon"
 }

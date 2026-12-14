@@ -101,7 +101,6 @@
   "bec9cd92b8557fb9": "Configurer l’accessibilité",
   "b4083a48aa3b4572": "Configurer l’accès complet au disque",
   "399c67c8d01fcfa7": "Fermer l’assistant d’autorisations",
-  "66f4021184b218f3": "↑ Faites glisser T3 Code dans la liste ci-dessus",
   "0ba0dfc92fae4ea6": "Faites glisser T3 Code vers Réglages Système, ou cliquez pour l’afficher dans le Finder",
   "8930286b4c6e67d8": "Aucune autorité de confiance n’a émis ce certificat.",
   "fafa28a9a0c86ad8": "Ce certificat ne correspond pas à cette adresse.",
@@ -240,5 +239,7 @@
   "4188ef53a7b02ef1": "Images",
   "c38ec1ad5100c82e": "Mise à jour manuelle requise",
   "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
-  "9836bb67559ddebc": "Voir les téléchargements"
+  "9836bb67559ddebc": "Voir les téléchargements",
+  "fe3d15a71fec9929": "Configurer la surveillance de l’entrée",
+  "ddba19cb81b77574": "Faites glisser T3 Code dans la liste des Réglages"
 }

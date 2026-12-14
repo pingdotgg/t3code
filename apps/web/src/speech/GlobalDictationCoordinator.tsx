@@ -133,10 +133,11 @@ export function GlobalDictationCoordinator() {
   const hydrated = useClientSettingsHydrated();
   const destination = useVoiceTranscriptionDestination();
   const enabled = hydrated && settings.globalDictationEnabled;
-  const session = useRetainedVoiceInputSession({
+  const { destinationSession } = useRetainedVoiceInputSession({
     ...destination,
     grantId: enabled ? destination.grantId : null,
   });
+  const session = destination.grantId ? destinationSession : null;
   const readContext = useStableCallback((): VoiceRecordingContext => ({
     environmentId: null,
     projectName: null,
@@ -144,6 +145,7 @@ export function GlobalDictationCoordinator() {
     clientSettings: settings,
     cleanup: false,
     cleanupPrepared: null,
+    partialText: false,
   }));
   const bridge = window.desktopBridge;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the current transcription session to desktop shortcut events

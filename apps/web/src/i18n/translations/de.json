@@ -23539,5 +23539,16 @@
   "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
   "c38ec1ad5100c82e": "Manuelles Update erforderlich",
   "bfd4ecb7c3b3287e": "Downloads öffnen",
-  "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."]
+  "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."],
+  "4ba009b80a8f59ad": "Systemweites Diktieren",
+  "43a8dc2ea8a76818": "Wähle unter Einstellungen → Sprache ein verfügbares Transkriptionsziel.",
+  "6704b7372fc67ad5": ["Laufende App: ", ["_gt_1"]],
+  "c3033fb96706d911": "Zugriff erlauben, um die Einrichtung abzuschließen",
+  "6e0d84b9a8b2c02e": "Öffne jede fehlende Berechtigung und ziehe die App aus der Anleitung in die Liste in den Systemeinstellungen. Aktiviere sie und wähle „Erneut prüfen“. Falls macOS dich dazu auffordert, beende die App und öffne sie erneut.",
+  "bbc058d13e6859f7": "Ist unter „Bedienungshilfen“ bereits eine gleichnamige App aktiviert, kann es eine Kopie mit anderer Signatur sein. Klicke in der Anleitung auf die App, um diese Kopie im Finder anzuzeigen. Ziehe sie in die Liste „Bedienungshilfen“, aktiviere sie und wähle „Erneut prüfen“.",
+  "9a4594b2bd946a02": "Einstellungen für Bedienungshilfen öffnen",
+  "26ec24d7cca520d9": "Einstellungen für Eingabeüberwachung öffnen",
+  "961ee4815a0c9771": "In anderen Mac-Apps diktieren",
+  "10fbb4d54507339e": "Halte bei geöffnetem T3 die rechte Wahltaste gedrückt, um in ein unterstütztes Textfeld einer anderen App zu diktieren. Lass sie zum Beenden los. Erfordert Zugriff auf Bedienungshilfen und Eingabeüberwachung in macOS.",
+  "2e5ed056987a9632": "systemweit diktieren Hintergrund Sprache rechte Wahltaste Mikrofon"
 }

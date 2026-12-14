@@ -23164,5 +23164,16 @@
   "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
   "c38ec1ad5100c82e": "Manual update required",
   "bfd4ecb7c3b3287e": "Open downloads",
-  "f463760dbdf1e4fa": ["Update T3 Code to ", ["version"], " manually on this machine."]
+  "f463760dbdf1e4fa": ["Update T3 Code to ", ["version"], " manually on this machine."],
+  "4ba009b80a8f59ad": "Global dictation",
+  "43a8dc2ea8a76818": "Choose an available transcription destination in Settings → Voice.",
+  "6704b7372fc67ad5": ["Running app: ", ["_gt_1"]],
+  "c3033fb96706d911": "Allow access to finish setup",
+  "6e0d84b9a8b2c02e": "Open each missing permission and drag the app from the guide into the list in System Settings. Turn it on, then choose Check again. If macOS asks you to quit and reopen the app, follow its prompt.",
+  "bbc058d13e6859f7": "If Accessibility already shows an enabled app with the same name, it may be a copy with a different signature. Click the app in the guide to reveal this copy in Finder, drag it into the Accessibility list, then turn it on and choose Check again.",
+  "9a4594b2bd946a02": "Open Accessibility settings",
+  "26ec24d7cca520d9": "Open Input Monitoring settings",
+  "961ee4815a0c9771": "Dictate in other Mac apps",
+  "10fbb4d54507339e": "With T3 open, hold Right Option to dictate into a supported text field in another app. Release to finish. Requires macOS Accessibility and Input Monitoring permissions.",
+  "2e5ed056987a9632": "global dictation background voice right option microphone"
 }

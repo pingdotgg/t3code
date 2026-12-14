@@ -23468,5 +23468,16 @@
     "Actualiza T3 Code a la versión ",
     ["version"],
     " manualmente en este equipo."
-  ]
+  ],
+  "4ba009b80a8f59ad": "Dictado global",
+  "43a8dc2ea8a76818": "Elige un destino de transcripción disponible en Ajustes → Voz.",
+  "6704b7372fc67ad5": ["Aplicación en ejecución: ", ["_gt_1"]],
+  "c3033fb96706d911": "Permite el acceso para terminar la configuración",
+  "6e0d84b9a8b2c02e": "Abre cada permiso pendiente y arrastra la aplicación desde la guía hasta la lista de Ajustes del Sistema. Actívala y elige «Volver a comprobar». Si macOS te pide que cierres la aplicación y la vuelvas a abrir, hazlo.",
+  "bbc058d13e6859f7": "Si en Accesibilidad ya hay una aplicación activada con el mismo nombre, puede ser una copia con otra firma. Haz clic en la aplicación de la guía para ver esta copia en Finder, arrástrala a la lista de Accesibilidad, actívala y elige «Volver a comprobar».",
+  "9a4594b2bd946a02": "Abrir ajustes de Accesibilidad",
+  "26ec24d7cca520d9": "Abrir ajustes de Supervisión de entrada",
+  "961ee4815a0c9771": "Dictar en otras aplicaciones del Mac",
+  "10fbb4d54507339e": "Con T3 abierto, mantén pulsada la tecla Opción derecha para dictar en un campo de texto compatible de otra aplicación. Suéltala para terminar. Requiere permisos de Accesibilidad y Supervisión de entrada de macOS.",
+  "2e5ed056987a9632": "dictado global segundo plano voz opción derecha micrófono"
 }

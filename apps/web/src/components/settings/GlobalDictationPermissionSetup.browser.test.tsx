@@ -8,7 +8,6 @@ it("offers the missing permissions and clears setup once both are available", as
   const openPane = vi.fn(async () => {});
   using _bridge = stubGlobal("desktopBridge", {
     openGlobalDictationPermission: openPane,
-    getRunningAppBundleName: async () => "Renamed Nightly.app",
   });
   using cleanup = new DisposableStack();
   cleanup.defer(() => setGlobalDictationPermissions(null));
@@ -16,16 +15,12 @@ it("offers the missing permissions and clears setup once both are available", as
   await using screen = await render(<GlobalDictationPermissionSetup />);
   const accessibility = screen.getByRole("button", { name: "Open Accessibility settings" });
   const monitoring = screen.getByRole("button", { name: "Open Input Monitoring settings" });
-  await expect.element(screen.getByText("Running app: Renamed Nightly.app")).toBeVisible();
-  const help = screen.getByText(/different signature/);
-  await expect.element(help).toBeVisible();
   await userEvent.click(accessibility);
   await userEvent.click(monitoring);
   expect(openPane.mock.calls).toEqual([["accessibility"], ["inputMonitoring"]]);
   await act(() => setGlobalDictationPermissions({ accessibility: true, inputMonitoring: false }));
   await expect.element(accessibility).not.toBeInTheDocument();
   await expect.element(monitoring).toBeVisible();
-  await expect.element(help).not.toBeInTheDocument();
   await act(() => setGlobalDictationPermissions({ accessibility: true, inputMonitoring: true }));
-  await expect.element(screen.getByText("Allow access to finish setup")).not.toBeInTheDocument();
+  await expect.element(monitoring).not.toBeInTheDocument();
 });

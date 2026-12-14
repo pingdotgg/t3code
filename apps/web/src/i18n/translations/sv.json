@@ -23305,5 +23305,16 @@
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
-  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."]
+  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
+  "4ba009b80a8f59ad": "Global diktering",
+  "43a8dc2ea8a76818": "Välj ett tillgängligt transkriberingsmål i Inställningar → Röst.",
+  "6704b7372fc67ad5": ["App som körs: ", ["_gt_1"]],
+  "c3033fb96706d911": "Tillåt åtkomst för att slutföra inställningen",
+  "6e0d84b9a8b2c02e": "Öppna varje behörighet som saknas och dra appen från guiden till listan i Systeminställningar. Slå på den och välj Kontrollera igen. Om macOS ber dig att avsluta och öppna appen igen följer du anvisningarna.",
+  "bbc058d13e6859f7": "Om en app med samma namn redan är aktiverad under Hjälpmedel kan det vara en kopia med en annan signatur. Klicka på appen i guiden för att visa den här kopian i Finder, dra den till listan Hjälpmedel, slå på den och välj Kontrollera igen.",
+  "9a4594b2bd946a02": "Öppna hjälpmedelsinställningar",
+  "26ec24d7cca520d9": "Öppna inställningar för inmatningsövervakning",
+  "961ee4815a0c9771": "Diktera i andra Mac-appar",
+  "10fbb4d54507339e": "När T3 är öppet håller du ned höger alternativtangent för att diktera i ett textfält som stöds i en annan app. Släpp för att avsluta. Kräver behörighet för Hjälpmedel och Inmatningsövervakning i macOS.",
+  "2e5ed056987a9632": "global diktering bakgrund röst höger alternativ mikrofon"
 }

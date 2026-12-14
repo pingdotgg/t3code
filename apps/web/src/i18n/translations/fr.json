@@ -23576,5 +23576,16 @@
     "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
     ["version"],
     "."
-  ]
+  ],
+  "4ba009b80a8f59ad": "Dictée globale",
+  "43a8dc2ea8a76818": "Choisissez une destination de transcription disponible dans Réglages → Voix.",
+  "6704b7372fc67ad5": ["App en cours : ", ["_gt_1"]],
+  "c3033fb96706d911": "Autorisez l’accès pour terminer la configuration",
+  "6e0d84b9a8b2c02e": "Ouvrez chaque autorisation manquante et faites glisser l’app du guide vers la liste des Réglages Système. Activez-la, puis choisissez « Vérifier à nouveau ». Si macOS vous invite à quitter et à rouvrir l’app, suivez ses instructions.",
+  "bbc058d13e6859f7": "Si une app du même nom est déjà activée dans Accessibilité, il peut s’agir d’une copie portant une autre signature. Cliquez sur l’app dans le guide pour afficher cette copie dans le Finder, faites-la glisser dans la liste Accessibilité, activez-la et choisissez « Vérifier à nouveau ».",
+  "9a4594b2bd946a02": "Ouvrir les réglages d’accessibilité",
+  "26ec24d7cca520d9": "Ouvrir les réglages de surveillance de l’entrée",
+  "961ee4815a0c9771": "Dicter dans d’autres apps Mac",
+  "10fbb4d54507339e": "Lorsque T3 est ouvert, maintenez la touche Option droite enfoncée pour dicter dans un champ de texte compatible d’une autre app. Relâchez-la pour terminer. Les autorisations Accessibilité et Surveillance de l’entrée de macOS sont requises.",
+  "2e5ed056987a9632": "dictée globale arrière-plan voix option droite microphone"
 }

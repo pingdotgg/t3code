@@ -67,9 +67,9 @@ private final class Helper {
         if message["type"] == "cancel" {
             recording = false
             self.session = nil
-        } else if message["type"] == "insert", let text = message["text"] {
+        } else if message["type"] == "insert", !recording, let text = message["text"] {
             self.session = nil
-            guard !held, let current = Target.current(), current.pid == session.target.pid,
+            guard let current = Target.current(), current.pid == session.target.pid,
                   CFEqual(current.element, session.target.element) else {
                 emit(["type": "error", "message": "The original editable field is no longer available."])
                 return

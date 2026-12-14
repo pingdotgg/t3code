@@ -101,7 +101,6 @@
   "bec9cd92b8557fb9": "Configurar Accesibilidad",
   "b4083a48aa3b4572": "Configurar Acceso total al disco",
   "399c67c8d01fcfa7": "Cerrar el asistente de permisos",
-  "66f4021184b218f3": "↑ Arrastra T3 Code a la lista de arriba",
   "0ba0dfc92fae4ea6": "Arrastra T3 Code a Ajustes del Sistema o haz clic para mostrarlo en el Finder",
   "8930286b4c6e67d8": "Ninguna autoridad de confianza emitió este certificado.",
   "fafa28a9a0c86ad8": "Este certificado no es para esta dirección.",
@@ -237,5 +236,7 @@
   "4188ef53a7b02ef1": "Imágenes",
   "c38ec1ad5100c82e": "Se requiere una actualización manual",
   "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
-  "9836bb67559ddebc": "Abrir descargas"
+  "9836bb67559ddebc": "Abrir descargas",
+  "fe3d15a71fec9929": "Configurar la supervisión de entrada",
+  "ddba19cb81b77574": "Arrastra T3 Code a la lista de Ajustes"
 }
