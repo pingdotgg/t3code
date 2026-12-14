@@ -99,16 +99,19 @@ function drawPowerlineShape(
   seamOverlap: number,
 ): void {
   if (shape.kind === "rects") {
-    // Snap outward to whole pixels so adjacent blocks overlap instead of leaving a seam.
+    // Snap outward to whole device pixels so adjacent blocks overlap instead of leaving a seam.
+    // Row edges are already device-pixel aligned, so a block never reaches into the row above,
+    // which a redraw of only its own row would leave behind.
+    const { a: scaleX, d: scaleY } = context.getTransform();
     context.fillStyle = color;
     for (const [x0, y0, x1, y1] of shape.rects) {
-      const rectLeft = Math.floor(left + x0 * width);
-      const rectTop = Math.floor(top + y0 * height);
+      const rectLeft = Math.floor((left + x0 * width) * scaleX) / scaleX;
+      const rectTop = Math.floor((top + y0 * height) * scaleY) / scaleY;
       context.fillRect(
         rectLeft,
         rectTop,
-        Math.ceil(left + x1 * width) - rectLeft,
-        Math.ceil(top + y1 * height) - rectTop,
+        Math.ceil((left + x1 * width) * scaleX) / scaleX - rectLeft,
+        Math.ceil((top + y1 * height) * scaleY) / scaleY - rectTop,
       );
     }
     return;

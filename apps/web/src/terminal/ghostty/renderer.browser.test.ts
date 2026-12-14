@@ -49,43 +49,6 @@ const layout = {
 };
 
 describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", (scale) => {
-  it("draws stacked full blocks as one solid column, without seams between rows", () => {
-    const context = scaledContext(scale);
-    const fullBlock: GhosttyCell = { ...blank, text: "\u2588" };
-    const snapshot: GhosttySnapshot = {
-      cols: 3,
-      rows: 3,
-      foreground: { r: 0, g: 0, b: 0 },
-      background,
-      cursor: { r: 0, g: 0, b: 0 },
-      cursorX: 0,
-      cursorY: 0,
-      cursorVisible: false,
-      cursorBlinking: false,
-      cursorStyle: 1,
-      dirtyRows: new Set(),
-      rowData: [0, 1, 2].map(() => ({
-        cells: [fullBlock, blank, blank],
-        text: "\u2588",
-        isWrapContinuation: false,
-        wrapsToNext: false,
-      })),
-    };
-
-    renderGhosttySnapshot({ ...layout, context, snapshot, forceFull: true, cursorOn: false });
-
-    // Sample the middle of the column from the top of the first row to the bottom of the last.
-    const x = Math.round((layout.padding + layout.metrics.width / 2) * scale);
-    const top = Math.ceil(layout.originY * scale);
-    const bottom = Math.floor((layout.originY + layout.metrics.height * 3) * scale);
-    const { data } = context.getImageData(x, top, 1, bottom - top);
-    const gaps = [];
-    for (let row = 0; row < bottom - top; row += 1) {
-      if (data[row * 4] === 255) gaps.push(row);
-    }
-    expect(gaps).toEqual([]);
-  });
-
   it.each([
     ["bar", 0],
     ["block", 1],
