@@ -57,6 +57,7 @@ export type ThreadListV2Status =
   | "offline"
   | "approval"
   | "input"
+  | "action"
   | "request"
   | "working"
   | "waiting"
@@ -279,6 +280,20 @@ export function resolveThreadListV2WokeAt(
     : null;
 }
 
+/** Input with no question to answer: the agent waits on work only the user can finish. */
+export function waitsOnlyOnUserAction(
+  thread: Pick<EnvironmentThreadShell, "pendingSubagentRequest"> & {
+    readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
+    readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
+  },
+): boolean {
+  return (
+    thread.pendingSubagentRequest !== "user_input" &&
+    thread.source?.pendingRuntimeRequest?.kind !== "user_input" &&
+    (thread.pendingBackgroundTasks ?? []).some((task) => task.needsUserAction === true)
+  );
+}
+
 export function resolveThreadRequest(
   thread: Pick<
     EnvironmentThreadShell,
@@ -286,13 +301,16 @@ export function resolveThreadRequest(
     | "hasPendingUserInput"
     | "pendingSubagentRequest"
     | "pendingGuestMessageCount"
-  >,
+  > & {
+    readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
+    readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
+  },
 ) {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return "approval";
   }
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
-    return "input";
+    return waitsOnlyOnUserAction(thread) ? "action" : "input";
   }
   // A guest is waiting on the owner; the agent's own requests come first.
   if ((thread.pendingGuestMessageCount ?? 0) > 0) {
@@ -312,7 +330,9 @@ export function resolveThreadListV2Status(
     | "blockedOnThreadWait"
     | "connectionPhase"
     | "pendingBackgroundTasks"
-  >,
+  > & {
+    readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
+  },
 ): ThreadListV2Status {
   const request = resolveThreadRequest(thread);
   if (request) return request;

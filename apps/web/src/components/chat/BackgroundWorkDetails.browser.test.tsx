@@ -16,7 +16,7 @@ vi.mock(import("./CommandOutputPanel"), () => ({
 }));
 
 import { render } from "../../../test/render";
-import { backgroundWorkNowItem } from "./ThreadActivityBanners";
+import { backgroundWorkNowItems } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
 
 it("opens full command details for short labels and keeps pending tasks current", async () => {
@@ -142,53 +142,55 @@ it("offers to open a subagent running in a linked environment", async () => {
       attention={null}
       syncPhase={null}
       goal={null}
-      work={backgroundWorkNowItem({
-        environmentId: EnvironmentId.make("mac"),
-        threadId: ThreadId.make("parent"),
-        tasks: [
-          {
-            taskId: "remote-task",
-            itemId: remoteItemId,
-            kind: "subagent",
-            description: "Implement Anzen",
-          },
-        ],
-        turnItems: [
-          {
-            id: remoteItemId,
-            threadId: ThreadId.make("parent"),
-            runId: null,
-            nodeId: null,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "running",
-            title: "Implement Anzen",
-            startedAt: null,
-            completedAt: null,
-            updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
-            type: "subagent",
-            subagentId: NodeId.make("subagent-1"),
-            origin: "app_owned",
-            driver: ProviderDriverKind.make("remote"),
-            providerInstanceId: ProviderInstanceId.make("remote"),
-            childThreadId: null,
-            remoteChild: {
-              environmentId: EnvironmentId.make("boat"),
-              threadId: ThreadId.make("remote-child"),
-              label: "Boat",
+      work={
+        backgroundWorkNowItems({
+          environmentId: EnvironmentId.make("mac"),
+          threadId: ThreadId.make("parent"),
+          tasks: [
+            {
+              taskId: "remote-task",
+              itemId: remoteItemId,
+              kind: "subagent",
+              description: "Implement Anzen",
             },
-            prompt: "",
-            result: null,
-          },
-        ],
-        stopDisabled: false,
-        stopping: false,
-        onStop: async () => undefined,
-        onOpenThread: () => undefined,
-      })}
+          ],
+          turnItems: [
+            {
+              id: remoteItemId,
+              threadId: ThreadId.make("parent"),
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "running",
+              title: "Implement Anzen",
+              startedAt: null,
+              completedAt: null,
+              updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+              type: "subagent",
+              subagentId: NodeId.make("subagent-1"),
+              origin: "app_owned",
+              driver: ProviderDriverKind.make("remote"),
+              providerInstanceId: ProviderInstanceId.make("remote"),
+              childThreadId: null,
+              remoteChild: {
+                environmentId: EnvironmentId.make("boat"),
+                threadId: ThreadId.make("remote-child"),
+                label: "Boat",
+              },
+              prompt: "",
+              result: null,
+            },
+          ],
+          stopDisabled: false,
+          stopping: false,
+          onStop: async () => undefined,
+          onOpenThread: () => undefined,
+        }).background
+      }
     />,
   );
   await screen.getByRole("button", { name: "Details", exact: true }).click();
