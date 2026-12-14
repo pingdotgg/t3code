@@ -6417,13 +6417,43 @@
       }
     ]
   ],
-  "467a470376925695": [
+  "41b0854544ece37e": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " lane running"],
-        "other": [["count"], " lanes running"]
+        "one": [["count"], " task running"],
+        "other": [["count"], " tasks running"]
+      }
+    ]
+  ],
+  "f540f939268447d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task failed"],
+        "other": [["count"], " tasks failed"]
+      }
+    ]
+  ],
+  "e006e78829898c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task needs input"],
+        "other": [["count"], " tasks need input"]
+      }
+    ]
+  ],
+  "f5cd18b3a46bf3eb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " supervised task"],
+        "other": [["count"], " supervised tasks"]
       }
     ]
   ],
@@ -6462,7 +6492,7 @@
       }
     ]
   ],
-  "94e28c48e3ca85f0": "Running tasks",
+  "b2586530fba35e8e": "Supervised tasks",
   "869e07928ed8d357": "View",
   "f24ca5c9523b4aa0": "Handled",
   "7d4593286ecf3e9f": "Router",

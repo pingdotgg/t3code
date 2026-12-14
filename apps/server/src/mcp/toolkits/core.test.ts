@@ -24,6 +24,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Schema from "effect/Schema";
 import { McpAttachmentInput } from "./attachment/input.ts";
@@ -77,28 +78,34 @@ import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
 
-const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
-  Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-  Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-  Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-  Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-  Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-  Layer.provide(
-    Layer.mock(ServerSettings.ServerSettingsService)({
-      getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-    }),
-  ),
-  Layer.provide(
-    ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-core-" }).pipe(
-      Layer.provide(NodeServices.layer),
+const makeLayerThreadToolkit = (
+  settingsService?: Layer.Layer<ServerSettings.ServerSettingsService>,
+) =>
+  McpHttpServer.layerThreadToolkit.pipe(
+    Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+    Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+    Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+    Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+    Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+    Layer.provide(
+      settingsService ??
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        }),
     ),
-  ),
-  Layer.provide(NodeServices.layer),
-  // Tool analytics read the registry whenever one is present.
-  Layer.provide(
-    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-  ),
-);
+    Layer.provide(
+      ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-core-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+    Layer.provide(NodeServices.layer),
+    // Tool analytics read the registry whenever one is present.
+    Layer.provide(
+      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+    ),
+  );
+
+const layerThreadToolkit = makeLayerThreadToolkit();
 
 const threadId = ThreadId.make("mcp-core-thread");
 const scope: McpInvocationContext.McpInvocationScope = {
@@ -465,6 +472,86 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
     ),
   );
 });
+
+it.effect(
+  "t3_thread_watch unwatch cleans up a deleted watched thread and still rejects unknown ids",
+  () =>
+    Effect.gen(function* () {
+      const liveThreadId = ThreadId.make("mcp-watch-live");
+      const goneThreadId = ThreadId.make("mcp-watch-gone");
+      const unknownThreadId = ThreadId.make("mcp-watch-unknown");
+      const excludedThreadId = ThreadId.make("mcp-watch-excluded");
+      const settingsRef = yield* Ref.make({
+        ...DEFAULT_SERVER_SETTINGS,
+        botEnabled: true,
+        botWatchedThreadIds: [goneThreadId, liveThreadId],
+        botExcludedThreadIds: [excludedThreadId],
+      });
+      const layer = makeLayerThreadToolkit(
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Ref.get(settingsRef),
+          updateSettings: (patch) =>
+            Ref.updateAndGet(settingsRef, (current) => ({
+              ...current,
+              ...(patch.botWatchedThreadIds !== undefined
+                ? { botWatchedThreadIds: [...patch.botWatchedThreadIds] }
+                : {}),
+              ...(patch.botExcludedThreadIds !== undefined
+                ? { botExcludedThreadIds: [...patch.botExcludedThreadIds] }
+                : {}),
+            })),
+        }),
+      ).pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed(
+                id === goneThreadId || id === unknownThreadId
+                  ? null
+                  : McpToolAccessTestkit.liveThreadShell(id),
+              ),
+            getProjectThreadRecords: ({ threadId: id }) =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
+              ),
+            dispatch: () => Effect.succeed({ sequence: 1 } as never),
+          }),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const server = yield* McpServer.McpServer;
+        const callWatch = (args: Record<string, unknown>) =>
+          server
+            .callTool({ name: "t3_thread_watch", arguments: args })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+              Effect.provideService(McpSchema.McpServerClient, client),
+            );
+
+        const cleanup = yield* callWatch({ action: "unwatch", threadId: goneThreadId });
+        expect(cleanup.isError).not.toBe(true);
+        const content = cleanup.content[0];
+        expect(content?.type).toBe("text");
+        expect(JSON.parse(content?.type === "text" ? content.text : "{}")).toMatchObject({
+          globalSupervision: DEFAULT_SERVER_SETTINGS.botGlobalSupervision,
+          watchedThreadIds: [liveThreadId],
+          excludedThreadIds: [excludedThreadId],
+        });
+        const afterCleanup = yield* Ref.get(settingsRef);
+        expect(afterCleanup.botWatchedThreadIds).toEqual([liveThreadId]);
+        expect(afterCleanup.botExcludedThreadIds).toEqual([excludedThreadId]);
+
+        const missing = yield* callWatch({ action: "unwatch", threadId: unknownThreadId });
+        expect(declaredFailure(missing)).toMatchObject({ code: "thread_not_found" });
+        const afterMissing = yield* Ref.get(settingsRef);
+        expect(afterMissing.botWatchedThreadIds).toEqual([liveThreadId]);
+        expect(afterMissing.botExcludedThreadIds).toEqual([excludedThreadId]);
+      }).pipe(Effect.provide(layer));
+    }),
+);
 
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {

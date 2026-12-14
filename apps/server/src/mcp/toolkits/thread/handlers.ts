@@ -875,9 +875,36 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
     writesThread((input) =>
       Effect.gen(function* () {
-        const { projection } = yield* readThread(input.threadId);
-        const targetThreadId = projection.thread.id;
         const settingsService = yield* ServerSettings.ServerSettingsService;
+        const readResult = yield* readThread(input.threadId).pipe(Effect.result);
+        if (readResult._tag === "Failure") {
+          const error = readResult.failure;
+          if (
+            input.action !== "unwatch" ||
+            input.threadId === undefined ||
+            error.code !== "thread_not_found"
+          ) {
+            return yield* error;
+          }
+          const current = yield* settingsService.getSettings.pipe(Effect.mapError(unavailable));
+          if (!current.botWatchedThreadIds.includes(input.threadId)) {
+            return yield* error;
+          }
+          const updated = yield* settingsService
+            .updateSettings({
+              botWatchedThreadIds: current.botWatchedThreadIds.filter(
+                (id) => id !== input.threadId,
+              ),
+            })
+            .pipe(Effect.mapError(unavailable));
+          return {
+            globalSupervision: updated.botGlobalSupervision,
+            watchedThreadIds: updated.botWatchedThreadIds,
+            excludedThreadIds: updated.botExcludedThreadIds,
+          };
+        }
+        const { projection } = readResult.success;
+        const targetThreadId = projection.thread.id;
         const current = yield* settingsService.getSettings.pipe(Effect.mapError(unavailable));
         if (targetThreadId === current.botThreadId) {
           return yield* new OrchestratorMcpFailure({

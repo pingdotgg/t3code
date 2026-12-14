@@ -1,7 +1,9 @@
 import {
+  NonNegativeInt,
   ThreadId,
   type BotRouterInboxItem,
   type BotRouterInboxItemKind,
+  type BotSupervisionLaneSummary,
   type IsoDateTime,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -9,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   BOT_ROUTER_INBOX_KIND_LABELS,
   BOT_SUPERVISION_VIEWS,
+  compareBotSupervisionLanes,
   formatBotInboxSubject,
   hasQueueDockContent,
   parseBotInstructionBullets,
@@ -17,6 +20,9 @@ import {
   rankBotRouterInboxItems,
   resolveBotHeaderBadgeState,
   resolveBotInboxPrimaryKind,
+  resolveBotSupervisionLaneHeadline,
+  resolveBotSupervisionLaneState,
+  summarizeBotSupervisionLanes,
   upsertSettledReceipt,
   visibleSettledReceipts,
 } from "./botInbox.ts";
@@ -294,5 +300,124 @@ Persistent coordination notes, user preferences, and active fleet context.
     expect(
       parseBotInstructionBullets("- Escalate blockers immediately.\n\n* Never edit app repos."),
     ).toEqual(["Escalate blockers immediately.", "Never edit app repos."]);
+  });
+});
+
+const laneSummary = (
+  overrides: Partial<BotSupervisionLaneSummary> = {},
+): BotSupervisionLaneSummary => ({
+  targetThreadId: ThreadId.make("thread:target"),
+  laneThreadId: ThreadId.make("bot:lane:thread:target"),
+  targetTitle: "Lane work",
+  laneStatus: null,
+  laneExists: true,
+  bypassedEventCount: NonNegativeInt.make(0),
+  escalatedEventCount: NonNegativeInt.make(0),
+  lastEventAt: null,
+  lastEventSummary: null,
+  lanePath: null,
+  ...overrides,
+});
+
+describe("bot supervision lane state", () => {
+  it("derives attention, failed, running, and idle states with backward compatibility", () => {
+    expect(
+      resolveBotSupervisionLaneState(
+        laneSummary({ targetHasPendingApprovals: true, targetStatus: "running" }),
+      ),
+    ).toBe("attention");
+    expect(
+      resolveBotSupervisionLaneState(
+        laneSummary({ targetHasPendingUserInput: true, targetStatus: "failed" }),
+      ),
+    ).toBe("attention");
+    expect(resolveBotSupervisionLaneState(laneSummary({ laneStatus: "failed" }))).toBe("failed");
+    expect(resolveBotSupervisionLaneState(laneSummary({ targetStatus: "failed" }))).toBe("failed");
+    for (const status of ["queued", "preparing", "starting", "running", "waiting"] as const) {
+      expect(resolveBotSupervisionLaneState(laneSummary({ targetStatus: status }))).toBe("running");
+    }
+    expect(resolveBotSupervisionLaneState(laneSummary({ laneStatus: "running" }))).toBe("running");
+    expect(resolveBotSupervisionLaneState(laneSummary({ targetStatus: "completed" }))).toBe("idle");
+    expect(resolveBotSupervisionLaneState(laneSummary({ targetStatus: "idle" }))).toBe("idle");
+    // Older servers omit targetStatus: idle/terminal lane statuses must not read as running.
+    expect(resolveBotSupervisionLaneState(laneSummary())).toBe("idle");
+    expect(resolveBotSupervisionLaneState(laneSummary({ laneStatus: "completed" }))).toBe("idle");
+    expect(resolveBotSupervisionLaneState(laneSummary({ laneStatus: "idle" }))).toBe("idle");
+  });
+
+  it("sorts failed, attention, running, then idle and summarizes the counts", () => {
+    const failed = laneSummary({
+      targetThreadId: ThreadId.make("thread:failed"),
+      targetStatus: "failed",
+    });
+    const attention = laneSummary({
+      targetThreadId: ThreadId.make("thread:attention"),
+      targetHasPendingUserInput: true,
+    });
+    const running = laneSummary({
+      targetThreadId: ThreadId.make("thread:running"),
+      targetStatus: "running",
+    });
+    const idle = laneSummary({ targetThreadId: ThreadId.make("thread:idle") });
+    const otherIdle = laneSummary({
+      targetThreadId: ThreadId.make("thread:idle-2"),
+      targetStatus: "completed",
+    });
+
+    const sorted = [idle, running, attention, failed, otherIdle].toSorted(
+      compareBotSupervisionLanes,
+    );
+    expect(sorted.map((entry) => entry.targetThreadId)).toEqual([
+      failed.targetThreadId,
+      attention.targetThreadId,
+      running.targetThreadId,
+      idle.targetThreadId,
+      otherIdle.targetThreadId,
+    ]);
+    expect(summarizeBotSupervisionLanes(sorted)).toEqual({
+      total: 5,
+      runningCount: 1,
+      attentionCount: 1,
+      failedCount: 1,
+      idleCount: 2,
+    });
+    expect(summarizeBotSupervisionLanes([])).toEqual({
+      total: 0,
+      runningCount: 0,
+      attentionCount: 0,
+      failedCount: 0,
+      idleCount: 0,
+    });
+  });
+
+  it("resolves one headline with failed > attention > running > idle priority", () => {
+    const failed = laneSummary({
+      targetThreadId: ThreadId.make("thread:failed"),
+      targetStatus: "failed",
+    });
+    const attention = laneSummary({
+      targetThreadId: ThreadId.make("thread:attention"),
+      targetHasPendingUserInput: true,
+    });
+    const running = laneSummary({
+      targetThreadId: ThreadId.make("thread:running"),
+      targetStatus: "running",
+    });
+    const idle = laneSummary({ targetThreadId: ThreadId.make("thread:idle") });
+
+    expect(
+      resolveBotSupervisionLaneHeadline(summarizeBotSupervisionLanes([failed, running])),
+    ).toEqual({ state: "failed", count: 1 });
+    expect(
+      resolveBotSupervisionLaneHeadline(summarizeBotSupervisionLanes([attention, running])),
+    ).toEqual({ state: "attention", count: 1 });
+    expect(
+      resolveBotSupervisionLaneHeadline(summarizeBotSupervisionLanes([running, idle])),
+    ).toEqual({ state: "running", count: 1 });
+    expect(resolveBotSupervisionLaneHeadline(summarizeBotSupervisionLanes([idle, idle]))).toEqual({
+      state: "idle",
+      count: 2,
+    });
+    expect(resolveBotSupervisionLaneHeadline(summarizeBotSupervisionLanes([]))).toBeNull();
   });
 });

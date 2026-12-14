@@ -8569,30 +8569,50 @@
       }
     ]
   ],
-  "467a470376925695": [
+  "41b0854544ece37e": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " lane running"],
-        "other": [["count"], " lanes running"]
+        "one": [["count"], " task running"],
+        "other": [["count"], " tasks running"]
+      }
+    ]
+  ],
+  "f540f939268447d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task failed"],
+        "other": [["count"], " tasks failed"]
+      }
+    ]
+  ],
+  "e006e78829898c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task needs input"],
+        "other": [["count"], " tasks need input"]
+      }
+    ]
+  ],
+  "f5cd18b3a46bf3eb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " supervised task"],
+        "other": [["count"], " supervised tasks"]
       }
     ]
   ],
   "1ccab6a38e41dea0": "Open panel",
   "2105740b46cddc71": "Needs decision",
-  "94e28c48e3ca85f0": "Running tasks",
+  "b2586530fba35e8e": "Supervised tasks",
   "869e07928ed8d357": "View",
-  "7bd2ac1b1d781b77": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " active task"],
-        "other": [["count"], " active tasks"]
-      }
-    ]
-  ],
   "e2564071fd4217cc": "Healthy",
   "6310c1ab1a2e49df": "Awaiting input",
   "983b2b056cdc3088": "Degraded",

@@ -1,5 +1,10 @@
-import { hasQueueDockContent } from "@t3tools/client-runtime/bot-inbox";
-import type { BotRouterInboxItem, BotSupervisionLaneSummary, ThreadId } from "@t3tools/contracts";
+import {
+  compareBotSupervisionLanes,
+  hasQueueDockContent,
+  resolveBotSupervisionLaneHeadline,
+  summarizeBotSupervisionLanes,
+} from "@t3tools/client-runtime/bot-inbox";
+import type { BotRouterInboxItem, ThreadId } from "@t3tools/contracts";
 import { part, plural, useGT } from "gt-react-native";
 import { use, useState } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
@@ -11,16 +16,13 @@ import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { ComposerKeyboardVisibleContext } from "../threads/composerKeyboardContext";
 import { BotInboxCard, BotSettledReceiptRow } from "./BotInboxCard";
+import { BOT_LANE_DOT_CLASS, botLaneDotClass } from "./bot.logic";
 import type { MobileBotInboxActions } from "./useMobileBotInboxActions";
 
 function inboxPriority(item: BotRouterInboxItem): number {
   if (item.kind === "watchdog_circuit_open") return 0;
   if (item.kind === "watchdog_confirmation") return 1;
   return 2;
-}
-
-function lanePriority(lane: BotSupervisionLaneSummary): number {
-  return lane.laneStatus === "failed" ? 0 : 1;
 }
 
 /**
@@ -58,19 +60,18 @@ export function BotQueueDock({
   if (keyboardVisible && needsYou.length === 0 && !expanded) return null;
 
   const sortedNeeds = [...needsYou].sort((a, b) => inboxPriority(a) - inboxPriority(b));
-  const sortedLanes = [...lanes].sort((a, b) => lanePriority(a) - lanePriority(b));
+  const sortedLanes = [...lanes].sort(compareBotSupervisionLanes);
+  const laneHeadline = resolveBotSupervisionLaneHeadline(summarizeBotSupervisionLanes(sortedLanes));
 
   const hasCircuit = sortedNeeds.some((item) => item.kind === "watchdog_circuit_open");
   const dotClass =
     sortedNeeds.length > 0
       ? hasCircuit
-        ? "bg-danger-foreground"
-        : "bg-warning-foreground"
-      : sortedLanes.some((lane) => lane.laneStatus === "failed")
-        ? "bg-danger-foreground"
-        : sortedLanes.length > 0
-          ? "bg-adaptive-emerald-600-400"
-          : "bg-foreground-muted";
+        ? BOT_LANE_DOT_CLASS.failed
+        : BOT_LANE_DOT_CLASS.attention
+      : laneHeadline
+        ? BOT_LANE_DOT_CLASS[laneHeadline.state]
+        : BOT_LANE_DOT_CLASS.idle;
   const parts = [
     sortedNeeds.length > 0
       ? gt`${plural(
@@ -90,15 +91,39 @@ export function BotQueueDock({
           },
         )}`
       : null,
-    sortedLanes.length > 0
-      ? gt`${plural(
-          { count: sortedLanes.length },
-          {
-            one: part`${{ count: sortedLanes.length }} lane running`,
-            other: part`${{ count: sortedLanes.length }} lanes running`,
-          },
-        )}`
-      : null,
+    laneHeadline === null
+      ? null
+      : laneHeadline.state === "running"
+        ? gt`${plural(
+            { count: laneHeadline.count },
+            {
+              one: part`${{ count: laneHeadline.count }} task running`,
+              other: part`${{ count: laneHeadline.count }} tasks running`,
+            },
+          )}`
+        : laneHeadline.state === "failed"
+          ? gt`${plural(
+              { count: laneHeadline.count },
+              {
+                one: part`${{ count: laneHeadline.count }} task failed`,
+                other: part`${{ count: laneHeadline.count }} tasks failed`,
+              },
+            )}`
+          : laneHeadline.state === "attention"
+            ? gt`${plural(
+                { count: laneHeadline.count },
+                {
+                  one: part`${{ count: laneHeadline.count }} task needs input`,
+                  other: part`${{ count: laneHeadline.count }} tasks need input`,
+                },
+              )}`
+            : gt`${plural(
+                { count: laneHeadline.count },
+                {
+                  one: part`${{ count: laneHeadline.count }} supervised task`,
+                  other: part`${{ count: laneHeadline.count }} supervised tasks`,
+                },
+              )}`,
   ].filter((value): value is string => value !== null);
   const summary =
     sortedNeeds[0]?.targetTitle ??
@@ -322,21 +347,14 @@ export function BotQueueDock({
             {sortedLanes.length > 0 ? (
               <View className="gap-1">
                 <Text className="px-1 pb-1 text-xs font-t3-semibold text-foreground-muted">
-                  {gt`Running tasks`}
+                  {gt`Supervised tasks`}
                 </Text>
                 {sortedLanes.map((lane) => (
                   <View
                     key={String(lane.targetThreadId)}
                     className="min-h-11 flex-row items-center gap-2.5 border-b border-border/50 py-2"
                   >
-                    <View
-                      className={cn(
-                        "size-2 shrink-0 rounded-full",
-                        lane.laneStatus === "failed"
-                          ? "bg-danger-foreground"
-                          : "bg-adaptive-emerald-600-400",
-                      )}
-                    />
+                    <View className={cn("size-2 shrink-0 rounded-full", botLaneDotClass(lane))} />
                     <Text
                       className="min-w-0 flex-1 text-sm text-foreground"
                       data-privacy="title"
