@@ -3,7 +3,7 @@ import "vite-plus/test/config";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import JSZip from "jszip";
-import { defineConfig, type Plugin } from "vite-plus";
+import { build, defineConfig, type Plugin } from "vite-plus";
 
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import serverPackageJson from "../server/package.json" with { type: "json" };
@@ -55,7 +55,10 @@ const manifest = (target: Target) => ({
   background:
     target === "firefox"
       ? { scripts: ["background.js"], type: "module" }
-      : { service_worker: "background.js", type: "module" },
+      : target === "safari"
+        ? // Safari runs no module service worker, so it gets one classic script.
+          { service_worker: "background.js" }
+        : { service_worker: "background.js", type: "module" },
   ...(target === "firefox"
     ? {
         browser_specific_settings: {
@@ -91,6 +94,24 @@ const zipDirectory = async (directory: string) => {
   return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
 };
 
+/** The service worker as one self-contained classic script, written over the module one. */
+const buildClassicBackground = (outDir: string) =>
+  build({
+    configFile: false,
+    logLevel: "warn",
+    root,
+    build: {
+      outDir,
+      emptyOutDir: false,
+      target: ["safari16.4"],
+      modulePreload: false,
+      rollupOptions: {
+        input: { background: NodePath.join(root, "src/background.ts") },
+        output: { format: "iife", entryFileNames: "[name].js", codeSplitting: false },
+      },
+    },
+  });
+
 /**
  * Completes `dist` and copies it once per browser, each with its own manifest. The server
  * ships these folders, and the zips for a browser on another machine.
@@ -116,6 +137,7 @@ const extensionTargets = (): Plugin => ({
         NodeFS.rmSync(out, { recursive: true, force: true });
         NodeFS.cpSync(dist, out, { recursive: true });
       }
+      if (target === "safari") await buildClassicBackground(out);
       NodeFS.writeFileSync(
         NodePath.join(out, "manifest.json"),
         `${JSON.stringify(manifest(target), null, 2)}\n`,

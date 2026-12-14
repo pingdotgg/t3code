@@ -174,6 +174,17 @@ const layerPopup = PopupRpcs.toLayer(
       const [tab] = yield* call("tabs.query", () =>
         api.tabs.query({ active: true, lastFocusedWindow: true }),
       ).pipe(Effect.mapError(() => noLink));
+      // Safari shows a page's address only once the user lets the extension at it, which this
+      // click does, so a pairing page it could not see on load is paired from here, links and all.
+      const url = tab?.url === undefined ? null : originOf(tab.url) && new URL(tab.url);
+      if (
+        tab?.id !== undefined &&
+        url &&
+        url.pathname === PAIR_BROWSER_PATH &&
+        isLocalLoopbackHost(url.hostname)
+      ) {
+        return yield* pairFromLocalPage({ ...tab, id: tab.id }, url);
+      }
       yield* pair(yield* readLinkFromTab(tab));
     });
 
