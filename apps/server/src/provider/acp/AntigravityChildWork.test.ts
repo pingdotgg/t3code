@@ -5,6 +5,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   antigravitySubagentLaunches,
@@ -571,6 +572,141 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         }),
       ).toEqual(["call_alive"]);
     }),
+  );
+
+  // What agy 1.5.25 left when T3 replaced its process after a failed run, trimmed to what the
+  // readers look at: the child's record stays ALIVE, and nothing in the parent's inbox names it.
+  it.effect(
+    "counts a child of an earlier agy process as at work only once the current one shows it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const startedAt = Date.parse("2026-12-07T22:44:52.290Z");
+        const before = "2026-12-07T22:37:14.659603696Z";
+        const after = "2026-12-07T22:46:03.118274051Z";
+        const cutOff = {
+          step_index: 103,
+          type: "PLANNER_RESPONSE",
+          status: "CANCELED",
+          created_at: "2026-12-07T22:44:09Z",
+        };
+        const cases: ReadonlyArray<{
+          readonly name: string;
+          readonly atWork: boolean;
+          readonly launchedAt?: string;
+          readonly launchUnread?: true;
+          readonly transcriptOutOfReach?: true;
+          readonly lastStep?: Readonly<Record<string, unknown>>;
+          readonly toChild?: Readonly<Record<string, unknown>>;
+          readonly checkedAfterMs?: number;
+        }> = [
+          { name: "a response the old process cut off", atWork: false, lastStep: cutOff },
+          {
+            name: "a low-priority notice, which wakes nothing",
+            atWork: false,
+            lastStep: cutOff,
+            toChild: {
+              sender: `${CHILD}/task-2`,
+              priority: "MESSAGE_PRIORITY_LOW",
+              timestamp: after,
+            },
+          },
+          { name: "a launch in the current process", atWork: true, launchedAt: after },
+          {
+            name: "a step written since, with no message",
+            atWork: true,
+            lastStep: { ...cutOff, status: "DONE", created_at: "2026-12-07T22:44:53Z" },
+          },
+          {
+            // agy can resume a child by itself, which shows only once the call it was in ends.
+            name: "a tool call the new process may still be resuming",
+            atWork: true,
+            lastStep: { ...cutOff, type: "GENERIC", status: "RUNNING" },
+            checkedAfterMs: 60_000,
+          },
+          { name: "a launch still waiting unread", atWork: true, launchUnread: true },
+          {
+            name: "a last step with no date, which proves nothing",
+            atWork: true,
+            lastStep: { ...cutOff, created_at: undefined },
+          },
+          {
+            name: "a transcript that cannot be looked up",
+            atWork: true,
+            transcriptOutOfReach: true,
+          },
+        ];
+        for (const child of cases) {
+          const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-earlier-process-" });
+          const write = (conversationId: string, file: string, value: unknown) => {
+            const target = path.join(
+              profile,
+              "antigravity-acp",
+              "brain",
+              conversationId,
+              ".system_generated",
+              file,
+            );
+            return fs
+              .makeDirectory(path.dirname(target), { recursive: true })
+              .pipe(Effect.andThen(fs.writeFileString(target, `${JSON.stringify(value)}\n`)));
+          };
+          yield* write(ROOT, `subagents/${CHILD}.json`, {
+            conversationId: CHILD,
+            state: "SUBAGENT_STATE_ALIVE",
+          });
+          yield* write(CHILD, "messages/launch.json", {
+            sender: ROOT,
+            priority: "MESSAGE_PRIORITY_HIGH",
+            timestamp: child.launchedAt ?? before,
+            content: LAUNCH.prompt,
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: "call_child", name: "invoke_subagent" },
+              },
+            },
+          });
+          if (child.launchUnread !== true) {
+            yield* write(CHILD, "messages/read.json", { launch: true });
+          }
+          if (child.toChild !== undefined) {
+            yield* write(CHILD, "messages/later.json", child.toChild);
+          }
+          if (child.lastStep !== undefined) {
+            yield* write(CHILD, "logs/transcript.jsonl", child.lastStep);
+          }
+          // A directory where the transcript belongs: there, but not a file the readers can open.
+          if (child.transcriptOutOfReach === true) {
+            yield* write(CHILD, "logs/transcript.jsonl/in-the-way.json", {});
+          }
+          // The tracked reader, asked the way it is for an adopted child, and the adopting one.
+          const atWork = (runtimeStartedAt?: number) => {
+            const started = runtimeStartedAt === undefined ? {} : { runtimeStartedAt };
+            return Effect.all([
+              readAntigravityChildrenAtWork({
+                profileDirectory: profile,
+                rootSessionId: ROOT,
+                toolCallIds: ["call_child"],
+                childSessionIds: new Map([["call_child", CHILD]]),
+                ...started,
+              }),
+              readAntigravityDetachedChildrenAtWork({
+                profileDirectory: profile,
+                rootSessionId: ROOT,
+                ...started,
+              }).pipe(Effect.map((children) => children.map((found) => found.nativeTaskId))),
+            ]);
+          };
+          yield* TestClock.setTime(startedAt + (child.checkedAfterMs ?? 600_000));
+          // The records alone read as a child at work.
+          expect(yield* atWork(), child.name).toEqual([["call_child"], ["call_child"]]);
+          expect(yield* atWork(startedAt), child.name).toEqual(
+            child.atWork ? [["call_child"], ["call_child"]] : [[], []],
+          );
+        }
+      }),
   );
 
   it.effect("counts a detached child the runtime reported idle as no longer at work", () =>
