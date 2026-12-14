@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -827,6 +828,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const activation = yield* Deferred.make<void>();
       const sweeps = yield* Queue.unbounded<void>();
       const commands: Array<OrchestrationV2ServerCommand> = [];
+      const lanes: boolean[] = [];
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.never,
@@ -852,7 +854,10 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         // Only the fresh read disagrees with the remembered detection.
         Layer.mock(GitManager.GitManager)({
           branchPullRequest: (_input, options) =>
-            Effect.succeed(options?.freshGitState === true ? fresh : mergedPullRequest43),
+            VcsProcess.Background.pipe(
+              Effect.tap((lane) => Effect.sync(() => lanes.push(lane))),
+              Effect.as(options?.freshGitState === true ? fresh : mergedPullRequest43),
+            ),
         }),
         Layer.mock(PullRequestService.PullRequestService)({
           notifyLinkedThreadsChanged: Effect.void,
@@ -890,6 +895,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         yield* service.drain;
       }).pipe(Effect.provide(dependencies));
 
+      // The sweep's lookups run on the background slots, leaving the foreground's to open views.
+      expect(lanes.length > 0 && lanes.every(Boolean)).toBe(true);
       expect(
         commands.map((command) =>
           command.type === "thread.pull-request.sync" ? command.branchPullRequest : command.type,

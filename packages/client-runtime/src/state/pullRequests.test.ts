@@ -7,6 +7,7 @@ import {
   IssueTrackerKind,
   ProjectId,
   PullRequestOperationError,
+  PullRequestUnavailableError,
   SourceControlProviderKind,
   WS_METHODS,
   type AuthSessionState,
@@ -428,6 +429,53 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
   );
   return { runtime, atoms, registry, environmentRegistry, supervisor, localSupervisor };
 });
+
+it.effect.each([
+  { host: "no other environment can serve", routable: false },
+  { host: "another environment could serve", routable: true },
+] as const)(
+  "with two environments, a detail read past the deadline on a host $host",
+  ({ routable }) =>
+    Effect.gen(function* () {
+      const detail = { projectId: ProjectId.make("project-1"), number: 7 };
+      const origin = {
+        [WS_METHODS.pullRequestsRouting]: () =>
+          routable
+            ? Effect.succeed({
+                host: "github.com",
+                provider: "github",
+                viewer: "maria",
+                accountId: "123",
+              })
+            : Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" })),
+        [WS_METHODS.pullRequestsDetail]: () =>
+          Effect.succeed(detail).pipe(Effect.delay("31 seconds")),
+      } as unknown as WsRpcProtocolClient;
+      const other = {
+        [WS_METHODS.pullRequestsRoutingIdentity]: () =>
+          Effect.succeed({ host: "github.com", provider: "github", viewer: "li", accountId: "9" }),
+      } as unknown as WsRpcProtocolClient;
+      const { environmentRegistry, supervisor } = yield* makeTestRuntime(origin, other);
+      const reading = yield* createPullRequestRouter()(WS_METHODS.pullRequestsDetail, {
+        projectId: detail.projectId,
+        repository: "acme/web",
+        number: 7,
+        // What the viewer sends, which rules out the retry a stale answer would allow.
+        allowStale: false,
+      }).pipe(
+        Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
+        Effect.exit,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("31 seconds");
+      const answer = yield* Fiber.join(reading);
+
+      if (routable) expect(Exit.isFailure(answer)).toBe(true);
+      else expect(answer).toEqual(Exit.succeed(detail));
+    }),
+);
 
 it.effect.each([
   "default",

@@ -1,10 +1,13 @@
 import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
-import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
+import type {
+  PullRequestCapabilities,
+  PullRequestCheck,
+  PullRequestViewerPermissions,
+} from "@t3tools/contracts";
 
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import {
@@ -206,63 +209,93 @@ export const make = Effect.gen(function* () {
   const knownIterations = new Map<string, ReadonlyArray<AzureDevOpsIteration>>();
   const iterationChanges = new Map<string, AzureDevOpsPullRequestCli.AzureDevOpsIterationChanges>();
 
-  // Reads still running, so a location lookup joins one instead of spawning its own az process.
-  const pendingLocations = new Map<
+  type Pending<A> = Map<
     string,
-    Deferred.Deferred<
-      AzureDevOpsRepositoryLocation | null,
-      AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
-    >
-  >();
+    Deferred.Deferred<A, AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError>
+  >;
+  // Reads still running, so a request arriving meanwhile joins one instead of spawning its own az
+  // process: opening a pull request asks for its detail, checks and comments at once.
+  const pendingPullRequests: Pending<AzureDevOpsPullRequest> = new Map();
+  const pendingChecks: Pending<ReadonlyArray<PullRequestCheck>> = new Map();
 
-  const readPullRequest = (input: { readonly cwd: string; readonly number: number }) =>
+  const shared = <A>(
+    pending: Pending<A>,
+    key: string,
+    read: Effect.Effect<A, AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError>,
+  ) =>
     Effect.suspend(() => {
-      const key = `${input.cwd} ${input.number}`;
-      const pending = Deferred.makeUnsafe<
-        AzureDevOpsRepositoryLocation | null,
-        AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
-      >();
-      pendingLocations.set(key, pending);
-      return cli.getPullRequest({ cwd: input.cwd, number: input.number }).pipe(
+      const own = Effect.suspend(() => {
+        const mine = Deferred.makeUnsafe<
+          A,
+          AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
+        >();
+        pending.set(key, mine);
+        return read.pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (pending.get(key) === mine) pending.delete(key);
+              Deferred.doneUnsafe(mine, exit);
+            }),
+          ),
+        );
+      });
+      const running = pending.get(key);
+      // A read that failed or was interrupted under another request is retried here.
+      return running === undefined
+        ? own
+        : Deferred.await(running).pipe(Effect.catchCause(() => own));
+    });
+
+  const readPullRequest = (input: { readonly cwd: string; readonly number: number }) => {
+    const key = `${input.cwd} ${input.number}`;
+    return shared(
+      pendingPullRequests,
+      key,
+      cli.getPullRequest({ cwd: input.cwd, number: input.number }).pipe(
         Effect.map((pullRequest) => {
           if (pullRequest.location !== null) {
             remember(locations, LOCATION_CACHE_CAPACITY, key, pullRequest.location);
           }
           return pullRequest;
         }),
-        Effect.onExit((exit) =>
-          Effect.sync(() => {
-            if (pendingLocations.get(key) === pending) pendingLocations.delete(key);
-            Deferred.doneUnsafe(
-              pending,
-              Exit.map(exit, (pullRequest) => pullRequest.location),
-            );
-          }),
-        ),
-      );
-    });
+      ),
+    );
+  };
 
   const locationOf = (input: { readonly cwd: string; readonly number: number }) =>
     Effect.suspend(() => {
-      const key = `${input.cwd} ${input.number}`;
-      const held = recall(locations, key);
-      if (held !== undefined) return Effect.succeed(held);
-      const ownRead = readPullRequest(input).pipe(
-        Effect.map((pullRequest) => pullRequest.location),
-      );
-      const pending = pendingLocations.get(key);
-      // A read that failed or was interrupted under another request is retried here.
-      return pending === undefined
-        ? ownRead
-        : Deferred.await(pending).pipe(Effect.catchCause(() => ownRead));
+      const held = recall(locations, `${input.cwd} ${input.number}`);
+      return held !== undefined
+        ? Effect.succeed(held)
+        : readPullRequest(input).pipe(Effect.map((pullRequest) => pullRequest.location));
     });
 
   const readChecks = (input: { readonly cwd: string }, pullRequest: AzureDevOpsPullRequest) =>
-    cli.listPolicyChecks({
-      cwd: input.cwd,
-      number: pullRequest.number,
-      isDraft: pullRequest.isDraft,
-    });
+    shared(
+      pendingChecks,
+      // A draft's builds read differently, so the two never share an answer.
+      `${input.cwd} ${pullRequest.number} ${pullRequest.isDraft}`,
+      cli.listPolicyChecks({
+        cwd: input.cwd,
+        number: pullRequest.number,
+        isDraft: pullRequest.isDraft,
+      }),
+    );
+
+  /** A read that began before a write ended may predate it, so nothing after the write joins it. */
+  const written =
+    (input: { readonly cwd: string; readonly number: number }) =>
+    <A, E>(write: Effect.Effect<A, E>) =>
+      write.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            const key = `${input.cwd} ${input.number}`;
+            pendingPullRequests.delete(key);
+            pendingChecks.delete(`${key} true`);
+            pendingChecks.delete(`${key} false`);
+          }),
+        ),
+      );
 
   /** A later slice names its iteration, which the list it was cut from already holds. */
   const diffScope = Effect.fn("AzureDevOpsPullRequestProvider.diffScope")(function* (input: {
@@ -443,33 +476,39 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const pullRequest = yield* readPullRequest(input);
         const location = pullRequest.location;
-        const iterations =
-          location === null
-            ? []
-            : yield* cli
-                .listIterations({ cwd: input.cwd, location, number: input.number })
-                .pipe(Effect.orElseSucceed(() => []));
-        // The trial merge's lastMergeSourceCommit can lag behind a new source push.
-        const headSha = iterations.at(-1)?.headCommit;
-        const changedFiles =
-          location === null
-            ? 0
-            : yield* listLatestChanges({
-                cwd: input.cwd,
-                location,
-                number: input.number,
-                iterations,
-              }).pipe(
-                Effect.map((listed) => listed.changes.length),
-                Effect.orElseSucceed(() => 0),
-              );
-        const checks = yield* readChecks(input, pullRequest).pipe(Effect.orElseSucceed(() => []));
-        const labels =
-          location === null
-            ? pullRequest.labels
-            : yield* cli
-                .listLabels({ cwd: input.cwd, location, number: input.number })
-                .pipe(Effect.orElseSucceed(() => pullRequest.labels));
+        // Each is its own az process, and only the change list waits on another's answer.
+        const [{ headSha, changedFiles }, checks, labels] = yield* Effect.all(
+          [
+            location === null
+              ? Effect.succeed({ headSha: undefined, changedFiles: 0 })
+              : cli.listIterations({ cwd: input.cwd, location, number: input.number }).pipe(
+                  Effect.orElseSucceed((): ReadonlyArray<AzureDevOpsIteration> => []),
+                  Effect.flatMap((iterations) =>
+                    listLatestChanges({
+                      cwd: input.cwd,
+                      location,
+                      number: input.number,
+                      iterations,
+                    }).pipe(
+                      Effect.map((listed) => listed.changes.length),
+                      Effect.orElseSucceed(() => 0),
+                      Effect.map((changedFiles) => ({
+                        // The trial merge's lastMergeSourceCommit can lag behind a new source push.
+                        headSha: iterations.at(-1)?.headCommit,
+                        changedFiles,
+                      })),
+                    ),
+                  ),
+                ),
+            readChecks(input, pullRequest).pipe(Effect.orElseSucceed(() => [])),
+            location === null
+              ? Effect.succeed(pullRequest.labels)
+              : cli
+                  .listLabels({ cwd: input.cwd, location, number: input.number })
+                  .pipe(Effect.orElseSucceed(() => pullRequest.labels)),
+          ],
+          { concurrency: "unbounded" },
+        );
         const detail: ProviderChangeRequestDetail = {
           ...toChangeRequest(pullRequest),
           labels,
@@ -715,6 +754,7 @@ export const make = Effect.gen(function* () {
           ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
         })
         .pipe(
+          written(input),
           Effect.mapError(fail("runAction")),
           Effect.map(
             (pullRequest) =>
@@ -736,7 +776,7 @@ export const make = Effect.gen(function* () {
           title: input.title,
           body: input.body,
         })
-        .pipe(Effect.mapError(fail("updateChangeRequest"))),
+        .pipe(written(input), Effect.mapError(fail("updateChangeRequest"))),
 
     listReviewerCandidates: () =>
       Effect.fail(
@@ -756,7 +796,7 @@ export const make = Effect.gen(function* () {
           reviewers: input.reviewers.map((reviewer) => reviewer.id),
           requested: input.requested,
         })
-        .pipe(Effect.mapError(fail("setReviewerRequest"))),
+        .pipe(written(input), Effect.mapError(fail("setReviewerRequest"))),
 
     comment: () => unsupported("comment"),
 

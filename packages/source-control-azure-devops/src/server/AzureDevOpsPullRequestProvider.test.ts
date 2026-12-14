@@ -165,6 +165,76 @@ describe("getChangeRequest", () => {
   );
 });
 
+describe("overlapping reads of one pull request", () => {
+  const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+
+  /** Every az read parks until released, so what has started is what runs side by side. */
+  const gated = Effect.gen(function* () {
+    const started: string[] = [];
+    const shown = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const read = <A>(name: string, value: A, gate = release) =>
+      Effect.sync(() => {
+        started.push(name);
+      }).pipe(Effect.andThen(Deferred.await(gate)), Effect.as(value));
+    const provider = yield* make.pipe(
+      Effect.provide(
+        Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+          getPullRequest: () => read("show", PULL_REQUEST, shown),
+          listIterations: () => read("iterations", [ITERATION]),
+          listIterationChanges: () =>
+            read("changes", { changes: [change("a.ts")], truncated: false }),
+          listPolicyChecks: () => read("policies", []),
+          listLabels: () => read("labels", []),
+          runPullRequestAction: () => Effect.void,
+        }),
+      ),
+    );
+    return { provider, started, shown, release };
+  });
+
+  it.effect("starts a detail's independent reads together and shares them with the checks", () =>
+    Effect.gen(function* () {
+      const { provider, started, shown, release } = yield* gated;
+      // The viewer asks for both at once.
+      const detail = yield* Effect.forkChild(provider.getChangeRequest(input), {
+        startImmediately: true,
+      });
+      const checks = yield* Effect.forkChild(provider.getChangeRequestChecks!(input), {
+        startImmediately: true,
+      });
+      expect(started).toEqual(["show"]);
+      yield* Deferred.succeed(shown, undefined);
+      yield* Effect.yieldNow;
+
+      expect(started.toSorted()).toEqual(["iterations", "labels", "policies", "show"]);
+      yield* Deferred.succeed(release, undefined);
+      expect((yield* Fiber.join(detail)).changedFiles).toBe(1);
+      expect((yield* Fiber.join(checks)).checks).toEqual([]);
+      expect(started.filter((name) => name === "policies")).toHaveLength(1);
+    }),
+  );
+
+  it.effect("reads again after a write instead of joining a read that began before it", () =>
+    Effect.gen(function* () {
+      const { provider, started, shown, release } = yield* gated;
+      yield* Deferred.succeed(shown, undefined);
+      const before = yield* Effect.forkChild(provider.getChangeRequestChecks!(input), {
+        startImmediately: true,
+      });
+      yield* provider.runAction({ ...input, action: "ready" });
+      const after = yield* Effect.forkChild(provider.getChangeRequestChecks!(input), {
+        startImmediately: true,
+      });
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(before);
+      yield* Fiber.join(after);
+
+      expect(started.filter((name) => name === "policies")).toHaveLength(2);
+    }),
+  );
+});
+
 describe("policy checks", () => {
   const REPOSITORY = {
     cwd: "/w",

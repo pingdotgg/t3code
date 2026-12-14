@@ -24,6 +24,7 @@ import * as Stream from "effect/Stream";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts";
@@ -531,7 +532,10 @@ export const make = Effect.gen(function* () {
   const worker = yield* makeDrainableWorker((request: RefreshRequest) =>
     Effect.suspend(() => {
       if (request.threadId !== null) queuedThreadRequests.delete(request.threadId);
-      return synchronize(request);
+      return synchronize(request).pipe(
+        // The scheduled sweep looks up every branch; a thread's own event is someone waiting.
+        Effect.provideService(VcsProcess.Background, request.threadId === null),
+      );
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
       Effect.catchCauseIf(
