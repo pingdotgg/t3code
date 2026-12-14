@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { mergeClaudeWorkflowProgress } from "./claudeWorkflowProgress.ts";
+import {
+  failedClaudeWorkflowAttempts,
+  mergeClaudeWorkflowProgress,
+} from "./claudeWorkflowProgress.ts";
 
 const snapshotFrame = (
   entries: ReadonlyArray<Record<string, unknown>>,
@@ -142,5 +145,38 @@ describe("mergeClaudeWorkflowProgress", () => {
       effort: "xhigh",
       speed: "standard",
     });
+  });
+
+  it("marks a failed member stopped on Claude's reason, or once a local Stop took effect", () => {
+    const before = mergeClaudeWorkflowProgress({
+      previous: undefined,
+      message: snapshotFrame([
+        agent({ state: "error", startedAt: 1010 }),
+        agent({ index: 2, startedAt: 1010 }),
+        agent({ index: 3, startedAt: 1010 }),
+      ]),
+    });
+    // Member 2 carries Claude's reason; member 3 comes from a version that sends none.
+    const pending = mergeClaudeWorkflowProgress({
+      previous: before,
+      message: snapshotFrame([
+        agent({ index: 2, state: "error", endedWithRun: "stopped", startedAt: 1010 }),
+        agent({ index: 3, state: "error", startedAt: 1010 }),
+      ]),
+    });
+    expect(pending?.agents.map((member) => member.stopped)).toEqual([undefined, true, undefined]);
+    // The failure seen before the request stays a failure.
+    const accepted = mergeClaudeWorkflowProgress({
+      previous: pending,
+      failedBeforeStop: failedClaudeWorkflowAttempts(before!),
+      message: snapshotFrame([]),
+    });
+    expect(accepted?.agents.map((member) => member.stopped)).toEqual([undefined, true, true]);
+    const retried = mergeClaudeWorkflowProgress({
+      previous: accepted,
+      message: snapshotFrame([agent({ index: 2, attempt: 2, startedAt: 1010 })]),
+    });
+    expect(retried?.agents[1]).toMatchObject({ state: "running", attempt: 2 });
+    expect(retried?.agents[1]).not.toHaveProperty("stopped");
   });
 });
