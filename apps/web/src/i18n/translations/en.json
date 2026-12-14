@@ -8241,7 +8241,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8250,7 +8254,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9328,9 +9336,6 @@
   "3cb31c997484d8aa": "Message",
   "84f4cf2931251360": "Send feedback to decline this request",
   "071b8c1c6ac06f60": "Send a message to decline and redirect the agent",
-  "a3bbbf319e38df99": "Choose an option above",
-  "f0974c4ebb196184": "Type your answer",
-  "5ab6871c01dee1db": "Type your own answer, or leave this blank to use the selected option",
   "dda50387fe076103": "Choose a project above to start a thread",
   "94722bcbd8fb621e": "Enable a provider in Settings to send a message",
   "aa043d5d3cbc027c": "Use suggested prompt",
@@ -11443,8 +11448,6 @@
   "04cc8c241c47c990": "Wait for attachments to finish uploading, or remove failed uploads.",
   "cf08e690c050c0af": "Failed to submit user input.",
   "23461ee9ffbb6b52": "Failed to dismiss the question.",
-  "d048d81935bf7670": "Your typed text was set aside",
-  "ef734a83cd2b189e": "It will be back in the composer once the question is answered.",
   "8b16abf8ce40a955": "Cloning repository",
   "12af31d8b5db6957": "Repository not cloned",
   "5beb2a689598f6b9": "Copying files",
@@ -13377,7 +13380,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15050,7 +15063,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15082,10 +15102,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15767,7 +15801,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -23179,5 +23222,10 @@
   "1b8cfc667adcf52e": "Reset open threads at your last message to default",
   "e49e4b1059a2797c": "scroll position anchor jump bottom end last message reply start reading",
   "f2e105ed82b1ed6f": "Loading skipped items…",
-  "6b499328e2821246": "Load skipped items"
+  "6b499328e2821246": "Load skipped items",
+  "8a1f9bbe21d7c3c8": "Previous",
+  "577ddfd313515ee5": "Could not queue that answer.",
+  "a7fdb7f2ece6555d": "Failed to queue the answer.",
+  "3c6f974e1c974ded": "Custom answer",
+  "1772e13d01f01aa7": "Type your answer..."
 }

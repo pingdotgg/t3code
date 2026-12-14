@@ -9276,7 +9276,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9285,7 +9289,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9294,7 +9302,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9303,7 +9315,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -10451,9 +10467,6 @@
   "3cb31c997484d8aa": "Wiadomość",
   "84f4cf2931251360": "Wyślij opinię, aby odrzucić to żądanie",
   "071b8c1c6ac06f60": "Wyślij wiadomość, aby odrzucić żądanie i przekierować agenta",
-  "a3bbbf319e38df99": "Wybierz opcję powyżej",
-  "f0974c4ebb196184": "Wpisz swoją odpowiedź",
-  "5ab6871c01dee1db": "Wpisz własną odpowiedź albo zostaw puste, aby użyć wybranej opcji",
   "dda50387fe076103": "Wybierz projekt powyżej, aby rozpocząć wątek",
   "94722bcbd8fb621e": "Włącz dostawcę w Ustawieniach, aby wysłać wiadomość",
   "aa043d5d3cbc027c": "Użyj sugerowanego promptu",
@@ -12697,8 +12710,6 @@
   "04cc8c241c47c990": "Poczekaj, aż załączniki się prześlą, albo usuń nieudane przesyłania.",
   "cf08e690c050c0af": "Nie udało się przesłać odpowiedzi użytkownika.",
   "23461ee9ffbb6b52": "Nie udało się zamknąć pytania.",
-  "d048d81935bf7670": "Twój wpisany tekst został odstawiony na bok",
-  "ef734a83cd2b189e": "Wróci do kompozytora po udzieleniu odpowiedzi na pytanie.",
   "8b16abf8ce40a955": "Klonowanie repozytorium",
   "12af31d8b5db6957": "Repozytorium nie zostało sklonowane",
   "5beb2a689598f6b9": "Kopiowanie plików",
@@ -14730,7 +14741,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16576,7 +16597,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17346,7 +17374,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25166,5 +25199,10 @@
   "1b8cfc667adcf52e": "Przywróć domyślne otwieranie wątków od ostatniej wiadomości",
   "e49e4b1059a2797c": "przewijanie pozycja kotwica skok dół koniec ostatnia wiadomość odpowiedź początek czytanie",
   "f2e105ed82b1ed6f": "Wczytywanie pominiętych elementów…",
-  "6b499328e2821246": "Wczytaj pominięte elementy"
+  "6b499328e2821246": "Wczytaj pominięte elementy",
+  "8a1f9bbe21d7c3c8": "Wstecz",
+  "577ddfd313515ee5": "Nie można dodać tej odpowiedzi do kolejki.",
+  "a7fdb7f2ece6555d": "Nie udało się dodać odpowiedzi do kolejki.",
+  "3c6f974e1c974ded": "Własna odpowiedź",
+  "1772e13d01f01aa7": "Wpisz swoją odpowiedź..."
 }

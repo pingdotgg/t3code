@@ -27,7 +27,10 @@ const prompt: PendingUserInput = {
   ],
 };
 
-function panel(onToggleOption: (questionId: string, optionValue: string) => boolean) {
+function panel(
+  onToggleOption: (questionId: string, optionValue: string) => void,
+  onSelectCustomAnswer?: (questionId: string) => void,
+) {
   return (
     <ComposerPendingUserInputPanel
       pendingUserInputs={[prompt]}
@@ -37,6 +40,7 @@ function panel(onToggleOption: (questionId: string, optionValue: string) => bool
       answers={{}}
       questionIndex={0}
       onToggleOption={onToggleOption}
+      onSelectCustomAnswer={onSelectCustomAnswer}
       onAdvance={vi.fn()}
       onDismiss={vi.fn()}
     />
@@ -132,12 +136,68 @@ it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles:
   },
 );
 
+it("selects Custom answer via click or digit shortcut and reveals its composer slot", async () => {
+  const onSelectCustomAnswer = vi.fn();
+  await using screen = await render(
+    <>
+      <button type="button" aria-label="Focused" />
+      <ComposerPendingUserInputPanel
+        pendingUserInputs={[prompt]}
+        cwd={undefined}
+        threadRef={threadRef}
+        respondingRequestIds={[]}
+        answers={{}}
+        questionIndex={0}
+        onToggleOption={vi.fn()}
+        onSelectCustomAnswer={onSelectCustomAnswer}
+        onAdvance={vi.fn()}
+        onDismiss={vi.fn()}
+      />
+    </>,
+  );
+
+  const customOption = screen.getByRole("button", { name: /Custom answer/ });
+  await expect.element(customOption).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Submit answer" })).toBeVisible();
+
+  await userEvent.click(customOption);
+  expect(onSelectCustomAnswer.mock.calls).toEqual([["question"]]);
+
+  screen.getByLabelText("Focused").element().focus();
+  await userEvent.keyboard("2");
+  expect(onSelectCustomAnswer.mock.calls).toEqual([["question"], ["question"]]);
+
+  await screen.rerender(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[prompt]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{}}
+      questionIndex={0}
+      customAnswerSelected
+      customAnswerComposer={<div data-testid="revealed-composer">Inline composer</div>}
+      onToggleOption={vi.fn()}
+      onSelectCustomAnswer={onSelectCustomAnswer}
+      onAdvance={vi.fn()}
+      onDismiss={vi.fn()}
+    />,
+  );
+
+  await expect.element(screen.getByTestId("revealed-composer")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Submit answer" }))
+    .not.toBeInTheDocument();
+});
+
 function PanelWithChatShortcuts({
   composerKeys,
   onToggleOption,
+  onSelectCustomAnswer,
 }: {
   composerKeys: string[];
-  onToggleOption: (questionId: string, optionValue: string) => boolean;
+  onToggleOption: (questionId: string, optionValue: string) => void;
+  onSelectCustomAnswer: (questionId: string) => void;
 }) {
   useChatShortcuts({
     enabled: true,
@@ -171,29 +231,36 @@ function PanelWithChatShortcuts({
       <div tabIndex={0} aria-label="Timeline">
         Timeline
       </div>
-      {panel(onToggleOption)}
+      {panel(onToggleOption, onSelectCustomAnswer)}
     </>
   );
 }
 
 it("lets active option digits answer the question before type-to-focus types into the composer", async () => {
   const composerKeys: string[] = [];
-  const onToggleOption = vi.fn(() => true);
+  const onToggleOption = vi.fn();
+  const onSelectCustomAnswer = vi.fn();
   await using screen = await render(
-    <PanelWithChatShortcuts composerKeys={composerKeys} onToggleOption={onToggleOption} />,
+    <PanelWithChatShortcuts
+      composerKeys={composerKeys}
+      onToggleOption={onToggleOption}
+      onSelectCustomAnswer={onSelectCustomAnswer}
+    />,
   );
   await expect.element(screen.getByText("Incremental")).toBeVisible();
 
   await userEvent.click(screen.getByLabelText("Timeline"));
-  await userEvent.keyboard("12a");
+  await userEvent.keyboard("123a");
 
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
-  expect(composerKeys).toEqual(["2", "a"]);
+  expect(onSelectCustomAnswer.mock.calls).toEqual([["question"]]);
+  expect(composerKeys).toEqual(["3", "a"]);
 
   await userEvent.click(screen.getByTitle("Hide the question and its options"));
   await userEvent.click(screen.getByLabelText("Timeline"));
   await userEvent.keyboard("1");
 
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
-  expect(composerKeys).toEqual(["2", "a", "1"]);
+  expect(onSelectCustomAnswer.mock.calls).toEqual([["question"]]);
+  expect(composerKeys).toEqual(["3", "a", "1"]);
 });

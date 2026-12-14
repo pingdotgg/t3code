@@ -11,9 +11,10 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import {
-  buildPendingUserInputAnswers,
   normalizeSelectedOptionValues,
+  questionHasSubmittableAnswer,
   resolvePendingUserInputAnswer,
+  visibleOtherAnswer,
   type PendingUserInputAnswer,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
@@ -32,7 +33,14 @@ type AnswerContextRecord =
 
 // Diff comments and preview annotations land in the thread draft even when their chip is in an answer.
 export function answerContextRecords(
-  questionDraft: { threadContexts: ReadonlyArray<ThreadContextRecord> } | null | undefined,
+  questionDraft:
+    | {
+        threadContexts: ReadonlyArray<ThreadContextRecord>;
+        reviewComments?: ReadonlyArray<ReviewCommentContext>;
+        previewAnnotations?: ReadonlyArray<PreviewAnnotationPayload>;
+      }
+    | null
+    | undefined,
   threadDraft:
     | {
         reviewComments: ReadonlyArray<ReviewCommentContext>;
@@ -43,10 +51,13 @@ export function answerContextRecords(
 ): AnswerContextRecord[] {
   return [
     ...(questionDraft?.threadContexts ?? []),
-    ...(threadDraft?.reviewComments ?? []).map(reviewCommentContextRecord),
-    ...(threadDraft?.previewAnnotations ?? []).map((annotation) =>
-      previewAnnotationContextRecord(annotation),
+    ...[...(questionDraft?.reviewComments ?? []), ...(threadDraft?.reviewComments ?? [])].map(
+      reviewCommentContextRecord,
     ),
+    ...[
+      ...(questionDraft?.previewAnnotations ?? []),
+      ...(threadDraft?.previewAnnotations ?? []),
+    ].map((annotation) => previewAnnotationContextRecord(annotation)),
   ];
 }
 
@@ -131,9 +142,7 @@ function countAnsweredPendingUserInputQuestions(
   draftAnswers: Record<string, PendingUserInputDraftAnswer>,
 ): number {
   return questions.reduce((count, question) => {
-    return resolvePendingUserInputAnswer(question, draftAnswers[question.id]) !== null
-      ? count + 1
-      : count;
+    return questionHasSubmittableAnswer(question, draftAnswers[question.id]) ? count + 1 : count;
   }, 0);
 }
 
@@ -149,8 +158,15 @@ export function derivePendingUserInputProgress<Q extends UserInputQuestion>(
   const resolvedAnswer = activeQuestion
     ? resolvePendingUserInputAnswer(activeQuestion, activeDraft)
     : null;
-  const customAnswer =
-    activeQuestion?.allowCustomAnswer === false ? "" : (activeDraft?.customAnswer ?? "");
+  const customAnswer = visibleOtherAnswer(activeDraft);
+  const selectedOptionValues = activeQuestion
+    ? normalizeSelectedOptionValues(activeQuestion, activeDraft?.selectedOptionValues)
+    : [];
+  const usingCustomAnswer =
+    activeQuestion?.initialAnswer !== undefined
+      ? (activeDraft?.customAnswer ?? "").length > 0
+      : (activeDraft?.customAnswer ?? "").trim().length > 0 &&
+        (activeQuestion?.allowCustomAnswer !== false || selectedOptionValues.length === 0);
   const answeredQuestionCount = countAnsweredPendingUserInputQuestions(questions, draftAnswers);
   const isLastQuestion =
     questions.length === 0 ? true : normalizedQuestionIndex >= questions.length - 1;
@@ -159,18 +175,15 @@ export function derivePendingUserInputProgress<Q extends UserInputQuestion>(
     questionIndex: normalizedQuestionIndex,
     activeQuestion,
     activeDraft,
-    selectedOptionValues: activeQuestion
-      ? normalizeSelectedOptionValues(activeQuestion, activeDraft?.selectedOptionValues)
-      : [],
+    selectedOptionValues,
     customAnswer,
     resolvedAnswer,
-    usingCustomAnswer:
-      (activeQuestion?.initialAnswer !== undefined ? customAnswer : customAnswer.trim()).length > 0,
+    usingCustomAnswer,
     answeredQuestionCount,
     isLastQuestion,
-    isComplete: buildPendingUserInputAnswers(questions, draftAnswers) !== null,
-    canAdvance:
-      activeQuestion !== null &&
-      buildPendingUserInputAnswers([activeQuestion], draftAnswers) !== null,
+    isComplete: questions.every((question) =>
+      questionHasSubmittableAnswer(question, draftAnswers[question.id]),
+    ),
+    canAdvance: activeQuestion ? questionHasSubmittableAnswer(activeQuestion, activeDraft) : false,
   };
 }

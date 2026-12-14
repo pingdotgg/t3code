@@ -1845,6 +1845,40 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("answers a cancelled Codex question with no answers", () =>
+    Effect.gen(function* () {
+      let answerPayload: unknown;
+      const { thread } = yield* openCodexHarness({
+        scenario: "question-cancel",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              answerPayload = yield* controller.sendServerRequest("item/tool/requestUserInput", {
+                threadId,
+                turnId,
+                itemId: "question-cancel-item",
+                isBlocking: true,
+                questions: [
+                  {
+                    id: " choice ",
+                    header: "Choice",
+                    question: "Which option?",
+                    options: [{ label: "A", description: "Option A" }],
+                  },
+                ],
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Pick one.");
+      const request = yield* turn.awaitRequest();
+      yield* turn.respond({ requestId: request.id, decision: "cancel" });
+      yield* turn.awaitTerminal();
+      assert.deepEqual(answerPayload, { answers: {} });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("signs a Codex MCP server in only while it isn't connected in the thread", () =>
     Effect.gen(function* () {
       let statusCalls = 0;

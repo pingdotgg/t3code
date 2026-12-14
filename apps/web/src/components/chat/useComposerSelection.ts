@@ -60,6 +60,8 @@ interface ComposerSelectionInput {
     SetStateAction<Record<string, boolean>>
   >;
   readonly scheduleComposerFocus: () => void;
+  readonly persistStickyModelSelection?: boolean;
+  readonly onExplicitModelSelectionChange?: ((selection: ModelSelection) => void) | undefined;
 }
 
 /**
@@ -85,6 +87,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus,
+    persistStickyModelSelection = true,
+    onExplicitModelSelectionChange,
   } = input;
   const messages = useMessages();
   const navigate = useNavigate();
@@ -243,7 +247,10 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       explicit: true,
       replaceOptions: true,
     });
-    setStickyComposerModelSelection(nextModelSelection);
+    if (persistStickyModelSelection) {
+      setStickyComposerModelSelection(nextModelSelection);
+    }
+    onExplicitModelSelectionChange?.(nextModelSelection);
     if (!isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
     if (options?.focusComposer !== false) scheduleComposerFocus();
   };
