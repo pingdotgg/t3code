@@ -23469,5 +23469,8 @@
     "Actualiza T3 Code a la versión ",
     ["version"],
     " manualmente en este equipo."
-  ]
+  ],
+  "74e5c49937a6b79f": "Lista de hilos",
+  "08d7f444b0d7c844": "Ocultar hilos iniciados por agentes",
+  "91a89d5cd5293d76": "Mostrar hilos iniciados por agentes"
 }

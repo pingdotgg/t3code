@@ -220,13 +220,7 @@ export function DraftHeroHeadline({
             <InlineButton
               tone="muted"
               className="pointer-events-auto"
-              onClick={() =>
-                void startScratch().then((started) => {
-                  if (started) {
-                    document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
-                  }
-                })
-              }
+              onClick={() => void startScratch()}
             />
           }
         >

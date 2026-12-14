@@ -6,6 +6,7 @@ import {
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import { threadListTabProjectKeys } from "@t3tools/client-runtime/state/thread-list";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
@@ -487,19 +488,27 @@ export function startThreadNotifications(
 
   const syncProjectScope = () => {
     const settings = selectProjectGroupingSettings(getClientSettings());
+    const projects = registry.get(environmentProjects.projectsAtom);
     const groups = buildSidebarProjectSnapshots({
-      projects: registry.get(environmentProjects.projectsAtom),
+      projects,
       settings,
       groupScratchProjects: true,
       primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
       resolveEnvironmentLabel: () => null,
     });
+    // The project scope filters only the Projects tab; No project threads stay in scope.
     const scope = resolveSidebarProjectScope({
-      groups,
+      groups: groups.filter((group) => !group.isScratch),
       keys: useUiStateStore.getState().sidebarProjectScopeKeys,
       settings,
     });
-    scopedProjectKeys = scope.scopedProjectKeys;
+    scopedProjectKeys =
+      scope.scopedProjectKeys === null
+        ? null
+        : new Set([
+            ...scope.scopedProjectKeys,
+            ...threadListTabProjectKeys(projects, "no-project"),
+          ]);
     closeHiddenPending();
   };
   const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {

@@ -1,4 +1,5 @@
 import * as HomeProjectScopes from "@t3tools/client-runtime/state/home-project-scopes";
+import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contracts";
 

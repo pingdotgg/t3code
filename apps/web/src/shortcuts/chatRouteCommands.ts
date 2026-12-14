@@ -139,20 +139,35 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
     };
 
+  const startWithoutProject: CommandHandler = (event) => {
+    claim(event);
+    const { activeThread, activeDraftThread } = readThreadContext();
+    const environmentId = scratch.scratchEnvironmentId(
+      activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
+    );
+    if (environmentId === null) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: m(msg("None of your machines can start a thread without a project right now.")),
+        }),
+      );
+      return;
+    }
+    void scratch.startScratchThread(environmentId);
+  };
+
   return registerCommands(
     {
       "chat.newLocal": startNewLocal,
-      "chat.newWithoutProject": (event) => {
-        const { activeThread, activeDraftThread } = readThreadContext();
-        const environmentId = scratch.scratchEnvironmentId(
-          activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
-        );
-        if (environmentId === null) return;
-        claim(event);
-        void scratch.startScratchThread(environmentId);
-      },
+      "chat.newWithoutProject": startWithoutProject,
       "chat.new": (event) => {
-        const groups = readProjectGroups();
+        if (useUiStateStore.getState().sidebarThreadTab === "no-project") {
+          startWithoutProject(event);
+          return;
+        }
+        // The No project tab holds scratch threads, so the Projects scope never names them.
+        const groups = readProjectGroups().filter((group) => !group.isScratch);
         const settings = getClientSettings();
         const scopeKeys = resolveSidebarProjectScopeKeys({
           groups,
