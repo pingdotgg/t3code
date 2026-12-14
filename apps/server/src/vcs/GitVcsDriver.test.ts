@@ -17,7 +17,13 @@ import { ChildProcessSpawner } from "effect/process";
 import * as Metric from "effect/Metric";
 import { assert, it } from "@effect/vitest";
 
-import { CheckpointRef, GitCommandError, VcsProcessExitError } from "@t3tools/contracts";
+import {
+  CheckpointRef,
+  GitCommandError,
+  type VcsError,
+  VcsProcessExitError,
+  VcsProcessTimeoutError,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.ts";
@@ -247,9 +253,10 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
       yield* git(["config", "filter.barrier.required", "true"]);
       yield* fs.writeFileString(path.join(cwd, ".gitattributes"), "z-gate filter=barrier\n");
       yield* fs.writeFileString(path.join(cwd, "z-gate"), "gate\n");
-      const sharedPack = path.join(cwd, ".git/objects/pack/tmp_pack_other_operation");
+      const sharedObjects = path.join(cwd, ".git/objects");
+      const sharedPack = path.join(sharedObjects, "pack/tmp_pack_other_operation");
       yield* fs.writeFileString(sharedPack, "owned by another Git operation");
-      let objectDirectory = path.join(cwd, ".git/objects");
+      let objectDirectory = sharedObjects;
       const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) => {
@@ -273,14 +280,14 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
           ),
         ),
       );
-      const packs = (yield* fs.readDirectory(path.join(objectDirectory, "pack"))).filter(
-        (name) => name.startsWith("tmp_pack_") && name !== "tmp_pack_other_operation",
+      assert.notStrictEqual(objectDirectory, sharedObjects);
+      // With batch fsync, Git writes the pack in a temporary object directory inside ours.
+      const packs = (yield* fs.readDirectory(objectDirectory, { recursive: true })).filter((name) =>
+        path.basename(name).startsWith("tmp_pack_"),
       );
       assert.strictEqual(packs.length, 1);
-      assert.isAbove(
-        Number((yield* fs.stat(path.join(objectDirectory, "pack", packs[0]!))).size),
-        1024 * 1024,
-      );
+      const pendingPack = path.join(objectDirectory, packs[0]!);
+      assert.isAbove(Number((yield* fs.stat(pendingPack)).size), 1024 * 1024);
       // An overlapping capture publishes the same large blob while the first
       // still owns an unfinished pack. Its objects/ref must survive either exit.
       const concurrentRef = CheckpointRef.make("refs/t3/checkpoints/concurrent");
@@ -322,7 +329,7 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
         sharedPackBytes,
       );
       assert.strictEqual((yield* git(["rev-parse", concurrentRef])).stdout, concurrentOid);
-      assert.isFalse(yield* fs.exists(path.join(objectDirectory, "pack", packs[0]!)));
+      assert.isFalse(yield* fs.exists(pendingPack));
       assert.isFalse(yield* fs.exists(objectDirectory));
       assert.strictEqual(yield* fs.readFileString(sharedPack), "owned by another Git operation");
       if (stop !== "success")
@@ -872,6 +879,47 @@ it.effect.each(["sha1"] as const)(
       assert.deepEqual(yield* fs.readFile(path.join(cwd, ".git/index")), originalIndex);
       yield* git(["fsck", "--full"]);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("a linked worktree reuses its index scan across clean-head probes", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clean-head-worktree-" });
+    const cwd = path.join(sandbox, "repo");
+    yield* fs.makeDirectory(cwd);
+    const { git } = yield* makeCheckpointFixture(driver, cwd);
+    // Keep the checkout byte-for-byte, so the worktree's index is clean on every host.
+    yield* git(["config", "core.autocrlf", "false"]);
+    // The worktree checks out HEAD, so its index is clean while the main checkout is not.
+    const worktree = path.join(sandbox, "linked");
+    yield* git(["worktree", "add", "-b", "linked", worktree]);
+    // Drop the cache-tree extension now, so flagging later rewrites the index at the same size.
+    yield* git(["-C", worktree, "update-index", "--assume-unchanged", "file.txt"]);
+    yield* git(["-C", worktree, "update-index", "--no-assume-unchanged", "file.txt"]);
+
+    let scans = 0;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const countingDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("ls-files") && input.args.includes("-v")) scans += 1;
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    assert.notStrictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
+    assert.notStrictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
+    assert.strictEqual(scans, 1);
+
+    // Give the flagged index the cached index's timestamps, as a coarse clock would.
+    const index = path.join(cwd, ".git", "worktrees", "linked", "index");
+    const before = yield* fs.stat(index);
+    yield* git(["-C", worktree, "update-index", "--assume-unchanged", "file.txt"]);
+    yield* fs.utimes(index, Option.getOrThrow(before.atime), Option.getOrThrow(before.mtime));
+    assert.strictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect("checkpoint capture skips untracked nested repositories without a commit", () =>
@@ -1592,6 +1640,8 @@ it.effect("restores empty checkpoints without changing paths outside the workspa
       yield* runGit(root, ["config", "user.email", "test@test.com"]);
       yield* runGit(root, ["config", "user.name", "Test"]);
       if (nested) {
+        // Exercise the post-restore case check even on case-sensitive CI volumes.
+        yield* runGit(root, ["config", "core.ignoreCase", "true"]);
         yield* fileSystem.writeFileString(path.join(root, "outside.txt"), "original\n");
         yield* runGit(root, ["add", "."]);
       }
@@ -1682,6 +1732,61 @@ it.effect("restores empty checkpoints without changing paths outside the workspa
         );
       }
     }
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("a timed-out first checkpoint prepares blobs without publishing a stale snapshot", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    yield* runGit(cwd, ["init"]);
+    const file = path.join(cwd, "work.txt");
+    yield* fs.writeFileString(file, "first");
+    const live = yield* VcsProcess.VcsProcess;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) =>
+          input.args.includes("add") && (input.timeoutMs ?? 30_000) <= 30_000
+            ? Effect.fail(
+                new VcsProcessTimeoutError({
+                  operation: input.operation,
+                  command: "git",
+                  cwd,
+                  timeoutMs: 30_000,
+                }),
+              )
+            : live.run(input),
+      }),
+    );
+    const git = (args: string[]) =>
+      driver
+        .execute({ operation: "test", cwd, args })
+        .pipe(Effect.map((result) => result.stdout.trim()));
+    const oid = yield* git(["hash-object", "work.txt"]);
+    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/first");
+    const jobs: Array<Effect.Effect<void, VcsError>> = [];
+    const failed = yield* Effect.flip(
+      driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef,
+        onStagingTimeout: (job) => jobs.push(job),
+      }),
+    );
+    assert.strictEqual(failed._tag, "VcsProcessTimeoutError");
+    assert.lengthOf(jobs, 1);
+    yield* jobs[0]!;
+    assert.strictEqual(yield* git(["cat-file", "blob", oid]), "first");
+    assert.strictEqual(yield* git(["for-each-ref"]), "");
+    assert.strictEqual(yield* git(["ls-files"]), "");
+
+    yield* fs.writeFileString(file, "edited since preparation");
+    const next = yield* GitVcsDriver.makeVcsDriverShape();
+    yield* next.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.strictEqual(
+      yield* git(["show", `${checkpointRef}:work.txt`]),
+      "edited since preparation",
+    );
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
