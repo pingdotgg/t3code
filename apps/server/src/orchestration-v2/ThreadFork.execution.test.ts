@@ -7,6 +7,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -43,13 +44,13 @@ const forkCases = (
   const layer = ProviderReplayHarness.layerWithRegistry(
     { name: `fork-boundary-${driver}` },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { runEffectWorker: false },
+    { runEffectWorker: false, threadGroupsEnabled: true },
   );
 
   return { driver, status, instanceId, modelSelection, adapter, layer };
 });
 
-it.effect("a persisted fork leaves PR watching with its parent until explicitly opted in", () =>
+it.effect("a fork keeps the group but leaves the scheduled task and PR watch with its parent", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const eventSink = yield* EventSink.EventSinkV2;
@@ -66,6 +67,7 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
       commandId: CommandId.make("fork-watch-create"),
       threadId: sourceThreadId,
       projectId: ProjectId.make("fork-watch-project"),
+      scheduledTaskId: ScheduledTaskId.make("task-watch"),
       title: "Watching source",
       modelSelection,
       runtimeMode: "full-access",
@@ -127,6 +129,8 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
     });
     const fork = yield* orchestrator.getThreadShell(targetThreadId);
     assert.isNotNull(fork);
+    assert.isUndefined(fork.scheduledTaskId);
+    assert.deepEqual(fork.group, { id: "automations", name: "Automations" });
     assert.deepEqual(fork.pullRequests, [
       {
         ...key,

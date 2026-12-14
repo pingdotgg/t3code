@@ -45,10 +45,6 @@ Enabled by default (**Settings → General → Working section**, per device). U
 
 On web and desktop, drag a thread in **Active** to change its position. When a thread returns from **Working**, it goes to the top of **Active**. The other threads keep their order.
 
-### Automations section
-
-While a thread a scheduled task started (including one it started on a linked machine) is working, it sits in a collapsed **Automations** section instead of Working, so recurring runs stay out of the way. When it finishes or needs your answer or approval, it joins your other threads. Settle one to move it to **Settled**; pin or snooze it to move it to Pinned or Snoozed. Threads you pick for a task to continue stay where they are. Threads in a group (beta) stay with their group in Active or Pinned.
-
 ### Thread groups (beta)
 
 Enable **Settings → Labs → Thread groups** for each machine. The setting belongs to the machine, so web, desktop, and mobile all follow it. A group keeps threads with a shared goal together in the sidebar. Its threads can be in different projects and on different machines.
@@ -61,6 +57,7 @@ Enable **Settings → Labs → Thread groups** for each machine. The setting bel
 - **Start a thread in a group** (web/desktop): Choose **New thread in group** in the group's **⋯** menu. It opens a draft that joins the group when you send it. When the group's threads are in more than one project or on more than one machine, pick where the thread starts. The draft is separate from the project's normal new-thread draft.
 - **Drag** (web/desktop): In **Pinned** and **Active**, drop a thread on a group's heading or between its threads to add it. Drag a thread out of the group to remove it. Drag the heading to move the whole group. In **Active**, groups list above ungrouped threads.
 - **Threads an agent starts**: When a thread starts another thread, the new thread joins its group. If the first thread has no group, both join a new group named after it. This also applies to a thread started on a linked machine when both machines have the setting on. A fork joins the group of the thread you forked, and a thread with no group joins a new group with its first fork. Subagents, side chats, delegated tasks, and workflow steps do not join groups, and a thread one of them starts gets no new group. A thread you take out of a group stays out. If you take the first thread out, the next thread it starts joins a new group with it.
+- Threads that scheduled tasks start locally or on a linked machine automatically join the same **Automations** group across projects and machines. Tasks that continue an existing thread leave it where it is.
 - **Ask an agent**: Agents can read each thread's group and add or remove threads, on this machine and on linked machines. Ask one to organize your threads, or schedule a task that keeps them organized.
 - **What each row shows**: On web and desktop, grouped rows follow your sidebar row settings and show the provider icon without the model name. On mobile, rows show only the details that differ between the group's threads.
 - **Collapse a group**: Click or tap its heading. Groups in **Snoozed** and **Settled** start collapsed. On web and desktop, a collapsed group shows its most urgent thread status in place of the count. An unread result takes priority over work in progress. Mobile shows a status dot. The thread you have open stays visible. Each device remembers which groups you opened or closed.

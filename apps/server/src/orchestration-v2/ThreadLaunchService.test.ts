@@ -4,6 +4,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import { LOCAL_AGENT_RUNS_DISABLED_MESSAGE } from "./cloudOnlyHost.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -19,6 +20,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -32,13 +34,28 @@ import * as Stream from "effect/Stream";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import { notHomeLayer } from "../home/HomeTestkit.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import {
+  descriptorOf,
+  layerLinkingEnvironment,
+  linkTo,
+  servePeer,
+} from "../peer/PeerLinks.testkit.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -58,6 +75,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -1003,57 +1021,119 @@ it.effect(
   },
 );
 
-it.effect("marks a thread a scheduled task starts, here or for a linked machine's task", () => {
-  const harness = makeLaunchFixture({ workspaceRoot: process.cwd() });
-  const layerScheduledTasks = ScheduledTasks.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        harness.layer,
-        NodeCrypto.layer,
-        Scheduler.layer,
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        ManagedPolicy.layerTest(),
+it.effect.each([
+  { threadMode: "new_thread", threadGroupsEnabled: false },
+  { threadMode: "fresh_session", threadGroupsEnabled: true },
+] as const)(
+  "groups new $threadMode runs with Thread groups enabled = $threadGroupsEnabled",
+  ({ threadMode, threadGroupsEnabled }) => {
+    const harness = makeLaunchFixture({
+      workspaceRoot: process.cwd(),
+      serverSettings: { threadGroupsEnabled },
+    });
+    const layerScheduledTasks = ScheduledTasks.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          harness.layer,
+          NodeCrypto.layer,
+          Scheduler.layer,
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          ManagedPolicy.layerTest(),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const tasks = yield* ScheduledTasks.ScheduledTaskService;
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const input = {
+        title: "Nightly triage",
+        prompt: "Triage new issues.",
+        enabled: false,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      } as const;
+      const { task } = yield* tasks.upsert({ ...input, threadMode });
+      const fired = yield* tasks.runNow({ id: task.id });
+      assert.isNotNull(fired.threadId);
+      const firedShell = yield* threads.getThreadShell(fired.threadId!);
+      assert.equal(firedShell?.scheduledTaskId, task.id);
+      assert.deepStrictEqual(firedShell?.group, { id: "automations", name: "Automations" });
+
+      const group = { id: "review", name: "Review" };
+      const explicit = yield* launches.launch({
+        ...launchInput({ command: "command:explicit", thread: "thread:explicit" }),
+        scheduledTaskId: task.id,
+        group,
+      });
+      assert.deepStrictEqual(
+        explicit.projection.thread.group,
+        threadGroupsEnabled ? group : undefined,
+      );
+
+      const ordinary = yield* launches.launch({
+        ...launchInput({ command: "command:ordinary", thread: "thread:ordinary", message: "Hi" }),
+        group,
+      });
+      const bound = yield* tasks.upsert({ ...input, threadId: ordinary.threadId });
+      const continued = yield* tasks.runNow({ id: bound.task.id });
+      assert.equal(continued.threadId, ordinary.threadId);
+      const ordinaryShell = yield* threads.getThreadShell(ordinary.threadId);
+      assert.isUndefined(ordinaryShell?.scheduledTaskId);
+      assert.deepStrictEqual(ordinaryShell?.group, threadGroupsEnabled ? group : undefined);
+    }).pipe(Effect.provide(layerScheduledTasks));
+  },
+);
+
+it.effect("groups a linked machine's t3_thread_launch with the T3-Scheduled-Task header", () =>
+  Effect.gen(function* () {
+    const receiver = descriptorOf("receiver", "Receiver");
+    const fixture = makeLaunchFixture({ workspaceRoot: process.cwd() });
+    const services = yield* Layer.build(fixture.layer);
+    const peer = yield* servePeer(
+      receiver,
+      McpHttpServer.layerProjectRegistration.pipe(
+        Layer.provide(notHomeLayer),
+        Layer.provide(HandoffTestkit.layerUnused),
+        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+        Layer.provide(Layer.mock(ThreadImportService.ThreadImportService)({})),
+        Layer.provide(
+          Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
+        ),
+        Layer.provide(DocumentText.layer),
+        Layer.provide(Layer.succeedContext(services)),
+      ),
+    );
+    yield* linkTo(yield* PeerLinks.PeerLinks, peer, "full-access");
+    const scheduledTaskId = ScheduledTaskId.make("scheduled-task:on-box-1");
+    const { threadId } = yield* (yield* PeerMcpClient.PeerMcpClient).call({
+      environmentId: receiver.environmentId,
+      tool: "t3_thread_launch",
+      arguments: { projectId, title: "Triage", modelSelection, message: "Go" },
+      limits: { runtimeMode: "full-access", interactionMode: "default" },
+      scheduledTaskId,
+      success: ProjectToolkit.tools.t3_thread_launch.successSchema,
+    });
+    const threads = Context.get(services, ThreadManagement.ThreadManagementService);
+    const shell = yield* threads.getThreadShell(threadId);
+    assert.equal(shell?.scheduledTaskId, scheduledTaskId);
+    assert.deepStrictEqual(shell?.group, { id: "automations", name: "Automations" });
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        layerLinkingEnvironment(descriptorOf("sender", "Sender")),
+        NodeHttpServer.layerTest,
       ),
     ),
-  );
-  return Effect.gen(function* () {
-    const tasks = yield* ScheduledTasks.ScheduledTaskService;
-    const launches = yield* ThreadLaunch.ThreadLaunchService;
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    const { task } = yield* tasks.upsert({
-      title: "Nightly triage",
-      prompt: "Triage new issues.",
-      enabled: false,
-      schedule: { type: "interval", everyMs: 60_000 },
-      projectId,
-      workspaceStrategy: { type: "root" },
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      threadMode: "new_thread",
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const fired = yield* tasks.runNow({ id: task.id });
-    assert.isNotNull(fired.threadId);
-    const firedShell = yield* threads.getThreadShell(fired.threadId!);
-    assert.equal(firedShell?.scheduledTaskId, task.id);
-
-    const remoteTaskId = ScheduledTaskId.make("scheduled-task:on-box-1");
-    const placed = yield* launches.launch({
-      ...launchInput({ command: "command:placed", thread: "thread:placed", message: "Go" }),
-      scheduledTaskId: remoteTaskId,
-    });
-    const placedShell = yield* threads.getThreadShell(placed.threadId);
-    assert.equal(placedShell?.scheduledTaskId, remoteTaskId);
-
-    const ordinary = yield* launches.launch(
-      launchInput({ command: "command:ordinary", thread: "thread:ordinary", message: "Hi" }),
-    );
-    const ordinaryShell = yield* threads.getThreadShell(ordinary.threadId);
-    assert.isUndefined(ordinaryShell?.scheduledTaskId);
-  }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks)));
-});
+    Effect.scoped,
+  ),
+);
 
 it.effect("a person's new chat starts in poteto-mode while the setting is on", () => {
   const harness = makeLaunchFixture({

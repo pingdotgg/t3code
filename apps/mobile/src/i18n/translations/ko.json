@@ -12864,19 +12864,6 @@
   ],
   "ef26178bd63b5b75": "작업 중인 스레드를 접습니다.",
   "59f956b4745a8a17": "작업 중인 스레드를 펼칩니다.",
-  "e7f595cc0e3dd612": "자동화",
-  "b1d9c4d1ff137cb7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " automation thread"],
-        "other": [["count"], " automation threads"]
-      }
-    ]
-  ],
-  "1cf4b3b23de3a748": "자동화 스레드를 접습니다.",
-  "f53dd3fc7dfbda17": "자동화 스레드를 펼칩니다.",
   "e590a7ed65dffcee": [
     [
       "count",

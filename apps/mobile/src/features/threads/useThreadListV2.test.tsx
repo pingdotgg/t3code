@@ -61,7 +61,6 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     shelfPreferencesLoaded: true,
     workingShelfEnabled: true,
     workingShelfExpanded: false,
-    automationsShelfExpanded: false,
     snoozedShelfExpanded: false,
     settledShelfExpanded: true,
     selectedThreadKey: null,
@@ -343,7 +342,6 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
       workingShelfEnabled: props.workingShelfEnabled,
       workingShelfExpanded: false,
       snoozedShelfExpanded: false,
-      automationsShelfExpanded: false,
       settledShelfExpanded: false,
       selectedThreadKey: null,
     });
@@ -549,7 +547,6 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       workingShelfEnabled: props.workingShelfEnabled,
       workingShelfExpanded: false,
       snoozedShelfExpanded: true,
-      automationsShelfExpanded: false,
       settledShelfExpanded: true,
       selectedThreadKey: null,
     });

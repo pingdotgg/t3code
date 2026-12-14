@@ -12560,19 +12560,6 @@
   ],
   "ef26178bd63b5b75": "折叠工作中的会话。",
   "59f956b4745a8a17": "展开工作中的会话。",
-  "e7f595cc0e3dd612": "自动化",
-  "b1d9c4d1ff137cb7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " automation thread"],
-        "other": [["count"], " automation threads"]
-      }
-    ]
-  ],
-  "1cf4b3b23de3a748": "折叠自动化会话。",
-  "f53dd3fc7dfbda17": "展开自动化会话。",
   "e590a7ed65dffcee": [
     [
       "count",

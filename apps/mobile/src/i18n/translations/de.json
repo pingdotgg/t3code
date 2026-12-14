@@ -13717,19 +13717,6 @@
   ],
   "ef26178bd63b5b75": "Klappt die laufenden Threads ein.",
   "59f956b4745a8a17": "Klappt die laufenden Threads aus.",
-  "e7f595cc0e3dd612": "Automatisierungen",
-  "b1d9c4d1ff137cb7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " automation thread"],
-        "other": [["count"], " automation threads"]
-      }
-    ]
-  ],
-  "1cf4b3b23de3a748": "Klappt die Automatisierungs-Threads ein.",
-  "f53dd3fc7dfbda17": "Klappt die Automatisierungs-Threads aus.",
   "e590a7ed65dffcee": [
     [
       "count",

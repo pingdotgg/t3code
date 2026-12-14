@@ -7,6 +7,28 @@ import {
   type ThreadGroup,
 } from "@t3tools/contracts";
 
+export const AUTOMATIONS_THREAD_GROUP: ThreadGroup = { id: "automations", name: "Automations" };
+
+export const initialThreadGroup = (
+  command: {
+    readonly group?: ThreadGroup | undefined;
+    readonly scheduledTaskId?: unknown;
+    readonly delegatedFrom?: unknown;
+    readonly workflowRun?: unknown;
+  },
+  threadGroupsEnabled: boolean,
+): ThreadGroup | undefined => {
+  if (command.group !== undefined) return threadGroupsEnabled ? command.group : undefined;
+  if (
+    command.scheduledTaskId !== undefined &&
+    command.delegatedFrom === undefined &&
+    command.workflowRun === undefined
+  ) {
+    return AUTOMATIONS_THREAD_GROUP;
+  }
+  return undefined;
+};
+
 const NAME_MAX_LENGTH = 80;
 
 const nameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });

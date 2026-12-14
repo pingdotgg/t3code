@@ -24,6 +24,7 @@ import ScheduledTaskLastFire from "./ForkMigrations/012_ScheduledTaskLastFire.ts
 import AutomationThreadBackfill from "./ForkMigrations/013_AutomationThreadBackfill.ts";
 import TurnItemBlobs from "./ForkMigrations/014_TurnItemBlobs.ts";
 import ExpireUnownedTurnBlobRefs from "./ForkMigrations/015_ExpireUnownedTurnBlobRefs.ts";
+import AutomationsThreadGroup from "./ForkMigrations/016_AutomationsThreadGroup.ts";
 
 export const forkMigrationEntries = [
   [1, "ProvisionOperations", ProvisionOperations],
@@ -41,6 +42,7 @@ export const forkMigrationEntries = [
   [13, "AutomationThreadBackfill", AutomationThreadBackfill],
   [14, "TurnItemBlobs", TurnItemBlobs],
   [15, "ExpireUnownedTurnBlobRefs", ExpireUnownedTurnBlobRefs],
+  [16, "AutomationsThreadGroup", AutomationsThreadGroup],
 ] as const;
 
 // Fork migrations that older builds recorded in upstream's ledger and that no longer run. The

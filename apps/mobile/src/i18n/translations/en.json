@@ -13450,19 +13450,6 @@
   ],
   "ef26178bd63b5b75": "Collapses the working threads.",
   "59f956b4745a8a17": "Expands the working threads.",
-  "e7f595cc0e3dd612": "Automations",
-  "b1d9c4d1ff137cb7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " automation thread"],
-        "other": [["count"], " automation threads"]
-      }
-    ]
-  ],
-  "1cf4b3b23de3a748": "Collapses the automation threads.",
-  "f53dd3fc7dfbda17": "Expands the automation threads.",
   "e590a7ed65dffcee": [
     [
       "count",

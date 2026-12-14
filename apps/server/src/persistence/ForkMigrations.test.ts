@@ -191,6 +191,7 @@ const expectedForkLedger: ReadonlyArray<readonly [number, string]> = [
   [13, "AutomationThreadBackfill"],
   [14, "TurnItemBlobs"],
   [15, "ExpireUnownedTurnBlobRefs"],
+  [16, "AutomationsThreadGroup"],
 ];
 
 /** Replaces the ledger above upstream's shared 51 with what an older fork build recorded. */
@@ -575,6 +576,56 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))("fork migra
         "malformed-thread": "unchanged",
         stamped: "task-new",
       });
+    }).pipe(Effect.provide(memory)),
+  );
+
+  it.effect("groups only unsettled, ungrouped threads started by scheduled tasks", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id = 16`;
+      const at = "2026-11-01T00:00:00.000Z";
+      const task = { scheduledTaskId: "task-triage" };
+      const payloads = {
+        active: task,
+        grouped: { ...task, group: { id: "review", name: "Review" } },
+        settled: { ...task, settledAt: at },
+        overridden: { ...task, settledOverride: "settled" },
+        archived: task,
+        deleted: task,
+        fork: { ...task, forkedFrom: { type: "run", threadId: "active", runId: "run" } },
+        subagent: { ...task, lineage: { relationshipToParent: "subagent" } },
+        sideChat: { ...task, lineage: { sideChat: true } },
+        delegated: { ...task, delegatedFrom: { threadId: "parent" } },
+        workflow: { ...task, workflowRun: { runId: "run" } },
+        ordinary: {},
+        malformed: "{not json",
+      };
+      for (const [id, payload] of Object.entries(payloads)) {
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, archived_at, deleted_at, payload_json
+          ) VALUES (
+            ${id}, 'project', ${id}, 'codex', 'full-access', 'default',
+            ${at}, ${at}, ${id === "archived" ? at : null}, ${id === "deleted" ? at : null},
+            ${typeof payload === "string" ? payload : JSON.stringify(payload)}
+          )
+        `;
+      }
+      yield* runMigrations();
+      const rows = yield* sql<{ readonly thread_id: string; readonly payload_json: string }>`
+        SELECT thread_id, payload_json FROM orchestration_v2_projection_threads
+      `;
+      assert.deepStrictEqual(
+        Object.fromEntries(
+          rows.map(({ thread_id, payload_json }) => [
+            thread_id,
+            thread_id === "malformed" ? payload_json : JSON.parse(payload_json),
+          ]),
+        ),
+        { ...payloads, active: { ...task, group: { id: "automations", name: "Automations" } } },
+      );
     }).pipe(Effect.provide(memory)),
   );
 

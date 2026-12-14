@@ -509,19 +509,6 @@ const SHELF_COPY = {
     collapse: msg("Collapses the working threads."),
     expand: msg("Expands the working threads."),
   },
-  automations: {
-    label: msg({ context: "thread list section" })`Automations`,
-    count: ({ count }: { count: number }) =>
-      msg`${plural(
-        { count },
-        {
-          one: part`${{ count }} automation thread`,
-          other: part`${{ count }} automation threads`,
-        },
-      )}`,
-    collapse: msg("Collapses the automation threads."),
-    expand: msg("Expands the automation threads."),
-  },
   snoozed: {
     label: msg({ context: "thread list section" })`Snoozed`,
     count: ({ count }: { count: number }) =>
@@ -595,12 +582,6 @@ export const ThreadListV2WorkingShelfHeader = memo(function ThreadListV2WorkingS
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="working" />;
-});
-
-export const ThreadListV2AutomationsShelfHeader = memo(function ThreadListV2AutomationsShelfHeader(
-  props: ThreadListV2ShelfHeaderProps,
-) {
-  return <ThreadListV2ShelfHeader {...props} kind="automations" />;
 });
 
 export const ThreadListV2SnoozedShelfHeader = memo(function ThreadListV2SnoozedShelfHeader(

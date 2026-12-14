@@ -13720,19 +13720,6 @@
   ],
   "ef26178bd63b5b75": "Réduit les fils en cours.",
   "59f956b4745a8a17": "Développe les fils en cours.",
-  "e7f595cc0e3dd612": "Automatisations",
-  "b1d9c4d1ff137cb7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " automation thread"],
-        "other": [["count"], " automation threads"]
-      }
-    ]
-  ],
-  "1cf4b3b23de3a748": "Réduit les fils d’automatisation.",
-  "f53dd3fc7dfbda17": "Développe les fils d’automatisation.",
   "e590a7ed65dffcee": [
     [
       "count",

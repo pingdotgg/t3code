@@ -13655,19 +13655,6 @@
   ],
   "ef26178bd63b5b75": "Recolhe as threads em andamento.",
   "59f956b4745a8a17": "Expande as threads em andamento.",
-  "e7f595cc0e3dd612": "Automações",
-  "b1d9c4d1ff137cb7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " automation thread"],
-        "other": [["count"], " automation threads"]
-      }
-    ]
-  ],
-  "1cf4b3b23de3a748": "Recolhe as threads de automação.",
-  "f53dd3fc7dfbda17": "Expande as threads de automação.",
   "e590a7ed65dffcee": [
     [
       "count",
