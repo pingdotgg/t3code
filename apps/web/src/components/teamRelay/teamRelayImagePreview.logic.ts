@@ -26,7 +26,7 @@ export type TeamRelayAttachmentFile = { readonly mime: string; readonly dataBase
  * message declared. Only the magic number counts: the blob store's content type is whatever
  * the uploader claimed, just like the message's.
  */
-export function previewBytes(
+function previewBytes(
   attachment: TeamRelayAttachment,
   file: TeamRelayAttachmentFile,
 ): Uint8Array<ArrayBuffer> | null {
