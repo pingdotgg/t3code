@@ -326,7 +326,10 @@ patchedDependencies:
   # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
   "@opencode-ai/sdk@1.15.13": patches/@opencode-ai__sdk@1.15.13.patch
   # clerk-ios needs iOS 17, and the generated app package must not declare a lower floor than its modules.
+  # nitro-ui-cli and nitro-ui-core pin simdutf-swift to margelo/simdutf-swift#5, which moves its C++ out of
+  # the global `simdutf` namespace that Ghostty's libghostty-vt also defines. Drop once a release ships it.
   nitro-ui-cli@0.4.0: patches/nitro-ui-cli@0.4.0.patch
+  nitro-ui-core@0.4.0: patches/nitro-ui-core@0.4.0.patch
   nitro-ui-renderer@0.4.0: patches/nitro-ui-renderer@0.4.0.patch
   nitro-ui-navigation@0.4.0: patches/nitro-ui-navigation@0.4.0.patch
   # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
