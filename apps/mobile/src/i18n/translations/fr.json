@@ -1,4 +1,8 @@
 {
+  "50b334d6f70f8d11": "Audio brut",
+  "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
+  "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
+  "86e2b95d33827ca8": "Paramètres vocaux",
   "20bcb51b72f81d18": "Charger quand même",
   "ff043b6f11a3c75e": "Ce fichier est trop volumineux pour être prévisualisé.",
   "1cddd78588e82fc5": "Discussions",
@@ -4150,6 +4154,7 @@
   "5012753505e77a68": "Entrée",
   "28b61d66af6934a2": "Lecture du cache",
   "8a51da6d48b38844": "Écriture du cache",
+  "df402692553d8fd4": "Autre sortie",
   "06a7fffc198abffc": "Autre",
   "3c3cbf29e6cffcaa": "Par vitesse",
   "482bf515e244b65c": [["cost"], " de supplément"],
@@ -4564,10 +4569,12 @@
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
-  "7f077a6f7a5a8548": [
+  "b13dfb8a465528df": [
     "Prépare le contexte pendant que l’agent travaille avec ",
     ["providers"],
-    ". Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
+    ". Pour ",
+    ["openCode"],
+    ", les changements prennent effet au prochain démarrage du serveur par T3 Code. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
   ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
@@ -4728,6 +4735,12 @@
   "883d489d2c10e9c0": ["Accepté pour ", ["machine"]],
   "9438f05ee269d191": "Refusé",
   "d507ee6caf81d7fd": "Fermé",
+  "127f416f5b8ac336": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de T3 Code.",
+  "0720c6a62e83b5b4": [
+    "Les agents locaux et leurs outils utilisent environ ",
+    ["usage"],
+    ". macOS peut inclure cette mémoire dans le total de T3 Code."
+  ],
   "cd1f04ec5213bc69": ["a fermé ce ticket comme ", ["reason"]],
   "37e7b53aa3d58048": "a fermé ce ticket",
   "1dde5015333c008e": "a rouvert ce ticket",
@@ -4973,6 +4986,8 @@
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
+  "ae5217891f33d8de": "Accès agent 24 h",
+  "e2e8254c030c566c": "Masqué pour l’agent",
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a5d0450a81e31cfa": "Collez le secret",
@@ -8023,6 +8038,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "En cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "8d8b53f61fcb4f53": [
     [
@@ -8094,6 +8110,10 @@
   "d6e16bc660376879": ["En cours · ", ["label"]],
   "82aeb2358dc16045": ["En attente de ", ["groups"]],
   "1bd9dfcadea4c554": ["Exécution de ", ["groups"]],
+  "5caab9cd43475707": ["En attente de toi · ", ["kind"]],
+  "ece450a743ee54dc": ["En attente de toi · ", { "i": 1, "v": "v" }],
+  "3e1325a7c4923f84": "Attend ton action",
+  "94d9357656f20c22": ["En attente de toi · ", ["tasks"]],
   "d0a56145cb89b208": "En attente d’un sous-agent",
   "b20c254fc4f4c948": "Exécution d’un sous-agent",
   "70e182db5b885c48": "En attente d’une commande",
@@ -12718,7 +12738,10 @@
   "7f26d39b2e4645a9": "Chargement",
   "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
   "aa485acaeb072b16": "Faites glisser pour réordonner, épingler ou clore. Les modifications sont enregistrées au dépôt.",
-  "f23bdd9e60895d3b": ["Ouvrir le sous-agent ", ["label"]],
+  "9a471246c0b75e69": "Sous-agents",
+  "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
+  "a97a2bca7216d622": "Ouvrir l’approbation",
+  "820ab9da43259b4a": "Ouvrir la question",
   "c3ae82e703d6e80b": "Rien ne s’exécute en arrière-plan.",
   "67fcf7c0cfe9aba4": "Limites d’utilisation indisponibles",
   "a4e5eb542d6e1711": "Ajout du texte collé",
@@ -13611,6 +13634,8 @@
   "ed5a32eddd489a9d": "En attente de la connexion de la machine",
   "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
+  "36cb362e5532a52c": "Désactiver la barre latérale classique",
+  "2538540e3b2f58ed": "Activer la barre latérale classique",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "e383e5fef833243b": "Renommer le groupe",
   "016a8894ec3445da": "Dissocier les fils",
@@ -13635,25 +13660,16 @@
   "2cec26b48868bb17": "Créer",
   "24f4b84c739c460f": ["Dégrouper ", ["name"], " ?"],
   "3399ff8d8652ca56": "Les fils restent dans leurs listes actuelles.",
-  "4ae50f4e814f3569": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Appuyez longuement sur un fil pour l'ajouter à un groupe, ou sur l'en-tête d'un groupe pour le renommer ou le dégrouper.",
+  "9f93cd2411723c4a": "Appuyez longuement sur un fil. Choisissez « Plus » → « Ajouter au groupe » ou, s’il est déjà groupé, « Plus » → « Groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
+  "3842b7c563d94e76": "Appuyez longuement sur un fil. Dans « Plus » puis « Organiser » si présent, choisissez « Ajouter au groupe » ou « Déplacer vers le groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " fil"], "other": [["shown"], " fils"] }]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " fil avec une pull request"],
-        "other": [["shown"], " fils avec une pull request"]
-      }
-    ]
-  ],
+  "5ca008b1629ffacb": ["Pull requests : ", ["count"]],
   "3e9a8eef15d24479": "Affiche les fils du groupe.",
   "5de57696f3ecc2e5": "Masque les fils du groupe.",
   "1055bdbfa8f7525f": "Les fils d'un groupe s'affichent ensemble, y compris entre projets et machines.",
   "1d712cbfb1c36bc6": "Nom du groupe",
-  "af6b4f3907152a1f": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Créez et modifiez les groupes sur le Web ou sur ordinateur.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "d8869422c5aa73ba": "barre latérale classique",
   "389e6062b31e2e28": "regrouper par projet",
@@ -14171,6 +14187,11 @@
       }
     ]
   ],
+  "bbf04c5214fca9bb": "Envoi",
+  "cb6e80b32c4159b4": "File d’attente",
+  "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
+  "db00c929f2ff47c0": "Réorienter ou démarrer",
+  "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
   "ed38905fcb789a13": [
     "Votre session sur ",
     ["targetName"],
@@ -14236,5 +14257,10 @@
     ["actions"],
     "."
   ],
-  "21b356f469c39669": "Non lu"
+  "21b356f469c39669": "Non lu",
+  "32f0cde520fa2f89": "Ouvrir l’automatisation",
+  "280f5129804c69ed": [["label"], " (facultatif)"],
+  "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
+  "3b2d9ef9d4799c03": "Ouverture des fils",
+  "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin."
 }

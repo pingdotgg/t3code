@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
+import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import {
@@ -12,7 +13,10 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
-import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
+import {
+  getProviderOptionCurrentLabel,
+  getProviderOptionCurrentValue,
+} from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import {
   modelFavoriteChanges,
@@ -152,25 +156,15 @@ const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
-function descriptor(descriptors: ReadonlyArray<ProviderOptionDescriptor>, id: string) {
-  return descriptors.find((candidate) => candidate.id === id);
-}
-
 /** What the composer chip shows: the model's short name and its reasoning effort. */
 export function useModelSummary(ref: ThreadRef) {
   const m = useMessages();
   const { current, selection } = useThreadPicks(ref);
-  const descriptors = optionDescriptors(current, selection);
-  const effort = descriptor(descriptors, "effort") ?? descriptor(descriptors, "reasoningEffort");
-  const effortValue = getProviderOptionCurrentValue(effort, selection);
-  const effortLabel =
-    effort?.type === "select"
-      ? effort.options.find((option) => option.id === effortValue)?.label
-      : undefined;
+  const effort = optionDescriptors(current, selection).find(isReasoningSelect);
   return {
     driver: current?.driver ?? null,
     label: current?.shortName ?? selection?.model ?? m(msg("Model")),
-    effortLabel,
+    effortLabel: getProviderOptionCurrentLabel(effort, selection),
   };
 }
 

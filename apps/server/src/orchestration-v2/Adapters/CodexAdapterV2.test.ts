@@ -50,13 +50,14 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
-import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import {
   codexRpcError,
@@ -641,6 +642,7 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
+    readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"];
     readonly onUsageLimits?: CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"];
     readonly models?: CodexAdapterV2.CodexAdapterV2Options["models"];
@@ -667,7 +669,14 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
     instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
     environment: {},
-    clientFactory: { open: () => Effect.succeed(fake.client) },
+    clientFactory: {
+      open: () =>
+        Effect.succeed(
+          options.windowsShellThreads === undefined
+            ? fake.client
+            : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
+        ),
+    },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
@@ -720,6 +729,22 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
 });
 
 describe("CodexAdapterV2 session lifecycle & initialize", () => {
+  it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
+    Effect.gen(function* () {
+      const workers = yield* Ref.make<ReadonlyArray<string>>([]);
+      const { thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness({
+        windowsShellThreads: Ref.get(workers),
+      });
+      yield* thread.turn("start a worker");
+      yield* Ref.set(workers, ["another-runtime"]);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+      yield* Ref.set(workers, [nativeThreadId()]);
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* Ref.set(workers, []);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("retires the shared session when the idle app-server process exits", () =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({
@@ -1724,7 +1749,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
       assert.lengthOf(sampleRequests, 1);
       assert.equal(
         (sampleRequests[0]?.params as { readonly prompt?: string })?.prompt,
-        CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+        PROMPT_SUGGESTION_INSTRUCTION,
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
@@ -2367,6 +2392,51 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
           item.type === "system_notice" ? [`${item.title}\n${item.message}`] : [],
         );
       assert.isTrue(notices.some((notice) => notice.includes("Test hook warning")));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #55308 a hook warning's terminal colour codes reached the work row label verbatim
+  it.effect("strips terminal escapes from a completed hook's warning", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-hook-warning-ansi",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitNotification("hook/completed", {
+                threadId,
+                turnId,
+                run: {
+                  id: "stop:0:/home/me/.codex/hooks.json",
+                  eventName: "stop",
+                  handlerType: "command",
+                  executionMode: "sync",
+                  scope: "turn",
+                  sourcePath: "/home/me/.codex/hooks.json",
+                  source: "user",
+                  displayOrder: 0,
+                  status: "completed",
+                  statusMessage: null,
+                  startedAt: 1_782_622_440,
+                  completedAt: 1_782_622_440,
+                  durationMs: 16,
+                  entries: [
+                    {
+                      kind: "warning",
+                      text: "\u001b[1m\u001b[38;2;166;227;161m[catellect]\u001b[0m \u001b[1mmain*\u001b[0m +25 -1 ?3",
+                    },
+                  ],
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("work");
+      const messages = harness
+        .turnItems()
+        .flatMap((item) => (item.type === "system_notice" ? [item.message] : []));
+      assert.include(messages, "[catellect] main* +25 -1 ?3");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -4742,9 +4812,11 @@ describe("CodexAdapterV2 subagents, rollback, fork & unconfirmed Stop", () => {
     () =>
       Effect.gen(function* () {
         const finishChild = yield* Deferred.make<void>();
+        const workers = yield* Ref.make<ReadonlyArray<string>>([childThreadId]);
         const { harness, thread, continuationRequests, continuationSignal } =
           yield* openCodexHarness({
             scenario: "codex-late-child-wake",
+            windowsShellThreads: Ref.get(workers),
             client: {
               onTurnStart: ({ threadId, turnId, controller }) =>
                 Effect.gen(function* () {
@@ -4783,6 +4855,10 @@ describe("CodexAdapterV2 subagents, rollback, fork & unconfirmed Stop", () => {
         assert.equal(harness.subagents().at(-1)?.result, "NATIVE_CHILD_DONE");
         assert.include(continuationRequests[0]?.detail, "NATIVE_CHILD_DONE");
         assert.equal(continuationRequests[0]?.delivery, "message_text");
+        const pending = harness.session.hasPendingBackgroundWork!;
+        assert.isTrue(yield* pending);
+        yield* Ref.set(workers, []);
+        assert.isFalse(yield* pending);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
