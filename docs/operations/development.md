@@ -83,7 +83,7 @@ Set `CHECK_CHANGED_FAIL_FAST=1` (as every landing check does, including pre-wait
 Slot priority stays with the turn holder, and `CHECK_CHANGED_FAIL_FAST` is stripped from spawned step and test environments.
 A run under the landing turn stops every remaining step at its first failure instead, since it can no longer pass: the first step to end
 `FAIL` or `TIMEOUT` stops the others, which report `STOPPED`, and the first failing test group ends the test step. Each run uses a private copy of a cache that every commit with the same install shares;
-once that cache reaches 256 MiB, runs start a new one, and a cache is removed after three days
+once that cache reaches 1 GiB, runs start a new one, and a cache is removed after three days
 without a run. When the test step ends, even after a timeout or interruption, it publishes passed
 groups if HEAD and runtime inputs still match. A change to either fails the test step. A
 force-killed run leaves its unpublished results in the private copy. Retries and rebases across
