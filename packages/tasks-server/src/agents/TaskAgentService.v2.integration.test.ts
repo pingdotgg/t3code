@@ -145,6 +145,7 @@ function makeTaskAgentAdapter(
   sessions: Ref.Ref<SessionLog>,
   perThreadSessions: boolean,
   background: Ref.Ref<boolean>,
+  idleTimeoutMs: number | undefined,
 ): ProviderAdapter.ProviderAdapterV2["Service"] {
   const capabilities = perThreadSessions ? perThreadCapabilities : CodexProviderCapabilitiesV2;
   return {
@@ -198,6 +199,7 @@ function makeTaskAgentAdapter(
             lastError: null,
           },
           events: Stream.fromQueue(events),
+          ...(idleTimeoutMs === undefined ? {} : { idleTimeoutMs }),
           // Native background work only the provider knows about, like Claude's background Bash.
           hasPendingBackgroundWork: Ref.get(background),
           hasPendingBackgroundWorkForThread: () => Ref.get(background),
@@ -490,14 +492,16 @@ function makeLayer(
   const runtime = ProviderReplayHarness.layerWithRegistry(
     { name, runtimePolicyOverride: { cwd } },
     ProviderAdapterRegistry.layerSingle(
-      makeTaskAgentAdapter(started, sessions, options.perThreadSessions ?? false, background),
+      makeTaskAgentAdapter(
+        started,
+        sessions,
+        options.perThreadSessions ?? false,
+        background,
+        options.providerSessionIdleTimeoutMs,
+      ),
     ),
-    {
-      databaseLayer: db,
-      ...(options.providerSessionIdleTimeoutMs === undefined
-        ? {}
-        : { providerSessionIdleTimeoutMs: options.providerSessionIdleTimeoutMs }),
-    },
+    // The runtime reads its own settings; a custom instance id runs only when it is configured.
+    { databaseLayer: db, settings: { providerInstances: { [instanceId]: { driver } } } },
   );
   const core = Layer.mergeAll(ThreadManagementService.layer, ProjectStore.layer).pipe(
     Layer.provideMerge(CommandReceiptStore.layer),
