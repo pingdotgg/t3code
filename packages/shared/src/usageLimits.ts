@@ -1085,11 +1085,9 @@ export function collectProviderUsageLimits(
     { usage: NativeSnapshot; credits: NativeSnapshot | null }
   >();
   for (const provider of providersWithLimits(providers)) {
-    if (
-      !drivers.has(provider.driver) ||
-      provider.auth.status === "unauthenticated" ||
-      !provider.usageLimits
-    ) {
+    if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
+    // A signed-out instance's usable windows are an older server's retained reading; its notice is current.
+    if (provider.auth.status === "unauthenticated" && limitsNotice(provider.usageLimits) === null) {
       continue;
     }
     const accountKey = resolveKey(nativeReport(provider));

@@ -1168,7 +1168,7 @@ describe("/usage-limits", () => {
     expect(report?.notices).toEqual([]);
   });
 
-  it("leaves out limits an older server retained for a signed-out instance", () => {
+  it("leaves out limits an older server retained for a signed-out instance but keeps sign-in guidance", () => {
     const expired = provider({
       instanceId: ProviderInstanceId.make("codex-expired"),
       auth: { status: "unauthenticated" },
@@ -1176,6 +1176,20 @@ describe("/usage-limits", () => {
     });
     const report = collectProviderUsageLimits(selected.instanceId, [selected, expired], [], now);
     expect(report?.accounts.map((account) => account.instanceId)).toEqual([selected.instanceId]);
+
+    const signedOut = provider({
+      auth: { status: "unauthenticated" },
+      usageLimits: {
+        checkedAt: limits.checkedAt,
+        windows: [],
+        unavailable: { reason: "probeFailed", message: "Sign in to Codex" },
+      },
+    });
+    expect(
+      collectProviderUsageLimits(signedOut.instanceId, [signedOut], [], now)?.accounts.map(
+        (account) => account.limits.unavailable?.message,
+      ),
+    ).toEqual(["Sign in to Codex"]);
   });
 
   it("supports a source-only provider and keeps duplicates when the native probe failed", () => {
