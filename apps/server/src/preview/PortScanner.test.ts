@@ -504,7 +504,6 @@ effectIt.effect("ignores a partial Windows netstat snapshot when one query exits
         }),
         Layer.succeed(HostProcess.Platform, "win32"),
         Layer.succeed(HostProcess.Environment, {}),
-        Layer.succeed(WindowsProcessEnvironment.NativeBinding, null),
         FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchFn))),
       ),
     ),
@@ -1022,8 +1021,6 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
           }),
           Layer.succeed(HostProcess.Platform, platform),
           Layer.succeed(HostProcess.Environment, {}),
-          Layer.succeed(WindowsProcessEnvironment.NativeBinding, null),
-          Layer.succeed(WindowsProcessEnvironment.NativeBinding, null),
           FetchHttpClient.layer,
         ),
       ),
@@ -1050,7 +1047,11 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       reused = true;
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(false);
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadB]))).toBe(true);
-    }).pipe(Effect.scoped, Effect.provide(layer));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layer),
+      Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
+    );
   },
 );
 
