@@ -2531,6 +2531,53 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  // regression: the answer started a turn on the thread's provider, not the composer's pick
+  it.effect("starts an async answer's turn on the provider picked when answering", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-async-question-switched-provider");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-async-question-switched-provider-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("runtime-async-question-switched-provider-project"),
+        title: "Async question answered with another provider",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-sonnet-4-6",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const { requestId } = yield* seedPendingQuestion(threadId, null, { type: "message" });
+      // The thread's own Claude instance has no adapter here, so routing to it fails the dispatch.
+      const result = yield* orchestrator
+        .dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make("runtime-async-question-switched-provider-answer"),
+          threadId,
+          requestId,
+          answers: { color: "Blue", sizes: ["Small"], note: "" },
+          // @ts-expect-error -- the answer does not carry the composer's model selection yet
+          modelSelection,
+        })
+        .pipe(Effect.result);
+      assert.equal(
+        result._tag,
+        "Success",
+        result._tag === "Failure" ? JSON.stringify(result.failure) : undefined,
+      );
+      const answered = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(answered.runs.length, 1);
+      assert.equal(answered.runs[0]?.providerInstanceId, modelSelection.instanceId);
+      assert.deepEqual(answered.runs[0]?.modelSelection, modelSelection);
+    }),
+  );
+
   it.effect("sends an async answer's files as attachments on the answer message", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
