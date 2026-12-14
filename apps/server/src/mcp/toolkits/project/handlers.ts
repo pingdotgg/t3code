@@ -904,6 +904,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message: "A required worktree commit must be the worktree base of a linked delegation.",
           });
         }
+        if (
+          input.reviewHead !== undefined &&
+          (requiredCommit !== input.reviewHead || input.outputSchema === undefined)
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "A review head must be the required worktree commit of a launch that asks for output.",
+          });
+        }
         const strategy =
           delegatedFrom !== undefined && base?.type === "worktree"
             ? {

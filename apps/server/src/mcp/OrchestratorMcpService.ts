@@ -214,7 +214,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isLiveThreadCheckout, reviewCheckoutProblem } from "../vcs/projectWorktree.ts";
 import { outputRequestProblem } from "../orchestration-v2/runOutput.ts";
-import { reviewVerdictSchema } from "../orchestration-v2/reviewRecord.ts";
+import { openingTurnOf, reviewVerdictSchema } from "../orchestration-v2/reviewRecord.ts";
 import { makeKeyedGate } from "../keyedGate.ts";
 import { defaultWorktreeStrategy } from "../vcs/defaultWorktreeStrategy.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -2166,6 +2166,41 @@ const make = Effect.gen(function* () {
     return yield* threadManagement
       .getProjectThreadRecords({ projectId: shell.projectId, threadId }, [])
       .pipe(Effect.mapError(threadManagementFailure));
+  });
+
+  /**
+   * How a run answered its thread's only instruction, when it did so in that one turn, which only
+   * the machine it ran on can tell: a linked delegation that asked for output, such as a pinned
+   * review's verdict, records that output only then.
+   */
+  const openingTurnHere = Effect.fn("OrchestratorMcpService.openingTurnHere")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+  ) {
+    const thread = yield* threadManagement
+      .getThreadRecords(
+        threadId,
+        ["messages", "runs", "attempts", "runtimeRequests", "providerThreads", "providerTurns"],
+        { messageRoles: ["user", "system"] },
+      )
+      .pipe(Effect.mapError(threadManagementFailure));
+    const providerThread = thread.providerThreads.find(({ id }) => id === run.providerThreadId);
+    if (providerThread === undefined) return undefined;
+    const executedModel = latestProviderTurnForAttempt(
+      thread.providerTurns,
+      run.activeAttemptId,
+    )?.model;
+    return openingTurnOf({
+      thread,
+      isInstruction: (message) => message.id === run.userMessageId,
+      output: run.output,
+      reviewer: {
+        driver: providerThread.driver,
+        providerInstanceId: run.providerInstanceId,
+        model: run.modelSelection.model,
+        ...(executedModel === undefined ? {} : { executedModel }),
+      },
+    });
   });
 
   const loadScopedThread = Effect.fn("OrchestratorMcpService.loadScopedThread")(function* <
@@ -6897,6 +6932,14 @@ const make = Effect.gen(function* () {
         !childRequests.some(
           (request) => request.status === "pending" && request.responseCapability.type === "live",
         );
+      const answered = result.resultRun ?? result.run;
+      const openingTurn =
+        result.timedOut ||
+        answered?.status !== "completed" ||
+        answered.outputSchema === undefined ||
+        target.thread.delegatedFrom == null
+          ? undefined
+          : yield* openingTurnHere(input.threadId, answered);
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
@@ -6909,6 +6952,7 @@ const make = Effect.gen(function* () {
               resultRun: { runId: result.resultRun.id, status: runOutcome(result.resultRun) },
             }),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
+        ...(openingTurn === undefined ? {} : { openingTurn }),
       } satisfies OrchestratorMcpThreadWaitResult;
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {

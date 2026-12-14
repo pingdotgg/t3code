@@ -21,6 +21,7 @@ import {
   repositoryMatchRank,
 } from "@t3tools/contracts/environment";
 import type {
+  OrchestrationV2OpeningTurn,
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
@@ -75,12 +76,14 @@ import {
   refuseAgentModePick,
   resolveInteractionMode,
   resolveRuntimeMode,
+  reviewRecordNote,
   reviewRequest,
   reviewRoundLimitFailure,
   taskPrompt,
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
+import { verdictRequest } from "../orchestration-v2/reviewRecord.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -656,13 +659,20 @@ const make = Effect.gen(function* () {
       // One key for the launch there and the record here, so a retry finds both.
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
-      const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
       const reviewRequestInfo = yield* reviewRequest(input);
       const review =
         reviewRequestInfo !== undefined && commit !== undefined
           ? { ...reviewRequestInfo, head: commit }
           : reviewRequestInfo;
+      // A reviewer there of a pinned commit is told and asked what one here is, and the verdict
+      // its first turn submits is recorded here for that commit.
+      const reviewSubject =
+        reviewRequestInfo !== undefined && commit !== undefined ? { head: commit } : undefined;
+      const serverNote = reviewSubject === undefined ? "" : reviewRecordNote(reviewSubject);
+      const task = taskPrompt(input) + serverNote;
+      const verdictSchema =
+        reviewSubject === undefined ? undefined : verdictRequest(reviewSubject, task);
       // The thread there is named here, from the same scope and key, so the task is recorded
       // before the launch: a crash or lost reply after the launch leaves a task whose follower
       // finds its thread, and one before it a task whose thread is gone, which the follower fails.
@@ -888,6 +898,9 @@ const make = Effect.gen(function* () {
           remoteChild: requestedChild,
           completionWake: input.mode === "wait" ? "settled_only" : "always",
           ...(review === undefined ? {} : { review }),
+          ...(reviewSubject === undefined
+            ? {}
+            : { reviewEvidence: { subject: reviewSubject, serverNote } }),
           ...(worktreeTarget === undefined ? {} : { worktreeTarget }),
           // Recorded here only: the remote launch must not match that machine's unrelated threads.
           ...(input.scopeKey === undefined ? {} : { scopeKey: input.scopeKey }),
@@ -1010,8 +1023,12 @@ const make = Effect.gen(function* () {
                   ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
                   // Required argument so an older peer cannot silently choose another base.
                   ...(commit === undefined ? {} : { requiredWorktreeCommit: commit }),
+                  // Also required, so a peer that cannot report the reviewer's turn starts nothing.
+                  ...(verdictSchema === undefined || commit === undefined
+                    ? {}
+                    : { outputSchema: verdictSchema, reviewHead: commit }),
                   message:
-                    commit === undefined
+                    commit === undefined || reviewSubject !== undefined
                       ? task
                       : `${task}\n\n[T3 worktree] Your checkout was created at commit ${commit}.`,
                   clientRequestId,
@@ -1256,8 +1273,12 @@ const make = Effect.gen(function* () {
     stoppedThere: "ran-out" | "stopped" | undefined,
     stopCount?: number,
     stopKey?: string,
-    executedModel?: string,
+    reported: {
+      readonly executedModel?: string | undefined;
+      readonly openingTurn?: OrchestrationV2OpeningTurn | undefined;
+    } = {},
   ) {
+    const { executedModel, openingTurn } = reported;
     const attempt = yield* random.uuidV4();
     yield* threads
       .dispatch({
@@ -1271,6 +1292,7 @@ const make = Effect.gen(function* () {
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(stopKey === undefined ? {} : { stopKey }),
         ...(executedModel === undefined ? {} : { executedModel }),
+        ...(openingTurn === undefined ? {} : { openingTurn }),
       })
       .pipe(Effect.asVoid);
   });
@@ -1713,6 +1735,8 @@ const make = Effect.gen(function* () {
       resultRun.status === "failed",
       resultRun.status === "completed",
     );
+    // A pinned review's verdict counts only from the run its launch started, as its one turn.
+    const answeredThere = waited.resultRun?.runId ?? waited.runId;
     yield* complete(
       parentThreadId,
       taskId,
@@ -1721,7 +1745,13 @@ const make = Effect.gen(function* () {
       "ran-out",
       undefined,
       undefined,
-      result.executedModel,
+      {
+        executedModel: result.executedModel,
+        openingTurn:
+          resultRun.runId === remote.runId && answeredThere === remote.runId
+            ? waited.openingTurn
+            : undefined,
+      },
     );
     if (resultRun.status === "completed") {
       yield* settleThere(scope, remote, parentThreadId, taskId, resultRun.runId);

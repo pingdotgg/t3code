@@ -75,6 +75,7 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2LaunchedFrom,
+  OrchestrationV2OpeningTurn,
   OrchestrationV2ReviewOutcome,
   OrchestrationV2ReviewSubject,
   DelegatedWorktreeCommit,
@@ -648,6 +649,8 @@ export const OrchestratorMcpReviewRecord = Schema.Struct({
   taskId: NodeId,
   threadId: ThreadId.annotate({ description: "The thread that asked for the review." }),
   reviewerThreadId: Schema.NullOr(ThreadId),
+  /** The linked environment the reviewer's thread is in; absent for this one. */
+  reviewerEnvironmentId: Schema.optional(EnvironmentId),
   head: Schema.String.annotate({
     description: "The commit the server created the reviewer's own checkout at.",
   }),
@@ -1030,6 +1033,8 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),
   /** What the run returned against the `outputSchema` it was sent with. Absent until submitted. */
   output: Schema.optional(Schema.Json),
+  /** A linked delegation's completed run asked for output that answered in the thread's one turn. */
+  openingTurn: Schema.optional(OrchestrationV2OpeningTurn),
 });
 export type OrchestratorMcpThreadWaitResult = typeof OrchestratorMcpThreadWaitResult.Type;
 

@@ -159,6 +159,13 @@ project named by `target.projectId` belongs to a different repository. The task
 retains that commit and destination for retries. If the SHA is unavailable,
 the peer refuses the launch without creating a checkout.
 
+A review pinned this way is recorded on the delegating side, but only the peer can tell
+whether its reviewer's first turn was all that happened in its thread. So the peer's
+`t3_thread_wait` reports that turn and what it submitted, and the delegating side decodes the
+verdict against its own subject, taking the turn only from the run its launch started. The
+launch passes `reviewHead`, which a peer that cannot report the turn rejects as an unknown
+argument, so a review that could not be recorded never starts.
+
 For a delegate pinned with `worktreeCommit`, the launch service waits for the
 configured setup action and the standard checkout installer under one 10-minute
 deadline. The installer writes its PID to `.t3/setup-running` and publishes

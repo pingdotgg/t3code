@@ -1541,6 +1541,16 @@ export const OrchestrationV2ReviewOutcome = Schema.Struct({
 });
 export type OrchestrationV2ReviewOutcome = typeof OrchestrationV2ReviewOutcome.Type;
 
+/**
+ * A run that answered its thread's only instruction in that one turn, as judged where it ran: what
+ * it submitted against its `outputSchema` before it ended, and who answered.
+ */
+export const OrchestrationV2OpeningTurn = Schema.Struct({
+  submitted: Schema.optional(Schema.Json),
+  reviewer: OrchestrationV2ReviewOutcome.fields.reviewer,
+});
+export type OrchestrationV2OpeningTurn = typeof OrchestrationV2OpeningTurn.Type;
+
 /** A review task's place in its parent's count. Reviewers started before a round answers share it. */
 export const OrchestrationV2SubagentReview = Schema.Struct({
   part: PositiveInt,
@@ -4874,6 +4884,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     remoteChild: OrchestrationV2RemoteTaskChild,
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     review: Schema.optional(OrchestrationV2DelegatedReviewRequest),
+    /** A pinned review's commit and the note `task` ends with, as `delegated_task.request` takes them. */
+    reviewEvidence: Schema.optional(
+      Schema.Struct({ subject: OrchestrationV2ReviewSubject, serverNote: Schema.String }),
+    ),
     scopeKey: Schema.optional(SpawnScopeKey),
   }),
   /**
@@ -4890,6 +4904,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     status: Schema.Literals(["completed", "failed", "cancelled", "interrupted"]),
     result: Schema.String,
     executedModel: Schema.optional(Schema.String),
+    /** The task's run there answered in one turn, which a pinned review's verdict needs. */
+    openingTurn: Schema.optional(OrchestrationV2OpeningTurn),
     /**
      * `ran-out`: the run there ended by itself; `stopped`: a stop from here reached it. Either
      * sets `remoteChild.stoppedThere` on a task this report completes. On a task already

@@ -54,6 +54,7 @@ import {
   OrchestrationV2MessageStarRejection,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Notification,
+  type OrchestrationV2OpeningTurn,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
@@ -293,7 +294,7 @@ import {
   type ShellSnapshotOptions,
   type ActiveReviewTask,
 } from "./ProjectionStore.ts";
-import { reviewVerdictSchema, withReviewOutcome } from "./reviewRecord.ts";
+import { openingTurnOf, withReviewEvidence, withReviewOutcome } from "./reviewRecord.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -13449,20 +13450,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Parent node ${command.parentNodeId} is not part of active run ${parentRun.id}.`,
         });
       }
-      const placed = yield* reviewRound(command);
-      const subject = command.reviewEvidence?.subject;
-      const verdictSchema = subject === undefined ? undefined : reviewVerdictSchema(subject);
-      const asksVerdict =
-        verdictSchema !== undefined &&
-        outputRequestProblem(verdictSchema, { text: command.task }) === null;
-      const review =
-        placed === undefined || command.reviewEvidence === undefined
-          ? placed
-          : {
-              ...placed,
-              serverNote: command.reviewEvidence.serverNote,
-              ...(asksVerdict ? { subject: command.reviewEvidence.subject } : {}),
-            };
+      const { review, verdictSchema } = withReviewEvidence(
+        yield* reviewRound(command),
+        command.reviewEvidence,
+        command.task,
+      );
 
       const targetAdapter = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
@@ -13664,7 +13656,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.workspaceStrategy === undefined
             ? { type: "start_immediately" }
             : { type: "defer_start", workspaceStrategy: command.workspaceStrategy },
-        ...(asksVerdict ? { outputSchema: verdictSchema } : {}),
+        ...(verdictSchema === undefined ? {} : { outputSchema: verdictSchema }),
       } satisfies Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>;
       // `mode: "wait"` children (`completionWake: "settled_only"`) block an already-running parent
       // turn, so they must run even while draining. `mode: "async"` children queue until drain clears,
@@ -14003,7 +13995,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Parent run ${command.parentRunId} is stopping.`,
       });
     }
-    const review = yield* reviewRound(command);
+    // The run there is asked for the verdict; the subject here is what it is recorded for.
+    const { review } = withReviewEvidence(
+      yield* reviewRound(command),
+      command.reviewEvidence,
+      command.task,
+    );
     const now = yield* DateTime.now;
     const taskNodeId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
     const replacedScopeKeyTasks = yield* planScopeKeyReplacements(command, taskNodeId);
@@ -14218,6 +14215,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         remoteChild,
         ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
       },
+      answer: command.openingTurn,
     });
   });
 
@@ -14239,17 +14237,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       >;
       readonly task: OrchestrationV2Subagent;
       readonly updatedTask: OrchestrationV2Subagent;
+      /** How the run there answered, judged there; without it an earlier verdict is dropped. */
+      readonly answer?: OrchestrationV2OpeningTurn | undefined;
     }) {
       const { command, events, parentProjection, task } = input;
       const now = yield* DateTime.now;
-      // No run here submitted a verdict, so an earlier one is dropped.
-      const updatedTask = withReviewOutcome({
-        ...input.updatedTask,
-        status: command.status,
-        result: command.result,
-        completedAt: now,
-        updatedAt: now,
-      });
+      const updatedTask = withReviewOutcome(
+        {
+          ...input.updatedTask,
+          status: command.status,
+          result: command.result,
+          completedAt: now,
+          updatedAt: now,
+        },
+        input.answer,
+      );
       const parentRun =
         task.runId === null
           ? undefined
@@ -20469,22 +20471,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ["messages", "runs", "attempts", "runtimeRequests"],
               { messageRoles: ["user", "system"] },
             );
-      const updatedTask = withReviewOutcome(ended, {
-        ...thread,
-        // This command's own run changes are not stored yet.
-        runs: [...thread.runs, ...childControls.runs, childRun],
-        submitted: childRun.output,
-        // The run that answered, which a failover can move off the account the task asked for.
-        reviewer: {
-          driver:
-            childProjection.providerThreads.find(
-              (thread) => thread.id === childRun.providerThreadId,
-            )?.driver ?? task.driver,
-          providerInstanceId: childRun.providerInstanceId,
-          model: childRun.modelSelection.model,
-          ...(executedModel === undefined ? {} : { executedModel }),
-        },
-      });
+      const updatedTask = withReviewOutcome(
+        ended,
+        openingTurnOf({
+          // This command's own run changes are not stored yet.
+          thread: { ...thread, runs: [...thread.runs, ...childControls.runs, childRun] },
+          isInstruction: (message) => message.text === task.prompt,
+          output: childRun.output,
+          // The run that answered, which a failover can move off the account the task asked for.
+          reviewer: {
+            driver:
+              childProjection.providerThreads.find(
+                (thread) => thread.id === childRun.providerThreadId,
+              )?.driver ?? task.driver,
+            providerInstanceId: childRun.providerInstanceId,
+            model: childRun.modelSelection.model,
+            ...(executedModel === undefined ? {} : { executedModel }),
+          },
+        }),
+      );
       const completionPlan = yield* planDelegatedCompletionDelivery({
         parentProjection,
         parentRun,

@@ -102,6 +102,7 @@ import {
 } from "./PeerLinks.testkit.ts";
 import * as CommandRunner from "../commandRunner/CommandRunner.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
+import { reviewVerdictSchema } from "../orchestration-v2/reviewRecord.ts";
 import * as PeerLinkBack from "./PeerLinkBack.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import { SettlementRequests } from "./SettlementRequests.ts";
@@ -196,6 +197,10 @@ interface BoxThread {
   readonly question: Ref.Ref<boolean>;
   /** A run after the task's own on the thread there, with this status. */
   readonly laterRun: Ref.Ref<OrchestrationV2Run["status"] | null>;
+  /** What the task's run gave `t3_submit_output`, when its launch asked for a result. */
+  readonly output: Ref.Ref<OrchestrationV2Run["output"]>;
+  /** A message someone else added to the thread there, beside the task's own. */
+  readonly addedMessage: Ref.Ref<string | null>;
 }
 
 const makeBoxThread = Effect.gen(function* () {
@@ -244,6 +249,8 @@ const makeBoxThread = Effect.gen(function* () {
     dropSettles: yield* Ref.make(0),
     question: yield* Ref.make(false),
     laterRun: yield* Ref.make<OrchestrationV2Run["status"] | null>(null),
+    output: yield* Ref.make<OrchestrationV2Run["output"]>(undefined),
+    addedMessage: yield* Ref.make<string | null>(null),
   } satisfies BoxThread;
 });
 
@@ -414,26 +421,33 @@ const launchedSelection = (
   return b.launches.get(remoteChild.threadId)?.input.modelSelection;
 };
 
+const launchFields = ProjectToolkit.tools.t3_thread_launch.parametersSchema.fields;
+
+/** The box's tools, with a `t3_thread_launch` that takes these arguments, as another version's. */
+const launchRegistration = (fields: Schema.Struct.Fields) =>
+  McpHttpServer.toolkitRegistration(
+    Toolkit.make(
+      ...Object.values({
+        ...ProjectToolkit.tools,
+        t3_thread_launch: ProjectToolkit.tools.t3_thread_launch.setParameters(
+          Schema.Struct(fields),
+        ),
+      }),
+    ) as unknown as typeof ProjectToolkit,
+    ProjectHandlers.layer,
+  );
+
 /** A box that cannot match remotes, distinguish inherited options or pick a role's model. */
 const {
   inheritedOptionIds: _inheritedOptionIds,
   matchedRemote: _matchedRemote,
   delegatedTaskRole: _delegatedTaskRole,
   ...olderLaunchFields
-} = ProjectToolkit.tools.t3_thread_launch.parametersSchema.fields;
-const layerOlderProjectRegistration = McpHttpServer.toolkitRegistration(
-  Toolkit.make(
-    ...Object.values({
-      ...ProjectToolkit.tools,
-      t3_thread_launch: ProjectToolkit.tools.t3_thread_launch.setParameters(
-        Schema.Struct(olderLaunchFields),
-      ),
-    }),
-  ) as unknown as typeof ProjectToolkit,
-  ProjectHandlers.layer,
-);
+} = launchFields;
+const layerOlderProjectRegistration = launchRegistration(olderLaunchFields);
 
 const boxRunId = RunId.make("run:box");
+const boxProviderThread = "provider-thread:box";
 const boxLaterRunId = RunId.make("run:box-later");
 const boxQueuedRunId = RunId.make("run:box-queued");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
@@ -469,6 +483,7 @@ const boxToolkitLayer = (
             createdBy: input.createdBy,
             creationSource: input.creationSource,
             ...(input.linkOrigin && { linkOrigin: input.linkOrigin }),
+            ...(input.delegatedFrom && { delegatedFrom: input.delegatedFrom }),
           }
         : null,
     );
@@ -480,6 +495,8 @@ const boxToolkitLayer = (
       ordinal: 1,
       status,
       modelSelection: launches.get(threadId)!.input.modelSelection,
+      providerInstanceId: launches.get(threadId)!.input.modelSelection.instanceId,
+      providerThreadId: boxProviderThread,
       activeAttemptId: "attempt:box",
       requestedAt: DateTime.makeUnsafe(0),
       startedAt: DateTime.makeUnsafe(0),
@@ -496,8 +513,21 @@ const boxToolkitLayer = (
       const laterRun = yield* Ref.get(state.laterRun);
       const question = yield* Ref.get(state.question);
       const model = yield* Ref.get(state.executedModel);
+      const output = yield* Ref.get(state.output);
+      const added = yield* Ref.get(state.addedMessage);
+      const instruction = input.initialMessage;
       return {
         ...idleThreadProjection(shell),
+        messages: [
+          ...(instruction?.messageId === undefined
+            ? []
+            : [{ id: instruction.messageId, text: instruction.text, attachments: [] }]),
+          ...(added === null
+            ? []
+            : [{ id: MessageId.make("message:box-added"), text: added, attachments: [] }]),
+        ] as never,
+        attempts: [{ id: "attempt:box" }] as never,
+        providerThreads: [{ id: boxProviderThread, driver }] as never,
         runs:
           runless || !input.initialMessage?.messageId
             ? []
@@ -505,6 +535,10 @@ const boxToolkitLayer = (
                 {
                   ...runOf(threadId, status),
                   userMessageId: input.initialMessage.messageId,
+                  ...(input.initialMessage.outputSchema === undefined
+                    ? {}
+                    : { outputSchema: input.initialMessage.outputSchema }),
+                  ...(output === undefined ? {} : { output }),
                 },
                 ...(laterRun === null
                   ? []
@@ -630,12 +664,12 @@ const boxToolkitLayer = (
         // Unpinned, a wait reports the latest run: a later one once there is one.
         const later = input.runId === undefined && (yield* Ref.get(thread.laterReply)) !== null;
         yield* Ref.getAndSet(thread.afterWait, Effect.void).pipe(Effect.flatten);
+        const own = (yield* projectionOf(input.threadId)).runs.find(({ id }) => id === runId);
         return {
           threadId: input.threadId,
-          run: {
-            id: later ? laterRunId : runId,
-            status: later ? "completed" : yield* Ref.get(thread.status),
-          } as OrchestrationV2Run,
+          run: (later
+            ? { id: laterRunId, status: "completed" }
+            : { ...own, id: runId, status: yield* Ref.get(thread.status) }) as OrchestrationV2Run,
           timedOut: Option.isNone(done),
         };
       }),
@@ -2452,25 +2486,12 @@ it.effect.each([false, true])(
           options: [{ id: "effort", value: "high" }],
         });
         let previews = 0;
-        const legacyRegistration = McpHttpServer.toolkitRegistration(
-          Toolkit.make(
-            ...Object.values({
-              ...ProjectToolkit.tools,
-              t3_thread_launch: ProjectToolkit.tools.t3_thread_launch.setParameters(
-                Schema.Struct({
-                  ...ProjectToolkit.tools.t3_thread_launch.parametersSchema.fields,
-                  auto: Schema.optional(
-                    Schema.Union([
-                      Schema.Boolean,
-                      Schema.Struct({ quotaAware: Schema.Literal(true) }),
-                    ]),
-                  ),
-                }),
-              ),
-            }),
-          ) as unknown as typeof ProjectToolkit,
-          ProjectHandlers.layer,
-        );
+        const legacyRegistration = launchRegistration({
+          ...launchFields,
+          auto: Schema.optional(
+            Schema.Union([Schema.Boolean, Schema.Struct({ quotaAware: Schema.Literal(true) })]),
+          ),
+        });
         const b = yield* serveBox(thread, boxProjects, {
           ...(legacy ? { projectRegistration: legacyRegistration } : {}),
           // The verified profile must win over the box's configured role models.
@@ -3546,6 +3567,180 @@ it.effect.each(["available", "unavailable"] as const)(
         expect(JSON.stringify(conflict.content)).toContain("different worktree commit");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const reviewedCommit = "b".repeat(40);
+const verdictInTime = {
+  value: { verdict: "approved" },
+  submittedAt: "2026-01-01T00:00:00.000Z",
+} as const;
+
+/** A review of `reviewedCommit` delegated to the box, as `delegate_task` returned it. */
+const delegatePinnedReview = Effect.fn("test.delegatePinnedReview")(function* (
+  thread: BoxThread,
+  setup: Pick<BoxSetup, "projectRegistration"> = {},
+) {
+  const b = yield* serveBox(thread, [...boxProjects, otherRepository], setup);
+  const offers = yield* SubscriptionRef.make<
+    ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+  >([]);
+  const a = yield* makeLaptop(yield* SqlitePersistence.layerMemory.pipe(Layer.build), offers);
+  yield* linkTo(a.links, b, "auto");
+  yield* seedParent(a);
+  const result = yield* a.call("delegate_task", {
+    task: "Review this commit on the box.",
+    role: "review",
+    target: { environmentId: box.environmentId, projectId: otherRepository.id },
+    isolation: "worktree",
+    worktreeCommit: reviewedCommit,
+    mode: "async",
+    clientRequestId: "pinned-linked-review",
+  });
+  return { a, result };
+});
+
+it.effect("asks a linked pinned review's reviewer for the verdict its record takes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+
+      const { result } = yield* delegatePinnedReview(thread);
+
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      const launched = yield* Ref.get(thread.launched);
+      expect(launched?.initialMessage?.outputSchema).toEqual(
+        reviewVerdictSchema({ head: reviewedCommit }),
+      );
+      expect(launched?.initialMessage?.text).toContain(
+        `[T3 review record] Your checkout was created at commit ${reviewedCommit}, and your verdict is recorded for it.`,
+      );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
+  {
+    name: "records the verdict its one turn submitted there",
+    output: verdictInTime,
+    verdict: "approved",
+  },
+  {
+    name: "records an unstated verdict for a report that submitted none",
+    output: undefined,
+    verdict: "unstated",
+  },
+  {
+    name: "records an unstated verdict for one submitted after its run ended",
+    output: { ...verdictInTime, afterRunEnded: true },
+    verdict: "unstated",
+  },
+  {
+    name: "records nothing once someone else wrote to its thread there",
+    output: verdictInTime,
+    addedMessage: "Also look at the docs.",
+    verdict: undefined,
+  },
+  {
+    name: "records nothing once its thread there ran another turn",
+    output: verdictInTime,
+    laterRun: "completed",
+    verdict: undefined,
+  },
+] as const)("a linked pinned review $name", ({ output, verdict, ...thereAfter }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const { a, result } = yield* delegatePinnedReview(thread);
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      const { taskId, remoteChild } = result.structuredContent as {
+        taskId: NodeId;
+        remoteChild: { threadId: ThreadId };
+      };
+
+      yield* Ref.set(thread.output, output);
+      if ("addedMessage" in thereAfter) {
+        yield* Ref.set(thread.addedMessage, thereAfter.addedMessage);
+      }
+      if ("laterRun" in thereAfter) yield* Ref.set(thread.laterRun, thereAfter.laterRun);
+      yield* Ref.set(thread.reply, "No findings.");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      const task = yield* taskResult(a, taskId);
+
+      expect(task?.remoteChild?.threadId).toBe(remoteChild.threadId);
+      expect(task?.review?.subject).toEqual({ head: reviewedCommit });
+      expect(task?.review?.outcome?.verdict).toBe(verdict);
+      const records = yield* a.call("t3_review_records", { head: reviewedCommit });
+      expect(records.structuredContent).toMatchObject({
+        records:
+          verdict === undefined
+            ? []
+            : [
+                {
+                  taskId,
+                  reviewerThreadId: remoteChild.threadId,
+                  reviewerEnvironmentId: box.environmentId,
+                  head: reviewedCommit,
+                  verdict,
+                  reviewer: { driver },
+                },
+              ],
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("the box refuses a review head that is not the required commit of an output launch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
+      yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), b, "full-access");
+      const client = Context.get(linking, PeerMcpClient.PeerMcpClient);
+
+      const refusal = yield* client
+        .call({
+          environmentId: box.environmentId,
+          tool: "t3_thread_launch",
+          limits: { runtimeMode: "full-access", interactionMode: "default" },
+          arguments: {
+            projectId: boxProject,
+            modelSelection: { instanceId: boxCodex, model: "gpt-5.4" },
+            title: "Remote review",
+            message: "Review the commit.",
+            reviewHead: reviewedCommit,
+          },
+          success: ProjectToolkit.tools.t3_thread_launch.successSchema,
+        })
+        .pipe(Effect.flip);
+
+      expect(refusal.message).toContain(
+        "A review head must be the required worktree commit of a launch that asks for output.",
+      );
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+/** A box that cannot tell whether a review's verdict came from its first turn. */
+const { reviewHead: _reviewHead, ...launchFieldsWithoutReviewHead } = launchFields;
+const layerReviewHeadlessRegistration = launchRegistration(launchFieldsWithoutReviewHead);
+
+it.effect("a box that cannot report a review's turn starts no linked pinned review", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+
+      const { result } = yield* delegatePinnedReview(thread, {
+        projectRegistration: layerReviewHeadlessRegistration,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("does not take reviewHead");
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 // Taken for a project with no repository, a failed read asked for a target the thread did not need,

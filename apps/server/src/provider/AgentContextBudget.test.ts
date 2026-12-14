@@ -299,7 +299,11 @@ it.effect("keeps previously published tool inputs available", () =>
           ...work,
         ]);
       } else if (name === "t3_thread_launch") {
-        publishedSchema = withoutOptionalFields(inputSchema, ["requiredWorktreeCommit", ...work]);
+        publishedSchema = withoutOptionalFields(inputSchema, [
+          "requiredWorktreeCommit",
+          "reviewHead",
+          ...work,
+        ]);
       } else if (name === "create_threads") {
         publishedSchema = withoutOptionalFields(inputSchema, work);
         const threads = publishedSchema.properties.threads as { items: PublishedInput };

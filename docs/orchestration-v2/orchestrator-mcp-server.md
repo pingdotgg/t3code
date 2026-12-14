@@ -104,10 +104,11 @@ reviewer's thread is not a round of its own.
 A completed review task can leave its verdict as a server object, so an approval can be read after
 the chat moved on. No rebase or landing gate may rely on one until AB#10400 closes. A record exists
 for a `role: "review"` task in this environment with a verified `reviewTarget`,
-or a local review whose own worktree is pinned to `worktreeCommit` or the asking
-thread's HEAD. For a linked review with `worktreeCommit`, the parent tracks
-the requested SHA in the delegated review round. Structured verdict records
-are supported on this environment's local reviews.
+a local review whose own worktree is pinned to `worktreeCommit` or the asking
+thread's HEAD, or a linked-environment review pinned to `worktreeCommit`. The linked
+environment judges its reviewer's first turn, since only it sees that thread, and reports
+it when the run ends; the record here names it as `reviewerEnvironmentId`. A linked
+environment too old to report that turn refuses the launch, so such a review starts nowhere.
 For shared isolation, the target must have the expected HEAD and no uncommitted tracked
 changes at admission, turn start, and verdict submission. For worktree isolation, turn
 start checks the named target and the reviewer's own pinned checkout. The reviewer
@@ -119,7 +120,7 @@ wake (from the server or the provider), a resume, a restarted turn, a follow-up 
 even one cancelled before delivery, records nothing: which later turns are harmless is never judged,
 because each could carry a verdict about another request or an unverified checkout. The reviewer is
 told to finish in that turn, and a review that did not has to be asked again. Assignment-isolated
-and linked-environment reviews, and failed or cancelled runs, record nothing.
+reviews, linked ones without `worktreeCommit`, and failed or cancelled runs record nothing.
 The record keeps HEAD, where it left the default branch, its tree,
 the branch and the account and model that ran, written in the event that completes the task. Only
 the delegation tool can pin that commit: a client's command cannot.
