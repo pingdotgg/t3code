@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { vi } from "vite-plus/test";
@@ -54,5 +55,46 @@ it.effect.each([
       yield* Effect.promise(() =>
         vi.waitFor(() => expect(document.activeElement).toBe(own.composer.button)),
       );
+    }),
+);
+
+it.effect(
+  "F6 visits a side chat's areas in the panel's place in the cycle, as apps/web (#54299)",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      const focus = yield* Layer.build(WorkspaceFocus.layer).pipe(
+        Effect.map((context) => Context.get(context, WorkspaceFocus)),
+      );
+      const sidebar = area(root, "sidebar", 0);
+      const conversation = area(root, "conversation", 1);
+      const composer = area(root, "composer", 2);
+      const panel = area(root, "panel", 4);
+      const pane = panel.element.appendChild(document.createElement("div"));
+      const sideConversation = area(pane, "conversation", 1);
+      const sideComposer = area(pane, "composer", 2);
+      const terminal = area(root, "terminal", 5);
+      const cycle = [
+        sidebar,
+        conversation,
+        composer,
+        sideConversation,
+        sideComposer,
+        panel,
+        terminal,
+      ].map((entry) => entry.element);
+      const focusedArea = () => document.activeElement?.closest("[data-workspace-area]");
+      sidebar.button.focus();
+      for (const expected of [...cycle.slice(1), sidebar.element]) {
+        yield* focus.move(1);
+        expect(focusedArea()).toBe(expected);
+      }
+      for (const expected of cycle.toReversed()) {
+        yield* focus.move(-1);
+        expect(focusedArea()).toBe(expected);
+      }
     }),
 );
