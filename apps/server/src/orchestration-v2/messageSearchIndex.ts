@@ -19,6 +19,15 @@ export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "
   END COLLATE BINARY <> '${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.replaceAll("'", "''")}'
 `);
 
+/** Threads eligible for thread search (not archived, deleted, subagent, or side chat). */
+export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
+  sql.literal(`(
+  ${alias}.deleted_at IS NULL
+  AND ${alias}.archived_at IS NULL
+  AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') END) IS NOT 'subagent'
+  AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.sideChat') END) IS NOT 1
+)`);
+
 /**
  * Exclude attachment placeholders, generated notices and subagent threads. ACP subagents
  * rewrite their finished answer while it streams.

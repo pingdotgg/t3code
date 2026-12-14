@@ -41,6 +41,7 @@ import {
   indexedMessageCondition,
   nonPlaceholderMessageCondition,
   plainSearchText,
+  searchableThreadCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
@@ -332,14 +333,10 @@ export const messageHitsQuery = (
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      WHERE threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
+      WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
         ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
     )
     ${
       match === null
@@ -547,12 +544,8 @@ export const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      WHERE threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
+      WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
         ${projectId === null ? sql`` : sql`AND threads.project_id = ${projectId}`}
     `,
   });
@@ -579,12 +572,8 @@ export const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      WHERE threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
+      WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
         AND json_type(threads.payload_json, '$.delegatedFrom') IS NOT 'object'
         AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
         AND json_extract(threads.payload_json, '$.settledAt') < ${before}
@@ -603,11 +592,7 @@ export const make = Effect.gen(function* () {
       SELECT threads.thread_id AS id
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
-        AND threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
+        AND ${searchableThreadCondition(sql, "threads")}
         AND json_type(threads.payload_json, '$.delegatedFrom') IS NOT 'object'
         AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
         AND json_extract(threads.payload_json, '$.settledAt') < ${before}
