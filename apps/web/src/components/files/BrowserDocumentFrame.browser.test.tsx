@@ -160,6 +160,75 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("}"));
   });
 
+  it("forwards app shortcuts from a focused HTML render inside a thread pop-out", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><p>Ready</p><script>
+      addEventListener("message", (event) => {
+        if (event.data?.params?.shortcuts) parent.postMessage("shortcuts-received", "*");
+      });
+    </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const popout = document.createElement("iframe");
+    popout.title = "Pop-out";
+    popout.style.cssText = "width: 400px; height: 300px; border: 0;";
+    document.body.append(popout);
+    using _popout = { [Symbol.dispose]: () => popout.remove() };
+    const popoutWindow = popout.contentWindow;
+    if (popoutWindow === null) throw new Error("expected pop-out iframe window");
+    const receivedShortcuts = vi.fn();
+    const onPopoutMessage = (event: MessageEvent) => {
+      if (event.data === "shortcuts-received") receivedShortcuts();
+    };
+    popoutWindow.addEventListener("message", onPopoutMessage);
+    using _listener = {
+      [Symbol.dispose]: () => popoutWindow.removeEventListener("message", onPopoutMessage),
+    };
+    const forwarded = vi.fn();
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWindow}>
+          <HtmlRenderDocument src={src} title="Pop-out keys" />
+        </OwnerWindowContext>,
+        popoutWindow.document.body,
+      ),
+    );
+    const renderFrame = popoutWindow.document.querySelector<HTMLIFrameElement>(
+      'iframe[title="Pop-out keys"]',
+    );
+    if (renderFrame === null) throw new Error("expected HTML render iframe");
+    renderFrame.addEventListener("keydown", (event) => forwarded(event.key));
+
+    await vi.waitFor(() => expect(receivedShortcuts).toHaveBeenCalled());
+    const outer = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const popoutBox = popout.getBoundingClientRect();
+    const renderBox = renderFrame.getBoundingClientRect();
+    const clickX = outer.left + popoutBox.left + renderBox.left + 20;
+    const clickY = outer.top + popoutBox.top + renderBox.top + 20;
+    for (const type of ["mousePressed", "mouseReleased"] as const) {
+      await cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: clickX,
+        y: clickY,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    }
+    await vi.waitFor(() => expect(popoutWindow.document.activeElement).toBe(renderFrame));
+    for (const type of ["rawKeyDown", "keyUp"] as const) {
+      await cdp().send("Input.dispatchKeyEvent", {
+        type,
+        modifiers: 10,
+        key: "}",
+        code: "BracketRight",
+        windowsVirtualKeyCode: 221,
+      });
+    }
+
+    await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("}"));
+  });
+
   it("opens the visible image beneath opacity-zero stacked images", async () => {
     const swatch = (color: string) =>
       `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="${color}"/></svg>`)}`;
