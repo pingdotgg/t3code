@@ -1,7 +1,6 @@
 import { nativeSidebarMenu } from "./sidebarNativeMenu.ts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import type { GroupHeading, SectionEntry } from "./sidebarGroups.ts";
-import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import type { KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
 import { collapseKey, toggledCollapse } from "./sidebarGroups.ts";
 import { Command, Component } from "effect/ui";
@@ -68,6 +67,7 @@ import {
   resolveSettleAdvanceTarget,
   type SidebarProject,
   type SidebarSection,
+  joinableThreadGroups,
   type SidebarThread,
   sidebarThreadOf,
   wokeAtUnseen,
@@ -1271,10 +1271,7 @@ const groupMembersOf = (ctx: Ctx, groupId: string) =>
   );
 
 /** The groups the sidebar lists, by name, as apps/web's dialog offers them. */
-export const listedGroups = (ctx: Ctx) =>
-  [...threadGroups(ctx.props.threads).values()]
-    .flatMap((members) => (members[0]?.group === undefined ? [] : [members[0].group]))
-    .toSorted((a, b) => a.name.localeCompare(b.name));
+export const listedGroups = (ctx: Ctx) => joinableThreadGroups(ctx.props.threads);
 
 /** apps/web's ThreadGroupDialog submit: join, create, rename or ungroup. */
 export const submittedGroupDialog = (picked: ThreadGroup | undefined) =>
@@ -1300,7 +1297,7 @@ export const submittedGroupDialog = (picked: ThreadGroup | undefined) =>
         ),
       );
     }
-    // Typing an existing name joins that group: two groups with one name are hard to tell apart.
+    // Match only offered groups so typing a name cannot silently reopen a settled group.
     const target =
       picked ?? listedGroups(ctx).find((group) => group.name.toLowerCase() === name.toLowerCase());
     if (target === undefined && name === "") return $.model;

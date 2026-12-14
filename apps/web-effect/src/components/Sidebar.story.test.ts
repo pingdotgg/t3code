@@ -820,6 +820,33 @@ describe("Sidebar", () => {
     s.resolve(RunSidebarOperations, Component.noop);
   });
 
+  it("typing a settled group's name starts a new group, as apps/web (#54720)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const settledMembers = threads.slice(1, 3).map((row) => ({ ...row, group, settled: true }));
+    const s = story({
+      ...props,
+      threads: [threads[0]!, ...settledMembers, ...threads.slice(3)],
+    }).loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    s.send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "group" }))
+      .send(SidebarMessage.UpdatedGroupName({ value: "launch" }))
+      .send(SidebarMessage.SubmittedGroupDialog({}))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [
+        SidebarOperation.JoinNewThreadGroup({
+          threads: [{ thread: first!.ref, expectedGroup: null }],
+          name: "launch",
+        }),
+      ],
+    });
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
   it("a group heading's menu settles, renames and ungroups its threads, as apps/web (#51000, #51169)", () => {
     const group = { id: "g1", name: "Launch" };
     const grouped = threads.slice(0, 2).map((row) => ({ ...row, group }));

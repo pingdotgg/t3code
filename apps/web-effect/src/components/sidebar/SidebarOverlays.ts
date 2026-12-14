@@ -1036,7 +1036,10 @@ export function ThreadGroupDialog(
                             "class",
                             "size-4 shrink-0 text-muted-foreground",
                           ),
-                          h.span.class("truncate").children(group.name),
+                          h.span
+                            .class("truncate")
+                            .attr("dir", textDirection(group.name))
+                            .children(group.name),
                         ),
                     ),
                   ),

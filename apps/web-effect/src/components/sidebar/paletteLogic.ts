@@ -1,4 +1,3 @@
-import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { ThreadGroup } from "@t3tools/contracts";
 import {
@@ -89,6 +88,7 @@ import {
   resolveThreadStatus,
   sortProjectsByActivity,
   type SidebarProject,
+  joinableThreadGroups,
   type SidebarThread,
   threadActivityTimestamp,
   threadSearchSubjectOf,
@@ -853,10 +853,7 @@ function joinableGroups(
   threads: ReadonlyArray<SidebarThread>,
   thread: SidebarThread,
 ): ReadonlyArray<ThreadGroup> {
-  return [...threadGroups(threads).values()]
-    .flatMap((members) => (members[0]?.group === undefined ? [] : [members[0].group]))
-    .filter((group) => group.id !== thread.group?.id)
-    .toSorted((a, b) => a.name.localeCompare(b.name));
+  return joinableThreadGroups(threads).filter((group) => group.id !== thread.group?.id);
 }
 
 function currentThreadMenu(input: PaletteContext): ReadonlyArray<SidebarMenuItem> {

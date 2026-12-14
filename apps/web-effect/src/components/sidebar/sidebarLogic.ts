@@ -1,6 +1,7 @@
 import {
   adjacentGroupMembers,
   placePinnedGroups,
+  threadGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   canSnooze,
@@ -126,6 +127,16 @@ export const SidebarThread = Schema.Struct({
   ),
 });
 export type SidebarThread = typeof SidebarThread.Type;
+
+/**
+ * apps/web's listedThreadGroups: the groups a thread can join, by name. A group whose members
+ * have all settled is left out; reopen one of its threads to list it again.
+ */
+export const joinableThreadGroups = (threads: ReadonlyArray<SidebarThread>) =>
+  [...threadGroups(threads).values()]
+    .filter((members) => members.some((thread) => thread.settled !== true))
+    .flatMap((members) => (members[0]?.group === undefined ? [] : [members[0].group]))
+    .toSorted((a, b) => a.name.localeCompare(b.name));
 
 type GroupedRow = ThreadItem & {
   readonly groupProject?: ScopedProjectRef;
