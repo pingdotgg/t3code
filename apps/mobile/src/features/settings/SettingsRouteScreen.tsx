@@ -34,7 +34,7 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
-import { openAccount } from "../cloud/AccountSheet";
+import { openAccount } from "../layout/account-presentation";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();

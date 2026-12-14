@@ -15,7 +15,7 @@ import { useControlTheme } from "../../components/ui/useControlTheme";
 import { releaseLaunchSplashForWelcome } from "../../lib/launch-splash";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { environmentCatalog } from "../../connection/catalog";
-import { openAccount } from "../cloud/AccountSheet";
+import { openAccount } from "../layout/account-presentation";
 
 // Backgrounds match the native splash and the edges of the welcome artwork.
 const palettes = {

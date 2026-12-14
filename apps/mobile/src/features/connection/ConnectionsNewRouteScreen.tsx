@@ -40,7 +40,7 @@ import { splitEnvironmentSections } from "./environmentSections";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { m } from "../../i18n/messages";
-import { openAccount } from "../cloud/AccountSheet";
+import { openAccount } from "../layout/account-presentation";
 
 type ConnectionsNewRouteParams = {
   readonly mode?: string;
