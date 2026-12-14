@@ -684,6 +684,65 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       }),
   );
 
+  it.effect(
+    "does not give the shared checkout's open PR to a project-root thread that did no work",
+    () =>
+      Effect.gen(function* () {
+        // Every project-root thread shares one checkout, so its branch is not this thread's.
+        const reference = {
+          projectId: ProjectId.make("project-1"),
+          repository: "acme/project",
+          number: 4407,
+          url: "https://github.com/acme/project/pull/4407",
+        };
+        const thread = makeThread("review-thread", { branch: "perf/date-hot-paths" });
+        const project = defaultProject({ id: reference.projectId });
+        const activation = yield* Deferred.make<void>();
+        const sweepStarted = yield* Deferred.make<void>();
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = makeHarnessLayer({
+          projects: [project],
+          threads: [thread],
+          onPullRequestSnapshot: () =>
+            Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
+          onDispatch: (command) => {
+            commands.push(command);
+          },
+          gitManager: {
+            branchPullRequest: () =>
+              Effect.succeed({
+                number: reference.number,
+                url: reference.url,
+                title: "Another thread's work",
+                baseRef: "main",
+                headRef: "perf/date-hot-paths",
+                state: "open" as const,
+                updatedAt: null,
+                closedAt: null,
+                mergedAt: null,
+                repositoryKey: "github.com/acme/project",
+              }),
+          },
+          resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+          activation: Deferred.await(activation),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Deferred.await(sweepStarted);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        expect(
+          commands.filter(
+            (command) =>
+              command.type === "thread.pull-request.sync" && command.branchPullRequest != null,
+          ),
+        ).toEqual([]);
+      }),
+  );
+
   it.effect.each([{ sameBranch: false }, { sameBranch: true }] as const)(
     "restores a merged automatic PR only for its own branch (sameBranch=$sameBranch)",
     ({ sameBranch }) =>
