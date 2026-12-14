@@ -9525,7 +9525,31 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.id === threadId,
         ),
       );
-      assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(reset));
+      const wakeTrace = traceSqlStatements();
+      assert.strictEqual(
+        yield* store.getLimitRecoveryWakeAt(now).pipe(Effect.withTracer(wakeTrace.tracer)),
+        DateTime.toEpochMillis(reset),
+      );
+      const wakeQuery = wakeTrace.statements.find((statement) =>
+        statement.includes("FROM orchestration_v2_projection_threads"),
+      );
+      assert.isDefined(wakeQuery);
+      const wakePlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${wakeQuery}`,
+        [DateTime.formatIso(now), DateTime.formatIso(now)],
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(wakePlan, "orchestration_v2_projection_threads_limit_recovery_wake_idx");
+      const wakeBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
+        `EXPLAIN ${wakeQuery}`,
+        [DateTime.formatIso(now), DateTime.formatIso(now)],
+      );
+      assert.isFalse(
+        wakeBytecode.some(
+          (op) => typeof op.p4 === "string" && op.p4.includes("$.limitRecovery.resetAt"),
+        ),
+      );
       assert.isNull(yield* store.getLimitRecoveryWakeAt(reset));
       const due = (yield* store.getLimitRecoveryCandidates({
         ...recoveryOptions,
