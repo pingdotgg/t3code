@@ -379,7 +379,13 @@ export type HtmlPreviewWidth = typeof HtmlPreviewWidth.Type;
 export const EffortDisplay = Schema.Literals(["label", "bars"]);
 export type EffortDisplay = typeof EffortDisplay.Type;
 
-export const ToolCallVisibility = Schema.Literals(["showAll", "hideSuccessful", "hideAll", "zen"]);
+export const ToolCallVisibility = Schema.Literals([
+  "showAll",
+  "hideSuccessful",
+  "thinkingOnly",
+  "hideAll",
+  "zen",
+]);
 export type ToolCallVisibility = typeof ToolCallVisibility.Type;
 
 /** What the open thread reads to a screen reader: turn status, the agent's in-between messages too, or every step. */

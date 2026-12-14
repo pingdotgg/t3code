@@ -503,13 +503,8 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
-  const {
-    isCompacting,
-    isPreparingWorktree,
-    liveAnswerPreview,
-    providerStartingLabel,
-    providerStarting,
-  } = use(TimelineRowActivityCtx);
+  const { isCompacting, isPreparingWorktree, providerStartingLabel, providerStarting } =
+    use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
@@ -518,7 +513,6 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
       label={
         (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
         row.label ??
-        liveAnswerPreview ??
         gt`Thinking`
       }
       iconName="brain"

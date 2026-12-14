@@ -203,11 +203,12 @@ export function createPendingTurnAppender() {
   let activity: Extract<ThreadFeedEntry, { readonly type: "thinking" }> | null = null;
   return (
     feed: ReadonlyArray<PendingThreadFeedEntry>,
-    options: { readonly zen: boolean },
+    options: { readonly hideActivity: boolean },
     resolve: MessageResolver = mSource,
   ): ReadonlyArray<PendingThreadFeedEntry | PendingFoldFeedEntry> => {
     const last = feed.at(-1);
     if (
+      options.hideActivity ||
       last?.type !== "message" ||
       last.message.role !== "user" ||
       last.pendingMessage === undefined ||
@@ -231,7 +232,6 @@ export function createPendingTurnAppender() {
         label,
       };
     }
-    if (options.zen) return [...feed, activity];
     if (fold?.messageId !== last.id) {
       fold = {
         type: "pending-fold",

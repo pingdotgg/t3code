@@ -419,6 +419,40 @@ export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEn
   return entry.toolLifecycleStatus !== "inProgress" && !workEntryDisplayIndicatesToolFailure(entry);
 }
 
+export function hidesToolActivity(visibility: ToolCallVisibility | undefined): boolean {
+  return visibility === "hideAll" || visibility === "zen" || visibility === "thinkingOnly";
+}
+
+export function workEntryInConversation(
+  entry: WorkLogPresentationEntry,
+  visibility: ToolCallVisibility,
+): boolean {
+  if (entry.questionAnswer !== undefined) return true;
+  const item = entry.structuredPayload;
+  switch (entry.itemType) {
+    case "reasoning":
+      return visibility === "thinkingOnly";
+    case "error":
+    case "compaction":
+      return entry.toolLifecycleStatus === "failed";
+    case "notification":
+      return item?.type === "notification" && item.outcome === "failed";
+    case "system_notice":
+      return item?.type === "system_notice" && item.level !== "info";
+    case "feedback_request":
+    case "secret_request":
+    case "handoff_request":
+    case "link_request":
+    case "proposed_plan":
+    case "fork":
+    case "handoff":
+    case "run_interrupt_result":
+      return true;
+    default:
+      return entry.tone === "error" && !HIDEABLE_TOOL_CALL_ITEM_TYPES.has(entry.itemType);
+  }
+}
+
 const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
   "command_execution",
   "file_change",

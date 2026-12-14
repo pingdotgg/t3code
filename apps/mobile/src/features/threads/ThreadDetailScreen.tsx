@@ -1,3 +1,4 @@
+import { hidesToolActivity } from "@t3tools/client-runtime/work-log/presentation";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -962,7 +963,12 @@ function ThreadDetailBody(
     }
     if (props.creationState?.kind === "preparing") {
       // The feed shows worktree setup in place, so only a plain start needs the pill.
-      if (props.worktreeSetup || props.creationState.preparingWorktree) return null;
+      if (
+        props.worktreeSetup ||
+        props.creationState.preparingWorktree ||
+        hidesToolActivity(toolCallVisibility)
+      )
+        return null;
       return { kind: "preparing", label: gt`Starting…` };
     }
     if (props.creationState?.kind === "failed") {

@@ -29,7 +29,6 @@ import { MessageId, RunId } from "@t3tools/contracts";
 import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
-  liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
@@ -1535,7 +1534,7 @@ describe("v2 run and attempt history", () => {
     const ended = { ...running, turnEnded: true };
     const rows = (
       timelineEntries: ReadonlyArray<TimelineEntry>,
-      toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
+      toolCallVisibility: "hideSuccessful" | "thinkingOnly" | "hideAll" | "zen",
       latestRun?: typeof ended | typeof running,
     ) =>
       deriveMessagesTimelineRows({
@@ -1556,7 +1555,7 @@ describe("v2 run and attempt history", () => {
       "failed",
       "final",
     ]);
-    expect(rows([user, failed, final], "hideAll")).toEqual(["user", "final"]);
+    expect(rows(turn, "hideAll")).toEqual(["user", "step", "final"]);
     expect(rows(turn, "zen")).toEqual(["user", "final"]);
     const [steer, answer] = [
       message("steer", "user", 4, "steer"),
@@ -1564,27 +1563,13 @@ describe("v2 run and attempt history", () => {
     ];
     expect(rows([user, steer, answer, final], "zen")).toEqual(["user", "steer", "answer", "final"]);
     expect(rows([user, steer, step, passed, final], "zen")).toEqual(["user", "steer", "final"]);
-    expect(rows([user, steer, answer, step], "zen", running)).toEqual([
-      "user",
-      "working-indicator-row",
-      "steer",
-      "answer",
-      "live-activity-row",
-    ]);
-    expect(rows([user, step, passed], "zen", running)).toEqual([
-      "user",
-      "working-indicator-row",
-      "live-activity-row",
-    ]);
-    expect(liveAnswerPreview([user, step, passed])).toBe("step");
+    expect(rows([user, steer, answer, step], "zen", running)).toEqual(["user", "steer", "answer"]);
+    expect(rows([user, step, passed], "zen", running)).toEqual(["user"]);
+    expect(rows([user], "hideAll", running)).toEqual(["user"]);
+    expect(rows([user, step, passed], "hideAll", running)).toEqual(["user", "step"]);
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
     const followUp = message("follow-up", "user", 30);
-    expect(rows([...turn, followUp], "zen", ended)).toEqual([
-      "user",
-      "final",
-      "follow-up",
-      "working-indicator-row",
-    ]);
+    expect(rows([...turn, followUp], "zen", ended)).toEqual(["user", "final", "follow-up"]);
     const wake: TimelineEntry = {
       id: "wake",
       kind: "work",
@@ -1601,9 +1586,6 @@ describe("v2 run and attempt history", () => {
     expect(rows([user, final, wake], "zen", { ...running, runId: RunId.make("wake") })).toEqual([
       "user",
       "final",
-      "wake",
-      "working-indicator-row",
-      "live-activity-row",
     ]);
   });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
