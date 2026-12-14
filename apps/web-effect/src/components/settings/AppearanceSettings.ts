@@ -815,6 +815,7 @@ function ThemeEditorPanel(
                 onUpdate: (value) => CoreFormMessage.UpdatedThemeEditorName({ value }),
               })
                 .attr("aria-label", m(msg("Theme name")))
+                .attr("dir", "auto")
                 .attr(
                   "placeholder",
                   dialog.editingId === null ? m(msg("e.g. Rosewood")) : m(msg("Theme name")),
