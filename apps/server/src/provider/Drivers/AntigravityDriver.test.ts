@@ -509,7 +509,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           .pipe(Effect.ignore);
         const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-chat-" });
         const threadId = ThreadId.make("thread-antigravity-capabilities");
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: workspace,
@@ -550,7 +550,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         for (const runtimeMode of ["full-access", "auto-accept-edits"] as const) {
           const requestsBefore = (yield* h.readRequests).length;
           const cliThreadId = ThreadId.make(`thread-antigravity-cli-${runtimeMode}`);
-          const cliPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          const cliPolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             runtimeMode,
             interactionMode: "default",
             cwd: workspace,
@@ -617,7 +617,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-environment-" });
-            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
               cwd: workspace,
@@ -676,7 +676,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               const workspace = yield* h.fs.makeTempDirectoryScoped({
                 prefix: "t3-ag-old-runtime-",
               });
-              const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
                 runtimeMode: "approval-required",
                 interactionMode: "default",
                 cwd: workspace,
@@ -1155,7 +1155,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           instanceId: h.instance.instanceId,
           model: ANTIGRAVITY_DEFAULT_MODEL,
         };
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-default-" }),
@@ -1220,7 +1220,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const nativeSessionId = yield* Effect.scoped(
           Effect.gen(function* () {
             const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-thought-" });
-            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
               cwd: workspace,
@@ -1318,7 +1318,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             const workspace = yield* h.fs.makeTempDirectoryScoped({
               prefix: "t3-ag-thought-resume-",
             });
-            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
               cwd: workspace,

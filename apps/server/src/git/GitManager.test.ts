@@ -910,7 +910,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         commands.filter((args) => args.startsWith("config -z --get-regexp ")).length;
       expect(hostingConfigReads(gitCommands)).toBe(1);
       expect(count("config --get branch.feature/turn-end.remote")).toBe(0);
-      expect(count("config --get-all remote.origin.url")).toBe(0);
+      expect(count("config -z --get-all remote.origin.url")).toBe(0);
 
       // The thread's PR backfill can reach the lookup before the status refresh does.
       const backfillCommands: string[] = [];
@@ -938,7 +938,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { cwd: repoDir, branch: "feature/turn-end" },
         { freshGitState: true },
       );
-      expect(count("config --get-all remote.origin.url")).toBe(1);
+      expect(count("config -z --get-all remote.origin.url")).toBe(1);
     }),
   );
 
@@ -1624,12 +1624,20 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "git@github.example.com:team/repository.git",
         originDir,
       );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "fork",
+      // Git 2.46+ treats the empty value as a reset and fetches from Alice; older Git fetches from Bob.
+      yield* runGit(repoDir, [
+        "config",
+        "remote.fork.url",
+        "git@github.example.com:bob/repository.git",
+      ]);
+      for (const url of [
+        "",
         "git@github.example.com:alice/repository.git",
-        forkDir,
-      );
+        "git@github.example.com:mirror/repository.git",
+      ]) {
+        yield* runGit(repoDir, ["config", "--add", "remote.fork.url", url]);
+      }
+      const fetchUrl = (yield* runGit(repoDir, ["remote", "get-url", "fork"])).stdout.trim();
       const output: FakeChangeRequest[] = [
         {
           number: 2,
@@ -1663,10 +1671,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           },
         },
       });
+      const expected = { number: fetchUrl.includes(":alice/") ? 1 : 2 };
       expect(yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature" })).toMatchObject({
-        number: 1,
+        ...expected,
         repositoryKey: "github.example.com/team/repository",
       });
+      expect(
+        yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "feature" },
+          { freshGitState: true },
+        ),
+      ).toMatchObject(expected);
     }),
   );
 
