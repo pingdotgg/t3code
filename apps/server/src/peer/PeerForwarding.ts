@@ -264,9 +264,11 @@ const make = Effect.gen(function* () {
 
   /**
    * A peer without the capability an action needs rejects it while validating parameters.
-   * Refused here instead, as the UI does, with a reason the agent can act on.
+   * Refused here instead, as the UI does, with a reason the agent can act on. The caller is
+   * fenced first, as `links` does, so fenced work learns nothing about the links here.
    */
   const requirePeerCapability = Effect.fn("PeerForwarding.requirePeerCapability")(function* (
+    scope: Scope,
     environmentId: EnvironmentId,
     toolName: string,
     params: unknown,
@@ -274,6 +276,7 @@ const make = Effect.gen(function* () {
     if (toolName !== "t3_thread_organize") return;
     const { action } = params as { readonly action?: unknown };
     if (action !== "disable_auto_settle" && action !== "enable_auto_settle") return;
+    yield* forwardingCaller(scope);
     const peer = yield* links.resolve(environmentId).pipe(Effect.mapError(linkStorageFailure));
     if (peer.capabilities.threadAutoSettleOptOut === true) return;
     return yield* new OrchestratorMcpFailure({
@@ -304,7 +307,7 @@ const make = Effect.gen(function* () {
         ? forwardTool(params)
         : readNewestOrRetry(forwardTool, newest, params);
     return requireEnabled.pipe(
-      Effect.andThen(requirePeerCapability(environmentId, tool.name, params)),
+      Effect.andThen(requirePeerCapability(scope, environmentId, tool.name, params)),
       Effect.andThen(forwarded),
     );
   };

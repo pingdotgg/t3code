@@ -979,6 +979,21 @@ it.effect("turns auto-settle off or on there only when that environment can", ()
       }
       expect((yield* Ref.get(seen)).stops).toEqual([]);
 
+      // Work another link started is fenced before the peer is looked up, so it learns nothing
+      // about which environments are linked here or what they are called.
+      for (const environmentId of [box.environmentId, "env:unknown"]) {
+        const fenced = yield* a.call("thread:laptop-from-desk", "t3_thread_organize", {
+          environmentId,
+          threadId: boxThread,
+          action: "disable_auto_settle",
+        });
+        expect(failureOf(fenced), environmentId).toMatchObject({
+          code: "capability_denied",
+          message: expect.stringContaining("T3 Code · Desk"),
+        });
+        expect(failureOf(fenced)?.message, environmentId).not.toContain("older T3 Code");
+      }
+
       yield* Ref.update(b.descriptor, (current) => ({
         ...current,
         capabilities: { ...current.capabilities, threadAutoSettleOptOut: true },
