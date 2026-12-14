@@ -2945,7 +2945,7 @@
   "231fe0fdc5cf87a1": "yeniden başlat",
   "75ae5b22718a4133": "ortamları yönet",
   "1c6dd8b2bd4bc368": "uyanık tut",
-  "65be55ab7a5695a0": "Deneysel",
+  "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "beta",
   "90e1ef609e516583": "bağlı ortamlar",
   "ff10e831e3611536": "hızlı worktree checkout",
@@ -4735,7 +4735,7 @@
   "568fddcf0fabb55d": [
     "Bağlı olduğu makinelerdeki iş parçacıklarını okumak için ",
     ["via"],
-    " üzerindeki Ayarlar → Laboratuvar bölümünden etkinleştirin."
+    " üzerindeki Ayarlar → Labs bölümünden etkinleştirin."
   ],
   "8c390d604223f58f": [["via"], " artık ", ["label"], " ile bağlı değil"],
   "3a6f11d4be6c0bfe": [

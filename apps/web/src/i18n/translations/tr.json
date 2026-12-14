@@ -292,7 +292,7 @@
   "568fddcf0fabb55d": [
     "Bağlı olduğu makinelerdeki iş parçacıklarını okumak için ",
     ["via"],
-    " üzerindeki Ayarlar → Laboratuvar bölümünden etkinleştirin."
+    " üzerindeki Ayarlar → Labs bölümünden etkinleştirin."
   ],
   "8c390d604223f58f": [["via"], " artık ", ["label"], " ile bağlı değil"],
   "3a6f11d4be6c0bfe": [
@@ -19175,7 +19175,7 @@
   "cbf6a6bbc17e75e1": "Bu uygulama odaktayken başka bir iş parçacığı tamamlandığında, başarısız olduğunda veya girdi ya da onay gerektirdiğinde bir bildirim balonu göster.",
   "83ca942c7163904f": "Ortamlar genelinde eşleşen depoları birleştirin.",
   "609da998ca13521e": "Kenar çubuğu proje seçicisinde ve komut paletinde projelerin sırası.",
-  "b4c541137a76b351": "Çalışan ve izlenen iş parçacıklarını Çalışıyor bölümüne daraltın. Size ihtiyaç duyduklarında gelen kutusunun en üstüne dönerler. Labs'deki sade kenar çubuğunda Çalışıyor bölümü yoktur.",
+  "b4c541137a76b351": "Çalışan ve izlenen iş parçacıklarını Çalışıyor bölümüne daraltın. Size ihtiyaç duyduklarında gelen kutusunun en üstüne dönerler. Labs'taki sade kenar çubuğunda Çalışıyor bölümü yoktur.",
   "e815f49e5abedcfd": "Bir iş parçacığını sabitlenenler bölümünden kaldırmadan önce sor.",
   "41210f99adeeba78": "Bir iş parçacığı arşivlenmeden önce satır içi arşivleme eylemine ikinci bir tıklama gerektir.",
   "84f3d2cefc8d2a74": "Bir iş parçacığını ve sohbet geçmişini silmeden önce sor.",
@@ -21039,7 +21039,7 @@
   "e3c934558953f8ae": "Paylaşım ve erişim",
   "cb42df13dee0dc91": "Gizli anahtarlar",
   "bc8eac5a8919c85d": "Bakım",
-  "65be55ab7a5695a0": "Deneysel",
+  "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "Hakkında",
   "c9fdb65e43b1029c": "Ses",
   "b9bb3d505fb6423f": "Kaynak denetimi ve sorunlar",
