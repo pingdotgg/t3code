@@ -1,6 +1,22 @@
 {
   "eb8939d7f18bd058": "T3 Code başlatılamadı",
   "eb7a98801da6a8d7": "Bu T3 ana dizini kullanılamıyor",
+  "a296e790f9a214aa": [["requestedApp"], " uygulamasına geçilsin mi?"],
+  "0ce4afa127b42905": [
+    "Geçiş yapmak ",
+    ["runningApp"],
+    " uygulamasını kapatacaktır. Yerel terminallerdeki komutlar durur ve çalışan ajanlar kesintiye uğrayabilir."
+  ],
+  "ca6445ddae9080f7": [["requestedApp"], " uygulamasına geç"],
+  "a1f25b9eb19f653d": [["requestedApp"], " uygulamasına geçilemiyor"],
+  "e596d72661bcd5cc": "Uygulamanın hâlâ yüklü olduğundan ve açma izniniz olduğundan emin olun.",
+  "bc6141a0927f0417": [
+    "Bu mesajdan sonra ",
+    ["runningApp"],
+    " kapanacaktır. Devam etmek için ",
+    ["requestedApp"],
+    " uygulamasını kendiniz açın."
+  ],
   "64e0499bb84f2dbc": "Bu cihazda, yerel ağınızda (LAN) veya tailnet ağınızda çalışan bir T3 Code geliştirme sunucusunun kök URL'sini girin.",
   "be9c862bf6362cf6": "index.html dosyasını içeren derleme klasörünün tam yolunu girin.",
   "2fcf62b16083c240": "Ön yüz tercihi kaydedilemedi",
@@ -18,18 +34,15 @@
     ["percent"],
     "). İndirme tamamlandığında T3 Code yeniden başlar."
   ],
-  "bf2b26aeee1552f1": [
-    ["version"],
-    " sürümü bu bilgisayarda sorunsuz başlatılmıştı. Geri dönmek için indirip yükleyin."
-  ],
-  "518893f91e445430": [["version"], " sürümünü indir"],
-  "60372d4553a730fd": "Sürümler sayfasından farklı bir sürüm edinin.",
+  "542df728e6d87def": "Güncellemeler için sürümler sayfasını kontrol edin.",
   "c53bda742e62e95f": "Sürümleri aç",
   "d9798df2bfdb7606": "Kuruluşunuzun yönetilen ilkesi T3 Code'un başlamasını durdurdu. Aşağıdaki ayrıntıları BT yöneticinize gönderin.",
+  "1b72f23fba113a64": "T3 Code'un bu sürümü veritabanının geçiş geçmişini desteklemiyor. Veritabanına en son yazan derlemeyi kullanın veya uyumlu bir güncelleme yükleyin.",
   "c92718b6fe31d19d": "T3 Code başlatılamadı",
   "2a1bb6d6e945a5e9": "Ayrıntıları kopyala",
   "36376190a4b2e0fa": "Çıkış",
   "8ac85f6f6b935f15": "Sunucu herhangi bir çıktı yazmadı.",
+  "4b99117c06a10209": ["Sürüm ", ["version"], ". Günlükler: ", ["logDir"]],
   "c7854618856ecd2f": [
     "Sürüm ",
     ["version"],
@@ -119,6 +132,7 @@
   "5fc83e63e028cfed": "Tarayıcı önizlemesi",
   "9a977b37cce7d9ea": "Adsız geçiş anahtarı",
   "8cfcc2b2943aae3e": "Bir geçiş anahtarı seçin",
+  "1cf3eda3c00343a1": "Bir AppImage dosyasını dışa çıkardıysanız kısayolunuzu orijinal AppImage dosyasına yönlendirin veya Ubuntu ya da Debian'da .deb paketini yükleyin. Paket yöneticisi kullandıysanız güncellemeyi onun üzerinden yapın.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Kararlı",
   "401d077e95c45668": "Güncelsiniz!",
@@ -214,5 +228,8 @@
   "699e785bd8e7ccee": "E-posta Adresini Kopyala",
   "7b82ecc522028dbb": "Görseli Kopyala",
   "a99041bf11de0677": "Masaüstü yapılandırması",
-  "4188ef53a7b02ef1": "Görseller"
+  "4188ef53a7b02ef1": "Görseller",
+  "c38ec1ad5100c82e": "Manuel güncelleme gerekli",
+  "50423d47fe8e463f": "Bu kopya güncellemeleri yükleyemez. AppImage dosyasını doğrudan çalıştırın veya Ubuntu ya da Debian'da .deb paketini yükleyin.",
+  "9836bb67559ddebc": "İndirmeleri aç"
 }
