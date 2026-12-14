@@ -15,11 +15,12 @@ import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayo
 import { useSearchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
-type SliderKey = "windowTint" | "sidebarTint" | "glassOpacity" | "glassBlur";
+type SliderKey = keyof typeof controls;
 
 const controls = {
   windowTint: { id: "window-tint", min: 0, max: 100 },
   sidebarTint: { id: "sidebar-tint", min: 0, max: 100 },
+  sidePanelTint: { id: "side-panel-tint", min: 0, max: 100 },
   glassOpacity: { id: "glass-opacity", min: MIN_GLASS_OPACITY, max: MAX_GLASS_OPACITY },
   glassBlur: { id: "glass-blur", min: 0, max: MAX_GLASS_BLUR },
 } as const;
@@ -29,7 +30,8 @@ function GlassSlider({ field, description }: { field: SliderKey; description?: s
   const { id, min, max } = controls[field];
   const setting = useSearchableSetting()(`setting-${id}`);
   const material = useScopedSettings((settings) => settings.windowMaterial);
-  const value = useScopedSettings((settings) => settings[field]);
+  const savedValue = useScopedSettings((settings) => settings[field]);
+  const value = useScopedSettings((settings) => settings[field] ?? settings.windowTint);
   const update = useUpdateScopedSettings();
   const ratio = (value - min) / (max - min);
   const style = {
@@ -42,7 +44,7 @@ function GlassSlider({ field, description }: { field: SliderKey; description?: s
       {...setting}
       description={description}
       resetAction={
-        value !== DEFAULT_CLIENT_SETTINGS[field] ? (
+        savedValue !== DEFAULT_CLIENT_SETTINGS[field] ? (
           <SettingResetButton
             ariaLabel={gt`Reset ${{ name: setting.title }} to default`}
             onClick={() => update({ [field]: DEFAULT_CLIENT_SETTINGS[field] })}
@@ -101,7 +103,7 @@ export function WindowGlassSettings() {
       description={
         reduced
           ? gt`Reduce Transparency is on in macOS. Turn it off to see the desktop through the window.`
-          : gt`Lower the tint to see more of the desktop. Set both tints to 100% for a solid window.`
+          : gt`Lower the tint to see more of the desktop. Set all tints to 100% for a solid window.`
       }
       headerAction={
         <Button
@@ -157,6 +159,7 @@ export function WindowGlassSettings() {
       />
       <GlassSlider field="windowTint" />
       <GlassSlider field="sidebarTint" />
+      <GlassSlider field="sidePanelTint" />
       <GlassSlider
         field="glassOpacity"
         description={gt`Higher values make menus, dialogs, and the composer more solid.`}

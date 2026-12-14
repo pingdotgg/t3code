@@ -49,6 +49,7 @@ const clientSettings: ClientSettings = {
   windowMaterial: "menu",
   windowTint: 77,
   sidebarTint: 44,
+  sidePanelTint: 0,
   glassBlur: 10,
   onboardingCompletedAt: null,
   panelAnimationDurationMs: 0,
