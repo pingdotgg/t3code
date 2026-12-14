@@ -1,4 +1,5 @@
 import { textDirection } from "@t3tools/shared/textDirection";
+import { mcpStartupFailureRows } from "./settings/toolsSettingsLogic.ts";
 import { Command, Component, Mount, Router, Subscription } from "effect/ui";
 import { threadPanelsContext, watchShortcutContext } from "./threadShortcutContext.ts";
 import { Html, HtmlSubscription } from "effect/ui/html";
@@ -1767,6 +1768,7 @@ export const SidebarNoDeps = SidebarDef.make({
       AsyncResult.isSuccess(entry.result) ? [entry.result.value] : [],
     );
     const pullRequestsSupported = configs.length > 0;
+    const hasMcpFailures = configs.some((config) => mcpStartupFailureRows(config).length > 0);
     const issuesSupported = configs.some(
       (config) => config.environment.capabilities.issues === true,
     );
@@ -2363,7 +2365,16 @@ export const SidebarNoDeps = SidebarDef.make({
                             active:
                               h.props.activeRouteTag === "Settings" ||
                               h.props.activeRouteTag === "SettingsSection",
-                          }).children(LucideIcon(h, Settings, { size: 16 })),
+                          }).children(
+                            LucideIcon(h, Settings, { size: 16 }),
+                            // apps/web's SidebarChrome: an MCP server that failed to start.
+                            hasMcpFailures &&
+                              h.span
+                                .attr("aria-hidden", "true")
+                                .class(
+                                  "absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar",
+                                ),
+                          ),
                         }),
                         pullRequestsSupported &&
                           !model.hiddenNavigationEntries.includes("pullRequests") &&
