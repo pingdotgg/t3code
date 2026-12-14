@@ -28,6 +28,7 @@ import { PaneTargetIcon, usePaneTargetTitle } from "./paneDisplay";
 import type { PaneTarget } from "./paneTargets";
 import { SplitViewButton } from "./SplitViewButton";
 import { WorkspacePaneContext } from "./splitViewContext";
+import { splitDragSourceProps } from "./useSplitDrag";
 
 function OverflowPaneMenuItem({
   pane,
@@ -180,11 +181,18 @@ export function WorkspacePaneFrame({
 
           <div className="flex min-w-0 flex-1 items-center gap-1 [-webkit-app-region:no-drag]">
             <span
-              aria-hidden
+              role="button"
+              tabIndex={-1}
+              aria-label={gt`Drag pane ${{ title }}`}
               data-pane-drag-handle=""
-              className="inline-flex size-5 shrink-0 cursor-grab items-center justify-center text-muted-foreground/70 hover:text-foreground"
+              data-pane-no-focus=""
+              {...splitDragSourceProps(
+                { kind: "pane", paneId: pane.id, target, title },
+                { requireSidebarExit: false },
+              )}
+              className="inline-flex size-5 shrink-0 cursor-grab items-center justify-center text-muted-foreground/70 hover:text-foreground active:cursor-grabbing"
             >
-              <GripVerticalIcon className="size-3.5" />
+              <GripVerticalIcon aria-hidden className="size-3.5" />
             </span>
 
             <div className="flex shrink-0 items-center">

@@ -37,6 +37,8 @@ import {
   sidebarCardHeightRem,
 } from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { handleSplitAltClick, handleSplitAuxClick, handleSplitKeyDown } from "../split/openInSplit";
+import { splitDragSourceProps } from "../split/useSplitDrag";
 import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
 
 /**
@@ -185,12 +187,20 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
-  const handleActivate = () => onNavigate(draftId);
-  const handleKeyDown = (event: ReactKeyboardEvent) => {
+  const draftTarget = { kind: "draft", draftId } as const;
+  const handleActivate = (event: ReactMouseEvent<HTMLElement>) => {
+    if (handleSplitAltClick(event, draftTarget, preview)) return;
+    onNavigate(draftId);
+  };
+  const handleAuxClick = (event: ReactMouseEvent<HTMLElement>) => {
+    handleSplitAuxClick(event, draftTarget, preview);
+  };
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     // Keys targeting the nested discard button belong to the button:
     // preventDefault here would swallow Space's synthesized click and
     // navigate instead of discarding.
     if ((event.target as HTMLElement).closest("button")) return;
+    if (handleSplitKeyDown(event, draftTarget, preview)) return;
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       event.preventDefault();
       const rect = event.currentTarget.getBoundingClientRect();
@@ -223,8 +233,10 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
           props.isActive ? "bg-sidebar-row-active" : draftSurfaceClassName,
         )}
         onClick={handleActivate}
+        onAuxClick={handleAuxClick}
         onContextMenu={handleContextMenu}
         onKeyDown={handleKeyDown}
+        {...splitDragSourceProps({ kind: "target", target: draftTarget, title: preview })}
       >
         <div
           className="relative z-10 h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)"

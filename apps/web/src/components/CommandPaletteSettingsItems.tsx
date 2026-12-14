@@ -28,6 +28,10 @@ export function useCommandPaletteSettingsItems(
   return settingsForThisPlatform(availableSettingsSearchItems).map((item) => ({
     kind: "action",
     value: `setting:${item.id}`,
+    splitTarget: {
+      kind: "settings",
+      section: item.to.replace(/^\/settings\/?/, "") || "general",
+    },
     // Matches the English and the displayed language, like the settings search.
     searchTerms: [
       item.title,

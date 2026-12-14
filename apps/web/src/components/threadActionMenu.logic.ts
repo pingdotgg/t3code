@@ -3,11 +3,12 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import type { SplitContextAction } from "./split/openInSplit";
 
 export type ThreadActionMenuId =
   | "find"
   | "popout"
-  | "open-in-split"
+  | SplitContextAction
   | "new-thread-on-branch"
   | "turn-into-project"
   | "project-settings"
@@ -43,6 +44,7 @@ export type ThreadActionMenuId =
 export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
 
 export type DraftActionMenuId =
+  | SplitContextAction
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -54,15 +56,19 @@ export function buildDraftActionMenuItems(
     readonly hasPath: boolean;
     readonly hasBranch: boolean;
     readonly hasProject: boolean;
+    readonly splitMenuItems?: ReadonlyArray<ContextMenuItem<SplitContextAction>>;
   },
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<DraftActionMenuId>> {
+  const splitItems = options.splitMenuItems ?? [];
   return [
+    ...splitItems,
     {
       id: "copy",
       label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
       icon: "copy",
       disabled: !options.hasPath && !options.hasBranch,
+      ...(splitItems.length > 0 ? { separatorBefore: true } : {}),
       children: [
         ...(options.hasPath
           ? [
@@ -113,6 +119,8 @@ export interface ThreadActionMenuState {
   readonly isPoppedOut?: boolean;
   /** A wide main view that this thread is not already shown in. */
   readonly canOpenInSplit?: boolean;
+  /** Uniform split view actions for this thread (beside, below, replace, focus/close pane). */
+  readonly splitMenuItems?: ReadonlyArray<ContextMenuItem<SplitContextAction>>;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
   readonly grouped?: boolean;
@@ -174,6 +182,10 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "hand-off",
     "popout",
     "open-in-split",
+    "open-in-split-below",
+    "replace-focused-pane",
+    "focus-split-pane",
+    "close-split-pane",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -469,6 +481,7 @@ export function buildSidebarThreadMenuItems(
       : []),
   ];
   const groupedItems = joinMenuGroups([
+    state.splitMenuItems ?? [],
     status,
     [
       {
@@ -561,15 +574,17 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
-    ...(state.canOpenInSplit
-      ? [
-          {
-            id: "open-in-split" as const,
-            label: resolve(msg("Open in split view")),
-            icon: "columns-2",
-          },
-        ]
-      : []),
+    ...(state.splitMenuItems !== undefined
+      ? state.splitMenuItems
+      : state.canOpenInSplit
+        ? [
+            {
+              id: "open-in-split" as const,
+              label: resolve(msg("Open in split view")),
+              icon: "columns-2",
+            },
+          ]
+        : []),
     ...(state.branch
       ? [
           {

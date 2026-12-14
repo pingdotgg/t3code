@@ -47,6 +47,7 @@ function createInitialByMode(): Readonly<Record<AppSection, PerModeSidebarUiStat
 let readCurrentScrollTop: (() => number) | null = null;
 let openSidebarHandler: (() => void) | null = null;
 let focusSidebarListHandler: ((mode: AppSection) => void) | null = null;
+let focusSidebarSearchHandler: (() => void) | null = null;
 
 /** Lets Sidebar snapshot the active scroll viewport synchronously before a mode switch. */
 export function registerSidebarScrollReader(reader: () => number): () => void {
@@ -70,6 +71,22 @@ export function registerSidebarListFocusHandler(handler: (mode: AppSection) => v
   return () => {
     if (focusSidebarListHandler === handler) focusSidebarListHandler = null;
   };
+}
+
+/** Lets Sidebar focus the active mode's Zone 3 search input for Mod+Alt+F. */
+export function registerSidebarSearchFocusHandler(handler: () => void): () => void {
+  focusSidebarSearchHandler = handler;
+  return () => {
+    if (focusSidebarSearchHandler === handler) focusSidebarSearchHandler = null;
+  };
+}
+
+/** Expands the sidebar if collapsed and focuses the active mode's Zone 3 search input. */
+export function focusSidebarSearch(options?: { readonly openSidebar?: boolean }): void {
+  if (options?.openSidebar) {
+    openSidebarHandler?.();
+  }
+  focusSidebarSearchHandler?.();
 }
 
 export const useSidebarModeStore = create<SidebarModeState>()(

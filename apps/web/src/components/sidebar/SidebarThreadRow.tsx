@@ -8,7 +8,8 @@ import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { isSplitPaneThread } from "../../splitViewStore";
-import { handleSplitAuxClick } from "../split/openInSplit";
+import { handleSplitAltClick, handleSplitAuxClick, handleSplitKeyDown } from "../split/openInSplit";
+import { splitDragSourceProps } from "../split/useSplitDrag";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
@@ -1067,8 +1068,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     event.preventDefault();
     onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
-  const handleKeyDown = (event: ReactKeyboardEvent) => {
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.target !== event.currentTarget) return;
+    if (
+      isSplitPaneThread(thread) &&
+      handleSplitKeyDown(
+        event,
+        { kind: "thread", environmentId: threadRef.environmentId, threadId: threadRef.threadId },
+        thread.title,
+      )
+    ) {
+      return;
+    }
     if (
       event.key === "F2" &&
       !isRenaming &&
@@ -1201,6 +1212,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
   );
   const sortable = props.sortable;
+  const fallbackSplitDragProps =
+    !props.preview && !sortable?.listeners && isSplitPaneThread(thread)
+      ? splitDragSourceProps({
+          kind: "target",
+          target: {
+            kind: "thread",
+            environmentId: threadRef.environmentId,
+            threadId: threadRef.threadId,
+          },
+          title: thread.title,
+        })
+      : undefined;
   const sortableRootProps = sortable
     ? {
         ref: sortable.setNodeRef,
@@ -1216,9 +1239,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               ? ("hidden" as const)
               : undefined,
         },
-        ...sortable.listeners,
+        ...(sortable.listeners ?? fallbackSplitDragProps),
       }
-    : { style: undefined };
+    : { style: undefined, ...fallbackSplitDragProps };
   const destinationVerb = sortable?.isDragging
     ? props.dropVerb
     : props.sweepAction === "unsnooze"
@@ -2429,7 +2452,36 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               dragListeners?.onPointerDown?.(event);
               event.preventDefault();
             }}
-            onClick={props.onSelect}
+            onClick={(event) => {
+              if (
+                isSplitPaneThread(thread) &&
+                handleSplitAltClick(
+                  event,
+                  {
+                    kind: "thread",
+                    environmentId: threadRef.environmentId,
+                    threadId: threadRef.threadId,
+                  },
+                  thread.title,
+                )
+              ) {
+                return;
+              }
+              props.onSelect();
+            }}
+            onAuxClick={(event) => {
+              if (isSplitPaneThread(thread)) {
+                handleSplitAuxClick(
+                  event,
+                  {
+                    kind: "thread",
+                    environmentId: threadRef.environmentId,
+                    threadId: threadRef.threadId,
+                  },
+                  thread.title,
+                );
+              }
+            }}
             onContextMenu={(event) => {
               event.preventDefault();
               props.onContextMenu(

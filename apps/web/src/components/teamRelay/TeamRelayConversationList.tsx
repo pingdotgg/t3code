@@ -29,8 +29,10 @@ import { teamRelayEnvironment } from "~/state/teamRelay";
 import {
   handleSplitAltClick,
   handleSplitAuxClick,
+  handleSplitKeyDown,
   showSplitContextMenu,
 } from "../split/openInSplit";
+import { splitDragSourceProps } from "../split/useSplitDrag";
 import { paneTargetKey, type PaneTarget } from "../split/paneTargets";
 import { Button } from "../ui/button";
 import type { MessagingDialog } from "./messagingDialog";
@@ -451,15 +453,19 @@ function ConversationLink({
           <Link
             to="/messaging/chat"
             search={{ c: conversationKey }}
+            {...splitDragSourceProps({ kind: "target", target: splitTarget, title: label })}
             onClick={(event) => {
-              if (handleSplitAltClick(event, splitTarget)) return;
+              if (handleSplitAltClick(event, splitTarget, label)) return;
               onClick();
             }}
             onAuxClick={(event) => {
-              handleSplitAuxClick(event, splitTarget);
+              handleSplitAuxClick(event, splitTarget, label);
+            }}
+            onKeyDown={(event) => {
+              handleSplitKeyDown(event, splitTarget, label);
             }}
             onContextMenu={(event) => {
-              void showSplitContextMenu(event, splitTarget);
+              void showSplitContextMenu(event, splitTarget, label);
             }}
           />
         }

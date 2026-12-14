@@ -9,5 +9,16 @@ export const TRUCODE_KEYBINDING_COMMANDS = [
   "messaging.search",
   "messaging.previous",
   "messaging.next",
+  "sidebar.search",
+  "split.openPicker",
+  "split.focusLeft",
+  "split.focusRight",
+  "split.focusUp",
+  "split.focusDown",
+  "split.moveLeft",
+  "split.moveRight",
+  "split.toggleMaximize",
+  "split.closePane",
+  "split.balance",
 ] as const;
 export type TruCodeKeybindingCommand = (typeof TRUCODE_KEYBINDING_COMMANDS)[number];

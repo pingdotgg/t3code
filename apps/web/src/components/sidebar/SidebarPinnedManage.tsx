@@ -18,8 +18,10 @@ import { useCommsTabs } from "../comms/useCommsTabs";
 import {
   handleSplitAltClick,
   handleSplitAuxClick,
+  handleSplitKeyDown,
   showSplitContextMenu,
 } from "../split/openInSplit";
+import { splitDragSourceProps } from "../split/useSplitDrag";
 import type { PaneTarget } from "../split/paneTargets";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
@@ -199,31 +201,43 @@ function PinnedManageTray({
       <SidebarMenu aria-label={ariaLabel}>
         {entries.map((entry) => {
           const Icon = entry.icon;
+          const dragProps = splitDragSourceProps({
+            kind: "target",
+            target: entry.target,
+            title: entry.label,
+          });
           const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
-            if (handleSplitAltClick(event, entry.target)) return;
+            if (handleSplitAltClick(event, entry.target, entry.label)) return;
             onNavigate();
           };
           const handleAuxClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
-            handleSplitAuxClick(event, entry.target);
+            handleSplitAuxClick(event, entry.target, entry.label);
+          };
+          const handleKeyDown = (event: React.KeyboardEvent<HTMLAnchorElement>) => {
+            handleSplitKeyDown(event, entry.target, entry.label);
           };
           const handleContextMenu = (event: React.MouseEvent<HTMLAnchorElement>) => {
-            void showSplitContextMenu(event, entry.target);
+            void showSplitContextMenu(event, entry.target, entry.label);
           };
           const link =
             entry.to === "/bots/org" ? (
               <Link
                 to="/bots/org"
                 search={entry.search ?? {}}
+                {...dragProps}
                 onClick={handleClick}
                 onAuxClick={handleAuxClick}
+                onKeyDown={handleKeyDown}
                 onContextMenu={handleContextMenu}
                 data-sidebar-row={`manage:${entry.key}`}
               />
             ) : (
               <Link
                 to={entry.to}
+                {...dragProps}
                 onClick={handleClick}
                 onAuxClick={handleAuxClick}
+                onKeyDown={handleKeyDown}
                 onContextMenu={handleContextMenu}
                 data-sidebar-row={`manage:${entry.key}`}
               />

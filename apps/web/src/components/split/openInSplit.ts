@@ -1,8 +1,9 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
 import { msg } from "gt-react";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 
-import { m } from "../../i18n/messages";
+import { m, type MessageResolver } from "../../i18n/messages";
+import { announceSplitPaneCapReached } from "../../lib/accessibilityAnnouncements";
 import { readLocalApi } from "../../localApi";
 import {
   countSplitPanes,
@@ -10,6 +11,7 @@ import {
   findPaneLocation,
   MAX_ROWS_PER_COLUMN,
   MAX_TOTAL_PANES,
+  MIN_PANE_HEIGHT_PX,
   useSplitViewStore,
   type SplitDropPosition,
 } from "../../splitViewStore";
@@ -28,8 +30,16 @@ function readSplitViewportMode(): SplitViewportMode {
   return "narrow";
 }
 
-function canOpenTargetInSplit(): boolean {
+export function canOpenTargetInSplit(): boolean {
   return readSplitViewportMode() !== "narrow";
+}
+
+function readSplitHostHeight(): number | null {
+  if (typeof document === "undefined") return null;
+  const host = document.querySelector<HTMLElement>("[data-workspace-split-host]");
+  if (!host) return null;
+  const rect = host.getBoundingClientRect();
+  return rect.height > 0 ? rect.height : null;
 }
 
 /**
@@ -41,6 +51,7 @@ export function openTargetBeside(
   options?: {
     readonly anchorPaneId?: string;
     readonly position?: SplitDropPosition;
+    readonly title?: string;
   },
 ): boolean {
   const mode = readSplitViewportMode();
@@ -54,6 +65,7 @@ export function openTargetBeside(
   }
   const position = options?.position ?? "right";
   if (position !== "center" && countSplitPanes(store.columns) >= MAX_TOTAL_PANES) {
+    announceSplitPaneCapReached();
     toastManager.add({
       type: "info",
       title: m(msg("Maximum 4 split panes open")),
@@ -74,12 +86,13 @@ export function openTargetBeside(
 export function handleSplitAltClick(
   event: ReactMouseEvent<HTMLElement>,
   target: PaneTarget,
+  title?: string,
 ): boolean {
   if (!event.altKey) return false;
   if (!canOpenTargetInSplit()) return false;
   event.preventDefault();
   event.stopPropagation();
-  openTargetBeside(target);
+  openTargetBeside(target, title ? { title } : undefined);
   return true;
 }
 
@@ -87,38 +100,71 @@ export function handleSplitAltClick(
 export function handleSplitAuxClick(
   event: ReactMouseEvent<HTMLElement>,
   target: PaneTarget,
+  title?: string,
 ): boolean {
   if (event.button !== 1) return false;
   if (!canOpenTargetInSplit()) return false;
   event.preventDefault();
   event.stopPropagation();
-  openTargetBeside(target);
+  openTargetBeside(target, title ? { title } : undefined);
+  return true;
+}
+
+/** Handles Alt+Enter (split right) / Alt+Shift+Enter (split below) on focused sidebar rows. */
+export function handleSplitKeyDown(
+  event: ReactKeyboardEvent<HTMLElement>,
+  target: PaneTarget,
+  title?: string,
+): boolean {
+  if (event.key !== "Enter" || !event.altKey || event.metaKey || event.ctrlKey) return false;
+  if (!canOpenTargetInSplit()) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  openTargetBeside(target, {
+    position: event.shiftKey ? "bottom" : "right",
+    ...(title ? { title } : {}),
+  });
   return true;
 }
 
 export type SplitContextAction =
-  | "open-beside"
-  | "open-below"
-  | "replace-focused"
-  | "focus-pane"
-  | "close-pane";
+  | "open-in-split"
+  | "open-in-split-below"
+  | "replace-focused-pane"
+  | "focus-split-pane"
+  | "close-split-pane";
 
-/** Shows a minimal context menu for opening a sidebar item beside/below the current view. */
-export async function showSplitContextMenu(
-  event: ReactMouseEvent<HTMLElement>,
+const SPLIT_CONTEXT_ACTION_SET: ReadonlySet<string> = new Set<SplitContextAction>([
+  "open-in-split",
+  "open-in-split-below",
+  "replace-focused-pane",
+  "focus-split-pane",
+  "close-split-pane",
+]);
+
+export function isSplitContextAction(action: string): action is SplitContextAction {
+  return SPLIT_CONTEXT_ACTION_SET.has(action);
+}
+
+/**
+ * Builds the uniform split context menu group shared across Code, Messaging, Bots, Manage,
+ * Drafts, and Footer items.
+ */
+export function buildSplitContextMenuItems(
   target: PaneTarget,
-): Promise<boolean> {
-  if (!canOpenTargetInSplit()) return false;
-  const api = readLocalApi();
-  if (!api) return false;
-  event.preventDefault();
-  event.stopPropagation();
-
+  options?: { readonly includeIcons?: boolean; readonly resolve?: MessageResolver },
+): ReadonlyArray<ContextMenuItem<SplitContextAction>> {
+  if (!canOpenTargetInSplit()) return [];
+  const resolve = options?.resolve ?? m;
+  const includeIcons = options?.includeIcons === true;
   const store = useSplitViewStore.getState();
   const existing = findPaneByTargetKey(store.columns, paneTargetKey(target));
   const totalPanes = countSplitPanes(store.columns);
   const focusedLoc = findPaneLocation(store.columns, store.focusedPaneId);
+  const hostHeight = readSplitHostHeight();
+  const tallEnough = hostHeight === null || hostHeight >= MIN_PANE_HEIGHT_PX * 2;
   const canStackBelow =
+    tallEnough &&
     focusedLoc !== null &&
     focusedLoc.column.panes.length < MAX_ROWS_PER_COLUMN &&
     totalPanes < MAX_TOTAL_PANES;
@@ -128,46 +174,81 @@ export async function showSplitContextMenu(
     const loc = findPaneLocation(store.columns, existing.id);
     const paneNum = loc ? loc.paneIndex + 1 : 1;
     items.push({
-      id: "focus-pane",
-      label: m(msg`Focus pane ${{ paneNum }}`),
+      id: "focus-split-pane",
+      label: resolve(msg`Focus pane ${{ paneNum }}`),
+      ...(includeIcons ? { icon: "columns-2" } : {}),
     });
     if (totalPanes > 1) {
       items.push({
-        id: "close-pane",
-        label: m(msg`Close pane ${{ paneNum }}`),
+        id: "close-split-pane",
+        label: resolve(msg`Close pane ${{ paneNum }}`),
       });
     }
-  } else {
-    items.push({
-      id: "open-beside",
-      label: m(msg("Open beside")),
-      disabled: totalPanes >= MAX_TOTAL_PANES,
-    });
-    items.push({
-      id: "open-below",
-      label: m(msg("Open below")),
-      disabled: !canStackBelow,
-    });
-    if (totalPanes >= 2) {
-      items.push({
-        id: "replace-focused",
-        label: m(msg("Replace focused pane")),
-      });
-    }
+    return items;
   }
+
+  items.push({
+    id: "open-in-split",
+    label: resolve(msg("Open in split view")),
+    disabled: totalPanes >= MAX_TOTAL_PANES,
+    ...(includeIcons ? { icon: "columns-2" } : {}),
+  });
+  items.push({
+    id: "open-in-split-below",
+    label: resolve(msg("Open below")),
+    disabled: !canStackBelow,
+  });
+  if (totalPanes >= 2) {
+    items.push({
+      id: "replace-focused-pane",
+      label: resolve(msg("Replace focused pane")),
+    });
+  }
+  return items;
+}
+
+/** Executes a split context menu action for `target`. */
+export function runSplitContextMenuAction(
+  action: SplitContextAction,
+  target: PaneTarget,
+  title?: string,
+): void {
+  const store = useSplitViewStore.getState();
+  const existing = findPaneByTargetKey(store.columns, paneTargetKey(target));
+  switch (action) {
+    case "open-in-split":
+      openTargetBeside(target, { position: "right", ...(title ? { title } : {}) });
+      return;
+    case "open-in-split-below":
+      openTargetBeside(target, { position: "bottom", ...(title ? { title } : {}) });
+      return;
+    case "replace-focused-pane":
+      openTargetBeside(target, { position: "center", ...(title ? { title } : {}) });
+      return;
+    case "focus-split-pane":
+      if (existing !== null) store.focusPane(existing.id, { announce: true });
+      return;
+    case "close-split-pane":
+      if (existing !== null) store.closePane(existing.id);
+      return;
+  }
+}
+
+/** Shows the uniform split context menu for opening any sidebar item beside/below/replacing. */
+export async function showSplitContextMenu(
+  event: ReactMouseEvent<HTMLElement>,
+  target: PaneTarget,
+  title?: string,
+): Promise<boolean> {
+  const items = buildSplitContextMenuItems(target);
+  if (items.length === 0) return false;
+  const api = readLocalApi();
+  if (!api) return false;
+  event.preventDefault();
+  event.stopPropagation();
 
   const chosen = await api.contextMenu.show(items, { x: event.clientX, y: event.clientY });
   if (chosen === null) return false;
-  if (chosen === "open-beside") {
-    openTargetBeside(target, { position: "right" });
-  } else if (chosen === "open-below") {
-    openTargetBeside(target, { position: "bottom" });
-  } else if (chosen === "replace-focused") {
-    openTargetBeside(target, { position: "center" });
-  } else if (chosen === "focus-pane" && existing !== null) {
-    store.focusPane(existing.id, { announce: true });
-  } else if (chosen === "close-pane" && existing !== null) {
-    store.closePane(existing.id);
-  }
+  runSplitContextMenuAction(chosen, target, title);
   return true;
 }

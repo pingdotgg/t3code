@@ -22,8 +22,10 @@ import {
 import {
   handleSplitAltClick,
   handleSplitAuxClick,
+  handleSplitKeyDown,
   showSplitContextMenu,
 } from "../split/openInSplit";
+import { splitDragSourceProps } from "../split/useSplitDrag";
 import type { PaneTarget } from "../split/paneTargets";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
@@ -243,15 +245,19 @@ function SidebarUtilityItem({
         render={
           <SidebarMenuButton
             aria-label={label}
+            {...splitDragSourceProps({ kind: "target", target: splitTarget, title: label })}
             onClick={(event) => {
-              if (handleSplitAltClick(event, splitTarget)) return;
+              if (handleSplitAltClick(event, splitTarget, label)) return;
               onClick();
             }}
             onAuxClick={(event) => {
-              handleSplitAuxClick(event, splitTarget);
+              handleSplitAuxClick(event, splitTarget, label);
+            }}
+            onKeyDown={(event) => {
+              handleSplitKeyDown(event, splitTarget, label);
             }}
             onContextMenu={(event) => {
-              void showSplitContextMenu(event, splitTarget);
+              void showSplitContextMenu(event, splitTarget, label);
             }}
             size="icon"
           >

@@ -7,6 +7,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { COMMS_TAB_PATHS } from "../comms/comms.logic";
 import { useCommsTabs } from "../comms/useCommsTabs";
+import { openTargetBeside } from "../split/openInSplit";
 import { MessagingSignInPrompt } from "../teamRelay/MessagingSignInPrompt";
 import { openMessagingDialog, type MessagingDialog } from "../teamRelay/messagingDialog";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
@@ -56,7 +57,7 @@ export function SidebarMessagingHeader({
     openMessagingDialog(dialog, options);
   };
 
-  const handleEnter = () => {
+  const handleEnter = (splitPosition?: "right" | "bottom") => {
     const trimmed = searchQuery.trim();
     if (!connected || trimmed === "") return;
     const data = overview.data;
@@ -69,12 +70,21 @@ export function SidebarMessagingHeader({
           channelTitle(channel, data).toLowerCase().includes(needle),
       );
       if (matchedChannel) {
+        const conversationKey = teamRelayConversationKey({
+          _tag: "group",
+          groupId: matchedChannel.groupId,
+        });
         onNavigate();
+        if (splitPosition) {
+          openTargetBeside(
+            { kind: "messaging-chat", environmentId, conversationKey },
+            { position: splitPosition, title: channelTitle(matchedChannel, data) },
+          );
+          return;
+        }
         void navigate({
           to: CHAT_PATH,
-          search: {
-            c: teamRelayConversationKey({ _tag: "group", groupId: matchedChannel.groupId }),
-          },
+          search: { c: conversationKey },
         });
         return;
       }
@@ -82,10 +92,21 @@ export function SidebarMessagingHeader({
         displayName(peer.peer, data.people).toLowerCase().includes(needle),
       );
       if (matchedPeer) {
+        const conversationKey = teamRelayConversationKey({
+          _tag: "confidential",
+          peer: matchedPeer.peer,
+        });
         onNavigate();
+        if (splitPosition) {
+          openTargetBeside(
+            { kind: "messaging-chat", environmentId, conversationKey },
+            { position: splitPosition, title: displayName(matchedPeer.peer, data.people) },
+          );
+          return;
+        }
         void navigate({
           to: CHAT_PATH,
-          search: { c: teamRelayConversationKey({ _tag: "confidential", peer: matchedPeer.peer }) },
+          search: { c: conversationKey },
         });
         return;
       }
@@ -103,7 +124,7 @@ export function SidebarMessagingHeader({
       onKeyDown={(event) => {
         if (event.key === "Enter") {
           event.preventDefault();
-          handleEnter();
+          handleEnter(event.altKey ? (event.shiftKey ? "bottom" : "right") : undefined);
         }
       }}
       placeholder={gt({ context: "search messaging placeholder" })`Search messaging`}

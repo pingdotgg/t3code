@@ -1,7 +1,9 @@
 import {
   MAX_KEYBINDINGS_COUNT,
+  TRUCODE_KEYBINDING_COMMANDS,
   canonicalJsonDigest,
   type KeybindingRule,
+  type KeybindingWhenNode,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -361,5 +363,127 @@ describe("extractKeybindingOverrides", () => {
     const compactSidebarOverride = extractKeybindingOverrides(standardSidebarOverride);
     expect(compactSidebarOverride.map((rule) => rule.command)).toEqual(["sidebar.toggle"]);
     expect(mergeWithDefaultKeybindings(compactSidebarOverride)).toEqual(standardSidebarOverride);
+  });
+});
+
+function collectWhenIdentifiers(node: KeybindingWhenNode | undefined, out: Set<string>): void {
+  if (!node) return;
+  switch (node.type) {
+    case "identifier":
+      if (node.name !== "true" && node.name !== "false") out.add(node.name);
+      return;
+    case "not":
+      collectWhenIdentifiers(node.node, out);
+      return;
+    case "and":
+    case "or":
+      collectWhenIdentifiers(node.left, out);
+      collectWhenIdentifiers(node.right, out);
+      return;
+  }
+}
+
+function evalWhen(
+  node: KeybindingWhenNode | undefined,
+  env: ReadonlyMap<string, boolean>,
+): boolean {
+  if (!node) return true;
+  switch (node.type) {
+    case "identifier":
+      if (node.name === "true") return true;
+      if (node.name === "false") return false;
+      return env.get(node.name) ?? false;
+    case "not":
+      return !evalWhen(node.node, env);
+    case "and":
+      return evalWhen(node.left, env) && evalWhen(node.right, env);
+    case "or":
+      return evalWhen(node.left, env) || evalWhen(node.right, env);
+  }
+}
+
+function whenClausesOverlap(
+  left: KeybindingWhenNode | undefined,
+  right: KeybindingWhenNode | undefined,
+  fixed: ReadonlyMap<string, boolean>,
+): boolean {
+  const vars = new Set<string>();
+  collectWhenIdentifiers(left, vars);
+  collectWhenIdentifiers(right, vars);
+  for (const key of fixed.keys()) vars.delete(key);
+  const free = [...vars];
+  const total = 1 << free.length;
+  for (let mask = 0; mask < total; mask += 1) {
+    const env = new Map(fixed);
+    for (let bit = 0; bit < free.length; bit += 1) {
+      env.set(free[bit]!, Boolean(mask & (1 << bit)));
+    }
+    // Domain invariant: a draft thread route never has a running turn.
+    if (env.get("draftThreadRoute") && env.get("turnRunning")) continue;
+    if (evalWhen(left, env) && evalWhen(right, env)) return true;
+  }
+  return false;
+}
+
+describe("DEFAULT_KEYBINDINGS collision check", () => {
+  const S3_TRUCODE_COMMANDS = [
+    "sidebar.search",
+    "split.openPicker",
+    "split.focusLeft",
+    "split.focusRight",
+    "split.focusUp",
+    "split.focusDown",
+    "split.moveLeft",
+    "split.moveRight",
+    "split.toggleMaximize",
+    "split.closePane",
+    "split.balance",
+  ] as const;
+
+  it("registers all 11 S3 split and sidebar search keybindings in contracts and defaults", () => {
+    for (const command of S3_TRUCODE_COMMANDS) {
+      expect(TRUCODE_KEYBINDING_COMMANDS).toContain(command);
+      expect(DEFAULT_RESOLVED_KEYBINDINGS.some((rule) => rule.command === command)).toBe(true);
+    }
+  });
+
+  it("has zero colliding (modifiers, key, overlapping when) bindings for all TruCode defaults", () => {
+    const truCodeCommands = new Set<string>([...TRUCODE_KEYBINDING_COMMANDS, "teamRelay.open"]);
+    const collisions: string[] = [];
+
+    for (const isMac of [true, false]) {
+      const fixed = new Map<string, boolean>([["isMac", isMac]]);
+      for (let i = 0; i < DEFAULT_RESOLVED_KEYBINDINGS.length; i += 1) {
+        const left = DEFAULT_RESOLVED_KEYBINDINGS[i]!;
+        const leftKey = [
+          left.shortcut.key,
+          left.shortcut.metaKey || (isMac && left.shortcut.modKey),
+          left.shortcut.ctrlKey || (!isMac && left.shortcut.modKey),
+          left.shortcut.shiftKey,
+          left.shortcut.altKey,
+        ].join("|");
+
+        for (let j = i + 1; j < DEFAULT_RESOLVED_KEYBINDINGS.length; j += 1) {
+          const right = DEFAULT_RESOLVED_KEYBINDINGS[j]!;
+          if (left.command === right.command) continue;
+          if (!truCodeCommands.has(left.command) && !truCodeCommands.has(right.command)) continue;
+          const rightKey = [
+            right.shortcut.key,
+            right.shortcut.metaKey || (isMac && right.shortcut.modKey),
+            right.shortcut.ctrlKey || (!isMac && right.shortcut.modKey),
+            right.shortcut.shiftKey,
+            right.shortcut.altKey,
+          ].join("|");
+          if (leftKey !== rightKey) continue;
+          if (whenClausesOverlap(left.whenAst, right.whenAst, fixed)) {
+            collisions.push(
+              `${isMac ? "mac" : "non-mac"} ${leftKey}: ${left.command} vs ${right.command}`,
+            );
+          }
+        }
+      }
+    }
+
+    expect(collisions).toEqual([]);
   });
 });
