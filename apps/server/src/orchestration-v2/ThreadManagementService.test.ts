@@ -18,9 +18,12 @@ import {
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -37,6 +40,7 @@ import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { type CapturedTurn, makeCapturingCodexAdapter } from "./testkit/CapturingCodexAdapter.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -333,6 +337,135 @@ it.effect.each([
         expect(result.failure._tag).toBe("ThreadManagementWorktreeRestoreError");
       }
     }
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect.each([
+  { outcome: "absorbed", settles: true },
+  { outcome: "read at the next prompt", settles: false },
+  { outcome: "cancelled", settles: true },
+])("settleAfterRun and sendToThread when an earlier steer is $outcome", ({ outcome, settles }) => {
+  const projectId = ProjectId.make("project:settle-steer");
+  const threadId = ThreadId.make("thread:settle-steer");
+  const pending = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterV2Event>();
+  const confirmed = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterV2Event>();
+  const steerEvents = Stream.concat(
+    Stream.fromEffect(Deferred.await(pending)),
+    Stream.fromEffect(Deferred.await(confirmed)),
+  );
+  const adapter = makeCapturingCodexAdapter(Ref.makeUnsafe<ReadonlyArray<CapturedTurn>>([]), {
+    modelSelection,
+    response: "Done",
+    holdTurn: Effect.asVoid(Deferred.await(confirmed)),
+  });
+  const layer = makeLayer({
+    runEffectWorker: true,
+    adapters: [
+      {
+        ...adapter,
+        openSession: (input) =>
+          adapter.openSession(input).pipe(
+            Effect.map((session) => ({
+              ...session,
+              events: session.events.pipe(
+                Stream.flatMap((event) =>
+                  event.type === "provider_turn.updated" && event.providerTurn.status === "running"
+                    ? Stream.concat(Stream.succeed(event), steerEvents)
+                    : Stream.succeed(event),
+                ),
+              ),
+            })),
+          ),
+      },
+    ],
+  });
+
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("settle-steer:create"),
+      threadId,
+      projectId,
+      title: "Settle steer",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      initialMessage: {
+        messageId: MessageId.make("settle-steer:first"),
+        text: "Start",
+        attachments: [],
+      },
+    });
+    yield* orchestrator
+      .streamStoredEventsFrom({
+        threadId,
+        afterSequence: 0,
+        eventType: "provider-turn.updated",
+      })
+      .pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "provider-turn.updated" && event.payload.status === "running",
+        ),
+        Stream.runHead,
+      );
+    const send = threads.sendToThread({
+      projectId,
+      threadId,
+      commandId: CommandId.make("settle-steer:send"),
+      messageId: MessageId.make("settle-steer:send"),
+      text: "Keep it brief",
+      attachments: [],
+      mode: "steer",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const { run, message, delivery, read } = yield* send;
+    expect(delivery).toBe("steered");
+    expect(read).toBe(false);
+    const steer = {
+      type: "steer.updated",
+      driver,
+      threadId,
+      runId: run.id,
+      messageId: message.id,
+    } as const;
+    yield* Deferred.succeed(pending, { ...steer, status: "pending" });
+    yield* orchestrator
+      .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "turn-item.updated" })
+      .pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "turn-item.updated" &&
+            event.payload.type === "user_message" &&
+            event.payload.status === "pending" &&
+            event.payload.messageId === message.id,
+        ),
+        Stream.runHead,
+      );
+
+    yield* TestClock.adjust("1 second");
+    const settlement = yield* threads
+      .settleAfterRun({ projectId, threadId, runId: run.id })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.succeed(confirmed, {
+      ...steer,
+      status: outcome === "cancelled" ? "cancelled" : "completed",
+      ...(outcome === "read at the next prompt" ? { atPromptStart: true } : {}),
+    });
+    yield* Fiber.join(settlement);
+    const after = yield* orchestrator.getThreadProjection(threadId);
+    expect(after.thread.settledAt !== null).toBe(settles);
+    const replay = yield* send;
+    expect(replay.dispatch.replayed).toBe(true);
+    expect(replay.read).toBe(outcome !== "cancelled");
   }).pipe(Effect.provide(layer));
 });
 
