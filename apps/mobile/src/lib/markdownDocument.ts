@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
   absoluteFilePathMatches,
-  inlineCodeFilePathCandidate,
+  isInlineCodeFileLink,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
@@ -334,11 +334,6 @@ export function withReferenceDefinitions(
 
 // Start only at the beginning of a backtick run to avoid retrying every suffix.
 const INLINE_CODE_SPAN = /(?<!`)`+([^`\r\n]+)`+/g;
-
-// The native regex stops at whitespace; the shared classifier decides paths with spaces.
-function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
-  return fileLink.test(code) || (/\s/.test(code) && inlineCodeFilePathCandidate(code) !== null);
-}
 
 export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
   return transformNativeMarkdown(markdown, fileLink, false);
