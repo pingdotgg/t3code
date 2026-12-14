@@ -6191,7 +6191,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }
     const addSparse = yield* gitAtLeast(cwd, 34);
-    yield* executeGit(
+    const added = yield* executeGit(
       "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.addUntracked",
       cwd,
       [
@@ -6209,8 +6209,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--pathspec-from-file=-",
         "--pathspec-file-nul",
       ],
-      { env, stdin: `${pathsToAdd.join("\0")}\0` },
+      { env, stdin: `${pathsToAdd.join("\0")}\0`, allowNonZeroExit: true },
     );
+    // One listed path that vanished or became ignored since ls-files fails the whole add.
+    if (added.exitCode !== 0) {
+      return { unavailable: "Untracked files changed while they were being counted." };
+    }
     return { env, omitted };
   });
 
@@ -6298,6 +6302,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ),
       }),
     );
+    if ("unavailable" in index) return index;
     if (index.omitted && !allowPartial)
       return { unavailable: "Untracked files are too large to count." };
     return index;
