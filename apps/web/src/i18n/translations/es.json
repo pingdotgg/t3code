@@ -23507,37 +23507,37 @@
   "f98a3eced4876b0c": "Ocio y vida",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monograma",
-  "d5c68a9b96b03198": [
+  "d181b3bad4079daa": [
     [
       "count",
       "plural",
       {
-        "one": ["Envió ", ["count"], " informe de comentarios de T3"],
-        "other": ["Envió ", ["count"], " informes de comentarios de T3"]
+        "one": ["Redactó ", ["count"], " informe de comentarios de T3"],
+        "other": ["Redactó ", ["count"], " informes de comentarios de T3"]
       }
     ]
   ],
-  "8b5f34304f6fdbd5": [
+  "e7c9da1231bedb7a": [
     [
       "count",
       "plural",
       {
-        "one": ["Intentó enviar ", ["count"], " informe de comentarios de T3"],
-        "other": ["Intentó enviar ", ["count"], " informes de comentarios de T3"]
+        "one": ["Intentó redactar ", ["count"], " informe de comentarios de T3"],
+        "other": ["Intentó redactar ", ["count"], " informes de comentarios de T3"]
       }
     ]
   ],
-  "f343c7a61adeae91": [
+  "99d5c1ebf7b55fa5": [
     [
       "status",
       "select",
       {
-        "completed": "Envió comentarios de T3",
-        "declined": "Se rechazó enviar comentarios de T3",
-        "failed": "No se pudieron enviar comentarios de T3",
-        "inProgress": "Enviando comentarios de T3",
-        "other": "Enviando comentarios de T3",
-        "stopped": "Se dejó de enviar comentarios de T3"
+        "completed": "Redactó comentarios de T3",
+        "declined": "Se rechazó redactar comentarios de T3",
+        "failed": "No se pudieron redactar comentarios de T3",
+        "inProgress": "Redactando comentarios de T3",
+        "other": "Redactando comentarios de T3",
+        "stopped": "Se dejó de redactar comentarios de T3"
       }
     ]
   ],

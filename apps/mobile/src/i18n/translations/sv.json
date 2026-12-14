@@ -14075,37 +14075,37 @@
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "3b2d9ef9d4799c03": "Öppna trådar",
   "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet.",
-  "d5c68a9b96b03198": [
+  "d181b3bad4079daa": [
     [
       "count",
       "plural",
       {
-        "one": ["Skickade ", ["count"], " T3-feedbackrapport"],
-        "other": ["Skickade ", ["count"], " T3-feedbackrapporter"]
+        "one": ["Skrev ", ["count"], " T3-feedbackrapport"],
+        "other": ["Skrev ", ["count"], " T3-feedbackrapporter"]
       }
     ]
   ],
-  "8b5f34304f6fdbd5": [
+  "e7c9da1231bedb7a": [
     [
       "count",
       "plural",
       {
-        "one": ["Försökte skicka ", ["count"], " T3-feedbackrapport"],
-        "other": ["Försökte skicka ", ["count"], " T3-feedbackrapporter"]
+        "one": ["Försökte skriva ", ["count"], " T3-feedbackrapport"],
+        "other": ["Försökte skriva ", ["count"], " T3-feedbackrapporter"]
       }
     ]
   ],
-  "f343c7a61adeae91": [
+  "99d5c1ebf7b55fa5": [
     [
       "status",
       "select",
       {
-        "completed": "Skickade T3-feedback",
-        "declined": "Avböjde att skicka T3-feedback",
-        "failed": "Kunde inte skicka T3-feedback",
-        "inProgress": "Skickar T3-feedback",
-        "other": "Skickar T3-feedback",
-        "stopped": "Slutade skicka T3-feedback"
+        "completed": "Skrev T3-feedback",
+        "declined": "Avböjde att skriva T3-feedback",
+        "failed": "Kunde inte skriva T3-feedback",
+        "inProgress": "Skriver T3-feedback",
+        "other": "Skriver T3-feedback",
+        "stopped": "Slutade skriva T3-feedback"
       }
     ]
   ],

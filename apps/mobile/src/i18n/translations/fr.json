@@ -14263,37 +14263,37 @@
   "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
   "3b2d9ef9d4799c03": "Ouverture des fils",
   "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin.",
-  "d5c68a9b96b03198": [
+  "d181b3bad4079daa": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " rapport de retour T3 envoyé"],
-        "other": [["count"], " rapports de retour T3 envoyés"]
+        "one": [["count"], " rapport de retour T3 rédigé"],
+        "other": [["count"], " rapports de retour T3 rédigés"]
       }
     ]
   ],
-  "8b5f34304f6fdbd5": [
+  "e7c9da1231bedb7a": [
     [
       "count",
       "plural",
       {
-        "one": ["Tentative d’envoi de ", ["count"], " rapport de retour T3"],
-        "other": ["Tentative d’envoi de ", ["count"], " rapports de retour T3"]
+        "one": ["Tentative de rédaction de ", ["count"], " rapport de retour T3"],
+        "other": ["Tentative de rédaction de ", ["count"], " rapports de retour T3"]
       }
     ]
   ],
-  "f343c7a61adeae91": [
+  "99d5c1ebf7b55fa5": [
     [
       "status",
       "select",
       {
-        "completed": "Retour T3 envoyé",
-        "declined": "Refus d’envoyer un retour T3",
-        "failed": "Impossible d’envoyer un retour T3",
-        "inProgress": "Envoi d’un retour T3",
-        "other": "Envoi d’un retour T3",
-        "stopped": "Arrêt de l’envoi d’un retour T3"
+        "completed": "Retour T3 rédigé",
+        "declined": "Refus de rédiger un retour T3",
+        "failed": "Impossible de rédiger un retour T3",
+        "inProgress": "Rédaction d’un retour T3",
+        "other": "Rédaction d’un retour T3",
+        "stopped": "Arrêt de la rédaction d’un retour T3"
       }
     ]
   ],

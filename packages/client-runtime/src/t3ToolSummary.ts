@@ -1159,6 +1159,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    // In on-request mode the user still decides whether to send, so this says "wrote", not "sent".
     case "feedback": {
       const count = selected.length;
       label = done
@@ -1166,8 +1167,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Sent ${{ count }} T3 feedback report`,
-                other: part`Sent ${{ count }} T3 feedback reports`,
+                one: part`Wrote ${{ count }} T3 feedback report`,
+                other: part`Wrote ${{ count }} T3 feedback reports`,
               },
             )}`,
           )
@@ -1175,8 +1176,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Tried to send ${{ count }} T3 feedback report`,
-                other: part`Tried to send ${{ count }} T3 feedback reports`,
+                one: part`Tried to write ${{ count }} T3 feedback report`,
+                other: part`Tried to write ${{ count }} T3 feedback reports`,
               },
             )}`,
           );

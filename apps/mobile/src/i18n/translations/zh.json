@@ -13057,19 +13057,19 @@
   "025dcc42eb22e58a": "在你的最后一条消息处打开线程",
   "3b2d9ef9d4799c03": "打开线程",
   "a4b4399b75cd2179": "将你最后发送的消息显示在顶部、回复显示在其下方，而不是跳到末尾。",
-  "d5c68a9b96b03198": [["count", "plural", { "other": ["已发送 ", ["count"], " 份 T3 反馈"] }]],
-  "8b5f34304f6fdbd5": [["count", "plural", { "other": ["尝试发送 ", ["count"], " 份 T3 反馈"] }]],
-  "f343c7a61adeae91": [
+  "d181b3bad4079daa": [["count", "plural", { "other": ["已撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "e7c9da1231bedb7a": [["count", "plural", { "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "99d5c1ebf7b55fa5": [
     [
       "status",
       "select",
       {
-        "completed": "已发送 T3 反馈",
-        "declined": "已拒绝发送 T3 反馈",
-        "failed": "发送 T3 反馈失败",
-        "inProgress": "正在发送 T3 反馈",
-        "other": "正在发送 T3 反馈",
-        "stopped": "已停止发送 T3 反馈"
+        "completed": "已撰写 T3 反馈",
+        "declined": "已拒绝撰写 T3 反馈",
+        "failed": "撰写 T3 反馈失败",
+        "inProgress": "正在撰写 T3 反馈",
+        "other": "正在撰写 T3 反馈",
+        "stopped": "已停止撰写 T3 反馈"
       }
     ]
   ],

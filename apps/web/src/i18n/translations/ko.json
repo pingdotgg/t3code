@@ -22295,21 +22295,19 @@
   "f98a3eced4876b0c": "취미와 생활",
   "99787fcc8906b220": "이모지",
   "9f218771174cc38d": "모노그램",
-  "d5c68a9b96b03198": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건을 보냄"] }]],
-  "8b5f34304f6fdbd5": [
-    ["count", "plural", { "other": ["T3 피드백 ", ["count"], "건 보내기 시도"] }]
-  ],
-  "f343c7a61adeae91": [
+  "d181b3bad4079daa": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건을 작성함"] }]],
+  "e7c9da1231bedb7a": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건 작성 시도"] }]],
+  "99d5c1ebf7b55fa5": [
     [
       "status",
       "select",
       {
-        "completed": "T3 피드백 보내기 완료",
-        "declined": "T3 피드백 보내기 거부됨",
-        "failed": "T3 피드백 보내기 실패",
-        "inProgress": "T3 피드백 보내기 중",
-        "other": "T3 피드백 보내기 중",
-        "stopped": "T3 피드백 보내기 중지됨"
+        "completed": "T3 피드백 작성 완료",
+        "declined": "T3 피드백 작성 거부됨",
+        "failed": "T3 피드백 작성 실패",
+        "inProgress": "T3 피드백 작성 중",
+        "other": "T3 피드백 작성 중",
+        "stopped": "T3 피드백 작성 중지됨"
       }
     ]
   ],

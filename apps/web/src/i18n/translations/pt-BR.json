@@ -23516,37 +23516,37 @@
   "f98a3eced4876b0c": "Lazer e vida",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monograma",
-  "d5c68a9b96b03198": [
+  "d181b3bad4079daa": [
     [
       "count",
       "plural",
       {
-        "one": ["Enviou ", ["count"], " relatório de feedback do T3"],
-        "other": ["Enviou ", ["count"], " relatórios de feedback do T3"]
+        "one": ["Escreveu ", ["count"], " relatório de feedback do T3"],
+        "other": ["Escreveu ", ["count"], " relatórios de feedback do T3"]
       }
     ]
   ],
-  "8b5f34304f6fdbd5": [
+  "e7c9da1231bedb7a": [
     [
       "count",
       "plural",
       {
-        "one": ["Tentou enviar ", ["count"], " relatório de feedback do T3"],
-        "other": ["Tentou enviar ", ["count"], " relatórios de feedback do T3"]
+        "one": ["Tentou escrever ", ["count"], " relatório de feedback do T3"],
+        "other": ["Tentou escrever ", ["count"], " relatórios de feedback do T3"]
       }
     ]
   ],
-  "f343c7a61adeae91": [
+  "99d5c1ebf7b55fa5": [
     [
       "status",
       "select",
       {
-        "completed": "Enviou feedback do T3",
-        "declined": "Recusou-se a enviar feedback do T3",
-        "failed": "Falha ao enviar feedback do T3",
-        "inProgress": "Enviando feedback do T3",
-        "other": "Enviando feedback do T3",
-        "stopped": "Parou de enviar feedback do T3"
+        "completed": "Escreveu feedback do T3",
+        "declined": "Recusou-se a escrever feedback do T3",
+        "failed": "Falha ao escrever feedback do T3",
+        "inProgress": "Escrevendo feedback do T3",
+        "other": "Escrevendo feedback do T3",
+        "stopped": "Parou de escrever feedback do T3"
       }
     ]
   ],

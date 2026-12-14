@@ -14255,37 +14255,37 @@
   "025dcc42eb22e58a": "Threads bei deiner letzten Nachricht öffnen",
   "3b2d9ef9d4799c03": "Threads öffnen",
   "a4b4399b75cd2179": "Zeigt deine letzte Nachricht oben und die Antwort darunter, statt ans Ende zu springen.",
-  "d5c68a9b96b03198": [
+  "d181b3bad4079daa": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " T3-Feedbackbericht gesendet"],
-        "other": [["count"], " T3-Feedbackberichte gesendet"]
+        "one": [["count"], " T3-Feedbackbericht verfasst"],
+        "other": [["count"], " T3-Feedbackberichte verfasst"]
       }
     ]
   ],
-  "8b5f34304f6fdbd5": [
+  "e7c9da1231bedb7a": [
     [
       "count",
       "plural",
       {
-        "one": ["Versucht, ", ["count"], " T3-Feedbackbericht zu senden"],
-        "other": ["Versucht, ", ["count"], " T3-Feedbackberichte zu senden"]
+        "one": ["Versucht, ", ["count"], " T3-Feedbackbericht zu verfassen"],
+        "other": ["Versucht, ", ["count"], " T3-Feedbackberichte zu verfassen"]
       }
     ]
   ],
-  "f343c7a61adeae91": [
+  "99d5c1ebf7b55fa5": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Feedback gesendet",
-        "declined": "Senden von T3-Feedback abgelehnt",
-        "failed": "T3-Feedback konnte nicht gesendet werden",
-        "inProgress": "T3-Feedback wird gesendet",
-        "other": "T3-Feedback wird gesendet",
-        "stopped": "Senden von T3-Feedback abgebrochen"
+        "completed": "T3-Feedback verfasst",
+        "declined": "Verfassen von T3-Feedback abgelehnt",
+        "failed": "T3-Feedback konnte nicht verfasst werden",
+        "inProgress": "T3-Feedback wird verfasst",
+        "other": "T3-Feedback wird verfasst",
+        "stopped": "Verfassen von T3-Feedback abgebrochen"
       }
     ]
   ],
