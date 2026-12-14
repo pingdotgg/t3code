@@ -97,8 +97,8 @@ export class PreviewAutomationBroker extends Context.Service<
       options?: PreviewAutomationConnectOptions,
     ) => Effect.Effect<Stream.Stream<PreviewAutomationStreamEvent>>;
     readonly focusHost: (host: PreviewAutomationHostFocus) => Effect.Effect<void>;
-    /** What a browser of the user's says of the tabs they handed over; each call replaces the last. */
-    readonly setHandedTabs: (
+    /** What a browser of the user's says of its agent tabs and handed tabs; each call replaces the last. */
+    readonly setTabs: (
       host: Pick<PreviewAutomationHostFocus, "clientId" | "connectionId">,
       tabs: ReadonlyArray<ExternalBrowserTabSummary>,
     ) => Effect.Effect<void>;
@@ -108,8 +108,8 @@ export class PreviewAutomationBroker extends Context.Service<
       ReadonlyArray<
         ExternalBrowserHost & {
           readonly clientId: string;
-          /** The user's own tabs there that they handed to an agent. */
-          readonly handedTabs: ReadonlyArray<ExternalBrowserTabSummary>;
+          /** Threads' tabs there, and the user's own tabs they handed to an agent. */
+          readonly tabs: ReadonlyArray<ExternalBrowserTabSummary>;
           /** False for a browser that takes no agent work, such as one that cannot open a tab. */
           readonly canOpen: boolean;
         }
@@ -149,7 +149,7 @@ interface ClientConnection {
   readonly focused: boolean;
   readonly preferred: boolean;
   readonly external?: ExternalBrowserHost;
-  readonly handedTabs: ReadonlyArray<ExternalBrowserTabSummary>;
+  readonly tabs: ReadonlyArray<ExternalBrowserTabSummary>;
   readonly liveTabs: NonNullable<PreviewAutomationHostFocus["liveTabs"]>;
   readonly focusOrder: number;
   readonly queue: Queue.Queue<PreviewAutomationStreamEvent, Cause.Done>;
@@ -573,7 +573,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       preferred: options?.preferred ?? false,
       ...(options?.external === undefined ? {} : { external: options.external }),
       liveTabs: [],
-      handedTabs: [],
+      tabs: [],
       focusOrder: 0,
       queue,
     };
@@ -637,18 +637,15 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     });
   });
 
-  const setHandedTabs: PreviewAutomationBroker["Service"]["setHandedTabs"] = Effect.fn(
-    "PreviewAutomationBroker.setHandedTabs",
+  const setTabs: PreviewAutomationBroker["Service"]["setTabs"] = Effect.fn(
+    "PreviewAutomationBroker.setTabs",
   )(function* (host, tabs) {
     yield* SynchronizedRef.update(state, (current) => {
       const known = current.clients.get(host.clientId);
       if (known?.connectionId !== host.connectionId) return current;
       return {
         ...current,
-        clients: new Map(current.clients).set(host.clientId, {
-          ...known,
-          handedTabs: tabs.filter((tab) => tab.handedOver),
-        }),
+        clients: new Map(current.clients).set(host.clientId, { ...known, tabs }),
       };
     });
   });
@@ -663,7 +660,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             {
               clientId: host.clientId,
               canOpen: supportsOperation(host, "open"),
-              handedTabs: host.handedTabs,
+              tabs: host.tabs,
               ...host.external,
             },
           ]
@@ -807,12 +804,22 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       ] as const;
     });
     if (!route) {
+      const named =
+        input.browserHostId === undefined
+          ? undefined
+          : (yield* SynchronizedRef.get(state)).clients.get(input.browserHostId);
+      // A connected browser that lacks the operation will not gain it; only a missing one may return.
+      const unsupportedBy =
+        named?.environmentId === input.scope.environmentId
+          ? named.external?.browserName
+          : undefined;
       return yield* new PreviewAutomationNoAvailableHostError({
         operation: input.operation,
         environmentId: input.scope.environmentId,
         threadId: input.scope.thread.threadId,
         providerSessionId: input.scope.thread.providerSessionId,
         providerInstanceId: input.scope.thread.providerInstanceId,
+        ...(unsupportedBy === undefined ? {} : { unsupportedBy }),
       });
     }
     const { connection, requestId, requestContext, requestSequence } = route;
@@ -936,7 +943,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   return PreviewAutomationBroker.of({
     connect,
     focusHost,
-    setHandedTabs,
+    setTabs,
     listExternalHosts,
     bindThread,
     unbindHosts,

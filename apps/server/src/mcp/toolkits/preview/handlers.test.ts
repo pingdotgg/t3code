@@ -165,8 +165,9 @@ const connectRecordingHost = Effect.fn(function* (
   clientId: string,
   options: PreviewAutomationBroker.PreviewAutomationConnectOptions = {},
   beforeResponding: Effect.Effect<void> = Effect.void,
-  /** Tabs of the user's own that the browser says they handed over, by the thread that took each. */
-  handedTabs: Readonly<Record<string, string | null>> = {},
+  /** Tabs the browser reports, by the thread that has each; handed over by the user unless `handedOver` is false. */
+  tabs: Readonly<Record<string, string | null>> = {},
+  handedOver = true,
 ) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -176,7 +177,7 @@ const connectRecordingHost = Effect.fn(function* (
     {
       clientId,
       environmentId: scope.environmentId,
-      supportedOperations: [...PREVIEW_AUTOMATION_V1_OPERATIONS, "handoff"],
+      supportedOperations: [...PREVIEW_AUTOMATION_V1_OPERATIONS, "handoff", "close"],
     },
     options,
   );
@@ -202,12 +203,12 @@ const connectRecordingHost = Effect.fn(function* (
     );
   }).pipe(Effect.forkScoped);
   const connectionId = yield* Deferred.await(connected);
-  yield* broker.setHandedTabs(
+  yield* broker.setTabs(
     { clientId, connectionId },
-    Object.entries(handedTabs).map(([tabId, owner]) => ({
+    Object.entries(tabs).map(([tabId, owner]) => ({
       tabId: PreviewTabId.make(tabId),
       threadId: owner === null ? null : ThreadId.make(owner),
-      handedOver: true,
+      handedOver,
       url: "https://shop.example/cart",
       title: "Cart",
       active: true,
@@ -217,16 +218,16 @@ const connectRecordingHost = Effect.fn(function* (
   return requests;
 });
 
-const externalBrowser = (label: string) =>
+const externalBrowser = (label: string, browserName = "Chrome") =>
   ({
-    external: { label, browserName: "Chrome", os: "mac", loopbackShared: false },
+    external: { label, browserName, os: "mac", loopbackShared: false },
   }) satisfies PreviewAutomationBroker.PreviewAutomationConnectOptions;
 
 const operations = (requests: ReadonlyArray<PreviewAutomationRequest>) =>
   requests.map((request) => request.operation);
 
 const callTool = Effect.fn(function* (
-  name: "preview_open" | "preview_navigate" | "preview_status" | "preview_act",
+  name: "preview_open" | "preview_navigate" | "preview_status" | "preview_act" | "preview_resize",
   input: object,
 ) {
   const toolkit = yield* PreviewStandardToolkit.pipe(
@@ -303,6 +304,56 @@ it.effect(
       );
       yield* callTool("preview_open", { url, browserHostId: "chrome-slow" });
       expect(yield* broker.getThreadBinding(threadId)).toBe("builtin");
+    }).pipe(withThreadRun({})),
+);
+
+it.effect(
+  "a thread keeps every tab it opened across the user's browsers, and hears which operations one lacks",
+  () =>
+    Effect.gen(function* () {
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      yield* connectRecordingHost("client-1");
+      const chrome = yield* connectRecordingHost(
+        "chrome-mac",
+        externalBrowser("Chrome on Mac"),
+        Effect.void,
+        { "ext:chrome-mac": "thread-1" },
+        false,
+      );
+      const firefox = yield* connectRecordingHost(
+        "firefox-mac",
+        externalBrowser("Firefox on Mac", "Firefox"),
+        Effect.void,
+        { "ext:firefox-mac": "thread-1" },
+        false,
+      );
+      const url = "https://example.com";
+      yield* callTool("preview_open", { url, browserHostId: "chrome-mac" });
+      yield* callTool("preview_open", { url, browserHostId: "firefox-mac" });
+      expect(yield* broker.getThreadBinding(threadId)).toBe("firefox-mac");
+
+      // The binding moved to Firefox, and the Chrome tab is still reached, and closed, by its id.
+      yield* callTool("preview_act", {
+        tabId: "ext:chrome-mac",
+        action: "press",
+        key: "Enter",
+        close: true,
+      });
+      expect(operations(chrome)).toEqual(["open", "press", "close"]);
+      expect(chrome[2]?.tabId).toBe("ext:chrome-mac");
+      expect(operations(firefox)).toEqual(["open"]);
+      expect(yield* callTool("preview_status", {})).toMatchObject({
+        externalHosts: [
+          { clientId: "chrome-mac", tabs: [{ tabId: "ext:chrome-mac" }] },
+          { clientId: "firefox-mac", tabs: [{ tabId: "ext:firefox-mac" }] },
+        ],
+      });
+
+      // A connected browser without the operation says so instead of asking for a retry.
+      const unsupported = yield* callTool("preview_resize", { mode: "fill" }).pipe(Effect.flip);
+      expect(unsupported.message).toContain("Firefox does not support resize");
+      expect(unsupported.message).toContain('browserHostId="builtin"');
+      expect(unsupported.message).not.toContain("reconnecting");
     }).pipe(withThreadRun({})),
 );
 

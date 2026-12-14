@@ -488,7 +488,7 @@ const make = Effect.gen(function* () {
             ? new Map(connected).set(next.clientId, next)
             : connected,
         );
-        yield* broker.setHandedTabs(next, next.tabs);
+        yield* broker.setTabs(next, next.tabs);
         yield* watchTabs(next.tabs);
       });
 

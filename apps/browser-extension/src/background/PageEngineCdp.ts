@@ -1,4 +1,10 @@
-import type { PreviewAutomationOperation } from "@t3tools/contracts";
+import type {
+  PreviewAutomationConsoleEntry,
+  PreviewAutomationNetworkEntry,
+  PreviewAutomationOperation,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -14,6 +20,7 @@ import * as Base64 from "effect/encoding/Base64";
 import { pageAgent, type PageResult } from "./pageAgent.ts";
 import {
   AutomationFailure,
+  DIAGNOSTIC_TEXT_LIMIT,
   executionFailure,
   fromApiError,
   fromPageResult,
@@ -24,15 +31,17 @@ import {
   type PageDialog,
   PageEngine,
   type PageTarget,
+  pushBounded,
   SCRIPTED_OPERATIONS,
   toScreenshot,
+  withoutDataPayload,
 } from "./PageEngine.ts";
 import { call, type DebuggerTarget, listen, type WebExtensionApi } from "./WebExtension.ts";
 
 const OPERATIONS: ReadonlyArray<PreviewAutomationOperation> = [
   ...SCRIPTED_OPERATIONS,
   "setColorScheme",
-  "dialog",
+  "resize",
 ];
 
 // The browser shows a "being debugged" bar on every tab while a debugger is attached, so an
@@ -106,6 +115,50 @@ interface ScreencastFrame {
 
 const MOUSE_BUTTONS = { left: 1, right: 2, middle: 4 } as const;
 
+/** A request the page sent and the browser has not finished, by the protocol's request id. */
+interface PendingRequest {
+  readonly url: string;
+  readonly method: string;
+  readonly resourceType: string;
+  /** Seconds, on the protocol's monotonic clock. */
+  readonly startedAt: number;
+  /** Milliseconds since the epoch at `startedAt`. */
+  readonly wallMs: number;
+  /** Once a response came: the entry, so its end or failure lands on it. */
+  entry?: Mutable<PreviewAutomationNetworkEntry>;
+}
+
+type Mutable<A> = { -readonly [K in keyof A]: A[K] };
+
+// A page that never finishes its requests, as one that streams, does not grow this unbounded.
+const PENDING_LIMIT = 500;
+
+/** What a tab's pages logged and loaded while the debugger was attached to it. */
+interface TabLog {
+  readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
+  readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
+  readonly pending: Map<string, PendingRequest>;
+  /** When the debugger last let go: what the browser replays from before then is kept already. */
+  detachedAtMs?: number;
+}
+
+interface RemoteObject {
+  readonly type?: string;
+  readonly value?: unknown;
+  readonly unserializableValue?: string;
+  readonly description?: string;
+}
+
+const remoteText = (argument: RemoteObject) => {
+  if (typeof argument.value === "string") return argument.value;
+  if (argument.value !== undefined) return JSON.stringify(argument.value) ?? String(argument.value);
+  return argument.unserializableValue ?? argument.description ?? argument.type ?? "";
+};
+
+// The browser's own messages quote a `data:` URL whole; everything from the first one goes.
+const withoutDataUrls = (text: string) =>
+  text.replace(/(?<![a-z\d])data:[^,;]*[,;][\s\S]*/i, withoutDataPayload);
+
 interface EvaluateResult {
   readonly result?: { readonly value?: unknown };
   readonly exceptionDetails?: {
@@ -132,8 +185,25 @@ export const layer = (
       >();
       /** Tabs being watched, with the pictures the browser sent and nobody has taken yet. */
       const screencasts = new Map<number, Queue.Queue<ScreencastFrame, AutomationFailure>>();
-      /** Tabs whose emulated colour scheme lasts only while the debugger stays attached. */
-      const pinned = new Map<number, Scope.Closeable>();
+      /**
+       * Tabs whose emulated colour scheme, or viewport, lasts only while the debugger stays
+       * attached, so each holds the attachment.
+       */
+      const colorSchemes = new Map<number, Scope.Closeable>();
+      const viewports = new Map<number, Scope.Closeable>();
+      /**
+       * Each agent tab's console and network, kept across detaching. Nothing is seen while the
+       * debugger is detached; on attaching again the browser replays the console messages it
+       * kept for the page, and those from before the detach are dropped as already kept.
+       */
+      const logs = new Map<number, TabLog>();
+      const logOf = (tabId: number) => {
+        const known = logs.get(tabId);
+        if (known !== undefined) return known;
+        const created: TabLog = { consoleEntries: [], networkEntries: [], pending: new Map() };
+        logs.set(tabId, created);
+        return created;
+      };
 
       const command = (tabId: number, method: string, params?: object) =>
         call(`debugger ${method}`, () => debuggerApi.sendCommand({ tabId }, method, params));
@@ -149,6 +219,14 @@ export const layer = (
               ),
           ),
           Effect.andThen(command(tabId, "Page.enable")),
+          // Diagnostics only: a tab that cannot report them is still driven.
+          Effect.andThen(
+            Effect.forEach(
+              ["Runtime.enable", "Network.enable", "Log.enable"],
+              (method) => command(tabId, method).pipe(Effect.ignore),
+              { discard: true },
+            ),
+          ),
           Effect.mapError(
             (error) =>
               new AutomationFailure({
@@ -161,11 +239,16 @@ export const layer = (
       const attached = yield* RcMap.make({
         lookup: (tabId: number) =>
           Effect.acquireRelease(attach(tabId), () =>
-            // Detached, the browser no longer says when a dialog closes.
-            Effect.sync(() => dialogs.delete(tabId)).pipe(
-              Effect.andThen(call("debugger.detach", () => debuggerApi.detach({ tabId }))),
-              Effect.ignore,
-            ),
+            Effect.gen(function* () {
+              // Detached, the browser no longer says when a dialog closes, or a request ends.
+              dialogs.delete(tabId);
+              const log = logs.get(tabId);
+              if (log !== undefined) {
+                log.pending.clear();
+                log.detachedAtMs = yield* Clock.currentTimeMillis;
+              }
+              yield* call("debugger.detach", () => debuggerApi.detach({ tabId }));
+            }).pipe(Effect.ignore),
           ),
         idleTimeToLive: IDLE_DETACH,
       });
@@ -182,11 +265,177 @@ export const layer = (
         if (open !== undefined) yield* Scope.close(open.hold, Exit.void);
       });
 
+      const pin = Effect.fnUntraced(function* (pins: Map<number, Scope.Closeable>, tabId: number) {
+        if (pins.has(tabId)) return;
+        const scope = yield* Scope.make();
+        pins.set(tabId, scope);
+        yield* RcMap.get(attached, tabId).pipe(
+          Scope.provide(scope),
+          Effect.tapError(() => unpin(pins, tabId)),
+        );
+      });
+
+      const unpin = Effect.fnUntraced(function* (
+        pins: Map<number, Scope.Closeable>,
+        tabId: number,
+      ) {
+        const scope = pins.get(tabId);
+        pins.delete(tabId);
+        if (scope !== undefined) yield* Scope.close(scope, Exit.void);
+      });
+
+      const isoAt = (ms: number) =>
+        DateTime.formatIso(DateTime.makeUnsafe(Number.isFinite(ms) ? ms : 0));
+
+      /** Keeps what a tab's page logged or loaded, from the protocol's events. */
+      const collect = (tabId: number, method: string, params: unknown): void => {
+        const event = (params ?? {}) as Record<string, unknown>;
+        const log = logOf(tabId);
+        const logged = (
+          level: string,
+          text: string,
+          timestamp: unknown,
+          source: string | undefined,
+        ) => {
+          const at = typeof timestamp === "number" ? timestamp : undefined;
+          if (at !== undefined && log.detachedAtMs !== undefined && at <= log.detachedAtMs) return;
+          pushBounded(log.consoleEntries, {
+            level,
+            text: text.slice(0, DIAGNOSTIC_TEXT_LIMIT),
+            timestamp: isoAt(at ?? 0),
+            ...(source === undefined ? {} : { source }),
+          });
+        };
+        switch (method) {
+          case "Runtime.consoleAPICalled": {
+            const args = Array.isArray(event.args) ? (event.args as Array<RemoteObject>) : [];
+            return logged(
+              typeof event.type === "string" ? event.type : "log",
+              args.map(remoteText).join(" "),
+              event.timestamp,
+              undefined,
+            );
+          }
+          case "Runtime.exceptionThrown": {
+            const details = (event.exceptionDetails ?? {}) as {
+              readonly text?: string;
+              readonly exception?: RemoteObject;
+            };
+            return logged(
+              "error",
+              details.exception?.description ?? details.text ?? "Uncaught exception",
+              event.timestamp,
+              "exception",
+            );
+          }
+          case "Log.entryAdded": {
+            const entry = (event.entry ?? {}) as {
+              readonly level?: string;
+              readonly text?: string;
+              readonly source?: string;
+              readonly timestamp?: number;
+            };
+            // Verbose entries are the browser's performance hints, many and seldom useful.
+            if (entry.level === "verbose") return;
+            return logged(
+              entry.level ?? "info",
+              withoutDataUrls(entry.text ?? ""),
+              entry.timestamp,
+              entry.source,
+            );
+          }
+          case "Network.requestWillBeSent": {
+            const requestId = event.requestId as string;
+            const request = (event.request ?? {}) as {
+              readonly url?: string;
+              readonly method?: string;
+            };
+            const redirect = event.redirectResponse as { readonly status?: number } | undefined;
+            const earlier = log.pending.get(requestId);
+            const startedAt = typeof event.timestamp === "number" ? event.timestamp : 0;
+            // A redirect reuses the request's id: the hop that ended is an entry of its own.
+            if (earlier !== undefined && redirect !== undefined && earlier.entry === undefined) {
+              pushBounded(log.networkEntries, {
+                url: earlier.url,
+                method: earlier.method,
+                status: redirect.status ?? null,
+                failed: false,
+                timestamp: isoAt(earlier.wallMs + (startedAt - earlier.startedAt) * 1000),
+                resourceType: earlier.resourceType,
+                durationMs: Math.round((startedAt - earlier.startedAt) * 1000),
+              });
+            }
+            log.pending.delete(requestId);
+            log.pending.set(requestId, {
+              url: withoutDataPayload(request.url ?? ""),
+              method: request.method ?? "GET",
+              resourceType: typeof event.type === "string" ? event.type.toLowerCase() : "other",
+              startedAt,
+              wallMs: typeof event.wallTime === "number" ? event.wallTime * 1000 : 0,
+            });
+            for (const oldest of log.pending.keys()) {
+              if (log.pending.size <= PENDING_LIMIT) break;
+              log.pending.delete(oldest);
+            }
+            return;
+          }
+          case "Network.responseReceived": {
+            const pending = log.pending.get(event.requestId as string);
+            if (pending === undefined || pending.entry !== undefined) return;
+            const response = (event.response ?? {}) as { readonly status?: number };
+            const at = typeof event.timestamp === "number" ? event.timestamp : pending.startedAt;
+            // Kept at its response, as the built-in browser keeps it: a stream may never end.
+            const entry: Mutable<PreviewAutomationNetworkEntry> = {
+              url: pending.url,
+              method: pending.method,
+              status: response.status ?? null,
+              failed: false,
+              timestamp: isoAt(pending.wallMs + (at - pending.startedAt) * 1000),
+              resourceType: pending.resourceType,
+              durationMs: Math.round((at - pending.startedAt) * 1000),
+            };
+            pending.entry = entry;
+            return pushBounded(log.networkEntries, entry);
+          }
+          case "Network.loadingFinished":
+          case "Network.loadingFailed": {
+            const requestId = event.requestId as string;
+            const pending = log.pending.get(requestId);
+            log.pending.delete(requestId);
+            if (pending === undefined) return;
+            const at = typeof event.timestamp === "number" ? event.timestamp : pending.startedAt;
+            const durationMs = Math.round((at - pending.startedAt) * 1000);
+            if (method === "Network.loadingFinished") {
+              if (pending.entry !== undefined) pending.entry.durationMs = durationMs;
+              return;
+            }
+            const errorText =
+              event.canceled === true ? "canceled" : String(event.errorText ?? "failed");
+            if (pending.entry !== undefined) {
+              pending.entry.failed = true;
+              pending.entry.errorText = errorText;
+              pending.entry.durationMs = durationMs;
+              return;
+            }
+            return pushBounded(log.networkEntries, {
+              url: pending.url,
+              method: pending.method,
+              status: null,
+              failed: true,
+              errorText,
+              timestamp: isoAt(pending.wallMs + durationMs),
+              resourceType: pending.resourceType,
+              durationMs,
+            });
+          }
+        }
+      };
+
       const forget = Effect.fnUntraced(function* (tabId: number) {
         yield* closeDialog(tabId);
-        const pin = pinned.get(tabId);
-        pinned.delete(tabId);
-        if (pin !== undefined) yield* Scope.close(pin, Exit.void);
+        logs.delete(tabId);
+        yield* unpin(colorSchemes, tabId);
+        yield* unpin(viewports, tabId);
         const screencast = screencasts.get(tabId);
         if (screencast !== undefined) {
           yield* Queue.fail(
@@ -217,7 +466,7 @@ export const layer = (
               });
             }
             if (method === "Page.javascriptDialogClosed") return yield* closeDialog(tabId);
-            if (method !== "Page.javascriptDialogOpening") return;
+            if (method !== "Page.javascriptDialogOpening") return collect(tabId, method, params);
             const opened = params as {
               readonly type?: string;
               readonly message?: string;
@@ -340,21 +589,44 @@ export const layer = (
         }),
         evaluate,
         setColorScheme: Effect.fnUntraced(function* (tabId, colorScheme) {
-          const pin = pinned.get(tabId);
           if (colorScheme === "system") {
-            pinned.delete(tabId);
             yield* send(tabId, "Emulation.setEmulatedMedia", { features: [] });
-            if (pin !== undefined) yield* Scope.close(pin, Exit.void);
-            return;
+            return yield* unpin(colorSchemes, tabId);
           }
-          if (pin === undefined) {
-            const scope = yield* Scope.make();
-            pinned.set(tabId, scope);
-            yield* RcMap.get(attached, tabId).pipe(Scope.provide(scope));
-          }
+          yield* pin(colorSchemes, tabId);
           yield* send(tabId, "Emulation.setEmulatedMedia", {
             features: [{ name: "prefers-color-scheme", value: colorScheme }],
           });
+        }),
+        // The page lays out at the size asked for; the window, and its tab, keep theirs.
+        resize: Effect.fnUntraced(function* (tabId, setting) {
+          if (setting._tag === "fill") {
+            // An override lasts only while attached, so a tab that holds none has none.
+            if (!viewports.has(tabId)) return;
+            yield* send(tabId, "Emulation.clearDeviceMetricsOverride");
+            return yield* unpin(viewports, tabId);
+          }
+          yield* pin(viewports, tabId);
+          yield* send(tabId, "Emulation.setDeviceMetricsOverride", {
+            width: setting.width,
+            height: setting.height,
+            // The display's own density, as the built-in browser keeps it.
+            deviceScaleFactor: 0,
+            mobile: false,
+          });
+        }),
+        // Attached now, a page loaded next has its requests seen from the first.
+        adopt: Effect.fnUntraced(function* (tabId) {
+          yield* RcMap.get(attached, tabId).pipe(Effect.scoped, Effect.ignore);
+        }),
+        // The browser shows its own dialogs to whoever has the tab.
+        prepare: Effect.fnUntraced(function* () {}),
+        diagnostics: Effect.fnUntraced(function* (page) {
+          const log = yield* Effect.sync(() => logs.get(page.tabId));
+          return {
+            consoleEntries: log?.consoleEntries.slice() ?? [],
+            networkEntries: log?.networkEntries.map((entry) => ({ ...entry })) ?? [],
+          };
         }),
         dialog: Effect.fn("PageEngine.dialog")((tabId) =>
           Effect.sync(() => Option.fromUndefinedOr(dialogs.get(tabId)?.dialog)),

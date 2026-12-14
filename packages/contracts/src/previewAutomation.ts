@@ -110,6 +110,12 @@ export const PreviewAutomationStatus = Schema.Struct({
         message: Schema.String,
         defaultValue: Schema.String,
         authChallengeId: Schema.optional(Schema.String),
+        answered: Schema.optional(
+          Schema.Struct({ accept: Schema.Boolean, promptText: Schema.optional(Schema.String) }),
+        ).annotate({
+          description:
+            "The page already got this answer and went on. Answering sets the reply to the next dialog; then repeat the action that showed it.",
+        }),
       }),
     ),
   ),
@@ -163,6 +169,16 @@ export const PreviewAutomationStatus = Schema.Struct({
             }),
           ),
         ),
+        /** This thread's tabs in this browser, each reachable by its `tabId`. */
+        tabs: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              tabId: PreviewTabId,
+              url: Schema.NullOr(Schema.String),
+              title: Schema.NullOr(Schema.String),
+            }),
+          ),
+        ),
       }),
     ),
   ),
@@ -192,7 +208,7 @@ export const PreviewAutomationOpenInput = Schema.Struct({
   }),
   browserHostId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).annotate({
     description:
-      "A `clientId` from `preview_status.externalHosts`: open in that browser of the user's. \"builtin\": T3's own preview. The thread keeps the choice.",
+      "A `clientId` from `preview_status.externalHosts`: open in that browser of the user's. \"builtin\": T3's own preview. Later calls without `tabId` go there; a `tabId` reaches its tab in any browser.",
   }),
   snapshot: Schema.optional(Schema.Boolean),
 }).check(
@@ -608,6 +624,8 @@ export const PreviewAutomationNetworkEntry = Schema.Struct({
   failed: Schema.Boolean,
   errorText: Schema.optional(Schema.String),
   timestamp: Schema.String,
+  resourceType: Schema.optional(Schema.String),
+  durationMs: Schema.optional(Schema.Number),
 });
 export type PreviewAutomationNetworkEntry = typeof PreviewAutomationNetworkEntry.Type;
 
@@ -906,9 +924,19 @@ export class PreviewAutomationNoAvailableHostError extends Schema.TaggedError<Pr
     tabId: Schema.optional(PreviewTabId),
     timeoutMs: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
     ...PreviewAutomationOptionalRemoteDiagnosticFields,
+    /** The browser of the user's that the call named: connected, but without this operation. */
+    unsupportedBy: Schema.optional(TrimmedNonEmptyString),
   },
 ) {
   override get message(): string {
+    if (this.unsupportedBy !== undefined) {
+      const builtin = (PREVIEW_AUTOMATION_SERVER_OPERATIONS as ReadonlyArray<string>).includes(
+        this.operation,
+      )
+        ? ` T3's built-in browser supports it: call preview_open with browserHostId="builtin", then pass that tabId.`
+        : "";
+      return `${this.unsupportedBy} does not support ${this.operation}; retrying will not help.${builtin}`;
+    }
     return `No preview automation host is available for ${this.operation} in environment ${this.environmentId}. The server-owned browser may be starting or reconnecting. Retry preview_status, then call preview_open if no tab is available. If it remains unavailable, report the browser connection failure.`;
   }
 }

@@ -1,10 +1,16 @@
+import { PreviewAutomationConsoleEntry, PreviewAutomationNetworkEntry } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Base64 from "effect/encoding/Base64";
 
 import { pageAgent, type PageCommand, type PageResult } from "./pageAgent.ts";
 import {
+  DIAGNOSTIC_LIMIT,
+  DIAGNOSTIC_TEXT_LIMIT,
+  DIAGNOSTIC_URL_LIMIT,
   executionFailure,
   fromApiError,
   fromPageResult,
@@ -13,12 +19,15 @@ import {
   LIVE_MAX_WIDTH,
   type LivePicture,
   movedFailure,
+  NO_DIAGNOSTICS,
   OPAQUE_ORIGIN,
+  type PageDiagnostics,
   PageEngine,
   type PageTarget,
   SCRIPTED_OPERATIONS,
   toScreenshot,
 } from "./PageEngine.ts";
+import { pageShim, type ShimCommand } from "./pageShim.ts";
 import { call, type WebExtensionApi } from "./WebExtension.ts";
 
 interface EvaluateOutcome {
@@ -28,23 +37,64 @@ interface EvaluateOutcome {
   readonly moved?: boolean;
 }
 
-// Runs in the page's own world, where the page's content security policy decides whether a
-// string may run as script. Self-contained, as `pageAgent` is.
-async function evaluateInPage(expression: string, origin: string): Promise<EvaluateOutcome> {
+/**
+ * Runs in the page's own world, where the page's content security policy decides whether a
+ * string may run as script. Self-contained, as `pageAgent` is. The value is the script's
+ * completion value, as the debugger protocol's is; only a script that does not parse as one,
+ * such as one with a top-level `await` or `return`, runs as the body of an async function.
+ */
+export async function evaluateInPage(
+  expression: string,
+  origin: string,
+  awaitPromise: boolean,
+): Promise<EvaluateOutcome> {
   if (location.origin !== origin) return { ok: false, moved: true };
+  const RAN = "__t3AgentEvalRan";
+  const host = globalThis as unknown as Record<string, unknown>;
+  const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+  const blockedByPolicy = (error: unknown) =>
+    error instanceof EvalError ||
+    /unsafe-eval|content security policy|blocked by csp/i.test(message(error));
   try {
-    const AsyncFunction = (async () => undefined).constructor as new (
-      body: string,
-    ) => () => Promise<unknown>;
-    let run: () => Promise<unknown>;
+    let value: unknown;
     try {
-      run = new AsyncFunction(`return (${expression}\n);`);
-    } catch {
-      run = new AsyncFunction(expression);
+      host[RAN] = false;
+      // Indirect, so it runs as a script of the page's own; the first statement marks that
+      // it ran, which tells a syntax error from one the script threw.
+      // oxlint-disable-next-line no-eval -- evaluate exists to run the agent's script
+      value = (0, eval)(`void (globalThis[${JSON.stringify(RAN)}] = true);${expression}`);
+    } catch (error) {
+      if (!(error instanceof SyntaxError) || host[RAN] === true) throw error;
+      const AsyncFunction = (async () => undefined).constructor as new (
+        body: string,
+      ) => () => Promise<unknown>;
+      let run: () => Promise<unknown>;
+      try {
+        run = new AsyncFunction(`return (${expression}\n);`);
+      } catch {
+        try {
+          run = new AsyncFunction(expression);
+        } catch {
+          throw error;
+        }
+      }
+      value = await run();
+    } finally {
+      delete host[RAN];
     }
-    return { ok: true, value: await run() };
+    if (awaitPromise) value = await value;
+    // As the debugger protocol returns a value: as JSON, so nothing the page holds goes along.
+    const json = value === undefined ? undefined : JSON.stringify(value);
+    return { ok: true, value: json === undefined ? null : (JSON.parse(json) as unknown) };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    if (blockedByPolicy(error)) {
+      return {
+        ok: false,
+        error:
+          "This page's content security policy does not let a script run from text here, so it cannot be evaluated in this browser.",
+      };
+    }
+    return { ok: false, error: message(error) };
   }
 }
 
@@ -82,6 +132,42 @@ const toLivePicture = (dataUrl: string) =>
     catch: (cause) => executionFailure(`The capture could not be read: ${String(cause)}`),
   });
 
+// What the page's world hands back is the page's to shape, so it is read as untrusted.
+const decodeDiagnostics = Schema.decodeUnknownOption(
+  Schema.Struct({
+    consoleEntries: Schema.Array(PreviewAutomationConsoleEntry),
+    networkEntries: Schema.Array(PreviewAutomationNetworkEntry),
+  }),
+);
+const decodeDialog = Schema.decodeUnknownOption(
+  Schema.Struct({
+    dialog: Schema.Struct({
+      type: Schema.String,
+      message: Schema.String,
+      defaultValue: Schema.String,
+      answered: Schema.Struct({
+        accept: Schema.Boolean,
+        promptText: Schema.optionalKey(Schema.String),
+      }),
+    }),
+  }),
+);
+
+const capped = (diagnostics: PageDiagnostics): PageDiagnostics => ({
+  consoleEntries: diagnostics.consoleEntries.slice(-DIAGNOSTIC_LIMIT).map((entry) => ({
+    ...entry,
+    text: entry.text.slice(0, DIAGNOSTIC_TEXT_LIMIT),
+  })),
+  networkEntries: diagnostics.networkEntries.slice(-DIAGNOSTIC_LIMIT).map((entry) => ({
+    ...entry,
+    url: entry.url.slice(0, DIAGNOSTIC_URL_LIMIT),
+  })),
+});
+
+// A page stuck on a native dialog the shim missed, as one shown while it loaded, answers no
+// script; nothing that only reads waits on it for long.
+const SHIM_TIMEOUT = "1 second";
+
 const unsupported = (what: string) =>
   Effect.fail(executionFailure(`This browser cannot ${what} for an extension.`));
 
@@ -106,6 +192,25 @@ export const layer = (api: WebExtensionApi) => {
     );
     return originOf(tab.url) === page.origin ? (tab.url ?? "") : undefined;
   });
+
+  /** Runs the shim in the tab's top document, or with `allFrames` in each of its frames. */
+  const shim = (tabId: number, command: ShimCommand, allFrames = false) =>
+    call("scripting.executeScript", () =>
+      api.scripting.executeScript({
+        target: { tabId, ...(allFrames ? { allFrames } : {}) },
+        world: "MAIN",
+        func: pageShim as (...args: Array<never>) => unknown,
+        args: [command],
+      }),
+    ).pipe(
+      Effect.map(([frame]) => frame?.result),
+      Effect.timeoutOption(SHIM_TIMEOUT),
+      Effect.map(Option.getOrUndefined),
+    );
+
+  // Each frame gets its own, so no frame of an agent tab blocks on a dialog either.
+  const install = (tabId: number, native: boolean) =>
+    shim(tabId, { kind: "install", native }, true).pipe(Effect.ignore);
 
   return Layer.succeed(PageEngine)(
     PageEngine.of({
@@ -136,13 +241,13 @@ export const layer = (api: WebExtensionApi) => {
         if (before === undefined || (yield* address(page)) !== before) return yield* movedFailure;
         return yield* toScreenshot(dataUrl.slice(dataUrl.indexOf(",") + 1), size);
       }),
-      evaluate: Effect.fnUntraced(function* (page, expression) {
+      evaluate: Effect.fnUntraced(function* (page, expression, awaitPromise) {
         const [frame] = yield* call("scripting.executeScript", () =>
           api.scripting.executeScript({
             target: { tabId: page.tabId },
             world: "MAIN",
             func: evaluateInPage as (...args: Array<never>) => unknown,
-            args: [expression, page.origin],
+            args: [expression, page.origin, awaitPromise],
           }),
         ).pipe(Effect.mapError(fromApiError));
         const outcome = frame?.result as EvaluateOutcome | undefined;
@@ -154,11 +259,42 @@ export const layer = (api: WebExtensionApi) => {
       setColorScheme: Effect.fnUntraced(function* () {
         return yield* unsupported("emulate a colour scheme");
       }),
-      dialog: Effect.fnUntraced(function* () {
-        return yield* Effect.succeedNone;
+      resize: Effect.fnUntraced(function* () {
+        return yield* unsupported("emulate a viewport size");
       }),
-      answerDialog: Effect.fnUntraced(function* () {
-        return yield* unsupported("answer a page's dialog");
+      dialog: Effect.fnUntraced(function* (tabId) {
+        const read = yield* shim(tabId, { kind: "dialog" }).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        return Option.map(decodeDialog(read), ({ dialog }) => dialog);
+      }),
+      // The page went on when the dialog showed; the answer is the one its next dialog gets.
+      answerDialog: Effect.fnUntraced(function* (tabId, accept, promptText) {
+        const answered = yield* shim(tabId, {
+          kind: "answer",
+          accept,
+          ...(promptText === undefined ? {} : { promptText }),
+        }).pipe(Effect.mapError(fromApiError));
+        if ((answered as { readonly installed?: boolean } | undefined)?.installed !== true) {
+          return yield* executionFailure(
+            "This page's dialogs cannot be answered from here. Reload the page and try again.",
+          );
+        }
+      }),
+      adopt: Effect.fnUntraced(function* (tabId) {
+        yield* install(tabId, false);
+      }),
+      prepare: Effect.fnUntraced(function* (tabId, userHas) {
+        yield* install(tabId, userHas);
+      }),
+      diagnostics: Effect.fnUntraced(function* (page) {
+        const read = yield* shim(page.tabId, { kind: "diagnostics", origin: page.origin }).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        return Option.match(decodeDiagnostics(read), {
+          onNone: () => NO_DIAGNOSTICS,
+          onSome: capped,
+        });
       }),
       watch: Effect.fnUntraced(function* (tabId) {
         const capture = api.tabs.captureVisibleTab?.bind(api.tabs);
@@ -191,7 +327,10 @@ export const layer = (api: WebExtensionApi) => {
           }),
         };
       }),
-      release: Effect.fnUntraced(function* () {}),
+      // The tab stays open as the user's own, and their page is theirs again.
+      release: Effect.fnUntraced(function* (tabId) {
+        yield* shim(tabId, { kind: "remove" }, true).pipe(Effect.ignore);
+      }),
     }),
   );
 };

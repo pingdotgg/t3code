@@ -208,6 +208,12 @@ const PreviewActTool = browserTool(
         ...presentationFields,
         snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
         closed: Schema.optional(Schema.Boolean),
+        // Where a scroll ended, so it can be checked without a snapshot.
+        scrollX: Schema.optional(Schema.Finite),
+        scrollY: Schema.optional(Schema.Finite),
+        container: Schema.optional(
+          Schema.Struct({ scrollLeft: Schema.Finite, scrollTop: Schema.Finite }),
+        ),
       }),
     ]),
     failure: PreviewToolFailure,
