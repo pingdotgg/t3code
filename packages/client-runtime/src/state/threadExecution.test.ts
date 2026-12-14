@@ -241,7 +241,7 @@ describe("thread execution presentation", () => {
     };
     const paused = { ...projection, runs: [failed, held, other] };
     const workflow = deriveThreadQueueWorkflowState(paused);
-    expect(workflow.requiresContinuation).toBe(true);
+    expect(workflow.limitRecovery?.runId).toBe(failed.id);
     expect(workflow.queuedRuns.map((row) => row.blockedByUsageLimit)).toEqual([true, false]);
     expect(canResumeThread(paused, null, true)).toBe(false);
     expect(canResumeThread(paused, failed.id, true)).toBe(true);
@@ -279,7 +279,7 @@ describe("thread execution presentation", () => {
         },
       ],
     };
-    expect(deriveThreadQueueWorkflowState(switched).requiresContinuation).toBe(false);
+    expect(deriveThreadQueueWorkflowState(switched).limitRecovery).toBeNull();
     expect(canResumeThread(switched, null, true)).toBe(true);
     const cancelledQueued = {
       ...run("cancelled-queued", 3, "cancelled"),

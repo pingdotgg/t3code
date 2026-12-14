@@ -1,4 +1,3 @@
-import { queueLimitRecovery } from "@t3tools/client-runtime/state/resume-thread";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -319,9 +318,9 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
-      {workflow?.requiresContinuation && projection ? (
+      {workflow?.limitRecovery ? (
         <p className="text-right text-xs text-muted-foreground">
-          {queueLimitRecovery(projection, messages).guidance}
+          {messages(workflow.limitRecovery.guidance)}
         </p>
       ) : null}
       <ol className="flex flex-col items-end gap-3" id={queueListId}>

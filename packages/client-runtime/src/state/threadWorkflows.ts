@@ -9,7 +9,12 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { limitedQueueRun, queuedProviderInstanceId } from "./threadExecution.ts";
+import {
+  canResumeThread,
+  deriveResumableRunId,
+  limitedQueueRun,
+  queuedProviderInstanceId,
+} from "./threadExecution.ts";
 import { compactionBlocksSteering } from "./composerDispatch.ts";
 import type { ThreadStructure } from "./models.ts";
 
@@ -45,7 +50,8 @@ export interface ThreadQueueWorkflowState {
   readonly activeRun: Run | null;
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
   readonly isHeld: boolean;
-  readonly requiresContinuation: boolean;
+  /** A null run ID means the provider needs a new message in the composer. */
+  readonly limitRecovery: ReturnType<typeof queueLimitRecovery> | null;
   readonly canPromoteToSteer: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
@@ -189,6 +195,17 @@ export function getUserQueuedThreadRuns(
   );
 }
 
+function queueLimitRecovery(projection: Projection) {
+  const runId = deriveResumableRunId(projection, { lastErrorClass: "usage_limit" });
+  const canContinue = runId !== null && canResumeThread(projection, runId, true);
+  return {
+    runId: canContinue ? runId : null,
+    guidance: canContinue
+      ? msg("Usage limit reached. Switch accounts or resume the thread after the limit resets.")
+      : msg("Usage limit reached. Switch accounts or send a message after the limit resets."),
+  };
+}
+
 export function deriveThreadQueueWorkflowState(
   projection: Projection,
   resolve: M = mFallback,
@@ -236,7 +253,7 @@ export function deriveThreadQueueWorkflowState(
   return {
     activeRun,
     queuedRuns,
-    requiresContinuation: limited !== null,
+    limitRecovery: limited === null ? null : queueLimitRecovery(projection),
     isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
     canSendNow:
       activeRun === null &&

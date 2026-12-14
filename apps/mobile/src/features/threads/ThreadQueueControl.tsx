@@ -10,7 +10,6 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { queueLimitRecovery } from "@t3tools/client-runtime/state/resume-thread";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -152,9 +151,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const workflow = useThreadQueueWorkflow(target);
   const thread = useQuietThreadShell(target);
   const workspaceMissing = useMissingWorkspace(thread) !== null;
-  const detail = useAtomValue(environmentThreadDetails.quietThreadAtom(target));
-  const limit =
-    workflow?.requiresContinuation && detail ? queueLimitRecovery(detail.projection, m) : null;
+  const limit = workflow?.limitRecovery ?? null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const draft = useComposerDraftSettings(threadKey);
   const editing = useQueuedRunEdit(threadKey);
@@ -191,10 +188,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const act = async (runId: RunId, action: QueueAction) => {
     if (busyRef.current) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
-    if (index < 0) return;
+    const entry = queuedRuns[index];
+    if (entry === undefined) return;
     if (action === "edit") {
       if (editBlockedReason !== null) return;
-      const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
         threadKey,
@@ -224,7 +221,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && (workspaceMissing || queuedRuns[index]?.blockedByUsageLimit)) return;
+    if (action === "steer" && (workspaceMissing || entry.blockedByUsageLimit)) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
@@ -273,7 +270,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       {workflow?.isHeld && queuedRuns.length > 0 ? (
         <View className="gap-2 px-5 py-3">
           <Text className="text-sm text-foreground-muted">
-            {limit?.guidance ?? <T>Queue paused</T>}
+            {limit ? m(limit.guidance) : <T>Queue paused</T>}
           </Text>
           <Button
             label={
@@ -321,16 +318,17 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
-        const canSendNow = workflow?.canSendNow && !queuedRuns[index]!.blockedByUsageLimit;
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message } = entry;
+        const canSendNow = workflow?.canSendNow === true && !entry.blockedByUsageLimit;
         const controls = resolveThreadQueueRowControls({
           busy: resuming || busyRunId !== null,
           canPromoteToSteer:
             !workspaceMissing &&
             (workflow?.canPromoteToSteer ?? false) &&
-            !queuedRuns[index]!.stopBlocksPromotion &&
-            (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
-          canSendNow: !workspaceMissing && canSendNow === true,
+            !entry.stopBlocksPromotion &&
+            (!entry.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
+          canSendNow: !workspaceMissing && canSendNow,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isGuestMessage: context?.guest !== undefined,

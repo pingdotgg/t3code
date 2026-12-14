@@ -4,9 +4,6 @@ import type {
   SetThreadRuntimeModeInput,
   StartThreadTurnInput,
 } from "../operations/index.ts";
-import { msg, type M } from "gt-i18n";
-import type { ThreadStructure } from "./models.ts";
-import { canResumeThread, deriveResumableRunId } from "./threadExecution.ts";
 import type { AtomCommandResult } from "./runtime.ts";
 import type {
   EnvironmentId,
@@ -17,22 +14,6 @@ import type {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
-
-/** A provider without native continuation needs a new message from the composer. */
-export function queueLimitRecovery(projection: ThreadStructure, resolve: M) {
-  const runId = deriveResumableRunId(projection, { lastErrorClass: "usage_limit" });
-  const canContinue = runId !== null && canResumeThread(projection, runId, true);
-  return {
-    runId: canContinue ? runId : null,
-    guidance: canContinue
-      ? resolve(
-          msg("Usage limit reached. Switch accounts or resume the thread after the limit resets."),
-        )
-      : resolve(
-          msg("Usage limit reached. Switch accounts or send a message after the limit resets."),
-        ),
-  };
-}
 
 type Command<Input, E> = (request: {
   readonly environmentId: EnvironmentId;

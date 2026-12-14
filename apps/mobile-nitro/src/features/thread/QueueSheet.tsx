@@ -1,7 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { queueLimitRecovery } from "@t3tools/client-runtime/state/resume-thread";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -126,9 +125,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     { openQuestionCount: pendingRequests?.userInputs.length ?? 0 },
     m,
   );
-  const detail = useAtomValue(environmentThreadDetails.quietThreadAtom(target));
-  const limit =
-    workflow?.requiresContinuation && detail ? queueLimitRecovery(detail.projection, m) : null;
+  const limit = workflow?.limitRecovery ?? null;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // Closes the native sheet once the server-side queue empties after it had runs.
@@ -197,7 +194,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       {workflow?.isHeld && queuedRuns.length > 0 ? (
         <View key="held" layout={{ gap: 8, paddingTop: 12, paddingBottom: 12 }}>
           <Text fontSize={14} color={theme.muted}>
-            {limit?.guidance ?? m(msg("Queue paused"))}
+            {limit ? m(limit.guidance) : m(msg("Queue paused"))}
           </Text>
           <Button
             label={
@@ -262,22 +259,17 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message } = entry;
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
+        const canSendNow = workflow?.canSendNow === true && !entry.blockedByUsageLimit;
+        const offersSend = workflow?.canPromoteToSteer === true || canSendNow;
         const canSteer =
-          !workspaceMissing &&
-          (workflow?.canPromoteToSteer ?? false) &&
-          (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
-        const offersSend =
-          workflow?.canPromoteToSteer === true ||
-          (workflow?.canSendNow === true && !queuedRuns[index]!.blockedByUsageLimit);
-        const canSend =
-          !busy &&
-          !workspaceMissing &&
-          offersSend &&
-          (canSteer || (workflow?.canSendNow ?? false)) &&
-          !isEditing;
+          workflow?.canPromoteToSteer === true &&
+          !entry.stopBlocksPromotion &&
+          (!entry.startsOwnTurn || workflow.promoteSkipsCompaction);
+        const canSend = !busy && !workspaceMissing && !isEditing && (canSteer || canSendNow);
         const canEdit =
           !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
         const presentation = message ? resolveUserMessagePresentation(message) : null;
@@ -326,7 +318,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>
                     {m(
-                      msg({ context: "status badge on the queued message being edited" })`Editing`,
+                      msg({
+                        context: "status badge on the queued message being edited",
+                      })`Editing`,
                     ).toLocaleUpperCase()}
                   </Text>
                 ) : null}
