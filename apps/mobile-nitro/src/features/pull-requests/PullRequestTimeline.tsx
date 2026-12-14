@@ -332,6 +332,7 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
         <View layout={COMMENT_CARD_LAYOUT} style={styles.card}>
           <PullRequestBody
             text={collapsed ? commentPreviewMarkdown(comment.body) : comment.body}
+            changeRequestUrl={props.pr?.url}
             collapsed={collapsed}
             fadeColor={theme.groupedCard}
             onToggle={props.onToggleExpanded}

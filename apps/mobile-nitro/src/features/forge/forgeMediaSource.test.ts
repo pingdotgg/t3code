@@ -1,6 +1,11 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { forgeGalleryIndex, forgeMediaSource, forgeMediaUri } from "./forgeMediaSource.ts";
+import {
+  forgeBodyMediaUrl,
+  forgeGalleryIndex,
+  forgeMediaSource,
+  forgeMediaUri,
+} from "./forgeMediaSource.ts";
 
 describe("forgeMediaSource", () => {
   it("falls back to direct URL when unproxied or when server signing fails", () => {
@@ -31,6 +36,16 @@ describe("forgeMediaSource", () => {
       proxied: true,
       unavailable: false,
     });
+  });
+
+  it("asks the server for a GitLab upload a merge request links root-relative", () => {
+    const location = { environmentId: EnvironmentId.make("env-1"), cwd: "/repo" };
+    const upload = "/uploads/0123456789abcdef0123456789abcdef/shot.png";
+    const url = forgeBodyMediaUrl(upload, "https://gitlab.lan/group/sub/app/-/merge_requests/7");
+    expect(forgeMediaSource(url, location)).toMatchObject({
+      resource: { url: `https://gitlab.lan/group/sub/app${upload}`, cwd: "/repo" },
+    });
+    expect(forgeBodyMediaUrl(upload, undefined)).toBe(upload);
   });
 
   it("loads protocol-relative forge media over https", () => {

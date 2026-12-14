@@ -9,6 +9,7 @@ import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 
 export function PullRequestBody(props: {
   readonly text: string;
+  readonly changeRequestUrl: string | undefined;
   readonly collapsed: boolean;
   readonly fadeColor: string;
   readonly onToggle: () => void;
@@ -23,7 +24,7 @@ export function PullRequestBody(props: {
             : { maxHeight: undefined, overflow: "visible" }
         }
       >
-        <ForgeMarkdown text={props.text} />
+        <ForgeMarkdown text={props.text} changeRequestUrl={props.changeRequestUrl} />
       </View>
       {collapsed ? (
         <View

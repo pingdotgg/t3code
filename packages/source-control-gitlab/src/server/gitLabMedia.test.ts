@@ -9,16 +9,16 @@ const path = (repository: string) =>
 describe("gitLabUploadApiRequest", () => {
   it.each([
     {
-      name: "leaves the host to glab when the web host is not the remote's",
-      url: `https://gitlab.lan/group/app/uploads/${SECRET}/shot.png`,
+      name: "asks the remote's host when the web host is another",
+      url: `https://gitlab.lan/group/app/uploads/${SECRET}/shot.png?v=1`,
       remotes: ["git@10.0.0.5:group/app.git"],
-      expected: { path: path("group/app") },
+      expected: { path: path("group/app"), host: "10.0.0.5", unconfirmed: true },
     },
     {
       name: "matches a project whatever its case",
       url: `https://code.acme.test/Group/Sub/App/uploads/${SECRET}/shot.png`,
       remotes: ["git@github.com:owner/repo.git", "ssh://git@code-alias/group/sub/app.git"],
-      expected: { path: path("Group/Sub/App") },
+      expected: { path: path("Group/Sub/App"), host: "code-alias", unconfirmed: true },
     },
     {
       name: "reads another project on a GitLab host the checkout pushes to",
@@ -33,10 +33,10 @@ describe("gitLabUploadApiRequest", () => {
       expected: null,
     },
     {
-      name: "refuses a path on a host that is not known to be GitLab",
-      url: `https://github.com/owner/repo/wiki/uploads/${SECRET}/shot.png`,
-      remotes: ["https://github.com/owner/repo.git"],
-      expected: null,
+      name: "takes no other forge's remote for GitLab unless glab has a login there",
+      url: `https://cdn.example.org/acme/app/uploads/${SECRET}/shot.png`,
+      remotes: ["git@github.com:acme/app.git"],
+      expected: { path: path("acme/app"), host: "github.com", unconfirmed: true },
     },
   ])("$name", ({ url, remotes, expected }) => {
     expect(gitLabUploadApiRequest(url, remotes)).toEqual(expected);

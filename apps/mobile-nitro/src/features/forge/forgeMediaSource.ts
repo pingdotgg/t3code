@@ -1,4 +1,7 @@
-import { withHttpsScheme } from "@t3tools/client-runtime/pull-request-references";
+import {
+  resolveChangeRequestMediaUrl,
+  withHttpsScheme,
+} from "@t3tools/client-runtime/pull-request-references";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -17,6 +20,11 @@ export interface ForgeMediaLocation {
 export type ForgeMediaSource =
   | { readonly environmentId: EnvironmentId; readonly resource: AssetResource }
   | { readonly url: string };
+
+/** Where an image in a change request's body is: a root-relative path is on the forge. */
+export function forgeBodyMediaUrl(url: string, changeRequestUrl: string | undefined): string {
+  return changeRequestUrl === undefined ? url : resolveChangeRequestMediaUrl(url, changeRequestUrl);
+}
 
 /** Resolves a forge media URL to a server-proxied asset resource when the forge requires auth. */
 export function forgeMediaSource(

@@ -437,6 +437,10 @@ describe("change request media urls", () => {
       fetchUrl: resolved,
       kind: "image",
     });
+    // A client loads `fetchUrl` itself when the server will not, so it is the whole URL.
+    expect(sourceControlClients.mediaUrl(`${resolved}?version=7`)?.fetchUrl).toBe(
+      `${resolved}?version=7`,
+    );
     expect(resolveChangeRequestMediaUrl("/group/sub/app/-/avatar.png", mergeRequest)).toBe(
       "https://gitlab.lan/group/sub/app/-/avatar.png",
     );

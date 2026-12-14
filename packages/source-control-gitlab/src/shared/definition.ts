@@ -80,11 +80,16 @@ export const definition = defineSourceControl({
   repositoryPathHint: "group/project",
   // Self-managed GitLab has no hostname to go by, so the path alone claims it. The server's
   // driver then accepts only an upload its checkout reaches.
+  // Clients load `fetchUrl` themselves when the driver refuses, so it keeps the query.
   mediaUrl: (url) => {
     const upload = gitLabUpload(url);
     return upload === null
       ? null
-      : { fetchUrl: `${url.origin}${url.pathname}`, fileName: upload.fileName, kind: "image" };
+      : {
+          fetchUrl: `${url.origin}${url.pathname}${url.search}`,
+          fileName: upload.fileName,
+          kind: "image",
+        };
   },
   // A markdown upload is written `/uploads/<secret>/<file>` and served below its project.
   changeRequestMediaUrl: (path, repositoryUrl) =>

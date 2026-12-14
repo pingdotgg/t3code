@@ -30,6 +30,7 @@ import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
 import {
+  forgeBodyMediaUrl,
   forgeGalleryIndex,
   forgeMediaSource,
   forgeMediaUri,
@@ -268,8 +269,11 @@ function collectGalleryItems(
  */
 export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   readonly text: string;
+  /** Of the change request the text is from, for media it links root-relative. */
+  readonly changeRequestUrl?: string | undefined;
   readonly onTaskListItemPress?: (index: number, checked: boolean, text: string) => void;
 }) {
+  const { changeRequestUrl } = props;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as
     | { readonly environmentId?: EnvironmentId; readonly projectId?: string }
@@ -300,16 +304,19 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   const gallery = useMemo(() => collectGalleryItems(segments, location), [segments, location]);
 
   const renderImage = useCallback(
-    (image: MarkdownImage) => (
-      <ForgeInlineImage
-        url={image.url}
-        alt={image.alt}
-        location={location}
-        gallery={gallery.items}
-        galleryIndex={forgeGalleryIndex(gallery, image.url)}
-      />
-    ),
-    [location, gallery],
+    (image: MarkdownImage) => {
+      const url = forgeBodyMediaUrl(image.url, changeRequestUrl);
+      return (
+        <ForgeInlineImage
+          url={url}
+          alt={image.alt}
+          location={location}
+          gallery={gallery.items}
+          galleryIndex={forgeGalleryIndex(gallery, url)}
+        />
+      );
+    },
+    [location, gallery, changeRequestUrl],
   );
 
   const renderSegments = (list: ReadonlyArray<PullRequestBodySegment>) =>
