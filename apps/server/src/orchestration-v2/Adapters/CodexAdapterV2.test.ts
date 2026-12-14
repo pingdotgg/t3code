@@ -780,6 +780,17 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("declares managed human command approval support on initialize", () =>
+    Effect.gen(function* () {
+      const { controller } = yield* openCodexHarness({ scenario: "human-command-capability" });
+      const initialize = controller.requests().find((request) => request.method === "initialize");
+      assert.deepInclude(
+        (initialize?.params as { readonly capabilities?: object } | undefined)?.capabilities,
+        { experimentalApi: true, requiredHumanApproval: true },
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("refuses to open a session on a Codex version marked broken", () =>
     Effect.gen(function* () {
       const failure = yield* openCodexHarness({
