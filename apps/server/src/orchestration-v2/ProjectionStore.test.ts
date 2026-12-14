@@ -4181,6 +4181,162 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a long turn a notification started keeps an earlier prompt out of its window", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 14, 12));
+    const instanceId = ProviderInstanceId.make("codex");
+    const modelSelection = { instanceId, model: "gpt-5.5" };
+    const threadId = ThreadId.make("thread:notification-gap");
+    yield* store.apply({
+      id: EventId.make("event:notification-gap:created"),
+      type: "thread.created",
+      threadId,
+      occurredAt: at,
+      payload: {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId: ProjectId.make("project:notification-gap"),
+        title: "Notification gap",
+        providerInstanceId: instanceId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: at,
+        updatedAt: at,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+    });
+    const turn = Effect.fn(function* (
+      runId: RunId,
+      runOrdinal: number,
+      rows: number,
+      offset: number,
+      start: "user" | "notification",
+    ) {
+      const nodeId = NodeId.make(`node:${runId}`);
+      const userMessageId = MessageId.make(`message:${runId}:user`);
+      yield* store.apply({
+        id: EventId.make(`event:${runId}`),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: at,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: runOrdinal,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId,
+          rootNodeId: nodeId,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: at,
+          startedAt: at,
+          completedAt: at,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      const item = (index: number) =>
+        ({
+          id: TurnItemId.make(`turn-item:${runId}:${index}`),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: offset + index,
+          status: "completed",
+          title: null,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        }) as const;
+      yield* store.apply({
+        id: EventId.make(`event:${runId}:start`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: at,
+        payload:
+          start === "user"
+            ? {
+                ...item(0),
+                type: "user_message",
+                createdBy: "user",
+                creationSource: "web",
+                messageId: userMessageId,
+                inputIntent: "turn_start",
+                text: `Prompt ${runId}`,
+                attachments: [],
+              }
+            : {
+                ...item(0),
+                type: "notification",
+                source: { kind: "monitor" },
+                outcome: "completed",
+                summary: `Notice ${runId}`,
+              },
+      });
+      for (let index = 1; index <= rows; index++) {
+        yield* store.apply({
+          id: EventId.make(`event:${runId}:${index}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          occurredAt: at,
+          payload: {
+            ...item(index),
+            type: "assistant_message",
+            messageId: MessageId.make(`message:${runId}:${index}`),
+            text: `Step ${index}`,
+            streaming: false,
+          },
+        });
+      }
+    });
+    yield* turn(RunId.make("run:notification-gap:human"), 1, 3, 0, "user");
+    yield* turn(
+      RunId.make("run:notification-gap:notice"),
+      2,
+      THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 40,
+      10,
+      "notification",
+    );
+
+    const options = {
+      rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+      userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+    };
+    const plain = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(threadId, options),
+    );
+    const bounded = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }),
+    );
+    assert.deepEqual(
+      bounded.projection.visibleTurnItems.map((row) => row.sourceItemId),
+      plain.projection.visibleTurnItems.map((row) => row.sourceItemId),
+    );
+    assert.isUndefined(bounded.historyGapCursor);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a fork reads older local history without indexing its parent", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

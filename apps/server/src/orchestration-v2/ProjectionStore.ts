@@ -10819,11 +10819,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ) {
         return undefined;
       }
-      const rows = yield* sql<PayloadRow & { readonly has_earlier: number }>`
+      // The prompt must start the turn the window is inside. A later turn start, such as a
+      // notification or another user turn, means the window belongs to a different turn.
+      const rows = yield* sql<
+        PayloadRow & { readonly has_earlier: number; readonly crosses_turn: number }
+      >`
         SELECT item.payload_json, EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items AS earlier
           WHERE earlier.thread_id = ${threadId} AND earlier.ordinal < item.ordinal
-        ) AS has_earlier
+        ) AS has_earlier, (
+          EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS boundary
+              INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+            WHERE boundary.thread_id = ${threadId} AND boundary.type = 'notification'
+              AND boundary.ordinal > item.ordinal AND boundary.ordinal < ${first.item.ordinal}
+          ) OR EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS boundary
+              INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
+            LEFT JOIN orchestration_v2_projection_runs AS boundary_run
+              ON boundary_run.run_id = boundary.run_id
+            WHERE boundary.thread_id = ${threadId} AND boundary.type = 'user_message'
+              AND boundary.ordinal > item.ordinal AND boundary.ordinal < ${first.item.ordinal}
+              AND json_extract(boundary.payload_json, '$.inputIntent')
+                IN ('turn_start', 'queued_turn')
+              AND (boundary_run.status IS NULL
+                OR boundary_run.status NOT IN ('rolled_back', 'queued'))
+          )
+        ) AS crosses_turn
         FROM orchestration_v2_projection_turn_items AS item
           INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
@@ -10836,7 +10858,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         LIMIT 1
       `;
       const row = rows[0];
-      if (row === undefined) return undefined;
+      if (row === undefined || row.crosses_turn === 1) return undefined;
       const [item] = yield* decodeRows(decodeTurnItemPayload, threadId)([row]);
       return item === undefined ? undefined : { item, hasEarlier: row.has_earlier === 1 };
     });
