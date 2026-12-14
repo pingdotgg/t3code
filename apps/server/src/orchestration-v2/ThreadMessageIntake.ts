@@ -111,7 +111,7 @@ const withGuestAttachments = Effect.fn("ThreadMessageIntake.withGuestAttachments
 });
 
 /** Null unless the user lets sends move off an account that is out of usage. */
-const readAccountChoice = Effect.fn("ThreadMessageIntake.readAccountChoice")(function* () {
+export const readAccountChoice = Effect.fn("ThreadMessageIntake.readAccountChoice")(function* () {
   const settings = yield* ServerSettings.ServerSettingsService.pipe(
     Effect.flatMap((service) => service.getSettings),
     Effect.orElseSucceed(() => null),
@@ -121,8 +121,8 @@ const readAccountChoice = Effect.fn("ThreadMessageIntake.readAccountChoice")(fun
     Effect.flatMap((registry) => registry.getProviders),
   );
   const now = DateTime.toEpochMillis(yield* DateTime.now);
-  return (selection: ModelSelection, projectId: ProjectId) =>
-    availableAccountSelection({ selection, providers, now, settings, projectId }) ?? selection;
+  return (selection: ModelSelection, projectId: ProjectId, sameModelOnly: boolean) =>
+    availableAccountSelection({ selection, providers, now, settings, projectId, sameModelOnly });
 });
 
 const withAvailableAccount = Effect.fn("ThreadMessageIntake.withAvailableAccount")(function* (
@@ -130,6 +130,7 @@ const withAvailableAccount = Effect.fn("ThreadMessageIntake.withAvailableAccount
 ) {
   // Steering stays on the active run's account; server continuations validate their own.
   if (
+    isProviderSignOutPrompt(command) ||
     command.dispatchMode.type === "steer_active" ||
     command.dispatchMode.type === "restart_active" ||
     command.manualContinuationOfRunId !== undefined ||
@@ -147,11 +148,15 @@ const withAvailableAccount = Effect.fn("ThreadMessageIntake.withAvailableAccount
   if (records === null) return { command, fallback: undefined };
   const { thread } = records;
   const selection = command.modelSelection ?? thread.modelSelection;
-  const next = choose(selection, thread.projectId);
+  const next = choose(
+    selection,
+    thread.projectId,
+    thread.createdBy === "agent" || command.createdBy === "agent",
+  );
   return {
-    command: next === selection ? command : { ...command, modelSelection: next },
+    command: next === null ? command : { ...command, modelSelection: next },
     fallback:
-      next === selection
+      next === null
         ? undefined
         : {
             commandId: command.commandId,
@@ -204,9 +209,13 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   const prepared =
     incoming.type === "message.dispatch"
       ? yield* withAvailableAccount(yield* withGuestAttachments(incoming))
-      : { command: incoming.type === "queued-run.edit" && !sender.managesProviders
-        ? yield* withQueuedAttachmentsOnSignOutText(incoming)
-        : incoming, fallback: undefined };
+      : {
+          command:
+            incoming.type === "queued-run.edit" && !sender.managesProviders
+              ? yield* withQueuedAttachmentsOnSignOutText(incoming)
+              : incoming,
+          fallback: undefined,
+        };
   const { command } = prepared;
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
@@ -407,7 +416,15 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
   const input =
     choose === null
       ? requested
-      : { ...requested, modelSelection: choose(requested.modelSelection, requested.projectId) };
+      : {
+          ...requested,
+          modelSelection:
+            choose(
+              requested.modelSelection,
+              requested.projectId,
+              requested.createdBy === "agent",
+            ) ?? requested.modelSelection,
+        };
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input);

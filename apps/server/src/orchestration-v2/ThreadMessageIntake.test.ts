@@ -11,7 +11,6 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
-  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
@@ -59,12 +58,13 @@ const layerIntakeTest = ServerConfig.layerTest(process.cwd(), {
 }).pipe(
   Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   Layer.provideMerge(ServerSettings.layerTest()),
-  Layer.provideMerge(
-    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-  ),
+  Layer.provideMerge(ProviderRegistry.layerEmpty),
 );
 
-function makeIntakeRuntime(captured: Array<OrchestrationV2ServerCommand>) {
+function makeIntakeRuntime(
+  captured: Array<OrchestrationV2ServerCommand>,
+  checkFallback?: (fallback: typeof AccountFallback.Service) => void,
+) {
   const baseRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-message-intake" },
     ProviderAdapterRegistry.layerFromAdapters([]),
@@ -76,16 +76,16 @@ function makeIntakeRuntime(captured: Array<OrchestrationV2ServerCommand>) {
       const threads = yield* ThreadManagementService.ThreadManagementService;
       return ThreadManagementService.ThreadManagementService.of({
         ...threads,
-        dispatch: (command) => {
-          captured.push(command);
-          return Effect.fail(
-            new OrchestratorDispatchError({
+        dispatch: (command) =>
+          Effect.gen(function* () {
+            checkFallback?.(yield* AccountFallback);
+            captured.push(command);
+            return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
               cause: "Stop after intake",
-            }),
-          );
-        },
+            });
+          }),
       });
     }),
   ).pipe(Layer.provide(baseRuntime));
@@ -261,10 +261,12 @@ it.effect("sends a guest message with the guest's files, never ones the client n
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 
-it.effect.each([false, true])(
-  "routes an exhausted account while preserving manual resume: %s",
-  (manual) =>
+it.effect.each(["send", "manual resume", "agent thread"])(
+  "respects the requested model on an exhausted account: %s",
+  (scenario) =>
     Effect.gen(function* () {
+      const manual = scenario === "manual resume";
+      const agent = scenario === "agent thread";
       const claude = (id: string, usedPercent: number): ServerProvider => ({
         instanceId: ProviderInstanceId.make(id),
         driver: ProviderDriverKind.make("claudeAgent"),
@@ -297,65 +299,70 @@ it.effect.each([false, true])(
         instanceId: ProviderInstanceId.make("claude_work"),
         model: "claude-opus-5-5",
       };
-      yield* dispatchCommand({
-        type: "message.dispatch",
-        commandId: CommandId.make("send-limited"),
-        threadId: ThreadId.make("thread-limited"),
-        messageId: MessageId.make("message-limited"),
-        ...(manual ? { manualContinuationOfRunId: RunId.make("limited-run") } : {}),
-        text: "go",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
+      const commandId = CommandId.make("send-limited");
+      const threadId = ThreadId.make("thread-limited");
+      const runtime = makeIntakeRuntime(captured, (fallback) => {
+        expect(fallback).toEqual(
+          manual || agent
+            ? undefined
+            : { commandId, threadSelection: selection, requestedSelection: undefined },
+        );
+      });
+      yield* Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({
+          events: [
+            threadCreatedEvent(
+              "intake:limited",
+              makeThread(threadId, now, {
+                modelSelection: selection,
+                providerInstanceId: selection.instanceId,
+                createdBy: agent ? "agent" : "user",
+              }),
+              now,
+            ),
+          ],
+        });
+        yield* dispatchCommand({
+          type: "message.dispatch",
+          commandId,
+          threadId,
+          messageId: MessageId.make("message-limited"),
+          ...(manual ? { manualContinuationOfRunId: RunId.make("limited-run") } : {}),
+          text: "go",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        }).pipe(Effect.result);
       }).pipe(
+        Effect.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Effect.succeed([
+            claude("claude_work", 100),
+            {
+              ...claude("claude_personal", 30),
+              ...(agent ? { driver: ProviderDriverKind.make("codex") } : {}),
+            },
+          ]),
+        })),
         Effect.provide(
-          Layer.mergeAll(
-            Layer.mock(ThreadManagementService.ThreadManagementService)({
-              dispatch: (command) =>
-                AccountFallback.pipe(
-                  Effect.flatMap((fallback) => {
-                    expect(fallback).toEqual(
-                      manual
-                        ? undefined
-                        : {
-                            commandId: command.commandId,
-                            threadSelection: selection,
-                            requestedSelection: undefined,
-                          },
-                    );
-                    captured.push(command);
-                    return Effect.fail(new OrchestratorDispatchError({commandId:command.commandId,commandType:command.type,cause:"Stop after intake"}));
-                  }),
-                ),
-              getThreadRecords: () =>
-                Effect.succeed({
-                  thread: {
-                    projectId: ProjectId.make("project-limited"),
-                    modelSelection: selection,
-                  },
-                } as never),
-            }),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({
-              getProviders: Effect.succeed([
-                claude("claude_work", 100),
-                claude("claude_personal", 30),
-              ]),
-            }),
+          Layer.merge(
+            runtime,
             ServerSettings.layerTest({
               fallbackToAvailableAccounts: true,
               providerInstances: Object.fromEntries(
                 ["claude_work", "claude_personal"].map((id) => [
-                  ProviderInstanceId.make(id),
+                  id,
                   { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
                 ]),
               ),
             }),
           ),
         ),
-        Effect.result,
       );
-      if (manual) {
+      if (manual || agent) {
         expect(captured[0]).not.toHaveProperty("modelSelection");
         return;
       }

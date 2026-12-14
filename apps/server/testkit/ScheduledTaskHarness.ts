@@ -5,6 +5,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -78,6 +79,10 @@ export interface ScheduledTaskDepsOptions {
   readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
   readonly scheduler?: Scheduler.Scheduler["Service"];
   readonly processRunner?: ProcessRunner.ProcessRunner["Service"];
+  /** Settings for the services and, with `providers`, for the task service's account choice. */
+  readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  /** Gives the task service a provider registry reporting these providers. */
+  readonly providers?: ReadonlyArray<ServerProvider>;
   readonly decorateLaunch?: (
     real: ThreadLaunchService.ThreadLaunchService["Service"],
   ) => ThreadLaunchService.ThreadLaunchService["Service"];
@@ -103,7 +108,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
   const layerConfig = ServerConfig.layerTest("/repo", {
     prefix: "t3-sched-test-",
   }).pipe(Layer.provide(layerNode));
-  const layerServerSettings = ServerSettings.layerTest();
+  const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
   const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
   const layerVcsProcess = VcsProcess.layer.pipe(Layer.provide(layerNode));
   const layerGit = GitVcsDriver.layer.pipe(
@@ -397,10 +402,26 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
     Layer.provideMerge(NodeCrypto.layer),
   );
 
+  const providers = options.providers;
+  const withProviders =
+    providers === undefined
+      ? base
+      : Layer.mergeAll(
+          base,
+          layerServerSettings,
+          Layer.effect(
+            ProviderRegistry.ProviderRegistry,
+            Effect.map(Effect.service(ProviderRegistry.ProviderRegistry), (registry) => ({
+              ...registry,
+              getProviders: Effect.succeed(providers),
+            })),
+          ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+        );
+
   return options.processRunner === undefined
-    ? base
+    ? withProviders
     : Layer.merge(
-        base,
+        withProviders,
         Layer.succeed(
           ProcessRunner.ProcessRunner,
           ProcessRunner.ProcessRunner.of(options.processRunner),

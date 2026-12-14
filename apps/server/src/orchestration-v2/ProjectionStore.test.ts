@@ -10350,6 +10350,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             id: sqlShell.id,
             providerInstanceId: sqlShell.providerInstanceId,
             projectId: sqlShell.projectId,
+            createdBy: sqlShell.createdBy,
             modelSelection: sqlShell.modelSelection,
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,
@@ -10754,91 +10755,56 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
-  it.effect("does not freshly arm limit recovery for a subagent of a put-away parent", () =>
+  it.effect("only switches a limited subagent while its parent is still open", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
       const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
-      type ParentState = "settled" | "archived" | "deleted" | null;
-      const threadPayload = (
-        threadId: ThreadId,
-        parentThreadId: ThreadId | null,
-        state: ParentState,
-      ) =>
-        ({
-          createdBy: "user",
-          creationSource: "web",
-          id: threadId,
-          projectId: ProjectId.make("project:settled-parent-limit"),
-          title: "Settled parent limit recovery",
-          providerInstanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: {
-            parentThreadId,
-            relationshipToParent: parentThreadId === null ? null : "subagent",
-            rootThreadId: parentThreadId ?? threadId,
-          },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: state === "archived" ? now : null,
-          settledOverride: state === "settled" ? ("settled" as const) : null,
-          settledAt: state === "settled" ? now : null,
-          lastVisitedAt: null,
-          deletedAt: state === "deleted" ? now : null,
-        }) as const;
-      const createThread = (
-        threadId: ThreadId,
-        parentThreadId: ThreadId | null,
-        state: ParentState,
-      ) =>
-        store.apply({
-          id: EventId.make(`event:${threadId}:created`),
-          type: "thread.created",
-          threadId,
-          occurredAt: now,
-          payload: threadPayload(threadId, parentThreadId, state),
-        });
-      const addLimitedChild = Effect.fnUntraced(function* (name: string, parentState: ParentState) {
+      const addLimitedChild = Effect.fnUntraced(function* (
+        name: string,
+        parentState: "archived" | "settled" | "deleted" | null,
+      ) {
         const parentId = ThreadId.make(`thread:settled-parent-limit:${name}:parent`);
         const childId = ThreadId.make(`thread:settled-parent-limit:${name}:child`);
         const runId = RunId.make(`run:settled-parent-limit:${name}`);
         const rootNodeId = NodeId.make(`node:settled-parent-limit:${name}`);
-        yield* createThread(parentId, null, parentState);
-        yield* createThread(childId, parentId, null);
-        const run = {
-          id: runId,
-          threadId: childId,
-          ordinal: 1,
-          providerInstanceId,
-          modelSelection,
-          providerThreadId: null,
-          userMessageId: MessageId.make(`message:settled-parent-limit:${name}`),
-          rootNodeId,
-          activeAttemptId: null,
-          status: "failed" as const,
-          requestedAt: now,
-          startedAt: now,
-          completedAt: now,
-          checkpointId: null,
-          contextHandoffId: null,
-        };
-        yield* store.apply({
-          id: EventId.make(`event:settled-parent-limit:${name}:run`),
-          type: "run.created",
-          threadId: childId,
-          runId,
-          nodeId: rootNodeId,
-          driver,
-          providerInstanceId,
-          occurredAt: now,
-          payload: run,
-        });
+        yield* store.apply(
+          threadCreatedEvent(
+            `event:${parentId}:created`,
+            makeThread(parentId, now, {
+              archivedAt: parentState === "archived" ? now : null,
+              settledOverride: parentState === "settled" ? "settled" : null,
+              deletedAt: parentState === "deleted" ? now : null,
+            }),
+            now,
+          ),
+        );
+        yield* store.apply(
+          threadCreatedEvent(
+            `event:${childId}:created`,
+            makeThread(childId, now, {
+              createdBy: "agent",
+              lineage: {
+                parentThreadId: parentId,
+                relationshipToParent: "subagent",
+                rootThreadId: parentId,
+              },
+            }),
+            now,
+          ),
+        );
+        yield* store.apply(
+          runEvent(
+            `event:${childId}:run`,
+            "run.created",
+            makeRun(childId, runId, now, {
+              status: "failed",
+              completedAt: now,
+              rootNodeId,
+            }),
+            now,
+          ),
+        );
         yield* store.apply({
           id: EventId.make(`event:settled-parent-limit:${name}:error`),
           type: "turn-item.updated",

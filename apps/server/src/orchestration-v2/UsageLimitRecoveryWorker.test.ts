@@ -51,7 +51,6 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import * as Stream from "effect/Stream";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import * as Orchestrator from "./Orchestrator.ts";
 import { limitSwitchCommand } from "./UsageLimitRecoveryWorker.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
@@ -90,7 +89,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
     const workerDeps = Layer.mergeAll(
       baseRuntime,
       observedProjectionStore,
-      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]), streamChanges: Stream.fromQueue(providerChanges) }),
+      ProviderRegistry.layerEmpty,
       Scheduler.layer,
       ServerSettings.layerTest(settings),
     );
@@ -124,7 +123,14 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
         ],
       });
 
-      yield* Layer.build(UsageLimitRecoveryWorker.layer);
+      yield* Layer.build(
+        UsageLimitRecoveryWorker.layer.pipe(
+          Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+            ...registry,
+            streamChanges: Stream.fromQueue(providerChanges),
+          })),
+        ),
+      );
 
       assert.equal(yield* Queue.take(queries), 0);
       // Eleven idle ticks before the recorded wake time, then the wake tick itself.
@@ -191,6 +197,7 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   const candidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
     id: ThreadId.make("thread:limited"),
     providerInstanceId: ProviderInstanceId.make("claude_work"),
+    createdBy: "user",
     projectId: ProjectId.make("project:limited"),
     modelSelection: {
       instanceId: ProviderInstanceId.make("claude_work"),
@@ -500,8 +507,18 @@ describe("limitSwitchCommand", () => {
   };
   // The work account's bars are stale: the turn that just failed is the proof it is spent.
   const providers = [claude("claude_work", 40), claude("claude_personal", 20)];
-  const input = { providers, settings, nowMs, limitedUntil: new Map<ProviderInstanceId, number>() };
+  const input = { providers, settings, nowMs, excludedInstances: new Set<ProviderInstanceId>() };
   const justLimited = failedThread(60_000, -HOUR_MS);
+
+  it("does not change an agent thread's model after a limit", () => {
+    const other = { ...providers[1]!, models: [{ ...providers[1]!.models[0]!, slug: "sonnet" }] };
+    assert.isNull(
+      limitSwitchCommand(
+        { ...justLimited, createdBy: "agent" },
+        { ...input, providers: [providers[0]!, other] },
+      ),
+    );
+  });
 
   it("continues the same model on another account with usage left", () => {
     assert.deepInclude(limitSwitchCommand(justLimited, input), {
@@ -522,7 +539,7 @@ describe("limitSwitchCommand", () => {
       justLimited,
       {
         ...input,
-        limitedUntil: new Map([[ProviderInstanceId.make("claude_personal"), nowMs + HOUR_MS]]),
+        excludedInstances: new Set([ProviderInstanceId.make("claude_personal")]),
       },
     ],
   ])("waits when %s", (_name, thread, options) => {
@@ -530,78 +547,116 @@ describe("limitSwitchCommand", () => {
   });
 });
 
-it.effect("wakes for account exclusion expiry and keeps expired resets excluded", () =>
-  Effect.gen(function* () {
-    const start = Date.parse("2026-10-19T12:00:00.000Z");
-    yield* TestClock.setTime(start);
-    const dispatched = yield* Queue.unbounded<string>();
-    const queried = yield* Queue.unbounded<number>();
-    const first = failedThread(60_000, -30_000);
-    const second = {
-      ...failedThread(60_000, 1),
-      id: ThreadId.make("thread:second"),
-      latestRunId: RunId.make("run:second"),
-      modelSelection: {
-        ...first.modelSelection,
-        instanceId: ProviderInstanceId.make("claude_personal"),
-      },
-    };
-    const provider = (id: string): ServerProvider => ({
-      instanceId: ProviderInstanceId.make(id),
-      driver: ProviderDriverKind.make("claudeAgent"),
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-10-19T12:00:00.000Z",
-      models: [{ slug: "claude-opus-5-5", name: "Opus", isCustom: false, capabilities: null }],
-      slashCommands: [],
-      skills: [],
-      usageLimits: {
+it.effect.each(["expiry", "early reset", "successful run"])(
+  "limits switches to one per account per sweep and releases the failed account on %s",
+  (recovery) =>
+    Effect.gen(function* () {
+      const start = Date.parse("2026-10-19T12:00:00.000Z");
+      yield* TestClock.setTime(start);
+      const dispatched = yield* Queue.unbounded<string>();
+      const queried = yield* Queue.unbounded<number>();
+      const first = failedThread(60_000, -30_000);
+      const second = {
+        ...failedThread(60_000, 1),
+        id: ThreadId.make("thread:second"),
+        latestRunId: RunId.make("run:second"),
+        modelSelection: {
+          ...first.modelSelection,
+          instanceId: ProviderInstanceId.make("claude_personal"),
+        },
+      };
+      const provider = (id: string): ServerProvider => ({
+        instanceId: ProviderInstanceId.make(id),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
         checkedAt: "2026-10-19T12:00:00.000Z",
-        windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 20 }],
-      },
-    });
-    const layer = UsageLimitRecoveryWorker.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Scheduler.layer,
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getLimitRecoveryCandidates: () =>
-              Clock.currentTimeMillis.pipe(
-                Effect.flatMap((now) =>
-                  Queue.offer(queried, now).pipe(
-                    Effect.as([
-                      now === start
-                        ? first
-                        : now < start + 35_000
-                          ? second
-                          : {
-                              ...first,
-                              id: ThreadId.make("thread:third"),
-                              latestRunId: RunId.make("run:third"),
-                            },
-                    ]),
-                  ),
+        models: [{ slug: "claude-opus-5-5", name: "Opus", isCustom: false, capabilities: null }],
+        slashCommands: [],
+        skills: [],
+        usageLimits: {
+          checkedAt: "2026-10-19T12:00:00.000Z",
+          windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 20 }],
+        },
+      });
+      const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+        { name: "account-recovery" },
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+      );
+      const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.updateService(ProjectionStore.ProjectionStoreV2, (store) => ({
+          ...store,
+          getLimitRecoveryCandidates: () =>
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((now) =>
+                Queue.offer(queried, now).pipe(
+                  Effect.as([
+                    ...(now === start
+                      ? [{ ...first, id: ThreadId.make("thread:simultaneous") }]
+                      : []),
+                    now === start
+                      ? first
+                      : now < start + 35_000
+                        ? second
+                        : {
+                            ...first,
+                            id: ThreadId.make("thread:third"),
+                            latestRunId: RunId.make("run:third"),
+                          },
+                  ]),
                 ),
               ),
-            getLimitRecoveryWakeAt: () => Effect.succeed(null),
-          }),
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            dispatch: (command) =>
-              command.type === "message.dispatch"
-                ? Queue.offer(dispatched, command.threadId).pipe(Effect.as({} as never))
-                : Effect.die("Expected an account-switch message dispatch"),
-          }),
-          Layer.mock(ProviderRegistry.ProviderRegistry)({
-            getProviders: Effect.succeed([provider("claude_work"), provider("claude_personal")]),
-            streamChanges: Stream.never,
-          }),
-          Layer.mock(Orchestrator.OrchestratorV2)({ streamDomainEvents: Stream.never }),
-          Layer.mock(ServerSettings.ServerSettingsService)({
-            getSettings: Effect.succeed({
-              ...DEFAULT_SERVER_SETTINGS,
+            ),
+          getLimitRecoveryWakeAt: () => Effect.succeed(null),
+        })),
+        Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+          ...threads,
+          dispatch: (command) =>
+            command.type === "message.dispatch"
+              ? Queue.offer(dispatched, command.threadId).pipe(Effect.as({} as never))
+              : Effect.die("Expected an account-switch message dispatch"),
+        })),
+        Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Clock.currentTimeMillis.pipe(
+            Effect.map((now) => {
+              const work = provider("claude_work");
+              const reset = now >= start + 10_000;
+              return [
+                recovery === "early reset"
+                  ? {
+                      ...work,
+                      usageLimits: {
+                        checkedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+                        windows: [
+                          {
+                            id: "five_hour",
+                            kind: "session" as const,
+                            label: "Session",
+                            usedPercent: reset ? 0 : 100,
+                            resetsAt: first.usageLimitResetAt!,
+                          },
+                        ],
+                      },
+                    }
+                  : work,
+                provider("claude_personal"),
+              ];
+            }),
+          ),
+          streamChanges: Stream.fromQueue(providerChanges),
+        })),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            baseRuntime,
+            Scheduler.layer,
+            ProviderRegistry.layerEmpty,
+            ServerSettings.layerTest({
               providerInstances: Object.fromEntries(
                 ["claude_work", "claude_personal"].map((id) => [
                   id,
@@ -612,23 +667,47 @@ it.effect("wakes for account exclusion expiry and keeps expired resets excluded"
               autoResumeLimitedThreads: false,
               snoozeLimitedThreads: false,
             }),
-            streamChanges: Stream.never,
-          }),
+          ),
         ),
-      ),
-    );
-    yield* Effect.gen(function* () {
-      assert.equal(yield* Queue.take(dispatched), first.id);
-      assert.equal(yield* Queue.take(queried), start);
-      yield* TestClock.adjust("10 seconds");
-      assert.deepEqual(yield* Queue.takeAll(queried), [start + 5_000]);
-      assert.equal(yield* Queue.size(dispatched), 0);
-      yield* TestClock.adjust("20 seconds");
-      assert.deepEqual(yield* Queue.takeAll(dispatched), [second.id]);
-      assert.deepEqual(yield* Queue.takeAll(queried), [start + 30_000]);
-      yield* TestClock.adjust("5 seconds");
-      assert.deepEqual(yield* Queue.takeAll(queried), [start + 35_000]);
-      assert.equal(yield* Queue.size(dispatched), 0);
-    }).pipe(Effect.provide(layer));
-  }),
+      );
+      yield* Effect.gen(function* () {
+        assert.equal(yield* Queue.take(dispatched), "thread:simultaneous");
+        assert.equal(yield* Queue.take(queried), start);
+        yield* TestClock.adjust("10 seconds");
+        assert.deepEqual(yield* Queue.takeAll(queried), [start + 5_000]);
+        assert.equal(yield* Queue.size(dispatched), 0);
+        if (recovery !== "expiry") {
+          if (recovery === "early reset") {
+            yield* Queue.offer(providerChanges, []);
+          } else {
+            const at = yield* DateTime.now;
+            const sink = yield* EventSink.EventSinkV2;
+            const id = ThreadId.make("thread:successful");
+            yield* sink.write({
+              events: [
+                threadCreatedEvent("success:thread", makeThread(id, at), at),
+                runEvent(
+                  "success:run",
+                  "run.updated",
+                  makeRun(id, RunId.make("run:successful"), at, {
+                    providerInstanceId: first.modelSelection.instanceId,
+                    modelSelection: first.modelSelection,
+                  }),
+                  at,
+                ),
+              ],
+            });
+          }
+          yield* TestClock.adjust("5 seconds");
+          assert.deepEqual(yield* Queue.takeAll(dispatched), [second.id]);
+          return;
+        }
+        yield* TestClock.adjust("20 seconds");
+        assert.deepEqual(yield* Queue.takeAll(dispatched), [second.id]);
+        assert.deepEqual(yield* Queue.takeAll(queried), [start + 30_000]);
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(yield* Queue.takeAll(queried), [start + 35_000]);
+        assert.equal(yield* Queue.size(dispatched), 0);
+      }).pipe(Effect.provide(layer));
+    }),
 );

@@ -107,7 +107,9 @@ export function modelFallbackBannerItem(
     id: "fallback-model",
     variant: "info",
     icon: <GaugeIcon />,
-    title: resolve(msg`Using ${{ model: fallbackModelName }} on ${{ provider: fallbackProviderName }}`),
+    title: resolve(
+      msg`Using ${{ model: fallbackModelName }} on ${{ provider: fallbackProviderName }}`,
+    ),
     description: resetsAt
       ? resolve(
           msg`${{ provider: defaultProviderName }} is out of usage · resets ${{

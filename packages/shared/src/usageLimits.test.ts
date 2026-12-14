@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  availableAccountSelection,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -285,6 +286,74 @@ describe("new thread model fallback", () => {
     ] as const)("switches to %s", (_name, providers, expected) => {
       expect(resolve([...providers])).toMatchObject(expected);
     });
+    it("spreads a sweep across logins even when an instance has an alias", () => {
+      const account = (id: string, email: string, used: number): ServerProvider => ({
+        ...codexAccount(id, used),
+        auth: { status: "authenticated", email },
+      });
+      const first = account("first", "a@example.com", 0);
+      const alias = account("alias", "A@example.com", 0);
+      const second = account("second", "b@example.com", 40);
+      const providers = [limited, first, alias, second];
+      const next = availableAccountSelection({
+        providers,
+        selection,
+        now,
+        excludedInstances: new Set([first.instanceId]),
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          fallbackToAvailableAccounts: true,
+          providerInstances: Object.fromEntries(
+            providers.map((p) => [p.instanceId, { driver: p.driver, enabled: true }]),
+          ),
+        },
+      });
+      expect(next?.instanceId).toBe(second.instanceId);
+    });
+
+    it("keeps agent requests on the same driver and model", () => {
+      const other = codexAccount("codex_other", 10);
+      const choose = (models: ServerProvider["models"]) =>
+        availableAccountSelection({
+          selection,
+          sameModelOnly: true,
+          providers: [limited, claude, { ...other, models }],
+          now,
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            fallbackToAvailableAccounts: true,
+            providerInstances: {
+              [other.instanceId]: { driver: other.driver, enabled: true },
+              [claude.instanceId]: { driver: claude.driver, enabled: true },
+            },
+          },
+        });
+      expect(choose([model("gpt-6.1-luna")])).toBeNull();
+      expect(choose(other.models)).toEqual({ ...selection, instanceId: other.instanceId });
+    });
+
+    it("ranks Opus by plan usage even when Fable and monthly spend are exhausted", () => {
+      const other = {
+        ...claude,
+        instanceId: ProviderInstanceId.make("claude_other"),
+        usageLimits: limits(60),
+      };
+      const scoped = {
+        ...claude,
+        usageLimits: {
+          ...limits(10),
+          windows: [
+            { ...window, id: "seven_day", usedPercent: 10 },
+            { ...window, id: "seven_day_fable", usedPercent: 100 },
+            { ...window, id: "monthly_spend", usedPercent: 100 },
+          ],
+        },
+      };
+      expect(exhaustedUsageWindow(scoped, now, "claude-opus-5-5")).toBeUndefined();
+      expect(exhaustedUsageWindow(scoped, now, "claude-fable-5-1")?.id).toBe("seven_day_fable");
+      expect(resolve([other, scoped])?.instanceId).toBe(scoped.instanceId);
+    });
+
     it("stays on the default while the setting is off", () => {
       expect(resolve([codexAccount("codex_a", 0), claude], false)).toMatchObject(selection);
     });

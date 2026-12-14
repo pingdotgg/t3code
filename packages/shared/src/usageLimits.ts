@@ -161,6 +161,7 @@ function modelUsageWindows(provider: ServerProvider, model: string) {
         );
       case "antigravity": {
         // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
+        // A saved default is an alias of the model the instance advertises as its default.
         const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
         const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
         const pool = window.id.match(/^(gemini|3p)-/)?.[1];
@@ -209,7 +210,12 @@ function isUsableSelection(candidate: ModelSelection, input: AccountChoiceInput)
  * provider's default model.
  */
 export function availableAccountSelection(
-  input: AccountChoiceInput & { readonly selection: ModelSelection; readonly exhausted?: boolean },
+  input: AccountChoiceInput & {
+    readonly selection: ModelSelection;
+    readonly exhausted?: boolean;
+    readonly sameModelOnly?: boolean;
+    readonly excludedInstances?: ReadonlySet<ProviderInstanceId>;
+  },
 ): ModelSelection | null {
   if (!input.settings?.fallbackToAvailableAccounts) return null;
   const provider = input.providers.find((entry) => entry.instanceId === input.selection.instanceId);
@@ -218,9 +224,14 @@ export function availableAccountSelection(
     return null;
   }
   return (
-    automaticFallbackSelections(input.selection, provider, input.providers, input.now).find(
-      (candidate) => isUsableSelection(candidate, input),
-    ) ?? null
+    automaticFallbackSelections(
+      input.selection,
+      provider,
+      input.providers,
+      input.now,
+      input.sameModelOnly,
+      input.excludedInstances,
+    ).find((candidate) => isUsableSelection(candidate, input)) ?? null
   );
 }
 
@@ -254,6 +265,8 @@ function automaticFallbackSelections(
   exhausted: ServerProvider,
   providers: readonly ServerProvider[],
   now: number,
+  sameModelOnly = false,
+  excludedInstances?: ReadonlySet<ProviderInstanceId>,
 ): ModelSelection[] {
   // Only accounts that report limits: an unknown balance could be pay-per-use or already spent.
   const headroom = (entry: ServerProvider, model: string) => {
@@ -267,13 +280,21 @@ function automaticFallbackSelections(
       : Math.min(...left);
   };
   const resolveAccountKey = accountKeyResolver(providers.map(nativeReport));
-  const exhaustedLogin = resolveAccountKey(nativeReport(exhausted));
+  const excludedLogins = new Set(
+    providers.flatMap((entry) => {
+      if (entry !== exhausted && !excludedInstances?.has(entry.instanceId)) return [];
+      const key = resolveAccountKey(nativeReport(entry));
+      return key === null ? [] : [key];
+    }),
+  );
   return providers
     .flatMap((entry) => {
+      const login = resolveAccountKey(nativeReport(entry));
       if (
         entry.instanceId === exhausted.instanceId ||
+        excludedInstances?.has(entry.instanceId) ||
         // Two instances signed in to the same login share one quota.
-        (exhaustedLogin !== null && resolveAccountKey(nativeReport(entry)) === exhaustedLogin)
+        (login !== null && excludedLogins.has(login))
       ) {
         return [];
       }
@@ -286,6 +307,7 @@ function automaticFallbackSelections(
       const left = headroom(entry, model.slug);
       if (left === null) return [];
       const keepsModel = sameDriver && model.slug === selection.model;
+      if (sameModelOnly && !keepsModel) return [];
       const candidate: ModelSelection = keepsModel
         ? { ...selection, instanceId: entry.instanceId }
         : { instanceId: entry.instanceId, model: model.slug };

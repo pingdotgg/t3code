@@ -1,6 +1,5 @@
 import {
   type ChatAttachment,
-  type ModelSelection,
   CommandId,
   type OrchestrationV2Command,
   OrchestrationV2ProviderCapabilities,
