@@ -1,12 +1,14 @@
 import * as NodeModule from "node:module";
+import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
-const KERNEL32 = "t3-fixed-drives-kernel32";
-const DRIVE_FIXED = 3;
-const VOLUME_NAME_MAX_CHARS = 261;
+const NATIVE_LOOKUP_TIMEOUT = Duration.seconds(2);
 
 // A single-executable server resolves packages on disk only through `require`.
 const requireForFfi = NodeModule.createRequire(import.meta.url);
@@ -16,15 +18,22 @@ export interface WindowsFixedDrive {
   readonly label: string;
 }
 
-/** Lazily loads `ffi-rs` and opens kernel32 on first use; returns null if unavailable. */
-export const NativeBinding = Context.Reference<typeof import("ffi-rs") | null>(
-  "t3/resourceTelemetry/windowsFixedDrives/NativeBinding",
+const WindowsFixedDriveSchema = Schema.Struct({
+  mount: Schema.String,
+  label: Schema.String,
+});
+
+const decodeWorkerResult = Schema.decodeUnknownOption(
+  Schema.NullOr(Schema.Array(WindowsFixedDriveSchema)),
+);
+
+/** Lazily resolves the `ffi-rs` module path on first use; returns null if unavailable. */
+export const NativeModulePath = Context.Reference<string | null>(
+  "t3/resourceTelemetry/windowsFixedDrives/NativeModulePath",
   {
     defaultValue: () => {
       try {
-        const loaded = requireForFfi("ffi-rs") as typeof import("ffi-rs");
-        loaded.open({ library: KERNEL32, path: "kernel32.dll" });
-        return loaded;
+        return requireForFfi.resolve("ffi-rs");
       } catch {
         return null;
       }
@@ -32,35 +41,42 @@ export const NativeBinding = Context.Reference<typeof import("ffi-rs") | null>(
   },
 );
 
-const readNativeWindowsFixedDrives = (
-  loaded: typeof import("ffi-rs"),
-): ReadonlyArray<WindowsFixedDrive> | null => {
-  try {
-    const { DataType, load } = loaded;
-    const mask = load({
-      library: KERNEL32,
-      funcName: "GetLogicalDrives",
-      retType: DataType.U32,
-      paramsType: [],
-      paramsValue: [],
-    }) as number;
-    if (!Number.isFinite(mask) || mask === 0) return null;
+// Inline source runs from bundles, asar archives, and single-executable builds without extra files.
+// Volume queries run off the main thread so a stalled fixed drive cannot freeze the event loop.
+const fixedDrivesWorkerSource = `
+const { parentPort, workerData } = require("node:worker_threads");
+const KERNEL32 = "t3-fixed-drives-kernel32";
+const DRIVE_FIXED = 3;
+const VOLUME_NAME_MAX_CHARS = 261;
 
+try {
+  const { DataType, load, open } = require(workerData.ffiModulePath);
+  open({ library: KERNEL32, path: "kernel32.dll" });
+  const mask = load({
+    library: KERNEL32,
+    funcName: "GetLogicalDrives",
+    retType: DataType.U32,
+    paramsType: [],
+    paramsValue: [],
+  });
+  if (!Number.isFinite(mask) || mask === 0) {
+    parentPort.postMessage(null);
+  } else {
     const volumeNameBuf = Buffer.alloc(VOLUME_NAME_MAX_CHARS * 2);
-    const drives: Array<WindowsFixedDrive> = [];
+    const drives = [];
     let fixedDriveCount = 0;
 
     for (let index = 0; index < 26; index++) {
       if ((mask & (1 << index)) === 0) continue;
       const letter = String.fromCharCode(65 + index);
-      const rootBuf = Buffer.from(`${letter}:\\\0`, "utf16le");
+      const rootBuf = Buffer.from(letter + ":\\\\\\0", "utf16le");
       const driveType = load({
         library: KERNEL32,
         funcName: "GetDriveTypeW",
         retType: DataType.U32,
         paramsType: [DataType.U8Array],
         paramsValue: [rootBuf],
-      }) as number;
+      });
       if (driveType !== DRIVE_FIXED) continue;
       fixedDriveCount++;
 
@@ -80,7 +96,7 @@ const readNativeWindowsFixedDrives = (
           DataType.U32,
         ],
         paramsValue: [rootBuf, volumeNameBuf, VOLUME_NAME_MAX_CHARS, 0n, 0n, 0n, 0n, 0],
-      }) as number;
+      });
       if (ok === 0) continue;
 
       let length = 0;
@@ -88,20 +104,60 @@ const readNativeWindowsFixedDrives = (
         length++;
       }
       const label = volumeNameBuf.toString("utf16le", 0, length * 2).trim();
-      drives.push({ mount: `${letter}:\\`, label });
+      drives.push({ mount: letter + ":\\\\", label });
     }
 
-    if (fixedDriveCount > 0 && drives.length === 0) return null;
-    return drives;
-  } catch {
-    return null;
+    parentPort.postMessage(fixedDriveCount > 0 && drives.length === 0 ? null : drives);
   }
-};
+} catch {
+  parentPort.postMessage(null);
+}
+`;
+
+const runFixedDrivesWorker = Effect.fn("resourceTelemetry.runWindowsFixedDrivesWorker")(function* (
+  ffiModulePath: string,
+) {
+  return yield* Effect.callback<ReadonlyArray<WindowsFixedDrive> | null>((resume) => {
+    let settled = false;
+    let worker: NodeWorkerThreads.Worker;
+    try {
+      worker = new NodeWorkerThreads.Worker(fixedDrivesWorkerSource, {
+        eval: true,
+        workerData: { ffiModulePath },
+      });
+    } catch {
+      resume(Effect.succeed(null));
+      return;
+    }
+
+    const finish = (result: ReadonlyArray<WindowsFixedDrive> | null) => {
+      if (settled) return;
+      settled = true;
+      worker.unref();
+      resume(Effect.succeed(result));
+    };
+
+    worker.once("message", (payload) => {
+      const decoded = decodeWorkerResult(payload);
+      finish(Option.isSome(decoded) ? decoded.value : null);
+    });
+    worker.on("error", () => finish(null));
+    worker.once("exit", () => finish(null));
+
+    // Do not await termination on interruption or timeout: a blocked Win32 volume query
+    // cannot abort until the kernel call returns, so detach immediately and terminate in background.
+    return Effect.sync(() => {
+      settled = true;
+      worker.unref();
+      void worker.terminate().catch(() => {});
+    });
+  }).pipe(Effect.timeoutOption(NATIVE_LOOKUP_TIMEOUT), Effect.map(Option.getOrElse(() => null)));
+});
 
 /**
- * Discovers ready Windows fixed drives and volume labels in-process via `kernel32.dll`
- * (`GetLogicalDrives`, `GetDriveTypeW`, `GetVolumeInformationW`).
- * Returns `null` when unavailable or on error so callers can fall back to PowerShell.
+ * Discovers ready Windows fixed drives and volume labels off the event loop in a worker thread
+ * via `kernel32.dll` (`GetLogicalDrives`, `GetDriveTypeW`, `GetVolumeInformationW`).
+ * Returns `null` when unavailable, timed out, or on error so callers can fall back to PowerShell.
  */
 export const readWindowsFixedDrivesNative = Effect.fn(
   "resourceTelemetry.readWindowsFixedDrivesNative",
@@ -110,7 +166,7 @@ export const readWindowsFixedDrivesNative = Effect.fn(
   // Null pointer arguments cross the FFI boundary as 64-bit integers.
   const arch = yield* HostProcess.Architecture;
   if (arch !== "x64" && arch !== "arm64") return null;
-  const binding = yield* NativeBinding;
-  if (binding === null) return null;
-  return yield* Effect.sync(() => readNativeWindowsFixedDrives(binding));
+  const ffiModulePath = yield* NativeModulePath;
+  if (ffiModulePath === null) return null;
+  return yield* runFixedDrivesWorker(ffiModulePath);
 });
