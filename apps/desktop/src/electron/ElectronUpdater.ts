@@ -212,8 +212,7 @@ export class ElectronUpdater extends Context.Service<
 
 // MacUpdater serves the ZIP on loopback. Its native update-downloaded listener marks it
 // ready, so quitAndInstall can finish without fetching the same archive a second time.
-const prepareInstall = Effect.fn("ElectronUpdater.prepareInstall")(function* () {
-  if (!(autoUpdater instanceof MacUpdater)) return;
+const stageMacUpdate = Effect.fn("ElectronUpdater.prepareInstall")(function* () {
   const native = Electron.autoUpdater;
   const failure = (cause: unknown) =>
     new ElectronUpdaterQuitAndInstallError({
@@ -249,6 +248,19 @@ const prepareInstall = Effect.fn("ElectronUpdater.prepareInstall")(function* () 
     ),
   );
 });
+
+function makePrepareInstall() {
+  let prepared = false;
+  return Effect.gen(function* () {
+    if (!(autoUpdater instanceof MacUpdater) || prepared) return;
+    yield* stageMacUpdate();
+    // quitAndInstall closes the local feed even when relaunch fails. Only a new ZIP needs staging.
+    prepared = true;
+    autoUpdater.once("update-downloaded", () => {
+      prepared = false;
+    });
+  });
+}
 
 /** @public */
 export const make = ElectronUpdater.of({
@@ -329,7 +341,7 @@ export const make = ElectronUpdater.of({
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
-  prepareInstall: prepareInstall(),
+  prepareInstall: makePrepareInstall(),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,
     isForceRunAfter,

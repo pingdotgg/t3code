@@ -51,7 +51,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
   "ElectronUpdater macOS install",
   () => {
     it.effect(
-      "stages one local archive and lets the installer quit only after an explicit commit",
+      "retries a failed macOS install without fetching the staged archive again and stages a replacement",
       () =>
         Effect.gen(function* () {
           const updater = yield* ElectronUpdater.ElectronUpdater;
@@ -62,7 +62,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
             .mockImplementationOnce(() =>
               nativeUpdater.emit("error", new Error("Local feed unavailable")),
             );
-          const quitAndInstall = vi.fn();
+          const quitAndInstall = vi.fn().mockImplementationOnce(() => {
+            nativeUpdater.emit("error", new Error("Installer refused to relaunch"));
+          });
           Object.assign(nativeUpdater, { checkForUpdates, quitAndInstall });
           const before = nativeUpdater.listenerCount("update-downloaded");
           const failure = yield* Effect.flip(updater.prepareInstall);
@@ -73,9 +75,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
           yield* updater.prepareInstall;
           assert.equal(nativeUpdater.listenerCount("update-downloaded"), before);
           assert.equal(quitAndInstall.mock.calls.length, 0);
-          yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+          const onError = vi.fn();
+          yield* updater.on("error", onError);
+          const install = updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+          yield* install;
+          assert.equal(onError.mock.calls.length, 1);
+
+          yield* updater.prepareInstall;
+          yield* install;
           assert.equal(checkForUpdates.mock.calls.length, 1);
-          assert.equal(quitAndInstall.mock.calls.length, 1);
+          assert.equal(quitAndInstall.mock.calls.length, 2);
+
+          autoUpdater.emit("update-downloaded", {
+            version: "1.0.2",
+            downloadedFile: "/cache/update.zip",
+            files: [],
+            path: "update.zip",
+            sha512: "test",
+            releaseDate: "2026-12-14T00:00:00Z",
+          });
+          yield* updater.prepareInstall;
+          assert.equal(checkForUpdates.mock.calls.length, 2);
         }).pipe(Effect.provide(ElectronUpdater.layer)),
     );
   },
