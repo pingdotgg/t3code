@@ -12,12 +12,12 @@ import {
 } from "@t3tools/contracts";
 import { AcpScript, makeAcpContractDriver } from "@t3tools/provider-acp/testing";
 import {
+  ProviderAdapterRuntimePolicy,
   ProviderAdapterTurnStartError,
-  ProviderAdapterV2RuntimePolicy,
   ProviderCompactionUnsupportedError,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { FxSettings } from "@t3tools/provider-fx/settings";
-import { FX_DRIVER_KIND, makeFxAdapterV2 } from "@t3tools/provider-fx/testing";
+import { FX_DRIVER_KIND, makeFxAdapter } from "@t3tools/provider-fx/testing";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -35,7 +35,7 @@ import {
   decodeAcpReplayTranscript,
   makeAcpReplayCompletenessAssertion,
   makeAcpReplayRuntime,
-} from "./AcpAdapterV2.testkit.ts";
+} from "./AcpAdapter.testkit.ts";
 
 const testLayer = AdapterHarness.testLayer();
 
@@ -148,7 +148,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
     FX_DRIVER_KIND,
   );
   const instanceId = ProviderInstanceId.make(`fx-${input.scenario}`);
-  const adapter = yield* makeFxAdapterV2({
+  const adapter = yield* makeFxAdapter({
     instanceId,
     settings: ENABLED_FX_SETTINGS,
     environment: {},
@@ -196,7 +196,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
 });
 
 AdapterContract.suite(
-  "FxAdapterV2",
+  "FxAdapter",
   makeAcpContractDriver({
     driver: FX_DRIVER_KIND,
     defaultModel: FX_DEFAULT_MODEL,
@@ -210,7 +210,7 @@ AdapterContract.suite(
     makeAdapter: ({ attach }) =>
       Effect.gen(function* () {
         const selfInvocation = yield* resolveSelfInvocation();
-        return yield* makeFxAdapterV2({
+        return yield* makeFxAdapter({
           instanceId: ProviderInstanceId.make("fx-contract"),
           settings: ENABLED_FX_SETTINGS,
           environment: {},
@@ -222,7 +222,7 @@ AdapterContract.suite(
   }),
 );
 
-describe("FxAdapterV2", () => {
+describe("FxAdapter", () => {
   it.effect("runs Auto as `code` on 0.0.13, and Auto and Full access as fx names them later", () =>
     Effect.forEach(
       [
@@ -419,7 +419,7 @@ describe("FxAdapterV2", () => {
       FX_DRIVER_KIND,
     );
     const instanceId = ProviderInstanceId.make(`fx-${input.scenario}`);
-    const adapter = yield* makeFxAdapterV2({
+    const adapter = yield* makeFxAdapter({
       instanceId,
       settings: ENABLED_FX_SETTINGS,
       environment: {},
@@ -441,7 +441,7 @@ describe("FxAdapterV2", () => {
       model: "default",
       options: [{ id: "effort", value: "xhigh" }],
     };
-    const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+    const runtimePolicy = ProviderAdapterRuntimePolicy.make({
       runtimeMode: "full-access",
       interactionMode: "default",
       cwd: replayDir,
