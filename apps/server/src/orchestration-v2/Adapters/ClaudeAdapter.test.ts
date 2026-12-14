@@ -8998,7 +8998,12 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
 
       yield* h.startTurn("Delegate in the background.", { providerTurnOrdinal: 2 });
       yield* h.claude.emitAll([
-        subagentStarted({ taskId: "task-handback-bg", toolUseId: "toolu-handback-bg" }),
+        subagentStarted({
+          taskId: "task-handback-bg",
+          toolUseId: "toolu-handback-bg",
+          // A report equal to the title still shows.
+          description: "BG_REPORT",
+        }),
         F.result({ result: "Launched." }),
       ]);
       yield* h.awaitTerminal(2);

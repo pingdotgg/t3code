@@ -6771,13 +6771,15 @@ function claudeTaskNotificationText(message: SDKTaskNotificationMessage): string
   });
 }
 
-// A forked skill's or stopped agent's notification summary only repeats its title.
 function claudeNotificationResult(
   message: SDKTaskNotificationMessage,
   title: string | null | undefined,
 ): string | undefined {
-  const text = claudeTaskNotificationText(message);
-  return text === title ? undefined : text;
+  return Option.match(decodeClaudeNotificationHandback(message), {
+    // A forked skill's or stopped agent's notification summary only repeats its title.
+    onNone: () => (message.summary === title ? undefined : message.summary),
+    onSome: ({ handback_report }) => claudeHandbackReportText(handback_report),
+  });
 }
 
 // A background fork's Skill result only acknowledges the launch; its notification settles it.
