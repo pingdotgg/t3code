@@ -637,7 +637,13 @@ export const makePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
   } = {},
 ) {
   const instanceId = options.instanceId ?? PI_INSTANCE_ID;
-  const config = { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] };
+  const config = {
+    enabled: true,
+    binaryPath: "pi",
+    launchArgs: "",
+    toolProfile: "auto" as const,
+    customModels: [],
+  };
   const spawner =
     options.spawner ??
     (options.forkFake === undefined

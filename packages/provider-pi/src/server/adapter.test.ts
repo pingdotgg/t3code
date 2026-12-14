@@ -411,6 +411,7 @@ describe("PiAdapterV2", () => {
         enabled: true,
         binaryPath: "pi",
         launchArgs: "",
+        toolProfile: "auto",
         customModels: [],
       } as const;
       const plan = Effect.fnUntraced(function* (linked: boolean, targetModel: string) {

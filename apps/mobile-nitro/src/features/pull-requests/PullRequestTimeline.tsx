@@ -440,33 +440,6 @@ export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
   );
 });
 
-export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
-  readonly comment: PullRequestComment;
-  readonly params: PullRequestParams;
-  readonly pr: PullRequestDetail | null;
-  readonly permissions: PullRequestPermissions;
-  readonly nowMs: number;
-  readonly expanded: boolean;
-  readonly onToggleExpanded: () => void;
-}) {
-  return (
-    <TimelineComment
-      comment={props.comment}
-      nowMs={props.nowMs}
-      expanded={props.expanded}
-      onToggleExpanded={props.onToggleExpanded}
-      footer={
-        <CommentFooter
-          params={props.params}
-          pr={props.pr}
-          comment={props.comment}
-          permissions={props.permissions}
-        />
-      }
-    />
-  );
-});
-
 /** One timeline row; comments get apps/mobile's footer with reactions and edit. */
 export function ActivityEventRow(props: {
   readonly event: ActivityEvent;
