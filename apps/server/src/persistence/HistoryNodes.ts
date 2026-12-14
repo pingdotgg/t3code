@@ -245,15 +245,16 @@ const candidates = (sql: SqlClient.SqlClient, run: Run, cutoff: string) => {
       (name) => sql`CASE WHEN ${sql(name)} IS NULL THEN 1 ELSE 5 + octet_length(${sql(name)}) END`,
     ),
   );
+  // A page follows time order. Random IDs can scatter a short window across an entire run.
   return sql<NodeRow>`
     WITH leaves AS (
-      SELECT node_id, parent_node_id, root_node_id, 1 + ${bytes} AS bytes
+      SELECT node_id, parent_node_id, root_node_id, started_at, 1 + ${bytes} AS bytes
       FROM orchestration_v2_projection_nodes AS node
       WHERE ${eligibleLeaf(sql, run, cutoff)}
     ), bounded AS (
-      SELECT node_id, SUM(bytes) OVER (ORDER BY parent_node_id, root_node_id, node_id) AS total
+      SELECT node_id, SUM(bytes) OVER (ORDER BY parent_node_id, root_node_id, started_at, node_id) AS total
       FROM leaves WHERE bytes <= ${MAX_HISTORY_BLOCK_BYTES}
-      ORDER BY parent_node_id, root_node_id, node_id LIMIT ${MAX_HISTORY_BLOCK_ROWS}
+      ORDER BY parent_node_id, root_node_id, started_at, node_id LIMIT ${MAX_HISTORY_BLOCK_ROWS}
     )
     SELECT node.* FROM bounded CROSS JOIN orchestration_v2_projection_nodes node USING(node_id)
     WHERE total <= ${MAX_HISTORY_BLOCK_BYTES} ORDER BY total
