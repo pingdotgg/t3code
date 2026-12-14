@@ -9975,6 +9975,664 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // A subagent asks through its root's callback and names itself by agent id.
+  describe("subagent tool approval", () => {
+    const CHILD = "task-approval-child";
+    const CHILD_TOOL_USE_ID = "toolu-approval-agent";
+    const ASKING = { runtimePolicy: { runtimeMode: "approval-required" } } as const;
+    const WORKFLOW = { taskId: "task-approval-workflow", toolUseId: "toolu-approval-workflow" };
+    const childStarted = (
+      fields: {
+        readonly runId?: string;
+        readonly toolUseId?: string;
+        readonly prompt?: string;
+      } = {},
+    ) =>
+      F.taskStarted({
+        taskId: CHILD,
+        toolUseId: CHILD_TOOL_USE_ID,
+        description: "Write the file",
+        taskType: "local_agent",
+        isBackgrounded: true,
+        ...fields,
+      });
+    const childEnded = (status: "completed" | "stopped") =>
+      F.taskNotification({ taskId: CHILD, toolUseId: CHILD_TOOL_USE_ID, status, summary: "Done" });
+    const workflowStarted = (task = WORKFLOW, workflowName = "review") =>
+      F.taskStarted({ ...task, taskType: "local_workflow", workflowName });
+    const workflowMembers = (task: typeof WORKFLOW, ...members: ReadonlyArray<object>) =>
+      F.taskProgress({
+        ...task,
+        description: "Look",
+        workflowProgress: [
+          { type: "workflow_phase", index: 1, title: "Look" },
+          ...members.map((member) => ({ type: "workflow_agent", phaseIndex: 1, ...member })),
+        ],
+      });
+    const workflowEnded = F.taskNotification({ ...WORKFLOW, status: "completed" });
+
+    // Resolves to the request and its card, or to no request when the adapter answered by itself.
+    const ask = Effect.fnUntraced(function* (
+      h: ClaudeHarness,
+      options: {
+        readonly agentID?: string;
+        readonly toolUseID?: string;
+        readonly question?: true;
+      } = {},
+    ) {
+      const known = new Set(
+        h.harness.eventsOf("runtime_request.updated").map((event) => event.runtimeRequest.id),
+      );
+      const answer = yield* h.claude
+        .requestToolPermission({
+          toolName: options.question ? "AskUserQuestion" : "Write",
+          toolInput: options.question
+            ? { questions: [{ question: "Which file?", header: "File", options: [] }] }
+            : { file_path: "/workspace/out.txt", content: "text" },
+          toolUseID: options.toolUseID ?? "toolu-child-write",
+          ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
+        })
+        .pipe(Effect.forkScoped);
+      const opened = yield* Effect.raceFirst(
+        h.harness.awaitEventOf(
+          "runtime_request.updated",
+          (event) => !known.has(event.runtimeRequest.id),
+        ),
+        Fiber.join(answer).pipe(Effect.as(undefined)),
+      );
+      if (opened === undefined) return { answer, pending: undefined };
+      const { id } = opened.runtimeRequest;
+      // The card follows its request, and callers read it.
+      const card = yield* h.harness.awaitEventOf(
+        "turn_item.updated",
+        (event) => "requestId" in event.turnItem && event.turnItem.requestId === id,
+      );
+      const node = h.harness
+        .eventsOf("node.updated")
+        .find((event) => event.node.id === card.turnItem.nodeId);
+      return {
+        answer,
+        pending: {
+          id,
+          request: opened.runtimeRequest,
+          threadId: opened.threadId,
+          node: node?.node,
+          item: card.turnItem,
+        },
+      };
+    });
+    const denied = Effect.fnUntraced(function* (
+      h: ClaudeHarness,
+      options: Parameters<typeof ask>[1],
+    ) {
+      const { answer, pending } = yield* ask(h, options);
+      assert.isUndefined(pending, "a request nobody owns reached the user");
+      assert.equal((yield* Fiber.join(answer))?.behavior, "deny");
+    });
+    const accepted = Effect.fnUntraced(function* (
+      h: ClaudeHarness,
+      asked: Effect.Success<ReturnType<typeof ask>>,
+      message?: string,
+    ) {
+      assert.isDefined(asked.pending, message);
+      if (asked.pending === undefined) return;
+      yield* h.runtime.respondToRuntimeRequest({ requestId: asked.pending.id, decision: "accept" });
+      assert.equal((yield* Fiber.join(asked.answer))?.behavior, "allow");
+    });
+    // The request closed with no answer: its card closes on the thread, and no answer is taken.
+    const withdrawn = Effect.fnUntraced(function* (
+      h: ClaudeHarness,
+      asked: Effect.Success<ReturnType<typeof ask>>,
+    ) {
+      assert.isDefined(asked.pending);
+      if (asked.pending === undefined) return;
+      const { id } = asked.pending;
+      const denial = yield* Fiber.join(asked.answer);
+      assert.equal(denial?.behavior, "deny");
+      // Nobody cancelled: other agents keep running, so Claude is not told to stop.
+      assert.notProperty(denial, "interrupt");
+      const closed = yield* h.harness.awaitEventOf(
+        "runtime_request.updated",
+        (event) => event.runtimeRequest.id === id && event.runtimeRequest.status === "cancelled",
+      );
+      // Without the thread the session cannot store a request that has no provider turn.
+      if (closed.runtimeRequest.providerTurnId === null) assert.equal(closed.threadId, h.threadId);
+      const late = yield* h.runtime
+        .respondToRuntimeRequest({ requestId: id, decision: "accept" })
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(late), "a closed request still took an answer");
+    });
+    const stopChild = (h: ClaudeHarness) =>
+      h.runtime.stopSubagent!({ providerThread: h.providerThread, nativeTaskId: CHILD }).pipe(
+        Effect.exit,
+        Effect.forkScoped,
+      );
+    // Each answer once, in the order the member thread shows them.
+    const memberAnswers = (h: ClaudeHarness) => [
+      ...new Map(
+        wfThreadMessages(h, wfMemberEvents(h, 1).at(-1)?.subagent.childThreadId).flatMap(
+          ({ message }) =>
+            message.role === "assistant" ? [[message.id, message.text] as const] : [],
+        ),
+      ).values(),
+    ];
+    // The frame is handled before its events reach this subscriber, so wait for the answer.
+    const assertBothMemberAnswers = Effect.fnUntraced(function* (h: ClaudeHarness) {
+      yield* h.harness.awaitMatchingEvent(() => memberAnswers(h).length >= 2);
+      assert.deepEqual(
+        memberAnswers(h),
+        ["First", "Second"].map((text) => `Partial answer from workflow progress:\n\n${text}`),
+        "the new member's answer replaced the earlier one or showed twice",
+      );
+    });
+
+    it.effect.each([
+      { when: "while its turn runs", launchTurnEnds: false, laterTurn: false },
+      { when: "after its turn ends", launchTurnEnds: true, laterTurn: false },
+      { when: "during a later turn", launchTurnEnds: true, laterTurn: true },
+    ])("asks under the subagent that sent the request $when", ({ launchTurnEnds, laterTurn }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness(ASKING);
+        const launch = yield* h.startTurn("Start a background agent.");
+        yield* h.claude.emitAndWait(childStarted());
+        if (launchTurnEnds) yield* h.finishTurn();
+        if (laterTurn) yield* h.startTurn("Next.");
+
+        const asked = yield* ask(h, { agentID: CHILD });
+        assert.isDefined(asked.pending, "the subagent's write was answered without asking");
+        if (asked.pending === undefined) return;
+        const { request, node, item, threadId } = asked.pending;
+        // While the turn runs, the frame that starts the subagent can still be held for the echo.
+        const subagent = h.harness.eventsOf("subagent.updated").at(-1)?.subagent;
+        assert.equal(subagent?.status, "running");
+        assert.equal(request.status, "pending");
+        assert.deepEqual([node?.threadId, node?.parentNodeId], [h.threadId, subagent?.id]);
+        // A settled turn's run stays closed, and a later turn never adopts the request.
+        assert.equal(node?.runId, launchTurnEnds ? null : launch.runId);
+        // Its root still names the attempt that launched the subagent.
+        assert.equal(node?.rootNodeId, launch.rootNodeId);
+        assert.equal(item.runId, node?.runId);
+        assert.equal(request.providerTurnId === null, launchTurnEnds);
+        assert.equal(threadId, launchTurnEnds ? h.threadId : undefined);
+        assert.isFalse(
+          h.harness
+            .eventsOf("turn_item.updated")
+            .some(
+              ({ turnItem }) =>
+                turnItem.type !== "approval_request" &&
+                turnItem.nativeItemRef?.nativeId === "toolu-child-write",
+            ),
+          "the subagent's tool call became a tool call of the parent",
+        );
+
+        yield* accepted(h, asked);
+        assert.lengthOf(h.harness.terminals(), launchTurnEnds ? 1 : 0);
+        assert.lengthOf(h.continuationRequests, 0);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("denies a request it cannot tie to one running subagent of the live query", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness(ASKING);
+        yield* h.startTurn("Start a background agent.");
+        // Not on the turn that happens to be running.
+        yield* denied(h, { agentID: "task-nobody-started" });
+
+        yield* h.claude.emitAndWait(childStarted());
+        // The subagent can ask before the frame that shows its tool call arrives.
+        const early = yield* ask(h, { agentID: CHILD, toolUseID: "toolu-child-early" });
+        assert.isDefined(early.pending);
+        yield* denied(h, { toolUseID: "toolu-child-early" });
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: early.pending!.id,
+          decision: "cancel",
+        });
+        // Only a person's Cancel stops Claude; a request that closes by itself does not.
+        assert.include(yield* Fiber.join(early.answer), { behavior: "deny", interrupt: true });
+        yield* h.claude.emitAndWait(
+          F.assistantToolUse(
+            { id: "toolu-child-write", name: "Write", input: {} },
+            { parentToolUseId: CHILD_TOOL_USE_ID },
+          ),
+        );
+        const first = yield* ask(h, { agentID: CHILD });
+        assert.isDefined(first.pending);
+        // The subagent made this tool call, so a callback that names nobody is not the root's.
+        yield* denied(h, {});
+        yield* denied(h, { agentID: CHILD });
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: first.pending!.id,
+          decision: "decline",
+        });
+        assert.equal((yield* Fiber.join(first.answer))?.behavior, "deny");
+
+        yield* h.finishTurn();
+        yield* h.claude.emitAndWait(childEnded("completed"));
+        yield* denied(h, { agentID: CHILD });
+
+        // Full access opens a new query; the replaced one must not ask through it.
+        const replaced = h.claude.latestOptions()?.canUseTool;
+        yield* h.startTurn("Go on.", { runtimePolicy: { runtimeMode: "full-access" } });
+        assert.equal(h.claude.processCount(), 2);
+        const late = yield* Effect.promise((signal) =>
+          replaced!("Write", {}, { signal, toolUseID: "toolu-root-write", requestId: "req-late" }),
+        );
+        assert.equal(late?.behavior, "deny");
+        assert.lengthOf(
+          new Set(h.harness.eventsOf("runtime_request.updated").map((e) => e.runtimeRequest.id)),
+          2,
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("keeps the launching turn's approval policy after that turn ends", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Start a background agent.", {
+          runtimePolicy: { interactionMode: "plan", approvalPolicy: "never" },
+        });
+        yield* h.claude.emitAndWait(childStarted());
+        yield* h.finishTurn();
+        const { answer, pending } = yield* ask(h, { agentID: CHILD });
+        assert.isUndefined(pending, "Never raised an approval request");
+        // A request that names no running agent is denied too, so the reason is the proof.
+        assert.deepInclude(yield* Fiber.join(answer), {
+          behavior: "deny",
+          message:
+            "This tool requires approval in Plan mode, but approvals are disabled for this thread.",
+        });
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect.each([
+      "the subagent ends",
+      "a later turn launches it again",
+      "its query exits",
+      "Stop is sent and Claude has not confirmed it",
+      "its own Stop is sent and Claude has not confirmed it",
+    ] as const)("closes a pending approval when %s", (ending) =>
+      Effect.gen(function* () {
+        const stopSent = yield* Deferred.make<void>();
+        const unconfirmed = Effect.andThen(Deferred.succeed(stopSent, undefined), Effect.never);
+        const h = yield* makeClaudeHarness({
+          ...ASKING,
+          query: { onInterrupt: () => unconfirmed, onStopTask: () => unconfirmed },
+        });
+        yield* h.startTurn("Start a background agent.");
+        yield* h.claude.emitAndWait(childStarted());
+        // A question asked during the turn stays open past it, so it belongs to no turn.
+        const question = yield* ask(h, {
+          agentID: CHILD,
+          toolUseID: "toolu-child-question",
+          question: true,
+        });
+        assert.deepEqual(
+          [question.pending?.request.providerTurnId, question.pending?.threadId],
+          [null, h.threadId],
+        );
+        yield* h.finishTurn();
+        const approval = yield* ask(h, { agentID: CHILD });
+
+        let relaunch: Effect.Success<ReturnType<ClaudeHarness["startTurn"]>> | undefined;
+        if (ending === "the subagent ends") {
+          // No turn runs, so the outcome waits for the wake. The requests do not.
+          yield* h.claude.emitAndWait(childEnded("stopped"));
+        } else if (ending === "a later turn launches it again") {
+          // The request belongs to the first launch, whose policy the new one does not keep.
+          relaunch = yield* h.startTurn("Send it a message.");
+          yield* h.claude.emitAndWait(
+            F.taskStarted({
+              taskId: CHILD,
+              toolUseId: "toolu-approval-send",
+              description: "Write the file",
+              taskType: "local_agent",
+              prompt: "Go on",
+            }),
+          );
+        } else if (ending === "its query exits") {
+          yield* h.claude.endStream;
+        } else if (ending === "its own Stop is sent and Claude has not confirmed it") {
+          yield* stopChild(h);
+          yield* Deferred.await(stopSent);
+        } else {
+          // Stop of any turn ends the process, and with it a subagent an earlier turn launched.
+          const stopped = yield* h.startTurn("Next.");
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          yield* h.runtime
+            .interruptTurn({
+              providerThread: h.providerThread,
+              providerTurnId: idAllocator.derive.providerTurn({
+                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                nativeTurnId: `turn:${stopped.attemptId}`,
+              }),
+            })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(stopSent);
+        }
+        yield* withdrawn(h, approval);
+        yield* withdrawn(h, question);
+        if (relaunch === undefined) return;
+        const again = yield* ask(h, {
+          agentID: CHILD,
+          toolUseID: "toolu-child-again",
+          question: true,
+        });
+        assert.equal(again.pending?.node?.rootNodeId, relaunch.rootNodeId);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect.each([
+      { when: "in its turn", later: false },
+      { when: "in a later turn", later: true },
+    ])("holds a Stop over a start repeated $when, and lets the next run ask", ({ later }) =>
+      Effect.gen(function* () {
+        const stopSent = yield* Deferred.make<void>();
+        const h = yield* makeClaudeHarness({
+          ...ASKING,
+          query: { onStopTask: () => Deferred.succeed(stopSent, undefined).pipe(Effect.asVoid) },
+        });
+        yield* h.startTurn("Start a background agent.");
+        yield* h.claude.emitAndWait(childStarted());
+        if (later) {
+          yield* h.finishTurn();
+          yield* h.startTurn("Next.");
+        }
+        // The same start again is no new launch, so an open request stays with its owner.
+        const open = yield* ask(h, { agentID: CHILD });
+        yield* h.claude.emitAndWait(childStarted());
+        yield* accepted(h, open);
+
+        const stopping = yield* stopChild(h);
+        yield* Deferred.await(stopSent);
+        // Claude took the Stop and has not ended the subagent yet. It reports the same start again.
+        yield* h.claude.emitAndWait(childStarted());
+        yield* denied(h, { agentID: CHILD });
+        yield* h.claude.emitAndWait(childEnded("stopped"));
+        assert.isTrue(Exit.isSuccess(yield* Fiber.join(stopping)));
+        if (!later) yield* h.finishTurn();
+        yield* denied(h, { agentID: CHILD });
+
+        // Claude starts the task again. Nobody stopped that run.
+        yield* h.claude.emitAndWait(childStarted({ runId: "0002" }));
+        yield* accepted(
+          h,
+          yield* ask(h, { agentID: CHILD }),
+          "a Stop of the last run still held the new one",
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect.each([
+      { when: "keeps an open request", stopped: false },
+      { when: "still holds a Stop", stopped: true },
+    ])("$when when a turn shows a subagent that started again with none running", ({ stopped }) =>
+      Effect.gen(function* () {
+        const stopSent = yield* Deferred.make<void>();
+        const h = yield* makeClaudeHarness({
+          ...ASKING,
+          query: {
+            onStopTask: () => Effect.andThen(Deferred.succeed(stopSent, undefined), Effect.never),
+          },
+        });
+        const launch = yield* h.startTurn("Start a background agent.");
+        yield* h.claude.emitAndWait(childStarted());
+        yield* h.claude.emitAndWait(childEnded("completed"));
+        yield* h.finishTurn();
+        yield* h.claude.emitAndWait(childStarted({ runId: "0002" }));
+        const open = yield* ask(h, { agentID: CHILD });
+        if (stopped) {
+          yield* stopChild(h);
+          yield* Deferred.await(stopSent);
+          yield* withdrawn(h, open);
+        }
+
+        // The turn that shows the subagent replays the start Claude already sent.
+        yield* h.awaitContinuation(1);
+        const shown = yield* h.startWakeTurn();
+        yield* h.harness.awaitEventOf(
+          "subagent.updated",
+          (event) => event.subagent.runId === shown.runId,
+        );
+        if (stopped) {
+          yield* denied(h, { agentID: CHILD });
+          return;
+        }
+        yield* accepted(h, open);
+        // Its next request still names the turn that launched it, not the one that shows it.
+        const next = yield* ask(h, { agentID: CHILD, toolUseID: "toolu-child-next" });
+        assert.equal(next.pending?.node?.rootNodeId, launch.rootNodeId);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect.each([
+      { when: "while its turn runs", idle: false, ended: "error" },
+      { when: "with no turn running", idle: true, ended: "done" },
+    ])(
+      "asks for a new member start after a workflow ends and starts again $when",
+      ({ idle, ended }) =>
+        Effect.gen(function* () {
+          const h = yield* makeClaudeHarness(ASKING);
+          yield* h.startTurn("Run the workflow.");
+          const first = { index: 1, label: "A", agentId: "member-a", startedAt: 1 };
+          // The next run puts another agent in the same slot, on the same attempt.
+          const second = { ...first, agentId: "member-a2", startedAt: 5 };
+          for (const frame of [
+            workflowStarted(),
+            workflowMembers(WORKFLOW, { ...first, state: "start" }),
+            workflowMembers(WORKFLOW, {
+              ...first,
+              state: ended,
+              lastProgressAt: 2,
+              resultPreview: "First",
+            }),
+            workflowEnded,
+          ]) {
+            yield* h.claude.emitAndWait(frame);
+          }
+          if (idle) yield* h.finishTurn();
+
+          // The start of the workflow says nothing about its members, however often Claude sends it.
+          for (let repeat = 0; repeat < 2; repeat++) {
+            yield* h.claude.emitAndWait(workflowStarted());
+            yield* denied(h, { agentID: "member-a" });
+            yield* denied(h, { agentID: "member-a2" });
+          }
+          yield* h.claude.emitAndWait(workflowMembers(WORKFLOW, { ...second, state: "start" }));
+          yield* denied(h, { agentID: "member-a" });
+          yield* accepted(
+            h,
+            yield* ask(h, { agentID: "member-a2" }),
+            "the member that ended in this slot held the new one",
+          );
+
+          yield* h.claude.emitAndWait(
+            workflowMembers(WORKFLOW, {
+              ...second,
+              state: "done",
+              lastProgressAt: 6,
+              resultPreview: "Second",
+            }),
+          );
+          // Within one run, a late frame does not start a member that ended.
+          yield* h.claude.emitAndWait(workflowMembers(WORKFLOW, { ...second, state: "start" }));
+          yield* denied(h, { agentID: "member-a2" });
+          yield* assertBothMemberAnswers(h);
+        }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect.each([
+      { when: "with no turn running", inTurn: false },
+      { when: "in a later turn", inTurn: true },
+    ])(
+      "closes a workflow's member requests when it ends with no turn running, and asks for the run that starts $when",
+      ({ inTurn }) =>
+        Effect.gen(function* () {
+          const h = yield* makeClaudeHarness(ASKING);
+          const launch = yield* h.startTurn("Run two workflows.");
+          const SIBLING = { taskId: "task-approval-sibling", toolUseId: "toolu-approval-sibling" };
+          // One member has its answer when the workflow ends, and another still asks.
+          const done = { index: 1, label: "A", agentId: "member-done", startedAt: 1 };
+          const first = { index: 2, label: "B", agentId: "member-a", startedAt: 1, state: "start" };
+          for (const frame of [
+            workflowStarted(),
+            workflowStarted(SIBLING, "audit"),
+            workflowMembers(WORKFLOW, { ...done, state: "start" }, first),
+            workflowMembers(
+              WORKFLOW,
+              { ...done, state: "done", lastProgressAt: 2, resultPreview: "First" },
+              first,
+            ),
+            workflowMembers(SIBLING, { ...done, index: 3, agentId: "member-s", state: "start" }),
+          ]) {
+            yield* h.claude.emitAndWait(frame);
+          }
+          yield* h.finishTurn();
+          const approval = yield* ask(h, { agentID: "member-a" });
+          const question = yield* ask(h, {
+            agentID: "member-a",
+            toolUseID: "toolu-member-question",
+            question: true,
+          });
+          const sibling = yield* ask(h, { agentID: "member-s" });
+
+          // No progress frame ends the member, and the wake that shows the end has not run.
+          yield* h.claude.emitAndWait(workflowEnded);
+          yield* withdrawn(h, approval);
+          yield* withdrawn(h, question);
+          yield* denied(h, { agentID: "member-a" });
+          // A late frame of the run that ended does not start its member again.
+          yield* h.claude.emitAndWait(workflowMembers(WORKFLOW, first));
+          yield* denied(h, { agentID: "member-a" });
+          yield* accepted(h, sibling);
+
+          // Claude starts the workflow again before the wake shows that end. Another agent takes
+          // the slot of the member that had its answer, on the same attempt, and asks once it
+          // reports its own start.
+          const relaunch = inTurn ? yield* h.startTurn("Run it again.") : undefined;
+          yield* h.claude.emitAndWait(workflowStarted());
+          const second = { index: 1, label: "A", agentId: "member-a2", startedAt: 5 };
+          yield* denied(h, { agentID: "member-a" });
+          yield* denied(h, { agentID: "member-a2" });
+          yield* h.claude.emitAndWait(workflowMembers(WORKFLOW, { ...second, state: "start" }));
+          yield* denied(h, { agentID: "member-done" });
+          const next = yield* ask(h, { agentID: "member-a2" });
+          assert.isDefined(next.pending, "the run that ended held the one that started after it");
+
+          if (!inTurn) {
+            // The wake replays the end it held and the start after it. Both are of what the
+            // adapter already applied, so the request stays.
+            yield* h.awaitContinuation(1);
+            yield* h.startWakeTurn();
+            // A live frame is handled only after the held ones.
+            yield* h.claude.emitAndWait(workflowMembers(WORKFLOW, { ...second, tokens: 1 }));
+          }
+          yield* accepted(h, next);
+          // A turn that starts the workflow launches it. The wake only shows a start, so the
+          // launch stays with the turn that had it.
+          const after = yield* ask(h, { agentID: "member-a2", toolUseID: "toolu-member-next" });
+          assert.equal(after.pending?.node?.rootNodeId, (relaunch ?? launch).rootNodeId);
+
+          yield* h.claude.emitAndWait(
+            workflowMembers(WORKFLOW, {
+              ...second,
+              state: "done",
+              lastProgressAt: 6,
+              resultPreview: "Second",
+            }),
+          );
+          yield* assertBothMemberAnswers(h);
+        }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("ties each workflow request to the member that progress reports running", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness(ASKING);
+        yield* h.startTurn("Run the workflow.");
+        const progress = (...members: ReadonlyArray<object>) =>
+          h.claude.emitAndWait(
+            workflowMembers(
+              WORKFLOW,
+              ...members.map((member, index) => ({ index: index + 1, state: "start", ...member })),
+            ),
+          );
+        const memberA = { label: "A", agentId: "member-a", startedAt: 1 };
+        const memberB = { label: "B", agentId: "member-b", startedAt: 2 };
+        // Claude names a member only once it runs; C is still waiting for a slot.
+        // D has a start time but no state Claude is known to send, which only displays as running.
+        const memberD = { label: "D", agentId: "member-d", startedAt: 3, state: "other" };
+        yield* h.claude.emitAndWait(workflowStarted());
+        yield* progress(memberA, memberB, { label: "C" }, memberD);
+        yield* h.finishTurn();
+
+        // Members reuse tool use ids, so both ask with the same one.
+        const a = yield* ask(h, { agentID: "member-a" });
+        const b = yield* ask(h, { agentID: "member-b" });
+        assert.isDefined(a.pending);
+        assert.isDefined(b.pending);
+        assert.notEqual(a.pending?.id, b.pending?.id);
+        assert.deepEqual(
+          [a, b].map(({ pending }) =>
+            pending?.item.type === "approval_request" ? pending.item.appName : undefined,
+          ),
+          ["A", "B"],
+        );
+        // Nobody takes C's open slot, and the coordinator itself runs no tools.
+        yield* denied(h, { agentID: "member-c" });
+        yield* denied(h, { agentID: "member-d" });
+        yield* denied(h, { agentID: WORKFLOW.taskId });
+
+        // An update that names no state, or only counts, keeps both starts. A state Claude is not
+        // known to send ends A's start alone, until A reports its start again.
+        yield* progress(
+          { ...memberA, state: undefined, tokens: 5 },
+          { ...memberB, state: undefined },
+        );
+        yield* h.claude.emitAndWait(
+          F.taskProgress({ ...WORKFLOW, description: "Look", usage: { total_tokens: 9 } }),
+        );
+        yield* accepted(
+          h,
+          yield* ask(h, { agentID: "member-a", toolUseID: "toolu-child-kept" }),
+          "an update that names no state ended the start",
+        );
+        yield* progress({ ...memberA, state: "other" }, memberB);
+        yield* withdrawn(h, a);
+        yield* progress({ ...memberA, state: undefined, tokens: 6 }, memberB);
+        yield* denied(h, { agentID: "member-a", toolUseID: "toolu-child-ended" });
+        yield* progress(memberA, memberB);
+        const startedAgain = yield* ask(h, { agentID: "member-a", toolUseID: "toolu-child-again" });
+        assert.isDefined(startedAgain.pending, "a new start of the same member could not ask");
+
+        // With no turn running, A finishes: only A's request closes.
+        yield* progress({ ...memberA, state: "done" }, memberB);
+        yield* withdrawn(h, startedAgain);
+        yield* accepted(h, b);
+
+        // B's start does not carry over to a new attempt; that one needs its own `start`.
+        const retriedB = { ...memberB, attempt: 2, agentId: "member-b2", startedAt: 9 };
+        const settledA = { ...memberA, state: "done" };
+        yield* progress(settledA, { ...retriedB, state: undefined });
+        yield* denied(h, { agentID: "member-b" });
+        yield* denied(h, { agentID: "member-b2" });
+        yield* progress(settledA, retriedB);
+        const b2 = yield* ask(h, { agentID: "member-b2" });
+        assert.isDefined(b2.pending);
+        // A frame of the attempt before it says nothing about this one.
+        yield* progress(settledA, { ...memberB, attempt: 1, state: "other" });
+        yield* accepted(
+          h,
+          yield* ask(h, { agentID: "member-b2", toolUseID: "toolu-child-current" }),
+          "a frame of an earlier attempt ended this one's start",
+        );
+        // Nor does it come back with the member once another one held the slot.
+        yield* progress(settledA, { ...retriedB, agentId: "member-b3", state: undefined });
+        yield* withdrawn(h, b2);
+        yield* progress(settledA, { ...retriedB, state: undefined });
+        yield* denied(h, { agentID: "member-b2" });
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+  });
+
   describe("native goals", () => {
     const syntheticFrame = (text: string) =>
       F.assistantText(text, {
