@@ -13614,6 +13614,8 @@
   "ed5a32eddd489a9d": "En attente de la connexion de la machine",
   "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
+  "36cb362e5532a52c": "Désactiver la barre latérale classique",
+  "2538540e3b2f58ed": "Activer la barre latérale classique",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "e383e5fef833243b": "Renommer le groupe",
   "016a8894ec3445da": "Dissocier les fils",
@@ -14240,5 +14242,6 @@
     ["actions"],
     "."
   ],
-  "21b356f469c39669": "Non lu"
+  "21b356f469c39669": "Non lu",
+  "32f0cde520fa2f89": "Ouvrir l’automatisation"
 }
