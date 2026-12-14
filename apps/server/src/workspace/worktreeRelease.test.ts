@@ -38,6 +38,7 @@ import {
   failureText,
   listWorktreeBackups,
   queueWorktreeRelease,
+  readWorktreeReleaseQueueHealth,
   recoverInterruptedWorktree,
   releaseHold,
   releasedWorktree,
@@ -492,6 +493,36 @@ it.live.each(["refs/heads/main", "refs/remotes/origin/main"] as const)(
       expect(yield* releaseHold(request, fixture.project)).toBeNull();
     }).pipe(Effect.provide(layerWorktreeReleaseTest), Effect.scoped),
 );
+
+it.live("release-queue lists a queued release by the name the queue prints, not as a file", () =>
+  Effect.gen(function* () {
+    const fixture = yield* sealedCheckout();
+    const stateDir = fixture.path.join(fixture.root, "state");
+    const { file } = yield* queueRelease(fixture);
+    const pending = yield* readWorktreeReleaseQueueHealth(stateDir);
+    expect({
+      listed: pending.map((entry) => entry.file),
+      requestFile: yield* fixture.fs.exists(
+        fixture.path.join(stateDir, WORKTREE_RELEASE_DIRECTORY, file),
+      ),
+    }).toEqual({ listed: [file], requestFile: false });
+  }).pipe(Effect.provide(layerWorktreeReleaseTest), Effect.scoped),
+);
+
+it("the ship skill confirms a queued release through release-queue, not a request file", async () => {
+  const shipSkill = await NodeFSP.readFile(
+    new URL("../../../../.agents/skills/ship/SKILL.md", import.meta.url),
+    "utf8",
+  );
+  const releaseStep = shipSkill.slice(
+    shipSkill.indexOf("## 7. Release the topic checkout"),
+    shipSkill.indexOf("## 8. Report and settle"),
+  );
+  expect({
+    namesQueueCheck: releaseStep.includes("`t3 thread release-queue --json`"),
+    namesRequestDirectory: releaseStep.includes(WORKTREE_RELEASE_DIRECTORY),
+  }).toEqual({ namesQueueCheck: true, namesRequestDirectory: false });
+});
 
 const withGitStderr = (stderr: string) =>
   Effect.updateService(GitVcsDriver.GitVcsDriver, (driver) => ({
