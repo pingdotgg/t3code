@@ -984,6 +984,28 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+// On WSL, `cursor` is Windows Cursor's launcher: running it starts a Cursor Server download.
+it.effect.skipIf(windowsHost)("finds Cursor on WSL without running its launcher", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-wsl-" });
+    const binDir = path.join(home, "bin");
+    const ran = path.join(home, "ran");
+    yield* fs.makeDirectory(binDir, { recursive: true });
+    yield* fs.writeFileString(path.join(binDir, "cursor"), `#!/bin/sh\ntouch '${ran}'\n`);
+    yield* fs.chmod(path.join(binDir, "cursor"), 0o755);
+    const editor = EDITORS.find((editor) => editor.id === "cursor")!;
+    const env = { HOME: home, PATH: binDir, WSL_DISTRO_NAME: "Ubuntu" };
+    const resolved = yield* resolveEditorCommand(editor, env).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(Path.Path, withSystemBin(path, path.join(home, "system-bin"))),
+    );
+    assert.equal(Option.getOrUndefined(resolved)?.command, "cursor");
+    assert.isFalse(yield* fs.exists(ran));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect.each([
   { editor: "webstorm", installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm" },
 ] as const)(
