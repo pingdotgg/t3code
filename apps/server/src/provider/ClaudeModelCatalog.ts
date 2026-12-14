@@ -306,15 +306,21 @@ export function resolveClaudeModelSlug(catalog: ClaudeModelCatalog, slugOrAlias:
   return resolveClaudeCatalogModel(catalog, slugOrAlias)?.model.slug ?? slugOrAlias;
 }
 
-/** Claude reports dated IDs, such as `claude-opus-4-5-20251101`, that the catalog may not list. */
+/** A reported API id can carry a context window, cloud route and date in the same string. */
 export function resolveClaudeReportedModelSlug(
   catalog: ClaudeModelCatalog,
   reported: string,
 ): string {
+  const exact = resolveClaudeCatalogModel(catalog, reported);
+  if (exact) return exact.model.slug;
+  const wire = reported.trim().replace(/\[1m\]$/i, "");
+  const id = /^(?:[a-z-]+\.)?anthropic\.claude-[\w.-]+(?::\d+)?$|^claude-[\w.-]+@\d{8}$/.test(wire)
+    ? stripClaudeBackendDecoration(wire)
+    : wire;
   return (
     (
-      resolveClaudeCatalogModel(catalog, reported) ??
-      resolveClaudeCatalogModel(catalog, reported.replace(/-\d{8}$/, ""))
+      resolveClaudeCatalogModel(catalog, id) ??
+      resolveClaudeCatalogModel(catalog, id.replace(/-\d{8}$/, ""))
     )?.model.slug ?? reported
   );
 }
