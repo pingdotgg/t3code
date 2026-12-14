@@ -355,6 +355,33 @@ const makeTestRelay = Effect.fnUntraced(function* (
 });
 
 describe("AgentAwarenessRelay", () => {
+  it.effect.each(["command", "user_input"] as const)(
+    "publishes a second top-level %s wait that replaces the first",
+    (kind) =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        const waitOn = (id: string, at: string) => {
+          const time = DateTime.makeUnsafe(at);
+          return Ref.set(
+            currentShell,
+            shell({
+              updatedAt: time,
+              pendingRuntimeRequest: { id: RuntimeRequestId.make(id), kind, createdAt: time },
+            }),
+          );
+        };
+        yield* waitOn("request-a", NOW);
+        yield* relay.publishThread(THREAD_ID);
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 1);
+
+        yield* waitOn("request-b", "2026-09-04T12:01:00.000Z");
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 2);
+        assert.equal(publications[1]?.state?.updatedAt, "2026-09-04T12:01:00.000Z");
+      }),
+  );
+
   it.effect("publishes the parent as needing approval while its subagent waits", () =>
     Effect.gen(function* () {
       const shells = yield* Ref.make(
