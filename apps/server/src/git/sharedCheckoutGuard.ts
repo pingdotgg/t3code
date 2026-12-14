@@ -103,20 +103,19 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     { concurrency: "unbounded" },
   );
   const projectIds = new Set(matchedProjectIds.flat());
-  // Archiving does not stop a run, so archived threads can still be working. Each lookup fails
-  // open on its own, so one failure keeps what the others found.
+  // Archived threads can still be working. Keep a known busy thread's name
+  // even if another lookup fails, but don't treat an unreadable checkout as idle.
   const snapshots = yield* Effect.forEach(
     [
       ...threadPaths.map((worktreePath) => threadManagement.getShellSnapshot({ worktreePath })),
       ...[...projectIds].map((projectId) => threadManagement.getShellSnapshot({ projectId })),
     ],
-    (snapshot) => snapshot.pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] }))),
+    (snapshot) => snapshot.pipe(Effect.orElseSucceed(() => null)),
     { concurrency: "unbounded" },
   );
-  const threads = snapshots.flatMap((snapshot) => [
-    ...snapshot.threads,
-    ...snapshot.archivedThreads,
-  ]);
+  const threads = snapshots.flatMap((snapshot) =>
+    snapshot ? [...snapshot.threads, ...snapshot.archivedThreads] : [],
+  );
   const busy = busyThreadsInCheckout({
     checkoutPaths: threadPaths,
     projectIds,
@@ -126,6 +125,8 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   const refuse = (detail: string) =>
     new GitCommandError({ operation, command: "git checkout", cwd, detail });
   if (titles.length > 0) return yield* refuse(describeBusyCheckout(titles));
+  if (snapshots.includes(null))
+    return yield* refuse("Could not check whether this checkout is in use. Try again.");
 
   // An empty worktree launch can own its checkout before the first run exists.
   // Check before Git switches, since rejecting the metadata update would be too late.
