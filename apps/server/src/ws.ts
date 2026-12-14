@@ -2779,7 +2779,15 @@ export const layerWsRpc = (
                             currentSession.scopes.includes(AuthProvidersManageScope),
                         },
                       )
-                  ).pipe(Effect.provide(intakeContext)),
+                  ).pipe(Effect.provide(intakeContext), (dispatch) =>
+                    currentSession.scopes.includes(AuthOrchestrationOperateScope) &&
+                    (command.type === "message.dispatch" ||
+                      (command.type === "thread.visit" && command.opened === true))
+                      ? agentSessionImporter
+                          .syncCodexHistory(command.threadId)
+                          .pipe(Effect.ignore, Effect.andThen(dispatch))
+                      : dispatch,
+                  ),
                 )
                 .pipe(
                   Effect.tap((result) =>

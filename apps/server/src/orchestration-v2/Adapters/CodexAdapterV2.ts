@@ -534,6 +534,71 @@ function codexUserMessageText(
     .trim();
 }
 
+const readCodexMessagesAfter = Effect.fn("CodexAdapterV2.readMessagesAfter")(function* (
+  client: Pick<CodexClient.CodexAppServerClient["Service"], "request">,
+  threadId: string,
+  appThreadId: ThreadId,
+  afterNativeTurnId: string,
+) {
+  const latest = yield* client.request("thread/turns/list", {
+    threadId,
+    sortDirection: "desc",
+    itemsView: "notLoaded",
+    limit: 1,
+  });
+  if (latest.data.length === 0 || latest.data[0]?.id === afterNativeTurnId) return [];
+
+  const turns: Array<Array<OrchestrationV2ConversationMessage>> = [];
+  const visited = new Set<string | null>();
+  let cursor: string | null = null;
+  // A rewind can remove the anchor. Never replay an unanchored prefix or scan an entire long chat.
+  while (visited.size < 20 && !visited.has(cursor)) {
+    visited.add(cursor);
+    const page: CodexSchema.V2ThreadTurnsListResponse = yield* client.request("thread/turns/list", {
+      threadId,
+      sortDirection: "desc",
+      itemsView: "full",
+      limit: 10,
+      cursor,
+    });
+    for (const turn of page.data) {
+      if (turn.id === afterNativeTurnId) return turns.reverse().flat();
+      if (turn.status !== "completed") continue;
+      const messages: Array<OrchestrationV2ConversationMessage> = [];
+      for (const item of turn.items) {
+        if (item.type !== "userMessage" && item.type !== "agentMessage") continue;
+        const user = item.type === "userMessage";
+        const text = user ? codexUserMessageText(item.content) : item.text.trim();
+        if (!text) continue;
+        const at = codexTimestamp(user ? turn.startedAt : (turn.completedAt ?? turn.startedAt));
+        messages.push({
+          id: IdAllocator.derive.messageFromProviderItem({
+            driver: CODEX_PROVIDER,
+            nativeItemId: [appThreadId, threadId, turn.id, item.id]
+              .map(encodeURIComponent)
+              .join(":"),
+          }),
+          threadId: appThreadId,
+          createdBy: user ? "user" : "agent",
+          creationSource: "provider",
+          runId: null,
+          nodeId: null,
+          role: user ? "user" : "assistant",
+          text,
+          attachments: [],
+          streaming: false,
+          createdAt: at,
+          updatedAt: at,
+        });
+      }
+      turns.push(messages);
+    }
+    cursor = page.nextCursor ?? null;
+    if (cursor === null) break;
+  }
+  return [];
+});
+
 function mapCodexTurnStatus(
   status: CodexSchema.V2TurnCompletedNotification__TurnStatus,
 ): OrchestrationV2ProviderTurn["status"] {
@@ -10592,6 +10657,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readThreadSnapshot: Effect.fn("CodexAdapterV2.readThreadSnapshot")(
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.providerThread);
+              if (threadInput.afterNativeTurnId !== undefined) {
+                yield* ensureInitialized;
+                return {
+                  providerThread: threadInput.providerThread,
+                  messages: yield* readCodexMessagesAfter(
+                    client,
+                    threadId,
+                    threadInput.providerThread.appThreadId ?? input.threadId,
+                    threadInput.afterNativeTurnId,
+                  ),
+                  runtimeRequests: [],
+                };
+              }
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(client.request("thread/read", { threadId, includeTurns: true })),
               );

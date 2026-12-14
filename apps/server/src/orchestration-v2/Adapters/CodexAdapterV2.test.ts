@@ -2554,6 +2554,51 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("reads only completed Codex exchanges after the last T3 turn across pages", () =>
+    Effect.gen(function* () {
+      const exchange = (id: string): CodexSchema.V2ThreadTurnsListResponse__Turn => ({
+        id,
+        status: "completed",
+        items: [
+          { id: "prompt", type: "userMessage", content: [{ type: "text", text: "Again" }] },
+          { id: "thinking", type: "reasoning", summary: [], content: [] },
+          { id: "reply", type: "agentMessage", text: id },
+        ],
+      });
+      const { harness, thread } = yield* openCodexHarness({
+        client: {
+          onRequest: (method, params, _controller, fallback) => {
+            if (method !== "thread/turns/list") return fallback();
+            const { cursor, itemsView } = params as CodexSchema.V2ThreadTurnsListParams;
+            if (itemsView === "notLoaded") {
+              return Effect.succeed({ data: [{ ...exchange("second"), items: [] }] });
+            }
+            return Effect.succeed(
+              cursor === "older"
+                ? { data: [exchange("first"), exchange("t3")], nextCursor: null }
+                : {
+                    data: [{ ...exchange("pending"), status: "inProgress" }, exchange("second")],
+                    nextCursor: "older",
+                  },
+            );
+          },
+        },
+      });
+      const read = (afterNativeTurnId: string) =>
+        harness.session.readThreadSnapshot({
+          providerThread: thread.currentProviderThread(),
+          afterNativeTurnId,
+        });
+      const { messages } = yield* read("t3");
+      assert.deepEqual(
+        messages.map((message) => message.text),
+        ["Again", "first", "Again", "second"],
+      );
+      assert.equal(new Set(messages.map((message) => message.id)).size, 4);
+      assert.deepEqual((yield* read("rewound")).messages, []);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resumes a provider thread without requesting history and reports startup phases", () =>
     Effect.gen(function* () {
       const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({

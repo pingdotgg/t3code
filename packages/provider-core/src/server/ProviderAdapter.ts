@@ -680,6 +680,8 @@ export interface ProviderAdapterV2ThreadSnapshot {
 
 export interface ProviderAdapterV2ReadThreadSnapshotInput {
   readonly providerThread: OrchestrationV2ProviderThread;
+  /** For incremental Codex reads, only return completed turns after this native turn. */
+  readonly afterNativeTurnId?: string;
 }
 
 export type ProviderAdapterV2RollbackTarget =

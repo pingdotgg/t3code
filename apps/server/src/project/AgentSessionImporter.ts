@@ -36,6 +36,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -150,6 +151,8 @@ const make = Effect.gen(function* () {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
   const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+  const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
   const settingsService = yield* ServerSettings.ServerSettingsService;
@@ -504,6 +507,109 @@ const make = Effect.gen(function* () {
     return { importedCount, skippedCount } satisfies AgentSessionImportResult;
   });
 
+  const codexAnchor = Effect.fn("AgentSessionImporter.codexAnchor")(function* (threadId: ThreadId) {
+    const thread = yield* projections.getThread(threadId);
+    const active = thread.activeProviderThreadId;
+    if (active === null || thread.deletedAt !== null || thread.archivedAt !== null) return;
+    const { providerThreads, providerTurns, runs } = yield* projections.getThreadRecords(
+      threadId,
+      ["providerThreads", "providerTurns", "runs"],
+      {
+        providerThreadIds: [active],
+        providerTurnThreadIds: [active],
+        latestProviderTurnOnly: true,
+        runStatuses: ["preparing", "starting", "running", "waiting", "queued"],
+      },
+    );
+    const providerThread = providerThreads[0];
+    const turn = providerTurns[0];
+    if (
+      runs.length > 0 ||
+      providerThread?.driver !== "codex" ||
+      providerThread.appThreadId !== threadId ||
+      providerThread.ownerNodeId !== null ||
+      providerThread.providerInstanceId !== thread.modelSelection.instanceId ||
+      providerThread.nativeThreadRef?.nativeId == null ||
+      turn?.status !== "completed" ||
+      turn.nativeTurnRef?.nativeId == null
+    )
+      return;
+    return { thread, providerThread, afterNativeTurnId: turn.nativeTurnRef.nativeId };
+  });
+
+  const syncCodexHistory = Effect.fn("AgentSessionImporter.syncCodexHistory")(function* (
+    threadId: ThreadId,
+  ) {
+    const anchor = yield* codexAnchor(threadId);
+    if (anchor === undefined) return 0;
+    const { thread, providerThread, afterNativeTurnId } = anchor;
+    const snapshot = yield* Effect.gen(function* () {
+      const live =
+        providerThread.providerSessionId === null
+          ? undefined
+          : Option.getOrUndefined(yield* sessions.get(providerThread.providerSessionId));
+      if (live !== undefined) {
+        return yield* live.readThreadSnapshot({ providerThread, afterNativeTurnId });
+      }
+      const project = yield* projects.getById(thread.projectId);
+      if (Option.isNone(project)) return;
+      const adapter = yield* registry.get(providerThread.providerInstanceId);
+      if (adapter.driver !== "codex") return;
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: yield* idAllocator.allocate.providerSession({
+          providerInstanceId: providerThread.providerInstanceId,
+          threadId,
+        }),
+        modelSelection: thread.modelSelection,
+        runtimePolicy: {
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          cwd: thread.worktreePath ?? project.value.workspaceRoot,
+        },
+      });
+      return yield* session.readThreadSnapshot({ providerThread, afterNativeTurnId });
+    }).pipe(Effect.timeout("3 seconds"), Effect.scoped);
+    if (!snapshot?.messages.length) return 0;
+
+    // A new run or provider switch can overtake the read. Only append to the same idle tail.
+    return yield* threadCommands.withLock(
+      threadId,
+      Effect.gen(function* () {
+        const current = yield* codexAnchor(threadId);
+        if (
+          current?.afterNativeTurnId !== afterNativeTurnId ||
+          current.providerThread.id !== providerThread.id ||
+          current.providerThread.nativeThreadRef?.nativeId !==
+            providerThread.nativeThreadRef?.nativeId
+        )
+          return 0;
+        const messages = new Map(snapshot.messages.map((message) => [message.id, message]));
+        const existing = yield* projections.getMessagesById(threadId, [...messages.keys()]);
+        for (const id of existing.keys()) messages.delete(id);
+        if (messages.size === 0) return 0;
+        const ordinal = yield* projections.getNextTurnItemOrdinal(threadId);
+        const events = [...messages.values()].flatMap((message, index) =>
+          message.role === "user" || message.role === "assistant"
+            ? ImportedHistory.importedMessageEvents({
+                prefix: IMPORT_EVENT_PREFIX,
+                threadId,
+                index: ordinal - 1 + index,
+                messageId: message.id,
+                message: {
+                  role: message.role,
+                  text: message.text,
+                  createdAt: DateTime.formatIso(message.createdAt),
+                },
+              })
+            : [],
+        );
+        yield* eventSink.write({ events });
+        return messages.size;
+      }),
+    );
+  });
+
   /**
    * Loading a native session replays its history only into the adapter's own
    * snapshot, so copy that snapshot into the thread as run-less history. The
@@ -602,7 +708,7 @@ const make = Effect.gen(function* () {
     return yield* commit(messages);
   });
 
-  return { importRecentAgentThreads, importNativeHistory };
+  return { importRecentAgentThreads, importNativeHistory, syncCodexHistory };
 });
 
 type AgentSessionImporterShape = Effect.Success<typeof make>;

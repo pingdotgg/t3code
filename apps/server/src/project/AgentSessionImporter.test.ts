@@ -7,6 +7,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   MessageId,
+  NodeId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   type ApplicationStoredEvent,
@@ -34,6 +36,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import {
   CLAUDE_MODEL_SELECTION,
@@ -230,6 +233,10 @@ const makeImporter = Effect.fn(function* (
       Layer.provide(
         Layer.mergeAll(
           sinkLayer,
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            get: () => Effect.succeedNone,
+          }),
           settings,
           Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
           Layer.succeed(
@@ -283,6 +290,7 @@ const makeImporter = Effect.fn(function* (
   return {
     run: importer.importRecentAgentThreads({ projectId }),
     importNativeHistory: importer.importNativeHistory,
+    syncCodexHistory: importer.syncCodexHistory,
     published,
   };
 });
@@ -637,6 +645,87 @@ it.effect("re-import leaves an import thread that has runs at its stored message
         (message) => message.text,
       ),
     ).toEqual(["Fix it", "Fixed", "Continue here", "Continued here"]);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("appends a Codex Desktop exchange once after an existing T3 turn", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const threadId = yield* seedOwner(candidate(CODEX_MODEL_SELECTION, "continued-in-desktop"));
+    const { thread } = yield* projections.getThreadRecords(threadId, []);
+    const driver = ProviderDriverKind.make("codex");
+    const local = (text: string, index: number) =>
+      ImportedHistory.importedMessageEvents({
+        prefix: "local",
+        threadId,
+        index,
+        message: { role: index === 1 ? "assistant" : "user", text, createdAt: timestamp },
+      });
+    yield* sink.write({
+      events: [
+        ...local("Again", 0),
+        ...local("T3 reply", 1),
+        {
+          id: EventId.make("completed-in-t3"),
+          type: "provider-turn.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: ProviderTurnId.make("t3-turn"),
+            providerThreadId: thread.activeProviderThreadId!,
+            nodeId: NodeId.make("root"),
+            runAttemptId: null,
+            nativeTurnRef: { driver, nativeId: "native-t3-turn", strength: "strong" },
+            ordinal: 1,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        },
+      ],
+    });
+    const adapter = {
+      driver,
+      openSession: () =>
+        Effect.succeed({
+          readThreadSnapshot: ({ providerThread, afterNativeTurnId }) => {
+            expect(afterNativeTurnId).toBe("native-t3-turn");
+            return Effect.succeed({
+              providerThread,
+              runtimeRequests: [],
+              messages: (["user", "assistant"] as const).map((role) => ({
+                createdBy: role === "user" ? ("user" as const) : ("agent" as const),
+                creationSource: "provider" as const,
+                id: MessageId.make(`desktop:${role}`),
+                threadId,
+                role,
+                runId: null,
+                nodeId: null,
+                text: role === "user" ? "Again" : "Desktop reply",
+                attachments: [],
+                streaming: false,
+                createdAt: now,
+                updatedAt: now,
+              })),
+            });
+          },
+        } as Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "readThreadSnapshot">),
+    } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+    const importer = yield* makeImporter([], Effect.void, () => Effect.succeed(adapter));
+    const sync = importer.syncCodexHistory(threadId);
+    expect((yield* Effect.all([sync, sync], { concurrency: 2 })).sort()).toEqual([0, 2]);
+    expect(yield* sync).toBe(0);
+    yield* sink.write({ events: local("Back in T3", 4) });
+    const page = yield* projections.getTimelinePage(threadId, { view: "messages", limit: 10 });
+    expect(page.items.map(({ item }) => ("text" in item ? item.text : null))).toEqual([
+      "Again",
+      "T3 reply",
+      "Again",
+      "Desktop reply",
+      "Back in T3",
+    ]);
+    expect((yield* projections.getThread(threadId)).historyOrigin).toBeUndefined();
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 

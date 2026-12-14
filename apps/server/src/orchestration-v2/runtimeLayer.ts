@@ -255,6 +255,7 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerAgentSessionScannerProvided,
+      layerProviderSessionManagerProvided,
       layerProjectService,
       layerOrchestratorProvided,
       layerEventSink,
