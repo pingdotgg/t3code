@@ -160,16 +160,16 @@ export const makeAgentAwarenessPublishWorker = Effect.fnUntraced(function* <R>(
 function agentAwarenessPublishIdentity(
   state: RelayAgentActivityState | null,
   waitRequestId: string | null = null,
+  latestRunId: AgentAwarenessThread["latestRunId"] = null,
 ): string {
   if (state === null) {
     return "null";
   }
   const { updatedAt: _updatedAt, ...meaningfulState } = state;
-  // A next request reads the same as the last one, but it is a new wait and
-  // must reach the phone.
-  return JSON.stringify(
-    waitRequestId === null ? meaningfulState : [meaningfulState, waitRequestId],
-  );
+  // A publish pause can hide the running phase between two results, just as
+  // a next request reads the same as the last one but is a new wait.
+  const id = state.phase === "completed" || state.phase === "failed" ? latestRunId : waitRequestId;
+  return JSON.stringify(id === null ? meaningfulState : [meaningfulState, id]);
 }
 
 const CLEARED_PUBLISH_IDENTITY = agentAwarenessPublishIdentity(null);
@@ -670,7 +670,11 @@ export const make = Effect.gen(function* () {
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
-    const publishIdentity = agentAwarenessPublishIdentity(snapshot.state, snapshot.waitRequestId);
+    const publishIdentity = agentAwarenessPublishIdentity(
+      snapshot.state,
+      snapshot.waitRequestId,
+      threadShell?.latestRunId,
+    );
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     if (
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
@@ -754,7 +758,10 @@ export const make = Effect.gen(function* () {
         publishedWaitByThread.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
         yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-          new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(completion)),
+          new Map(publishedStates).set(
+            threadId,
+            agentAwarenessPublishIdentity(completion, null, threadShell?.latestRunId),
+          ),
         );
         yield* schedulePublishConfirm(threadId);
         return;
