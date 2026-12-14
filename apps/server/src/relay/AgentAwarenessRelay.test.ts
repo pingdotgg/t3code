@@ -169,18 +169,21 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly secretValues?: Map<string, Uint8Array>;
   } = {},
 ) {
-  const values = new Map<string, Uint8Array>(
-    options.linked === false
-      ? []
-      : [
-          [PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true")],
-          [RELAY_URL_SECRET, new TextEncoder().encode("https://relay.example.test")],
-          [RELAY_ISSUER_SECRET, new TextEncoder().encode("https://relay.example.test")],
-          [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-1")],
-        ],
-  );
+  const values =
+    options.secretValues ??
+    new Map<string, Uint8Array>(
+      options.linked === false
+        ? []
+        : [
+            [PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true")],
+            [RELAY_URL_SECRET, new TextEncoder().encode("https://relay.example.test")],
+            [RELAY_ISSUER_SECRET, new TextEncoder().encode("https://relay.example.test")],
+            [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-1")],
+          ],
+    );
   const secretReads: string[] = [];
   const secrets = ServerSecretStore.ServerSecretStore.of({
     get: (name) =>
@@ -346,6 +349,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
   return {
     relay,
     secrets,
+    secretValues: values,
     secretReads,
     currentShell,
     currentProject,
@@ -1001,6 +1005,53 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 });
+
+it.effect("sends a deleted thread's failed removal after a restart", () =>
+  Effect.gen(function* () {
+    let relayReachable = true;
+    const respond = () =>
+      relayReachable
+        ? Response.json({ ok: true, deliveries: [] })
+        : new Response("unavailable", { status: 503 });
+    // The first server's scope closes like a process exit, dropping its timers.
+    const secretValues = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const before = yield* makeTestRelay({ respond });
+        yield* before.relay.publishThread(THREAD_ID);
+        relayReachable = false;
+        yield* Ref.set(before.currentShell, null);
+        yield* before.relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* before.relay.drain;
+        assert.deepEqual(
+          before.publications.map((publication) => publication.state?.phase ?? null),
+          ["running", null],
+        );
+        return before.secretValues;
+      }),
+    );
+
+    relayReachable = true;
+    const after = yield* makeTestRelay({ respond, secretValues });
+    yield* Ref.set(after.currentShell, null);
+    yield* after.relay.start();
+    yield* TestClock.adjust("1 second");
+    yield* after.relay.drain;
+    yield* TestClock.adjust("5 seconds");
+    yield* after.relay.drain;
+    assert.deepEqual(
+      after.publications.map((publication) => publication.state),
+      [null],
+    );
+
+    const again = yield* makeTestRelay({ respond, secretValues });
+    yield* Ref.set(again.currentShell, null);
+    yield* again.relay.start();
+    yield* TestClock.adjust("6 seconds");
+    yield* again.relay.drain;
+    assert.equal(again.publications.length, 0);
+  }),
+);
 
 it.effect("catches up after startup without polling after success", () =>
   Effect.gen(function* () {
