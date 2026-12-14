@@ -1,3 +1,4 @@
+import { bidiTitle } from "../../lib/bidi.ts";
 import { Mount } from "effect/ui";
 import * as Redacted from "effect/Redacted";
 import type { Html } from "effect/ui/html";
@@ -651,7 +652,12 @@ export const ModelsList = (
         }),
         h.span.class("flex min-w-0 items-baseline gap-2").children(
           h.span
-            .attr("title", entry.name === entry.slug ? entry.name : `${entry.name}\n${entry.slug}`)
+            .attr(
+              "title",
+              entry.name === entry.slug
+                ? bidiTitle(entry.name)
+                : `${bidiTitle(entry.name)}\n${entry.slug}`,
+            )
             .class("flex min-w-0 items-baseline gap-2 overflow-hidden")
             .children(
               h.span
@@ -659,6 +665,7 @@ export const ModelsList = (
                   "max-w-full shrink-0 truncate text-xs",
                   isHidden ? "text-muted-foreground" : "text-foreground/90",
                 )
+                .attr("dir", "auto")
                 .children(entry.name),
               entry.name !== entry.slug
                 ? h.code
@@ -814,6 +821,7 @@ export const ModelsList = (
             size: "sm",
             width: "w-56 max-w-full",
           })
+            .attr("dir", "auto")
             .attr("aria-label", m(msg("Filter models")))
             .attr("placeholder", m(msg("Filter models")))
             .attr("spellcheck", "false")
