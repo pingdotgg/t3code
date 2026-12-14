@@ -36,8 +36,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import type { Artifact } from "../../moorage/artifacts/sample";
-import { Picture } from "../../moorage/artifacts/Scenes";
+import { ArtifactPicture } from "../../moorage/artifacts/thread/ArtifactPicture";
+import type { ThreadArtifact } from "../../moorage/artifacts/thread/threadArtifacts";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
@@ -51,7 +51,7 @@ export type ComposerCommandItem =
       label: string;
       description: string;
     }
-  | { id: string; type: "artifact"; artifact: Artifact; label: string; description: string }
+  | { id: string; type: "artifact"; artifact: ThreadArtifact; label: string; description: string }
   | {
       id: string;
       type: "slash-command";
@@ -352,7 +352,10 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       {props.item.type === "artifact" ? (
-        <Picture artifact={props.item.artifact} className="h-5 w-8 shrink-0 rounded-sm border" />
+        <ArtifactPicture
+          artifact={props.item.artifact}
+          className="h-5 w-8 shrink-0 rounded-sm border"
+        />
       ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />

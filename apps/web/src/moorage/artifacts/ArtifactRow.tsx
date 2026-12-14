@@ -3,7 +3,8 @@ import { Badge } from "~/components/ui/badge";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 import { lookOf, type Artifact } from "./sample";
-import { Picture } from "./Scenes";
+import { ArtifactPicture } from "./thread/ArtifactPicture";
+import type { ReactNode } from "react";
 
 const LINE = "flex w-full min-w-0 items-center gap-3 px-4 text-left";
 const COLUMN = {
@@ -32,20 +33,25 @@ export function ArtifactHead() {
   );
 }
 
-export function ArtifactRow({
+/** An artifact in any list, the same on its page and beside a thread. */
+export function ArtifactRow<Entry extends Artifact>({
   artifact,
   selected = false,
+  age = artifact.age,
   onOpen,
+  ...drag
 }: {
-  readonly artifact: Artifact;
+  readonly artifact: Entry;
   readonly selected?: boolean;
-  readonly onOpen: (artifact: Artifact) => void;
-}) {
+  readonly age?: ReactNode;
+  readonly onOpen: (artifact: Entry) => void;
+} & Pick<React.ComponentProps<"button">, "draggable" | "onDragStart">) {
   const { icon: Icon, label } = lookOf(artifact);
   return (
     <div className="@container/row">
       <button
         type="button"
+        {...drag}
         data-artifact={artifact.number}
         aria-current={selected ? "true" : undefined}
         onClick={() => onOpen(artifact)}
@@ -56,11 +62,15 @@ export function ArtifactRow({
         )}
       >
         <span className={cn(COLUMN.number, "tabular-nums @max-lg/row:w-auto @max-lg/row:text-xs")}>
-          {artifact.number}
-          <span className="@lg/row:hidden"> · {label}</span>
+          {/* A thread's own file has no number until the server keeps it. */}
+          {artifact.number > 0 ? artifact.number : null}
+          <span className="@lg/row:hidden">
+            {artifact.number > 0 ? " · " : null}
+            {label}
+          </span>
         </span>
         <span className="flex min-w-0 flex-1 items-center gap-2.5 text-foreground @max-lg/row:order-last @max-lg/row:basis-full">
-          <Picture artifact={artifact} className="h-6 w-9.5 shrink-0 rounded-sm border" />
+          <ArtifactPicture artifact={artifact} className="h-6 w-9.5 shrink-0 rounded-sm border" />
           <SharedTooltipTrigger
             render={<span className="min-w-0 truncate" />}
             label={artifact.title}
@@ -80,7 +90,7 @@ export function ArtifactRow({
         <span className={COLUMN.from}>{artifact.thread ?? "Added by hand"}</span>
         <span className={COLUMN.by}>{artifact.by}</span>
         <span className={COLUMN.size}>{artifact.size}</span>
-        <span className={cn(COLUMN.made, "tabular-nums")}>{artifact.age}</span>
+        <span className={cn(COLUMN.made, "tabular-nums")}>{age}</span>
       </button>
     </div>
   );

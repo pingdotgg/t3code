@@ -1,4 +1,4 @@
-import { ARTIFACTS, KINDS } from "../../moorage/artifacts/sample";
+import { useArtifactMenuItems } from "../../moorage/artifacts/thread/findArtifacts";
 import { msg, useGT, useMessages } from "gt-react";
 import {
   legacyThreadPullRequestKey,
@@ -123,6 +123,10 @@ export function useComposerMenuItems({
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
+  const artifactItems = useArtifactMenuItems(
+    activeThreadId === null ? null : { environmentId, threadId: activeThreadId },
+    pathTriggerQuery,
+  );
   const pullRequestTriggerQuery =
     composerTrigger?.kind === "pull-request" ? composerTrigger.query : "";
   const pullRequestTextQuery =
@@ -247,17 +251,7 @@ export function useComposerMenuItems({
               messages,
             )
           : []),
-        ...ARTIFACTS.filter(
-          (entry) =>
-            composerTrigger.query.length > 1 &&
-            entry.title.toLowerCase().includes(composerTrigger.query.toLowerCase()),
-        ).map((entry) => ({
-          id: `artifact:${entry.number}`,
-          type: "artifact" as const,
-          artifact: entry,
-          label: entry.title,
-          description: `${KINDS[entry.kind].label} ${entry.number}`,
-        })),
+        ...artifactItems,
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,

@@ -54,6 +54,7 @@ import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
+import { artifactChip } from "~/moorage/artifacts/thread/ArtifactChip";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import {
@@ -713,8 +714,11 @@ export function ComposerContextReferenceChip(props: {
   label: string;
 }): ReactElement {
   const records = use(ComposerContextRecordsContext);
-  return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
-    label: props.label,
-    onRemove: props.onRemove,
-  });
+  return (
+    artifactChip(props.kind, props) ??
+    composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
+      label: props.label,
+      onRemove: props.onRemove,
+    })
+  );
 }

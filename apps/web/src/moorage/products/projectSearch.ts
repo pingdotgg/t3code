@@ -8,6 +8,8 @@ export interface ProjectSearch {
   readonly show?: Kind | undefined;
   /** The open artifact. */
   readonly artifact?: number | undefined;
+  /** Only what this thread holds, by the thread's id. */
+  readonly thread?: string | undefined;
   readonly goal?: number | undefined;
   readonly milestone?: number | undefined;
   /** The Work list's filter. Absent shows everything open. */
@@ -25,6 +27,7 @@ export function readProjectSearch(raw: Record<string, unknown>): ProjectSearch {
       view: "artifacts",
       show: readKind(raw.show),
       artifact: number(raw.artifact),
+      thread: typeof raw.thread === "string" ? raw.thread : undefined,
     };
   if (raw.view === "goals") return { view: "goals", goal: number(raw.goal), item };
   if (raw.view === "milestones")

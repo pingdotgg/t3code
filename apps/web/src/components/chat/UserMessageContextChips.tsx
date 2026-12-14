@@ -21,6 +21,7 @@ import {
   isVideoAttachment,
 } from "../../types";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
+import { artifactChip } from "~/moorage/artifacts/thread/ArtifactChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { fileToolResultGridClassName, fileToolResultLineNumberClassName } from "./FileToolResult";
@@ -628,15 +629,19 @@ export function UserMessageContextReferenceChip(props: {
     contextId: props.reference.contextId as ComposerContextId,
     label: props.reference.label,
   });
-  return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, {
-    reference: props.reference,
-    annotationImage: props.annotationImage,
-    attachment: props.attachment,
-    copyMarkdown,
-    onExpandImage: props.onExpandImage,
-    onExpandVideo: props.onExpandVideo,
-    onOpenFile: props.onOpenFile,
-    m,
-    locale,
-  });
+  const { kind, contextId, label } = props.reference;
+  return (
+    artifactChip(kind, { contextId, label, copyMarkdown }) ??
+    userMessageContextPresentationRegistry.render(kind, props.record, {
+      reference: props.reference,
+      annotationImage: props.annotationImage,
+      attachment: props.attachment,
+      copyMarkdown,
+      onExpandImage: props.onExpandImage,
+      onExpandVideo: props.onExpandVideo,
+      onOpenFile: props.onOpenFile,
+      m,
+      locale,
+    })
+  );
 }

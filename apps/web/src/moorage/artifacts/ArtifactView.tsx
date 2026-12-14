@@ -50,16 +50,27 @@ interface Strip {
   readonly actions: ReactNode;
 }
 
-const Send = ({ name }: { readonly name: string }) => (
-  <Button size="sm" variant="outline" onClick={() => pretend(`Sent ${name} to a thread`)}>
+const SendToThread = lazy(() =>
+  trackRequiredChunkLoad(() =>
+    import("./thread/SendToThread").then((module) => ({ default: module.SendToThread })),
+  ),
+);
+
+const Send = ({ onClick }: { readonly onClick: () => void }) => (
+  <Button size="sm" variant="outline" onClick={onClick}>
     <MessageSquarePlusIcon />
     Send to a thread
   </Button>
 );
 
 /** What happens now, and the buttons for it. */
-function stripOf(artifact: Artifact, name: string, row: WorkRowView | undefined): Strip {
-  const send = <Send name={name} />;
+function stripOf(
+  artifact: Artifact,
+  name: string,
+  row: WorkRowView | undefined,
+  onSend: () => void,
+): Strip {
+  const send = <Send onClick={onSend} />;
   if (artifact.running !== undefined)
     return {
       title: artifact.running ? "It is running" : "It is stopped",
@@ -218,11 +229,12 @@ export function ArtifactView({
   const row = project && projectItem(project, artifact.item?.number);
   const places = usePlaces(artifact, row);
   const [drawing, setDrawing] = useState(false);
+  const [sending, setSending] = useState(false);
   const index = list.findIndex((entry) => entry.number === number);
   const previous = list[index - 1];
   const next = index < 0 ? undefined : list[index + 1];
   const name = `${labelOf(artifact)} ${number}`;
-  const now = stripOf(artifact, name, row);
+  const now = stripOf(artifact, name, row, () => setSending(true));
 
   const remove = async () => {
     const question = `Remove “${artifact.title}”?\nThis can't be undone.`;
@@ -320,6 +332,11 @@ export function ArtifactView({
           </div>
         </div>
       </div>
+      {sending ? (
+        <Suspense>
+          <SendToThread artifact={artifact} open onOpenChange={setSending} />
+        </Suspense>
+      ) : null}
       {drawing ? (
         <Suspense>
           <SnapDialog

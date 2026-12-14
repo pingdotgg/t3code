@@ -1,9 +1,11 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import {
   CameraIcon,
   LayoutGridIcon,
-  LibraryIcon,
+  PackageIcon,
   ListIcon,
+  MessageSquareIcon,
   NotebookPenIcon,
   SearchIcon,
   UploadIcon,
@@ -46,9 +48,15 @@ import {
   type Artifact,
   type Show,
 } from "./sample";
-import { Picture } from "./Scenes";
 import { addFiles, addNote, startOver, useChangedExamples } from "./store";
+import { ArtifactPicture } from "./thread/ArtifactPicture";
+import type { ThreadArtifact } from "./thread/threadArtifacts";
 
+const FileArtifactView = lazy(() =>
+  trackRequiredChunkLoad(() =>
+    import("./thread/FileArtifactView").then((module) => ({ default: module.FileArtifactView })),
+  ),
+);
 const SnapDialog = lazy(() =>
   trackRequiredChunkLoad(() =>
     import("./SnapDialog").then((module) => ({ default: module.SnapDialog })),
@@ -177,14 +185,14 @@ function Card({
         selected && "bg-accent hover:bg-accent",
       )}
     >
-      <Picture artifact={artifact} className="aspect-[16/10] w-full border-b" />
+      <ArtifactPicture artifact={artifact} className="aspect-[16/10] w-full border-b" />
       <span className="block px-3 py-2.5">
         <span className="flex items-center gap-2 text-sm">
           <Icon aria-label={label} className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{artifact.title}</span>
         </span>
         <span className="mt-1 flex h-5 items-center gap-2 text-xs text-muted-foreground">
-          <span className="tabular-nums">{artifact.number}</span>
+          {artifact.number > 0 ? <span className="tabular-nums">{artifact.number}</span> : null}
           <span className="min-w-0 flex-1 truncate">{artifact.thread ?? artifact.by}</span>
           {artifact.running ? (
             <Badge variant="success">Running</Badge>
@@ -207,8 +215,13 @@ export function ArtifactsMain({
   selected,
   onOpen,
   onOpenNew,
+  thread,
+  onAllThreads,
   ...choices
 }: ListChoices & {
+  /** The name of the one thread the list shows. */
+  readonly thread: string | undefined;
+  readonly onAllThreads: () => void;
   readonly shown: ReadonlyArray<Artifact>;
   /** Where something new is put. */
   readonly project: string;
@@ -278,6 +291,19 @@ export function ArtifactsMain({
             <XIcon />
           </Button>
         ) : null}
+        {thread === undefined ? null : (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="max-w-64 min-w-0"
+            aria-label={`Only from ${thread}. Show all threads`}
+            onClick={onAllThreads}
+          >
+            <MessageSquareIcon />
+            <span className="min-w-0 truncate">{thread}</span>
+            <XIcon />
+          </Button>
+        )}
         <ToggleGroup
           aria-label="Layout"
           value={[layout]}
@@ -339,7 +365,7 @@ export function ArtifactsMain({
         {shown.length > 0 ? null : all.length === 0 ? (
           <div className="px-6 py-16">
             <PageEmptyState
-              icon={<LibraryIcon />}
+              icon={<PackageIcon />}
               title="Nothing here yet"
               description="Pages, pictures, films and files that agents make in this Project come here by themselves. You can add your own too."
             >
@@ -357,8 +383,10 @@ export function ArtifactsMain({
           </p>
         )}
         <div className="flex min-h-7 flex-wrap items-center gap-x-2 px-4 py-3 text-xs text-muted-foreground">
-          Example data. What you add or change stays in this browser.
-          {changed ? (
+          {all.some((entry) => "stored" in entry)
+            ? null
+            : "Example data. What you add or change stays in this browser."}
+          {changed && thread === undefined ? (
             <Button size="xs" variant="ghost-muted" onClick={() => void reset()}>
               Start over
             </Button>
@@ -392,12 +420,15 @@ export function PageArtifactPanel({
   all,
   list,
   place,
+  threadRef,
   onMove,
   onClose,
 }: {
   readonly number: number;
-  readonly all: ReadonlyArray<Artifact>;
-  readonly list: ReadonlyArray<Artifact>;
+  readonly all: ReadonlyArray<Artifact | ThreadArtifact>;
+  readonly list: ReadonlyArray<Artifact | ThreadArtifact>;
+  /** The one thread the page shows, whose own files the server holds. */
+  readonly threadRef: ScopedThreadRef | null;
   readonly place: ItemPlace;
   readonly onMove: (artifact: Artifact) => void;
   readonly onClose: () => void;
@@ -406,12 +437,24 @@ export function PageArtifactPanel({
   return (
     <PagePanel
       place={place}
-      name={artifact ? `${labelOf(artifact)} ${number}` : null}
+      name={artifact ? (number > 0 ? `${labelOf(artifact)} ${number}` : artifact.title) : null}
       areaLabel="Open artifact"
       row={`[data-artifact="${number}"]`}
       onClose={onClose}
     >
-      {artifact ? (
+      {artifact && "stored" in artifact && artifact.stored && threadRef ? (
+        <Suspense>
+          <FileArtifactView
+            key={artifact.key}
+            artifact={artifact}
+            file={artifact.stored}
+            list={list.filter((entry) => "key" in entry)}
+            threadRef={threadRef}
+            onMove={onMove}
+            onClose={onClose}
+          />
+        </Suspense>
+      ) : artifact ? (
         <ArtifactView
           artifact={artifact}
           list={list}

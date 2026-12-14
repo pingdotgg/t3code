@@ -111,6 +111,8 @@ export const useArtifacts = (): ReadonlyArray<Artifact> =>
     () => shown,
   );
 
+export const readArtifacts = (): ReadonlyArray<Artifact> => shown;
+
 export const useArtifact = (number: number): Artifact | undefined =>
   useArtifacts().find((entry) => entry.number === number);
 

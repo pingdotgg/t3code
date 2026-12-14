@@ -61,13 +61,14 @@ export function Picture({
   readonly className?: string | undefined;
 }) {
   const { file } = artifact;
-  if (file?.key !== undefined && (artifact.kind === "picture" || artifact.kind === "snap"))
+  const small = SMALL[`./files/thumbs/${artifact.number}.webp`];
+  const isPicture = artifact.kind === "picture" || artifact.kind === "snap";
+  if (file && isPicture && (file.key !== undefined || small === undefined))
     return (
       <Suspense fallback={<span className={cn("bg-muted", className)} />}>
         <KeptPicture artifact={artifact} file={file} className={className} />
       </Suspense>
     );
-  const small = SMALL[`./files/thumbs/${artifact.number}.webp`];
   return small === undefined ? (
     <KindTile artifact={artifact} className={className} />
   ) : (

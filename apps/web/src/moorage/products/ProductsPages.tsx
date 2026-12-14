@@ -18,6 +18,7 @@ import { GoalsSidebar } from "../goals/GoalsSidebar";
 import { ArtifactsMain, ArtifactsSidebar, PageArtifactPanel } from "../artifacts/ArtifactsPage";
 import { filterArtifacts, projectOf, type Show } from "../artifacts/sample";
 import { useArtifacts } from "../artifacts/store";
+import { useArtifactsOfThread } from "../artifacts/thread/useArtifactsOfThread";
 import { GoalsMain } from "../pages/GoalsPage";
 import { MilestonesMain, MilestonesSidebar } from "../pages/MilestonesPage";
 import { PageTopBar } from "../pages/PageTopBar";
@@ -191,9 +192,10 @@ function ProjectPageFor({
       address.goal === undefined ? !entry.goal.retired : goalAddress(entry) === address.goal,
     ) ?? null;
   const everyArtifact = useArtifacts();
-  const artifacts = everyArtifact.filter((entry) =>
-    projects.some((owner) => owner.slug === projectOf(entry)),
-  );
+  const ofThread = useArtifactsOfThread(address.thread);
+  const artifacts =
+    ofThread?.artifacts ??
+    everyArtifact.filter((entry) => projects.some((owner) => owner.slug === projectOf(entry)));
   const artifactsShown = filterArtifacts(artifacts, address.show ?? "all", query);
   /** What the arrows of an open item walk: the list beside it. */
   const listed = {
@@ -241,6 +243,7 @@ function ProjectPageFor({
         {
           view: "artifacts",
           show: next === "all" ? undefined : next,
+          thread: address.thread,
           artifact: place?.covers ? undefined : address.artifact,
         },
         { replace: true },
@@ -298,9 +301,11 @@ function ProjectPageFor({
               onOpen={(next) => artifact.choose(next)}
               onOpenNew={(number) => {
                 setQuery("");
-                // The list may show only another kind, which would hide it.
-                artifact.choose({ number }, { show: undefined });
+                // The list may show only another kind or one thread, which would hide it.
+                artifact.choose({ number }, { show: undefined, thread: undefined });
               }}
+              thread={ofThread?.title}
+              onAllThreads={() => show({ view: "artifacts", show: address.show })}
             />
           ) : view === "work" ? (
             <WorkMain {...choices} shown={shown} selected={openKey} onOpen={item.choose} />
@@ -330,6 +335,7 @@ function ProjectPageFor({
             number={address.artifact}
             all={artifacts}
             list={artifactsShown}
+            threadRef={ofThread?.threadRef ?? null}
             place={place}
             onMove={(next) => artifact.choose(next)}
             onClose={artifact.close}
