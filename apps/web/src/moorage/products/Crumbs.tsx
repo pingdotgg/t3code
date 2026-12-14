@@ -50,7 +50,7 @@ const SCOPE_ICON = {
 } as const satisfies Record<string, LucideIcon>;
 
 /** A Product is a box, everything together is several, and a Project is its repository. */
-export function ScopeIcon({ kind }: { readonly kind: keyof typeof SCOPE_ICON }) {
+function ScopeIcon({ kind }: { readonly kind: keyof typeof SCOPE_ICON }) {
   const Icon = SCOPE_ICON[kind];
   return <Icon aria-hidden className="size-4 shrink-0" />;
 }
