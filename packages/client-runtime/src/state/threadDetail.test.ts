@@ -7,6 +7,7 @@ import {
   MessageId,
   NodeId,
   RunId,
+  ThreadId,
   TurnItemId,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ConversationMessage,
@@ -155,6 +156,64 @@ describe("lastVisitedAtAtom", () => {
     expect(registry.get(details.lastVisitedAtAtom(ref))).toBe(later);
     unmountQuiet();
     unmountVisit();
+    registry.dispose();
+  });
+});
+
+describe("pendingUserOnlyCardsAtom", () => {
+  it("keeps this thread's pending secret and link cards", () => {
+    const card = (id: string) => ({
+      id: TurnItemId.make(id),
+      threadId: v2ThreadId,
+      runId: RunId.make("run-1"),
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "waiting" as const,
+      title: null,
+      startedAt: v2Now,
+      completedAt: null,
+      updatedAt: v2Now,
+      reason: "Needed",
+    });
+    const secret: OrchestrationV2TurnItem = {
+      ...card("secret"),
+      type: "secret_request",
+      label: "Token",
+      secretStatus: "pending",
+    };
+    const link: OrchestrationV2TurnItem = {
+      ...card("link"),
+      type: "link_request",
+      linkStatus: "pending",
+    };
+    const declinedLink: OrchestrationV2TurnItem = {
+      ...card("declined-link"),
+      status: "cancelled",
+      type: "link_request",
+      linkStatus: "declined",
+    };
+    const inherited: OrchestrationV2TurnItem = {
+      ...secret,
+      id: TurnItemId.make("inherited"),
+      threadId: ThreadId.make("source-thread"),
+    };
+    const projection = {
+      ...v2Projection,
+      turnItems: [assistant, secret, link, declinedLink, inherited],
+    };
+    const state = Atom.make(
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => state);
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: v2ThreadId };
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(details.pendingUserOnlyCardsAtom(ref));
+    expect(registry.get(details.pendingUserOnlyCardsAtom(ref))).toEqual([secret, link]);
+    unmount();
     registry.dispose();
   });
 });

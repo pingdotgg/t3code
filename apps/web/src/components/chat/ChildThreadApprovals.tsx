@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
-import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
+import type {
+  ChildThreadApproval,
+  ChildThreadUserOnlyCard,
+} from "@t3tools/client-runtime/state/thread-requests";
 import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
@@ -12,11 +15,17 @@ import {
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 import { useEnvironmentScope } from "../../state/session";
-import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
+import {
+  childThreadApprovalsAtom,
+  childThreadUserOnlyCardsAtom,
+  threadEnvironment,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+import { LinkRequestCard } from "./LinkRequestCard";
+import { SecretRequestCard } from "./SecretRequestCard";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
@@ -93,9 +102,45 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   );
 }
 
+function ChildUserOnlyCard({ entry }: { entry: ChildThreadUserOnlyCard }) {
+  const gt = useGT();
+  const { item } = entry;
+  if (item.type === "link_request") {
+    return (
+      <section aria-label={gt`Link request from ${{ title: entry.title }}`} className="text-xs">
+        <p className="mb-2 font-medium">
+          <T>
+            Link needed from <Var>{entry.title}</Var>
+          </T>
+        </p>
+        <LinkRequestCard
+          environmentId={entry.thread.environmentId}
+          item={item}
+          visibility="local"
+        />
+      </section>
+    );
+  }
+  return (
+    <section aria-label={gt`Secret request from ${{ title: entry.title }}`} className="text-xs">
+      <p className="mb-2 font-medium">
+        <T>
+          Secret needed from <Var>{entry.title}</Var>
+        </T>
+      </p>
+      <SecretRequestCard
+        environmentId={entry.thread.environmentId}
+        item={item}
+        visibility="local"
+      />
+    </section>
+  );
+}
+
 export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef | null }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
-  if (approvals.length === 0) return null;
+  const userOnlyCards = useAtomValue(childThreadUserOnlyCardsAtom(threadRef));
+  if (approvals.length === 0 && userOnlyCards.length === 0) return null;
   return (
     <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">
       {approvals.map((entry) => (
@@ -105,6 +150,12 @@ export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef
             entry.thread.threadId,
             entry.approval.requestId,
           ])}
+          entry={entry}
+        />
+      ))}
+      {userOnlyCards.map((entry) => (
+        <ChildUserOnlyCard
+          key={JSON.stringify([entry.thread.environmentId, entry.thread.threadId, entry.item.id])}
           entry={entry}
         />
       ))}
