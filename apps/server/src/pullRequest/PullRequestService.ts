@@ -109,6 +109,7 @@ import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
+import { ownRepositoryIdentities } from "./pullRequestSyncKey.ts";
 
 export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
@@ -378,6 +379,17 @@ export interface SupportedProject {
   /** Unlike Azure repository names, remotes are unique across an organization. */
   readonly remote: string;
   readonly repositoryKey: string | null;
+}
+
+/** Narrows after the read, so its index of every project's repositories stays whole. */
+function inRepositories(
+  supported: ReadonlyArray<SupportedProject>,
+  repositories: ReadonlyArray<string> | undefined,
+): ReadonlyArray<SupportedProject> {
+  if (repositories === undefined) return supported;
+  const keyOf = (key: string) => sourceControlDefinitions.canonicalRepositoryKey(key.toLowerCase());
+  const wanted = new Set(repositories.map(keyOf));
+  return supported.filter(({ remote }) => wanted.has(keyOf(remote)));
 }
 
 interface IndexedProjectRepo {
@@ -1124,7 +1136,7 @@ export const make = Effect.gen(function* () {
     );
     // A multi-repository project's folder is usually not a repository itself: each tracked
     // repository stands in as the project, checked out at its own folder.
-    const expanded = (yield* Effect.forEach(
+    const folders = (yield* Effect.forEach(
       withIdentities,
       (project) =>
         Effect.forEach(
@@ -1143,6 +1155,13 @@ export const make = Effect.gen(function* () {
         ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
+    // A fork's checkout holds two repositories: the one it was forked from and its own.
+    const expanded = folders.flatMap((project) => [
+      project,
+      ...ownRepositoryIdentities(project.repositoryIdentity)
+        .slice(1)
+        .map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
+    ]);
     const remoteHosts = yield* resolveRemoteHosts(expanded, filter);
     const supported: SupportedProject[] = [];
     const unimplemented = new Map<
@@ -1663,12 +1682,9 @@ export const make = Effect.gen(function* () {
     const involvement = input.involvement ?? "all";
     const epochAtStart = epochCounter;
     const continuation = yield* decodeCursors(input.cursors);
-    const {
-      supported: projects,
-      unimplemented,
-      viewerRoots,
-      refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+    const { supported, unimplemented, viewerRoots, refinedProjectIdsByHost } =
+      yield* listWorkspaceProjects(input);
+    const projects = inRepositories(supported, input.repositories);
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -3058,7 +3074,12 @@ export const make = Effect.gen(function* () {
     const { supported } = yield* listWorkspaceProjects(input);
     // Worktrees of one checkout are separate projects over the same repository.
     const repositories = [
-      ...new Map(supported.map((project) => [project.cursorKey, project])).values(),
+      ...new Map(
+        inRepositories(supported, input.repositories).map((project) => [
+          project.cursorKey,
+          project,
+        ]),
+      ).values(),
     ];
     const refOf = (project: SupportedProject) => ({
       cwd: project.project.workspaceRoot,
@@ -3682,6 +3703,7 @@ export const make = Effect.gen(function* () {
         filters,
         projectId,
         projectIds,
+        repositories,
         host,
         limit,
         query,
@@ -3692,6 +3714,7 @@ export const make = Effect.gen(function* () {
         string | null,
         ReadonlyArray<string | ReadonlyArray<string> | null> | null,
         string | null,
+        ReadonlyArray<string> | null,
         ReadonlyArray<string> | null,
         string | null,
         number | null,
@@ -3704,6 +3727,7 @@ export const make = Effect.gen(function* () {
         ...(filters === null ? {} : { filters: filtersOfKey(filters) }),
         ...(projectId === null ? {} : { projectId }),
         ...(projectIds === null ? {} : { projectIds }),
+        ...(repositories === null ? {} : { repositories }),
         ...(host === null ? {} : { host }),
         ...(limit === null ? {} : { limit }),
         ...(query === null ? {} : { query }),
@@ -3738,6 +3762,7 @@ export const make = Effect.gen(function* () {
           ],
       input.projectId ?? null,
       input.projectIds === undefined ? null : [...input.projectIds].sort(),
+      input.repositories === undefined ? null : [...input.repositories].sort(),
       input.host ?? null,
       input.limit ?? null,
       // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).

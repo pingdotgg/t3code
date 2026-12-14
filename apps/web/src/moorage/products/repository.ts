@@ -56,12 +56,6 @@ export function isCheckoutOf(key: string | null, folder: Folder): boolean {
   );
 }
 
-/** Whether T3 Code reads this checkout's pull requests from `key`: a fork's come from `upstream`. */
-export function listsPullRequestsOf(key: string | null, folder: Folder): boolean {
-  const identity = folder.repositoryIdentity;
-  return key !== null && identity != null && oneSpelling(identity.canonicalKey) === key;
-}
-
 /** Whether a pull request or issue on `host` in `repository` belongs to `key`. */
 export function isInRepository(
   key: string | null,

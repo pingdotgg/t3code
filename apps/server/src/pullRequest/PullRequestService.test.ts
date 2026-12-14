@@ -277,6 +277,60 @@ function makeService(input: {
   );
 }
 
+it.effect("lists a fork's own pull requests beside the original's, or alone when asked", () =>
+  Effect.gen(function* () {
+    const checkout = project({
+      id: "p1",
+      title: "fork",
+      workspaceRoot: "/w",
+      repository: "up/app",
+    });
+    const read: Array<string> = [];
+    const service = yield* makeService({
+      projects: [
+        {
+          ...checkout,
+          repositoryIdentity: {
+            ...checkout.repositoryIdentity!,
+            origin: {
+              canonicalKey: "github.com/me/app",
+              remoteUrl: "https://github.com/me/app.git",
+            },
+          },
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) =>
+            Effect.sync(() => {
+              read.push(repository);
+              return {
+                items: [changeRequest(repository === "me/app" ? 1 : 2, "2026-07-02T00:00:00Z")],
+                truncated: false,
+                continues: false,
+              };
+            }),
+          getChangeRequest: ({ repository }) => Effect.succeed(hostedChangeRequest(repository)),
+        }),
+      ],
+    });
+    const rows = (entries: ReadonlyArray<{ repository: string; number: number }>) =>
+      entries.map(({ repository, number }) => `${repository}#${number}`).toSorted();
+    const both = yield* service.list({ state: "open" });
+    assert.deepStrictEqual(rows(both.entries), ["me/app#1", "up/app#2"]);
+    read.length = 0;
+    const own = yield* service.list({ state: "open", repositories: ["github.com/Me/App"] });
+    assert.deepStrictEqual(rows(own.entries), ["me/app#1"]);
+    assert.deepStrictEqual(read, ["me/app"]);
+    const detail = yield* service.detail({
+      projectId: "p1" as ProjectId,
+      repository: "me/app",
+      number: 1,
+    });
+    assert.strictEqual(detail.body, "me/app");
+  }),
+);
+
 it.effect(
   "lists and reads pull requests of every repository a multi-repository project tracks",
   () =>

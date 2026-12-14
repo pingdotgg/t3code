@@ -1,7 +1,7 @@
 import type { RepositoryIdentity } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isCheckoutOf, listsPullRequestsOf, repositoryKey } from "./repository";
+import { isCheckoutOf, repositoryKey } from "./repository";
 
 const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => ({
   canonicalKey,
@@ -34,13 +34,12 @@ describe("repositoryKey", () => {
 });
 
 describe("isCheckoutOf", () => {
-  it("gives a fork's checkout to the fork, and its pull requests to upstream", () => {
+  it("gives a fork's checkout to the fork", () => {
     const fork = {
       repositoryIdentity: identity("github.com/upstream/name", "github.com/owner/name"),
     };
     expect(isCheckoutOf("github.com/owner/name", fork)).toBe(true);
     expect(isCheckoutOf("github.com/upstream/name", fork)).toBe(false);
-    expect(listsPullRequestsOf("github.com/owner/name", fork)).toBe(false);
   });
 
   it("matches nothing without a repository on either side", () => {

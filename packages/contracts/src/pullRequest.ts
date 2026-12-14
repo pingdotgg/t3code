@@ -406,6 +406,11 @@ export type PullRequestListCursors = typeof PullRequestListCursors.Type;
 
 export const PULL_REQUEST_LIST_PROJECT_LIMIT = 100;
 
+/** Canonical keys, such as `github.com/owner/name`. A server without this field answers for every repository. */
+const PullRequestRepositoryKeys = Schema.Array(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
+).check(Schema.isMaxLength(PULL_REQUEST_LIST_PROJECT_LIMIT));
+
 export const PullRequestListInput = Schema.Struct({
   state: PullRequestListState,
   involvement: Schema.optional(PullRequestInvolvement),
@@ -414,6 +419,8 @@ export const PullRequestListInput = Schema.Struct({
   projectIds: Schema.optional(
     Schema.Array(ProjectId).check(Schema.isMaxLength(PULL_REQUEST_LIST_PROJECT_LIMIT)),
   ),
+  /** Only these of the projects' repositories. */
+  repositories: Schema.optional(PullRequestRepositoryKeys),
   host: Schema.optional(TrimmedNonEmptyString),
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
   cursors: Schema.optional(PullRequestListCursors),
@@ -608,6 +615,8 @@ export const PullRequestFilterOptionsInput = Schema.Struct({
   kind: PullRequestFilterOptionKind,
   projectId: Schema.optional(ProjectId),
   projectIds: Schema.optional(Schema.Array(ProjectId).check(Schema.isMaxLength(100))),
+  /** Only these of the projects' repositories. */
+  repositories: Schema.optional(PullRequestRepositoryKeys),
   host: Schema.optional(TrimmedNonEmptyString),
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(100))),
   /** For `references`, the sigil typed, so a host can search only what it links. */

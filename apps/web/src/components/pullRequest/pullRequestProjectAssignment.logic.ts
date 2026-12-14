@@ -13,7 +13,7 @@ export interface AssignableProject {
   readonly id: ProjectId;
   readonly environmentId: EnvironmentId;
   readonly repositoryIdentity?:
-    | Partial<Pick<RepositoryIdentity, "canonicalKey" | "provider" | "locator">>
+    | Partial<Pick<RepositoryIdentity, "canonicalKey" | "provider" | "locator" | "origin">>
     | null
     | undefined;
 }
@@ -116,7 +116,11 @@ export function rememberPullRequestHosts(
 }
 
 function repositoryKey(project: AssignableProject): string | undefined {
-  return project.repositoryIdentity?.canonicalKey?.toLowerCase();
+  const identity = project.repositoryIdentity;
+  // A fork's checkout also reads its own repository, so a plain clone elsewhere can't stand in.
+  return identity?.canonicalKey && identity.origin
+    ? `${identity.canonicalKey} ${identity.origin.canonicalKey}`.toLowerCase()
+    : identity?.canonicalKey?.toLowerCase();
 }
 
 export function assignProjectsToEnvironments(

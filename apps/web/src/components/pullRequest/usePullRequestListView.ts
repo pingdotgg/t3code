@@ -49,7 +49,7 @@ import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-
 import { pullRequestListEntryId } from "./pullRequestListGroups.logic";
 import {
   namingProjects,
-  pullRequestFolders,
+  foldersInScope,
   scopedPageKey,
   useProjectScope,
 } from "~/moorage/products/scope";
@@ -101,7 +101,9 @@ export function usePullRequestScope(
   const everyProject = allProjects.filter(
     (project) => !project.isScratch && environmentIds.includes(project.environmentId),
   );
-  const projects = pullRequestFolders(moorageScope, everyProject);
+  const projects = foldersInScope(moorageScope, everyProject).filter((project) =>
+    environmentIds.includes(project.environmentId),
+  );
   const environmentLabels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );

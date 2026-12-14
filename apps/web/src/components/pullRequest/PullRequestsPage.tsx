@@ -33,7 +33,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
 
 import { useListGap } from "~/moorage/products/NotCheckedOut";
-import { entriesInScope, useProjectScope } from "~/moorage/products/scope";
+import { entriesInScope, repositoriesInScope, useProjectScope } from "~/moorage/products/scope";
 import {
   collectPullRequestListFacets,
   narrowPullRequestsToFilters,
@@ -403,6 +403,7 @@ export function PullRequestsPage() {
             limit: pageSize,
             ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
             ...(projectIds ? { projectIds } : {}),
+            ...repositoriesInScope(moorageScope),
             ...(search.host ? { host: search.host } : {}),
             ...(hasFilters ? { filters } : {}),
             ...(sentParsed.text ? { query: sentParsed.text } : {}),
@@ -433,6 +434,7 @@ export function PullRequestsPage() {
         limit: PAGE_SIZE,
         ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         ...(projectIds ? { projectIds } : {}),
+        ...repositoriesInScope(moorageScope),
         ...(search.host ? { host: search.host } : {}),
         ...(menuFiltered ? { filters: menuFilters } : {}),
       } satisfies PullRequestListInput,
@@ -455,6 +457,7 @@ export function PullRequestsPage() {
         limit: PAGE_SIZE,
         ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         ...(projectIds ? { projectIds } : {}),
+        ...repositoriesInScope(moorageScope),
         ...(search.host ? { host: search.host } : {}),
       } satisfies PullRequestListInput,
     }));
@@ -465,6 +468,7 @@ export function PullRequestsPage() {
     input: {
       ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
       ...(projectIds ? { projectIds } : {}),
+      ...repositoriesInScope(moorageScope),
       ...(search.host ? { host: search.host } : {}),
     },
   }));
@@ -489,6 +493,7 @@ export function PullRequestsPage() {
           limit: PAGE_SIZE,
           ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
           ...(projectIds ? { projectIds } : {}),
+          ...repositoriesInScope(moorageScope),
           ...(search.host ? { host: search.host } : {}),
           ...(menuFiltered ? { filters: menuFilters } : {}),
         } satisfies PullRequestListInput,

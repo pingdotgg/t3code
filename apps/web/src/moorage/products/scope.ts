@@ -16,7 +16,7 @@ import {
 } from "~/rightPanelStore";
 import { readProjects, useProjects } from "~/state/entities";
 import type { ProjectEntry, WorkScope } from "./data";
-import { isCheckoutOf, isInRepository, listsPullRequestsOf, repositoryKey } from "./repository";
+import { isCheckoutOf, isInRepository, repositoryKey } from "./repository";
 import { findScope, lastScopeSlug, rememberScope, useLastScopeSlug, useScope } from "./store";
 
 /** What the breadcrumb's Product or Project leaves of the app. Null under All, which leaves everything. */
@@ -74,12 +74,9 @@ export function repositoryInScope(
   return scope.keys.some((key) => isInRepository(key, item));
 }
 
-/** Whether T3 Code reads the checkout's pull requests from its own repository, and not from upstream. */
-export function readsOwnPullRequests(
-  scope: ProjectScope,
-  folder: Pick<EnvironmentProject, "repositoryIdentity">,
-): boolean {
-  return scope.keys.some((key) => isCheckoutOf(key, folder) && listsPullRequestsOf(key, folder));
+/** The part of a pull request request that asks for the scope's repositories alone. */
+export function repositoriesInScope(scope: ProjectScope | null) {
+  return scope === null ? {} : { repositories: scope.keys };
 }
 
 /** The checkouts of one Project, whether or not it is the scope. */
@@ -116,16 +113,6 @@ export function foldersInScope(
   folders: ReadonlyArray<EnvironmentProject>,
 ): ReadonlyArray<EnvironmentProject> {
   return scope === null ? folders : scope.checkouts;
-}
-
-/** The folders whose pull requests the page reads: under a Project, those that read its own. */
-export function pullRequestFolders(
-  scope: ProjectScope | null,
-  folders: ReadonlyArray<EnvironmentProject>,
-): ReadonlyArray<EnvironmentProject> {
-  return scope === null
-    ? folders
-    : folders.filter((folder) => !folder.isScratch && readsOwnPullRequests(scope, folder));
 }
 
 /** A folder can track other repositories too, and their rows come with it. */
