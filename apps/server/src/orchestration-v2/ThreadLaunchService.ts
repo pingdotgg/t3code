@@ -307,6 +307,14 @@ export class ThreadLaunchService extends Context.Service<
       readonly parentWorktreePath: string | null;
     }) => Effect.Effect<ReadonlyArray<{ readonly path: string }> | undefined, TaskFolderError>;
     /**
+     * The repositories a worktree run nobody chose for gets: every tracked one when the default
+     * would take none because the project tracks too many, as choosing all of them would.
+     * Undefined leaves the default.
+     */
+    readonly unattendedWorktreeRepositories: (
+      projectId: ProjectId,
+    ) => Effect.Effect<ReadonlyArray<{ readonly path: string }> | undefined, TaskFolderError>;
+    /**
      * A person's worktree request runs in the folder when the project is a plain folder with no
      * repository to check out; agents keep the not-a-repository error from `checkWorktreeBase`.
      */
@@ -2027,11 +2035,20 @@ const make = Effect.gen(function* () {
       return repositories;
     });
 
+  const unattendedWorktreeRepositories: ThreadLaunchService["Service"]["unattendedWorktreeRepositories"] =
+    Effect.fn("ThreadLaunchService.unattendedWorktreeRepositories")(function* (projectId) {
+      const plan = yield* taskFolders.plan({ projectId });
+      return plan !== null && plan.repositories.length === 0 && plan.trackedRepositories.length > 0
+        ? plan.trackedRepositories.map((path) => ({ path }))
+        : undefined;
+    });
+
   return ThreadLaunchService.of({
     launch,
     checkWorktreeBase,
     isNonGitProject,
     childWorktreeRepositories,
+    unattendedWorktreeRepositories,
     resolveClientWorkspaceStrategy,
     retryPreparation,
     prepareRun,
