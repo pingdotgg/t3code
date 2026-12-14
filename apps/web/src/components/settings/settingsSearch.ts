@@ -63,7 +63,7 @@ export interface SettingsSearchItem {
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
-  /** Shown only where the Labs MCP gateway is on. */
+  /** Shown when Tools is available on a connected environment. */
   readonly mcpGatewayOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
@@ -183,7 +183,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 
 /**
  * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools only when some environment has the Labs MCP gateway on.
+ * Tools when an environment has MCP servers to manage or the Labs gateway on.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
@@ -564,7 +564,11 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread groups"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [msg("beta group related threads sidebar machines")],
+    searchTerms: [
+      msg(
+        "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
+      ),
+    ],
   },
   {
     id: "boring-sidebar-multiline",
@@ -582,6 +586,12 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
 
+  {
+    id: "open-threads-at-last-user-message",
+    title: msg("Open threads at your last message"),
+    to: "/settings/chat",
+    searchTerms: [msg("scroll position anchor jump bottom end last message reply start reading")],
+  },
   {
     id: "tool-call-visibility",
     title: msg("Tool calls in chat"),
@@ -755,6 +765,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Cleanup"),
       msg("speech transcription polish clean provider prompt post-processing"),
+    ],
+  },
+  {
+    id: "voice-raw-audio",
+    title: msg("Raw audio"),
+    to: "/settings/voice",
+    searchTerms: [
+      msg("Attach a recording instead of transcribing it when the model supports audio."),
     ],
   },
   {

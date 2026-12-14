@@ -180,9 +180,16 @@ function ThreadDetailsPrRows({
     />
   );
 
+  // Open, the toggle stays where it was pressed, above the rows it revealed, so it folds them
+  // without a scroll past the list.
   return (
     <>
       {currentRow}
+      <ThreadDetailsMoreButton
+        expanded={expanded}
+        remaining={rest.length}
+        onToggle={() => setThreadDetailsExpanded(threadRef, "pullRequests", !expanded)}
+      />
       {expanded ? (
         rest.length > MAX_UNVIRTUALIZED_LINKED_PR_ROWS ? (
           <VirtualizedLinkRows links={rest} renderLink={renderLink} />
@@ -192,11 +199,6 @@ function ThreadDetailsPrRows({
           </div>
         )
       ) : null}
-      <ThreadDetailsMoreButton
-        expanded={expanded}
-        remaining={rest.length}
-        onToggle={() => setThreadDetailsExpanded(threadRef, "pullRequests", !expanded)}
-      />
     </>
   );
 }

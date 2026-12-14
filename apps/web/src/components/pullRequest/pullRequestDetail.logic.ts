@@ -16,7 +16,6 @@ import {
   sourceControlClients,
   type ChangeRequestTerminology,
 } from "@t3tools/client-runtime/source-control-clients";
-import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import * as Schema from "effect/Schema";
 import type { AsyncResult } from "effect/reactivity";
 import {
@@ -1742,36 +1741,6 @@ export function resolvePullRequestReferenceHost(
   if (reference.host !== undefined || !identity?.provider) return reference;
   const host = sourceControlClients.get(identity.provider).checkoutChangeRequestHost(identity);
   return host === null ? reference : { ...reference, host };
-}
-
-/**
- * The provider that serves a reference and its page there. A reference naming another host than
- * the project's (a TanStack Source PR in a GitHub checkout) belongs to that host, not the project.
- */
-export function pullRequestReferenceHostTarget(
-  reference: PullRequestRef,
-  identity: RepositoryIdentity | null | undefined,
-): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
-  // Only another forge's own public host is foreign: a self-hosted project host has no public
-  // definition, and stays the project's.
-  const definition =
-    reference.host === undefined
-      ? undefined
-      : sourceControlClients.findByPublicHost(reference.host);
-  if (reference.host === undefined || !definition || definition.kind === identity?.provider) {
-    return {
-      provider: identity?.provider,
-      url: projectChangeRequestUrl(identity, reference.repository, reference.number),
-    };
-  }
-  return {
-    provider: definition.kind,
-    url: definition.changeRequestUrl({
-      host: reference.host,
-      repository: reference.repository,
-      number: reference.number,
-    }),
-  };
 }
 
 interface PullRequestDetailSnapshotRef {

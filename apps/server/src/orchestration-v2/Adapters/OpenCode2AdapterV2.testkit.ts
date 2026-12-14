@@ -3,8 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ProviderInstanceId,
   ProviderReplayEntry,
-  ProviderSessionId,
-  ThreadId,
   type ProviderReplayTranscript,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -24,7 +22,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
-import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
+import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { OPENCODE_PROVIDER } from "@t3tools/provider-opencode/testing";
 import {
@@ -338,7 +336,7 @@ function layerRegistry(
   );
 }
 
-export const openCode2ReplayRuntime = (
+export const openCode2ReplayAdapter = (
   entries: ReadonlyArray<ProviderReplayEntry>,
   options?: {
     readonly external?: boolean;
@@ -355,7 +353,7 @@ export const openCode2ReplayRuntime = (
 ) =>
   Effect.gen(function* () {
     const fileSystem = options?.fileSystem ?? (yield* FileSystem.FileSystem);
-    const adapter = yield* makeReplayAdapter(
+    return yield* makeReplayAdapter(
       {
         provider: OPENCODE_PROVIDER,
         protocol: OPENCODE2_HTTP_PROTOCOL,
@@ -365,19 +363,6 @@ export const openCode2ReplayRuntime = (
       },
       options,
     ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
-    return yield* adapter.openSession({
-      threadId: ThreadId.make("thread:opencode2-adapter"),
-      providerSessionId: ProviderSessionId.make("provider-session:opencode2-adapter"),
-      modelSelection: {
-        instanceId: ProviderInstanceId.make("opencode"),
-        model: "opencode/big-pickle",
-      },
-      runtimePolicy: {
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: "/work/opencode2",
-      },
-    });
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
