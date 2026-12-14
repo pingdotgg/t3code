@@ -38,6 +38,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
@@ -179,7 +180,9 @@ it.effect.each(deliveries)(
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadViewers = yield* ThreadViewers.ThreadViewers;
         const threadId = ThreadId.make("thread:automatic-delivery");
+        yield* threadViewers.view(threadId);
         const projectId = ProjectId.make("project:automatic-delivery");
         const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
           orchestrator.streamDomainEvents.pipe(

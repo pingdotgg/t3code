@@ -25,6 +25,7 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
 import * as Orchestrator from "../Orchestrator.ts";
+import * as ThreadViewers from "../ThreadViewers.ts";
 import type { RecordedCommandOutput } from "./CommandOutputRecorder.ts";
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 
@@ -274,11 +275,17 @@ export function runOrchestratorV2Scenario(
 ): Effect.Effect<
   OrchestratorV2ScenarioResult,
   Orchestrator.OrchestratorV2Error | OrchestratorV2ScenarioStepError,
-  Orchestrator.OrchestratorV2
+  Orchestrator.OrchestratorV2 | ThreadViewers.ThreadViewers
 > {
   return Effect.scoped(
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadViewers = yield* ThreadViewers.ThreadViewers;
+      // The scenario watches its threads like a client; unviewed snapshots wait out a hold that
+      // the TestClock never ends.
+      yield* Effect.forEach(collectProjectionThreadIds(scenario), threadViewers.view, {
+        discard: true,
+      });
       const storedEventGroups: Array<ReadonlyArray<OrchestrationV2StoredEvent>> = [];
       const observedStoredEvents = yield* Ref.make<Array<OrchestrationV2StoredEvent>>([]);
       let releaseWatch:

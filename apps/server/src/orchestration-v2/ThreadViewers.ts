@@ -12,6 +12,10 @@ export class ThreadViewers extends Context.Service<
     readonly view: (threadId: string) => Effect.Effect<void, never, Scope.Scope>;
     readonly whenViewed: (threadId: string) => Effect.Effect<void>;
     readonly isViewed: (threadId: string) => boolean;
+    /** Runs `listener` when a thread gains its first viewer, until the enclosing scope closes. */
+    readonly onView: (
+      listener: (threadId: string) => void,
+    ) => Effect.Effect<void, never, Scope.Scope>;
     readonly previewTheme: (threadId: string) => HtmlPreviewTheme | undefined;
     readonly watchPreviewTheme: (threadId: string, theme: HtmlPreviewTheme) => Stream.Stream<true>;
   }
@@ -21,11 +25,16 @@ export const layer = Layer.sync(ThreadViewers, () => {
   const viewers = new Map<string, number>();
   const waiting = new Map<string, Set<() => void>>();
   const previewThemes = new Map<string, Set<HtmlPreviewTheme>>();
+  const onViewListeners = new Set<(threadId: string) => void>();
   return ThreadViewers.of({
     view: Effect.fn("ThreadViewers.view")(function* (threadId: string) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          viewers.set(threadId, (viewers.get(threadId) ?? 0) + 1);
+          const previous = viewers.get(threadId) ?? 0;
+          viewers.set(threadId, previous + 1);
+          if (previous === 0) {
+            for (const listener of onViewListeners) listener(threadId);
+          }
           const listeners = waiting.get(threadId);
           if (listeners) {
             waiting.delete(threadId);
@@ -54,6 +63,17 @@ export const layer = Layer.sync(ThreadViewers, () => {
       }),
     ),
     isViewed: (threadId) => viewers.has(threadId),
+    onView: Effect.fn("ThreadViewers.onView")(function* (listener: (threadId: string) => void) {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          onViewListeners.add(listener);
+        }),
+        () =>
+          Effect.sync(() => {
+            onViewListeners.delete(listener);
+          }),
+      );
+    }),
     previewTheme: (threadId) => [...(previewThemes.get(threadId) ?? [])].at(-1),
     // Once a viewer leaves, use the previous viewer's palette without persisting device settings.
     watchPreviewTheme: (threadId, theme) =>

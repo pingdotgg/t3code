@@ -1500,6 +1500,7 @@ const layerBase: Layer.Layer<
       }),
       threadViewers.isViewed,
     );
+    yield* threadViewers.onView(coordinator.notifyViewed);
 
     return EventSinkV2.of({
       consumeProviderEvents: coordinator.consume,
