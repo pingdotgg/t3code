@@ -2,7 +2,12 @@ import * as NodeVM from "node:vm";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { routeMouseToFrame, sendPageCommand, toKeyboardInputEvents } from "./GuestInput.ts";
+import {
+  routeKeysToFrame,
+  routeMouseToFrame,
+  sendPageCommand,
+  toKeyboardInputEvents,
+} from "./GuestInput.ts";
 
 const makeGuest = ({
   focused,
@@ -282,6 +287,42 @@ describe("preview guest input", () => {
       await guest.click(5, 95);
       expect(guest.input.map(({ sessionId }) => sessionId)).toEqual(Array(9).fill(undefined));
     });
+  });
+
+  // regression: #55473 typing into a same-site, cross-origin frame was refused as cross-site
+  it("types into a same-site cross-origin frame holding an unfocused guest's focus", async () => {
+    // Script cannot read a cross-origin frame's document, but Chromium renders a same-site frame
+    // in the page's own process: it has no session, and DevTools describes its document.
+    const sendCommand = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "Runtime.evaluate") {
+        const expression = String(params?.["expression"] ?? "");
+        if (expression.endsWith("!== null")) return { result: { type: "boolean", value: false } };
+        return { result: { type: "object", subtype: "node", objectId: "focused-iframe" } };
+      }
+      if (method === "DOM.describeNode") {
+        return {
+          node: {
+            nodeName: "IFRAME",
+            frameId: "SAME_SITE",
+            contentDocument: { nodeId: 2, backendNodeId: 2, nodeName: "#document" },
+          },
+        };
+      }
+      return { result: { type: "object", subtype: "null", value: null } };
+    });
+    const webContents = { focusedFrame: null, insertText: vi.fn(async () => {}) };
+    const debuggee = { sendCommand } as unknown as Electron.Debugger;
+    await sendPageCommand(
+      webContents as unknown as Electron.WebContents,
+      debuggee,
+      "Input.insertText",
+      { text: "user@example.com" },
+      undefined,
+      undefined,
+      undefined,
+      routeKeysToFrame(debuggee, new Map(), () => () => {}),
+    );
+    expect(webContents.insertText).toHaveBeenCalledWith("user@example.com");
   });
 });
 
