@@ -1,3 +1,5 @@
+import { environmentCatalog } from "../connection/catalog";
+import { createWrappedAtom } from "@t3tools/client-runtime/state/wrapped";
 import {
   AuthProvidersManageScope,
   AuthDiagnosticsReadScope,
@@ -229,3 +231,11 @@ export function useUsage(
     refresh,
   };
 }
+
+export const wrappedAtom = createWrappedAtom(
+  environmentPresentations,
+  serverEnvironment,
+  environmentSession,
+  appAtomRegistry,
+  environmentCatalog,
+);

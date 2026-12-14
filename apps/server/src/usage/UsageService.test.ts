@@ -44,6 +44,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import { readWrapped } from "./Wrapped.ts";
 import * as CodexUsageHistory from "./CodexUsageHistory.ts";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
@@ -3511,3 +3512,62 @@ describe("UsageService", () => {
       }),
   );
 });
+
+it.effect("Wrapped uses local year boundaries and excludes agent and replayed prompts", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+      VALUES ('t','p','','codex','default','default','2025-12-31T23:15:00Z','2025-12-31T23:15:00Z','{"createdBy":"user"}')`;
+    for (const [id, at, createdBy, creationSource] of [
+      ["a", "2025-12-31T23:15:00Z", "user", "mobile"],
+      ["b", "2026-12-31T23:15:00Z", "user", "web"],
+      ["c", "2026-07-01T12:00:00Z", "agent", "mcp"],
+      ["d", "2026-07-01T12:00:00Z", "user", "server"],
+    ] as const) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES (${id},'t','user',0,${at},${at},${JSON.stringify({ createdBy, creationSource })})`;
+    }
+    const local = yield* readWrapped(sql, "Europe/Berlin");
+    assert.deepEqual(local.days, { "2026-01-01": 1 });
+    assert.equal(local.mobile, 1);
+    assert.equal(local.hours[0], 1);
+    assert.equal(local.threads, 1);
+    const utc = yield* readWrapped(sql, "UTC");
+    assert.deepEqual(utc.days, { "2026-12-31": 1 });
+    assert.equal(utc.mobile, 0);
+    assert.equal(utc.hours[23], 1);
+    assert.equal((yield* Effect.flip(readWrapped(sql, "invalid/zone"))).reason, "invalidWindow");
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect("Wrapped preserves lazy legacy history exactly once and ignores deleted threads", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const at = "2026-05-11T12:00:00.000Z";
+    for (const id of ["legacy", "deleted"]) {
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,deleted_at,payload_json)
+        VALUES (${id},'p','','codex','default','default',${at},${at},${id === "deleted" ? at : null},'{}')`;
+      yield* sql`INSERT INTO orchestration_v2_legacy_imports
+        (thread_id,source_updated_at,shell_imported_at) VALUES (${id},${at},${at})`;
+      yield* sql`INSERT INTO projection_thread_messages
+        (message_id,thread_id,role,text,is_streaming,created_at,updated_at)
+        VALUES (${id},${id},'user','private',0,${at},${at})`;
+    }
+    const before = yield* readWrapped(sql, "UTC");
+    assert.deepEqual(before.days, { "2026-05-11": 1 });
+    assert.equal(before.threads, 1);
+    assert.equal(before.firstThread, at);
+    assert.isAbove(before.commitsBeforeBeta, 0);
+    assert.equal(before.unknownSurface, 1);
+    yield* sql`UPDATE orchestration_v2_legacy_imports SET transcript_imported_at=${at} WHERE thread_id='legacy'`;
+    yield* sql`INSERT INTO orchestration_v2_projection_messages
+      (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES ('legacy','legacy','user',0,${at},${at},'{"createdBy":"user","creationSource":"server"}')`;
+    assert.deepEqual(yield* readWrapped(sql, "UTC"), before);
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
+);

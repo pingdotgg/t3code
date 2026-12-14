@@ -198,3 +198,17 @@ export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageR
     return `Usage read failed (${this.reason}): ${this.detail}`;
   }
 }
+
+export const WrappedSummary = Schema.Struct({
+  firstThread: Schema.NullOr(Schema.String),
+  commitsBeforeBeta: NonNegativeInt,
+  threads: NonNegativeInt,
+  mobile: NonNegativeInt,
+  unknownSurface: NonNegativeInt,
+  days: Schema.Record(UsageDay.check(Schema.isPattern(/^2026-/)), NonNegativeInt),
+  hours: Schema.Array(NonNegativeInt).check(Schema.isMinLength(24), Schema.isMaxLength(24)),
+  models: Schema.Array(
+    Schema.Struct({ model: NonBlankString.check(Schema.isMaxLength(128)), count: NonNegativeInt }),
+  ).check(Schema.isMaxLength(128)),
+});
+export type WrappedSummary = typeof WrappedSummary.Type;

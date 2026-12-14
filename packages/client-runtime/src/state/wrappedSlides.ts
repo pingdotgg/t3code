@@ -1,0 +1,650 @@
+import type { WrappedSummary } from "@t3tools/contracts";
+import { formatModelSlugName } from "@t3tools/shared/model";
+import { msg, type M } from "gt-i18n";
+import { summarizeWrapped } from "./wrapped.ts";
+
+function escapeText(value: string) {
+  return value
+    .replace(/\p{Cc}|\p{Cs}/gu, " ")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+const ink = "#1c1030",
+  pink = "#ff82cd",
+  lime = "#d6ff42",
+  violet = "#5834fa",
+  cream = "#fff6de",
+  red = "#ff542c",
+  blue = "#98dbff";
+const draw = (n: number, fn: (i: number) => string) =>
+  Array.from({ length: n }, (_, i) => fn(i)).join("");
+// Reserve a full em for wide glyphs when fitting localized captions in the Pen frames.
+function fit(size: number, text: string, width: number) {
+  let units = 0;
+  for (const glyph of text)
+    units += /[\u2e80-\uffff]/u.test(glyph) ? 1 : /[ .,·]/u.test(glyph) ? 0.28 : 0.57;
+  return Math.min(size, width / Math.max(units, 1));
+}
+const t = (
+  x: number,
+  y: number,
+  size: number,
+  s: string,
+  color = "currentColor",
+  weight = 900,
+  spacing = -0.052,
+  anchor = "start",
+) =>
+  `<text x="${x}" y="${y}" fill="${color}" font-size="${size}" font-weight="${weight}" letter-spacing="${spacing * size}" text-anchor="${anchor}" font-family="${spacing > 0 ? "monospace" : "Arial, Helvetica, sans-serif"}">${escapeText(s)}</text>`;
+const label = (x: number, y: number, s: string, c?: string) => t(x, y, 19, s, c, 700, 0.055);
+const line = (x: number, y: number, s: string, c?: string) => t(x, y, 32, s, c, 600, -0.035);
+const group = (transform: string, body: string) => `<g transform="${transform}">${body}</g>`;
+const rect = (x: number, y: number, w: number, h: number, c: string, r = 0) =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}"/>`;
+const circ = (x: number, y: number, r: number, c: string) =>
+  `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
+const cursor = (c: string) =>
+  `<path d="M0 0 L35 222 87 164 135 254 184 227 135 139 215 128Z" fill="${c}"/>`;
+const star = (x: number, y: number, r: number, c: string, n = 14) =>
+  `<polygon fill="${c}" points="${draw(n * 2, (i) => {
+    let a = (i * Math.PI) / n,
+      b = r * (i % 2 ? 0.61 : 1);
+    return x + Math.cos(a) * b + "," + (y + Math.sin(a) * b) + " ";
+  })}"/>`;
+const trail = (x: number, y: number, k: number, colors: readonly string[]) =>
+  draw(23, (i) =>
+    group(
+      `translate(${x + 4 * i} ${y + 8 * i + 62 * Math.sin(i / 5)}) rotate(${-32 + i * 1.85}) scale(${k})`,
+      cursor(i === 22 ? (colors[1] ?? ink) : (colors[i % colors.length] ?? ink)),
+    ),
+  );
+export function wrappedBannerArt() {
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 190 70">' +
+    trail(25, -6, 0.37, [violet, pink, ink, lime, ink]) +
+    star(153, 36, 23, lime, 12) +
+    "</svg>"
+  );
+}
+const logo = `<path d="M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z" fill="currentColor"/>`;
+function sky(i: number, bg: string, fg: string) {
+  if (i === 4)
+    return (
+      circ(920, 218, 143, lime) +
+      circ(865, 171, 133, ink) +
+      star(984, 119, 31, pink, 5) +
+      star(819, 219, 42, blue, 5) +
+      star(745, 119, 14, cream, 5)
+    );
+  if (i === 5)
+    return draw(7, (j) => star(812 + 33 * j, 210 + 75 * Math.sin(j), 45, j % 2 ? pink : lime, 5));
+  if (i === 2)
+    return star(907, 214, 145, lime, 17) + circ(907, 214, 77, ink) + circ(907, 214, 57, pink);
+  if (i === 1)
+    return (
+      draw(12, (j) => group("rotate(" + 30 * j + " 920 222)", rect(908, 88, 24, 46, ink, 12))) +
+      circ(920, 222, 78, lime)
+    );
+  return (
+    circ(916, 232, 127, i ? red : pink) +
+    draw(7, (j) => rect(765, 210 + 21 * j, 304, 5 + j * 2, bg)) +
+    rect(752, 343, 326, 8, fg)
+  );
+}
+
+type Page = { id: string; bg: string; fg: string; body: string; portrait: string };
+function modelName(id: string) {
+  const label = formatModelSlugName(id).replace(/^(GPT-[\d.]+)-Astra$/, "$1 Astra");
+  return label.length > 24 ? label.slice(0, 23) + "…" : label;
+}
+export function wrappedSlides(
+  selected: readonly WrappedSummary[],
+  timeZone: string,
+  locale: string,
+  m: M,
+) {
+  const data = summarizeWrapped(selected);
+  if (!data) return [];
+  const {
+    first,
+    last,
+    total,
+    threads,
+    mobile,
+    unknownSurface,
+    dates,
+    days,
+    streak,
+    finish,
+    active,
+    peak,
+    hours,
+    models,
+    pair,
+    origin,
+    hourIndex: h,
+    high,
+    top,
+  } = data;
+  const num = (n: number) => n.toLocaleString(locale);
+  const date = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" });
+  const dateLabel = (day: string) => date.format(Date.parse(day));
+  const clock = new Intl.DateTimeFormat(locale, { hour: "numeric", timeZone: "UTC" });
+  const hour = (h: number) => clock.format(h * 3600000);
+  const range = [first, last].map((d) => dateLabel(d).toUpperCase()).join(" – ");
+  const machines =
+    selected.length + " " + (selected.length === 1 ? m(msg("machine")) : m(msg("machines")));
+  const peaks = dates.filter((_, i) => days[i] === peak),
+    multi = peaks.length > 1;
+  const best = peaks[0] ?? first;
+  const start = finish - streak + 1;
+  const list: Array<[string, number]> =
+    models.length > 4
+      ? [...models.slice(0, 3), ["", models.slice(3).reduce((n, item) => n + item[1], 0)]]
+      : models;
+  const times = [
+    [m(msg("Early Bird")), lime, ink, violet, 4, 9],
+    [m(msg("Morning Person")), blue, ink, violet, 9, 12],
+    [m(msg("Afternoon Ace")), red, ink, cream, 12, 17],
+    [m(msg("Sunset Coder")), pink, ink, violet, 17, 20],
+    [m(msg("Night Owl")), ink, cream, pink, 20, 4],
+    [m(msg("Free Spirit")), violet, cream, lime, 0, 24],
+  ] as const;
+  const time = pair?.time ?? 5;
+  const [name, bg, fg, accent, from, to] = times[time] ?? times[5];
+  const mark = time === 4 ? lime : fg;
+  const windowTotal = hours
+    .filter((_, j) => (from < to ? j >= from && j < to : j >= from || j < to))
+    .reduce((a, b) => a + b, 0);
+  const tied = hours.filter((n) => n === high).length;
+  const at = origin?.firstThread ? Date.parse(origin.firstThread) : null;
+  const era =
+    at === null
+      ? ""
+      : at < Date.parse("2026-03-02T02:18:47Z")
+        ? "Pre-alpha"
+        : at < Date.parse("2026-10-15T21:32:24Z")
+          ? "Alpha"
+          : "Beta";
+  const result: Page[] = [];
+  const firstDay =
+    at === null
+      ? ""
+      : new Intl.DateTimeFormat(locale, {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+          timeZone,
+        }).format(at);
+  const span = dateLabel(dates[start] ?? first) + " – " + dateLabel(dates[finish] ?? last);
+  const streakText = m(msg("Longest streak")) + " · " + num(streak) + " · " + span;
+  const modelTitle =
+    [m(msg("Solo act.")), m(msg("On repeat.")), m(msg("Duet.")), m(msg("Shuffle."))][
+      pair?.mix ?? 0
+    ] ?? "";
+  const modelLabels = list.map(([id]) => (id ? modelName(id) : m(msg("Other models"))));
+  const timeText =
+    time === 5
+      ? m(msg("Around the clock"))
+      : num(windowTotal) + " " + m(msg("prompts")) + " · " + hour(from) + "–" + hour(to);
+  const peakText = m(msg("Peak hour")) + " · " + (tied > 1 ? m(msg("Tie")) : hour(h));
+  const stats = [
+    m(msg("Threads")),
+    m(msg("Active days")),
+    top ? m(msg("Top model")) : m(msg("Longest streak")),
+    m(msg("Peak hour")),
+  ].map((s) => s.toUpperCase());
+  const values = [
+    num(threads),
+    num(active),
+    top ? modelName(top).replace("Claude ", "") : num(streak),
+    tied > 1 ? m(msg("Tie")) : hour(h),
+  ];
+  const betaText =
+    era === "Beta" ? "" : num(origin?.commitsBeforeBeta ?? 0) + " " + m(msg("commits before beta"));
+  const threadText =
+    num(threads) + " " + (threads === 1 ? m(msg("thread")) : m(msg("threads"))) + " · " + machines;
+  const pct =
+    new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(
+      mobile / total,
+    ) +
+    " " +
+    m(msg("of all prompts"));
+  const datesText = m(msg("First saved thread")) + " · " + firstDay;
+  const prompts = total === 1 ? m(msg("prompt")) : m(msg("prompts"));
+  const activeLabel = active === 1 ? m(msg("active day")) : m(msg("active days"));
+  const mobileLabel = mobile === 1 ? m(msg("mobile prompt")) : m(msg("mobile prompts"));
+  const busiest = multi ? m(msg("Busiest days")) : m(msg("Busiest day"));
+  const each = multi ? m(msg("prompts each")) : peak === 1 ? m(msg("prompt")) : m(msg("prompts"));
+  const maxCount = Math.max(...list.map(([, count]) => count));
+  const classOf = m(msg("Class of"));
+  const page = (id: string, bg: string, fg: string, body: string) =>
+    result.push({ id, bg, fg, body, portrait: "" });
+  page(
+    "Cover",
+    ink,
+    pink,
+    trail(715, 89, 1.32, [violet, pink, ink, lime, ink]) +
+      t(47, 257, 174, "T3 Code") +
+      t(45, 402, 163, "Wrapped") +
+      t(49, 577, 171, "2026", lime) +
+      label(60, 616, range + "   /   " + machines.toUpperCase(), cream),
+  );
+  if (era)
+    page(
+      "Your T3 era",
+      cream,
+      ink,
+      draw(8, (i) => circ(882, 305, 210 - i * 16, i % 2 ? violet : ink)) +
+        circ(882, 305, 104, lime) +
+        t(882, 345, 145, era === "Beta" ? "β" : "α", ink, 900, 0, "middle") +
+        t(51, 272, fit(146, classOf, 595), classOf) +
+        t(48, 424, era === "Pre-alpha" ? 116 : 177, era + ".", violet) +
+        line(60, 510, datesText) +
+        line(60, 552, betaText),
+    );
+  page(
+    "Prompts",
+    lime,
+    ink,
+    draw(17, (i) =>
+      group(
+        "translate(" +
+          (1010 + i * 8) +
+          " " +
+          (375 - i * 2) +
+          ") rotate(" +
+          i * 6 +
+          ") scale(" +
+          (1.61 - i * 0.072) +
+          ")",
+        star(0, 0, 177, [ink, pink, violet, lime][i % 4] ?? ink, 9),
+      ),
+    ) +
+      t(37, 384, Math.min(269, 1350 / num(total).length), num(total)) +
+      t(50, 531, fit(124, prompts, 655), prompts) +
+      t(60, 602, 41, threadText),
+  );
+  const w = 1000 / days.length;
+  page(
+    "Calendar",
+    pink,
+    ink,
+    t(48, 306, Math.min(141, 1610 / (activeLabel.length + 4)), num(active) + " " + activeLabel) +
+      t(58, 409, fit(48, streakText, 990), streakText) +
+      days
+        .map((v, i) => {
+          const height = Math.max(4, (v * 94) / peak);
+          return rect(
+            60 + i * w,
+            582 - height,
+            w * 0.77,
+            height,
+            i >= start && i <= finish ? violet : ink,
+            4,
+          );
+        })
+        .join("") +
+      label(60, 616, dateLabel(first).toUpperCase()) +
+      t(1060, 616, 19, dateLabel(last).toUpperCase(), ink, 700, 0.055, "end"),
+  );
+  const stamp = (idx: number, y: number) =>
+    t(
+      806,
+      y,
+      fit(80, dateLabel(peaks[idx] ?? first), 315),
+      dateLabel(peaks[idx] ?? first).toUpperCase(),
+      ink,
+      900,
+      -0.06,
+      "middle",
+    );
+  page(
+    "Busiest day",
+    violet,
+    cream,
+    star(806, 349, 287, lime, 24) +
+      (multi
+        ? stamp(0, 298) +
+          t(806, 362, 62, "+", ink, 900, 0, "middle") +
+          (peaks.length > 2
+            ? t(806, 435, 80, num(peaks.length - 1), ink, 900, 0, "middle")
+            : stamp(1, 435))
+        : stamp(0, 374)) +
+      t(60, 184, fit(45, busiest, 450), busiest) +
+      t(40, 421, fit(270, num(peak), 440), num(peak), pink) +
+      t(53, 528, fit(68, each, 455), each),
+  );
+  if (pair)
+    page(
+      "Personality",
+      bg,
+      fg,
+      sky(time, bg, fg) +
+        t(48, 250, fit(147, name + ".", 685), name + ".", accent) +
+        t(60, 322, 37, timeText, fg, 600, -0.03) +
+        line(60, 373, peakText) +
+        hours
+          .map((v, i) => {
+            const height = Math.max(5, (v * 167) / high);
+            return rect(
+              60 + i * 42,
+              564 - height,
+              32,
+              height,
+              v === high ? mark : time === 4 ? violet : accent,
+              8,
+            );
+          })
+          .join("") +
+        [0, 6, 12, 18, 21]
+          .map((j) => label(60 + j * 42, 605, hour(j), j === h ? mark : fg))
+          .join(""),
+    );
+  if (mobile && !unknownSurface)
+    page(
+      "Mobile",
+      blue,
+      ink,
+      draw(11, (i) =>
+        group(
+          `translate(${602 + i * 15} ${160 + i * 5}) rotate(${-23 + i * 3.2} 135 197)`,
+          rect(0, 0, 267, 400, ink, 42) +
+            rect(7, 7, 253, 386, [pink, lime, violet][i % 3] ?? ink, 36) +
+            rect(94, 21, 80, 15, ink, 12) +
+            group("translate(59 108) scale(.79)", cursor(ink)),
+        ),
+      ) +
+        t(42, 356, Math.min(254, 950 / num(mobile).length), num(mobile)) +
+        t(60, 449, fit(58, mobileLabel, 510), mobileLabel) +
+        line(60, 550, pct),
+    );
+  if (pair?.mix != null)
+    page(
+      "Models",
+      cream,
+      ink,
+      t(52, 226, fit(117, modelTitle, 1000), modelTitle, violet) +
+        list
+          .map(
+            ([, v], i) =>
+              t(
+                60,
+                350 + i * 83,
+                Math.min(32, 510 / (modelLabels[i] ?? "").length),
+                modelLabels[i] ?? "",
+              ) +
+              rect(
+                375,
+                318 + i * 83,
+                (v * 543) / maxCount,
+                40,
+                [violet, red, ink, ink][i] ?? ink,
+                5,
+              ) +
+              t(1056, 352 + i * 83, fit(42, num(v), 126), num(v), ink, 800, -0.05, "end"),
+          )
+          .join(""),
+    );
+  const title = pair ? name : "2026";
+  page(
+    "Recap",
+    pink,
+    ink,
+    trail(744, 122, 1.12, [violet, ink, lime, ink, pink]) +
+      t(50, 187, fit(91, title, 688), title) +
+      t(45, 356, Math.min(187, 795 / num(total).length), num(total)) +
+      t(62 + Math.min(445, 98 * num(total).length), 351, fit(54, prompts, 210), prompts) +
+      stats
+        .map(
+          (s, i) =>
+            label(60 + (i % 2) * 343, 430 + Math.floor(i / 2) * 106, s) +
+            t(
+              58 + (i % 2) * 343,
+              483 + Math.floor(i / 2) * 106,
+              Math.min(47, 520 / (values[i] ?? "").length),
+              values[i] ?? "",
+            ),
+        )
+        .join("") +
+      t(1060, 622, 19, range, ink, 700, 0.055, "end"),
+  );
+  const mid = (y: number, z: number, s: string, c: string) =>
+    t(195, y, fit(z, s, 343), s, c, 850, -0.055, "middle");
+  const info = (y: number, s: string, c = ink) => t(24, y, fit(21, s, 342), s, c, 650, -0.04);
+  const tiny = (x: number, y: number, s: string, c = ink) => t(x, y, 12, s, c, 700, 0.04);
+  const art = (x: number, y: number, k: number, b: string) =>
+    group("translate(" + x + " " + y + ") scale(" + k + ")", b);
+  const split = (s: string, y: number, z: number, c: string) =>
+    s
+      .split(" ")
+      .map((part, i) => t(20, y + z * 0.93 * i, fit(z, part, 350), part, c))
+      .join("");
+  for (const p of result) {
+    switch (p.id) {
+      case "Cover":
+        p.portrait =
+          trail(94, 353, 0.74, [violet, pink, ink, lime, ink]) +
+          t(20, 160, 85, "T3 Code") +
+          t(18, 238, 81, "Wrapped") +
+          t(20, 312, 80, "2026", lime) +
+          tiny(24, 698, range + "   /   " + machines.toUpperCase(), cream);
+        break;
+      case "Your T3 era":
+        p.portrait =
+          t(20, 160, fit(88, classOf, 352), classOf) +
+          t(18, 251, era === "Pre-alpha" ? 70 : 105, era + ".", violet) +
+          draw(8, (i) => circ(195, 444, 152 - i * 11, i % 2 ? violet : ink)) +
+          circ(195, 444, 76, lime) +
+          mid(476, 110, era === "Beta" ? "β" : "α", ink) +
+          mid(649, 21, datesText, ink) +
+          mid(682, 21, betaText, ink);
+        break;
+      case "Prompts":
+        p.portrait =
+          t(15, 208, fit(139, num(total), 358), num(total)) +
+          t(20, 285, fit(75, prompts, 350), prompts) +
+          info(343, threadText) +
+          draw(17, (i) =>
+            group(
+              "translate(" + (191 + 6 * i) + " " + (606 - i * 2) + ") rotate(" + 6 * i + ")",
+              star(0, 0, 229 - 10 * i, [ink, pink, violet, lime][i % 4] ?? ink, 9),
+            ),
+          );
+        break;
+      case "Calendar":
+        p.portrait =
+          t(13, 283, Math.min(218, 561 / String(active).length), String(active)) +
+          t(20, 359, fit(62, activeLabel, 350), activeLabel) +
+          info(408, streakText) +
+          days
+            .map((n, i) => {
+              const height = Math.max(3, (n * 210) / peak);
+              return rect(
+                24 + (i * 342) / days.length,
+                658 - height,
+                263 / days.length,
+                height,
+                i >= start && i <= finish ? violet : ink,
+                1,
+              );
+            })
+            .join("") +
+          tiny(24, 690, dateLabel(first).toUpperCase()) +
+          t(366, 690, 12, dateLabel(last).toUpperCase(), ink, 700, 0.04, "end");
+        break;
+      case "Busiest day":
+        p.portrait =
+          mid(118, 32, busiest, cream) +
+          mid(258, 172, num(peak), pink) +
+          mid(323, 43, each, cream) +
+          star(195, 538, 173, lime, 24) +
+          mid(multi ? 496 : 552, 47, dateLabel(best).toUpperCase(), ink) +
+          (multi
+            ? mid(548, 44, "+", ink) +
+              mid(
+                601,
+                47,
+                peaks.length > 2
+                  ? num(peaks.length - 1)
+                  : dateLabel(peaks[1] ?? best).toUpperCase(),
+                ink,
+              )
+            : "");
+        break;
+      case "Personality":
+        p.portrait =
+          art(-556, 2, 0.82, sky(time, bg, fg)) +
+          split(name + ".", 364, 85, accent) +
+          info(500, timeText, fg) +
+          info(533, peakText, fg) +
+          hours
+            .map((v, j) => {
+              const height = Math.max(3, (101 * v) / high);
+              return rect(
+                24 + j * 14.4,
+                663 - height,
+                11,
+                height,
+                v === high ? mark : time === 4 ? violet : accent,
+                3,
+              );
+            })
+            .join("") +
+          [0, 6, 12, 18].map((j) => tiny(24 + j * 14.4, 690, hour(j), fg)).join("");
+        break;
+      case "Mobile":
+        p.portrait =
+          t(16, 211, Math.min(159, 567 / num(mobile).length), num(mobile)) +
+          t(22, 278, fit(46, mobileLabel, 350), mobileLabel) +
+          info(328, pct) +
+          art(
+            -341,
+            295,
+            0.65,
+            draw(11, (i) =>
+              group(
+                `translate(${602 + i * 15} ${160 + i * 5}) rotate(${-23 + i * 3.2} 135 197)`,
+                rect(0, 0, 267, 400, ink, 42) +
+                  rect(7, 7, 253, 386, [pink, lime, violet][i % 3] ?? ink, 36) +
+                  rect(94, 21, 80, 15, ink, 12) +
+                  group("translate(59 108) scale(.79)", cursor(ink)),
+              ),
+            ),
+          );
+        break;
+      case "Models":
+        p.portrait =
+          split(modelTitle, 162, 96, violet) +
+          list
+            .map(
+              (m, i) =>
+                t(
+                  24,
+                  331 + i * 99,
+                  fit(21, modelLabels[i] ?? "", 230),
+                  modelLabels[i] ?? "",
+                  ink,
+                  650,
+                ) +
+                t(366, 331 + i * 99, 23, num(m[1]), ink, 800, -0.05, "end") +
+                rect(
+                  24,
+                  350 + i * 99,
+                  (342 * m[1]) / maxCount,
+                  26,
+                  [violet, red, ink, ink][i] ?? ink,
+                  4,
+                ),
+            )
+            .join("");
+        break;
+      case "Recap":
+        p.portrait =
+          art(245, 110, 0.36, trail(0, 0, 1.12, [violet, ink, lime, ink, pink])) +
+          title
+            .split(" ")
+            .map((s, i) => t(19, 163 + i * 65, fit(69, s, 218), s))
+            .join("") +
+          t(15, 382, fit(122, num(total), 350), num(total)) +
+          t(23, 445, 41, prompts) +
+          stats
+            .map(
+              (s, j) =>
+                tiny(24 + (j % 2) * 182, 507 + Math.floor(j / 2) * 82, s) +
+                t(
+                  24 + (j % 2) * 182,
+                  543 + Math.floor(j / 2) * 82,
+                  Math.min(32, 285 / (values[j] ?? "").length),
+                  values[j] ?? "",
+                ),
+            )
+            .join("") +
+          tiny(24, 695, range);
+        break;
+    }
+  }
+
+  return result.map((p, i) => ({
+    id: p.id,
+    description: Array.from(p.body.matchAll(/<text [^>]*>(.*?)<\/text>/g), (match) => match[1])
+      .join(" · ")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&amp;", "&"),
+    desktop: slide(p, i, result.length, false),
+    mobile: slide(p, i, result.length, true),
+  }));
+}
+function slide({ bg, fg, body, portrait }: Page, i: number, count: number, phone: boolean) {
+  if (phone)
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 740" style="color:${fg};background:${bg}" data-slide="${i}">${rect(0, 0, 390, 740, bg)}${portrait}${group("translate(18 16) scale(.35)", logo)}${t(61, 43, 12, "WRAPPED 2026", fg, 700, 0.045)}${t(366, 43, 12, "0" + (i + 1) + " / 0" + count, fg, 700, 0.045, "end")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 660" style="color:${fg};background:${bg}" data-slide="${i}">${rect(0, 0, 1120, 660, bg)}${body}${group("translate(54 18) scale(.55)", logo)}${label(124, 59, "WRAPPED 2026")}${i === 0 || i === count - 1 ? "" : label(989, 59, "0" + (i + 1) + " / 0" + count)}</svg>`;
+}
+
+// Optional slides can appear or disappear while an environment reconnects.
+export function wrappedPosition(
+  pages: ReturnType<typeof wrappedSlides>,
+  current: string | undefined,
+) {
+  const index = Math.max(
+    0,
+    pages.findIndex((p) => p.id === current),
+  );
+  return {
+    index,
+    page: pages[index],
+    previous: pages[Math.max(0, index - 1)]?.id,
+    next: pages[index + 1]?.id ?? pages[0]?.id,
+  };
+}
+export function wrappedStatus(
+  ready: number,
+  expected: number,
+  pending: boolean,
+  empty: boolean,
+  m: M,
+) {
+  if (pending) return m(msg("Loading…"));
+  if (!ready) return m(msg("No machines available for Wrapped."));
+  const coverage =
+    ready < expected
+      ? m(msg("Partial history")) + " · " + ready + "/" + expected + " " + m(msg("machines"))
+      : "";
+  return [coverage, empty ? m(msg("No saved prompts in 2026.")) : ""].filter(Boolean).join(" · ");
+}
+export function wrappedFrame(
+  page: ReturnType<typeof wrappedSlides>[number] | undefined,
+  width: number,
+  height: number,
+) {
+  const wide = width >= 560;
+  const aspect = wide ? 1120 / 660 : 390 / 740;
+  const frameHeight = Math.round(Math.min(width / aspect, Math.max(230, height * 0.64)));
+  const svg = wide ? page?.desktop : page?.mobile;
+  const html = page
+    ? `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}svg{display:block;width:100%;height:100vh}</style></head><body><div role="img" aria-labelledby="caption"><span id="caption" hidden>${escapeText(page.description)}</span>${svg}</div></body></html>`
+    : "";
+  return { height: frameHeight, source: { html } };
+}

@@ -1,3 +1,4 @@
+import { Wrapped } from "./Wrapped.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
@@ -228,6 +229,7 @@ export function UsageScreen() {
       </Text>,
     );
 
+  add("wrapped", <Wrapped timeZone={window.timeZone} />);
   add("view", <SegmentedControl options={viewOptions} selected={view} onSelect={setView} />);
 
   if (showingLimits) {
