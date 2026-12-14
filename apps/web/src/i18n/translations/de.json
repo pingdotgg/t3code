@@ -17562,6 +17562,8 @@
   "f3bab99c3035d8e4": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen, etwa ein fehlgeschlagenes T3-Tool.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
+  "36cb362e5532a52c": "Schlichte Seitenleiste ausschalten",
+  "2538540e3b2f58ed": "Schlichte Seitenleiste einschalten",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "163de303cac06994": "Wähle in der Seitenleiste „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (ggf. unter „Organisieren“). Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
@@ -23364,6 +23366,7 @@
   "37369a29116b293b": "Zurück zu Subagenten",
   "8d085c9ed0273724": "Gesamten Workflow stoppen",
   "e7f34f4a3a1ad8ad": "Subagent stoppen",
+  "dff03ea9a1e7f90c": "Rechtes Panel schließen",
   "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
   "ab3eb29c2afd79f9": "Eingabe erforderlich",
   "bb587c71ad619254": "Subagenten konnten nicht geladen werden",
@@ -23523,5 +23526,13 @@
   "66825eec862c9c1c": "Schalte nur ein, was du ausprobieren möchtest. Du kannst alles hier später wieder ausschalten.",
   "454bb336dd9f898e": "Zurück",
   "0cba1f5dd57f69fe": "Verstanden",
-  "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal."
+  "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal.",
+  "a1cf50ddc345b7f3": "Archivierte Threads durchsuchen",
+  "7396d44bd1e6a2d7": "Suche leeren",
+  "17465962a6b31078": "Keine passenden archivierten Threads",
+  "bf48d23c0e9359d6": "Versuch einen anderen Titel, ein anderes Projekt oder eine andere Umgebung.",
+  "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
+  "c38ec1ad5100c82e": "Manuelles Update erforderlich",
+  "bfd4ecb7c3b3287e": "Downloads öffnen",
+  "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."]
 }

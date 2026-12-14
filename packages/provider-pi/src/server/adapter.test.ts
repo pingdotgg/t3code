@@ -3222,6 +3222,7 @@ describe("PiAdapterV2", () => {
       });
 
       const prepared = yield* prep();
+      assert.isNotNull(prepared);
       assert.isTrue(prepared.isInstalled?.());
       assert.deepInclude(prepared, {
         nativeThreadId: sessionFile,
@@ -3282,6 +3283,7 @@ describe("PiAdapterV2", () => {
       // Extension-registered model: copy runs without extensions, so it is tried once.
       queuePair();
       const installed = yield* prep();
+      assert.isNotNull(installed);
       yield* reportPoint({ model: "extension/model-x", tokens: 32_000 - 16_384, cleared: true });
       yield* reportUsage(12_000);
       assert.isFalse(installed.isInstalled?.());
