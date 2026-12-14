@@ -466,6 +466,9 @@ function buildWholeWordRegex(searchQuery: string, wordOnly: boolean): string {
 // that check still decides on a neighbour that is not ASCII.
 const REGEX_WORD_START = String.raw`(?-u:\b{start-half}|\b)`;
 const REGEX_WORD_END = String.raw`(?-u:\b{end-half}|\b)`;
+// The same edge for git's PCRE, which has no half boundaries. ASCII is spelled out because git's
+// `\w` follows the locale, and case-sensitive because caseless `[A-Za-z]` takes the Kelvin sign.
+const PCRE_WORD_EDGE = "(?-i:(?<![A-Za-z0-9_])|(?![A-Za-z0-9_]))";
 
 // fff takes filter words (`*.ts`, `!dist`, `src/`, `{a,b}.ts`, `type:rust`) out of a query word by
 // word before it compiles the rest. Wrapping changes the first and last word, so a query is wrapped
@@ -1417,13 +1420,31 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     };
     let regexMode = input.useRegex;
     let regexFallbackError: string | undefined;
-    let result = yield* runGitGrep(input.query, { ...options, regexMode }, passes.value);
+    // As with fff, the regex runs between word edges unless the ready index leaves it unwrapped.
+    // Wrapping makes some invalid regexes valid (`a)|(b`), so git first compiles the regex as typed,
+    // against a path that names no file.
+    const wholeWordRegex =
+      regexMode &&
+      input.wholeWord &&
+      buildWholeWordRegexPrefilter(buildContentSearchQuery(input).searchQuery) !== undefined;
+    const pattern = wholeWordRegex
+      ? `${PCRE_WORD_EDGE}(?:${input.query})${PCRE_WORD_EDGE}`
+      : input.query;
+    let result = yield* runGitGrep(
+      input.query,
+      { ...options, regexMode },
+      wholeWordRegex
+        ? { main: { extraArgs: [], pathspecs: [":(literal)t3-compile-check"] } }
+        : passes.value,
+    );
     if (regexMode && Option.isSome(result) && result.value.exitCode === 128) {
       if (/USE_LIBPCRE|Perl-compatible/i.test(result.value.stderr)) return Option.none();
       // fff searches an invalid pattern as a literal and reports why.
       regexFallbackError = result.value.stderr.trim().split("\n")[0] || "Invalid regex";
       regexMode = false;
       result = yield* runGitGrep(input.query, { ...options, regexMode }, passes.value);
+    } else if (wholeWordRegex && Option.isSome(result) && result.value.exitCode <= 1) {
+      result = yield* runGitGrep(pattern, { ...options, regexMode }, passes.value);
     }
     if (Option.isNone(result) || result.value.exitCode > 1) return Option.none();
 
@@ -1433,7 +1454,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     if (regexMode) {
       // Ranges come from git too: running the user's pattern in JS could backtrack without bound.
       const ranges = yield* runGitGrep(
-        input.query,
+        pattern,
         { ...options, regexMode, onlyMatching: true },
         passes.value,
       );

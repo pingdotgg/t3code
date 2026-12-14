@@ -178,6 +178,12 @@ it.live("answers content searches with git grep while a slow content index build
         (match) => match.matchRanges,
       ),
     ).toEqual([[{ start: 6, end: 12 }], [{ start: 0, end: 7 }]]);
+    // The first alternative's hit inside `needles` must not hide the whole word.
+    expect(
+      (yield* search({ query: "ne+dle|needles", wholeWord: true, useRegex: true })).matches.map(
+        (match) => match.matchRanges,
+      ),
+    ).toEqual([[{ start: 6, end: 12 }], [{ start: 0, end: 7 }]]);
     // Git's match text can end on the `\r` of a CRLF line.
     expect(
       (yield* search({ query: "needle|1;.*", useRegex: true })).matches.map(
