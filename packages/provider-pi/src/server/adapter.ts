@@ -2326,7 +2326,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           }
         }
         yield* cancelPendingPrompts(completedAt);
-        // Stop or process exit can drop Pi's unread queue.
+        // Stop or process exit drops Pi's queue, so an unread steer was lost; otherwise Pi read it before settling.
         for (const messageId of turn.unreadSteers.splice(0)) {
           yield* emitSteerStatus(
             turn,
