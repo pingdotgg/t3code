@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import type { Html, HtmlSubscription } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -242,7 +243,12 @@ const profileMenu = <M>(h: Html.H<M>, menu: ProfileMenu<M>) =>
           menu.profiles.map((profile) =>
             Menu.Item(h, parts, { value: profile.id })
               .key(profile.id)
-              .children(h.span.class("min-w-0 truncate").children(profile.name)),
+              .children(
+                h.span
+                  .class("min-w-0 truncate")
+                  .attr("dir", textDirection(profile.name))
+                  .children(profile.name),
+              ),
           ),
         ),
       ),

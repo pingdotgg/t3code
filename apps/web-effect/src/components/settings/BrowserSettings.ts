@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -276,6 +277,7 @@ const BrowserProfilesRow = <M>(h: Html.H<M>, desktop: DesktopValues | null, m: M
                 .children(
                   h.span
                     .class("truncate text-sm text-foreground opacity-64")
+                    .attr("dir", textDirection(profile.name))
                     .children(profile.name),
                   profile.id === (desktop?.defaultProfileId ?? "default")
                     ? h.span

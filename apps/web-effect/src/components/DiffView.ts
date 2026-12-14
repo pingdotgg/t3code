@@ -2718,7 +2718,12 @@ export const DiffViewNoDeps = Html.component({
                         model.browserProfiles.map((profile) =>
                           Menu.Item(h, submenu, { value: profile.id })
                             .key(profile.id)
-                            .children(h.span.class("min-w-0 truncate").children(profile.name)),
+                            .children(
+                              h.span
+                                .class("min-w-0 truncate")
+                                .attr("dir", textDirection(profile.name))
+                                .children(profile.name),
+                            ),
                         ),
                       ),
                     ),
