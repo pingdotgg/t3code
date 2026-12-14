@@ -9,7 +9,6 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -245,16 +244,12 @@ it.effect("starts a timed run only after its gate script exits 0", () =>
           schedule: { type: "interval", everyMs: 60_000 },
         }),
       );
-      const skipped = yield* Effect.forkChild(
-        service.subscribeList().pipe(
-          Stream.filter(({ tasks }) => tasks[0]?.nextRunAt !== task.nextRunAt),
-          Stream.runHead,
-        ),
-      );
-      yield* Effect.yieldNow;
       yield* TestClock.adjust("66 seconds");
       expect(yield* Queue.take(gateCwds)).toBe("/repo");
-      yield* Fiber.join(skipped);
+      yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks[0]?.nextRunAt !== task.nextRunAt),
+        Stream.runHead,
+      );
       expect(yield* Deferred.isDone(launched)).toBe(false);
       expect((yield* service.list()).tasks[0]?.lastRunStatus).toBe("never");
 
@@ -399,16 +394,12 @@ it.effect("a gate that fails after the clock steps back does not reopen its slot
           schedule: { type: "fixed_time", timeOfDay: "09:00" },
         }),
       );
-      const skipped = yield* Effect.forkChild(
-        service.subscribeList().pipe(
-          Stream.filter(({ tasks }) => tasks[0]?.updatedAt !== task.updatedAt),
-          Stream.runHead,
-        ),
-      );
-      yield* Effect.yieldNow;
       yield* TestClock.setTime(slotMs + 142);
       yield* Effect.flatten(Ref.get(runDueWork));
-      yield* Fiber.join(skipped);
+      yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks[0]?.updatedAt !== task.updatedAt),
+        Stream.runHead,
+      );
       expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(
         DateTime.formatIso(DateTime.toUtc(DateTime.add(slot, { days: 1 }))),
       );

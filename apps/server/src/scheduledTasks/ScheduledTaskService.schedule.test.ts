@@ -15,7 +15,6 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -144,8 +143,19 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
         mode: "auto",
       });
       yield* effectWorker.drain();
-      // Let the adapter's running provider-turn event ingest into SQLite.
-      yield* TestClock.adjust("10 millis");
+      yield* threadManagement
+        .streamStoredEventsFrom({
+          threadId,
+          afterSequence: 0,
+          eventType: "provider-turn.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.runHead,
+        );
 
       const input = yield* decodeUpsertInput({
         id: "scheduled-task:busy-thread",
@@ -165,7 +175,8 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       const runPoll = (taskId: ScheduledTaskId = task.id) =>
         Effect.gen(function* () {
           const before = (yield* service.list()).tasks.find((candidate) => candidate.id === taskId);
-          const settled = yield* service.subscribeList().pipe(
+          yield* Effect.flatten(Ref.get(runDueWork));
+          yield* service.subscribeList().pipe(
             Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === taskId)),
             Stream.filter(
               (current) =>
@@ -175,11 +186,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
                   current.updatedAt !== before?.updatedAt),
             ),
             Stream.runHead,
-            Effect.forkChild,
           );
-          yield* TestClock.adjust(0);
-          yield* Effect.flatten(Ref.get(runDueWork));
-          yield* Fiber.join(settled);
         });
 
       for (let interval = 0; interval < 3; interval++) {

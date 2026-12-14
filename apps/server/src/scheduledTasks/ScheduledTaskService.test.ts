@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import {
   type CapturedTurn,
@@ -45,6 +46,24 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
+
+const awaitRunningTurn = (
+  threadManagement: ThreadManagementService.ThreadManagementService["Service"],
+  threadId: ThreadId,
+) =>
+  threadManagement
+    .streamStoredEventsFrom({
+      threadId,
+      afterSequence: 0,
+      eventType: "provider-turn.updated",
+    })
+    .pipe(
+      Stream.filter(
+        ({ event }) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      ),
+      Stream.runHead,
+      Effect.asVoid,
+    );
 
 const seedThread = (
   threadId: ThreadId,
@@ -605,6 +624,7 @@ it.effect.each([
     } as const;
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const lateFallbackAction = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const watchingRun = yield* Deferred.make<void>();
 
     const layer = makeScheduledTaskServiceLayer({
       sql,
@@ -617,6 +637,8 @@ it.effect.each([
       ],
       decorateThreadManagement: (real) => ({
         ...real,
+        waitForThread: (input) =>
+          Deferred.succeed(watchingRun, undefined).pipe(Effect.andThen(real.waitForThread(input))),
         awaitActiveSteerDelivery: (id, delivery) =>
           real
             .awaitActiveSteerDelivery(id, delivery)
@@ -647,7 +669,7 @@ it.effect.each([
           mode: "auto",
         });
         yield* effectWorker.drain();
-        yield* TestClock.adjust("10 millis");
+        yield* awaitRunningTurn(threadManagement, threadId);
       } else {
         yield* eventSink.write({
           events: [
@@ -684,8 +706,7 @@ it.effect.each([
       if (outcome.mode === "auto") {
         yield* effectWorker.drain();
       }
-      // Let watchRunOutcome subscribe before we commit the terminal run events.
-      yield* TestClock.adjust("10 millis");
+      yield* Deferred.await(watchingRun);
 
       const records = yield* threadManagement.getThreadRecords(threadId, ["runs", "messages"]);
       const taskMessage = records.messages.find((message) => message.scheduledTaskId === task.id)!;
@@ -696,13 +717,6 @@ it.effect.each([
           last_run_error = 'A previous occurrence is held in the thread queue. Resume or remove it to run this task again.'
           WHERE task_id = ${task.id}`;
       }
-      const recorded = yield* service.subscribeList().pipe(
-        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
-        Stream.filter((current) => current?.lastRunError === outcome.error),
-        Stream.runHead,
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust("10 millis");
 
       const finishAt = yield* DateTime.now;
       const moveToRun3 = Effect.gen(function* () {
@@ -825,7 +839,13 @@ it.effect.each([
         });
       }
 
-      const finalTask = Option.getOrUndefined(yield* Fiber.join(recorded));
+      const finalTask = Option.getOrUndefined(
+        yield* service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter((current) => current?.lastRunError === outcome.error),
+          Stream.runHead,
+        ),
+      );
       assert.equal(finalTask?.lastRunError, outcome.error);
       assert.equal(finalTask?.runCount, 1);
     }).pipe(Effect.provide(layer));
@@ -902,6 +922,7 @@ it.effect("a declined steer reads as queued until its own run starts, however lo
     } as const;
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const queuedWaits = yield* Ref.make(0);
+    const watchingActiveRun = yield* Deferred.make<void>();
     const waitingAgain = yield* Deferred.make<void>();
     const layer = makeScheduledTaskServiceLayer({
       sql,
@@ -939,7 +960,9 @@ it.effect("a declined steer reads as queued until its own run starts, however lo
                   );
                 }),
               )
-            : real.waitForThread(input),
+            : Deferred.succeed(watchingActiveRun, undefined).pipe(
+                Effect.andThen(real.waitForThread(input)),
+              ),
       }),
     });
     yield* Effect.gen(function* () {
@@ -962,7 +985,7 @@ it.effect("a declined steer reads as queued until its own run starts, however lo
         mode: "auto",
       });
       yield* effectWorker.drain();
-      yield* TestClock.adjust("10 millis");
+      yield* awaitRunningTurn(threadManagement, threadId);
 
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:watchdog"),
@@ -978,16 +1001,15 @@ it.effect("a declined steer reads as queued until its own run starts, however lo
         runtimeMode: "full-access",
         interactionMode: "default",
       });
-      const until = (predicate: (queued: boolean) => boolean) =>
+      const awaitQueued = (expected: boolean) =>
         service.subscribeList().pipe(
           Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
-          Stream.filter((current) => predicate(current?.lastRunQueued === true)),
+          Stream.filter((current) => (current?.lastRunQueued === true) === expected),
           Stream.runHead,
-          Effect.forkChild,
         );
       yield* service.runNow({ id: task.id });
       assert.notEqual((yield* service.list()).tasks[0]?.lastRunQueued, true);
-      yield* TestClock.adjust("10 millis");
+      yield* Deferred.await(watchingActiveRun);
 
       const records = yield* threadManagement.getThreadRecords(threadId, ["messages"]);
       const taskMessage = records.messages.find((message) => message.scheduledTaskId === task.id)!;
@@ -1000,8 +1022,6 @@ it.effect("a declined steer reads as queued until its own run starts, however lo
         userMessageId: taskMessage.id,
       });
 
-      const queued = yield* until((isQueued) => isQueued);
-      yield* TestClock.adjust("10 millis");
       yield* eventSink.write({
         events: [
           {
@@ -1020,9 +1040,8 @@ it.effect("a declined steer reads as queued until its own run starts, however lo
           },
         ],
       });
-      yield* Fiber.join(queued);
+      yield* awaitQueued(true);
 
-      const delivered = yield* until((isQueued) => !isQueued);
       yield* Deferred.await(waitingAgain);
       const startedAt = yield* DateTime.now;
       yield* eventSink.write({
@@ -1036,7 +1055,7 @@ it.effect("a declined steer reads as queued until its own run starts, however lo
           },
         ],
       });
-      yield* Fiber.join(delivered);
+      yield* awaitQueued(false);
       assert.equal((yield* service.list()).tasks[0]?.lastRunStatus, "succeeded");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
@@ -1505,8 +1524,22 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
     const dueWork = yield* Ref.make<Effect.Effect<void> | null>(null);
     const lookupStarted = yield* Deferred.make<void>();
     const releaseLookup = yield* Deferred.make<void>();
+    const runTaskFinished = yield* Deferred.make<void>();
     const sends = yield* Ref.make(0);
     const threadId = ThreadId.make("thread:paused-during-lookup");
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (...args) => {
+          end(...args);
+          if (span.name === "ScheduledTaskService.runTask") {
+            Deferred.doneUnsafe(runTaskFinished, Effect.void);
+          }
+        };
+        return span;
+      },
+    });
     const layer = makeScheduledTaskServiceLayer({
       sql,
       scheduler: {
@@ -1557,11 +1590,11 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
       assert.equal(paused.task.lastRunStatus, "never");
 
       yield* Deferred.succeed(releaseLookup, undefined);
-      yield* TestClock.adjust("1 second");
+      yield* Deferred.await(runTaskFinished);
       assert.equal(yield* Ref.get(sends), 0);
       const after = (yield* service.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.isFalse(after?.enabled);
       assert.equal(after?.lastRunStatus, "never");
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layer), Effect.withTracer(tracer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

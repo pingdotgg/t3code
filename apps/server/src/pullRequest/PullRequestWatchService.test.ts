@@ -33,29 +33,26 @@ import type { PullRequestTarget } from "./pullRequestTarget.ts";
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
 const NOW = DateTime.makeUnsafe("2026-08-20T00:00:00.000Z");
-const testCrypto = SecureRandom.make((size) => new Uint8Array(size).fill(7));
 
-function makeProject(
-  repositoryIdentity: OrchestrationProjectShell["repositoryIdentity"] = {
-    canonicalKey: "github.com/t3tools/t3code",
-    locator: {
-      source: "git-remote",
-      remoteName: "origin",
-      remoteUrl: "git@github.com:T3Tools/T3Code.git",
-    },
-    provider: SourceControlProviderKind.make("github"),
-    displayName: "T3Tools/T3Code",
-    owner: "T3Tools",
-    name: "T3Code",
-  },
-): OrchestrationProjectShell {
+function makeProject(): OrchestrationProjectShell {
   return {
     id: PROJECT_ID,
     title: "Project",
     workspaceRoot: "/workspace/project",
     defaultModelSelection: null,
     scripts: [],
-    repositoryIdentity,
+    repositoryIdentity: {
+      canonicalKey: "github.com/t3tools/t3code",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "git@github.com:T3Tools/T3Code.git",
+      },
+      provider: SourceControlProviderKind.make("github"),
+      displayName: "T3Tools/T3Code",
+      owner: "T3Tools",
+      name: "T3Code",
+    },
     createdAt: "2026-08-01T00:00:00.000Z",
     updatedAt: "2026-08-01T00:00:00.000Z",
   };
@@ -100,10 +97,9 @@ function makeLink(
   number: number,
   overrides: Partial<ThreadPullRequestLink> & {
     readonly headBranch?: string;
-    readonly baseBranch?: string;
   } = {},
 ): ThreadPullRequestLink {
-  const { headBranch, baseBranch, ...rest } = overrides;
+  const { headBranch, ...rest } = overrides;
   return {
     host: "github.com",
     repository: "t3tools/t3code",
@@ -118,7 +114,7 @@ function makeLink(
             state: "open",
             title: `PR ${number}`,
             headBranch,
-            baseBranch: baseBranch ?? "main",
+            baseBranch: "main",
             isDraft: false,
             updatedAt: null,
             syncedAt: "2026-08-27T00:00:00.000Z",
@@ -129,8 +125,7 @@ function makeLink(
 }
 
 interface HarnessOptions {
-  readonly thread?: OrchestrationV2AppThread | null;
-  readonly project?: OrchestrationProjectShell | null;
+  readonly thread?: OrchestrationV2AppThread;
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
@@ -141,8 +136,9 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   options: HarnessOptions = {},
 ) {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
-  const thread = options.thread === undefined ? makeThread([]) : options.thread;
-  const project = options.project === undefined ? makeProject() : options.project;
+  const thread = options.thread ?? makeThread([]);
+  let draws = 0;
+  const testCrypto = SecureRandom.make((size) => new Uint8Array(size).fill(++draws));
 
   const databaseLayer = SqlitePersistence.layerMemory;
   const runtimeLayer = ProviderReplayHarness.layerWithRegistry(
@@ -153,23 +149,21 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   const runtimeContext = yield* Layer.build(runtimeLayer);
   const engine = Context.get(runtimeContext, Orchestrator.OrchestratorV2);
   const eventSink = Context.get(runtimeContext, EventSink.EventSinkV2);
-  if (thread !== null) {
-    const seededThread =
-      options.snoozedUntil === undefined
-        ? thread
-        : { ...thread, snoozedUntil: DateTime.makeUnsafe(options.snoozedUntil) };
-    yield* eventSink.write({
-      events: [
-        {
-          id: EventId.make(`event:seed:${thread.id}`),
-          type: "thread.created",
-          threadId: thread.id,
-          occurredAt: NOW,
-          payload: seededThread,
-        },
-      ],
-    });
-  }
+  const seededThread =
+    options.snoozedUntil === undefined
+      ? thread
+      : { ...thread, snoozedUntil: DateTime.makeUnsafe(options.snoozedUntil) };
+  yield* eventSink.write({
+    events: [
+      {
+        id: EventId.make(`event:seed:${thread.id}`),
+        type: "thread.created",
+        threadId: thread.id,
+        occurredAt: NOW,
+        payload: seededThread,
+      },
+    ],
+  });
 
   const observedOrchestrator = Layer.succeed(Orchestrator.OrchestratorV2, {
     ...engine,
@@ -180,7 +174,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   });
 
   const prHarness = yield* makePullRequestServiceHarness({
-    projects: project === null ? [] : [project],
+    projects: [makeProject()],
     providers: [
       fakePullRequestProvider("github", {
         getChangeRequestSummary: ({ number, repository }) =>
@@ -329,6 +323,8 @@ describe("PullRequestWatchService", () => {
           { type: "thread.pull-request.watch", number: 3, watching: true },
           { type: "thread.pull-request.watch", number: 3, watching: false },
         ]);
+        const persisted = yield* harness.getThread();
+        expect(persisted?.pullRequests?.find((link) => link.number === 3)?.watch).toBeUndefined();
       }),
     ),
   );

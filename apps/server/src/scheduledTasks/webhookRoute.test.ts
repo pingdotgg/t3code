@@ -13,6 +13,7 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as TestClock from "effect/testing/TestClock";
 
 import { RELAY_HOOK_DELIVERY_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 import {
@@ -80,9 +81,9 @@ const makeWebhookRouteHarness = (
   trigger: (
     request: WebhookTriggerRequest,
   ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>,
-  secrets: ReadonlyMap<string, string> = linkedSecrets,
 ) =>
   Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
     const workflowDeliveries: Array<Parameters<Workflows.Workflows["Service"]["deliver"]>[0]> = [];
     const layerNode = Layer.mergeAll(
       NodeServices.layer,
@@ -134,7 +135,7 @@ const makeWebhookRouteHarness = (
     const secretStore = Context.get(seedContext, ServerSecretStore.ServerSecretStore);
     const env = Context.get(seedContext, ServerEnvironment.ServerEnvironment);
     const environmentId = yield* env.getEnvironmentId;
-    for (const [name, value] of secrets) {
+    for (const [name, value] of linkedSecrets) {
       yield* secretStore.set(name, new TextEncoder().encode(value)).pipe(Effect.orDie);
     }
 
@@ -152,6 +153,7 @@ const makeWebhookRouteHarness = (
         ),
       ),
       Layer.provide(layerNode),
+      Layer.provideMerge(Layer.succeed(Clock.Clock, clock)),
     );
     const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });
     yield* Effect.addFinalizer(() => Effect.promise(dispose));
@@ -165,7 +167,7 @@ const post = (
 ) => new Request(`http://env.local${path}`, { method: "POST", body, headers });
 
 describe("webhook route", () => {
-  it.live("a workflow's hook starts a run and never reaches the scheduled tasks", () =>
+  it.effect("a workflow's hook starts a run and never reaches the scheduled tasks", () =>
     Effect.scoped(
       Effect.gen(function* () {
         let tasks = 0;
@@ -200,9 +202,11 @@ describe("webhook route", () => {
     ),
   );
 
-  it.live("trusts the relay's delivery id and receive time only with its signed proof", () =>
+  it.effect("trusts the relay's delivery id and receive time only with its signed proof", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        const receivedAt = "2026-10-04T10:00:00.000Z";
+        yield* TestClock.setTime(Date.parse(receivedAt));
         const received: Array<WebhookTriggerRequest> = [];
         const { handler, environmentId } = yield* makeWebhookRouteHarness((request) => {
           received.push(request);
@@ -214,7 +218,6 @@ describe("webhook route", () => {
         });
         const send = (path: string, headers: Record<string, string>) =>
           Effect.promise(() => handler(post(path, "{}", headers)));
-        const receivedAt = "2026-10-04T10:00:00.000Z";
         const relayHeaders = {
           "x-t3-relay-delivery-id": "relay-1",
           "x-t3-relay-received-at": receivedAt,
@@ -258,7 +261,7 @@ describe("webhook route", () => {
     ),
   );
 
-  it.live("keeps a browser's session cookie out of the request a task reads", () =>
+  it.effect("keeps a browser's session cookie out of the request a task reads", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const received: Array<WebhookTriggerRequest> = [];
@@ -284,7 +287,7 @@ describe("webhook route", () => {
     ),
   );
 
-  it.live("rejects oversized bodies and malformed paths before reaching the service", () =>
+  it.effect("rejects oversized bodies and malformed paths before reaching the service", () =>
     Effect.scoped(
       Effect.gen(function* () {
         let calls = 0;

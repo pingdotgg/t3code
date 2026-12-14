@@ -10,7 +10,6 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -73,10 +72,7 @@ export interface ScheduledTaskDepsOptions {
   /** Supply an existing `SqlClient` to share one SQLite database across service restarts. */
   readonly sql?: SqlClient.SqlClient;
   readonly policy?: Parameters<typeof ManagedPolicy.layerTest>[0];
-  readonly relayHookBaseUrl?: string | null;
-  readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
-  readonly runEffectWorker?: boolean;
   readonly scheduler?: Scheduler.Scheduler["Service"];
   readonly processRunner?: ProcessRunner.ProcessRunner["Service"];
   readonly decorateLaunch?: (
@@ -91,7 +87,6 @@ export interface ScheduledTaskDepsOptions {
   readonly decorateManagedFolders?: (
     real: ManagedProjectFolders.ManagedProjectFolders["Service"],
   ) => ManagedProjectFolders.ManagedProjectFolders["Service"];
-  readonly secureRandomLayer?: Layer.Layer<SecureRandom.SecureRandom>;
 }
 
 /**
@@ -105,7 +100,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
   const layerConfig = ServerConfig.layerTest("/repo", {
     prefix: "t3-sched-test-",
   }).pipe(Layer.provide(layerNode));
-  const layerServerSettings = ServerSettings.layerTest(options.settings);
+  const layerServerSettings = ServerSettings.layerTest();
   const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
   const layerVcsProcess = VcsProcess.layer.pipe(Layer.provide(layerNode));
   const layerGit = GitVcsDriver.layer.pipe(
@@ -234,8 +229,8 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
     ProviderAdapterRegistry.layerFromAdapters(options.adapters ?? [defaultCodexAdapter]),
     {
       databaseLayer: layerDatabase,
-      runEffectWorker: options.runEffectWorker ?? false,
-      ...(options.settings === undefined ? {} : { settings: options.settings }),
+      runEffectWorker: false,
+      ...(options.policy === undefined ? {} : { managedPolicy: options.policy }),
     },
   );
   const layerReceipts = CommandReceiptStore.layer.pipe(
@@ -366,11 +361,6 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
       ? Scheduler.layer
       : Layer.succeed(Scheduler.Scheduler, Scheduler.Scheduler.of(options.scheduler));
 
-  const layerCrypto =
-    options.secureRandomLayer === undefined
-      ? NodeCrypto.layer
-      : Layer.mergeAll(NodeCrypto.layerDigest, NodeCrypto.layerMac, options.secureRandomLayer);
-
   const base = Layer.mergeAll(
     layerDatabase,
     layerScheduler,
@@ -380,14 +370,10 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
     layerSecretRequests,
     layerSecretStore,
     layerProjectService,
-    Layer.succeed(
-      ScheduledTaskService.ScheduledTaskWebhookOrigin,
-      Effect.succeed({ relayHookBaseUrl: options.relayHookBaseUrl ?? null }),
-    ),
   ).pipe(
     Layer.provideMerge(layerOrchestrator),
     Layer.provideMerge(layerManagedPolicy),
-    Layer.provideMerge(layerCrypto),
+    Layer.provideMerge(NodeCrypto.layer),
   );
 
   return options.processRunner === undefined

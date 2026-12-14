@@ -105,11 +105,6 @@ export function makePullRequestServiceHarness(
 ): Effect.Effect<PullRequestServiceHarness, never, Scope.Scope> {
   return Effect.gen(function* () {
     const seededIdentities = new Map<string, RepositoryIdentity | null>();
-    for (const project of input.projects ?? []) {
-      if (project.repositoryIdentity != null) {
-        seededIdentities.set(project.workspaceRoot, project.repositoryIdentity);
-      }
-    }
 
     const layerDatabase = SqlitePersistence.layerMemory;
     const layerServerSettings = ServerSettingsService.layerTest(input.settings);
@@ -219,16 +214,17 @@ export function makePullRequestServiceHarness(
       ),
     );
 
+    const onReadCacheInvalidate = input.onReadCacheInvalidate;
     const layerReadCache = Layer.effect(
       PullRequestReadCache.PullRequestReadCache,
       PullRequestReadCache.make.pipe(
         Effect.map((cache) =>
-          input.onReadCacheInvalidate === undefined
+          onReadCacheInvalidate === undefined
             ? cache
             : {
                 ...cache,
                 invalidate: (scope) =>
-                  input.onReadCacheInvalidate!(scope).pipe(Effect.andThen(cache.invalidate(scope))),
+                  onReadCacheInvalidate(scope).pipe(Effect.andThen(cache.invalidate(scope))),
               },
         ),
       ),
