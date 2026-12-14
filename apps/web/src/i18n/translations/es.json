@@ -23184,6 +23184,16 @@
   "867635f7b1a0258b": "Hora",
   "1a0bf0162853daed": "Día",
   "0aa37dcd9bafb7d8": "Desglose de uso por tiempo",
+  "86ad7096817496c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " modelo"],
+        "other": [["formatted"], " modelos"]
+      }
+    ]
+  ],
   "59e2cb8caa77614c": [
     "Contado una sola vez entre los entornos que comparten un directorio de transcripciones: ",
     ["sources"]

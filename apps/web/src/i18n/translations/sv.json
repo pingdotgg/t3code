@@ -23035,6 +23035,16 @@
   "867635f7b1a0258b": "Timme",
   "1a0bf0162853daed": "Dag",
   "0aa37dcd9bafb7d8": "Användningsfördelning över tid",
+  "86ad7096817496c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " modell"],
+        "other": [["formatted"], " modeller"]
+      }
+    ]
+  ],
   "59e2cb8caa77614c": ["Räknas en gång för miljöer som delar en transkriptkatalog: ", ["sources"]],
   "5758f87ffa26c1a3": [
     [

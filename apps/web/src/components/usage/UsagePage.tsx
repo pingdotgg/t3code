@@ -35,10 +35,13 @@ import {
 import {
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
+  sumModelTotals,
+  usageModelFamilies,
   usageModelShares,
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
+  type ModelTotals,
 } from "@t3tools/shared/usageMerge";
 
 import { cn } from "../../lib/utils";
@@ -1024,6 +1027,18 @@ function UsageOverview({
   );
 }
 
+interface BreakdownRow {
+  /** A provider, a family key, or the `provider:model` key that opens a model's details. */
+  readonly key: string;
+  readonly totals: ModelTotals;
+  readonly value: number;
+  readonly color: string;
+  readonly modelCount: number;
+  readonly children: readonly BreakdownRow[];
+}
+
+const BREAKDOWN_INDENT = ["", "pl-5.5", "pl-11"] as const;
+
 function UsageModelBreakdown({
   models,
   groupByProvider,
@@ -1037,30 +1052,23 @@ function UsageModelBreakdown({
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
   readonly onSelectModel: (key: string) => void;
 }) {
+  const gt = useGT();
   const locale = useLocale();
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set());
   const ordered = metric === "tokens" ? sortModelsByTokens(models) : models;
-  const ranked = ordered.map((model) => ({
-    model,
-    key: `${model.provider}:${model.model}`,
-    value: metric === "tokens" ? model.totalTokens : model.costUsd,
-  }));
+  const valueOf = (model: ModelTotals) => (metric === "tokens" ? model.totalTokens : model.costUsd);
+  const families = usageModelFamilies(ordered)
+    .map((family) => ({ ...family, value: valueOf(family.totals) }))
+    .toSorted((left, right) => right.value - left.value);
   const groups = usageModelShares<ModelShareRow>(
-    ranked.map(({ model, key, value }) => ({
+    families.map(({ key, totals, value }) => ({
       key,
-      provider: model.provider,
-      model: model.model,
+      provider: totals.provider,
+      model: totals.model,
       value,
     })),
   );
-  const providerRank = new Map(groups.map((group, index) => [group.provider, index]));
-  const sorted = groupByProvider
-    ? ranked.toSorted(
-        (left, right) =>
-          (providerRank.get(left.model.provider) ?? groups.length) -
-          (providerRank.get(right.model.provider) ?? groups.length),
-      )
-    : ranked;
   const colors = new Map(
     groups.flatMap((group) =>
       group.models.map((model) => [
@@ -1069,14 +1077,79 @@ function UsageModelBreakdown({
       ]),
     ),
   );
-  const peak = sorted.reduce((max, row) => Math.max(max, row.value), 0);
+  const familyRows: readonly BreakdownRow[] = families.map((family) => {
+    const color = colors.get(family.key) ?? PROVIDER_PRESENTATION[family.totals.provider].color;
+    return {
+      key: family.key,
+      totals: family.totals,
+      value: family.value,
+      color,
+      modelCount: family.models.length,
+      children:
+        family.models.length > 1
+          ? family.models.map((model) => ({
+              key: `${model.provider}:${model.model}`,
+              totals: model,
+              value: valueOf(model),
+              color,
+              modelCount: 1,
+              children: [],
+            }))
+          : [],
+    };
+  });
+  const providerRank = new Map(groups.map((group, index) => [group.provider, index]));
+  const rows: readonly BreakdownRow[] = groupByProvider
+    ? [...new Set(familyRows.map((row) => row.totals.provider))]
+        .toSorted(
+          (left, right) =>
+            (providerRank.get(left) ?? groups.length) - (providerRank.get(right) ?? groups.length),
+        )
+        .map((provider) => {
+          const children = familyRows.filter((row) => row.totals.provider === provider);
+          return {
+            key: provider,
+            totals: sumModelTotals(
+              PROVIDER_PRESENTATION[provider].label,
+              children.map((row) => row.totals),
+            ),
+            value: children.reduce((sum, row) => sum + row.value, 0),
+            color: PROVIDER_PRESENTATION[provider].color,
+            modelCount: children.reduce((sum, row) => sum + row.modelCount, 0),
+            children,
+          };
+        })
+    : familyRows;
+  const isOpen = (row: BreakdownRow) => row.children.length > 0 && openRows.has(row.key);
+  // The share bar has one segment per family, so a model row points at its family's segment.
+  const lines = rows.flatMap((row, index) => [
+    { row, depth: 0, rank: index + 1, barKey: row.key },
+    ...(isOpen(row)
+      ? row.children.flatMap((child) => {
+          const barKey = groupByProvider ? child.key : row.key;
+          return [
+            { row: child, depth: 1, rank: null, barKey },
+            ...(isOpen(child)
+              ? child.children.map((leaf) => ({ row: leaf, depth: 2, rank: null, barKey }))
+              : []),
+          ];
+        })
+      : []),
+  ]);
+  const familyProvider = new Map(familyRows.map((row) => [row.key, row.totals.provider]));
+  const peak = rows.reduce((max, row) => Math.max(max, row.value), 0);
   const money = (value: number) => formatUsd(value, locale);
   const format = metric === "cost" ? money : (value: number) => formatTokens(value, locale);
-  const rowClass = (key: string) =>
-    cn(
-      "relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50",
-      activeKey === key && "bg-muted/50",
-    );
+  const toggleRow = (key: string) =>
+    setOpenRows((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  const rowHighlighted = (key: string, depth: number) =>
+    activeKey !== null &&
+    (activeKey === key ||
+      (groupByProvider && depth === 0 && familyProvider.get(activeKey) === key));
   return (
     <>
       <UsageModelShareBar
@@ -1105,45 +1178,71 @@ function UsageModelBreakdown({
           </tr>
         </thead>
         <tbody>
-          {sorted.length === 0 ? (
+          {lines.length === 0 ? (
             <tr>
               <td colSpan={5} className="py-6 text-center text-muted-foreground">
                 <T>No activity in this window.</T>
               </td>
             </tr>
           ) : (
-            sorted.map(({ model, key, value }, index) => {
-              const hasBar = value > 0 && peak > 0;
+            lines.map(({ row, depth, rank, barKey }) => {
+              const { totals: model } = row;
+              const expandable = row.children.length > 0;
+              const open = isOpen(row);
+              const hasBar = row.value > 0 && peak > 0;
               const share = modelShare(model, metric);
               const rowFigures = figureClass(loadingProviders.has(model.provider));
               return (
                 <tr
-                  key={key}
-                  className={rowClass(key)}
-                  onPointerEnter={() => setActiveKey(key)}
+                  key={row.key}
+                  className={cn(
+                    "relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50",
+                    rowHighlighted(row.key, depth) && "bg-muted/50",
+                  )}
+                  onPointerEnter={() => setActiveKey(barKey)}
                   onPointerLeave={() => setActiveKey(null)}
                 >
-                  <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
-                  <td className="py-2.5 text-left whitespace-normal">
+                  <td className="py-2.5 pr-3 pl-2 text-left text-xs">{rank}</td>
+                  <td className={cn("py-2.5 text-left whitespace-normal", BREAKDOWN_INDENT[depth])}>
                     <button
                       type="button"
-                      onClick={() => onSelectModel(key)}
+                      aria-expanded={expandable ? open : undefined}
+                      onClick={() => (expandable ? toggleRow(row.key) : onSelectModel(row.key))}
                       className={cn(
-                        "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
+                        "flex items-center gap-2 text-left outline-none after:absolute after:inset-0",
+                        depth === 0
+                          ? "text-foreground"
+                          : "text-muted-foreground hover:text-foreground",
                         !hasBar && "py-1",
                       )}
                     >
-                      <ProviderMark provider={model.provider} className="size-3.5" />
+                      {depth === 0 ? (
+                        <ProviderMark provider={model.provider} className="size-3.5" />
+                      ) : null}
                       {model.model}
+                      {expandable ? (
+                        <span className="flex items-center gap-0.5 text-xs text-muted-foreground">
+                          {gt`${plural(
+                            { count: row.modelCount },
+                            {
+                              one: part`${{ formatted: formatCount(row.modelCount, locale) }} model`,
+                              other: part`${{ formatted: formatCount(row.modelCount, locale) }} models`,
+                            },
+                          )}`}
+                          <ChevronDownIcon
+                            aria-hidden
+                            className={cn("size-3.5 transition-transform", !open && "-rotate-90")}
+                          />
+                        </span>
+                      ) : null}
                     </button>
                     {hasBar ? (
                       <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
                         <div
                           className="h-full rounded-full"
                           style={{
-                            width: `max(0.5rem, ${(value / peak) * 100}%)`,
-                            backgroundColor:
-                              colors.get(key) ?? PROVIDER_PRESENTATION[model.provider].color,
+                            width: `max(0.5rem, ${(row.value / peak) * 100}%)`,
+                            backgroundColor: row.color,
                           }}
                         />
                       </div>

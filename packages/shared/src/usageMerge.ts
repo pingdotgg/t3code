@@ -69,6 +69,91 @@ export function isModelCostUnknown(model: ModelTotals): boolean {
   return model.records > 0 && model.unpricedRecords >= model.records;
 }
 
+// Effort and release-channel suffixes name a variant of a model, not another family.
+const MODEL_VARIANT_WORDS = new Set([
+  "latest",
+  "preview",
+  "exp",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+const MODEL_VENDOR_NAMES = new Map([
+  ["claude", "Claude"],
+  ["gpt", "GPT"],
+  ["gemini", "Gemini"],
+]);
+
+/** A model's name without vendor, version, date or effort: "gpt-6.2-sol" → "Sol", "claude-opus-5-5" → "Opus". */
+function usageModelFamily(model: string): string {
+  const words = model
+    .slice(model.lastIndexOf("/") + 1)
+    .toLowerCase()
+    // Bedrock-style region and vendor prefixes ("us.anthropic.") and bracketed context tiers.
+    .replace(/^(?:[a-z-]+\.)+/, "")
+    .replace(/\[.*$/, "")
+    .split(/[\s._:-]+/)
+    .filter((word) => word !== "" && !/^v?\d/.test(word) && !MODEL_VARIANT_WORDS.has(word));
+  const named = words.filter((word) => !MODEL_VENDOR_NAMES.has(word));
+  const family = (named.length > 0 ? named : words)
+    .map((word) => MODEL_VENDOR_NAMES.get(word) ?? word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+  return family === "" ? model : family;
+}
+
+export interface ModelFamily {
+  /** `provider:model` for a lone model, so it still opens that model's details. */
+  readonly key: string;
+  /** Sums of `models`, named after the family when it has several. */
+  readonly totals: ModelTotals;
+  readonly models: readonly ModelTotals[];
+}
+
+/** Folds each provider's versions of one model family together, in order of each family's first model. */
+export function usageModelFamilies(models: readonly ModelTotals[]): ModelFamily[] {
+  const families = new Map<string, ModelTotals[]>();
+  for (const model of models) {
+    const key = `${model.provider}:${usageModelFamily(model.model)}`;
+    families.set(key, [...(families.get(key) ?? []), model]);
+  }
+  return [...families].map(([key, members]) => {
+    const first = members[0]!;
+    return members.length === 1
+      ? { key: `${first.provider}:${first.model}`, totals: first, models: members }
+      : {
+          key: `family:${key}`,
+          totals: sumModelTotals(usageModelFamily(first.model), members),
+          models: members,
+        };
+  });
+}
+
+/** Totals of one provider's models under a single name, such as their family or provider. */
+export function sumModelTotals(model: string, members: readonly ModelTotals[]): ModelTotals {
+  const sum = (pick: (member: ModelTotals) => number) =>
+    members.reduce((total, member) => total + pick(member), 0);
+  return {
+    model,
+    provider: members[0]!.provider,
+    costUsd: sum((member) => member.costUsd),
+    totalTokens: sum((member) => member.totalTokens),
+    tokens: {
+      uncachedInputTokens: sum((member) => member.tokens.uncachedInputTokens),
+      cachedInputTokens: sum((member) => member.tokens.cachedInputTokens),
+      cacheCreationTokens: sum((member) => member.tokens.cacheCreationTokens),
+      outputTokens: sum((member) => member.tokens.outputTokens),
+      reasoningTokens: sum((member) => member.tokens.reasoningTokens),
+    },
+    records: sum((member) => member.records),
+    unpricedRecords: sum((member) => member.unpricedRecords),
+    unpricedTokens: sum((member) => member.unpricedTokens),
+    costShare: sum((member) => member.costShare),
+    tokenShare: sum((member) => member.tokenShare),
+  };
+}
+
 export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenTotals) {
   const thinking = Math.min(outputTokens, reasoningTokens);
   return { thinking, otherOutput: outputTokens - thinking };

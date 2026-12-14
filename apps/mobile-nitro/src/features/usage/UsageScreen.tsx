@@ -19,8 +19,12 @@ import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import {
   isModelCostUnknown,
   splitOutputTokens,
+  usageModelFamilies,
   type DailyTotals,
   type MergedUsage,
+  type ModelFamily,
+  type ModelTotals,
+  type ProviderTotals,
 } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -34,6 +38,8 @@ import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   ManageUsage,
@@ -335,7 +341,7 @@ export function UsageScreen() {
           dim(
             <SectionCard title={m(msg("By model"))}>
               <View layout={{ padding: 16 }}>
-                <UsageRows entries={merged.models} metric={metric} />
+                <UsageRows entries={usageModelFamilies(merged.models)} metric={metric} />
               </View>
             </SectionCard>,
           ),
@@ -580,70 +586,142 @@ function ChartCard(props: {
 }
 
 function UsageRows(props: {
-  readonly entries: MergedUsage["providers"] | MergedUsage["models"];
+  readonly entries: MergedUsage["providers"] | readonly ModelFamily[];
   readonly metric: UsageChartMetric;
+}) {
+  const [openFamilies, setOpenFamilies] = useState<ReadonlySet<string>>(() => new Set());
+  const byMetric = (a: ProviderTotals | ModelTotals, b: ProviderTotals | ModelTotals) =>
+    props.metric === "cost"
+      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
+      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd;
+  const toggleFamily = (key: string) =>
+    setOpenFamilies((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  const rows = props.entries
+    .map((entry) =>
+      "totals" in entry
+        ? { key: entry.key, totals: entry.totals, models: entry.models }
+        : { key: entry.provider, totals: entry, models: [] },
+    )
+    .sort((a, b) => byMetric(a.totals, b.totals));
+  return (
+    <View layout={{ gap: 12 }}>
+      {rows.map(({ key, totals, models }) => {
+        const family = models.length > 1;
+        const open = family && openFamilies.has(key);
+        return (
+          <View key={key} layout={{ gap: 12 }}>
+            {family ? (
+              <Pressable onPress={() => toggleFamily(key)}>
+                <UsageRow
+                  entry={totals}
+                  metric={props.metric}
+                  family={{ size: models.length, open }}
+                />
+              </Pressable>
+            ) : (
+              <UsageRow entry={totals} metric={props.metric} />
+            )}
+            {open
+              ? [...models]
+                  .sort(byMetric)
+                  .map((model) => (
+                    <UsageRow key={model.model} entry={model} metric={props.metric} nested />
+                  ))
+              : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function UsageRow(props: {
+  readonly entry: ProviderTotals | ModelTotals;
+  readonly metric: UsageChartMetric;
+  readonly family?: { readonly size: number; readonly open: boolean };
+  readonly nested?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const colors = useProviderColors();
   const locale = useFormattingLocale();
+  const { entry, family } = props;
+  const nested = props.nested === true;
   const cost = props.metric === "cost";
-  const ordered = [...props.entries].sort((a, b) =>
-    cost
-      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
-      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
-  );
+  const { provider } = entry;
+  const model = "model" in entry;
+  const unpriced = model && isModelCostUnknown(entry);
+  const amount = unpriced
+    ? m(msg({ context: "model with no known price" })`Unpriced`)
+    : formatUsd(entry.costUsd, locale);
+  const tokens = formatTokens(entry.totalTokens, locale);
+  const share =
+    cost && unpriced
+      ? null
+      : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
+  const formatted = formatCount(family?.size ?? 0, locale);
   return (
-    <View layout={{ gap: 12 }}>
-      {ordered.map((entry) => {
-        const { provider } = entry;
-        const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
-        const amount = unpriced
-          ? m(msg({ context: "model with no known price" })`Unpriced`)
-          : formatUsd(entry.costUsd, locale);
-        const tokens = formatTokens(entry.totalTokens, locale);
-        const share =
-          cost && unpriced
-            ? null
-            : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
-        return (
-          <View
-            key={model ? `${provider}:${entry.model}` : provider}
-            layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}
+    <View
+      layout={{ flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: nested ? 30 : 0 }}
+    >
+      {nested ? null : (
+        <ProviderIcon driver={provider === "claude" ? "claudeAgent" : provider} size={20} />
+      )}
+      <View layout={{ flex: 1, gap: 2 }}>
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Text
+            fontSize={nested ? 13 : 15}
+            color={nested ? theme.secondary : theme.foreground}
+            numberOfLines={2}
+            layout={{ flexShrink: 1 }}
           >
-            <ProviderIcon driver={provider === "claude" ? "claudeAgent" : provider} size={20} />
-            <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
-                {model ? entry.model : PROVIDER_LABEL[provider]}
-              </Text>
-              <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                {model ? null : <ColorKey color={colors[provider]} />}
-                <Text fontSize={12} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
-                  {[
-                    share && (cost ? m(msg`${{ share }} of cost`) : m(msg`${{ share }} of tokens`)),
-                    model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </Text>
-              </View>
-            </View>
-            <View layout={{ alignItems: "flex-end", gap: 2 }}>
-              <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
-                {cost ? amount : tokens}
-              </Text>
-              <Text fontSize={12} color={theme.secondary}>
-                {cost
-                  ? m(
-                      msg`${plural({ count: Math.round(entry.totalTokens) }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,
-                    )
-                  : amount}
-              </Text>
-            </View>
-          </View>
-        );
-      })}
+            {model ? entry.model : PROVIDER_LABEL[provider]}
+          </Text>
+          {family ? (
+            <Icon
+              name={family.open ? "chevron.down" : "chevron.right"}
+              size={10}
+              color={theme.chevron}
+            />
+          ) : null}
+        </View>
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {model ? null : <ColorKey color={colors[provider]} />}
+          <Text fontSize={12} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
+            {[
+              share && (cost ? m(msg`${{ share }} of cost`) : m(msg`${{ share }} of tokens`)),
+              nested
+                ? null
+                : model
+                  ? PROVIDER_LABEL[provider]
+                  : sessionLabel(entry.sessions, locale, m),
+              family
+                ? m(
+                    msg`${plural({ count: family.size }, { one: part`${{ formatted }} model`, other: part`${{ formatted }} models` })}`,
+                  )
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </Text>
+        </View>
+      </View>
+      <View layout={{ alignItems: "flex-end", gap: 2 }}>
+        <Text fontSize={nested ? 13 : 15} fontWeight="medium" color={theme.foreground}>
+          {cost ? amount : tokens}
+        </Text>
+        <Text fontSize={12} color={theme.secondary}>
+          {cost
+            ? m(
+                msg`${plural({ count: Math.round(entry.totalTokens) }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,
+              )
+            : amount}
+        </Text>
+      </View>
     </View>
   );
 }

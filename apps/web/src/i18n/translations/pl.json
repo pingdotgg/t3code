@@ -24876,6 +24876,18 @@
   "867635f7b1a0258b": "Godzina",
   "1a0bf0162853daed": "Dzień",
   "0aa37dcd9bafb7d8": "Podział użycia w czasie",
+  "86ad7096817496c8": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["formatted"], " modele"],
+        "many": [["formatted"], " modeli"],
+        "one": [["formatted"], " model"],
+        "other": [["formatted"], " modelu"]
+      }
+    ]
+  ],
   "59e2cb8caa77614c": [
     "Liczone raz w środowiskach współdzielących katalog transkrypcji: ",
     ["sources"]

@@ -23261,6 +23261,16 @@
   "867635f7b1a0258b": "Stunde",
   "1a0bf0162853daed": "Tag",
   "0aa37dcd9bafb7d8": "Nutzungsaufschlüsselung nach Zeit",
+  "86ad7096817496c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Modell"],
+        "other": [["formatted"], " Modelle"]
+      }
+    ]
+  ],
   "59e2cb8caa77614c": [
     "Einmal gezählt über Umgebungen mit gemeinsamem Transkriptverzeichnis: ",
     ["sources"]

@@ -16,7 +16,7 @@ export interface ModelShareRow {
 }
 type ModelShareGroups = ReturnType<typeof usageModelShares<ModelShareRow>>;
 
-/** Pointer-only overview; the model table below carries every figure. */
+/** Pointer-only overview; the model table below carries every figure. `activeKey` may name a model or a whole section. */
 export function UsageModelShareBar({
   groups,
   groupByProvider,
@@ -57,17 +57,24 @@ export function UsageModelShareBar({
           value: model.value,
           models: [model],
         }));
-  const activeSection = sections.find((section) =>
-    section.models.some((model) => model.key === activeKey),
+  const activeSection = sections.find(
+    (section) =>
+      section.key === activeKey || section.models.some((model) => model.key === activeKey),
   )?.key;
-  const segment = (key: string, value: number, label: string, style: CSSProperties) => (
+  const segment = (
+    key: string,
+    sectionKey: string,
+    value: number,
+    label: string,
+    style: CSSProperties,
+  ) => (
     <SharedTooltipTrigger
       key={key}
       render={
         <div
           className={cn(
             "h-full min-w-1 rounded-xs transition-opacity",
-            activeKey !== null && activeKey !== key && "opacity-30",
+            activeKey !== null && activeKey !== key && activeKey !== sectionKey && "opacity-30",
           )}
           style={{ flex: `${value} 1 0`, ...style }}
           onPointerEnter={() => onActiveKeyChange(key)}
@@ -97,7 +104,9 @@ export function UsageModelShareBar({
             style={{ flex: `${section.value} 1 0` }}
           >
             {section.models.map((model) =>
-              segment(model.key, model.value, model.model, { backgroundColor: model.color }),
+              segment(model.key, section.key, model.value, model.model, {
+                backgroundColor: model.color,
+              }),
             )}
           </div>
         ))}

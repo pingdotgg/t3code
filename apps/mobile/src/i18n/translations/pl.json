@@ -4181,6 +4181,18 @@
   ],
   "b8edb943bfbbf168": [["share"], " kosztów"],
   "c7450e8d6a3fcc4a": [["share"], " tokenów"],
+  "86ad7096817496c8": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["formatted"], " modele"],
+        "many": [["formatted"], " modeli"],
+        "one": [["formatted"], " model"],
+        "other": [["formatted"], " modelu"]
+      }
+    ]
+  ],
   "d818fe0e2e529c56": "Szacunkowy koszt API",
   "caba8b8c1ca63a47": [
     [

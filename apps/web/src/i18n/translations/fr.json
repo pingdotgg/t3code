@@ -23296,6 +23296,16 @@
   "867635f7b1a0258b": "Heure",
   "1a0bf0162853daed": "Jour",
   "0aa37dcd9bafb7d8": "Répartition de l’utilisation dans le temps",
+  "86ad7096817496c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " modèle"],
+        "other": [["formatted"], " modèles"]
+      }
+    ]
+  ],
   "59e2cb8caa77614c": [
     "Compté une seule fois pour les environnements qui partagent un répertoire de transcriptions : ",
     ["sources"]

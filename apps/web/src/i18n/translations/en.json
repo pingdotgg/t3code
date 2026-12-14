@@ -22899,6 +22899,16 @@
   "867635f7b1a0258b": "Hour",
   "1a0bf0162853daed": "Day",
   "0aa37dcd9bafb7d8": "Usage breakdown by time",
+  "86ad7096817496c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " model"],
+        "other": [["formatted"], " models"]
+      }
+    ]
+  ],
   "59e2cb8caa77614c": [
     "Counted once across environments sharing a transcript directory: ",
     ["sources"]

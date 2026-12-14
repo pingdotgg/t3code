@@ -25,11 +25,15 @@ import {
 import {
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
+  usageModelFamilies,
   usageModelShares,
   splitOutputTokens,
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
+  type ModelFamily,
+  type ModelTotals,
+  type ProviderTotals,
 } from "@t3tools/shared/usageMerge";
 import {
   enumerateDays,
@@ -52,12 +56,13 @@ import {
   type Msg,
 } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -453,16 +458,7 @@ function UsageScreen(props: {
                         />
                         <BreakdownSection merged={merged} metric={metric} wide={wide} />
                         {merged.models.length > 0 ? (
-                          <SettingsSection title={gt`By model`}>
-                            <View className="gap-4 p-4">
-                              <UsageModelShareBar groups={modelShareGroups(merged, metric)} />
-                              <UsageRows
-                                entries={merged.models}
-                                metric={metric}
-                                columns={wide ? 2 : 1}
-                              />
-                            </View>
-                          </SettingsSection>
+                          <ModelSection merged={merged} metric={metric} wide={wide} />
                         ) : null}
                       </UsageUpdating>
                     </>
@@ -653,94 +649,205 @@ function UsageSummary({
   );
 }
 
+function ModelSection(props: {
+  readonly merged: MergedUsage;
+  readonly metric: UsageChartMetric;
+  readonly wide: boolean;
+}) {
+  const gt = useGT();
+  const families = usageModelFamilies(props.merged.models);
+  return (
+    <SettingsSection title={gt`By model`}>
+      <View className="gap-4 p-4">
+        <UsageModelShareBar groups={modelShareGroups(families, props.metric)} />
+        <UsageRows entries={families} metric={props.metric} columns={props.wide ? 2 : 1} />
+      </View>
+    </SettingsSection>
+  );
+}
+
 function UsageRows({
   entries,
   metric,
   columns = 1,
 }: {
-  readonly entries: MergedUsage["providers"] | MergedUsage["models"];
+  readonly entries: MergedUsage["providers"] | readonly ModelFamily[];
   readonly metric: UsageChartMetric;
   readonly columns?: 1 | 2;
+}) {
+  const [openFamilies, setOpenFamilies] = useState<ReadonlySet<string>>(() => new Set());
+  if (entries.length === 0) return null;
+  const byMetric = (a: ProviderTotals | ModelTotals, b: ProviderTotals | ModelTotals) =>
+    metric === "cost"
+      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
+      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd;
+  const toggleFamily = (key: string) =>
+    setOpenFamilies((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  // Hermes lacks toSorted.
+  const rows = entries
+    .map((entry) =>
+      "totals" in entry
+        ? { key: entry.key, totals: entry.totals, models: entry.models }
+        : { key: entry.provider, totals: entry, models: [] },
+    )
+    .sort((a, b) => byMetric(a.totals, b.totals));
+  return (
+    <View className="flex-row flex-wrap gap-y-4">
+      {rows.map(({ key, totals, models }, index) => {
+        const family = models.length > 1;
+        const open = family && openFamilies.has(key);
+        return (
+          <View
+            key={key}
+            className={cn(
+              "gap-3",
+              columns === 1 ? "w-full" : index % 2 === 0 ? "w-1/2 pr-4" : "w-1/2 pl-4",
+            )}
+          >
+            <UsageRow
+              entry={totals}
+              metric={metric}
+              family={
+                family ? { size: models.length, open, onToggle: () => toggleFamily(key) } : null
+              }
+            />
+            {open
+              ? [...models]
+                  .sort(byMetric)
+                  .map((model) => (
+                    <UsageRow key={model.model} entry={model} metric={metric} nested />
+                  ))
+              : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function UsageRow({
+  entry,
+  metric,
+  family = null,
+  nested = false,
+}: {
+  readonly entry: ProviderTotals | ModelTotals;
+  readonly metric: UsageChartMetric;
+  readonly family?: {
+    readonly size: number;
+    readonly open: boolean;
+    readonly onToggle: () => void;
+  } | null;
+  readonly nested?: boolean;
 }) {
   const colors = useProviderColors();
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  if (entries.length === 0) return null;
   const cost = metric === "cost";
-  // Hermes lacks toSorted.
-  const ordered = [...entries].sort((a, b) =>
-    cost
-      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
-      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
-  );
-  return (
-    <View className="flex-row flex-wrap gap-y-4">
-      {ordered.map((entry, index) => {
-        const { provider } = entry;
-        const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
-        const amount = unpriced
-          ? gt({ context: "model with no known price" })`Unpriced`
-          : formatUsd(entry.costUsd, locale);
-        const tokens = formatTokens(entry.totalTokens, locale);
-        const share =
-          cost && unpriced
-            ? null
-            : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
-        const name = model ? entry.model : PROVIDER_LABEL[provider];
-        const detail = model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m);
-        const spokenTokens = tokenLabel(
-          entry.totalTokens,
-          formatCount(entry.totalTokens, locale),
-          m,
-        );
-        return (
-          <View
-            key={model ? `${provider}:${entry.model}` : provider}
-            accessible
-            accessibilityLabel={[
-              name,
-              detail,
-              cost ? amount : spokenTokens,
-              share && (cost ? gt`${{ share }} of cost` : gt`${{ share }} of tokens`),
-              cost ? spokenTokens : amount,
-            ]
-              .filter(Boolean)
-              .join(", ")}
+  const { provider } = entry;
+  const model = "model" in entry;
+  const unpriced = model && isModelCostUnknown(entry);
+  const amount = unpriced
+    ? gt({ context: "model with no known price" })`Unpriced`
+    : formatUsd(entry.costUsd, locale);
+  const tokens = formatTokens(entry.totalTokens, locale);
+  const share =
+    cost && unpriced
+      ? null
+      : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
+  const name = model ? entry.model : PROVIDER_LABEL[provider];
+  const familySize =
+    family === null
+      ? null
+      : gt`${plural(
+          { count: family.size },
+          {
+            one: part`${{ formatted: formatCount(family.size, locale) }} model`,
+            other: part`${{ formatted: formatCount(family.size, locale) }} models`,
+          },
+        )}`;
+  const detail = nested
+    ? null
+    : model
+      ? [PROVIDER_LABEL[provider], familySize].filter(Boolean).join(" · ")
+      : sessionLabel(entry.sessions, locale, m);
+  const spokenTokens = tokenLabel(entry.totalTokens, formatCount(entry.totalTokens, locale), m);
+  const accessibilityLabel = [
+    name,
+    detail,
+    cost ? amount : spokenTokens,
+    share && (cost ? gt`${{ share }} of cost` : gt`${{ share }} of tokens`),
+    cost ? spokenTokens : amount,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const content = (
+    <>
+      {nested ? null : (
+        <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={20} />
+      )}
+      <View className="min-w-0 flex-1 gap-0.5">
+        <View className="flex-row items-center gap-1.5">
+          <Text
             className={cn(
-              "flex-row items-center gap-3",
-              columns === 1 ? "w-full" : index % 2 === 0 ? "w-1/2 pr-4" : "w-1/2 pl-4",
+              "shrink font-t3-medium",
+              nested ? "text-sm text-foreground-muted" : "text-base text-foreground",
             )}
+            numberOfLines={2}
           >
-            <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={20} />
-            <View className="min-w-0 flex-1 gap-0.5">
-              <Text className="text-base font-t3-medium text-foreground" numberOfLines={2}>
-                {name}
-              </Text>
-              <View className="flex-row items-center gap-1.5">
-                {model ? null : (
-                  <View
-                    className="size-2 rounded-full"
-                    style={{ backgroundColor: colors[provider] }}
-                  />
-                )}
-                <Text className="shrink text-sm tabular-nums text-foreground-muted">
-                  {[share, detail].filter(Boolean).join(" · ")}
-                </Text>
-              </View>
-            </View>
-            <View className="max-w-[46%] items-end gap-0.5">
-              <Text className="text-base font-t3-medium tabular-nums text-foreground">
-                {cost ? amount : tokens}
-              </Text>
-              <Text className="text-sm tabular-nums text-foreground-muted">
-                {cost ? tokenLabel(entry.totalTokens, tokens, m) : amount}
-              </Text>
-            </View>
-          </View>
-        );
-      })}
+            {name}
+          </Text>
+          {family ? (
+            <SymbolView
+              name={family.open ? "chevron.down" : "chevron.right"}
+              size={10}
+              tintColorClassName="accent-foreground-muted"
+            />
+          ) : null}
+        </View>
+        <View className="flex-row items-center gap-1.5">
+          {model ? null : (
+            <View className="size-2 rounded-full" style={{ backgroundColor: colors[provider] }} />
+          )}
+          <Text className="shrink text-sm tabular-nums text-foreground-muted">
+            {[share, detail].filter(Boolean).join(" · ")}
+          </Text>
+        </View>
+      </View>
+      <View className="max-w-[46%] items-end gap-0.5">
+        <Text
+          className={cn(
+            "font-t3-medium tabular-nums text-foreground",
+            nested ? "text-sm" : "text-base",
+          )}
+        >
+          {cost ? amount : tokens}
+        </Text>
+        <Text className="text-sm tabular-nums text-foreground-muted">
+          {cost ? tokenLabel(entry.totalTokens, tokens, m) : amount}
+        </Text>
+      </View>
+    </>
+  );
+  const className = cn("flex-row items-center gap-3", nested && "pl-8");
+  return family ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: family.open }}
+      accessibilityLabel={accessibilityLabel}
+      className={className}
+      onPress={family.onToggle}
+    >
+      {content}
+    </Pressable>
+  ) : (
+    <View accessible accessibilityLabel={accessibilityLabel} className={className}>
+      {content}
     </View>
   );
 }
@@ -990,13 +1097,13 @@ function MetricCell(props: {
   );
 }
 
-function modelShareGroups(merged: MergedUsage, metric: UsageChartMetric) {
+function modelShareGroups(families: readonly ModelFamily[], metric: UsageChartMetric) {
   return usageModelShares<ModelShareRow>(
-    merged.models.map((model) => ({
-      key: `${model.provider}:${model.model}`,
-      provider: model.provider,
-      model: model.model,
-      value: metric === "tokens" ? model.totalTokens : model.costUsd,
+    families.map(({ key, totals }) => ({
+      key,
+      provider: totals.provider,
+      model: totals.model,
+      value: metric === "tokens" ? totals.totalTokens : totals.costUsd,
     })),
   );
 }

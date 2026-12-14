@@ -3824,6 +3824,15 @@
   ],
   "b8edb943bfbbf168": ["占费用的", ["share"]],
   "c7450e8d6a3fcc4a": ["占令牌的", ["share"]],
+  "86ad7096817496c8": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["formatted"], " 个模型"]
+      }
+    ]
+  ],
   "d818fe0e2e529c56": "API 估算",
   "caba8b8c1ca63a47": [["tokens"], " token"],
   "5994784ab1680709": "正在使用…",
