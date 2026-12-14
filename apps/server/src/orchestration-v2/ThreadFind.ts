@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as HistoryItems from "../persistence/HistoryItems.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import {
   ProjectionStoreReadError,
@@ -284,25 +285,27 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     const sources = yield* encodeSources(
       rows.map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
     ).pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
-    const payloads = yield* sql<{
-      thread_id: string;
-      turn_item_id: string;
-      payload_json: string;
-      entry_id: string;
-      run_id: OrchestrationV2TurnItem["runId"];
-      item_type: OrchestrationV2TurnItem["type"];
-      empty_text: number | null;
-    }>`
-      SELECT item.thread_id, item.turn_item_id, item.payload_json,
+    const payloads = yield* sql<
+      HistoryItems.ItemPayloadRow & {
+        entry_id: string;
+        run_id: OrchestrationV2TurnItem["runId"];
+        item_type: OrchestrationV2TurnItem["type"];
+        empty_text: number | null;
+      }
+    >`
+      SELECT item.thread_id, item.turn_item_id, item.payload_json, item.block_id, item.row_index,
         COALESCE(json_extract(item.payload_json, '$.messageId'), item.turn_item_id) AS entry_id,
-        json_extract(item.payload_json, '$.runId') AS run_id,
-        json_extract(item.payload_json, '$.type') AS item_type,
+        item.run_id,
+        item.type AS item_type,
         trim(json_extract(item.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE}) = '' AS empty_text
-      FROM orchestration_v2_projection_turn_items AS item
-      JOIN json_each(${sources}) AS wanted
+      FROM json_each(${sources}) AS wanted
+      CROSS JOIN timeline_items AS item
         ON item.thread_id = json_extract(wanted.value, '$.threadId')
           AND item.turn_item_id = json_extract(wanted.value, '$.id')
-    `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
+    `.pipe(
+      Effect.flatMap((rows) => HistoryItems.readItemPayloads(sql, rows)),
+      Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+    );
     const byThread = new Map<string, Map<string, (typeof payloads)[number]>>();
     for (const row of payloads) {
       let items = byThread.get(row.thread_id);

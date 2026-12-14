@@ -365,7 +365,7 @@ export const readItemSources = Effect.fn("HistoryItems.sources")(function* (
   sources: string,
 ) {
   const rows = yield* sql<ItemPayloadRow>`
-    SELECT item.turn_item_id, item.thread_id, item.run_id, item.block_id, item.row_index, item.payload_json
+    SELECT item.thread_id, item.turn_item_id, item.payload_json, item.run_id, item.block_id, item.row_index
     FROM json_each(${sources}) wanted CROSS JOIN timeline_items item
       ON item.turn_item_id = json_extract(wanted.value, '$.id')
       AND +item.thread_id = json_extract(wanted.value, '$.threadId')
