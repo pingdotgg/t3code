@@ -62,11 +62,15 @@ export default function NotebookPreview(props: {
   const scroll = useRef<HTMLDivElement>(null);
   const savePosition = (root: HTMLElement, expanded: number) => {
     const top = root.getBoundingClientRect().top;
-    const cells = Array.from(cellsOf(root));
-    const cell = Math.max(
-      0,
-      cells.findIndex((node) => node.getBoundingClientRect().bottom > top),
-    );
+    const cells = cellsOf(root);
+    let low = 0;
+    let high = cells.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (cells[mid]!.getBoundingClientRect().bottom > top) high = mid;
+      else low = mid + 1;
+    }
+    const cell = low < cells.length ? low : 0;
     savedPositions.set(positionKey, {
       visible: expanded,
       cell,
@@ -159,7 +163,11 @@ export default function NotebookPreview(props: {
         onKeyDown={selectRenderedContentOnSelectAll}
         onScroll={(event) => savePosition(event.currentTarget, visible)}
       >
-        <div tabIndex={-1} className="min-h-full outline-none">
+        <div
+          tabIndex={-1}
+          aria-keyshortcuts="Space Shift+Space"
+          className="min-h-full outline-none"
+        >
           <div className="mx-auto max-w-4xl space-y-5 px-5 py-6">
             {props.notebook.cells.slice(0, visible).map((cell, index) => (
               <section

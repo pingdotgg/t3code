@@ -214,6 +214,8 @@ describe("IssueDetailPanel", () => {
     const reply = screen.getByRole("button", { name: "Reply to customer" });
 
     await userEvent.fill(field, body);
+    await userEvent.keyboard("{Control>}{Alt>}{Enter}{/Alt}{/Control}");
+    expect(state.comment).not.toHaveBeenCalled();
     await internal.click();
     await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
 
@@ -235,5 +237,21 @@ describe("IssueDetailPanel", () => {
     expect(state.comment).toHaveBeenLastCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
+  });
+
+  it("lays a right-to-left issue title out right to left", async () => {
+    setComments([]);
+    const title = detail.title;
+    (detail as { title: string }).title = "إصلاح تحميل الصور في صفحة الإعدادات (v2)";
+    try {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+      );
+      await expect
+        .element(page.getByRole("heading", { level: 2, name: /إصلاح تحميل الصور/ }))
+        .toHaveAttribute("dir", "rtl");
+    } finally {
+      (detail as { title: string }).title = title;
+    }
   });
 });

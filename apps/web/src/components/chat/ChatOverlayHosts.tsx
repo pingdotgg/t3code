@@ -1,5 +1,4 @@
 import type {
-  DeviceServiceState,
   EnvironmentId,
   MessageId,
   OrchestrationV2ThreadProjection,
@@ -27,10 +26,11 @@ import {
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { WizardPopup } from "../ui/wizard";
-import { findRevertCheckpoint } from "../../session-logic";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { useDeviceState } from "../../state/device";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
-import { registerThreadOverlay } from "./threadOverlayRetention";
+import { registerChatOverlay } from "./threadOverlayRetention";
 
 /**
  * Open state for overlays the chat view hosts. It lives in atoms rather than
@@ -45,9 +45,9 @@ function makeThreadOverlayAtom<T>(label: string): ThreadOverlayAtom<T> {
     Atom.keepAlive,
     Atom.withLabel(`chat:${label}`),
   );
-  registerThreadOverlay((threadKey) => {
+  registerChatOverlay((shown) => {
     const entry = appAtomRegistry.get(atom);
-    if (entry !== null && entry.threadKey !== threadKey) closeThreadOverlay(atom);
+    if (entry !== null && !shown(entry.threadKey)) closeThreadOverlay(atom);
   });
   return atom;
 }
@@ -110,10 +110,23 @@ export function openDeviceSetupDialog(threadKey: string): void {
   appAtomRegistry.set(deviceSetupDialogAtom, { threadKey, value: true });
 }
 
+function DeviceSetupDialogContent(props: { readonly threadRef: ScopedThreadRef }) {
+  const { state } = useDeviceState(props.threadRef.environmentId);
+  return (
+    <DeviceSetup
+      environmentId={props.threadRef.environmentId}
+      state={state}
+      onComplete={() => {
+        useRightPanelStore.getState().open(props.threadRef, "device");
+        closeThreadOverlay(deviceSetupDialogAtom);
+      }}
+    />
+  );
+}
+
 export function DeviceSetupDialogHost(props: {
   readonly threadKey: string | null;
   readonly threadRef: ScopedThreadRef | null;
-  readonly state: DeviceServiceState;
 }) {
   const open = useThreadOverlay(deviceSetupDialogAtom, props.threadKey) !== null;
   const { threadRef } = props;
@@ -125,16 +138,7 @@ export function DeviceSetupDialogHost(props: {
       }}
     >
       <WizardPopup>
-        {threadRef ? (
-          <DeviceSetup
-            environmentId={threadRef.environmentId}
-            state={props.state}
-            onComplete={() => {
-              useRightPanelStore.getState().open(threadRef, "device");
-              closeThreadOverlay(deviceSetupDialogAtom);
-            }}
-          />
-        ) : null}
+        {open && threadRef ? <DeviceSetupDialogContent threadRef={threadRef} /> : null}
       </WizardPopup>
     </Dialog>
   );

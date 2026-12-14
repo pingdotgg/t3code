@@ -10,17 +10,19 @@ export {
 export const BINARY_PREVIEW_MAX_BYTES = ARCHIVE_MAX_BYTES;
 export const SQLITE_PAGE_SIZE = 50;
 
-export function formatArchiveModifiedDate(
-  modified: string | null,
-  locales?: Intl.LocalesArgument,
-): string {
-  if (!modified) return "-";
-  // ZIP times are zone-less wall-clock (no "Z"); formatting them in UTC keeps their calendar
-  // date even when the viewer's zone skips that hour for daylight saving time.
-  const wallClock = !modified.endsWith("Z");
-  const date = new Date(wallClock ? `${modified}Z` : modified);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleDateString(locales, wallClock ? { timeZone: "UTC" } : undefined);
+export function createArchiveModifiedDateFormatter(locales?: Intl.LocalesArgument) {
+  let zipFormat: Intl.DateTimeFormat | undefined;
+  return (modified: string | null) => {
+    if (!modified) return "-";
+    // ZIP times have no zone. UTC preserves the calendar date even when the viewer's
+    // time zone skips that hour for daylight saving time.
+    const wallClock = !modified.endsWith("Z");
+    const date = new Date(wallClock ? `${modified}Z` : modified);
+    if (Number.isNaN(date.getTime())) return "-";
+    if (!wallClock) return date.toLocaleDateString(locales);
+    zipFormat ??= new Intl.DateTimeFormat(locales, { timeZone: "UTC" });
+    return zipFormat.format(date);
+  };
 }
 
 export interface ArchiveEntry {
@@ -45,14 +47,15 @@ export type BinaryWorkerRequest =
   | PreviewUnlock
   | { type: "open"; kind: "archive" | "sqlite"; name: string; bytes: ArrayBuffer }
   /** Disk images run to gigabytes, so the worker reads only the ranges it needs. */
-  | { type: "open"; kind: "archive"; name: string; src: string }
-  | { type: "entry"; path: string }
+  | { type: "open"; kind: "archive"; name: string; src: string; fullDownloadLimit?: number }
+  | { type: "entry"; id: number; path: string }
+  | { type: "cancel-entry"; id: number }
   | { type: "rows"; table: string; page: number };
 
 export type BinaryWorkerResult =
   | PreviewPassword
-  | ({ type: "error" } & PreviewFailure)
+  | ({ type: "error"; id?: number } & PreviewFailure)
   | { type: "archive"; entries: ArchiveEntry[]; volume?: string; sizeBytes?: number }
-  | { type: "entry"; path: string; bytes: Uint8Array<ArrayBuffer> }
+  | { type: "entry"; id: number; path: string; bytes: Uint8Array<ArrayBuffer> }
   | { type: "sqlite"; tables: { name: string; count: number }[] }
   | { type: "rows"; table: string; page: number; columns: string[]; rows: string[][] };

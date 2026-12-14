@@ -23,9 +23,12 @@ final class HybridT3Voice: HybridT3VoiceSpec {
   func configureRecordingSession(allowBluetooth: Bool) throws -> any Promise<Void> {
     return .async {
       let session = AVAudioSession.sharedInstance()
-      var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker]
+      // Omitting .mixWithOthers adds ~800 ms to setActive(true) on iOS even when idle.
+      var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .mixWithOthers]
       if allowBluetooth {
         options.insert(.allowBluetoothHFP)
+      } else {
+        options.insert(.allowBluetoothA2DP)
       }
       try session.setCategory(.playAndRecord, mode: .spokenAudio, options: options)
       try session.setActive(true)
@@ -83,9 +86,9 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     }
   }
 
-  func startRecording(maxSeconds: Double) throws {
+  func startRecording() throws {
     guard let recorder else { throw RuntimeError("No recording is prepared") }
-    guard recorder.record(forDuration: maxSeconds) else { throw RuntimeError("Could not start recording") }
+    guard recorder.record() else { throw RuntimeError("Could not start recording") }
   }
 
   func stopRecording() throws -> any Promise<Void> {
@@ -142,9 +145,6 @@ final class HybridT3Voice: HybridT3VoiceSpec {
           try checkOSStatus(ExtAudioFileRead(file, &frames, &buffers))
           if frames == 0 { break }
           let count = Int(frames) * 2
-          guard pcm.count + count <= 16_000 * 2 * 301 else {
-            throw RuntimeError("Recording exceeds five minutes")
-          }
           pcm.append(contentsOf: bytes.prefix(count))
         }
       }
@@ -156,6 +156,11 @@ final class HybridT3Voice: HybridT3VoiceSpec {
   func isAppleSpeechAvailable() throws -> Bool {
     if #available(iOS 26, *) { return AppleSpeechEngine.isAvailable }
     return false
+  }
+
+  func hasOnDeviceSpeech() throws -> any Promise<Bool> {
+    let available = try isAppleSpeechAvailable()
+    return .async { available }
   }
 
   func preferredLocales() throws -> [String] {

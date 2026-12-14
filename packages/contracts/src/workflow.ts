@@ -360,6 +360,8 @@ export const WorkflowRunDetail = Schema.Struct({
   references: Schema.Array(WorkflowRunReference),
   /** The questions it has open, for a run the list leaves out. Absent from an older server. */
   questions: Schema.optional(Schema.Array(WorkflowQuestion)),
+  /** Summaries of the runs it directly invoked, including runs the list leaves out. */
+  children: Schema.optional(Schema.Array(WorkflowRun)),
 });
 export type WorkflowRunDetail = typeof WorkflowRunDetail.Type;
 

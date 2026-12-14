@@ -1,11 +1,15 @@
 import {
-  worstHostPressureLevel,
+  applyServerProviderCheckStamps,
   applyServerProviderDeltas,
+  applyServerSettingsWirePatch,
+  applyUsageLimitSourceCheckStamps,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
+  worstHostPressureLevel,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
+import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
@@ -105,13 +109,34 @@ function withHeldProviderCatalogs(
   });
 }
 
-/** Puts model option descriptors a server sent once, as profiles, back on each model. */
+/** Expands compact snapshots, keybinding overrides, capability profiles, and settings patches. */
 export function expandServerConfigStreamEvent(
   event: ServerConfigStreamEvent,
+  currentConfig?: Pick<ServerConfig, "settings">,
 ): ServerConfigStreamEvent {
   switch (event.type) {
-    case "compactSnapshot":
-      return { version: 1, type: "snapshot", config: expandCompactServerConfig(event.config) };
+    case "compactSnapshot": {
+      const expanded = expandCompactServerConfig(event.config);
+      return {
+        version: 1,
+        type: "snapshot",
+        config:
+          event.config.keybindingsOverridesOnly === true
+            ? { ...expanded, keybindings: mergeWithDefaultKeybindings(expanded.keybindings) }
+            : expanded,
+      };
+    }
+    case "keybindingsUpdated":
+      return event.payload.overridesOnly === true
+        ? {
+            version: 1,
+            type: "keybindingsUpdated",
+            payload: {
+              keybindings: mergeWithDefaultKeybindings(event.payload.keybindings),
+              issues: event.payload.issues,
+            },
+          }
+        : event;
     case "providerStatuses": {
       const { providers, modelCapabilityProfiles: profiles } = event.payload;
       return profiles === undefined
@@ -130,6 +155,16 @@ export function expandServerConfigStreamEvent(
             payload: { providers: expandProviderModelCapabilities(providers, profiles) },
           };
     }
+    case "settingsPatched":
+      return currentConfig === undefined
+        ? event
+        : {
+            version: 1,
+            type: "settingsUpdated",
+            payload: {
+              settings: applyServerSettingsWirePatch(currentConfig.settings, event.payload),
+            },
+          };
     default:
       return event;
   }
@@ -137,8 +172,9 @@ export function expandServerConfigStreamEvent(
 
 export function applyServerConfigProjection(
   current: Option.Option<ServerConfigProjection>,
-  event: ServerConfigStreamEvent,
+  rawEvent: ServerConfigStreamEvent,
 ): Option.Option<ServerConfigProjection> {
+  const event = expandServerConfigStreamEvent(rawEvent, Option.getOrUndefined(current)?.config);
   switch (event.type) {
     case "snapshot": {
       // Wire snapshots never contain published themes. Keep the previous set
@@ -176,7 +212,7 @@ export function applyServerConfigProjection(
       return Option.map(current, (projection) => ({
         config: {
           ...projection.config,
-          keybindings: event.payload.keybindings,
+          keybindings: reuseUnchanged(projection.config.keybindings, event.payload.keybindings),
           issues: event.payload.issues,
         },
         latestEvent: event,
@@ -248,8 +284,87 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
-    // Callers expand it into a `snapshot` first.
+    // Callers expand compact wire events first.
     case "compactSnapshot":
+    case "settingsPatched":
       return current;
+    case "discoveryUpdated":
+      return Option.map(current, (projection) => {
+        const { payload } = event;
+        let next = projection.config;
+        if (payload.availableEditors !== undefined) {
+          const {
+            availableEditors: _editors,
+            shellRevealInFileManager: _reveal,
+            shellRevealInFileManagerKind: _revealKind,
+            ...rest
+          } = next;
+          next = {
+            ...rest,
+            availableEditors: reuseUnchanged(
+              projection.config.availableEditors,
+              payload.availableEditors,
+            ),
+            ...(payload.shellRevealInFileManager === undefined
+              ? {}
+              : { shellRevealInFileManager: payload.shellRevealInFileManager }),
+            ...(payload.shellRevealInFileManagerKind === undefined
+              ? {}
+              : { shellRevealInFileManagerKind: payload.shellRevealInFileManagerKind }),
+          };
+        }
+        if (payload.remoteOpenTargets !== undefined) {
+          next = {
+            ...next,
+            remoteOpenTargets: reuseUnchanged(
+              projection.config.remoteOpenTargets,
+              payload.remoteOpenTargets,
+            ),
+          };
+        }
+        if (payload.directEndpoints !== undefined) {
+          next = {
+            ...next,
+            directEndpoints: reuseUnchanged(
+              projection.config.directEndpoints,
+              payload.directEndpoints,
+            ),
+          };
+        }
+        return {
+          config: reuseUnchanged(projection.config, next),
+          latestEvent: event,
+          source: "live",
+        };
+      });
+    case "checkStampsUpdated":
+      return Option.map(current, (projection) => {
+        const { payload } = event;
+        let next = projection.config;
+        if (payload.providers !== undefined && payload.providers.length > 0) {
+          const providers = applyServerProviderCheckStamps(next.providers, payload.providers);
+          if (providers !== next.providers) {
+            next = { ...next, providers };
+          }
+        }
+        if (
+          payload.usageLimitSources !== undefined &&
+          payload.usageLimitSources.length > 0 &&
+          next.usageLimitSources !== undefined
+        ) {
+          const usageLimitSources = applyUsageLimitSourceCheckStamps(
+            next.usageLimitSources,
+            payload.usageLimitSources,
+          );
+          if (usageLimitSources !== next.usageLimitSources) {
+            next = { ...next, usageLimitSources };
+          }
+        }
+        return {
+          config: next,
+          latestEvent: event,
+          source: "live",
+        };
+      });
   }
 }

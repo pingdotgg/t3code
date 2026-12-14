@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import { compile } from "tailwindcss";
+import { parseSync } from "vite-plus";
 
 const directory = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const appRoot = NodePath.join(directory, "..");
@@ -20,8 +21,21 @@ const [annotationSource, preloadSource, themeSource, preflightSource] = await Pr
   NodeFSP.readFile(NodePath.join(tailwindRoot, "preflight.css"), "utf8"),
 ]);
 
+const parsedPreload = parseSync(preloadPath, preloadSource);
+if (parsedPreload.errors.length > 0) {
+  throw new Error(`Could not parse ${preloadPath}: ${parsedPreload.errors[0].message}`);
+}
+// Comments are prose; scanning them turns words like "underline" into rules in the tracked output.
+let preloadCode = "";
+let codeStart = 0;
+for (const comment of parsedPreload.comments) {
+  preloadCode += `${preloadSource.slice(codeStart, comment.start)} `;
+  codeStart = comment.end;
+}
+preloadCode += preloadSource.slice(codeStart);
+
 const candidates = new Set(
-  Array.from(preloadSource.matchAll(/!?-?[A-Za-z0-9_:@/.[\]()%,-]+/g), (match) => match[0]),
+  Array.from(preloadCode.matchAll(/!?-?[A-Za-z0-9_:@/.[\]()%,-]+/g), (match) => match[0]),
 );
 const compilerInput = [
   themeSource,

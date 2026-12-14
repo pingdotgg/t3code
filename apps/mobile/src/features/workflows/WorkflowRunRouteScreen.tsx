@@ -248,8 +248,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     );
 
   const state = workflowRunState(node, m);
-  const steps = detail.data?.steps;
-  const feed = steps === undefined ? null : workflowRunFeedOf(node, steps);
+  const feed = detail.data === null ? null : workflowRunFeedOf(node, detail.data);
   const beats = (feed ?? []).flatMap((row) =>
     row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
   );
