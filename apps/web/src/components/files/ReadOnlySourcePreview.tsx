@@ -6,6 +6,7 @@ import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useDiffThemeName } from "~/lib/diffRendering";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 
 import { FILE_LINK_REVEAL_UNSAFE_CSS, isScopedSelectAllEvent } from "./fileSurfaceChrome";
@@ -26,8 +27,8 @@ export interface ReadOnlySourceQuoteSelection {
 
 function isEditableElement(node: EventTarget) {
   return (
-    node instanceof Element &&
-    (node.matches("input, textarea") || (node instanceof HTMLElement && node.isContentEditable))
+    isElementOfAnyWindow(node) &&
+    (node.matches("input, textarea") || (node as HTMLElement).isContentEditable)
   );
 }
 
@@ -40,7 +41,8 @@ function isEditableOrSearchTarget(event: Event) {
     .composedPath()
     .some(
       (node) =>
-        isEditableElement(node) || (node instanceof Element && node.matches("[data-search-panel]")),
+        isEditableElement(node) ||
+        (isElementOfAnyWindow(node) && node.matches("[data-search-panel]")),
     );
 }
 
@@ -111,7 +113,7 @@ export default function ReadOnlySourcePreview(props: {
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     if (isEditableOrSearchTarget(event.nativeEvent)) return;
     const root =
-      (event.target instanceof Element
+      (isElementOfAnyWindow(event.target)
         ? event.target.closest("diffs-container")?.shadowRoot
         : undefined) ?? wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const copied = root ? selection.copy(root, text) : undefined;
@@ -125,7 +127,7 @@ export default function ReadOnlySourcePreview(props: {
     const root = wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const pre = root?.querySelector("pre");
     if (!root || !pre || pre.childNodes.length === 0) return;
-    window.getSelection()?.selectAllChildren(pre);
+    root.ownerDocument.getSelection()?.selectAllChildren(pre);
     selection.sync(root, text);
   };
   const drawSelection = (
@@ -189,7 +191,9 @@ export default function ReadOnlySourcePreview(props: {
       onCopy={copySelection}
       onKeyDown={selectAllSource}
       onPointerDown={(event) => {
-        if (event.target instanceof Element && event.target.closest("[data-search-panel]")) return;
+        if (isElementOfAnyWindow(event.target) && event.target.closest("[data-search-panel]")) {
+          return;
+        }
         selection.press(event.button !== 0 || event.shiftKey);
       }}
       // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.

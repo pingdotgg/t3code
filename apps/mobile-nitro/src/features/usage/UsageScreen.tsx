@@ -16,7 +16,12 @@ import {
 import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
-import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
+import {
+  isModelCostUnknown,
+  splitOutputTokens,
+  type DailyTotals,
+  type MergedUsage,
+} from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
@@ -646,7 +651,7 @@ function UsageRows(props: {
 function MetricCell(props: {
   readonly label: string;
   readonly value: string;
-  readonly detail: string;
+  readonly detail: string | null;
 }) {
   const theme = useTheme();
   return (
@@ -657,9 +662,11 @@ function MetricCell(props: {
       <Text fontSize={20} fontWeight="medium" color={theme.foreground}>
         {props.value}
       </Text>
-      <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
-        {props.detail}
-      </Text>
+      {props.detail ? (
+        <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
+          {props.detail}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -674,6 +681,7 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
   const periodAverage = activePeriods === 0 ? 0 : merged.totalTokens / activePeriods;
   const observedInput = merged.uncachedInputTokens + merged.cachedInputTokens;
   const cachedShare = observedInput === 0 ? 0 : merged.cachedInputTokens / observedInput;
+  const { thinking } = splitOutputTokens(merged);
   const cells = [
     {
       label: m(msg("Processed tokens")),
@@ -714,7 +722,8 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
     {
       label: m(msg({ context: "output tokens" })`Output`),
       value: formatTokens(merged.outputTokens, locale),
-      detail: m(msg`incl. ${{ tokens: formatTokens(merged.reasoningTokens, locale) }} reasoning`),
+      detail:
+        thinking > 0 ? m(msg`incl. ${{ tokens: formatTokens(thinking, locale) }} reasoning`) : null,
     },
     {
       label: m(msg({ context: "share of usage records with no known price" })`Unpriced`),
@@ -800,6 +809,7 @@ function BreakdownSection(props: {
 }) {
   const { merged, metric } = props;
   const { categoryCost, speedCost } = merged;
+  const { thinking, otherOutput } = splitOutputTokens(merged);
   const tokens = metric === "tokens";
   const colors = useUsageMixColors();
   const m = useMessages();
@@ -827,8 +837,16 @@ function BreakdownSection(props: {
             color: colors.cacheWrite,
           },
           {
-            label: m(msg({ context: "output tokens" })`Output`),
-            value: tokens ? merged.outputTokens : categoryCost.output,
+            label: m(msg("Thinking")),
+            value: tokens ? thinking : 0,
+            color: colors.other,
+          },
+          {
+            label:
+              tokens && thinking > 0
+                ? m(msg("Other output"))
+                : m(msg({ context: "output tokens" })`Output`),
+            value: tokens ? otherOutput : categoryCost.output,
             color: colors.output,
           },
           // Reported cost with no rates to split it, or from older servers. Below a cent it is rounding.

@@ -8,6 +8,7 @@ export const ptBR: Messages = {
       "T3 Code: o painel de controle open source para agentes de programação, com Claude Code, Codex, OpenCode, Grok Build, Muse Code e Antigravity.",
     homeLabel: "Página inicial do T3 Code",
     docs: "Docs",
+    webApp: "App web",
     download: "Baixar",
     starsLabel: "Dê uma estrela ao T3 Code no GitHub, {stars} estrelas",
     githubStars: "{stars} estrelas no GitHub",
@@ -91,7 +92,8 @@ export const ptBR: Messages = {
     nightly: "Nightly",
     intelNote: "Tem um Mac com Intel? {link}.",
     intelLink: "Baixe a versão x64",
-    armNote: "Usa ARM? Baixe o {deb} ou o {appimage} para arm64.",
+    linuxNote:
+      "Para atualizar pelo aplicativo, instale o pacote .deb ou execute o AppImage diretamente. Cópias extraídas não podem se atualizar sozinhas.",
     mobile: "Mobile",
     iphoneIpad: "iPhone e iPad",
     terminal: "Terminal",

@@ -32,7 +32,7 @@ import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
 import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
 import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
-import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import {
   changeRequestTermKind,
   PR_ACTION_ICONS,
@@ -1066,8 +1066,6 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
   );
 }
 
-const COLLAPSED_HEIGHT = 240;
-
 function hasMoreLines(text: string, limit: number): boolean {
   let count = 0;
   let idx = -1;
@@ -1088,64 +1086,26 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
   const body = props.pr.body;
   const open = expanded.has("description");
   // Nitro cannot measure the markdown before layout, so length stands in for its height.
-  const long = body.length > 600 || hasMoreLines(body, 12);
+  const hasBody = body.trim() !== "";
+  const long = hasBody && (body.length > 600 || hasMoreLines(body, 12));
+  const collapsed = long && !open;
   return (
     <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
       <SectionHeading title={m(msg("Description"))} />
-      {body.trim() === "" ? (
+      {!hasBody ? (
         <Text fontSize={14} color={theme.secondary}>
           {m(msg("No description provided."))}
         </Text>
       ) : (
-        <View layout={{ gap: 4 }}>
-          <View
-            layout={
-              long && !open
-                ? { maxHeight: COLLAPSED_HEIGHT, overflow: "hidden" }
-                : { maxHeight: undefined, overflow: "visible" }
-            }
-          >
-            <ForgeMarkdown text={body} />
-            {long && !open ? (
-              <View
-                isUserInteractionEnabled={false}
-                layout={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 64 }}
-                style={{
-                  background: {
-                    type: "linear-gradient",
-                    colors: [theme.screenClear, theme.screen],
-                    locations: [0, 0.85],
-                    start: { x: 0.5, y: 0 },
-                    end: { x: 0.5, y: 1 },
-                  },
-                }}
-              />
-            ) : null}
-          </View>
-          {long ? (
-            <Pressable
-              onPress={() => toggleExpanded("description")}
-              layout={{
-                flexDirection: "row",
-                justifyContent: "center",
-                alignItems: "center",
-                gap: 4,
-                minHeight: 44,
-              }}
-            >
-              <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-                {open ? m(msg("Show less")) : m(msg("Show more"))}
-              </Text>
-              <Icon
-                name={open ? "chevron.up" : "chevron.down"}
-                size={10}
-                color={theme.foreground}
-              />
-            </Pressable>
-          ) : null}
-        </View>
+        <PullRequestBody
+          text={body}
+          collapsed={collapsed}
+          fadeColor={theme.screen}
+          onToggle={() => toggleExpanded("description")}
+        />
       )}
-      {activity === null ||
+      {collapsed ||
+      activity === null ||
       ((activity.reactions ?? []).length === 0 && !permissions.canReact) ? null : (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
           <PullRequestReactionPills
@@ -1155,6 +1115,9 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
           />
         </View>
       )}
+      {long && open ? (
+        <PullRequestBodyToggle expanded onToggle={() => toggleExpanded("description")} />
+      ) : null}
     </View>
   );
 });

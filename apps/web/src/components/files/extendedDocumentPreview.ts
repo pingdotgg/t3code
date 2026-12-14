@@ -5,6 +5,7 @@ import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
+import { base64Bytes } from "../../lib/base64";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
 import { officeXmlDecoder } from "./officeArchive";
@@ -28,12 +29,6 @@ const NOTEBOOK_OSC_PATTERN =
 const notebookPlainText = (text: string) =>
   terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
-function base64Bytes(base64: string) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-  return bytes;
-}
 function base64ImageFits(base64: string) {
   if (
     !/^[a-z\d+/]*={0,2}$/i.test(base64) ||
@@ -823,6 +818,17 @@ const rtfCodePageLabel = (codePage: number) =>
       10007: RTF_MAC_CYRILLIC,
       20866: "koi8-r",
       21866: "koi8-u",
+      28591: "iso-8859-1",
+      28592: "iso-8859-2",
+      28593: "iso-8859-3",
+      28594: "iso-8859-4",
+      28595: "iso-8859-5",
+      28596: "iso-8859-6",
+      28597: "iso-8859-7",
+      28598: "iso-8859-8",
+      28599: "iso-8859-9",
+      28603: "iso-8859-13",
+      28605: "iso-8859-15",
       54936: "gb18030",
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;

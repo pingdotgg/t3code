@@ -241,8 +241,8 @@ const inFlight = new Set<MessageId>();
  */
 type DeliveredChat = Pick<
   QueuedNewChat,
-  "environmentId" | "threadId" | "messageId" | "text" | "createdAt"
-> & { readonly attachments: ReadonlyArray<{ readonly name: string }> };
+  "environmentId" | "threadId" | "messageId" | "text" | "createdAt" | "attachments"
+>;
 const deliveredChatsAtom = Atom.make<ReadonlyArray<DeliveredChat>>([]).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:thread-outbox:delivered"),

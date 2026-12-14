@@ -459,7 +459,12 @@ function nextListCursor(
   cursorAdvance = delivered.length,
   resumeAfter?: string,
 ): string | null {
-  if (fetched.length === 0) return null;
+  if (fetched.length === 0) {
+    // A host that filters rows itself can empty a whole slice and still have a place to resume.
+    if (resumeAfter === undefined) return null;
+    const boundary = previous?.updatedBefore ?? "1970-01-01T00:00:00.000Z";
+    return listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter);
+  }
   // Use all fetched rows: a slice containing only duplicates must still advance to older rows.
   const oldest = fetched.reduce((left, right) => (right.updatedAt < left.updatedAt ? right : left));
   return listCursorAt(previous, oldest.updatedAt, fetched, cursorAdvance, resumeAfter);

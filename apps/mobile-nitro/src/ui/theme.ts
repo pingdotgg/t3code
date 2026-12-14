@@ -229,6 +229,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     prominentActionForeground: v["--color-prominent-action-foreground"],
     userBubble: v["--color-user-bubble"],
     userBubbleForeground: v["--color-user-bubble-foreground"],
+    userBubbleForegroundMuted: v["--color-user-bubble-foreground-muted"],
     codeBackground: v["--color-md-code-bg"],
     placeholder: v["--color-placeholder"],
     icon: v["--color-icon"],

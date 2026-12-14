@@ -40,6 +40,12 @@ function ease(t: number) {
   return 1 - (1 - t) ** 3;
 }
 
+/** How far the art still is from its slot, measured from where the launch splash drew frame 0. */
+export function splashLift(ms: number) {
+  "worklet";
+  return 1 - smooth(step(ms, 0, 800));
+}
+
 export function contentOpacity(ms: number) {
   "worklet";
   return smooth(step(ms, 240, 440));
@@ -62,10 +68,8 @@ export function motion(layer: Layer, ms: number) {
     const t = ease(step(ms, 90, 1240));
     return position(320, 135 + rise, smooth(step(ms, 80, 860)), 0.78 + 0.22 * t, 0.6 + 0.4 * t);
   }
-  if (layer.name === "mark") {
-    const t = ease(step(ms, 140, 1240));
-    return position(320, 136 + (1 - t) * 32, smooth(step(ms, 135, 550)), 0.87 + 0.13 * t);
-  }
+  // The launch splash shows the mark too, so it is there from frame 0.
+  if (layer.name === "mark") return position(320, 136 + rise, 1);
   if (layer.name === "spark") {
     const x = 205 + 172 * ease(step(ms, 140, 1330));
     const flare = 0.7 + 0.3 * dawn + 0.53 * Math.sin(Math.PI * step(ms, 250, 1300)) ** 4;

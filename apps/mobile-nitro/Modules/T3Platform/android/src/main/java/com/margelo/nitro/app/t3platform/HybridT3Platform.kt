@@ -164,12 +164,20 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
 
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
+    writeCacheData(path) { it.writeText(contents, Charsets.UTF_8) }
+
+  override fun writeCacheFileBytes(path: String, contents: ArrayBuffer): Promise<Unit> {
+    val bytes = contents.toByteArray()
+    return writeCacheData(path) { it.writeBytes(bytes) }
+  }
+
+  private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
     Promise.async {
       val file = cacheFile(path)
       file.parentFile?.mkdirs()
       val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
       try {
-        temp.writeText(contents, Charsets.UTF_8)
+        write(temp)
         if (!temp.renameTo(file)) {
           temp.copyTo(file, overwrite = true)
           temp.delete()

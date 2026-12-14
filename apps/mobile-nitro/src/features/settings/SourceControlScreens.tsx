@@ -162,7 +162,10 @@ function IntegrationRow(props: {
         <View layout={{ flex: 1 }}>{summary}</View>
       )}
       {props.onPress && props.toggle ? (
-        <View layout={{ width: 1, height: 24 }} style={{ background: theme.borderSubtle }} />
+        <View
+          layout={{ width: 1, height: 24 }}
+          style={{ background: theme.iconMuted, opacity: 0.6 }}
+        />
       ) : null}
       {props.toggle ? (
         <Switch

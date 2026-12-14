@@ -431,11 +431,13 @@ export function ConnectionEnvironmentRow(props: {
             name="pin"
             size={15}
             color={entry.pinned === true ? theme.foreground : theme.iconMuted}
-            opacity={entry.pinned === true ? 1 : 0.45}
           />
         </Pressable>
         {props.opensDetails ? (
-          <View layout={{ width: 1, height: 24 }} style={{ background: theme.borderSubtle }} />
+          <View
+            layout={{ width: 1, height: 24 }}
+            style={{ background: theme.iconMuted, opacity: 0.6 }}
+          />
         ) : null}
         <Switch
           value={status.enabled}
@@ -594,12 +596,14 @@ function CloudRowShell(props: {
             name="pin"
             size={15}
             color={props.pinned === true ? theme.foreground : theme.iconMuted}
-            opacity={props.pinned === true ? 1 : 0.45}
           />
         </Pressable>
       )}
       {props.opensDetails ? (
-        <View layout={{ width: 1, height: 24 }} style={{ background: theme.borderSubtle }} />
+        <View
+          layout={{ width: 1, height: 24 }}
+          style={{ background: theme.iconMuted, opacity: 0.6 }}
+        />
       ) : null}
       <Switch value={props.value} disabled={props.disabled} onChange={props.onValueChange} />
     </View>

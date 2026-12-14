@@ -1042,7 +1042,7 @@ describe("RpcSessionFactory", () => {
   );
 
   it.effect(
-    "probes instead of timing out when timer throttling delays a suppressed 10s ping tick",
+    "probes after a delayed 10s ping tick and preserves the 15s timeout on the next idle interval",
     () =>
       Effect.gen(function* () {
         const baseClock = yield* Clock.Clock;
@@ -1099,7 +1099,9 @@ describe("RpcSessionFactory", () => {
         expect(sentPings()).toHaveLength(2);
         expect(closedFiber.pollUnsafe()).toBeUndefined();
 
-        yield* TestClock.adjust("10 seconds");
+        yield* TestClock.adjust("4999 millis");
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust("1 millis");
         expect(yield* Fiber.join(closedFiber)).toMatchObject({
           _tag: "ConnectionTransientError",
           reason: "transport",

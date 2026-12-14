@@ -9,6 +9,7 @@ export const es: Messages = {
       "T3 Code: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, OpenCode, Grok Build, Muse Code y Antigravity.",
     homeLabel: "Inicio de T3 Code",
     docs: "Docs",
+    webApp: "App web",
     download: "Descargar",
     starsLabel: "Dale una estrella a T3 Code en GitHub, {stars} estrellas",
     githubStars: "{stars} estrellas en GitHub",
@@ -88,7 +89,8 @@ export const es: Messages = {
     nightly: "Nightly",
     intelNote: "¿Tienes un Mac con Intel? {link}.",
     intelLink: "Descarga la versión x64",
-    armNote: "¿Usas ARM? Descarga el {deb} o el {appimage} para arm64.",
+    linuxNote:
+      "Para actualizar desde la aplicación, instala el paquete .deb o ejecuta la AppImage directamente. Las copias extraídas no pueden actualizarse solas.",
     mobile: "Móvil",
     iphoneIpad: "iPhone y iPad",
     terminal: "Terminal",

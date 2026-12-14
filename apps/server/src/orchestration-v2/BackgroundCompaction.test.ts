@@ -390,6 +390,32 @@ describe("BackgroundCompactions", () => {
     }).pipe(Effect.provide(BackgroundCompactionService.layer)),
   );
 
+  it.effect("leaves only a delegate's own pending or installed copy for an idle follow-up", () =>
+    Effect.gen(function* () {
+      const copies = yield* BackgroundCompactionService.BackgroundCompactions;
+      const keep = copies.forFollowUp(source.providerSessionId, providerThread.id);
+      yield* copies.reserve(start);
+      yield* copies.begin(start, source);
+      expect(yield* keep).toBe(true);
+      yield* copies.finish(source, compaction.prepared, {});
+      expect(yield* keep).toBe(true);
+      expect(yield* copies.forFollowUp(ProviderSessionId.make("other"), providerThread.id)).toBe(
+        false,
+      );
+      expect(yield* copies.forFollowUp(source.providerSessionId, null)).toBe(false);
+      yield* copies.dropWhere(() => true);
+      expect(yield* keep).toBe(false);
+      yield* copies.reserve(start);
+      yield* copies.begin(start, source);
+      let installed = true;
+      yield* copies.finish(source, { ...compaction.prepared, isInstalled: () => installed }, {});
+      expect(yield* keep).toBe(true);
+      installed = false;
+      expect(yield* keep).toBe(false);
+      expect(yield* copies.reserve(start)).toBe(true);
+    }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+  );
+
   it.effect("never commits a compaction dropped while it was being applied", () =>
     Effect.gen(function* () {
       const compactions = yield* BackgroundCompactionService.BackgroundCompactions;

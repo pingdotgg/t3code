@@ -10,6 +10,7 @@ export interface ProjectFilePickerMatch {
   readonly pathMatchIndices: ReadonlyArray<number>;
 }
 
+const ASCII = /^[\x00-\x7f]*$/;
 // Accents only: Indic and Thai vowel signs are letters and still have to match.
 const COMBINING_ACCENTS = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/g;
 
@@ -41,14 +42,26 @@ function fileName(path: string): string {
 }
 
 /** Return null for unmatched subsequences; server-matched entries still render without highlights. */
-function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): number[] | null {
-  // Accents and normalization form never block a highlight.
-  const queryChars = rawQueryChars.map(foldCharacter).filter((char) => char.length > 0);
+function findMatchIndices(value: string, queryChars: ReadonlyArray<string>): number[] | null {
   if (queryChars.length === 0) return [];
 
-  // Whole-string lowercasing preserves context-sensitive rules like Greek final sigma (Σ → ς);
-  // lowercasing lengthens İ (to i̇) and shortens nothing, so only a length change needs mapping back.
+  // Whole-string lowercasing preserves context-sensitive rules like Greek final sigma (Σ → ς).
   const normalizedValue = value.toLowerCase();
+  const indices: number[] = [];
+  let offset = 0;
+  if (ASCII.test(value)) {
+    // Each folded query character must match exactly one ASCII character.
+    for (const char of queryChars) {
+      if (char.length !== 1) return null;
+      const index = normalizedValue.indexOf(char, offset);
+      if (index === -1) return null;
+      indices.push(index);
+      offset = index + 1;
+    }
+    return indices;
+  }
+
+  // Lowercasing lengthens İ (to i̇) and shortens nothing, so only a length change needs mapping back.
   const sourceSpans: Array<readonly [number, number]> = [];
   if (normalizedValue.length !== value.length) {
     let sourceOffset = 0;
@@ -59,9 +72,7 @@ function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): 
     }
   }
 
-  const indices: number[] = [];
   let queryIndex = 0;
-  let offset = 0;
   let highlighting = false;
 
   for (const char of composedCharacters(normalizedValue)) {
@@ -111,7 +122,9 @@ export function getProjectFilePickerMatches(
     normalizeSearchQuery(rawQuery, {
       trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
     }).replaceAll(/\s/g, ""),
-  );
+  )
+    .map(foldCharacter)
+    .filter((char) => char.length > 0);
   const matches: ProjectFilePickerMatch[] = [];
 
   for (const entry of entries) {

@@ -221,6 +221,7 @@ function SheetSplitNavigator({
   const [mountedInspector, setMountedInspector] = useState<MountedInspectorState>(
     EMPTY_MOUNTED_INSPECTOR_STATE,
   );
+  const [popTargetKey, setPopTargetKey] = useState<string | null>(null);
 
   const [revealedInspectors, setRevealedInspectors] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
@@ -260,10 +261,21 @@ function SheetSplitNavigator({
   }, [split, navigation, state.key]);
 
   // React hears of a back action only once UIKit has finished it. Reconciling against the routes it
-  // leaves as it starts closes an inspector those routes opened together with the pop.
+  // leaves as it starts closes an inspector those routes opened together with the pop, and shows the
+  // revealed route's panes while it slides back in. A popped route that auto-reveals its inspector
+  // takes the inspector with it.
   useLayoutEffect(() => {
     const subscription = split.addOnPopStartListener((count) => {
-      const remaining = navigation.getState().routes.slice(0, -count);
+      const routes = navigation.getState().routes;
+      const remaining = routes.slice(0, -count);
+      setPopTargetKey(remaining.at(-1)?.key ?? null);
+      const configs = inspectorStore.getSnapshot();
+      if (routes.slice(-count).some((route) => configs.get(route.key)?.revealKey !== undefined)) {
+        // Set during the callback: UIKit only slides the column along with a back action that hasn't started yet.
+        split.inspectorVisible = false;
+        setInspectorVisibility(closeInspectorVisibility);
+        return;
+      }
       setInspectorVisibility((current) =>
         reconcileInspectorVisibility(current, {
           rootDetailKey: remaining[1]?.key ?? null,
@@ -275,7 +287,7 @@ function SheetSplitNavigator({
     return () => {
       subscription.remove();
     };
-  }, [split, navigation]);
+  }, [split, navigation, inspectorStore]);
 
   useLayoutEffect(() => {
     if (onDisplayModeChange === undefined) return;
@@ -306,7 +318,15 @@ function SheetSplitNavigator({
   const [base = [], ...presented] = groups;
 
   const rootDetailKey = base[1]?.key ?? null;
-  const focused = base[base.length - 1];
+  const top = base.at(-1);
+  if (
+    popTargetKey !== null &&
+    (top?.key === popTargetKey || !base.some((route) => route.key === popTargetKey))
+  ) {
+    setPopTargetKey(null);
+  }
+  const focused =
+    popTargetKey === null ? top : (base.find((route) => route.key === popTargetKey) ?? top);
   const focusedKey = focused?.key;
   const focusedDescriptor = focusedKey === undefined ? undefined : descriptors[focusedKey];
   const baseRouteKeys = new Set(base.map((route) => route.key));
