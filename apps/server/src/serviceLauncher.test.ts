@@ -997,15 +997,6 @@ if (context.update?.status === "pending") {
       legacyInstall: true,
     },
     {
-      name: "launchd",
-      legacyInstall: false,
-      render: (plan: Parameters<typeof renderBootServicePlist>[0]) =>
-        renderBootServicePlist(plan, {
-          homeDir: "/Users/test & <user>",
-          environmentPath: "/usr/bin:/custom/runtime/versions/1.0.0",
-        }),
-    },
-    {
       name: "Task Scheduler",
       legacyInstall: false,
       render: (plan: Parameters<typeof renderBootServiceTask>[0]) =>
@@ -1024,6 +1015,33 @@ if (context.update?.status === "pending") {
         assert.equal(unit.loadedContents, expected);
         assert.equal(unit.reloads, 1);
       }),
+  );
+
+  // regression: #17225 a remote update moves a versioned launch agent onto the fixed launcher once
+  it.effect("moves a versioned launch agent onto the fixed launcher when it commits", () =>
+    Effect.gen(function* () {
+      const render = (plan: Parameters<typeof renderBootServicePlist>[0]) =>
+        renderBootServicePlist(plan, {
+          homeDir: "/Users/test & <user>",
+          environmentPath: "/usr/bin:/custom/runtime/versions/1.0.0",
+        });
+      const { fs, root, unit, recover } = yield* commitUpdate(render);
+      const expected = render({
+        ...unitPlan(root, "1.1.0"),
+        program: [`${root}/runtime/launcher/t3`, "__service-launcher"],
+      });
+      assert.equal(yield* fs.readFileString(unit.path), expected);
+      assert.equal(
+        yield* fs.readFileString(`${root}/runtime/launcher/t3`),
+        yield* fs.readFileString(`${root}/runtime/versions/1.1.0/t3`),
+      );
+      assert.equal(
+        yield* fs.readFileString(`${root}/runtime/launcher/.install-complete`),
+        "1.1.0\n",
+      );
+      yield* recover();
+      assert.equal(yield* fs.readFileString(unit.path), expected);
+    }),
   );
 
   // regression: #17225 the launch agent's program path must outlive a remote update

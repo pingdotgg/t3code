@@ -282,6 +282,25 @@ function repointServiceUnit(contents: string, version: string): string {
   return contents;
 }
 
+/**
+ * A launch agent's contents with its program on the fixed launcher copy, or `undefined` for
+ * any other unit. TCC keys the agent's privacy grants to that path, so a versioned program
+ * moves there once instead of changing with every update.
+ */
+function launcherCopyServiceUnit(contents: string, version: string): string | undefined {
+  const program = SERVICE_UNIT_PROGRAMS[1];
+  const match = program.exec(contents);
+  if (match === null) return SERVICE_UNIT_LAUNCHER_COPY.test(contents) ? contents : undefined;
+  const [, prefix = "", current = "", suffix = ""] = match;
+  if (isExactServiceVersion(current) && compareExactServiceVersions(current, version) > 0) {
+    return undefined;
+  }
+  return contents.replace(
+    program,
+    () => `${prefix.replace(/versions[\\/]$/, "launcher")}${suffix}`,
+  );
+}
+
 export const SERVICE_LOG_MAX_BYTES = 10 * 1024 * 1024;
 export const SERVICE_LOG_CHECK_INTERVAL_MS = 10 * 60_000;
 
@@ -1580,10 +1599,9 @@ export class Launcher {
         ) {
           return;
         }
-        if (SERVICE_UNIT_LAUNCHER_COPY.test(contents)) {
-          await refreshServiceLauncher(this.#baseDir, version);
-        }
-        const repointed = repointServiceUnit(contents, version);
+        const launchAgent = launcherCopyServiceUnit(contents, version);
+        if (launchAgent !== undefined) await refreshServiceLauncher(this.#baseDir, version);
+        const repointed = launchAgent ?? repointServiceUnit(contents, version);
         if (repointed !== contents) {
           await replaceFileDurably(
             unit.path,
