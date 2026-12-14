@@ -1078,6 +1078,11 @@ function visitLinkTails(
   }
 }
 
+function nativeMathRanges(text: string, findMath: FindMathRanges) {
+  // Our tokenizer rejects :// in dollar math. Mask it without shifting native formula offsets.
+  return findMath(text.replaceAll("://", ":__"));
+}
+
 // md4c recognizes bare URLs, www names and email before decoding entities. Code stays literal.
 function preventLabelAutolinks(label: string, findMath?: FindMathRanges) {
   let cursor = 0;
@@ -1086,8 +1091,7 @@ function preventLabelAutolinks(label: string, findMath?: FindMathRanges) {
   const escape = (text: string) =>
     text.replace(/(?<=https?|ftp):(?=\/\/)|(?<=www)\.|(?<!\\)@/gi, (char, offset: number) => {
       if (findMath) {
-        // Our tokenizer rejects :// in dollar math. Mask it only for locating native formulas.
-        math ??= findMath(label.replaceAll("://", ":__"));
+        math ??= nativeMathRanges(label, findMath);
         const index = cursor + offset;
         while ((math[mathIndex]?.end ?? Infinity) <= index) mathIndex++;
         if ((math[mathIndex]?.start ?? Infinity) <= index) return char;
@@ -1124,7 +1128,7 @@ export function markdownWithInertLinkLabels(
       return;
     }
     if (findMath) {
-      math ??= findMath(text);
+      math ??= nativeMathRanges(text, findMath);
       while ((math[mathIndex]?.end ?? Infinity) <= start) mathIndex++;
       if ((math[mathIndex]?.start ?? Infinity) <= start) return;
     }

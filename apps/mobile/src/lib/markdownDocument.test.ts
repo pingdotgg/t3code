@@ -22,7 +22,7 @@ it.each(["# Heading", "> Quote", "- Task", "1. Chapter", "---", "~~~", "/tmp/not
 
 it("keeps math and authored autolinks around inactive URL labels", async () => {
   const markdown = render(
-    "$[0,1]()$ [https://example.com]() [www.example.org $\\text{https://example.com}$](obsidian://open) https://example.net",
+    "$[0,1]()$ $[0,1]() \\text{https://example.com}$ [https://example.com]() [www.example.org $\\text{https://example.com}$](obsidian://open) https://example.net",
   );
   const tree = await parseEnrichedMarkdown(
     markdownWithInertLinkLabels(markdown, () => false, markdownMathRanges),
@@ -30,6 +30,8 @@ it("keeps math and authored autolinks around inactive URL labels", async () => {
   );
   expect(tree.children?.[0]?.children).toMatchObject([
     { type: "LatexMathInline", children: [{ content: "[0,1]()" }] },
+    { type: "Text", content: " " },
+    { type: "LatexMathInline", children: [{ content: "[0,1]() \\text{https://example.com}" }] },
     { type: "Text", content: " https://example.com www.example.org " },
     { type: "LatexMathInline", children: [{ content: "\\text{https://example.com}" }] },
     { type: "Text", content: " " },
