@@ -17,7 +17,9 @@ import * as Schema from "effect/Schema";
 
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
+import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
@@ -29,10 +31,10 @@ import {
 import {
   ensurePinnedRuntimeInstalled,
   launcherOwnsVersionsDir,
-  pinnedRuntimeCommand,
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
-  PinnedRuntimeInstallError,
+  type PinnedRuntimePreflightBlockedError,
+  type PinnedRuntimeProgress,
 } from "./pinnedRuntime.ts";
 import {
   SERVICE_LAUNCHER_PROTOCOL,
@@ -766,7 +768,8 @@ export type BootServiceError =
   | BootServiceInstallError
   | BootServicePrerequisiteError
   | BootServiceUpdatePendingError
-  | BootServiceDowngradeRefusedError;
+  | BootServiceDowngradeRefusedError
+  | PinnedRuntimePreflightBlockedError;
 
 export interface BootServiceStatus {
   readonly supported: boolean;
@@ -787,6 +790,7 @@ export class BootService extends Context.Service<
     readonly install: (options?: {
       readonly allowDowngrade?: boolean;
       readonly start?: boolean;
+      readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
     }) => Effect.Effect<BootServicePlan, BootServiceError>;
     /**
      * Only when the unit serves this base dir: the unit name is per user, so
@@ -859,6 +863,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         };
   const host = input.host ?? { execPath: hostExecPath };
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
+  const { dbPath } = yield* ServerConfig.deriveServerPaths(input.baseDir, undefined);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const workingDirectory = yield* HostProcess.WorkingDirectory;
   const isInside = (parent: string, child: string) => {
@@ -902,10 +907,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   // being replaced, possibly through another spelling of a symlinked T3 home. The service and
   // its agent shells should find the runtime it starts.
   const realVersionsDir = yield* canonicalPath(versionsDir);
+  // The npm launcher runs its default home's runtime even when installing for another home.
+  const hostDirectory = path.dirname(host.execPath);
+  const hostHome = path.dirname(path.dirname(path.dirname(hostDirectory)));
+  const hostIsPinnedRuntime =
+    pinnedRuntimePaths(path, hostHome, path.basename(hostDirectory), platform).entryPath ===
+    path.resolve(host.execPath);
   const pathDirectories = yield* Effect.forEach(
     [
       ...xmlSafeInstallerDirectories,
-      path.dirname(host.execPath),
+      hostIsPinnedRuntime ? runtimePaths.versionDir : hostDirectory,
       "/opt/homebrew/bin",
       "/usr/local/bin",
       "/usr/bin",
@@ -1313,6 +1324,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const install = Effect.fn("cloud.boot_service.install")(function* (options?: {
     readonly allowDowngrade?: boolean;
     readonly start?: boolean;
+    readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
   }) {
     let manager = yield* requireManager;
     if (manager.kind === "systemd" && systemdUnsafeValue(plan)) {
@@ -1350,6 +1362,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     }
 
     yield* ensurePinnedRuntimeInstalled({
+      ...(options?.onProgress === undefined ? {} : { onProgress: options.onProgress }),
       baseDir: input.baseDir,
       version: input.cliVersion,
       fs,
@@ -1360,34 +1373,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       arch,
       releaseBaseUrl,
       validate: (runtime) =>
-        runner
-          .run({
-            command: pinnedRuntimeCommand(runtime).command,
-            args: [...pinnedRuntimeCommand(runtime).args, "--version"],
-            timeout: Duration.seconds(30),
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new PinnedRuntimeInstallError({
-                  step: "verifying the pinned t3 runtime",
-                  cause,
-                }),
-            ),
-            Effect.flatMap((result) => {
-              const reportedVersion = /\bv(\S+)\s*$/.exec(result.stdout)?.[1];
-              return result.code === 0 && reportedVersion === input.cliVersion
-                ? Effect.void
-                : Effect.fail(
-                    new PinnedRuntimeInstallError({
-                      step: "verifying the pinned t3 runtime",
-                      exitCode: Number(result.code),
-                      stdoutLength: result.stdout.length,
-                      stderrLength: result.stderr.length,
-                    }),
-                  );
-            }),
-          ),
+        runStagedServicePreflight({
+          runner,
+          runtime,
+          targetVersion: input.cliVersion,
+          databasePath: dbPath,
+        }),
     }).pipe(
       Effect.mapError((error) =>
         error._tag === "PinnedRuntimeInstallError"
@@ -1398,7 +1389,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               stderrLength: error.stderrLength,
               cause: error,
             })
-          : new BootServiceInstallError({ cause: error }),
+          : error,
       ),
     );
     const installed = yield* fs
@@ -1490,7 +1481,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           const plan = planForUnit(currentlyInstalled ? yield* readUnit() : "");
           yield* writeDurably(
             statePath,
-            // @effect-diagnostics-next-line globalJsonInEffect:off - fixed launcher-owned document.
+            // oxlint-disable-next-line effecttsgo/global-json-in-effect -- fixed launcher-owned document.
             `${JSON.stringify(
               {
                 protocol: SERVICE_LAUNCHER_PROTOCOL,

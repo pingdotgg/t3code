@@ -269,7 +269,7 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-const restartAfterInterruptedOnceRun = (accepted: boolean) =>
+const restartAfterInterruptedRun = (accepted: boolean, schedule: "once" | "interval" = "once") =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const runAt = "2026-09-09T12:00:00.000Z";
@@ -281,7 +281,10 @@ const restartAfterInterruptedOnceRun = (accepted: boolean) =>
         next: runAt,
         enabled: 1,
         status: "running",
-        scheduleJson: `{"type":"once","runAt":"${runAt}"}`,
+        scheduleJson:
+          schedule === "once"
+            ? `{"type":"once","runAt":"${runAt}"}`
+            : '{"type":"interval","everyMs":3600000}',
       },
       runAt,
     );
@@ -337,7 +340,7 @@ const restartAfterInterruptedOnceRun = (accepted: boolean) =>
 
 it.effect("a one-time run a restart interrupted before dispatch still sends its prompt", () =>
   Effect.gen(function* () {
-    const { launches, row } = yield* restartAfterInterruptedOnceRun(false);
+    const { launches, row } = yield* restartAfterInterruptedRun(false);
     assert.deepEqual(launches, ["Run task"]);
     assert.notEqual(row?.last_run_status, "failed");
   }),
@@ -345,15 +348,32 @@ it.effect("a one-time run a restart interrupted before dispatch still sends its 
 
 it.effect("a one-time run a restart interrupted after dispatch is not sent again", () =>
   Effect.gen(function* () {
-    const { launches, row } = yield* restartAfterInterruptedOnceRun(true);
+    const { launches, row } = yield* restartAfterInterruptedRun(true);
     assert.deepEqual(launches, []);
     assert.equal(row?.next_run_at, null);
+  }),
+);
+
+it.effect("an interval run a restart interrupted before dispatch still sends its prompt", () =>
+  Effect.gen(function* () {
+    const { launches, row } = yield* restartAfterInterruptedRun(false, "interval");
+    assert.deepEqual(launches, ["Run task"]);
+    assert.notEqual(row?.last_run_status, "failed");
+  }),
+);
+
+it.effect("a restart does not resend an interval run with an accepted receipt", () =>
+  Effect.gen(function* () {
+    const { launches, row } = yield* restartAfterInterruptedRun(true, "interval");
+    assert.deepEqual(launches, []);
+    assert.isNotNull(row?.next_run_at);
   }),
 );
 
 const restartAfterInterruptedFixedTimeRun = (options: {
   readonly accepted: boolean;
   readonly slotAlreadyCompleted?: boolean;
+  readonly restartBeforeSlot?: boolean;
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -394,7 +414,11 @@ const restartAfterInterruptedFixedTimeRun = (options: {
       `;
     }
 
-    yield* TestClock.setTime(DateTime.toEpochMillis(startedAt) + 60_000);
+    yield* TestClock.setTime(
+      options.restartBeforeSlot
+        ? DateTime.toEpochMillis(slot) - 2_000
+        : DateTime.toEpochMillis(startedAt) + 60_000,
+    );
     const launches = yield* Ref.make<ReadonlyArray<string>>([]);
     yield* Effect.scoped(
       Effect.gen(function* () {
@@ -447,6 +471,18 @@ it.effect(
       assert.equal(row?.next_run_at, nextSlotIso);
       assert.equal(row?.run_count, 1);
     }),
+);
+
+it.effect("a restart after the clock stepped back before the slot still sends an unsent run", () =>
+  Effect.gen(function* () {
+    const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
+      accepted: false,
+      restartBeforeSlot: true,
+    });
+    assert.deepEqual(launches, ["Run task"]);
+    assert.equal(row?.next_run_at, nextSlotIso);
+    assert.equal(row?.run_count, 1);
+  }),
 );
 
 it.effect("a fixed-time run a restart interrupted after dispatch is not sent again", () =>
@@ -1101,6 +1137,81 @@ it.effect("checks a task's destination thread only when the destination changes"
         new Map(all).set(destination, threadShell(project, { archivedAt })),
       );
       assert.equal((yield* save(destination)).task.threadId, destination);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a task paused while the scheduler checks for a queued run does not start", () =>
+  Effect.gen(function* () {
+    const dueWork = yield* Ref.make<Effect.Effect<void> | null>(null);
+    const lookupStarted = yield* Deferred.make<void>();
+    const releaseLookup = yield* Deferred.make<void>();
+    const sends = yield* Ref.make(0);
+    const threadId = ThreadId.make("thread:paused-during-lookup");
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(threadShell(ProjectId.make("project:test"))),
+            getThreadRecords: () =>
+              Deferred.succeed(lookupStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseLookup)),
+                Effect.as({ runs: [], providerThreads: [], messages: [] } as never),
+              ),
+            sendToThread: () => Ref.update(sends, (n) => n + 1).pipe(Effect.as({} as never)),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, {
+            register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+              name === "scheduled-tasks"
+                ? Effect.context<R>().pipe(
+                    Effect.flatMap((context) =>
+                      Ref.set(dueWork, work.pipe(Effect.orDie, Effect.provideContext(context))),
+                    ),
+                  )
+                : Effect.void,
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:paused-during-lookup"),
+        title: "Check progress",
+        prompt: "Check progress",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      yield* TestClock.adjust("61 seconds");
+      const work = yield* Ref.get(dueWork);
+      assert.isNotNull(work);
+      yield* work!;
+      yield* Deferred.await(lookupStarted);
+
+      const paused = yield* service.setEnabled({ id: task.id, enabled: false });
+      assert.isFalse(paused.task.enabled);
+      assert.equal(paused.task.lastRunStatus, "never");
+
+      yield* Deferred.succeed(releaseLookup, undefined);
+      yield* TestClock.adjust("1 second");
+      assert.equal(yield* Ref.get(sends), 0);
+      const after = (yield* service.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.isFalse(after?.enabled);
+      assert.equal(after?.lastRunStatus, "never");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
