@@ -4633,6 +4633,71 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    // A driver whose Git runs `afterListing` as soon as `ls-files --others` has listed the
+    // untracked files, like a build changing its own output while the review reads it.
+    const makeDriverChangingAfterListing = (
+      afterListing: Effect.Effect<void, PlatformError.PlatformError>,
+    ) =>
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const handle = yield* delegate.spawn(command);
+            const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
+            if (!args.includes("ls-files") || !args.includes("--others")) return handle;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap(() => afterListing),
+                Effect.orDie,
+              ),
+            });
+          }),
+        );
+        return yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+      });
+
+    it.effect("keeps the review working when an untracked file vanishes after it is listed", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* writeTextFile(cwd, "README.md", "# tracked change\n");
+        yield* writeTextFile(cwd, "screenshot.png", "short-lived\n");
+        const driver = yield* makeDriverChangingAfterListing(
+          fileSystem.remove(NodePath.join(cwd, "screenshot.png"), { force: true }),
+        );
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree");
+
+        assert.include(source?.diff ?? "", "+# tracked change");
+        assert.isFalse(source?.truncated);
+      }),
+    );
+
+    it.effect("marks the review incomplete when a listed untracked file becomes ignored", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "# tracked change\n");
+        yield* writeTextFile(cwd, "build.log", "output\n");
+        const fileSystem = yield* FileSystem.FileSystem;
+        const driver = yield* makeDriverChangingAfterListing(
+          fileSystem.writeFileString(NodePath.join(cwd, ".gitignore"), "build.log\n"),
+        );
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree");
+
+        assert.include(source?.diff ?? "", "+# tracked change");
+        assert.isTrue(source?.truncated);
+      }),
+    );
+
     it.effect("counts no lines in a PDF whose first 8 KB has no NUL byte", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
