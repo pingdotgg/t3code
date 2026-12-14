@@ -409,9 +409,10 @@ describe("providerMaintenanceRunner", () => {
       assert.strictEqual((yield* registry.getProviders)[1]?.updateState?.status, "failed");
 
       yield* TestClock.adjust("1 day");
-      // Work starts elsewhere as the retry takes its lock (the third read): the retry is not spent.
+      // Work starts elsewhere once the retry has taken its lock, after this server's work drains
+      // (the fourth read): the retry is not spent.
       yield* Ref.set(eligibilityReads, 0);
-      yield* Ref.set(busyFromRead, 2);
+      yield* Ref.set(busyFromRead, 3);
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
       assert.strictEqual((yield* registry.getProviders)[0]?.updateState?.status, "failed");

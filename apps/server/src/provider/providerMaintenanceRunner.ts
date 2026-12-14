@@ -265,7 +265,7 @@ function updateLockKey(capabilities: ProviderMaintenanceCapabilities): string | 
   return capabilities.update?.lockKey ?? capabilities.managedUpdate?.lockKey ?? null;
 }
 
-function installationTargetKey(
+export function installationTargetKey(
   provider: ProviderDriverKind,
   capabilities: ProviderMaintenanceCapabilities,
 ): string | null {
@@ -746,7 +746,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         if (
                           typeof target !== "string" &&
                           target.canStart &&
-                          !(yield* target.canStart(candidateVersion))
+                          // The latest release can change while the drain runs.
+                          !(yield* target.canStart((yield* resolveCandidate).candidateVersion))
                         ) {
                           drainedOut = true;
                           return MANAGED_UPDATE_SUCCEEDED;

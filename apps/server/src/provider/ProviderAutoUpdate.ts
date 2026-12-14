@@ -13,8 +13,8 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 const DAY_MS = 86_400_000;
 
 /**
- * Per provider: its latest release, when this server first saw it as the latest, and whether a
- * failed install of it was retried. Accounts sharing one CLI share the one retry.
+ * Per installation: its latest release, when this server first saw it as the latest, and whether
+ * a failed install of it was retried.
  */
 export type SeenReleases = Map<string, { version: string; seenAt: number; retried: boolean }>;
 
@@ -53,15 +53,21 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       !latest
     )
       continue;
+    // Accounts sharing one CLI share its record; separate CLIs of one provider each have their own.
+    const installation =
+      ProviderMaintenanceRunner.installationTargetKey(
+        next.driver,
+        yield* registry.getProviderMaintenanceCapabilitiesForInstance(instanceId, next.driver),
+      ) ?? instanceId;
     if (compatibility === "broken" || compatibility === "unsupported") {
-      seen.delete(next.driver);
+      seen.delete(installation);
       continue;
     }
     // Whenever the latest release changes, or comes back, its day starts again.
-    let release = seen.get(next.driver);
+    let release = seen.get(installation);
     if (release?.version !== latest) {
       release = { version: latest, seenAt: now, retried: false };
-      seen.set(next.driver, release);
+      seen.set(installation, release);
     }
     // Compatibility ranges are open-ended, so a release must stay the latest for a day before it
     // is installed: one that is pulled or marked broken in that time never is.
@@ -76,25 +82,21 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       continue;
     }
     if (!(yield* isEligible)) return;
-    const waited = release;
     yield* runner
       .updateProvider({
         provider: next.driver,
         instanceId,
-        // Only the release that waited out its day; a retry is spent once its install starts. An
-        // installer that names no version before installing is trusted with the one checked here.
+        // Only the release that waited out its day. An installer that names no version before
+        // installing is trusted with the one checked here.
         canStart: (version) =>
           version === null || version.replace(/^v/, "") === latest.replace(/^v/, "")
-            ? isEligible.pipe(
-                Effect.tap((start) =>
-                  Effect.sync(() => {
-                    if (start && retrying) waited.retried = true;
-                  }),
-                ),
-              )
+            ? isEligible
             : Effect.succeed(false),
       })
       .pipe(Effect.ignore);
+    // A dropped update puts back the state it replaced, so only a finished attempt is a new one.
+    const after = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
+    if (retrying && after?.updateState?.finishedAt !== state?.finishedAt) release.retried = true;
   }
 });
 
