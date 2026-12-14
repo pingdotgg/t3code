@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import { describe, it } from "@effect/vitest";
 
-import { CursorOrchestratorReplayHarness } from "../Adapters/CursorAdapterV2.testkit.ts";
+import { CursorOrchestratorReplayHarness } from "../Adapters/CursorAdapter.testkit.ts";
 import { messageRestartInput } from "./fixtures/message_steering/input.ts";
 import {
   findReplayFixture,

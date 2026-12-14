@@ -22,7 +22,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
-import { PI_PROVIDER, PiAdapterV2Driver, PiDriver } from "@t3tools/provider-pi/server";
+import { PI_PROVIDER, PiAdapterDriver, PiDriver } from "@t3tools/provider-pi/server";
 
 export const PI_RPC_REPLAY_PROTOCOL = "pi.rpc-jsonl";
 export const PI_REPLAY_ANY = "<any>";
@@ -388,7 +388,7 @@ export function layer<E, R>(input: {
   readonly environment?: ResolvedProviderInstanceEnvironment;
 }) {
   return ProviderAdapterRegistry.layerFromAdaptersEffect(
-    PiAdapterV2Driver.create({
+    PiAdapterDriver.create({
       instanceId: ProviderInstanceId.make(PI_PROVIDER),
       environment: input.environment ?? [],
       displayName: undefined,

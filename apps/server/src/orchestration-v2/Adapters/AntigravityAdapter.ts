@@ -64,34 +64,34 @@ import {
 } from "../../provider/acp/AntigravityProtocol.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
 
-const AntigravityProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
+const AntigravityProviderCapabilities = {
+  ...AcpProviderCapabilities,
   sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
+    ...AcpProviderCapabilities.sessions,
     supportsModelSwitchInSession: true,
     supportsRuntimeModeSwitchInSession: true,
   },
   tools: {
-    ...AcpProviderCapabilitiesV2.tools,
+    ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
     supportsBackgroundWait: true,
   },
   subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
+    ...AcpProviderCapabilities.subagents,
     supportsSubagents: true,
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
 /** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
-export type AntigravityAdapterV2RuntimeInput = Omit<
+export type AntigravityAdapterRuntimeInput = Omit<
   AntigravityAcpRuntimeInput,
   "spawn" | "childProcessSpawner"
 > & {
@@ -99,11 +99,11 @@ export type AntigravityAdapterV2RuntimeInput = Omit<
   readonly profileMcpLogFile?: string;
 };
 
-export interface AntigravityAdapterV2Options {
+export interface AntigravityAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly selfInvocation: SelfInvocation;
   readonly makeRuntime: (
-    input: AntigravityAdapterV2RuntimeInput,
+    input: AntigravityAdapterRuntimeInput,
   ) => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError | ProviderSetupError,
@@ -117,9 +117,9 @@ export interface AntigravityAdapterV2Options {
     cwd: string,
     session?: { readonly resumed: boolean },
   ) => Effect.Effect<void>;
-  readonly onSessionEvent?: AcpAdapterV2Flavor["onSessionEvent"];
-  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
-  readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
+  readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
+  readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
 }
@@ -128,7 +128,7 @@ export interface AntigravityAdapterV2Options {
  * Native subagent tools report no child session ids, so children stay read-only.
  * Only permission prompts carry the launch; NativeChildWorkQuery matches their ids by this text.
  */
-const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterV2Flavor["extractSubagentUpdate"]> = (
+const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSubagentUpdate"]> = (
   toolCall,
 ) => {
   if (classifyAntigravitySubagentToolCall(toolCall) !== "subagent") {
@@ -162,16 +162,16 @@ interface AntigravityFlavorServices {
 }
 
 export function makeAntigravityAcpAdapterFlavor(
-  options: AntigravityAdapterV2Options & AntigravityFlavorServices,
-): AcpAdapterV2Flavor {
+  options: AntigravityAdapterOptions & AntigravityFlavorServices,
+): AcpAdapterFlavor {
   const { profileDirectory } = options;
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
     options.host.paths.attachmentsDir,
   ];
-  const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
-    function* (input: AcpAdapterV2RuntimeInput) {
+  const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
+    function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
       const profileMcpLogFile =
         profileDirectory === undefined
@@ -224,7 +224,7 @@ export function makeAntigravityAcpAdapterFlavor(
               }),
             ),
           ),
-        prompt: Effect.fn("AntigravityAdapterV2.prompt")(function* (
+        prompt: Effect.fn("AntigravityAdapter.prompt")(function* (
           payload: Parameters<typeof runtime.prompt>[0],
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
@@ -293,7 +293,7 @@ export function makeAntigravityAcpAdapterFlavor(
   return {
     driver: ANTIGRAVITY_PROVIDER,
     runtimeHarness: "Antigravity",
-    capabilities: AntigravityProviderCapabilitiesV2,
+    capabilities: AntigravityProviderCapabilities,
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
@@ -341,7 +341,7 @@ export function makeAntigravityAcpAdapterFlavor(
     steersWithPrompt: antigravitySteersWithPrompt,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
-    applyModelSelection: Effect.fn("AntigravityAdapterV2.applyModelSelection")(function* ({
+    applyModelSelection: Effect.fn("AntigravityAdapter.applyModelSelection")(function* ({
       runtime,
       modelSelection,
     }) {
@@ -439,8 +439,8 @@ export function makeAntigravityAcpAdapterFlavor(
   };
 }
 
-export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(function* (
-  options: AntigravityAdapterV2Options,
+export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(function* (
+  options: AntigravityAdapterOptions,
 ) {
   const services: AntigravityFlavorServices = {
     random: yield* SecureRandom.SecureRandom,
@@ -448,7 +448,7 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
   };
-  return yield* makeAcpAdapterV2({
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,

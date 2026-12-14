@@ -28,7 +28,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -90,19 +90,19 @@ const cancelBackgroundOnlyTask = (
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace(`task-cancel-background-${background}`);
       const turns: Array<{
-        readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
-        readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+        readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+        readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
       }> = [];
       const interrupted: Array<ReadonlyArray<string> | undefined> = [];
-      const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
         instanceId,
         driver,
-        getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+        getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
         openSession: (input) =>
           Effect.gen(function* () {
             const now = yield* DateTime.now;
-            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             return {
               instanceId,
               driver,
@@ -114,7 +114,7 @@ const cancelBackgroundOnlyTask = (
                 status: "ready",
                 cwd,
                 model: modelSelection.model,
-                capabilities: ClaudeProviderCapabilitiesV2,
+                capabilities: ClaudeProviderCapabilities,
                 createdAt: now,
                 updatedAt: now,
                 lastError: null,
@@ -429,7 +429,7 @@ const cancelBackgroundOnlyTask = (
               subagentId,
             },
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
         const shellEvents = [
           {
             type: "provider_thread.updated",
@@ -443,7 +443,7 @@ const cancelBackgroundOnlyTask = (
               updatedAt: now,
             },
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
         const started = yield* watch((event) =>
           background === "subagent"
             ? event.type === "subagent.updated" && event.payload.id === subagentId
@@ -467,7 +467,7 @@ const cancelBackgroundOnlyTask = (
               createdAt: now,
               resolvedAt: null,
             },
-          }) satisfies ProviderAdapter.ProviderAdapterV2Event;
+          }) satisfies ProviderAdapter.ProviderAdapterEvent;
         for (const event of [
           question("request:owned", child.turn.rootNodeId),
           question("request:unrelated", NodeId.make("node:unrelated")),
@@ -509,7 +509,7 @@ const cancelBackgroundOnlyTask = (
             failure: null,
             threadDisposition: "reusable",
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
         const endTurn = Effect.gen(function* () {
           for (const event of turnEndEvents) yield* Queue.offer(child.events, event);
           yield* Fiber.join(waiting);

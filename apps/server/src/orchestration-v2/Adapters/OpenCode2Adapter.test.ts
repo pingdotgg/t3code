@@ -49,7 +49,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { openCode2ReplayAdapter } from "./OpenCode2AdapterV2.testkit.ts";
+import { openCode2ReplayAdapter } from "./OpenCode2Adapter.testkit.ts";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
 const CHILD = "ses_f1485c529ffea4URrYruwEg0Ja";

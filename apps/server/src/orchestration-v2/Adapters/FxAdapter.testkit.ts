@@ -4,7 +4,7 @@ import { FxSettings } from "@t3tools/provider-fx/settings";
 import {
   FX_ACP_CANCEL_BEHAVIOR,
   FX_DRIVER_KIND,
-  makeFxAdapterV2,
+  makeFxAdapter,
 } from "@t3tools/provider-fx/testing";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -26,7 +26,7 @@ import {
   decodeAcpReplayTranscript,
   makeAcpReplayCompletenessAssertion,
   makeAcpReplayRuntime,
-} from "./AcpAdapterV2.testkit.ts";
+} from "./AcpAdapter.testkit.ts";
 
 const DEFAULT_FX_SETTINGS = Schema.decodeSync(FxSettings)({});
 const FX_INSTANCE_ID = ProviderInstanceId.make("fx");
@@ -54,7 +54,7 @@ function layerFxProviderAdapterRegistryReplay(
       const scriptPath = yield* path
         .fromFileUrl(new URL("../../../scripts/acp-replay-agent.ts", import.meta.url))
         .pipe(Effect.orDie);
-      const adapter = yield* makeFxAdapterV2({
+      const adapter = yield* makeFxAdapter({
         instanceId: FX_INSTANCE_ID,
         settings: DEFAULT_FX_SETTINGS,
         environment: {},

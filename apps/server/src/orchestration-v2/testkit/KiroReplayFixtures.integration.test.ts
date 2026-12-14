@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import { describe } from "@effect/vitest";
 
-import { KiroOrchestratorReplayHarness } from "../Adapters/KiroAdapterV2.testkit.ts";
+import { KiroOrchestratorReplayHarness } from "../Adapters/KiroAdapter.testkit.ts";
 import { itRunsReplayFixtures, runReplayFixture } from "./ProviderReplayFixtures.ts";
 
 describe("Kiro replay fixtures", () => {

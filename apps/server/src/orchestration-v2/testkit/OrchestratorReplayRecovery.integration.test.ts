@@ -17,15 +17,15 @@ import {
 import {
   ClaudeOrchestratorReplayHarness,
   makeClaudeRestartReplayHarness,
-} from "../Adapters/ClaudeAdapterV2.testkit.ts";
-import { CodexOrchestratorReplayHarness } from "../Adapters/CodexAdapterV2.testkit.ts";
-import * as CodexAdapterV2Testkit from "../Adapters/CodexAdapterV2.testkit.ts";
+} from "../Adapters/ClaudeAdapter.testkit.ts";
+import { CodexOrchestratorReplayHarness } from "../Adapters/CodexAdapter.testkit.ts";
+import * as CodexAdapterTestkit from "../Adapters/CodexAdapter.testkit.ts";
 import {
   type CursorAgentSdkReplayTranscript,
   CursorOrchestratorReplayHarness,
   makeCursorAgentSdkReplayRunner,
-} from "../Adapters/CursorAdapterV2.testkit.ts";
-import * as CursorAdapterV2Testkit from "../Adapters/CursorAdapterV2.testkit.ts";
+} from "../Adapters/CursorAdapter.testkit.ts";
+import * as CursorAdapterTestkit from "../Adapters/CursorAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
@@ -214,7 +214,7 @@ const runCursorRecovery = Effect.fn("runCursorRecovery")(function* (input: {
   const harness = {
     ...CursorOrchestratorReplayHarness,
     makeProviderAdapterRegistryLayer: () =>
-      CursorAdapterV2Testkit.layer(input.transcript, {
+      CursorAdapterTestkit.layer(input.transcript, {
         runner: input.runner,
         assertCompleteOnFinalize: false,
       }),
@@ -306,8 +306,7 @@ describe("orchestrator replay recovery", () => {
 
         const harness = {
           ...CodexOrchestratorReplayHarness,
-          makeProviderAdapterRegistryLayer: () =>
-            CodexAdapterV2Testkit.layer({ transcript, driver }),
+          makeProviderAdapterRegistryLayer: () => CodexAdapterTestkit.layer({ transcript, driver }),
         };
         const options = {
           databaseLayer: SqlitePersistence.layerFromPath(dbPath).pipe(

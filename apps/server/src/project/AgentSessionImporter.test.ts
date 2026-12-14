@@ -648,7 +648,7 @@ it.effect(
       const source = candidate(CODEX_MODEL_SELECTION, "native-history");
       const threadId = yield* seedOwner(source);
       const resolved: Array<ProviderInstanceId> = [];
-      const opened: Array<ProviderAdapter.ProviderAdapterV2OpenSessionInput> = [];
+      const opened: Array<ProviderAdapter.ProviderAdapterOpenSessionInput> = [];
       let closed = false;
       let failRead = true;
       const replayed = (role: "user" | "assistant", text: string) => ({
@@ -666,7 +666,7 @@ it.effect(
         updatedAt: now,
       });
       const adapter = {
-        openSession: (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
+        openSession: (input: ProviderAdapter.ProviderAdapterOpenSessionInput) =>
           Effect.acquireRelease(
             Effect.sync(() => {
               opened.push(input);
@@ -691,14 +691,14 @@ it.effect(
                           replayed("assistant", " "),
                         ],
                       }),
-              } as Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "readThreadSnapshot">;
+              } as Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "readThreadSnapshot">;
             }),
             () =>
               Effect.sync(() => {
                 closed = true;
               }),
           ),
-      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+      } as unknown as ProviderAdapter.ProviderAdapter["Service"];
       const importer = yield* makeImporter([], Effect.void, (instanceId) =>
         Effect.sync(() => {
           resolved.push(instanceId);
@@ -795,9 +795,9 @@ it.effect("releases the ACP import lock when a native session never answers", ()
                   },
                 ],
               }),
-          } as Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "readThreadSnapshot">);
+          } as Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "readThreadSnapshot">);
         }),
-    } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+    } as unknown as ProviderAdapter.ProviderAdapter["Service"];
     const importer = yield* makeImporter([], Effect.void, () => Effect.succeed(adapter));
     const importHistory = coordinator.withSessionMutation(
       importer.importNativeHistory({ threadId, workspaceRoot: "/workspace/project" }),
@@ -870,8 +870,8 @@ const importDuringCommand = Effect.fn(function* (
               ],
             }),
           ),
-      } as Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "readThreadSnapshot">),
-  } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+      } as Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "readThreadSnapshot">),
+  } as unknown as ProviderAdapter.ProviderAdapter["Service"];
   const importer = yield* makeImporter(
     [],
     committing.pipe(Effect.andThen(Deferred.await(commandWritten))),

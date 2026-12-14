@@ -57,7 +57,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
-import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
+import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexRpcError,
   codexTransportError,
@@ -74,9 +74,9 @@ const decodeTurnCompletedNotification = Schema.decodeEffect(
   CodexSchema.V2TurnCompletedNotification,
 );
 
-describe("CodexAdapterV2 context usage", () => {
+describe("CodexAdapter context usage", () => {
   it("uses the current context rather than cumulative processed tokens", () => {
-    const usage = CodexAdapterV2.codexProviderTurnTokenUsage(
+    const usage = CodexAdapter.codexProviderTurnTokenUsage(
       {
         total: {
           totalTokens: 180_000,
@@ -109,7 +109,7 @@ describe("CodexAdapterV2 context usage", () => {
   });
 });
 
-describe("CodexAdapterV2 restart steer receipts", () => {
+describe("CodexAdapter restart steer receipts", () => {
   it("only the replacement prompt's own receipt consumes its pending steers, once", () => {
     const messageId = MessageId.make("replacement");
     const carriedSteerMessageIds = [MessageId.make("one"), MessageId.make("two")];
@@ -142,7 +142,7 @@ describe("CodexAdapterV2 restart steer receipts", () => {
   });
 });
 
-describe("CodexAdapterV2 assistant message streaming", () => {
+describe("CodexAdapter assistant message streaming", () => {
   it.effect("flushes buffered text synchronously before item and turn completion", () =>
     Effect.gen(function* () {
       const updates = yield* Ref.make<ReadonlyArray<ProviderTextDeltaUpdate>>([]);
@@ -172,14 +172,14 @@ describe("CodexAdapterV2 assistant message streaming", () => {
   );
 });
 
-describe("CodexAdapterV2 runtime policy", () => {
+describe("CodexAdapter runtime policy", () => {
   it.effect.each([false, true])(
     "selects native collaboration modes without prompt overrides with hasT3Mcp=%s",
     (hasT3Mcp) =>
       Effect.gen(function* () {
         for (const interactionMode of ["plan", "default"] as const) {
           for (const reasoningEffort of [undefined, "high"] as const) {
-            const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+            const params = yield* CodexAdapter.buildCodexTurnStartParams({
               nativeThreadId: "native-mode-switch",
               codexInput: [{ type: "text", text: "test" }],
               runtimePolicy: { runtimeMode: "full-access", interactionMode, cwd: null },
@@ -214,7 +214,7 @@ describe("CodexAdapterV2 runtime policy", () => {
       const build = (
         runtimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access",
       ) =>
-        CodexAdapterV2.buildCodexTurnStartParams({
+        CodexAdapter.buildCodexTurnStartParams({
           nativeThreadId: `native-${runtimeMode}`,
           codexInput: [{ type: "text", text: "test" }],
           runtimePolicy: {
@@ -263,7 +263,7 @@ describe("CodexAdapterV2 runtime policy", () => {
         extraRoots: ["/work/api"],
       };
       const build = (runtimeMode: "approval-required" | "auto-accept-edits" | "full-access") =>
-        CodexAdapterV2.buildCodexTurnStartParams({
+        CodexAdapter.buildCodexTurnStartParams({
           nativeThreadId: `native-workspace-${runtimeMode}`,
           codexInput: [{ type: "text", text: "test" }],
           runtimePolicy: { runtimeMode, interactionMode: "default", cwd: "/work/app", workspace },
@@ -292,7 +292,7 @@ describe("CodexAdapterV2 runtime policy", () => {
       const policy = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;
       const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
       const appContext = [{ key: "mcp_app_todos_list_todos_item-1", text: "Filtered to overdue" }];
-      const alone = yield* CodexAdapterV2.buildCodexTurnStartParams({
+      const alone = yield* CodexAdapter.buildCodexTurnStartParams({
         nativeThreadId: "native-app-context",
         codexInput: [{ type: "text", text: "what's on my list?" }],
         runtimePolicy: policy,
@@ -302,7 +302,7 @@ describe("CodexAdapterV2 runtime policy", () => {
       assert.deepEqual(alone.additionalContext, {
         "mcp_app_todos_list_todos_item-1": { kind: "untrusted", value: "Filtered to overdue" },
       });
-      const withT3 = yield* CodexAdapterV2.buildCodexTurnStartParams({
+      const withT3 = yield* CodexAdapter.buildCodexTurnStartParams({
         nativeThreadId: "native-app-context",
         codexInput: [{ type: "text", text: "what's on my list?" }],
         runtimePolicy: policy,
@@ -319,7 +319,7 @@ describe("CodexAdapterV2 runtime policy", () => {
   );
 });
 
-describe("CodexAdapterV2 native protocol logging", () => {
+describe("CodexAdapter native protocol logging", () => {
   it.effect("logs decoded app-server frames once with credentials redacted", () =>
     Effect.gen(function* () {
       const writes: Array<{
@@ -336,7 +336,7 @@ describe("CodexAdapterV2 native protocol logging", () => {
       };
       const threadId = ThreadId.make("thread-1");
       const providerSessionId = ProviderSessionId.make("provider-session-1");
-      const protocolLogger = CodexAdapterV2.makeCodexAppServerProtocolLogger({
+      const protocolLogger = CodexAdapter.makeCodexAppServerProtocolLogger({
         nativeEventLogger: logger,
         providerSessionId,
       });
@@ -436,20 +436,20 @@ describe("CodexAdapterV2 native protocol logging", () => {
   );
 });
 
-describe("CodexAdapterV2 rollback mapping", () => {
+describe("CodexAdapter rollback mapping", () => {
   it.effect("derives native rollback count from durable provider turns", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const providerThreadId = ProviderThreadId.make("provider-thread-codex-rollback");
       const providerThread: OrchestrationV2ProviderThread = {
         id: providerThreadId,
-        driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+        driver: CodexAdapter.CODEX_DRIVER_KIND,
         providerInstanceId: ProviderInstanceId.make("codex"),
         providerSessionId: ProviderSessionId.make("provider-session-codex-rollback"),
         appThreadId: ThreadId.make("thread-codex-rollback"),
         ownerNodeId: null,
         nativeThreadRef: {
-          driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+          driver: CodexAdapter.CODEX_DRIVER_KIND,
           nativeId: "native-thread-codex-rollback",
           strength: "strong",
         },
@@ -472,7 +472,7 @@ describe("CodexAdapterV2 rollback mapping", () => {
         nodeId: NodeId.make(`node-${id}`),
         runAttemptId: RunAttemptId.make(`run-attempt-${id}`),
         nativeTurnRef: {
-          driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+          driver: CodexAdapter.CODEX_DRIVER_KIND,
           nativeId: `native-${id}`,
           strength: "strong",
         },
@@ -490,7 +490,7 @@ describe("CodexAdapterV2 rollback mapping", () => {
         nativeTurnRef: null,
       };
 
-      const numTurns = yield* CodexAdapterV2.resolveCodexRollbackTurnCount({
+      const numTurns = yield* CodexAdapter.resolveCodexRollbackTurnCount({
         providerThread,
         target: {
           type: "provider_turn",
@@ -506,17 +506,17 @@ describe("CodexAdapterV2 rollback mapping", () => {
   );
 });
 
-describe("CodexAdapterV2 fork boundary", () => {
+describe("CodexAdapter fork boundary", () => {
   const providerThreadId = ProviderThreadId.make("provider-thread-codex-fork-boundary");
   const makeProviderThread = (now: DateTime.Utc): OrchestrationV2ProviderThread => ({
     id: providerThreadId,
-    driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+    driver: CodexAdapter.CODEX_DRIVER_KIND,
     providerInstanceId: ProviderInstanceId.make("codex"),
     providerSessionId: ProviderSessionId.make("provider-session-codex-fork-boundary"),
     appThreadId: ThreadId.make("thread-codex-fork-boundary"),
     ownerNodeId: null,
     nativeThreadRef: {
-      driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+      driver: CodexAdapter.CODEX_DRIVER_KIND,
       nativeId: "native-thread-codex-fork-boundary",
       strength: "strong",
     },
@@ -541,8 +541,8 @@ describe("CodexAdapterV2 fork boundary", () => {
     runAttemptId: RunAttemptId.make(`run-attempt-${id}`),
     nativeTurnRef:
       nativeId === null
-        ? { driver: CodexAdapterV2.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
-        : { driver: CodexAdapterV2.CODEX_DRIVER_KIND, nativeId, strength: "strong" },
+        ? { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
+        : { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId, strength: "strong" },
     ordinal,
     status: "completed",
     startedAt: now,
@@ -555,7 +555,7 @@ describe("CodexAdapterV2 fork boundary", () => {
       const firstTurn = makeProviderTurn("provider-turn-first", 1, "native-turn-first", now);
       const secondTurn = makeProviderTurn("provider-turn-second", 2, "native-turn-second", now);
 
-      const boundary = yield* CodexAdapterV2.resolveCodexForkBoundary({
+      const boundary = yield* CodexAdapter.resolveCodexForkBoundary({
         sourceProviderThread: makeProviderThread(now),
         sourceProviderTurns: [firstTurn, secondTurn],
         providerTurnId: firstTurn.id,
@@ -575,7 +575,7 @@ describe("CodexAdapterV2 fork boundary", () => {
       const firstTurn = makeProviderTurn("provider-turn-first", 1, null, now);
       const secondTurn = makeProviderTurn("provider-turn-second", 2, "native-turn-second", now);
 
-      const boundary = yield* CodexAdapterV2.resolveCodexForkBoundary({
+      const boundary = yield* CodexAdapter.resolveCodexForkBoundary({
         sourceProviderThread: makeProviderThread(now),
         sourceProviderTurns: [firstTurn, secondTurn],
         providerTurnId: firstTurn.id,
@@ -591,10 +591,10 @@ const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 const CHATGPT_SHARING_LIMIT_MESSAGE =
   "stream disconnected before completion: The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
 const CODEX_TEST_MODEL_SELECTION = {
-  instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+  instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
   model: "gpt-5.4",
 } satisfies ModelSelection;
-const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: "/workspace",
@@ -618,8 +618,8 @@ const makeSourceTurn = (input: {
   runAttemptId: RunAttemptId.make(`run-attempt-${input.id}`),
   nativeTurnRef:
     input.nativeId === null
-      ? { driver: CodexAdapterV2.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
-      : { driver: CodexAdapterV2.CODEX_DRIVER_KIND, nativeId: input.nativeId, strength: "strong" },
+      ? { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
+      : { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId: input.nativeId, strength: "strong" },
   ordinal: input.ordinal,
   status: "completed",
   startedAt: input.now,
@@ -632,22 +632,22 @@ const assistantMessages = (harness: AdapterHarness.AdapterHarness) =>
 const deriveCodexTurnId = (nativeTurnId: string) =>
   Effect.map(IdAllocator.IdAllocatorV2, (allocator) =>
     allocator.derive.providerTurn({
-      driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+      driver: CodexAdapter.CODEX_DRIVER_KIND,
       nativeTurnId,
     }),
   );
 
-const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(function* (
+const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(function* (
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
-    readonly compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"];
-    readonly onUsageLimits?: CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"];
-    readonly models?: CodexAdapterV2.CodexAdapterV2Options["models"];
+    readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
+    readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
+    readonly models?: CodexAdapter.CodexAdapterOptions["models"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
     readonly backgroundCompaction?: Effect.Effect<boolean>;
     readonly attachmentsDir?: string;
-    readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
+    readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly ensureThread?: boolean;
   } = {},
 ) {
@@ -663,8 +663,8 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
   const serverConfig = options.attachmentsDir
     ? { ...baseServerConfig, attachmentsDir: options.attachmentsDir }
     : baseServerConfig;
-  const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-    instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+  const adapter = yield* CodexAdapter.makeCodexAdapter({
+    instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
     environment: {},
     clientFactory: { open: () => Effect.succeed(fake.client) },
@@ -719,7 +719,7 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
   };
 });
 
-describe("CodexAdapterV2 session lifecycle & initialize", () => {
+describe("CodexAdapter session lifecycle & initialize", () => {
   it.effect("retires the shared session when the idle app-server process exits", () =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({
@@ -791,7 +791,7 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
           Effect.succeed(
             resolveProviderCompatibility(
               ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-              CodexAdapterV2.CODEX_DRIVER_KIND,
+              CodexAdapter.CODEX_DRIVER_KIND,
               version,
             ),
           ),
@@ -894,7 +894,7 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
   );
 });
 
-describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
+describe("CodexAdapter model, approvals, MCP & steering", () => {
   // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
   it.effect("records the model Codex resumed the thread on over an older settings update", () =>
     Effect.gen(function* () {
@@ -1387,7 +1387,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
     "delivers native history with %s app-server protocol",
     (response) =>
       Effect.gen(function* () {
-        const history: ProviderAdapter.ProviderAdapterV2HistoricalContext = {
+        const history: ProviderAdapter.ProviderAdapterHistoricalContext = {
           context: "Historical conversation",
           messages: (["user", "assistant"] as const).map((role) => ({
             role,
@@ -1710,7 +1710,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
       const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
       assert.deepEqual(suggestion, {
         type: "prompt_suggestion.updated",
-        driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+        driver: CodexAdapter.CODEX_DRIVER_KIND,
         threadId: thread.threadId,
         runId: first.runId,
         text: "add tests for subtract",
@@ -1724,7 +1724,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
       assert.lengthOf(sampleRequests, 1);
       assert.equal(
         (sampleRequests[0]?.params as { readonly prompt?: string })?.prompt,
-        CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+        CodexAdapter.CODEX_PROMPT_SUGGESTION_PROMPT,
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
@@ -2039,7 +2039,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
   );
 });
 
-describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () => {
+describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => {
   it.effect.each([
     { userAgent: "T3 Code/0.156.1", restores: true },
     { userAgent: "T3 Code/0.171.0", restores: false },
@@ -2785,7 +2785,7 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
   );
 });
 
-describe("CodexAdapterV2 retries, failure classification, reasoning & media", () => {
+describe("CodexAdapter retries, failure classification, reasoning & media", () => {
   const capacityError = {
     message: "Selected model is at capacity. Please try a different model.",
     codexErrorInfo: "serverOverloaded",
@@ -3958,7 +3958,7 @@ describe("CodexAdapterV2 retries, failure classification, reasoning & media", ()
   );
 });
 
-describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () => {
+describe("CodexAdapter background commands, Stop containment & MCP apps", () => {
   const BG_COMMAND = "sleep 20 && echo CODEX_BG_WAKE_DONE";
 
   it.effect("marks a background command with completionWake and wakes when it finishes", () =>
@@ -4779,7 +4779,7 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
   );
 });
 
-describe("CodexAdapterV2 subagents, rollback, fork & unconfirmed Stop", () => {
+describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
   const childThreadId = "native-child-thread";
 
   it.effect(
@@ -5463,7 +5463,7 @@ describe("CodexAdapterV2 subagents, rollback, fork & unconfirmed Stop", () => {
         makeSourceTurn({ ...t, providerThreadId: thread.currentProviderThread().id, now }),
       );
       const targetTurn = providerThreadTurns.find((t) => t.id === target);
-      const rollbackTarget: ProviderAdapter.ProviderAdapterV2RollbackTarget =
+      const rollbackTarget: ProviderAdapter.ProviderAdapterRollbackTarget =
         targetTurn === undefined
           ? { type: "thread_start", checkpointId: CheckpointId.make("cp-rewind"), appRunOrdinal: 0 }
           : {
@@ -5533,7 +5533,7 @@ describe("CodexAdapterV2 subagents, rollback, fork & unconfirmed Stop", () => {
   );
 });
 
-describe("CodexAdapterV2 native goals", () => {
+describe("CodexAdapter native goals", () => {
   const objective = "Ship the feature";
   const codexGoal = (threadId: string, status: string, tokensUsed = 0) => ({
     threadId,
@@ -6200,7 +6200,7 @@ describe("CodexAdapterV2 native goals", () => {
   );
 });
 
-describe("CodexAdapterV2 file-change approval paths", () => {
+describe("CodexAdapter file-change approval paths", () => {
   type FileUpdateChange = CodexSchema.V2ItemStartedNotification__FileUpdateChange;
   const addA: FileUpdateChange = { path: "/w/a.ts", kind: { type: "add" }, diff: "export {};" };
   const updateB: FileUpdateChange = {

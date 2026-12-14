@@ -16,7 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
-import * as CodexAdapterV2 from "../Adapters/CodexAdapterV2.ts";
+import * as CodexAdapter from "../Adapters/CodexAdapter.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 /** A turn the adapter was asked to run: its thread and the text the provider got. */
@@ -48,11 +48,11 @@ export const makeCapturingCodexAdapter = (
   ({
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexAdapterV2.CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexAdapter.CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
-        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const now = yield* DateTime.now;
         const providerSession: OrchestrationV2ProviderSession = {
           id: sessionInput.providerSessionId,
@@ -61,17 +61,17 @@ export const makeCapturingCodexAdapter = (
           status: "ready",
           cwd: sessionInput.runtimePolicy.cwd ?? process.cwd(),
           model: options.modelSelection.model,
-          capabilities: CodexAdapterV2.CodexProviderCapabilitiesV2,
+          capabilities: CodexAdapter.CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
         };
         const providerTurnUpdate = (
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           status: "running" | "completed",
           startedAt: DateTime.Utc,
           completedAt: DateTime.Utc | null,
-        ): ProviderAdapter.ProviderAdapterV2Event => ({
+        ): ProviderAdapter.ProviderAdapterEvent => ({
           type: "provider_turn.updated",
           driver,
           providerTurn: {
@@ -90,7 +90,7 @@ export const makeCapturingCodexAdapter = (
             completedAt,
           },
         });
-        const finishTurn = (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+        const finishTurn = (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
           Effect.gen(function* () {
             const eventTime = yield* DateTime.now;
             const providerTurnId = ProviderTurnId.make(
@@ -136,7 +136,7 @@ export const makeCapturingCodexAdapter = (
                 failure: null,
                 threadDisposition: "reusable",
               },
-            ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>);
+            ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>);
           });
         return {
           instanceId,
@@ -203,4 +203,4 @@ export const makeCapturingCodexAdapter = (
           forkThread: () => unimplemented("forkThread unused in this test"),
         };
       }),
-  }) satisfies ProviderAdapter.ProviderAdapterV2["Service"];
+  }) satisfies ProviderAdapter.ProviderAdapter["Service"];

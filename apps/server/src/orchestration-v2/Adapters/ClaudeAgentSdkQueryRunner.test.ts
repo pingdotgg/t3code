@@ -32,7 +32,7 @@ import {
   makeClaudeDescendantPoll,
   selectMarkedMacOsDescendants,
   spawnClaudeProcessGroup,
-} from "./ClaudeAdapterV2.ts";
+} from "./ClaudeAdapter.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 

@@ -7,7 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { OpenCodeAdapterV2Driver, OpenCodeDriver } from "@t3tools/provider-opencode/server";
+import { OpenCodeAdapterDriver, OpenCodeDriver } from "@t3tools/provider-opencode/server";
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -424,7 +424,7 @@ function layerOpenCodeReplayRuntime(transcript: OpenCodeSdkReplayTranscript) {
 
 function layerOpenCodeProviderAdapterRegistryReplay(transcript: OpenCodeSdkReplayTranscript) {
   return ProviderAdapterRegistry.layerFromAdaptersEffect(
-    OpenCodeAdapterV2Driver.create({
+    OpenCodeAdapterDriver.create({
       instanceId: OPENCODE_DEFAULT_INSTANCE_ID,
       environment: [],
       displayName: undefined,

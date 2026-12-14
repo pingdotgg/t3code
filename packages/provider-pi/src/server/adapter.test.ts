@@ -58,7 +58,7 @@ import {
   at,
   makeFakeChildHandle,
   makeFakePi,
-  makePiAdapter,
+  makeFakePiAdapter,
   makeSessionTreeFake,
   pi,
   piRef,
@@ -137,7 +137,7 @@ const piTurn = (
 const turnCheckpoint = (
   providerTurn: OrchestrationV2ProviderTurn,
   checkpointId = `checkpoint-${providerTurn.ordinal}`,
-): ProviderAdapter.ProviderAdapterV2RollbackTarget => ({
+): ProviderAdapter.ProviderAdapterRollbackTarget => ({
   type: "provider_turn",
   checkpointId: CheckpointId.make(checkpointId),
   appRunOrdinal: providerTurn.ordinal,
@@ -155,7 +155,7 @@ const uncapturedTurns = (
   }),
 ];
 
-type EventPred = (event: ProviderAdapter.ProviderAdapterV2Event) => boolean;
+type EventPred = (event: ProviderAdapter.ProviderAdapterEvent) => boolean;
 const afterEvents = (harness: AdapterHarness.AdapterHarness): EventPred => {
   const seen = new Set(harness.events());
   return (event) => !seen.has(event);
@@ -167,7 +167,7 @@ interface OpenPiOptions {
   readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly model?: string;
   readonly modelSelection?: ModelSelection;
-  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
+  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly withOffers?: boolean;
   readonly initialNativeThreadId?: string;
   readonly backgroundCompaction?: Effect.Effect<boolean>;
@@ -179,7 +179,7 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
   const offers = options.withOffers
     ? yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>()
     : undefined;
-  const adapter = yield* makePiAdapter(fake, {
+  const adapter = yield* makeFakePiAdapter(fake, {
     ...(options.forkFake === undefined ? {} : { forkFake: options.forkFake }),
     ...(options.spawner === undefined ? {} : { spawner: options.spawner }),
     ...(offers === undefined
@@ -291,12 +291,12 @@ const wasDispatched = Effect.fn("PiTest.wasDispatched")(function* (
   return committed;
 });
 
-describe("PiAdapterV2", () => {
+describe("PiAdapter", () => {
   piTest(
     "rejects unsupported Plan mode before opening a session or starting a turn",
     Effect.gen(function* () {
       const fake = yield* makeFakePi();
-      const adapter = yield* makePiAdapter(fake);
+      const adapter = yield* makeFakePiAdapter(fake);
       const openError = yield* AdapterHarness.open(adapter, {
         threadId: THREAD_ID,
         providerSessionId: SESSION_ID,

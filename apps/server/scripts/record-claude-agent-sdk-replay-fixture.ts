@@ -8,8 +8,8 @@ import * as Schema from "effect/Schema";
 import {
   recordClaudeAgentSdkReplayTranscript,
   CLAUDE_AGENT_SDK_REPLAY_PROTOCOL,
-} from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts";
-import { claudeRuntimeQueryPolicyForRuntimePolicy } from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
+import { claudeRuntimeQueryPolicyForRuntimePolicy } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import type { RuntimeMode } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { RuntimePolicyV2Override } from "../src/orchestration-v2/RuntimePolicy.ts";
@@ -423,8 +423,8 @@ function runtimePolicyForRecording(input: {
   readonly cwd: string;
   readonly runtimeMode?: RuntimeMode;
   readonly override?: RuntimePolicyV2Override;
-}): ProviderAdapter.ProviderAdapterV2RuntimePolicy {
-  return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+}): ProviderAdapter.ProviderAdapterRuntimePolicy {
+  return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: input.runtimeMode ?? "full-access",
     interactionMode: "default",
     cwd: input.override?.cwd ?? input.cwd,

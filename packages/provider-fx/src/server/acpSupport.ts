@@ -123,7 +123,7 @@ export function fxToolCallWasCancelled(payload: unknown): boolean {
  * never launches a mode that performs writes the policy meant to confine.
  */
 export function fxSessionModeForPolicy(
-  policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
 ): "ask" | "auto" | typeof FX_FULL_ACCESS_MODE_ID {
   if (policy.approvalPolicy !== undefined || policy.sandboxPolicy !== undefined) return "ask";
   switch (policy.runtimeMode) {
@@ -141,7 +141,7 @@ export function fxSessionModeForPolicy(
  * prompt reaches the user. Full access answers by the shared ACP policy.
  */
 export function fxPermissionDisposition(
-  policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
   switch (fxSessionModeForPolicy(policy)) {

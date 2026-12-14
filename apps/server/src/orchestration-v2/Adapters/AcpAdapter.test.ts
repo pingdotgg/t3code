@@ -23,16 +23,16 @@ import {
 } from "@t3tools/provider-acp/server/sessionConfig";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
-  AcpProviderCapabilitiesV2,
-  type AcpAdapterV2ExtensionContext,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2Options,
+  AcpProviderCapabilities,
+  type AcpAdapterExtensionContext,
+  type AcpAdapterFlavor,
+  type AcpAdapterOptions,
   type AcpPromptBackgroundActivity,
   acpPerTurnPromptUsage,
   acpPostSettleWakeEvidence,
   acpScopedNativeId,
   acpToolCallDiffPatch,
-  makeAcpAdapterV2,
+  makeAcpAdapter,
 } from "@t3tools/provider-acp/server/adapter";
 import {
   acpRequestError,
@@ -78,7 +78,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
+import { makeTurnInput } from "./AcpAdapter.testkit.ts";
 import {
   antigravityApprovalPresentation,
   normalizeAntigravityToolCall,
@@ -288,7 +288,7 @@ const setMcpSession = Effect.fn("setMcpSession")(function* (opts: {
   });
 });
 
-const devinFlavor: Partial<AcpAdapterV2Flavor> = {
+const devinFlavor: Partial<AcpAdapterFlavor> = {
   normalizeSessionUpdate: normalizeDevinSessionUpdate,
   normalizeToolCall: normalizeDevinToolCall,
   extractSubagentUpdate: extractDevinSubagentUpdate,
@@ -327,9 +327,9 @@ interface OpenAcpOptions {
   readonly interactionMode?: "default" | "plan";
   readonly modelSelection?: ModelSelection;
   readonly initialNativeThreadId?: string;
-  readonly clientTerminals?: AcpAdapterV2Options["clientTerminals"];
-  readonly flavor?: Partial<AcpAdapterV2Flavor>;
-  readonly testHooks?: AcpAdapterV2Options["testHooks"];
+  readonly clientTerminals?: AcpAdapterOptions["clientTerminals"];
+  readonly flavor?: Partial<AcpAdapterFlavor>;
+  readonly testHooks?: AcpAdapterOptions["testHooks"];
   readonly continuation?: boolean;
   readonly ensureThread?: boolean;
   readonly runtime?:
@@ -347,7 +347,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
   let closedRuntimes = 0;
   let spawnCount = 0;
 
-  const adapter = yield* makeAcpAdapterV2({
+  const adapter = yield* makeAcpAdapter({
     instanceId,
     selfInvocation,
     ...(options.clientTerminals === undefined ? {} : { clientTerminals: options.clientTerminals }),
@@ -357,7 +357,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
       : {}),
     flavor: {
       driver: ACP_TEST_DRIVER,
-      capabilities: AcpProviderCapabilitiesV2,
+      capabilities: AcpProviderCapabilities,
       ...options.flavor,
       makeRuntime: (runtimeInput) =>
         Effect.gen(function* () {
@@ -385,7 +385,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     },
   });
 
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: options.runtimeMode ?? "full-access",
     interactionMode: options.interactionMode ?? "default",
     cwd: options.cwd ?? process.cwd(),
@@ -543,7 +543,7 @@ describe("acpToolCallDiffPatch", () => {
   });
 });
 
-describe("AcpAdapterV2", () => {
+describe("AcpAdapter", () => {
   it.effect("reports per-turn usage unavailable on a continuation turn that never prompts", () =>
     Effect.gen(function* () {
       let promptOrdinal = 0;
@@ -3016,8 +3016,8 @@ describe("AcpAdapterV2", () => {
   const openInactivityHarness = Effect.fn("openInactivityHarness")(function* (
     opts: {
       readonly runtimeMode?: RuntimeMode;
-      readonly watchPromptOutcome?: AcpAdapterV2Flavor["watchPromptOutcome"];
-      readonly readPromptBackgroundActivity?: AcpAdapterV2Flavor["readPromptBackgroundActivity"];
+      readonly watchPromptOutcome?: AcpAdapterFlavor["watchPromptOutcome"];
+      readonly readPromptBackgroundActivity?: AcpAdapterFlavor["readPromptBackgroundActivity"];
       readonly unsettledReplyVerifyGrace?: Duration.Input;
       readonly followAgentWorkState?: boolean;
       readonly runtime?: OpenAcpOptions["runtime"];
@@ -3824,12 +3824,12 @@ describe("AcpAdapterV2", () => {
       const closeCalled = yield* Deferred.make<void>();
       let runtimeClosed = false;
       const instanceId = ProviderInstanceId.make("acp-unanswered-close");
-      const adapter = yield* makeAcpAdapterV2({
+      const adapter = yield* makeAcpAdapter({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         flavor: {
           driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
+          capabilities: AcpProviderCapabilities,
           makeRuntime: (input) =>
             Effect.gen(function* () {
               const fake = yield* makeFakeAcpRuntime({
@@ -3854,7 +3854,7 @@ describe("AcpAdapterV2", () => {
           threadId: ThreadId.make("thread-acp-unanswered-close"),
           providerSessionId: ProviderSessionId.make("provider-session-acp-unanswered-close"),
           modelSelection: { instanceId, model: "default" },
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             runtimeMode: "full-access",
             interactionMode: "default",
             cwd: process.cwd(),
@@ -4076,7 +4076,7 @@ describe("AcpAdapterV2", () => {
           Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>
         >();
       const callbacks = yield* Queue.unbounded<void>();
-      let reportForegroundWork: AcpAdapterV2ExtensionContext["reportForegroundWork"] | undefined;
+      let reportForegroundWork: AcpAdapterExtensionContext["reportForegroundWork"] | undefined;
       const acp = yield* openAcpHarness({
         flavor: {
           registerExtensions: (ctx) =>
@@ -4358,7 +4358,7 @@ describe("AcpAdapterV2", () => {
     (taskB) =>
       Effect.gen(function* () {
         const promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
-        let applyMutation: AcpAdapterV2ExtensionContext["applyBackgroundTaskMutation"] | undefined;
+        let applyMutation: AcpAdapterExtensionContext["applyBackgroundTaskMutation"] | undefined;
         const acp = yield* openAcpHarness({
           continuation: true,
           flavor: {
@@ -4423,7 +4423,7 @@ describe("AcpAdapterV2", () => {
       Effect.gen(function* () {
         const gates: Array<Deferred.Deferred<EffectAcpSchema.PromptResponse>> = [];
         const started = yield* Queue.unbounded<void>();
-        let applyMutation: AcpAdapterV2ExtensionContext["applyBackgroundTaskMutation"] | undefined;
+        let applyMutation: AcpAdapterExtensionContext["applyBackgroundTaskMutation"] | undefined;
         const acp = yield* openAcpHarness({
           continuation: true,
           flavor: {
@@ -4887,8 +4887,8 @@ describe("AcpAdapterV2", () => {
         const acp = yield* openAcpHarness({
           flavor: {
             capabilities: {
-              ...AcpProviderCapabilitiesV2,
-              turns: { ...AcpProviderCapabilitiesV2.turns, supportsActiveSteering: true },
+              ...AcpProviderCapabilities,
+              turns: { ...AcpProviderCapabilities.turns, supportsActiveSteering: true },
             },
             steering: {
               send: (_r, _s, text) =>

@@ -22,7 +22,7 @@ import * as Layer from "effect/Layer";
 import {
   OPENCODE2_HTTP_PROTOCOL,
   OpenCode2OrchestratorReplayHarness,
-} from "./Adapters/OpenCode2AdapterV2.testkit.ts";
+} from "./Adapters/OpenCode2Adapter.testkit.ts";
 import { OPENCODE_PROVIDER } from "@t3tools/provider-opencode/testing";
 import { provideDeterministicTestRuntime } from "./testkit/DeterministicRuntime.ts";
 import type { OrchestratorV2ScenarioStep } from "./testkit/OrchestratorScenario.ts";
