@@ -475,24 +475,14 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       });
     }
   }
-  const freshestHttpQuota = new Map<
-    string,
-    {
-      readonly checkedAt: string;
-      readonly quotaAccount: NonNullable<UsageLimitSourceSnapshot["quotaAccounts"]>[number];
-    }
-  >();
+  const freshestHttpSources = new Map<string, UsageLimitSourceSnapshot>();
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      if (source.kind !== "http" || !source.quotaAccounts?.length) continue;
+      if (source.kind !== "http" || source.quotaAccounts === undefined) continue;
       const hub = hubIdentity(environmentId, source);
-      for (const quotaAccount of source.quotaAccounts) {
-        if (quotaAccount.windows.length === 0) continue;
-        const key = `${hub}:${quotaAccount.id}`;
-        const previous = freshestHttpQuota.get(key);
-        if (!previous || Date.parse(source.checkedAt) > Date.parse(previous.checkedAt)) {
-          freshestHttpQuota.set(key, { checkedAt: source.checkedAt, quotaAccount });
-        }
+      const previous = freshestHttpSources.get(hub);
+      if (!previous || Date.parse(source.checkedAt) > Date.parse(previous.checkedAt)) {
+        freshestHttpSources.set(hub, source);
       }
     }
   }
@@ -506,23 +496,31 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     );
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       const sourceLabel = labelEnvironment ? `${envLabel} · ${source.label}` : source.label;
-      if (source.kind === "http" && source.quotaAccounts?.length) {
+      if (source.kind === "http") {
         const hub = hubIdentity(environmentId, source);
-        for (const quotaAccount of source.quotaAccounts) {
-          if (!quotaAccount.providerInstanceId) continue;
+        const latestSource = freshestHttpSources.get(hub);
+        for (const quotaAccount of latestSource?.quotaAccounts ?? []) {
+          if (
+            !latestSource ||
+            !quotaAccount.providerInstanceId ||
+            quotaAccount.windows.length === 0
+          ) {
+            continue;
+          }
           const provider = enabledProvidersById.get(quotaAccount.providerInstanceId);
           // Native limits win when emitted; unavailable native probes fall through to HTTP quota.
           if (!provider || nativeEmitted.has(`${environmentId}:${provider.instanceId}`)) {
             continue;
           }
-          const key = `${hub}:${quotaAccount.id}`;
-          const latest = freshestHttpQuota.get(key);
-          if (!latest) continue;
-          const displayName =
-            provider.displayName?.trim() || latest.quotaAccount.label.trim() || null;
-          const quotaLabel = latest.quotaAccount.label.trim();
-          merge(resolveKey(nativeReport(provider)) ?? key, {
-            key,
+          const resolved = resolveKey(nativeReport(provider));
+          const sharedKey = `${hub}:${quotaAccount.id}`;
+          const publicKey = resolved
+            ? `${environmentId}:${provider.instanceId}:${quotaAccount.id}`
+            : sharedKey;
+          const displayName = provider.displayName?.trim() || quotaAccount.label.trim() || null;
+          const quotaLabel = quotaAccount.label.trim();
+          merge(resolved ?? sharedKey, {
+            key: publicKey,
             driver: provider.driver,
             displayName,
             iconUrl: provider.iconUrl,
@@ -535,8 +533,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
             sourceLabel: null,
             redeem: null,
             limits: withOrderedWindows(provider.driver, {
-              checkedAt: latest.checkedAt,
-              windows: latest.quotaAccount.windows,
+              checkedAt: latestSource.checkedAt,
+              windows: quotaAccount.windows,
             }),
           });
         }
