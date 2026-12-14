@@ -223,10 +223,10 @@ export const CommitDialog = CommitDialogDef.make({
                         .class("text-muted-foreground")
                         .children(m(msg({ context: "git branch" })`Branch`)),
                       h.span
-                        .class("flex items-center justify-between gap-2")
+                        .class("flex min-w-0 items-center justify-between gap-2")
                         .children(
                           h.span
-                            .class("font-medium")
+                            .class("min-w-0 font-medium wrap-anywhere")
                             .children(props.branch ?? m(msg("(detached HEAD)"))),
                           props.isDefaultBranch
                             ? h.span
