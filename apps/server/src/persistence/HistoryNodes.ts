@@ -1,7 +1,7 @@
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 import {
@@ -70,7 +70,7 @@ export const verifyHistoryNodes: HistoryBlockHandler = Effect.fn("HistoryNodes.v
     WHERE n.block_id = ${block.blockId}
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes WHERE node_id = n.node_id)
     ORDER BY n.row_index
-  `;
+  `.pipe(Effect.provideService(SqlClient.SafeIntegers, false));
     if (
       keys.length !== block.rows.length ||
       !keys.every((key, i) => key.row_index === i && matches(block, key, block.rows[i]))
@@ -102,7 +102,9 @@ export const restoreNodeForWrite = Effect.fn("HistoryNodes.restoreForWrite")(fun
 ) {
   const [key] = yield* sql<{
     block_id: number;
-  }>`SELECT block_id FROM history_nodes WHERE node_id = ${nodeId}`;
+  }>`SELECT block_id FROM history_nodes WHERE node_id = ${nodeId}`.pipe(
+    Effect.provideService(SqlClient.SafeIntegers, false),
+  );
   if (key) yield* restoreHistoryBlock(sql, "nodes", key.block_id, restoreHistoryNodes);
 });
 
@@ -190,41 +192,41 @@ const eligible = (sql: SqlClient.SqlClient, cutoff: string) => sql`
 `;
 
 const eligibleLeaf = (sql: SqlClient.SqlClient, run: Run, cutoff: string) => sql`
-      thread_id = ${run.thread_id} AND run_id = ${run.run_id}
-        AND kind IN ('tool_call','reasoning','assistant_message')
-        AND status IN ('completed','interrupted','failed','cancelled','rolled_back')
-        AND julianday(completed_at) <= julianday(${cutoff})
-        AND node_id <> root_node_id
-        AND octet_length(payload_json) < ${MAX_HISTORY_BLOCK_BYTES}
-        AND CASE WHEN json_valid(payload_json) THEN
-          json_extract(payload_json, '$.id') = node_id
-          AND json_extract(payload_json, '$.threadId') = thread_id
-          AND json_extract(payload_json, '$.runId') = run_id
-          AND json_extract(payload_json, '$.rootNodeId') = root_node_id
-          AND json_extract(payload_json, '$.parentNodeId') IS parent_node_id
-          AND json_extract(payload_json, '$.status') = status
-          AND json_extract(payload_json, '$.kind') = kind
-          AND NOT EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
-            WHERE turn.provider_turn_id = json_extract(node.payload_json, '$.providerTurnId')
-              AND turn.status IN ('pending','starting','running','waiting')
-          )
-        END
-        AND node_id NOT IN (
-          SELECT parent_node_id FROM orchestration_v2_projection_nodes
-          WHERE thread_id = ${run.thread_id} AND run_id = ${run.run_id} AND parent_node_id IS NOT NULL
-          UNION ALL
-          SELECT parent_node_id FROM orchestration_v2_projection_nodes INDEXED BY orchestration_v2_projection_nodes_live_idx
-          WHERE thread_id = ${run.thread_id} AND status IN ('pending','starting','running','waiting')
-            AND parent_node_id IS NOT NULL
-          UNION ALL
-          SELECT parent_node_id FROM history_blocks JOIN history_node_groups USING(block_id)
-          WHERE thread_id = ${run.thread_id} AND family = 'nodes' AND run_id = ${run.run_id}
-            AND parent_node_id IS NOT NULL
-        )
-        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads WHERE owner_node_id = node.node_id)
-        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents WHERE parent_node_id = node.node_id)
-        AND ${sql.and(columns.map((name) => sql`typeof(${sql(name)}) IN ('text','null')`))}
+  thread_id = ${run.thread_id} AND run_id = ${run.run_id}
+    AND kind IN ('tool_call','reasoning','assistant_message')
+    AND status IN ('completed','interrupted','failed','cancelled','rolled_back')
+    AND julianday(completed_at) <= julianday(${cutoff})
+    AND node_id <> root_node_id
+    AND octet_length(payload_json) < ${MAX_HISTORY_BLOCK_BYTES}
+    AND CASE WHEN json_valid(payload_json) THEN
+      json_extract(payload_json, '$.id') = node_id
+      AND json_extract(payload_json, '$.threadId') = thread_id
+      AND json_extract(payload_json, '$.runId') = run_id
+      AND json_extract(payload_json, '$.rootNodeId') = root_node_id
+      AND json_extract(payload_json, '$.parentNodeId') IS parent_node_id
+      AND json_extract(payload_json, '$.status') = status
+      AND json_extract(payload_json, '$.kind') = kind
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
+        WHERE turn.provider_turn_id = json_extract(node.payload_json, '$.providerTurnId')
+          AND turn.status IN ('pending','starting','running','waiting')
+      )
+    END
+    AND node_id NOT IN (
+      SELECT parent_node_id FROM orchestration_v2_projection_nodes
+      WHERE thread_id = ${run.thread_id} AND run_id = ${run.run_id} AND parent_node_id IS NOT NULL
+      UNION ALL
+      SELECT parent_node_id FROM orchestration_v2_projection_nodes INDEXED BY orchestration_v2_projection_nodes_live_idx
+      WHERE thread_id = ${run.thread_id} AND status IN ('pending','starting','running','waiting')
+        AND parent_node_id IS NOT NULL
+      UNION ALL
+      SELECT parent_node_id FROM history_blocks JOIN history_node_groups USING(block_id)
+      WHERE thread_id = ${run.thread_id} AND family = 'nodes' AND run_id = ${run.run_id}
+        AND parent_node_id IS NOT NULL
+    )
+    AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads WHERE owner_node_id = node.node_id)
+    AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents WHERE parent_node_id = node.node_id)
+    AND ${sql.and(columns.map((name) => sql`typeof(${sql(name)}) IN ('text','null')`))}
 `;
 
 const candidates = (sql: SqlClient.SqlClient, run: Run, cutoff: string) => {

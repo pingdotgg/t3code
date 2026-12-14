@@ -54,7 +54,8 @@ import * as Statement from "effect/sql/Statement";
 import { vi } from "vite-plus/test";
 import * as ServerSettings from "../serverSettings.ts";
 import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget.ts";
-import { packNodesStep } from "../persistence/HistoryNodes.ts";
+import { restoreHistoryBlock } from "../persistence/HistoryBlocks.ts";
+import { packNodesStep, restoreHistoryNodes } from "../persistence/HistoryNodes.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -385,6 +386,8 @@ it.effect(
       });
       yield* sql`UPDATE orchestration_v2_projection_nodes SET provider_turn_id = 'legacy'
       WHERE node_id = ${sibling.payload.id}`;
+      const ordinary = sql`SELECT * FROM orchestration_v2_projection_nodes ORDER BY node_id`;
+      const original = yield* ordinary;
       const before = yield* store.getThreadProjection(threadId);
       const page = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 1 });
       const sequence = yield* sink.latestSequence();
@@ -404,6 +407,12 @@ it.effect(
         { node_id: "leaf" },
         { node_id: "sibling" },
       ]);
+      const [block] = yield* sql<{ block_id: number }>`SELECT block_id FROM history_blocks`;
+      yield* sql
+        .withTransaction(restoreHistoryBlock(sql, "nodes", block!.block_id, restoreHistoryNodes))
+        .pipe(Effect.provideService(SqlClient.SafeIntegers, true));
+      assert.deepEqual(yield* ordinary, original);
+      assert.equal((yield* pack(now)).packedRows, 2);
       const repeat = { ...leaf, id: EventId.make("repeat") };
       assert.deepEqual(yield* sink.write({ events: [repeat], skipUnchangedNode: true }), []);
       assert.deepEqual(
