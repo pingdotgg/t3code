@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { compactedToolOutput } from "./compactedToolOutput.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
 const PAGE_SIZE = 32;
@@ -106,11 +107,19 @@ export const expireToolOutputs = Effect.fn("ProjectionMaintenance.expireToolOutp
     SELECT COALESCE(MAX(rowid), 0) AS last FROM orchestration_v2_projection_threads
   `.pipe(NodeSqliteClient.readOnly);
   const lastThread = bound!.last;
-  const threads = yield* sql<{ rowid: number; thread_id: string }>`
-    SELECT thread.rowid, thread.thread_id
+  const threads = yield* sql<{ rowid: number; thread_id: string; idle: number }>`
+    SELECT thread.rowid, thread.thread_id, (${idle}) AS idle
     FROM orchestration_v2_projection_threads AS thread
     WHERE thread.rowid > ${afterThread} AND thread.rowid <= ${lastThread}
-      AND thread.deleted_at IS NULL AND json_valid(thread.payload_json) AND ${idle}
+      AND thread.deleted_at IS NULL AND json_valid(thread.payload_json)
+      AND (${idle} OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_turn_items AS boundary
+        WHERE boundary.thread_id = thread.thread_id
+          AND boundary.type = 'compaction' AND boundary.status = 'completed'
+          AND boundary.provider_thread_id = thread.active_provider_thread_id
+          AND json_valid(boundary.payload_json)
+          AND json_type(boundary.payload_json, '$.compactedNativeThreadId') = 'text'
+      ))
       AND json_extract(thread.payload_json, '$.pinnedAt') IS NULL
       AND json_extract(thread.payload_json, '$.guestShare') IS NULL
       AND ${outsideReplay}
@@ -149,7 +158,11 @@ export const expireToolOutputs = Effect.fn("ProjectionMaintenance.expireToolOutp
     ORDER BY thread.rowid LIMIT ${THREAD_LIMIT}
   `.pipe(NodeSqliteClient.readOnly);
   let expired = 0;
-  for (const { thread_id: threadId } of threads) {
+  for (const { thread_id: threadId, idle: isIdle } of threads) {
+    const eligible = isIdle
+      ? sql`item.updated_at <= ${cutoffIso}`
+      : yield* compactedToolOutput(threadId);
+    if (!eligible) continue;
     for (const type of ["command_execution", "dynamic_tool"]) {
       let cursor = 0;
       while (!viewers.isViewed(threadId)) {
@@ -160,7 +173,7 @@ export const expireToolOutputs = Effect.fn("ProjectionMaintenance.expireToolOutp
             INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
           WHERE item.thread_id = ${threadId} AND item.type = ${type} AND item.status = 'completed'
             AND item.rowid > ${cursor} AND item.inline_work_output = 0
-            AND item.updated_at <= ${cutoffIso} AND octet_length(item.payload_json) <= ${MAX_ITEM_BYTES}
+            AND ${eligible} AND octet_length(item.payload_json) <= ${MAX_ITEM_BYTES}
           ORDER BY item.rowid LIMIT ${PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
         if (keys.length === 0) break;

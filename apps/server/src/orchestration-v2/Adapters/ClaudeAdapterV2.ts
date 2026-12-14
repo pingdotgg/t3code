@@ -13262,14 +13262,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
               return;
             }
+            const fullBoundary =
+              message.compact_metadata.preserved_segment === undefined &&
+              message.compact_metadata.preserved_messages === undefined;
             const budget = pdfBudgets.get(context.nativeThreadId);
             if (budget !== undefined) {
               // Aggregate persisted usage cannot identify attachments in a
               // preserved segment. Retain it conservatively on partial compacts.
-              if (
-                message.compact_metadata.preserved_segment === undefined &&
-                message.compact_metadata.preserved_messages === undefined
-              ) {
+              if (fullBoundary) {
                 const compacted = budget.compacting ?? { ...budget.committed };
                 budget.committed.pages -= compacted.pages;
                 budget.committed.bytes -= compacted.bytes;
@@ -13287,6 +13287,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : undefined;
             context.compactionTokens = afterTokenCount;
             if (afterTokenCount !== undefined) yield* emitContextUsage(context, afterTokenCount);
+            // The pinned SDK defines absence of both preservation fields as a full summary.
+            // Require that protocol and the live root turn's success before trusting the boundary.
+            const version = liveQuery.claudeCodeVersion;
+            const coversPriorTurns =
+              fullBoundary &&
+              compaction.status === "completed" &&
+              message.session_id === context.nativeThreadId &&
+              Reflect.get(message, "parent_tool_use_id") == null &&
+              !input.replayed &&
+              version !== undefined &&
+              /^2\.1\.\d+$/.test(version) &&
+              compareSemverVersions(version, "2.1.321") >= 0 &&
+              (message.compact_metadata.trigger === "auto" ||
+                message.compact_metadata.trigger === "manual") &&
+              afterTokenCount !== undefined &&
+              message.compact_metadata.pre_tokens > afterTokenCount;
             yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CLAUDE_PROVIDER,
@@ -13294,6 +13310,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ...compaction,
                 status: "completed",
                 title: "Context compacted",
+                ...(coversPriorTurns ? { compactedNativeThreadId: message.session_id } : {}),
                 completedAt: compaction.completedAt ?? now,
                 updatedAt: now,
                 ...(message.compact_metadata.pre_tokens === undefined

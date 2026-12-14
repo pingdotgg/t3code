@@ -2284,6 +2284,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("compaction"),
       driver: Schema.NullOr(ProviderDriverKind),
+      /** The native session whose earlier turns were fully summarized, only when the provider confirms it. */
+      compactedNativeThreadId: Schema.optionalKey(TrimmedNonEmptyString),
       summary: Schema.optional(Schema.String),
       beforeTokenCount: Schema.optional(NonNegativeInt),
       afterTokenCount: Schema.optional(NonNegativeInt),

@@ -90,7 +90,9 @@ For T3 Connect issues, see [T3 Connect troubleshooting](./t3-connect-troubleshoo
 
 After 30 days without an open, a recorded visit or an update, T3 Code can **permanently remove** successful tool results from a thread, including existing and archived threads. It keeps the conversation, tool inputs, exit codes, failure details, inline results and attachments. For long commands it keeps a marked excerpt with the last 2,000 characters. File reads and other tool results can become unavailable.
 
-Pin a thread before the cutoff to keep its output. Cleanup skips threads in use, guest shares and source history used by forks. Opening, forking, rewinding or exporting a thread later cannot restore removed output. This cleanup affects the server's timeline. Separate provider histories, backups and previously saved copies can still contain the original output.
+Cleanup can also run before 30 days when Claude Code confirms it summarized the entire conversation. Only earlier completed turns in that same session qualify. T3 Code keeps the turn that ran compaction and any later work. A compaction that kept part of the conversation does not trigger early cleanup.
+
+Pin a thread to keep its output. Cleanup skips threads in use, guest shares and source history used by forks. Opening, forking, rewinding or exporting a thread later cannot restore removed output. This cleanup affects the server's timeline. Separate provider histories, backups and previously saved copies can still contain the original output.
 
 Older databases that still hold freed space show a **Reclaim** button in **Settings → Maintenance** when at least 1 GiB is reclaimable (pauses the server/agents during repair).
 

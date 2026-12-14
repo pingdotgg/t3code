@@ -5785,6 +5785,7 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
         });
 
         yield* h.startTurn("Continue working.");
+        yield* h.claude.emitAndWait(F.init({ claude_code_version: "2.1.346" }));
         yield* h.claude.emitAndWait(F.status("compacting"));
         yield* h.claude.emitAndWait(F.status("compacting"));
         const afterStart = yield* observeCompactions("1");
@@ -5799,6 +5800,7 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
         assert.lengthOf(afterDone, 2);
         assert.equal(afterDone[1]?.id, running.id);
         assert.equal(afterDone[1]?.status, "completed");
+        assert.notProperty(afterDone[1], "compactedNativeThreadId");
 
         yield* TestClock.adjust(1_000);
         yield* h.claude.emitAndWait(
@@ -5809,6 +5811,7 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
         assert.deepInclude(afterBoundary[2], {
           id: running.id,
           status: "completed",
+          compactedNativeThreadId: NATIVE_SESSION,
           beforeTokenCount: 1500,
           afterTokenCount: 400,
         });
@@ -5840,6 +5843,41 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
           afterTokenCount: 600,
         });
         yield* h.finishTurn("Work complete.");
+        assert.lengthOf(
+          h.harness
+            .turnItems()
+            .filter(
+              (item) => item.type === "compaction" && item.compactedNativeThreadId !== undefined,
+            ),
+          1,
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { version: "2.1.285" },
+    { version: "2.1.346", metadata: { preserved_segment: { head_uuid: "kept" } } },
+    { version: "2.1.346", metadata: { preserved_messages: { uuids: ["kept"] } } },
+    { version: "2.1.346", sessionId: "other-session" },
+  ])(
+    "does not infer full coverage from an uncertain boundary %j",
+    ({ version, metadata, sessionId }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("/compact");
+        yield* h.claude.emitAll([
+          F.init({ claude_code_version: version }),
+          F.status("compacting"),
+          F.status(null, { compactResult: "success" }),
+          F.compactBoundary(
+            { trigger: "manual", pre_tokens: 1500, post_tokens: 400, ...metadata },
+            { sessionId: sessionId ?? NATIVE_SESSION },
+          ),
+        ]);
+        yield* h.finishTurn();
+        const item = h.harness.turnItems().find((item) => item.type === "compaction");
+        assert.equal(item?.status, "completed");
+        assert.notProperty(item, "compactedNativeThreadId");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
