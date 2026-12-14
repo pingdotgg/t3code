@@ -464,6 +464,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       );
       yield* outbox.succeed({ effectId: "effect:outbox-retry-order:a-start", workerId });
       yield* outbox.succeed({ effectId: "effect:outbox-retry-order:b-title", workerId });
+      assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt()));
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 
