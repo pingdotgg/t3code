@@ -43,6 +43,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SurfaceMediaHub from "../surface/SurfaceMediaHub.ts";
 import * as ExternalBrowserGateway from "./ExternalBrowserGateway.ts";
+import * as ExternalBrowserInstaller from "./ExternalBrowserInstaller.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const threadId = ThreadId.make("thread-1");
@@ -75,6 +76,7 @@ const startGateway = Effect.fn(function* (scope: Scope.Scope) {
     ExternalBrowserGateway.layer.pipe(
       Layer.provideMerge(PreviewAutomationBroker.layer),
       Layer.provideMerge(SurfaceMediaHub.layer),
+      Layer.provide(ExternalBrowserInstaller.layer),
     ),
     scope,
   );

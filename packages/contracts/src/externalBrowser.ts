@@ -316,6 +316,11 @@ export const ExternalBrowserWsServerMessage = Schema.Union([
     protocolVersion: Schema.Int,
     environmentId: EnvironmentId,
     sessionId: TrimmedNonEmptyString,
+    /**
+     * The extension build in the folders this environment installed on its machine and keeps
+     * current. An extension loaded from one of them reloads itself when it is older.
+     */
+    extensionVersion: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
   }),
   Schema.Struct({ type: Schema.Literal("ping") }),
   Schema.Struct({ type: Schema.Literal("pong") }),

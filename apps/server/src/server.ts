@@ -820,6 +820,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
   ExternalBrowserGateway.layerCleanup,
+  ExternalBrowserInstaller.layerSync,
   ComputerControlService.layerThreadReactor,
   SurfaceProofRecorder.layerThreadReactor,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
