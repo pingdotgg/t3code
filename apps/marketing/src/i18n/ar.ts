@@ -9,6 +9,7 @@ export const ar: Messages = {
       "T3 Code: لوحة التحكم مفتوحة المصدر لوكلاء البرمجة، مع Claude Code وCodex وOpenCode وGrok Build وMuse Code وAntigravity.",
     homeLabel: "الصفحة الرئيسية لـ T3 Code",
     docs: "التوثيق",
+    webApp: "تطبيق الويب",
     download: "تنزيل",
     starsLabel: "أضف نجمة إلى T3 Code على GitHub، {stars} نجمة",
     githubStars: "{stars} نجمة على GitHub",
@@ -88,7 +89,8 @@ export const ar: Messages = {
     nightly: "ليلي",
     intelNote: "تستخدم جهاز Mac بمعالج Intel؟ {link}.",
     intelLink: "نزّل إصدار x64",
-    armNote: "تستخدم معالج ARM؟ نزّل إصدار arm64 بصيغة {deb} أو {appimage}.",
+    linuxNote:
+      "للحصول على التحديثات داخل التطبيق، ثبّت حزمة ‎.deb أو شغّل ملف AppImage مباشرة. النسخ المستخرجة لا يمكنها تحديث نفسها.",
     mobile: "الهاتف المحمول",
     iphoneIpad: "iPhone وiPad",
     terminal: "الطرفية",
