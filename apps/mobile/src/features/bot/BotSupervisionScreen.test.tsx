@@ -7,7 +7,7 @@ const { Children, mocks } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
   mocks: {
     alert: vi.fn(),
-    actOnTriage: vi.fn(async () => ({
+    actOnTriage: vi.fn(async (): Promise<unknown> => ({
       _tag: "Success" as const,
       value: {
         ok: true,
@@ -154,6 +154,33 @@ const triageItem = {
   },
 };
 
+const MATCHED_THREAD = ThreadId.make("thread:matched");
+const matchedTriageItem = {
+  ...triageItem,
+  triage: {
+    ...triageItem.triage,
+    matchedThread: {
+      threadId: MATCHED_THREAD,
+      projectId: ProjectId.make("proj:1"),
+      projectTitle: "Business A",
+      title: "Asset inventory work",
+      branch: "lg/asset-inventory-mvp",
+      reason: "Touches the same inventory schema.",
+    },
+  },
+};
+
+const multiProjectTriageItem = {
+  ...triageItem,
+  triage: {
+    ...triageItem.triage,
+    candidateProjects: [
+      { projectId: ProjectId.make("proj:1"), projectTitle: "Business A" },
+      { projectId: ProjectId.make("proj:2"), projectTitle: "Business B" },
+    ],
+  },
+};
+
 const overview = {
   botThreadId: ThreadId.make("thread:bot"),
   routerContextTokens: 1200,
@@ -235,6 +262,76 @@ describe("BotSupervisionScreen", () => {
 
     expect(container.textContent).toContain("Problem");
     expect(container.textContent).not.toContain("Missing");
+  });
+
+  it("continues a matched active thread and settles with a receipt", async () => {
+    mocks.overview = { ...overview, inboxItems: [matchedTriageItem] };
+    mocks.actOnTriage.mockResolvedValueOnce({
+      _tag: "Success",
+      value: {
+        ok: true,
+        action: "continue_thread",
+        threadId: MATCHED_THREAD,
+        laneThreadId: null,
+        workItemId: null,
+        clarificationPrompt: null,
+        message: null,
+      },
+    });
+    renderScreen();
+
+    expect(container.textContent).toContain("Active thread");
+    expect(container.textContent).toContain("Asset inventory work");
+    expect(container.textContent).toContain("lg/asset-inventory-mvp");
+    expect(container.textContent).toContain("Touches the same inventory schema.");
+    expect(container.querySelectorAll('[data-tone="primary"]')).toHaveLength(1);
+    expect(buttonByLabel("Continue thread")).not.toBeNull();
+
+    await act(async () => buttonByLabel("Continue thread")!.click());
+
+    expect(mocks.actOnTriage).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { itemId: "triage:1", action: "continue_thread", threadId: MATCHED_THREAD },
+    });
+
+    mocks.overview = { ...overview, inboxItems: [] };
+    renderScreen();
+    expect(container.textContent).toContain(
+      "Continued in thread · ONES #2048001 · Fix the narrow card",
+    );
+  });
+
+  it("offers Start new lane for a matched thread without sending threadId", async () => {
+    mocks.overview = { ...overview, inboxItems: [matchedTriageItem] };
+    renderScreen();
+
+    await act(async () => buttonByLabel("Start new lane")!.click());
+
+    expect(mocks.actOnTriage).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { itemId: "triage:1", action: "start_lane" },
+    });
+  });
+
+  it("passes the selected candidate project to start_lane and add_todo", async () => {
+    mocks.overview = { ...overview, inboxItems: [multiProjectTriageItem] };
+    renderScreen();
+
+    act(() => buttonByLabel("Business B")!.click());
+    expect(container.textContent).toContain("Business B");
+
+    await act(async () => buttonByLabel("Start lane")!.click());
+    expect(mocks.actOnTriage).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { itemId: "triage:1", action: "start_lane", projectId: "proj:2" },
+    });
+
+    await vi.waitFor(() => expect(buttonByLabel("Add to Todo")!.disabled).toBe(false));
+    await act(async () => buttonByLabel("Add to Todo")!.click());
+    expect(mocks.actOnTriage).toHaveBeenLastCalledWith({
+      environmentId: ENV,
+      input: { itemId: "triage:1", action: "add_todo", projectId: "proj:2" },
+    });
   });
 
   it("offers only business projects in the Todo picker", () => {

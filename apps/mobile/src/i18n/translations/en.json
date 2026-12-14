@@ -8,6 +8,46 @@
   "3cfb8bf4deb0d26b": "Delivery",
   "cf52c8d1ae0fb151": "Create issue",
   "f38af02444b12ce8": "New issue",
+  "41b0854544ece37e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task running"],
+        "other": [["count"], " tasks running"]
+      }
+    ]
+  ],
+  "f540f939268447d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task failed"],
+        "other": [["count"], " tasks failed"]
+      }
+    ]
+  ],
+  "e006e78829898c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task needs input"],
+        "other": [["count"], " tasks need input"]
+      }
+    ]
+  ],
+  "f5cd18b3a46bf3eb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " supervised task"],
+        "other": [["count"], " supervised tasks"]
+      }
+    ]
+  ],
   "2511766c65226760": "Preparing",
   "5fd3e9d8430ef53c": "Queued",
   "ca61934875e62c42": "Starting",
@@ -6390,6 +6430,8 @@
   "bf2ea6863629db33": "Files",
   "b803ef611bdcd5e1": "No files inferred yet",
   "7b46fbb06437d0c4": "Missing",
+  "2b1dcd1530e89cf8": "Active thread",
+  "7e679ee775690364": "Start new lane",
   "28e0e3d419861582": "Clarify",
   "e89de5d7ac34cb37": "Add to Todo",
   "0ad4b4b2e27c9320": "Ignore",
@@ -6414,46 +6456,6 @@
       {
         "one": [["count"], " update"],
         "other": [["count"], " updates"]
-      }
-    ]
-  ],
-  "41b0854544ece37e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " task running"],
-        "other": [["count"], " tasks running"]
-      }
-    ]
-  ],
-  "f540f939268447d9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " task failed"],
-        "other": [["count"], " tasks failed"]
-      }
-    ]
-  ],
-  "e006e78829898c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " task needs input"],
-        "other": [["count"], " tasks need input"]
-      }
-    ]
-  ],
-  "f5cd18b3a46bf3eb": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " supervised task"],
-        "other": [["count"], " supervised tasks"]
       }
     ]
   ],
@@ -6588,6 +6590,8 @@
   "05c6f3d07d69855d": "Could not handle the issue proposal",
   "ddb2ccd4a8b666ac": "Thread started",
   "0e7d8ef7bb733812": "The thread was started.",
+  "bfd3963d0138f8e3": "Sent to existing thread",
+  "09238d48a640c193": "The issue was sent to the existing thread.",
   "77d698dcffd3a8a9": "Ask the Bot to clarify",
   "979d6b104c558b6b": "Added to the Todo list",
   "3547e6caee2b94cb": "Saved to the Delivery ledger Todo list.",
@@ -6595,11 +6599,13 @@
   "f00737e8510b1e45": "Confirmed scope",
   "47f0145b467d7539": "Refreshed delivery",
   "1508c86c6877667f": "Created issue",
+  "2044b47ca5c69eb8": "Continued in thread",
   "cc91f709780168c7": "Started lane",
   "c20d89314335a0ef": "Clarification queued",
   "3dd156a886a0c670": "Ignored",
   "58d2f89f470f1f63": "Dismissed",
   "97562471783d3efa": "Confirm create",
+  "48a075d9c7718d2d": "Continue thread",
   "ac70b0b8ff258452": "Start lane",
   "b95d1b796e53bf8f": "Close browser",
   "08155183d8929aa3": "Back",

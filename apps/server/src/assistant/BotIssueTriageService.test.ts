@@ -12,6 +12,7 @@ import {
   type IssueListInput,
   type IssueListResult,
   type OrchestrationProjectShell,
+  type OrchestrationV2ThreadShell,
   type ServerProvider,
   type ServerSettings as ServerSettingsType,
   type WorkItem,
@@ -23,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
@@ -38,6 +40,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as WorkItemService from "../work-items/WorkItemService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { BotIssueTriageService, canonicalizeIssueUrl } from "./BotIssueTriageService.ts";
@@ -88,6 +91,10 @@ function entry(overrides: {
   tracker?: string;
   url?: string;
   title?: string;
+  projectId?: ProjectId;
+  projectTitle?: string;
+  host?: string;
+  scope?: string;
 }): IssueListEntry {
   const tracker = overrides.tracker ?? "github";
   const url =
@@ -96,11 +103,11 @@ function entry(overrides: {
       ? `https://mep.sankuai.com/app/ones/space/1/workItem/requirement/detail/${overrides.key}`
       : `https://github.com/acme/app/issues/${overrides.key}`);
   return {
-    projectId: PROJECT_ID,
-    projectTitle: "App",
+    projectId: overrides.projectId ?? PROJECT_ID,
+    projectTitle: overrides.projectTitle ?? "App",
     tracker,
-    host: tracker === "meituan" ? "mep.sankuai.com" : "github.com",
-    scope: tracker === "meituan" ? "1" : "acme/app",
+    host: overrides.host ?? (tracker === "meituan" ? "mep.sankuai.com" : "github.com"),
+    scope: overrides.scope ?? (tracker === "meituan" ? "1" : "acme/app"),
     key: overrides.key,
     displayKey: tracker === "meituan" ? `W-${overrides.key}` : `#${overrides.key}`,
     title: overrides.title ?? `Issue ${overrides.key}`,
@@ -116,6 +123,55 @@ function entry(overrides: {
   } as unknown as IssueListEntry;
 }
 
+function namedProjectShell(
+  id: string,
+  title: string,
+  workspaceRoot: string,
+  overrides: Partial<OrchestrationProjectShell> = {},
+): OrchestrationProjectShell {
+  return {
+    ...projectShell(workspaceRoot),
+    id: ProjectId.make(id),
+    title,
+    workspaceRoot,
+    ...overrides,
+  } as OrchestrationProjectShell;
+}
+
+function activeThreadShell(input: {
+  readonly id: string;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly branch: string | null;
+  readonly updatedAtMs?: number;
+  readonly settledAt?: DateTime.Utc | null;
+  readonly issues?: ReadonlyArray<{
+    readonly displayKey: string;
+    readonly key: string;
+    readonly title: string;
+    readonly url: string;
+  }>;
+}): OrchestrationV2ThreadShell {
+  const id = ThreadId.make(input.id);
+  return {
+    id,
+    projectId: input.projectId,
+    title: input.title,
+    branch: input.branch,
+    issues: input.issues ?? [],
+    updatedAt: DateTime.makeUnsafe(input.updatedAtMs ?? T0),
+    deletedAt: null,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: input.settledAt ?? null,
+    lineage: {
+      rootThreadId: id,
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
+  } as unknown as OrchestrationV2ThreadShell;
+}
+
 function listResult(entries: ReadonlyArray<IssueListEntry>): IssueListResult {
   return {
     viewers: {},
@@ -123,6 +179,27 @@ function listResult(entries: ReadonlyArray<IssueListEntry>): IssueListResult {
     entries: [...entries],
     errors: [],
     nextCursors: {},
+  };
+}
+
+function persistedProposal(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "triage:seed",
+    createdAt: iso(T0),
+    projectId: "project-app",
+    projectTitle: "App",
+    tracker: "github",
+    host: "github.com",
+    scope: "acme/app",
+    issueKey: "1",
+    displayKey: "#1",
+    issueUrl: "https://github.com/acme/app/issues/1",
+    title: "Issue 1",
+    problemSummary: "Problem",
+    suspectedFiles: [],
+    missingInfo: "Missing",
+    clarificationPrompt: "Prompt",
+    ...overrides,
   };
 }
 
@@ -140,6 +217,15 @@ interface Harness {
   readonly launches: Array<Record<string, unknown>>;
   readonly links: Array<Record<string, unknown>>;
   readonly associations: Array<Record<string, unknown>>;
+  readonly sends: Array<Record<string, unknown>>;
+  readonly worktreeChecks: Array<Record<string, unknown>>;
+  readonly prompts: Array<string>;
+  readonly calls: {
+    getShellSnapshot: number;
+    listShells: number;
+    getShell: number;
+    getThreadShell: number;
+  };
   readonly baseDir: string;
 }
 
@@ -155,6 +241,9 @@ function makeHarness(input: {
     suspectedFiles: ReadonlyArray<string>;
     missingInfo: string;
     clarificationPrompt: string;
+    recommendedProjectId?: string | null;
+    matchedThreadId?: string | null;
+    matchedThreadReason?: string | null;
   } | null;
   withTextGenerator?: boolean;
   launches?: Array<Record<string, unknown>>;
@@ -165,14 +254,89 @@ function makeHarness(input: {
   /** Holds the thread launch so a test can race a second action against it. */
   launchGate?: Deferred.Deferred<void>;
   launchEntered?: Deferred.Deferred<void>;
+  projects?: ReadonlyArray<OrchestrationProjectShell>;
+  projectsForScope?: ReadonlyArray<OrchestrationProjectShell>;
+  git?: {
+    readCurrentBranch?: (cwd: string) => Effect.Effect<string | null, never>;
+    resolvePrimaryRemoteName?: (cwd: string) => Effect.Effect<string, never>;
+    resolveDefaultBranchName?: (cwd: string, remote: string) => Effect.Effect<string | null, never>;
+    resolveCommit?: (input: {
+      cwd: string;
+      revision: string;
+    }) => Effect.Effect<{ commitSha: string }, never>;
+    execute?: (input: {
+      operation: string;
+      cwd: string;
+      args: ReadonlyArray<string>;
+    }) => Effect.Effect<
+      {
+        stdout: string;
+        stderr: string;
+        exitCode: never;
+        stdoutTruncated: boolean;
+        stderrTruncated: boolean;
+      },
+      never
+    >;
+  };
+  checkWorktreeBase?: (input: unknown) => Effect.Effect<void, never>;
+  resolveClientWorkspaceStrategy?: (input: unknown) => Effect.Effect<unknown, never>;
+  threadManagement?: {
+    threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    snapshotThreads?: () => ReadonlyArray<OrchestrationV2ThreadShell>;
+    getThreadShell?: (threadId: ThreadId) => OrchestrationV2ThreadShell | null;
+    sendToThread?: (input: unknown) => Effect.Effect<unknown, never>;
+  };
 }): Harness {
   const listCalls: Array<IssueListInput> = [];
   const mutations = input.mutations ?? [];
   const launches = input.launches ?? [];
   const links: Array<Record<string, unknown>> = [];
   const associations: Array<Record<string, unknown>> = [];
+  const sends: Array<Record<string, unknown>> = [];
+  const worktreeChecks: Array<Record<string, unknown>> = [];
+  const prompts: Array<string> = [];
+  const calls = { getShellSnapshot: 0, listShells: 0, getShell: 0, getThreadShell: 0 };
   const shell = projectShell(input.baseDir + "/app");
+  const projectShells = input.projects ?? [shell];
+  const threadShells = input.threadManagement?.threads ?? [];
 
+  const threadManagementConfig = input.threadManagement;
+  const threadManagementLayer =
+    threadManagementConfig === undefined
+      ? Layer.empty
+      : Layer.succeed(ThreadManagementService.ThreadManagementService, {
+          getShellSnapshot: () =>
+            Effect.sync(() => {
+              calls.getShellSnapshot += 1;
+              return {
+                schemaVersion: 1,
+                snapshotSequence: 0,
+                threads:
+                  threadManagementConfig.snapshotThreads?.() ??
+                  threadManagementConfig.threads ??
+                  [],
+                archivedThreads: [],
+              } as never;
+            }),
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.sync(() => {
+              calls.getThreadShell += 1;
+              return (
+                threadManagementConfig.getThreadShell?.(threadId) ??
+                threadShells.find((thread) => thread.id === threadId) ??
+                null
+              );
+            }),
+          sendToThread: (sendInput: unknown) =>
+            Effect.gen(function* () {
+              sends.push(sendInput as unknown as Record<string, unknown>);
+              if (threadManagementConfig.sendToThread !== undefined) {
+                yield* threadManagementConfig.sendToThread(sendInput);
+              }
+              return {} as never;
+            }),
+        } as unknown as ThreadManagementService.ThreadManagementServiceShape);
   const layer = TriageModule.layer.pipe(
     Layer.provide(ServerConfig.ServerConfig.layerTest(input.baseDir, input.baseDir)),
     Layer.provideMerge(
@@ -203,8 +367,16 @@ function makeHarness(input: {
     ),
     Layer.provide(
       Layer.mock(ProjectService.ProjectService)({
-        listShells: () => Effect.succeed([shell]),
-        getShell: () => Effect.succeedSome(shell),
+        listShells: () =>
+          Effect.sync(() => {
+            calls.listShells += 1;
+            return projectShells;
+          }),
+        getShell: (projectId) =>
+          Effect.sync(() => {
+            calls.getShell += 1;
+            return Option.fromNullishOr(projectShells.find((item) => item.id === projectId));
+          }),
       }),
     ),
     Layer.provide(
@@ -222,6 +394,9 @@ function makeHarness(input: {
             if (input.detailGate !== undefined) yield* Deferred.await(input.detailGate);
             return { body: input.detailBody ?? "" } as never;
           }),
+        ...(input.projectsForScope === undefined
+          ? {}
+          : { projectsForScope: () => Effect.succeed(input.projectsForScope!) }),
       }),
     ),
     Layer.provide(
@@ -242,6 +417,14 @@ function makeHarness(input: {
     Layer.provide(
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
         isNonGitProject: () => Effect.succeed(input.nonGit ?? false),
+        checkWorktreeBase: (check) =>
+          Effect.gen(function* () {
+            worktreeChecks.push(check as unknown as Record<string, unknown>);
+            if (input.checkWorktreeBase !== undefined) yield* input.checkWorktreeBase(check);
+          }),
+        ...(input.resolveClientWorkspaceStrategy === undefined
+          ? {}
+          : { resolveClientWorkspaceStrategy: input.resolveClientWorkspaceStrategy as never }),
         launch: (launch) =>
           Effect.gen(function* () {
             launches.push(launch as unknown as Record<string, unknown>);
@@ -278,15 +461,29 @@ function makeHarness(input: {
           Effect.succeed(
             input.textReply === undefined || input.textReply === null
               ? undefined
-              : ((() => Effect.succeed(input.textReply)) as never),
+              : (((request: { readonly prompt?: string }) => {
+                  prompts.push(request.prompt ?? "");
+                  return Effect.succeed(input.textReply);
+                }) as never),
           ),
       }),
     ),
     Layer.provide(
       Layer.mock(GitVcsDriver.GitVcsDriver)({
-        readCurrentBranch: () => Effect.succeed("main"),
+        readCurrentBranch: input.git?.readCurrentBranch ?? (() => Effect.succeed("main")),
+        ...(input.git?.resolvePrimaryRemoteName === undefined
+          ? {}
+          : { resolvePrimaryRemoteName: input.git.resolvePrimaryRemoteName }),
+        ...(input.git?.resolveDefaultBranchName === undefined
+          ? {}
+          : { resolveDefaultBranchName: input.git.resolveDefaultBranchName }),
+        ...(input.git?.resolveCommit === undefined
+          ? {}
+          : { resolveCommit: input.git.resolveCommit }),
+        ...(input.git?.execute === undefined ? {} : { execute: input.git.execute }),
       }),
     ),
+    Layer.provide(threadManagementLayer),
     Layer.provide(NodeCrypto.layer),
   );
 
@@ -298,6 +495,10 @@ function makeHarness(input: {
     launches,
     links,
     associations,
+    sends,
+    worktreeChecks,
+    prompts,
+    calls,
     baseDir: input.baseDir,
   };
 }
@@ -634,6 +835,224 @@ describe("BotIssueTriageService actions", () => {
   );
 });
 
+describe("BotIssueTriageService scope and ownership guards", () => {
+  it.effect("rejects project overrides outside the proposal scope", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-scope-guard-" });
+      yield* TestClock.setTime(T0);
+      const app = namedProjectShell("project-app", "App", `${baseDir}/app`);
+      const other = namedProjectShell("project-other", "Other", `${baseDir}/other`);
+      const fresh = [
+        entry({
+          key: "300",
+          createdAt: iso(T0 + HOUR),
+          title: "Scoped issue",
+          projectId: app.id,
+          projectTitle: app.title,
+        }),
+      ];
+      const mutations: Array<Record<string, unknown>> = [];
+      const launches: Array<Record<string, unknown>> = [];
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        projects: [app, other],
+        projectsForScope: [app],
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        mutations,
+        launches,
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+
+        const started = yield* triage.actOnProposal(proposal!.id, "start_lane", {
+          projectId: other.id,
+        });
+        assert.isFalse(started.ok);
+        assert.include(started.message ?? "", "outside this issue's scope");
+        assert.equal(harness.launches.length, 0);
+
+        const todo = yield* triage.actOnProposal(proposal!.id, "add_todo", {
+          projectId: other.id,
+        });
+        assert.isFalse(todo.ok);
+        assert.include(todo.message ?? "", "outside this issue's scope");
+        assert.equal(harness.mutations.length, 0);
+        assert.equal((yield* triage.listPendingInboxItems(new Set())).length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rejects archived target projects for start_lane, add_todo, and continue_thread", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-archived-" });
+      yield* TestClock.setTime(T0);
+      const archived = namedProjectShell("project-archived", "Archived", `${baseDir}/archived`, {
+        archivedAt: IsoDateTime.make("2026-01-02T00:00:00.000Z"),
+      } as never);
+      const assetThread = activeThreadShell({
+        id: "thread-asset",
+        projectId: archived.id,
+        title: "【资产盘点】功能开发",
+        branch: "lg/asset-inventory-mvp",
+      });
+      const fresh = [
+        entry({
+          key: "301",
+          tracker: "meituan",
+          createdAt: iso(T0 + HOUR),
+          title: "【资产盘点】导出excel内容优化",
+          projectId: archived.id,
+          projectTitle: archived.title,
+        }),
+      ];
+      const mutations: Array<Record<string, unknown>> = [];
+      const launches: Array<Record<string, unknown>> = [];
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        projects: [archived],
+        projectsForScope: [archived],
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        mutations,
+        launches,
+        threadManagement: { threads: [assetThread] },
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        assert.equal(proposal!.triage!.matchedThread, undefined);
+
+        for (const action of ["start_lane", "add_todo", "continue_thread"] as const) {
+          const result = yield* triage.actOnProposal(proposal!.id, action);
+          assert.isFalse(result.ok, action);
+          assert.include(result.message ?? "", "archived", action);
+        }
+        assert.equal(harness.launches.length, 0);
+        assert.equal(harness.mutations.length, 0);
+        assert.equal(harness.sends.length, 0);
+        assert.equal((yield* triage.listPendingInboxItems(new Set())).length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rejects client thread ids without a recorded match or outside the scope", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-thread-guard-" });
+      yield* TestClock.setTime(T0);
+      const app = namedProjectShell("project-app", "App", `${baseDir}/app`);
+      const other = namedProjectShell("project-other", "Other", `${baseDir}/other`);
+      const matchedThread = activeThreadShell({
+        id: "thread-matched",
+        projectId: app.id,
+        title: "Matched thread",
+        branch: "lg/matched",
+      });
+      const otherThread = activeThreadShell({
+        id: "thread-other",
+        projectId: app.id,
+        title: "Other thread",
+        branch: "lg/other",
+      });
+      const outsideThread = activeThreadShell({
+        id: "thread-outside",
+        projectId: other.id,
+        title: "Outside thread",
+        branch: "lg/outside",
+      });
+      yield* fs.makeDirectory(`${baseDir}/bot`, { recursive: true });
+      yield* fs.writeFileString(
+        `${baseDir}/bot/triage-state.json`,
+        JSON.stringify({
+          version: 1,
+          watermarkIso: iso(T0),
+          baselineComplete: true,
+          seenUrls: {},
+          ignoredUrls: {},
+          pendingProposals: [
+            persistedProposal({ id: "triage:no-match" }),
+            persistedProposal({
+              id: "triage:matched",
+              matchedThread: {
+                threadId: matchedThread.id,
+                projectId: app.id,
+                projectTitle: app.title,
+                title: "Matched thread",
+                branch: "lg/matched",
+              },
+            }),
+            persistedProposal({
+              id: "triage:outside",
+              matchedThread: {
+                threadId: outsideThread.id,
+                projectId: app.id,
+                projectTitle: app.title,
+                title: "Outside thread",
+                branch: "lg/outside",
+              },
+            }),
+          ],
+        }),
+      );
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        projects: [app, other],
+        projectsForScope: [app],
+        list: () => listResult([]),
+        threadManagement: { threads: [matchedThread, otherThread, outsideThread] },
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        const noMatch = yield* triage.actOnProposal("triage:no-match", "continue_thread", {
+          threadId: otherThread.id,
+        });
+        assert.isFalse(noMatch.ok);
+        assert.include(noMatch.message ?? "", "No matching thread");
+
+        const mismatched = yield* triage.actOnProposal("triage:matched", "continue_thread", {
+          threadId: otherThread.id,
+        });
+        assert.isFalse(mismatched.ok);
+        assert.include(mismatched.message ?? "", "not the matching thread");
+
+        const outside = yield* triage.actOnProposal("triage:outside", "continue_thread");
+        assert.isFalse(outside.ok);
+        assert.include(outside.message ?? "", "outside this issue's scope");
+        assert.equal(harness.sends.length, 0);
+
+        const continued = yield* triage.actOnProposal("triage:matched", "continue_thread", {
+          threadId: matchedThread.id,
+        });
+        assert.isTrue(continued.ok);
+        assert.equal(continued.threadId, matchedThread.id);
+        assert.equal(harness.sends.length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("BotIssueTriageService scout", () => {
   it.effect("falls back to a deterministic three-line summary without a text generator", () =>
     Effect.gen(function* () {
@@ -661,6 +1080,60 @@ describe("BotIssueTriageService scout", () => {
         assert.equal(proposal!.triage!.problemSummary, "Slow dashboard");
         assert.deepEqual(proposal!.triage!.suspectedFiles, []);
         assert.isTrue(proposal!.triage!.missingInfo.length > 0);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rescans files for the final project when the model switches projects", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-rescan-" });
+      const rootA = `${baseDir}/alpha`;
+      const rootB = `${baseDir}/beta`;
+      yield* fs.makeDirectory(rootA, { recursive: true });
+      yield* fs.makeDirectory(rootB, { recursive: true });
+      yield* fs.writeFileString(`${rootA}/legacy-widget.ts`, "export {};\n");
+      yield* fs.writeFileString(`${rootB}/upload-queue.ts`, "export {};\n");
+      yield* TestClock.setTime(T0);
+      const alpha = namedProjectShell("project-alpha", "Alpha", rootA);
+      const beta = namedProjectShell("project-beta", "Beta", rootB);
+      const fresh = [
+        entry({
+          key: "61",
+          createdAt: iso(T0 + HOUR),
+          title: "Upload queue stalls",
+          projectId: alpha.id,
+          projectTitle: alpha.title,
+        }),
+      ];
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        projects: [alpha, beta],
+        projectsForScope: [alpha, beta],
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        withTextGenerator: true,
+        textReply: {
+          problemSummary: "Uploads stall.",
+          suspectedFiles: ["legacy-widget.ts"],
+          missingInfo: "Which upload?",
+          clarificationPrompt: "Which upload stalls?",
+          recommendedProjectId: beta.id,
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        assert.equal(proposal!.triage!.projectId, beta.id);
+        assert.deepEqual(proposal!.triage!.suspectedFiles, ["upload-queue.ts"]);
       }).pipe(Effect.provide(harness.layer));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -1109,6 +1582,957 @@ describe("BotIssueTriageService concurrency", () => {
         const first = yield* Fiber.join(firstFiber);
         assert.isTrue(first.ok);
         assert.equal(harness.launches.length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("BotIssueTriageService workspace launch", () => {
+  it.effect("resolves the default main branch instead of the checked-out feature branch", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-main-branch-" });
+      yield* TestClock.setTime(T0);
+      const fresh = [entry({ key: "90", createdAt: iso(T0 + HOUR), title: "Main branch target" })];
+      const harness = makeHarness({
+        baseDir,
+        settings: {
+          ...enabledSettings,
+          newWorktreesMainBranchOnly: true,
+          newWorktreesStartFromOrigin: true,
+        },
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        git: {
+          readCurrentBranch: () => Effect.succeed("lg/history-report-excel-export"),
+          resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+          resolveDefaultBranchName: () => Effect.succeed("main"),
+          resolveCommit: ({ revision }) =>
+            Effect.sync(() => {
+              if (revision !== "refs/remotes/origin/main") throw new Error("missing ref");
+              return { commitSha: "abc123" };
+            }),
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        const started = yield* triage.actOnProposal(proposal!.id, "start_lane");
+        assert.isTrue(started.ok);
+        assert.equal(harness.launches.length, 1);
+        const strategy = harness.launches[0]!.workspaceStrategy as {
+          type: string;
+          baseRef?: string;
+          startFromOrigin?: boolean;
+        };
+        assert.equal(strategy.type, "worktree");
+        assert.equal(strategy.baseRef, "origin/main");
+        assert.isTrue(strategy.startFromOrigin);
+        assert.equal(harness.worktreeChecks.length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("fails before launching when the worktree base precheck rejects", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-precheck-" });
+      yield* TestClock.setTime(T0);
+      const fresh = [entry({ key: "91", createdAt: iso(T0 + HOUR), title: "Precheck failure" })];
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        checkWorktreeBase: () => Effect.die(new Error("Base ref does not resolve to a commit.")),
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        const started = yield* triage.actOnProposal(proposal!.id, "start_lane");
+        assert.isFalse(started.ok);
+        assert.include(started.message ?? "", "Base ref does not resolve");
+        assert.equal(harness.launches.length, 0);
+        assert.equal(harness.associations.length, 0);
+        assert.equal(harness.links.length, 0);
+        assert.equal((yield* triage.listPendingInboxItems(new Set())).length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rejects a resolved non-main branch when main-only worktrees are required", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-main-only-" });
+      yield* TestClock.setTime(T0);
+      const fresh = [entry({ key: "92", createdAt: iso(T0 + HOUR), title: "Develop branch" })];
+      const harness = makeHarness({
+        baseDir,
+        settings: { ...enabledSettings, newWorktreesMainBranchOnly: true },
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        git: {
+          readCurrentBranch: () => Effect.succeed("develop"),
+          resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+          resolveDefaultBranchName: () => Effect.succeed("develop"),
+          resolveCommit: ({ revision }) =>
+            Effect.sync(() => {
+              if (revision !== "refs/remotes/origin/develop") throw new Error("missing ref");
+              return { commitSha: "abc123" };
+            }),
+          execute: ({ args }) =>
+            Effect.succeed({
+              stdout: args.includes("rev-parse")
+                ? "refs/remotes/origin/develop\n"
+                : args[0] === "remote"
+                  ? "origin\n"
+                  : "",
+              stderr: "",
+              exitCode: 0 as never,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            }),
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        const started = yield* triage.actOnProposal(proposal!.id, "start_lane");
+        assert.isFalse(started.ok);
+        assert.include(started.message ?? "", "main or master");
+        assert.equal(harness.launches.length, 0);
+        assert.equal(harness.associations.length, 0);
+        assert.equal(harness.worktreeChecks.length, 0);
+        assert.equal((yield* triage.listPendingInboxItems(new Set())).length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("uses the workspaceConfig primary root defaultBaseRef instead of HEAD", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-multi-base-" });
+      yield* TestClock.setTime(T0);
+      const root = `${baseDir}/dcim`;
+      const primary = `${root}/backend`;
+      const frontend = `${root}/frontend`;
+      const multi = namedProjectShell("project-multi", "DCIM", root, {
+        workspaceConfig: {
+          version: 1,
+          primaryRootId: "backend",
+          roots: [
+            {
+              id: "backend",
+              alias: "backend",
+              sourcePath: primary,
+              description: "",
+              defaultSelected: true,
+              accessIntent: "write",
+              defaultBaseRef: "origin/release",
+            },
+            {
+              id: "frontend",
+              alias: "frontend",
+              sourcePath: frontend,
+              description: "",
+              defaultSelected: false,
+              accessIntent: "write",
+            },
+          ],
+        } as never,
+      });
+      const fresh = [
+        entry({
+          key: "94",
+          createdAt: iso(T0 + HOUR),
+          title: "Multi repo issue",
+          projectId: multi.id,
+          projectTitle: multi.title,
+        }),
+      ];
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        projects: [multi],
+        projectsForScope: [multi],
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        const started = yield* triage.actOnProposal(proposal!.id, "start_lane");
+        assert.isTrue(started.ok);
+        const strategy = harness.launches[0]!.workspaceStrategy as {
+          type: string;
+          baseRef?: string;
+        };
+        assert.equal(strategy.type, "worktree");
+        assert.equal(strategy.baseRef, "origin/release");
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "resolves the multi-repo primary root default branch and prechecks its source path",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-multi-main-" });
+        yield* TestClock.setTime(T0);
+        const root = `${baseDir}/dcim`;
+        const primary = `${root}/backend`;
+        const multi = namedProjectShell("project-multi", "DCIM", root, {
+          workspaceConfig: {
+            version: 1,
+            primaryRootId: "backend",
+            roots: [
+              {
+                id: "backend",
+                alias: "backend",
+                sourcePath: primary,
+                description: "",
+                defaultSelected: true,
+                accessIntent: "write",
+              },
+            ],
+          } as never,
+        });
+        const executed: Array<{ readonly cwd: string; readonly args: ReadonlyArray<string> }> = [];
+        const fresh = [
+          entry({
+            key: "95",
+            createdAt: iso(T0 + HOUR),
+            title: "Multi repo main branch",
+            projectId: multi.id,
+            projectTitle: multi.title,
+          }),
+        ];
+        const harness = makeHarness({
+          baseDir,
+          settings: {
+            ...enabledSettings,
+            newWorktreesMainBranchOnly: true,
+            newWorktreesStartFromOrigin: true,
+          },
+          projects: [multi],
+          projectsForScope: [multi],
+          list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+          git: {
+            readCurrentBranch: () => Effect.succeed("feature/work"),
+            resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+            resolveDefaultBranchName: () => Effect.succeed("main"),
+            resolveCommit: ({ revision }) =>
+              Effect.sync(() => {
+                if (revision !== "refs/remotes/origin/main") throw new Error("missing ref");
+                return { commitSha: "abc123" };
+              }),
+            execute: ({ cwd, args }) =>
+              Effect.sync(() => {
+                executed.push({ cwd, args });
+                return {
+                  stdout: args.includes("rev-parse")
+                    ? "refs/remotes/origin/main\n"
+                    : args[0] === "remote"
+                      ? "origin\n"
+                      : "",
+                  stderr: "",
+                  exitCode: 0 as never,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                };
+              }),
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const triage = yield* BotIssueTriageService;
+          yield* triage.syncSettings({
+            ...DEFAULT_SERVER_SETTINGS,
+            ...harness.settings,
+          } as ServerSettingsType);
+          yield* TestClock.adjust(HOUR);
+          yield* triage.sweepNewIssues();
+          const [proposal] = yield* triage.listPendingInboxItems(new Set());
+          assert.isDefined(proposal);
+          const started = yield* triage.actOnProposal(proposal!.id, "start_lane");
+          assert.isTrue(started.ok);
+          const strategy = harness.launches[0]!.workspaceStrategy as {
+            type: string;
+            baseRef?: string;
+            startFromOrigin?: boolean;
+          };
+          assert.equal(strategy.baseRef, "origin/main");
+          assert.isTrue(strategy.startFromOrigin);
+          assert.isTrue(
+            executed.some((call) => call.cwd === primary && call.args.includes("--end-of-options")),
+          );
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rejects a multi-repo primary root that is not on main when main-only is enabled", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-multi-reject-" });
+      yield* TestClock.setTime(T0);
+      const root = `${baseDir}/dcim`;
+      const primary = `${root}/backend`;
+      const multi = namedProjectShell("project-multi", "DCIM", root, {
+        workspaceConfig: {
+          version: 1,
+          primaryRootId: "backend",
+          roots: [
+            {
+              id: "backend",
+              alias: "backend",
+              sourcePath: primary,
+              description: "",
+              defaultSelected: true,
+              accessIntent: "write",
+            },
+          ],
+        } as never,
+      });
+      const fresh = [
+        entry({
+          key: "96",
+          createdAt: iso(T0 + HOUR),
+          title: "Multi repo feature branch",
+          projectId: multi.id,
+          projectTitle: multi.title,
+        }),
+      ];
+      const harness = makeHarness({
+        baseDir,
+        settings: { ...enabledSettings, newWorktreesMainBranchOnly: true },
+        projects: [multi],
+        projectsForScope: [multi],
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        git: {
+          readCurrentBranch: () => Effect.succeed("feature/work"),
+          resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+          resolveDefaultBranchName: () => Effect.succeed("main"),
+          resolveCommit: () => Effect.die(new Error("missing ref")),
+          execute: ({ args }) =>
+            Effect.succeed({
+              stdout: args.includes("rev-parse")
+                ? "refs/heads/feature/work\n"
+                : args[0] === "remote"
+                  ? "origin\n"
+                  : "",
+              stderr: "",
+              exitCode: 0 as never,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            }),
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        const started = yield* triage.actOnProposal(proposal!.id, "start_lane");
+        assert.isFalse(started.ok);
+        assert.include(started.message ?? "", "main or master");
+        assert.equal(harness.launches.length, 0);
+        assert.equal(harness.associations.length, 0);
+        assert.equal(harness.worktreeChecks.length, 0);
+        assert.equal((yield* triage.listPendingInboxItems(new Set())).length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps the worktree strategy for a multi-repo plain directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-nongit-" });
+      yield* TestClock.setTime(T0);
+      const fresh = [entry({ key: "93", createdAt: iso(T0 + HOUR), title: "Plain folder" })];
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        nonGit: true,
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        resolveClientWorkspaceStrategy: () =>
+          Effect.succeed({
+            type: "worktree",
+            baseRef: "HEAD",
+            startFromOrigin: true,
+          }),
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        const started = yield* triage.actOnProposal(proposal!.id, "start_lane");
+        assert.isTrue(started.ok);
+        const strategy = harness.launches[0]!.workspaceStrategy as {
+          type: string;
+          baseRef?: string;
+        };
+        assert.equal(strategy.type, "worktree");
+        assert.equal(strategy.baseRef, "HEAD");
+        assert.equal(harness.worktreeChecks.length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("BotIssueTriageService candidate projects and active threads", () => {
+  it.effect("routes scope candidates, scans multi-repo roots, and honors project overrides", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-scope-" });
+      const multiRoot = `${baseDir}/dcim`;
+      const trackedRoot = `${baseDir}/billing-service`;
+      const singleRoot = `${baseDir}/orders`;
+      yield* fs.makeDirectory(multiRoot, { recursive: true });
+      yield* fs.makeDirectory(trackedRoot, { recursive: true });
+      yield* fs.makeDirectory(singleRoot, { recursive: true });
+      yield* fs.writeFileString(`${trackedRoot}/billing-export.ts`, "export {};\n");
+      yield* TestClock.setTime(T0);
+      const multi = namedProjectShell("project-multi", "DCIM前后端", multiRoot, {
+        trackedFolders: [{ path: trackedRoot, name: "billing-service" }],
+      });
+      const single = namedProjectShell("project-single", "订单中心", singleRoot);
+      const fresh = [
+        entry({
+          key: "100",
+          tracker: "meituan",
+          createdAt: iso(T0 + HOUR),
+          title: "【资产盘点】billing-export 导出优化",
+          projectId: multi.id,
+          projectTitle: multi.title,
+        }),
+        entry({
+          key: "101",
+          tracker: "meituan",
+          createdAt: iso(T0 + 2 * HOUR),
+          title: "订单中心列表导出失败",
+          projectId: single.id,
+          projectTitle: single.title,
+        }),
+      ];
+      const mutations: Array<Record<string, unknown>> = [];
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        projects: [multi, single],
+        projectsForScope: [multi, single],
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        mutations,
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const proposals = yield* triage.listPendingInboxItems(new Set());
+        const multiProposal = proposals.find((item) => item.triage?.issueKey === "100");
+        const singleProposal = proposals.find((item) => item.triage?.issueKey === "101");
+        assert.isDefined(multiProposal);
+        assert.isDefined(singleProposal);
+
+        assert.equal(multiProposal!.triage!.projectId, multi.id);
+        assert.equal(multiProposal!.triage!.projectTitle, multi.title);
+        assert.deepEqual(
+          multiProposal!.triage!.candidateProjects?.map((project) => project.projectId),
+          [multi.id, single.id],
+        );
+        assert.isTrue(
+          multiProposal!.triage!.suspectedFiles.some((file) => file.includes("billing-export.ts")),
+        );
+
+        assert.equal(singleProposal!.triage!.projectId, single.id);
+        assert.equal(singleProposal!.triage!.projectTitle, single.title);
+        assert.deepEqual(
+          singleProposal!.triage!.candidateProjects?.map((project) => project.projectId),
+          [multi.id, single.id],
+        );
+
+        const started = yield* triage.actOnProposal(multiProposal!.id, "start_lane", {
+          projectId: single.id,
+        });
+        assert.isTrue(started.ok);
+        assert.equal(harness.launches[0]!.projectId, single.id);
+        assert.include(
+          String((harness.launches[0]!.initialMessage as { text: string }).text),
+          "Project: 订单中心",
+        );
+        assert.equal(harness.associations[0]!.projectId, single.id);
+
+        const todo = yield* triage.actOnProposal(singleProposal!.id, "add_todo", {
+          projectId: multi.id,
+        });
+        assert.isTrue(todo.ok);
+        assert.equal(mutations[0]!.projectId, multi.id);
+        assert.include(String(mutations[0]!.description), "Project: DCIM前后端");
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("matches an active thread and continues it with the linked issue", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-continue-" });
+      yield* TestClock.setTime(T0);
+      const multiRoot = `${baseDir}/dcim`;
+      const multi = namedProjectShell("project-multi", "DCIM前后端", multiRoot);
+      const assetThread = activeThreadShell({
+        id: "thread-asset",
+        projectId: multi.id,
+        title: "【资产盘点】功能开发",
+        branch: "lg/asset-inventory-mvp",
+        updatedAtMs: T0 + 1_000,
+      });
+      const historyThread = activeThreadShell({
+        id: "thread-history",
+        projectId: multi.id,
+        title: "历史报表导出",
+        branch: "lg/history-report-excel-export",
+        updatedAtMs: T0 + 2_000,
+      });
+      const fresh = [
+        entry({
+          key: "200",
+          tracker: "meituan",
+          createdAt: iso(T0 + HOUR),
+          title: "【资产盘点】导出excel内容优化",
+          projectId: multi.id,
+          projectTitle: multi.title,
+        }),
+      ];
+      const harness = makeHarness({
+        baseDir,
+        settings: { ...enabledSettings, botGlobalSupervision: false },
+        projects: [multi],
+        projectsForScope: [multi],
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        threadManagement: { threads: [assetThread, historyThread] },
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        assert.equal(proposal!.triage!.matchedThread?.threadId, assetThread.id);
+        assert.equal(proposal!.triage!.matchedThread?.projectId, multi.id);
+        assert.equal(proposal!.triage!.matchedThread?.projectTitle, multi.title);
+        assert.equal(proposal!.triage!.matchedThread?.branch, "lg/asset-inventory-mvp");
+        assert.include(proposal!.triage!.matchedThread?.reason ?? "", "资产盘点");
+        assert.equal(proposal!.triage!.projectId, multi.id);
+
+        const continued = yield* triage.actOnProposal(proposal!.id, "continue_thread");
+        assert.isTrue(continued.ok);
+        assert.equal(continued.action, "continue_thread");
+        assert.equal(continued.threadId, assetThread.id);
+        assert.isNull(continued.laneThreadId);
+        assert.equal(continued.workItemId, "work-item-associated");
+        assert.equal(continued.message, "Sent issue to the existing thread.");
+        assert.equal(harness.sends.length, 1);
+        assert.equal(harness.sends[0]!.threadId, assetThread.id);
+        assert.equal(harness.sends[0]!.projectId, multi.id);
+        assert.include(
+          String(harness.sends[0]!.text),
+          "https://mep.sankuai.com/app/ones/space/1/workItem/requirement/detail/200",
+        );
+        assert.include(String(harness.sends[0]!.text), "Project: DCIM前后端");
+        assert.equal(harness.associations.length, 1);
+        assert.equal(harness.associations[0]!.threadId, assetThread.id);
+        assert.equal(harness.associations[0]!.projectId, multi.id);
+        assert.equal(harness.links.length, 1);
+        assert.equal(harness.links[0]!.threadId, assetThread.id);
+        assert.deepEqual(yield* triage.listPendingInboxItems(new Set()), []);
+        const settings = yield* settingsService.getSettings;
+        assert.isTrue(settings.botWatchedThreadIds.includes(assetThread.id));
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("strips a stale matched thread and rejects continuing it while keeping the card", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-stale-" });
+      yield* TestClock.setTime(T0);
+      const multi = namedProjectShell("project-multi", "DCIM前后端", `${baseDir}/dcim`);
+      const assetThread = activeThreadShell({
+        id: "thread-asset",
+        projectId: multi.id,
+        title: "【资产盘点】功能开发",
+        branch: "lg/asset-inventory-mvp",
+      });
+      const threads: Array<OrchestrationV2ThreadShell> = [assetThread];
+      const fresh = [
+        entry({
+          key: "201",
+          tracker: "meituan",
+          createdAt: iso(T0 + HOUR),
+          title: "【资产盘点】导出excel内容优化",
+          projectId: multi.id,
+          projectTitle: multi.title,
+        }),
+      ];
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        projects: [multi],
+        projectsForScope: [multi],
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        threadManagement: {
+          threads,
+          snapshotThreads: () => threads,
+          getThreadShell: (threadId) => threads.find((thread) => thread.id === threadId) ?? null,
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        assert.equal(proposal!.triage!.matchedThread?.threadId, assetThread.id);
+
+        threads.splice(
+          0,
+          threads.length,
+          activeThreadShell({
+            id: "thread-asset",
+            projectId: multi.id,
+            title: "【资产盘点】功能开发",
+            branch: "lg/asset-inventory-mvp",
+            settledAt: DateTime.makeUnsafe(T0 + 5_000),
+          }),
+        );
+
+        const [stale] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(stale);
+        assert.equal(stale!.triage!.matchedThread, undefined);
+
+        const withoutThread = yield* triage.actOnProposal(stale!.id, "continue_thread");
+        assert.isFalse(withoutThread.ok);
+        assert.equal(harness.sends.length, 0);
+        assert.equal((yield* triage.listPendingInboxItems(new Set())).length, 1);
+
+        const settled = yield* triage.actOnProposal(stale!.id, "continue_thread", {
+          threadId: assetThread.id,
+        });
+        assert.isFalse(settled.ok);
+        assert.include(settled.message ?? "", "settled");
+        assert.equal(harness.sends.length, 0);
+        assert.equal(harness.associations.length, 0);
+        assert.equal((yield* triage.listPendingInboxItems(new Set())).length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("respects an explicit model no-match", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-llm-null-" });
+      yield* TestClock.setTime(T0);
+      const multi = namedProjectShell("project-multi", "DCIM前后端", `${baseDir}/dcim`);
+      const assetThread = activeThreadShell({
+        id: "thread-asset",
+        projectId: multi.id,
+        title: "【资产盘点】功能开发",
+        branch: "lg/asset-inventory-mvp",
+      });
+      const fresh = [
+        entry({
+          key: "202",
+          tracker: "meituan",
+          createdAt: iso(T0 + HOUR),
+          title: "【资产盘点】导出excel内容优化",
+          projectId: multi.id,
+          projectTitle: multi.title,
+        }),
+      ];
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        projects: [multi],
+        projectsForScope: [multi],
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        withTextGenerator: true,
+        textReply: {
+          problemSummary: "Export content needs tuning.",
+          suspectedFiles: [],
+          missingInfo: "Which export fields?",
+          clarificationPrompt: "Which fields should change?",
+          recommendedProjectId: multi.id,
+          matchedThreadId: null,
+          matchedThreadReason: null,
+        },
+        threadManagement: { threads: [assetThread] },
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        assert.equal(proposal!.triage!.matchedThread, undefined);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps an exact linked-issue match even when the model reports no match", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-llm-exact-" });
+      yield* TestClock.setTime(T0);
+      const multi = namedProjectShell("project-multi", "DCIM前后端", `${baseDir}/dcim`);
+      const issueUrl = "https://mep.sankuai.com/app/ones/space/1/workItem/requirement/detail/203";
+      const linkedThread = activeThreadShell({
+        id: "thread-linked",
+        projectId: multi.id,
+        title: "Unrelated title",
+        branch: null,
+        issues: [{ displayKey: "W-203", key: "203", title: "Earlier issue", url: issueUrl }],
+      });
+      const fresh = [
+        entry({
+          key: "203",
+          tracker: "meituan",
+          createdAt: iso(T0 + HOUR),
+          title: "Follow up on export",
+          url: issueUrl,
+          projectId: multi.id,
+          projectTitle: multi.title,
+        }),
+      ];
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        projects: [multi],
+        projectsForScope: [multi],
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        withTextGenerator: true,
+        textReply: {
+          problemSummary: "Follow up export issue.",
+          suspectedFiles: [],
+          missingInfo: "Which rows?",
+          clarificationPrompt: "Which rows should change?",
+          recommendedProjectId: multi.id,
+          matchedThreadId: null,
+          matchedThreadReason: null,
+        },
+        threadManagement: { threads: [linkedThread] },
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        const [proposal] = yield* triage.listPendingInboxItems(new Set());
+        assert.isDefined(proposal);
+        assert.equal(proposal!.triage!.matchedThread?.threadId, linkedThread.id);
+        assert.include(proposal!.triage!.matchedThread?.reason ?? "", "linked issue");
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "includes the rule-matched thread in the model prompt when it falls past the slice",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-llm-slice-" });
+        yield* TestClock.setTime(T0);
+        const multi = namedProjectShell("project-multi", "DCIM前后端", `${baseDir}/dcim`);
+        const oldThread = activeThreadShell({
+          id: "thread-old",
+          projectId: multi.id,
+          title: "【库存盘点】功能开发",
+          branch: null,
+          updatedAtMs: T0,
+        });
+        const fillers = Array.from({ length: 14 }, (_, index) =>
+          activeThreadShell({
+            id: `thread-filler-${index}`,
+            projectId: multi.id,
+            title: `Unrelated task ${index}`,
+            branch: null,
+            updatedAtMs: T0 + (index + 1) * 1_000,
+          }),
+        );
+        const fresh = [
+          entry({
+            key: "204",
+            tracker: "meituan",
+            createdAt: iso(T0 + HOUR),
+            title: "【库存盘点】导出优化",
+            projectId: multi.id,
+            projectTitle: multi.title,
+          }),
+        ];
+        const harness = makeHarness({
+          baseDir,
+          settings: enabledSettings,
+          projects: [multi],
+          projectsForScope: [multi],
+          list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+          withTextGenerator: true,
+          textReply: {
+            problemSummary: "Inventory export needs tuning.",
+            suspectedFiles: [],
+            missingInfo: "Which export fields?",
+            clarificationPrompt: "Which fields should change?",
+            recommendedProjectId: multi.id,
+            matchedThreadId: null,
+            matchedThreadReason: null,
+          },
+          threadManagement: { threads: [oldThread, ...fillers] },
+        });
+
+        yield* Effect.gen(function* () {
+          const triage = yield* BotIssueTriageService;
+          yield* triage.syncSettings({
+            ...DEFAULT_SERVER_SETTINGS,
+            ...harness.settings,
+          } as ServerSettingsType);
+          yield* TestClock.adjust(HOUR);
+          yield* triage.sweepNewIssues();
+          assert.equal(harness.prompts.length, 1);
+          const prompt = harness.prompts[0]!;
+          assert.include(prompt, `threadId=${oldThread.id}`);
+          assert.include(prompt, "【库存盘点】功能开发");
+          const [proposal] = yield* triage.listPendingInboxItems(new Set());
+          assert.isDefined(proposal);
+          assert.equal(proposal!.triage!.matchedThread, undefined);
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("validates matched threads with point lookups and dedupes by thread", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-triage-point-lookup-" });
+      yield* TestClock.setTime(T0);
+      const multi = namedProjectShell("project-multi", "DCIM前后端", `${baseDir}/dcim`);
+      const assetThread = activeThreadShell({
+        id: "thread-asset",
+        projectId: multi.id,
+        title: "【资产盘点】功能开发",
+        branch: "lg/asset-inventory-mvp",
+        updatedAtMs: T0 + 1_000,
+      });
+      const fresh = [
+        entry({
+          key: "205",
+          tracker: "meituan",
+          createdAt: iso(T0 + HOUR),
+          title: "【资产盘点】导出excel内容优化",
+          projectId: multi.id,
+          projectTitle: multi.title,
+        }),
+        entry({
+          key: "206",
+          tracker: "meituan",
+          createdAt: iso(T0 + 2 * HOUR),
+          title: "【资产盘点】列表导出优化",
+          projectId: multi.id,
+          projectTitle: multi.title,
+        }),
+      ];
+      const harness = makeHarness({
+        baseDir,
+        settings: enabledSettings,
+        projects: [multi],
+        projectsForScope: [multi],
+        list: (call) => (call.limit === 100 ? listResult([]) : listResult(fresh)),
+        threadManagement: { threads: [assetThread] },
+      });
+
+      yield* Effect.gen(function* () {
+        const triage = yield* BotIssueTriageService;
+        yield* triage.syncSettings({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...harness.settings,
+        } as ServerSettingsType);
+        yield* TestClock.adjust(HOUR);
+        yield* triage.sweepNewIssues();
+        harness.calls.getShellSnapshot = 0;
+        harness.calls.listShells = 0;
+        harness.calls.getShell = 0;
+        harness.calls.getThreadShell = 0;
+        const items = yield* triage.listPendingInboxItems(new Set());
+        assert.equal(items.length, 2);
+        assert.isTrue(
+          items.every((item) => item.triage?.matchedThread?.threadId === assetThread.id),
+        );
+        assert.equal(harness.calls.getShellSnapshot, 0);
+        assert.equal(harness.calls.listShells, 0);
+        assert.equal(harness.calls.getThreadShell, 1);
+        assert.equal(harness.calls.getShell, 1);
       }).pipe(Effect.provide(harness.layer));
     }).pipe(Effect.provide(NodeServices.layer)),
   );

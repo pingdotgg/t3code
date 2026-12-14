@@ -33,6 +33,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as WorkflowForge from "../workflows/WorkflowForge.ts";
 import * as IssueService from "./IssueService.ts";
+import { rankScopeProjects } from "./IssueService.ts";
 import * as RequirementIssues from "../sourceControl/IssueService.ts";
 import { RequirementIssueError } from "@t3tools/contracts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
@@ -87,12 +88,20 @@ function project(input: {
   readonly repository?: string;
   readonly provider?: string;
   readonly host?: string;
+  readonly title?: string;
+  readonly workspaceRoot?: string;
+  readonly trackedFolders?: OrchestrationProjectShell["trackedFolders"];
+  readonly workspaceConfig?: OrchestrationProjectShell["workspaceConfig"];
+  readonly pinnedAt?: OrchestrationProjectShell["pinnedAt"];
 }): OrchestrationProjectShell {
   const host = input.host ?? "github.com";
   return {
     id: input.id as ProjectId,
-    title: input.id,
-    workspaceRoot: `/w/${input.id}`,
+    title: input.title ?? input.id,
+    workspaceRoot: input.workspaceRoot ?? `/w/${input.id}`,
+    ...(input.trackedFolders === undefined ? {} : { trackedFolders: input.trackedFolders }),
+    ...(input.workspaceConfig === undefined ? {} : { workspaceConfig: input.workspaceConfig }),
+    ...(input.pinnedAt === undefined ? {} : { pinnedAt: input.pinnedAt }),
     ...(input.repository
       ? {
           repositoryIdentity: {
@@ -850,6 +859,172 @@ describe("IssueService", () => {
       expect(through.entries.map((entry) => entry.key)).toEqual(["4"]);
     }),
   );
+});
+
+describe("IssueService scope project ranking", () => {
+  it.effect(
+    "prefers a covering multi-repo project for one ONES scope and lists all candidates",
+    () =>
+      Effect.gen(function* () {
+        const ones = IssueTrackerKind.make("meituan");
+        const listedRoots: string[] = [];
+        const single = project({
+          id: "single",
+          title: "单仓",
+          repository: "acme/single",
+          provider: "meituan",
+          host: "git.sankuai.com",
+          workspaceRoot: "/w/single",
+        });
+        const multi = project({
+          id: "multi",
+          title: "DCIM前后端",
+          repository: "acme/multi",
+          provider: "meituan",
+          host: "git.sankuai.com",
+          workspaceRoot: "/w/multi",
+          trackedFolders: [{ path: "/w/single", name: "single" }],
+        });
+        const service = yield* makeService({
+          projects: [single, multi],
+          spaces: ["1"],
+          trackers: [
+            fakeTracker({
+              kind: ones,
+              listIssues: (input) =>
+                Effect.sync(() => {
+                  listedRoots.push(input.cwd);
+                  return { items: [issue("1")], nextCursor: null };
+                }),
+            }),
+          ],
+        });
+
+        const listed = yield* service.list({ state: "open", tracker: ones });
+        expect(listedRoots).toEqual(["/w/multi"]);
+        expect(listed.scopes).toEqual([
+          { projectId: "multi", tracker: ones, host: "mep.sankuai.com", scope: "1" },
+        ]);
+        expect(listed.entries.map((entry) => entry.projectId)).toEqual(["multi"]);
+
+        const candidates = yield* service.projectsForScope({
+          tracker: ones,
+          host: "mep.sankuai.com",
+          scope: "1",
+        });
+        expect(candidates.map((candidate) => candidate.id)).toEqual(["multi", "single"]);
+        const excluded = yield* service.projectsForScope({
+          tracker: ones,
+          host: "mep.sankuai.com",
+          scope: "1",
+          excludeProjectIds: [multi.id],
+        });
+        expect(excluded.map((candidate) => candidate.id)).toEqual(["single"]);
+      }),
+  );
+
+  it.effect("keeps import order for equivalent single-repository projects", () =>
+    Effect.gen(function* () {
+      const listedRoots: string[] = [];
+      const first = project({
+        id: "first",
+        repository: "acme/web",
+        workspaceRoot: "/w/first",
+      });
+      const second = project({
+        id: "second",
+        repository: "acme/web",
+        workspaceRoot: "/w/second",
+      });
+      const service = yield* makeService({
+        projects: [first, second],
+        trackers: [
+          fakeTracker({
+            listIssues: (input) =>
+              Effect.sync(() => {
+                listedRoots.push(input.cwd);
+                return { items: [issue("1")], nextCursor: null };
+              }),
+          }),
+        ],
+      });
+
+      const listed = yield* service.list({ state: "open" });
+      expect(listedRoots).toEqual(["/w/first"]);
+      expect(listed.scopes?.map((scope) => scope.projectId)).toEqual(["first"]);
+
+      const candidates = yield* service.projectsForScope({
+        tracker: GITHUB,
+        host: "github.com",
+        scope: "acme/web",
+      });
+      expect(candidates.map((candidate) => candidate.id)).toEqual(["first", "second"]);
+    }),
+  );
+
+  it("ranks covering multi-root projects, pinned projects, and folder counts deterministically", () => {
+    const plain = project({ id: "plain", workspaceRoot: "/w/plain" });
+    const pinned = project({
+      id: "pinned",
+      workspaceRoot: "/w/pinned",
+      pinnedAt: "2026-07-02T00:00:00Z",
+    });
+    const multi = project({
+      id: "multi",
+      workspaceRoot: "/w/root",
+      workspaceConfig: {
+        version: 1,
+        primaryRootId: "backend",
+        roots: [
+          {
+            id: "backend",
+            alias: "backend",
+            sourcePath: "/w/root",
+            description: "",
+            defaultSelected: true,
+            accessIntent: "write",
+          },
+          {
+            id: "frontend",
+            alias: "frontend",
+            sourcePath: "/w/root/frontend",
+            description: "",
+            defaultSelected: false,
+            accessIntent: "write",
+          },
+        ],
+      } as never,
+    });
+
+    const ranked = rankScopeProjects([{ project: plain }, { project: multi }, { project: pinned }]);
+    expect(ranked.map((entry) => entry.project.id)).toEqual(["multi", "pinned", "plain"]);
+  });
+
+  it("does not double-count duplicate project entries when ranking coverage", () => {
+    const parent = project({ id: "parent", workspaceRoot: "/w/root" });
+    const child = project({ id: "child", workspaceRoot: "/w/root/child" });
+    const rival = project({
+      id: "rival",
+      workspaceRoot: "/w/rival",
+      pinnedAt: "2026-07-02T00:00:00Z",
+    });
+    const rivalChild = project({ id: "rival-child", workspaceRoot: "/w/rival/sub" });
+
+    const ranked = rankScopeProjects([
+      { project: parent },
+      { project: child },
+      { project: child },
+      { project: rival },
+      { project: rivalChild },
+    ]);
+    expect(ranked.map((entry) => entry.project.id)).toEqual([
+      "rival",
+      "parent",
+      "child",
+      "child",
+      "rival-child",
+    ]);
+  });
 });
 
 describe("IssueService with a standalone tracker", () => {

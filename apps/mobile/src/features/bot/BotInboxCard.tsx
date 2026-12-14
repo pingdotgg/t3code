@@ -1,7 +1,8 @@
 import { BOT_ROUTER_INBOX_KIND_LABELS } from "@t3tools/client-runtime/bot-inbox";
-import type { BotRouterInboxItem, ThreadId } from "@t3tools/contracts";
+import type { BotRouterInboxItem, ProjectId, ThreadId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { View } from "react-native";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -44,11 +45,28 @@ export function BotInboxCard({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | undefined>(undefined);
   const triage = item.kind === "triage_proposal" ? item.triage : undefined;
   const delivery = item.delivery;
+  const candidateProjects = triage?.candidateProjects;
+  const hasProjectChoices = candidateProjects !== undefined && candidateProjects.length > 1;
+  const selectedCandidate = candidateProjects?.find(
+    (candidate) => candidate.projectId === selectedProjectId,
+  );
+  const activeProjectId = selectedCandidate?.projectId ?? triage?.projectId;
+  const activeProjectTitle = selectedCandidate?.projectTitle ?? triage?.projectTitle;
+  const projectOverride =
+    hasProjectChoices && activeProjectId !== undefined ? { projectId: activeProjectId } : undefined;
+  const matchedThread = triage?.matchedThread;
   const activeAction = inbox.busyByItemId[item.id];
   const anyBusy = activeAction !== undefined;
-  const primary = inbox.resolvePrimaryAction(item);
+  const primaryOptions =
+    activeProjectId === undefined
+      ? projectOverride
+      : projectOverride !== undefined
+        ? { ...projectOverride, selectedProjectId: activeProjectId }
+        : { selectedProjectId: activeProjectId };
+  const primary = inbox.resolvePrimaryAction(item, primaryOptions);
   const laneThreadId = item.laneThreadId;
   const targetThreadId = item.targetThreadId;
   // The lane thread only exists after `botLaneEnsure`; never navigate to a lane the server will
@@ -84,8 +102,8 @@ export function BotInboxCard({
           {m(BOT_ROUTER_INBOX_KIND_LABELS[item.kind])}
         </Text>
         {triage !== undefined ? (
-          <Text className="text-2xs text-foreground-muted" numberOfLines={1}>
-            {triage.projectTitle}
+          <Text data-privacy="project" className="text-2xs text-foreground-muted" numberOfLines={1}>
+            {activeProjectTitle}
           </Text>
         ) : null}
         {triage !== undefined ? (
@@ -139,6 +157,62 @@ export function BotInboxCard({
         </Text>
       )}
 
+      {matchedThread !== undefined ? (
+        <View className="gap-1 rounded-md bg-subtle px-3 py-2">
+          <Text className="text-2xs font-t3-medium text-foreground-muted">{gt`Active thread`}</Text>
+          {hasProjectChoices ? (
+            <Text
+              data-privacy="project"
+              className="text-2xs text-foreground-muted"
+              numberOfLines={1}
+            >
+              {matchedThread.projectTitle}
+            </Text>
+          ) : null}
+          <Text data-privacy="title" className="text-xs text-foreground" numberOfLines={1}>
+            {matchedThread.title}
+          </Text>
+          {matchedThread.branch !== null && matchedThread.branch.trim() !== "" ? (
+            <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={1}>
+              {matchedThread.branch}
+            </Text>
+          ) : null}
+          {matchedThread.reason !== undefined && matchedThread.reason.trim() !== "" ? (
+            <Text className="text-2xs text-foreground-muted">{matchedThread.reason}</Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      {triage !== undefined && hasProjectChoices && inbox.permissions.canActOnTriage ? (
+        <View className="flex-row flex-wrap gap-2">
+          {candidateProjects.map((candidate) => {
+            const selected = candidate.projectId === activeProjectId;
+            return (
+              <Pressable
+                key={String(candidate.projectId)}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                disabled={anyBusy}
+                onPress={() => setSelectedProjectId(candidate.projectId)}
+              >
+                <Text
+                  data-privacy="project"
+                  className={cn(
+                    "max-w-48 rounded-full border px-3 py-1 text-xs",
+                    selected
+                      ? "border-primary bg-secondary text-foreground"
+                      : "border-border text-foreground-muted",
+                  )}
+                  numberOfLines={1}
+                >
+                  {candidate.projectTitle}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+
       <View className="flex-row flex-wrap items-center gap-2 pt-1">
         {primary !== null ? (
           <Button
@@ -152,6 +226,16 @@ export function BotInboxCard({
         ) : null}
         {triage !== undefined && inbox.permissions.canActOnTriage ? (
           <>
+            {matchedThread !== undefined && primary?.kind !== "start_lane" ? (
+              <Button
+                label={gt`Start new lane`}
+                size="compact"
+                tone="secondary"
+                loading={activeAction === "start_lane"}
+                disabled={anyBusy}
+                onPress={() => void inbox.runTriageAction(item, "start_lane", projectOverride)}
+              />
+            ) : null}
             <Button
               label={gt`Clarify`}
               size="compact"
@@ -166,7 +250,7 @@ export function BotInboxCard({
               tone="text"
               loading={activeAction === "add_todo"}
               disabled={anyBusy}
-              onPress={() => void inbox.runTriageAction(item, "add_todo")}
+              onPress={() => void inbox.runTriageAction(item, "add_todo", projectOverride)}
             />
             <Button
               label={gt`Ignore`}

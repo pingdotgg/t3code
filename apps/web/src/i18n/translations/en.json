@@ -8,6 +8,46 @@
   "3cfb8bf4deb0d26b": "Delivery",
   "cf52c8d1ae0fb151": "Create issue",
   "f38af02444b12ce8": "New issue",
+  "41b0854544ece37e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task running"],
+        "other": [["count"], " tasks running"]
+      }
+    ]
+  ],
+  "f540f939268447d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task failed"],
+        "other": [["count"], " tasks failed"]
+      }
+    ]
+  ],
+  "e006e78829898c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task needs input"],
+        "other": [["count"], " tasks need input"]
+      }
+    ]
+  ],
+  "f5cd18b3a46bf3eb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " supervised task"],
+        "other": [["count"], " supervised tasks"]
+      }
+    ]
+  ],
   "2511766c65226760": "Preparing",
   "5fd3e9d8430ef53c": "Queued",
   "ca61934875e62c42": "Starting",
@@ -8409,11 +8449,16 @@
   "bf2ea6863629db33": "Files",
   "b803ef611bdcd5e1": "No files inferred yet",
   "7b46fbb06437d0c4": "Missing",
+  "27406f27605374b9": "Thread",
+  "85d44068a0e17b34": "Branch",
+  "ec4b20d74a3ac8a8": "Reason",
+  "2b1dcd1530e89cf8": "Active thread",
   "88520f583bd9918c": "Hide details",
   "c1e424b1544bf550": "Details",
   "b9c9d152dd18f43c": "View requirement",
   "10d89b46c78c18c8": "Open lane",
   "3d7bbc303ccd2dd1": "More actions",
+  "7e679ee775690364": "Start new lane",
   "28e0e3d419861582": "Clarify",
   "e89de5d7ac34cb37": "Add to Todo",
   "0ad4b4b2e27c9320": "Ignore",
@@ -8569,46 +8614,6 @@
       }
     ]
   ],
-  "41b0854544ece37e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " task running"],
-        "other": [["count"], " tasks running"]
-      }
-    ]
-  ],
-  "f540f939268447d9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " task failed"],
-        "other": [["count"], " tasks failed"]
-      }
-    ]
-  ],
-  "e006e78829898c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " task needs input"],
-        "other": [["count"], " tasks need input"]
-      }
-    ]
-  ],
-  "f5cd18b3a46bf3eb": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " supervised task"],
-        "other": [["count"], " supervised tasks"]
-      }
-    ]
-  ],
   "1ccab6a38e41dea0": "Open panel",
   "2105740b46cddc71": "Needs decision",
   "b2586530fba35e8e": "Supervised tasks",
@@ -8704,6 +8709,8 @@
   "05c6f3d07d69855d": "Could not handle the issue proposal",
   "ddb2ccd4a8b666ac": "Thread started",
   "c0afbf5bdddb25a5": "The thread is now supervised by the Bot.",
+  "bfd3963d0138f8e3": "Sent to existing thread",
+  "09238d48a640c193": "The issue was sent to the existing thread.",
   "7ea5b962a95cb8a4": "Clarification added to the Bot prompt",
   "979d6b104c558b6b": "Added to the Todo list",
   "3547e6caee2b94cb": "Saved to the Delivery ledger Todo list.",
@@ -8713,11 +8720,13 @@
   "f00737e8510b1e45": "Confirmed scope",
   "47f0145b467d7539": "Refreshed delivery",
   "1508c86c6877667f": "Created issue",
+  "2044b47ca5c69eb8": "Continued in thread",
   "cc91f709780168c7": "Started lane",
   "c20d89314335a0ef": "Clarification queued",
   "3dd156a886a0c670": "Ignored",
   "58d2f89f470f1f63": "Dismissed",
   "97562471783d3efa": "Confirm create",
+  "48a075d9c7718d2d": "Continue thread",
   "ac70b0b8ff258452": "Start lane",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],

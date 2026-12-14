@@ -1132,6 +1132,22 @@ export const BotRouterInboxIssueCreatePayload = Schema.Struct({
 });
 export type BotRouterInboxIssueCreatePayload = typeof BotRouterInboxIssueCreatePayload.Type;
 
+export const BotRouterTriageProjectCandidate = Schema.Struct({
+  projectId: ProjectId,
+  projectTitle: TrimmedNonEmptyString,
+});
+export type BotRouterTriageProjectCandidate = typeof BotRouterTriageProjectCandidate.Type;
+
+export const BotRouterTriageMatchedThread = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  projectTitle: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  branch: Schema.NullOr(TrimmedNonEmptyString),
+  reason: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+});
+export type BotRouterTriageMatchedThread = typeof BotRouterTriageMatchedThread.Type;
+
 /**
  * A read-only pre-triage of one newly opened or newly assigned issue. It never writes the tracker,
  * never edits code, and never opens a pull request; the three summary lines are all the reader
@@ -1154,11 +1170,16 @@ export const BotRouterInboxTriagePayload = Schema.Struct({
   /** Line 3: what is missing or needs clarifying. */
   missingInfo: Schema.String.check(Schema.isMaxLength(320)),
   clarificationPrompt: Schema.String.check(Schema.isMaxLength(1_200)),
+  candidateProjects: Schema.optional(
+    Schema.Array(BotRouterTriageProjectCandidate).check(Schema.isMaxLength(16)),
+  ),
+  matchedThread: Schema.optional(BotRouterTriageMatchedThread),
 });
 export type BotRouterInboxTriagePayload = typeof BotRouterInboxTriagePayload.Type;
 
 export const BotRouterTriageAction = Schema.Literals([
   "start_lane",
+  "continue_thread",
   "clarify",
   "add_todo",
   "ignore",
@@ -1168,6 +1189,8 @@ export type BotRouterTriageAction = typeof BotRouterTriageAction.Type;
 export const BotRouterActOnTriageInput = Schema.Struct({
   itemId: TrimmedNonEmptyString,
   action: BotRouterTriageAction,
+  projectId: Schema.optional(ProjectId),
+  threadId: Schema.optional(ThreadId),
 });
 export type BotRouterActOnTriageInput = typeof BotRouterActOnTriageInput.Type;
 

@@ -1,5 +1,6 @@
 import {
   NonNegativeInt,
+  ProjectId,
   ThreadId,
   type BotRouterInboxItem,
   type BotRouterInboxItemKind,
@@ -120,6 +121,24 @@ const triageItem = (tracker: "meituan" | "github", displayKey: string) =>
     triage: { tracker, displayKey },
   }) as unknown as BotRouterInboxItem;
 
+const matchedTriageItem = () =>
+  ({
+    ...item("triage", "triage_proposal"),
+    targetTitle: "Fix the card",
+    triage: {
+      tracker: "meituan",
+      displayKey: "#2048002",
+      matchedThread: {
+        threadId: ThreadId.make("thread:existing"),
+        projectId: "proj:1",
+        projectTitle: "Business",
+        title: "Existing work",
+        branch: "lg/existing-work",
+        reason: "Same module",
+      },
+    },
+  }) as unknown as BotRouterInboxItem;
+
 const deliveryItem = (overrides: { canConfirmScope: boolean; canRefreshDelivery: boolean }) =>
   ({
     ...item("delivery", "delivery_attention"),
@@ -155,6 +174,17 @@ describe("bot inbox primary action", () => {
     expect(resolveBotInboxPrimaryKind(triageItem("meituan", "#2048001"), allPermissions)).toBe(
       "start_lane",
     );
+    expect(resolveBotInboxPrimaryKind(matchedTriageItem(), allPermissions)).toBe("continue_thread");
+    expect(
+      resolveBotInboxPrimaryKind(matchedTriageItem(), allPermissions, {
+        selectedProjectId: ProjectId.make("proj:1"),
+      }),
+    ).toBe("continue_thread");
+    expect(
+      resolveBotInboxPrimaryKind(matchedTriageItem(), allPermissions, {
+        selectedProjectId: ProjectId.make("proj:2"),
+      }),
+    ).toBe("start_lane");
     expect(
       resolveBotInboxPrimaryKind(
         deliveryItem({ canConfirmScope: true, canRefreshDelivery: true }),

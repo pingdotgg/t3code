@@ -12,8 +12,14 @@ import {
   type BotRouterInboxItem,
   BotRouterInboxTriagePayload,
   type BotRouterTriageAction,
+  type BotRouterTriageMatchedThread,
+  type BotRouterTriageProjectCandidate,
   type IssueListEntry,
+  type OrchestrationProjectShell,
+  type OrchestrationV2ThreadShell,
+  type ProjectId,
   type ServerSettings,
+  type ThreadId,
   type WorkItemId,
   TrimmedNonEmptyString,
   parseBranchIssueUrl,
@@ -21,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import type * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { fileBasename } from "@t3tools/shared/path";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Cause from "effect/Cause";
@@ -45,10 +52,21 @@ import * as ServerSettingsService from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as WorkItemService from "../work-items/WorkItemService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { isMainWorktreeBase, worktreeMainBranchError } from "../git/worktreeBranchPolicy.ts";
 import { resolveBotModelSelection, resolveRuntimeModeForProvider } from "./BotService.ts";
 import { BOT_FOLDER } from "./botCharter.ts";
+import {
+  canonicalizeIssueUrl,
+  matchActiveThreadForIssue,
+  reusableActiveThreads,
+  reusableThreadRejectionReason,
+  type ReusableThreadRejectionReason,
+} from "./botIssueTriageMatch.ts";
+
+export { canonicalizeIssueUrl } from "./botIssueTriageMatch.ts";
 
 const STATE_VERSION = 1;
 const MAX_SEEN_URLS = 500;
@@ -91,6 +109,24 @@ const PersistedTriageProposal = Schema.Struct({
   suspectedFiles: Schema.Array(Schema.String),
   missingInfo: Schema.String,
   clarificationPrompt: Schema.String,
+  candidateProjects: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        projectId: Schema.String,
+        projectTitle: TrimmedNonEmptyString,
+      }),
+    ).check(Schema.isMaxLength(16)),
+  ),
+  matchedThread: Schema.optional(
+    Schema.Struct({
+      threadId: Schema.String,
+      projectId: Schema.String,
+      projectTitle: TrimmedNonEmptyString,
+      title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+      branch: Schema.NullOr(TrimmedNonEmptyString),
+      reason: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+    }),
+  ),
 });
 type PersistedTriageProposal = typeof PersistedTriageProposal.Type;
 
@@ -113,6 +149,9 @@ const TriageReply = Schema.Struct({
   suspectedFiles: Schema.Array(Schema.String),
   missingInfo: Schema.String,
   clarificationPrompt: Schema.String,
+  recommendedProjectId: Schema.optional(Schema.NullOr(Schema.String)),
+  matchedThreadId: Schema.optional(Schema.NullOr(Schema.String)),
+  matchedThreadReason: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 export class BotIssueTriageService extends Context.Service<
@@ -131,24 +170,20 @@ export class BotIssueTriageService extends Context.Service<
     readonly actOnProposal: (
       itemId: string,
       action: BotRouterTriageAction,
+      options?: { readonly projectId?: ProjectId; readonly threadId?: ThreadId },
     ) => Effect.Effect<BotRouterActOnTriageResult>;
   }
 >()("t3/assistant/BotIssueTriageService") {}
 
-/** A URL that compares equal across trackers' spellings and local delivery records. */
-export function canonicalizeIssueUrl(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return trimmed;
-  const parsed = parseBranchIssueUrl(trimmed);
-  if (parsed !== null) return parsed.url;
-  try {
-    const url = new URL(trimmed);
-    const pathname = url.pathname.replace(/\/+$/u, "");
-    return `${url.protocol.toLowerCase()}//${url.host.toLowerCase()}${pathname}${url.search}`;
-  } catch {
-    return trimmed.replace(/#.*$/u, "").replace(/\/+$/u, "");
-  }
-}
+const THREAD_REJECTION_MESSAGES: Readonly<Record<ReusableThreadRejectionReason, string>> = {
+  deleted: "The matching thread no longer exists.",
+  archived: "The matching thread is archived and cannot be continued.",
+  settled: "The matching thread is already settled; start a new thread instead.",
+  bot_thread: "The Bot coordination thread cannot be reused for this issue.",
+  not_top_level: "The matching thread is not a regular top-level thread.",
+  bot_project: "The matching thread's project cannot be reused for this issue.",
+  project_out_of_scope: "The matching thread's project is outside this issue's scope.",
+};
 
 /** Only `http:` and `https:` links may become a clickable issue URL anywhere in the UI. */
 function isSafeHttpUrl(raw: string): boolean {
@@ -192,6 +227,46 @@ function firstMeaningfulLine(value: string): string {
   return "";
 }
 
+function projectAliases(project: OrchestrationProjectShell): ReadonlyArray<string> {
+  const aliases = new Set<string>();
+  const add = (value: string | undefined) => {
+    const trimmed = value?.trim();
+    if (trimmed === undefined || trimmed.length < 2) return;
+    aliases.add(trimmed.toLowerCase());
+  };
+  add(project.title);
+  add(project.repositoryIdentity?.displayName);
+  add(fileBasename(project.workspaceRoot));
+  for (const folder of project.trackedFolders ?? []) {
+    add(folder.name);
+    add(fileBasename(folder.path));
+  }
+  for (const root of project.workspaceConfig?.roots ?? []) {
+    add(root.alias);
+    add(fileBasename(root.sourcePath));
+  }
+  return [...aliases];
+}
+
+function pickProjectForIssue(
+  text: string,
+  projects: ReadonlyArray<OrchestrationProjectShell>,
+): OrchestrationProjectShell | undefined {
+  if (projects.length <= 1) return projects[0];
+  const lower = text.toLowerCase();
+  const matches = projects.filter((project) =>
+    projectAliases(project).some((alias) => lower.includes(alias)),
+  );
+  return matches.length === 1 ? matches[0] : projects[0];
+}
+
+function workspaceScanRoots(project: OrchestrationProjectShell): ReadonlyArray<string> {
+  const roots = new Set<string>([project.workspaceRoot]);
+  for (const folder of project.trackedFolders ?? []) roots.add(folder.path);
+  for (const root of project.workspaceConfig?.roots ?? []) roots.add(root.sourcePath);
+  return [...roots];
+}
+
 const emptyState = (): TriageState => ({
   version: STATE_VERSION,
   watermarkIso: null,
@@ -220,6 +295,9 @@ const make = Effect.gen(function* () {
   const workItems = yield* Effect.serviceOption(WorkItemService.WorkItemService);
   const threadLaunch = yield* Effect.serviceOption(ThreadLaunchService.ThreadLaunchService);
   const threadIssues = yield* Effect.serviceOption(ThreadIssueService.ThreadIssueService);
+  const threadManagement = yield* Effect.serviceOption(
+    ThreadManagementService.ThreadManagementService,
+  );
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const textGenerators = yield* Effect.serviceOption(TextGenerators.TextGenerators);
@@ -390,7 +468,8 @@ const make = Effect.gen(function* () {
 
   /** Reads only shallow directory names and file paths, never file contents. */
   const scanWorkspacePaths = Effect.fn("BotIssueTriageService.scanWorkspacePaths")(function* (
-    root: string,
+    workspaceRoot: string,
+    roots: ReadonlyArray<string>,
     text: string,
   ) {
     const tokens = new Set(
@@ -426,7 +505,7 @@ const make = Effect.gen(function* () {
           continue;
         }
         if (info.type !== "File") continue;
-        const relative = path.relative(root, absolute);
+        const relative = path.relative(workspaceRoot, absolute);
         const base = name.toLowerCase().replace(/\.[^.]+$/u, "");
         let score = 0;
         if (tokens.has(base)) score += 3;
@@ -437,7 +516,12 @@ const make = Effect.gen(function* () {
       }
     });
 
-    yield* walk(root, 1);
+    for (const root of roots) {
+      if (found.length >= MAX_SCAN_PATHS || visited >= MAX_SCAN_ENTRIES) break;
+      const info = yield* fileSystem.lstat(root).pipe(Effect.orElseSucceed(() => null));
+      if (info === null || info.type !== "Directory") continue;
+      yield* walk(root, 1);
+    }
     return found
       .toSorted(
         (left, right) => right.score - left.score || left.relative.localeCompare(right.relative),
@@ -450,14 +534,15 @@ const make = Effect.gen(function* () {
     entry: IssueListEntry,
     body: string,
     files: ReadonlyArray<string>,
+    project: Pick<OrchestrationProjectShell, "id" | "title">,
   ): BotRouterInboxTriagePayload => {
     const problem = firstMeaningfulLine(body);
     const hasDetail = body.trim().length >= 120;
     // Trackers occasionally return a blank title; the display key is a stable, useful fallback.
     const title = entry.title.trim().length > 0 ? entry.title : entry.displayKey;
     return {
-      projectId: entry.projectId,
-      projectTitle: entry.projectTitle,
+      projectId: project.id,
+      projectTitle: project.title,
       tracker: entry.tracker,
       host: entry.host,
       scope: entry.scope,
@@ -491,7 +576,11 @@ const make = Effect.gen(function* () {
   const analyzeEntry = Effect.fnUntraced(function* (
     entry: IssueListEntry,
     settings: ServerSettings,
-    workspaceRoot: string,
+    context: {
+      readonly shell: OrchestrationProjectShell;
+      readonly candidateProjects: ReadonlyArray<OrchestrationProjectShell>;
+      readonly botProjectIds: ReadonlySet<ProjectId>;
+    },
   ) {
     const detail = Option.isSome(trackerIssues)
       ? yield* trackerIssues.value
@@ -506,85 +595,241 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null))
       : null;
     const body = detail?.body ?? "";
-    const files = yield* scanWorkspacePaths(workspaceRoot, `${entry.title}\n${body}`).pipe(
-      Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-    );
-    const fallback = fallbackSummary(entry, body, files);
+    const candidateProjects =
+      context.candidateProjects.length > 0 ? context.candidateProjects : [context.shell];
+    let chosenProject =
+      pickProjectForIssue(`${entry.title}\n${body}`, candidateProjects) ?? context.shell;
+    const candidateProjectIds = new Set(candidateProjects.map((project) => project.id));
 
+    let activeThreads: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+    if (Option.isSome(threadManagement)) {
+      const snapshot = yield* threadManagement.value
+        .getShellSnapshot({ location: "active", unsettledOnly: true })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+          ),
+        );
+      if (snapshot !== null) {
+        activeThreads = reusableActiveThreads(
+          snapshot.threads,
+          settings,
+          candidateProjectIds,
+          context.botProjectIds,
+        );
+      }
+    }
+
+    const ruleMatch = matchActiveThreadForIssue(
+      {
+        title: entry.title,
+        body,
+        url: entry.url,
+        key: entry.key,
+        displayKey: entry.displayKey,
+        tracker: entry.tracker,
+        host: entry.host,
+        scope: entry.scope,
+      },
+      activeThreads,
+    );
+    let matchedThread: OrchestrationV2ThreadShell | null = ruleMatch?.thread ?? null;
+    let matchedReason: string | null = ruleMatch?.reason ?? null;
+    const alignProjectToMatch = () => {
+      if (matchedThread === null) return;
+      const matchedProject = candidateProjects.find(
+        (project) => project.id === matchedThread!.projectId,
+      );
+      if (matchedProject !== undefined) chosenProject = matchedProject;
+    };
+    alignProjectToMatch();
+
+    const scanFor = (project: OrchestrationProjectShell) =>
+      scanWorkspacePaths(
+        project.workspaceRoot,
+        workspaceScanRoots(project),
+        `${entry.title}\n${body}`,
+      ).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    let filesProjectId = chosenProject.id;
+    let files = yield* scanFor(chosenProject);
+    const initialProjectId = chosenProject.id;
+
+    let finalReply: typeof TriageReply.Type | null = null;
     const selection = settings.textGenerationModelSelection;
     const generator = textGeneratorForSelection(settings, selection.instanceId);
-    if (generator === undefined || !generator.enabled || Option.isNone(textGenerators))
-      return fallback;
-    const runner = yield* textGenerators.value
-      .runner(selection.instanceId)
-      .pipe(Effect.orElseSucceed(() => undefined));
-    if (runner === undefined) return fallback;
+    if (generator !== undefined && generator.enabled && Option.isSome(textGenerators)) {
+      const runner = yield* textGenerators.value
+        .runner(selection.instanceId)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (runner !== undefined) {
+        const candidateLines = candidateProjects
+          .slice(0, 16)
+          .map((project) => `- ${String(project.id)}: ${project.title}`)
+          .join("\n");
+        const projectTitleById = new Map(
+          candidateProjects.map((project) => [String(project.id), project.title]),
+        );
+        // The model must see the rule-matched thread even when it falls past the prompt slice,
+        // otherwise a no-match reply would clear a match the rules already found.
+        const llmThreads = activeThreads.slice(0, 10);
+        if (ruleMatch !== null && !llmThreads.some((thread) => thread.id === ruleMatch.thread.id)) {
+          const ruleThread = activeThreads.find((thread) => thread.id === ruleMatch.thread.id);
+          if (ruleThread !== undefined) llmThreads.push(ruleThread);
+        }
+        const threadLines = llmThreads
+          .map((thread) => {
+            const linked = (thread.issues ?? [])
+              .map((issue) => `${issue.displayKey || issue.key} ${issue.title}`)
+              .join("; ");
+            const projectTitle =
+              projectTitleById.get(String(thread.projectId)) ?? String(thread.projectId);
+            return `- threadId=${String(thread.id)} projectId=${String(thread.projectId)} projectTitle="${truncate(projectTitle, 80)}" title="${truncate(thread.title, 120)}" branch=${thread.branch ?? "(none)"} issues=${linked.length > 0 ? truncate(linked, 200) : "(none)"}`;
+          })
+          .join("\n");
+        const prompt = [
+          "You pre-triage one newly assigned tracker issue in read-only mode.",
+          "Never change code, run repository commands, comment on the tracker, or open a pull request.",
+          "",
+          `Issue: ${entry.displayKey}: ${entry.title}`,
+          `Project: ${chosenProject.title}`,
+          `URL: ${entry.url}`,
+          "",
+          "Project candidates (choose recommendedProjectId from these ids only):",
+          candidateLines,
+          "",
+          "Active unsettled threads in these projects (choose matchedThreadId from these ids only):",
+          threadLines.length > 0 ? threadLines : "(none)",
+          "",
+          "Issue body:",
+          body.length === 0
+            ? "(no body)"
+            : Array.from(body).slice(0, ISSUE_BODY_PROMPT_MAX_CHARS).join(""),
+          "",
+          "Shallow workspace file hints (only use these paths; never invent files):",
+          files.length === 0 ? "(none inferred)" : files.map((file) => `- ${file}`).join("\n"),
+          "",
+          "Return only JSON with these exact fields:",
+          '{"problemSummary":string,"suspectedFiles":string[],"missingInfo":string,"clarificationPrompt":string,"recommendedProjectId":string|null,"matchedThreadId":string|null,"matchedThreadReason":string|null}',
+          "",
+          "Rules:",
+          "- problemSummary: one concise line describing the problem and its impact.",
+          "- suspectedFiles: at most 5 paths from the hints above; an empty array when nothing fits.",
+          "- missingInfo: one concise line naming what is missing or must be clarified.",
+          "- clarificationPrompt: a short question the user can send to the coding agent, naming the issue.",
+          "- recommendedProjectId: one project id from the candidates that best fits the issue, or the first candidate when unsure.",
+          "- matchedThreadId: one active thread id only when the issue clearly continues the same work already in that thread (same module, linked issue, title topic, or branch); otherwise null. Never invent ids.",
+          "- matchedThreadReason: one short line explaining matchedThreadId, or null.",
+        ].join("\n");
 
-    const prompt = [
-      "You pre-triage one newly assigned tracker issue in read-only mode.",
-      "Never change code, run repository commands, comment on the tracker, or open a pull request.",
-      "",
-      `Issue: ${entry.displayKey}: ${entry.title}`,
-      `Project: ${entry.projectTitle}`,
-      `URL: ${entry.url}`,
-      "",
-      "Issue body:",
-      body.length === 0
-        ? "(no body)"
-        : Array.from(body).slice(0, ISSUE_BODY_PROMPT_MAX_CHARS).join(""),
-      "",
-      "Shallow workspace file hints (only use these paths; never invent files):",
-      files.length === 0 ? "(none inferred)" : files.map((file) => `- ${file}`).join("\n"),
-      "",
-      "Return only JSON with these exact fields:",
-      '{"problemSummary":string,"suspectedFiles":string[],"missingInfo":string,"clarificationPrompt":string}',
-      "",
-      "Rules:",
-      "- problemSummary: one concise line describing the problem and its impact.",
-      "- suspectedFiles: at most 5 paths from the hints above; an empty array when nothing fits.",
-      "- missingInfo: one concise line naming what is missing or must be clarified.",
-      "- clarificationPrompt: a short question the user can send to the coding agent, naming the issue.",
-    ].join("\n");
+        const request: TextGenerationOperations.Request<typeof TriageReply> = {
+          operation: "generateReviewGuide",
+          cwd: config.baseDir,
+          prompt,
+          outputSchema: TriageReply,
+          modelSelection: selection,
+          responseTimeout: TRIAGE_TIMEOUT,
+        };
 
-    const request: TextGenerationOperations.Request<typeof TriageReply> = {
-      operation: "generateReviewGuide",
-      cwd: config.baseDir,
-      prompt,
-      outputSchema: TriageReply,
-      modelSelection: selection,
-      responseTimeout: TRIAGE_TIMEOUT,
-    };
+        const reply = yield* runner(request).pipe(
+          Effect.timeoutOption(TRIAGE_TIMEOUT),
+          Effect.map(Option.getOrElse(() => null)),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Bot issue triage generation failed", {
+                  issueUrl: entry.url,
+                  cause,
+                }).pipe(Effect.as(null)),
+          ),
+        );
+        if (reply !== null) {
+          finalReply = reply;
+          const recommendedProjectId = reply.recommendedProjectId?.trim();
+          if (recommendedProjectId !== undefined && recommendedProjectId.length > 0) {
+            const recommended = candidateProjects.find(
+              (project) => String(project.id) === recommendedProjectId,
+            );
+            if (recommended !== undefined) chosenProject = recommended;
+          }
+          const suggestedThreadId = reply.matchedThreadId;
+          if (suggestedThreadId !== undefined) {
+            if (suggestedThreadId !== null && suggestedThreadId.trim().length > 0) {
+              const suggested = activeThreads.find(
+                (thread) => String(thread.id) === suggestedThreadId.trim(),
+              );
+              if (suggested !== undefined) {
+                matchedThread = suggested;
+                matchedReason = reply.matchedThreadReason?.trim() || "Recommended by triage model";
+              }
+            } else if (ruleMatch?.strongIssueRefMatch !== true) {
+              matchedThread = null;
+              matchedReason = null;
+            }
+          }
+          alignProjectToMatch();
+          if (chosenProject.id !== filesProjectId) {
+            files = yield* scanFor(chosenProject);
+            filesProjectId = chosenProject.id;
+          }
+        }
+      }
+    }
 
-    const reply = yield* runner(request).pipe(
-      Effect.timeoutOption(TRIAGE_TIMEOUT),
-      Effect.map(Option.getOrElse(() => null)),
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.interrupt
-          : Effect.logWarning("Bot issue triage generation failed", {
-              issueUrl: entry.url,
-              cause,
-            }).pipe(Effect.as(null)),
-      ),
-    );
-    if (reply === null) return fallback;
-
-    // A blank model field is a failed generation, not a valid empty answer; keep the useful
-    // deterministic line instead of overwriting it with an empty string.
+    const fallback = fallbackSummary(entry, body, files, chosenProject);
     const preferable = (candidate: string, fallbackValue: string) =>
       candidate.trim().length > 0 ? candidate : fallbackValue;
+    const candidatePayloads: BotRouterTriageProjectCandidate[] = candidateProjects
+      .slice(0, 16)
+      .map((project) => ({ projectId: project.id, projectTitle: project.title }));
+    const matchedProject =
+      matchedThread === null
+        ? chosenProject
+        : (candidateProjects.find((project) => project.id === matchedThread!.projectId) ??
+          chosenProject);
+    const matchedPayload: BotRouterTriageMatchedThread | null =
+      matchedThread === null
+        ? null
+        : {
+            threadId: matchedThread.id,
+            projectId: matchedProject.id,
+            projectTitle: matchedProject.title,
+            title: truncate(matchedThread.title.trim() || "Existing thread", 200),
+            branch:
+              matchedThread.branch !== null && matchedThread.branch.trim().length > 0
+                ? matchedThread.branch.trim()
+                : null,
+            ...(matchedReason !== null && matchedReason.trim().length > 0
+              ? { reason: truncate(matchedReason, 200) }
+              : {}),
+          };
     return {
       ...fallback,
-      problemSummary: truncate(preferable(reply.problemSummary, fallback.problemSummary), 320),
-      suspectedFiles: reply.suspectedFiles
-        .map((file) => truncate(file, 200))
-        .filter((file) => file.length > 0)
-        .slice(0, 8),
-      missingInfo: truncate(preferable(reply.missingInfo, fallback.missingInfo), 320),
-      clarificationPrompt: capText(
-        preferable(reply.clarificationPrompt, fallback.clarificationPrompt),
-        1_200,
-      ),
+      projectId: chosenProject.id,
+      projectTitle: chosenProject.title,
+      ...(finalReply === null
+        ? {}
+        : {
+            // A blank model field is a failed generation, not a valid empty answer; keep the
+            // useful deterministic line instead of overwriting it with an empty string.
+            problemSummary: truncate(
+              preferable(finalReply.problemSummary, fallback.problemSummary),
+              320,
+            ),
+            suspectedFiles:
+              chosenProject.id !== initialProjectId
+                ? fallback.suspectedFiles
+                : finalReply.suspectedFiles
+                    .map((file) => truncate(file, 200))
+                    .filter((file) => file.length > 0)
+                    .slice(0, 8),
+            missingInfo: truncate(preferable(finalReply.missingInfo, fallback.missingInfo), 320),
+            clarificationPrompt: capText(
+              preferable(finalReply.clarificationPrompt, fallback.clarificationPrompt),
+              1_200,
+            ),
+          }),
+      ...(candidateProjects.length > 1 ? { candidateProjects: candidatePayloads } : {}),
+      ...(matchedPayload === null ? {} : { matchedThread: matchedPayload }),
     } satisfies BotRouterInboxTriagePayload;
   });
 
@@ -704,7 +949,26 @@ const make = Effect.gen(function* () {
                 // watermark moved while it ran, this card would belong to a stale snapshot.
                 const stillCurrent = yield* sweepCandidateStillCurrent(current, key);
                 if (!stillCurrent) return;
-                const payload = yield* analyzeEntry(entry, settings, shell.workspaceRoot);
+                const candidateProjects = yield* trackerIssues.value
+                  .projectsForScope({
+                    tracker: entry.tracker,
+                    host: entry.host,
+                    scope: entry.scope,
+                    ...(excludeProjectIds.size > 0
+                      ? { excludeProjectIds: [...excludeProjectIds] }
+                      : {}),
+                  })
+                  .pipe(
+                    Effect.map((projects) => (projects.length > 0 ? projects : [shell])),
+                    Effect.catchCause((cause) =>
+                      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed([shell]),
+                    ),
+                  );
+                const payload = yield* analyzeEntry(entry, settings, {
+                  shell,
+                  candidateProjects,
+                  botProjectIds: excludeProjectIds,
+                });
                 const id = `triage:${yield* random
                   .uuidV4()
                   .pipe(Effect.orElseSucceed(() => `${entry.key}-${candidatesInBatch.size}`))}`;
@@ -760,10 +1024,91 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const proposalAllowedProjectIds = (
+    triage: BotRouterInboxTriagePayload,
+  ): ReadonlySet<ProjectId> => {
+    const ids = new Set<ProjectId>([triage.projectId]);
+    for (const candidate of triage.candidateProjects ?? []) ids.add(candidate.projectId);
+    return ids;
+  };
+
+  const isAllowedProposalProject = Effect.fnUntraced(function* (
+    projectId: ProjectId,
+    triage: BotRouterInboxTriagePayload,
+  ) {
+    if (proposalAllowedProjectIds(triage).has(projectId)) return true;
+    if (Option.isNone(trackerIssues)) return false;
+    return yield* trackerIssues.value
+      .projectsForScope({
+        tracker: triage.tracker,
+        host: triage.host,
+        scope: triage.scope,
+      })
+      .pipe(
+        Effect.map((scopeProjects) => scopeProjects.some((project) => project.id === projectId)),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false),
+        ),
+      );
+  });
+
   const listPendingInboxItems: BotIssueTriageService["Service"]["listPendingInboxItems"] =
     Effect.fnUntraced(function* (trackedDeliveryUrls) {
       const current = yield* stateMutex.withPermit(loadState());
       const items: Array<BotRouterInboxItem> = [];
+      const threadCache = new Map<string, OrchestrationV2ThreadShell | null>();
+      const projectCache = new Map<string, OrchestrationProjectShell | null>();
+      let settingsLoaded = false;
+      let cachedBotThreadId: ThreadId | null = null;
+      let botRootLoaded = false;
+      let cachedBotRoot: string | null = null;
+
+      const loadThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const key = String(threadId);
+        if (threadCache.has(key)) return threadCache.get(key) ?? null;
+        if (Option.isNone(threadManagement)) {
+          threadCache.set(key, null);
+          return null;
+        }
+        const shell = yield* threadManagement.value.getThreadShell(threadId).pipe(
+          Effect.map((value) => value ?? null),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+          ),
+        );
+        threadCache.set(key, shell);
+        return shell;
+      });
+
+      const loadProject = Effect.fnUntraced(function* (projectId: ProjectId) {
+        const key = String(projectId);
+        if (projectCache.has(key)) return projectCache.get(key) ?? null;
+        const shell = yield* projects.getShell(projectId).pipe(
+          Effect.map((option) => (Option.isSome(option) ? option.value : null)),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+          ),
+        );
+        projectCache.set(key, shell);
+        return shell;
+      });
+
+      const loadBotThreadId = Effect.fnUntraced(function* () {
+        if (settingsLoaded) return cachedBotThreadId;
+        settingsLoaded = true;
+        const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+        cachedBotThreadId = settings?.botThreadId ?? null;
+        return cachedBotThreadId;
+      });
+
+      const loadBotRoot = Effect.fnUntraced(function* () {
+        if (botRootLoaded && cachedBotRoot !== null) return cachedBotRoot;
+        botRootLoaded = true;
+        const root = path.resolve(yield* botWorkspaceDir());
+        cachedBotRoot = root;
+        return root;
+      });
+
       for (const proposal of current.pendingProposals) {
         if (trackedDeliveryUrls.has(canonicalizeIssueUrl(proposal.issueUrl))) continue;
         // Validate every persisted card against the wire contract: one malformed legacy entry must
@@ -771,8 +1116,36 @@ const make = Effect.gen(function* () {
         // fields (never `ProjectId.make`, which throws on blank input) so a dirty entry is a `None`.
         const decoded = decodeInboxTriagePayload(proposal);
         if (Option.isNone(decoded)) continue;
-        const triage = decoded.value;
+        let triage = decoded.value;
         if (!isSafeHttpUrl(triage.issueUrl)) continue;
+        if (triage.matchedThread !== undefined) {
+          const expected = triage.matchedThread;
+          const live = yield* loadThread(expected.threadId);
+          let reusable = live !== null && live.projectId === expected.projectId;
+          if (reusable && live !== null) {
+            const botThreadId = yield* loadBotThreadId();
+            reusable =
+              reusableThreadRejectionReason(
+                live,
+                { botThreadId },
+                { candidateProjectIds: proposalAllowedProjectIds(triage) },
+              ) === null;
+            if (reusable) {
+              const projectShell = yield* loadProject(expected.projectId);
+              if (projectShell === null || projectShell.archivedAt != null) {
+                reusable = false;
+              } else {
+                const botRoot = yield* loadBotRoot();
+                if (path.resolve(projectShell.workspaceRoot) === botRoot) reusable = false;
+              }
+            }
+          }
+          if (!reusable) {
+            const rest = { ...triage };
+            delete rest.matchedThread;
+            triage = rest;
+          }
+        }
         items.push({
           id: proposal.id,
           kind: "triage_proposal",
@@ -829,11 +1202,14 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const triageText = (proposal: PersistedTriageProposal) =>
+  const triageText = (
+    proposal: PersistedTriageProposal,
+    projectTitle: string = proposal.projectTitle,
+  ) =>
     [
       `Work on tracker issue ${proposal.displayKey}: ${proposal.title}`,
       `Issue URL: ${proposal.issueUrl}`,
-      `Project: ${proposal.projectTitle}`,
+      `Project: ${projectTitle}`,
       "",
       "Read-only pre-triage:",
       `- Problem: ${proposal.problemSummary}`,
@@ -847,8 +1223,267 @@ const make = Effect.gen(function* () {
       "This triage is a starting point only. Confirm the real scope before editing.",
     ].join("\n");
 
+  const resolveTargetProject = Effect.fnUntraced(function* (
+    projectId: ProjectId,
+    missingMessage: string,
+  ) {
+    const shell = yield* projects
+      .getShell(projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(shell)) return { ok: false as const, message: missingMessage };
+    if (shell.value.archivedAt != null)
+      return { ok: false as const, message: "The target project is archived." };
+    const botRoot = path.resolve(yield* botWorkspaceDir());
+    if (path.resolve(shell.value.workspaceRoot) === botRoot)
+      return {
+        ok: false as const,
+        message: "The Bot coordination workspace is not a development target.",
+      };
+    return { ok: true as const, shell: shell.value };
+  });
+
+  const associateIssueAndLink = Effect.fnUntraced(function* (
+    proposal: PersistedTriageProposal,
+    triage: BotRouterInboxTriagePayload,
+    projectId: ProjectId,
+    threadId: ThreadId,
+  ) {
+    let workItemId: WorkItemId | null = null;
+    const issue = parseBranchIssueUrl(proposal.issueUrl);
+    if (issue !== null && Option.isSome(workItems)) {
+      const linked = yield* workItems.value
+        .associateIssue({
+          projectId,
+          threadId,
+          issue,
+          title: proposal.title,
+          automatic: true,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Bot triage issue association failed", {
+                  threadId,
+                  cause,
+                }).pipe(Effect.as(null)),
+          ),
+        );
+      workItemId = linked?.id ?? null;
+    }
+    // The thread issue link takes the tracker identity from the proposal itself, so it works
+    // for Linear, GitLab, and GitHub Enterprise URLs that `parseBranchIssueUrl` does not parse.
+    if (Option.isSome(threadIssues)) {
+      yield* threadIssues.value
+        .link({
+          threadId,
+          ref: {
+            projectId,
+            tracker: triage.tracker,
+            host: proposal.host,
+            scope: proposal.scope,
+            key: proposal.issueKey,
+          },
+          url: proposal.issueUrl,
+          displayKey: proposal.displayKey,
+          title: proposal.title,
+          source: "agent",
+        })
+        .pipe(Effect.ignore);
+    }
+    return workItemId;
+  });
+
+  const watchThreadForSupervision = Effect.fnUntraced(function* (threadId: ThreadId) {
+    // Re-read settings after the action: a concurrent settings change must not be clobbered by
+    // the snapshot taken before the thread existed.
+    const latestSettings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    if (latestSettings === null || latestSettings.botGlobalSupervision) return;
+    const watched = latestSettings.botWatchedThreadIds;
+    if (watched.includes(threadId)) return;
+    yield* serverSettings
+      .updateSettings({ botWatchedThreadIds: [...watched, threadId] })
+      .pipe(Effect.ignore);
+  });
+
+  const resolveDefaultWorktreeBaseRef = Effect.fnUntraced(function* (
+    gitService: GitVcsDriver.GitVcsDriver["Service"],
+    cwd: string,
+    projectSettings: {
+      readonly newWorktreesStartFromOrigin: boolean;
+      readonly newWorktreesMainBranchOnly: boolean;
+    },
+  ) {
+    const nullable = <A, E>(effect: Effect.Effect<A, E>) =>
+      effect.pipe(
+        Effect.map((value): A | null => value),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+        ),
+      );
+    const remoteName =
+      typeof gitService.resolvePrimaryRemoteName === "function"
+        ? yield* nullable(gitService.resolvePrimaryRemoteName(cwd))
+        : null;
+    const remoteDefault =
+      remoteName !== null && typeof gitService.resolveDefaultBranchName === "function"
+        ? yield* nullable(gitService.resolveDefaultBranchName(cwd, remoteName))
+        : null;
+    const branches: string[] = [];
+    const pushBranch = (branch: string | null) => {
+      const trimmed = branch?.trim() ?? "";
+      if (trimmed.length > 0 && !branches.includes(trimmed)) branches.push(trimmed);
+    };
+    if (
+      projectSettings.newWorktreesMainBranchOnly &&
+      remoteDefault !== null &&
+      remoteDefault !== "main" &&
+      remoteDefault !== "master"
+    ) {
+      pushBranch("main");
+      pushBranch("master");
+      pushBranch(remoteDefault);
+    } else {
+      pushBranch(remoteDefault);
+      pushBranch("main");
+      pushBranch("master");
+    }
+    const refExists = (revision: string) =>
+      typeof gitService.resolveCommit === "function"
+        ? gitService.resolveCommit({ cwd, revision }).pipe(
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false),
+            ),
+          )
+        : Effect.succeed(false);
+    for (const branch of branches) {
+      const remoteRef = remoteName === null ? null : `refs/remotes/${remoteName}/${branch}`;
+      const remoteBaseRef = remoteName === null ? null : `${remoteName}/${branch}`;
+      if (projectSettings.newWorktreesStartFromOrigin) {
+        if (remoteRef !== null && remoteBaseRef !== null && (yield* refExists(remoteRef))) {
+          return remoteBaseRef;
+        }
+        if (yield* refExists(`refs/heads/${branch}`)) return branch;
+      } else {
+        if (yield* refExists(`refs/heads/${branch}`)) return branch;
+        if (remoteRef !== null && remoteBaseRef !== null && (yield* refExists(remoteRef))) {
+          return remoteBaseRef;
+        }
+      }
+    }
+    return null;
+  });
+
+  const resolveLaunchWorkspaceStrategy = Effect.fnUntraced(function* (
+    projectShell: OrchestrationProjectShell,
+    projectSettings: {
+      readonly newWorktreesStartFromOrigin: boolean;
+      readonly newWorktreesMainBranchOnly: boolean;
+    },
+    nonGit: boolean,
+  ) {
+    const startFromOrigin = projectSettings.newWorktreesStartFromOrigin;
+    if (projectShell.workspaceConfig !== undefined) {
+      const config = projectShell.workspaceConfig;
+      const primaryRoot =
+        config.roots.find((root) => root.id === config.primaryRootId) ?? config.roots[0];
+      const configuredBaseRef = primaryRoot?.defaultBaseRef?.trim();
+      let baseRef = configuredBaseRef;
+      if (baseRef === undefined || baseRef.length === 0) {
+        const resolved =
+          primaryRoot !== undefined && Option.isSome(git)
+            ? yield* resolveDefaultWorktreeBaseRef(
+                git.value,
+                primaryRoot.sourcePath,
+                projectSettings,
+              )
+            : null;
+        baseRef = resolved ?? "HEAD";
+      }
+      return {
+        workspaceStrategy: {
+          type: "worktree",
+          baseRef,
+          startFromOrigin,
+        } satisfies ThreadLaunchService.ThreadLaunchWorkspaceStrategy,
+        mainBranchCheck:
+          primaryRoot === undefined ? null : { cwd: primaryRoot.sourcePath, baseRef },
+      };
+    }
+    if (nonGit) {
+      if (Option.isSome(threadLaunch)) {
+        const requested: ThreadLaunchService.ThreadLaunchWorkspaceStrategy = {
+          type: "worktree",
+          baseRef: "HEAD",
+          startFromOrigin,
+        };
+        const resolved = yield* threadLaunch.value
+          .resolveClientWorkspaceStrategy({
+            projectId: projectShell.id,
+            workspaceStrategy: requested,
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+            ),
+          );
+        if (resolved !== null) {
+          return {
+            workspaceStrategy: resolved,
+            mainBranchCheck: null,
+          };
+        }
+      }
+      return {
+        workspaceStrategy: { type: "root" } as const,
+        mainBranchCheck: null,
+      };
+    }
+    if (Option.isNone(git)) {
+      return {
+        workspaceStrategy: { type: "root" } as const,
+        mainBranchCheck: null,
+      };
+    }
+    const gitService = git.value;
+    const cwd = projectShell.workspaceRoot;
+    const worktreeStrategy = (baseRef: string) =>
+      ({
+        type: "worktree",
+        baseRef,
+        startFromOrigin,
+      }) satisfies ThreadLaunchService.ThreadLaunchWorkspaceStrategy;
+    const resolvedBaseRef = yield* resolveDefaultWorktreeBaseRef(gitService, cwd, projectSettings);
+    if (resolvedBaseRef !== null) {
+      return {
+        workspaceStrategy: worktreeStrategy(resolvedBaseRef),
+        mainBranchCheck: { cwd, baseRef: resolvedBaseRef },
+      };
+    }
+    const currentBranch =
+      typeof gitService.readCurrentBranch === "function"
+        ? yield* gitService.readCurrentBranch(cwd).pipe(
+            Effect.map((value): string | null => value),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+            ),
+          )
+        : null;
+    if (currentBranch !== null && currentBranch.length > 0) {
+      return {
+        workspaceStrategy: worktreeStrategy(currentBranch),
+        mainBranchCheck: { cwd, baseRef: currentBranch },
+      };
+    }
+    return {
+      workspaceStrategy: { type: "root" } as const,
+      mainBranchCheck: null,
+    };
+  });
+
   const actOnProposal: BotIssueTriageService["Service"]["actOnProposal"] = Effect.fnUntraced(
-    function* (itemId, action) {
+    function* (itemId, action, options) {
       const claimed = yield* stateMutex.withPermit(
         Effect.gen(function* () {
           const current = yield* loadState();
@@ -904,16 +1539,107 @@ const make = Effect.gen(function* () {
           } satisfies BotRouterActOnTriageResult;
         }
 
+        if (action === "continue_thread") {
+          if (Option.isNone(threadManagement))
+            return failure(action, "Thread management is unavailable in this environment.");
+          const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+          if (settings === null) return failure(action, "Server settings are unavailable.");
+          if (triage.matchedThread === undefined)
+            return failure(action, "No matching thread is recorded for this issue.");
+          const targetThreadId = options?.threadId ?? triage.matchedThread.threadId;
+          if (targetThreadId !== triage.matchedThread.threadId)
+            return failure(
+              action,
+              "The selected thread is not the matching thread for this issue.",
+            );
+          const targetShell = yield* threadManagement.value
+            .getThreadShell(targetThreadId)
+            .pipe(
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+              ),
+            );
+          if (targetShell === null) return failure(action, "The matching thread no longer exists.");
+          const rejection = reusableThreadRejectionReason(targetShell, {
+            botThreadId: settings.botThreadId,
+          });
+          if (rejection !== null) return failure(action, THREAD_REJECTION_MESSAGES[rejection]);
+          if (!(yield* isAllowedProposalProject(targetShell.projectId, triage)))
+            return failure(action, THREAD_REJECTION_MESSAGES.project_out_of_scope);
+          const targetProject = yield* resolveTargetProject(
+            targetShell.projectId,
+            "The matching thread's project no longer exists.",
+          );
+          if (!targetProject.ok) return failure(action, targetProject.message);
+          const sendResult = yield* threadManagement.value
+            .sendToThread({
+              projectId: targetShell.projectId,
+              commandId: CommandId.make(`bot-triage-continue:${itemId}`),
+              threadId: targetShell.id,
+              messageId: MessageId.make(`bot-triage-continue-msg:${itemId}`),
+              text: triageText(proposal, targetProject.shell.title),
+              attachments: [],
+              mode: "auto",
+              createdBy: "agent",
+              creationSource: "server",
+            })
+            .pipe(
+              Effect.as({ ok: true as const }),
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning("Bot triage continue thread failed", {
+                      itemId,
+                      threadId: targetShell.id,
+                      cause,
+                    }).pipe(Effect.as({ ok: false as const })),
+              ),
+            );
+          if (!sendResult.ok)
+            return failure(action, "Could not send the issue to the existing thread.");
+          yield* removeProposalUninterruptibly(itemId);
+          const workItemId = yield* associateIssueAndLink(
+            proposal,
+            triage,
+            targetShell.projectId,
+            targetShell.id,
+          );
+          yield* watchThreadForSupervision(targetShell.id);
+          return {
+            ok: true,
+            action,
+            threadId: targetShell.id,
+            laneThreadId: null,
+            workItemId,
+            clarificationPrompt: null,
+            message: "Sent issue to the existing thread.",
+          } satisfies BotRouterActOnTriageResult;
+        }
+
         if (action === "add_todo") {
           if (Option.isNone(workItems))
             return failure(action, "Work items are unavailable in this environment.");
+          if (
+            options?.projectId !== undefined &&
+            !(yield* isAllowedProposalProject(options.projectId, triage))
+          )
+            return failure(action, "The selected project is outside this issue's scope.");
+          const selected = yield* resolveTargetProject(
+            options?.projectId ?? triage.projectId,
+            options?.projectId !== undefined
+              ? "The selected project no longer exists."
+              : "The project no longer exists.",
+          );
+          if (!selected.ok) return failure(action, selected.message);
+          const targetProjectId = selected.shell.id;
+          const targetProjectTitle = selected.shell.title;
           const created = yield* workItems.value
             .mutate({
               type: "create",
               commandId: CommandId.make(`bot-triage-todo:${itemId}`),
-              projectId: triage.projectId,
+              projectId: targetProjectId,
               title: TrimmedNonEmptyString.make(proposal.title),
-              description: triageText(proposal),
+              description: triageText(proposal, targetProjectTitle),
               constraints: [],
               acceptanceCriteria: [],
               priority: "P3",
@@ -948,14 +1674,19 @@ const make = Effect.gen(function* () {
           return failure(action, "Thread launching is unavailable in this environment.");
         const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
         if (settings === null) return failure(action, "Server settings are unavailable.");
-        const shell = yield* projects
-          .getShell(triage.projectId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isNone(shell)) return failure(action, "The project no longer exists.");
-        const projectShell = shell.value;
-        const botRoot = path.resolve(yield* botWorkspaceDir());
-        if (path.resolve(projectShell.workspaceRoot) === botRoot)
-          return failure(action, "The Bot coordination workspace is not a development target.");
+        if (
+          options?.projectId !== undefined &&
+          !(yield* isAllowedProposalProject(options.projectId, triage))
+        )
+          return failure(action, "The selected project is outside this issue's scope.");
+        const targetProject = yield* resolveTargetProject(
+          options?.projectId ?? triage.projectId,
+          options?.projectId !== undefined
+            ? "The selected project no longer exists."
+            : "The project no longer exists.",
+        );
+        if (!targetProject.ok) return failure(action, targetProject.message);
+        const projectShell = targetProject.shell;
 
         const providers = yield* providerRegistry.value.getProviders.pipe(
           Effect.orElseSucceed(() => []),
@@ -979,22 +1710,51 @@ const make = Effect.gen(function* () {
         const nonGit = yield* threadLaunch.value
           .isNonGitProject(projectShell.id)
           .pipe(Effect.orElseSucceed(() => true));
-        let workspaceStrategy: ThreadLaunchService.ThreadLaunchWorkspaceStrategy = {
-          type: "root",
-        };
-        if (!nonGit) {
-          const branch =
-            git !== undefined && Option.isSome(git)
-              ? yield* git.value
-                  .readCurrentBranch(projectShell.workspaceRoot)
-                  .pipe(Effect.orElseSucceed(() => null))
-              : null;
-          if (branch !== null && branch.length > 0) {
-            workspaceStrategy = {
-              type: "worktree",
-              baseRef: branch,
-              startFromOrigin: projectSettings.newWorktreesStartFromOrigin,
-            };
+        const { workspaceStrategy, mainBranchCheck } = yield* resolveLaunchWorkspaceStrategy(
+          projectShell,
+          projectSettings,
+          nonGit,
+        );
+        if (workspaceStrategy.type === "worktree") {
+          if (
+            projectSettings.newWorktreesMainBranchOnly &&
+            Option.isSome(git) &&
+            typeof git.value.execute === "function" &&
+            mainBranchCheck !== null
+          ) {
+            const mainBase = yield* isMainWorktreeBase(
+              git.value,
+              mainBranchCheck.cwd,
+              mainBranchCheck.baseRef,
+            ).pipe(
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+              ),
+            );
+            if (mainBase === false) return failure(action, worktreeMainBranchError(false));
+          }
+          if (typeof threadLaunch.value.checkWorktreeBase === "function") {
+            const checkFailure = yield* threadLaunch.value
+              .checkWorktreeBase({
+                projectId: projectShell.id,
+                workspaceStrategy,
+              })
+              .pipe(
+                Effect.as(null),
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.interrupt
+                    : Effect.succeed(Cause.squash(cause)),
+                ),
+              );
+            if (checkFailure !== null) {
+              const message =
+                checkFailure instanceof Error ? checkFailure.message : String(checkFailure);
+              return failure(
+                action,
+                message.length > 0 ? message : "Could not start a worktree for this project.",
+              );
+            }
           }
         }
 
@@ -1011,7 +1771,7 @@ const make = Effect.gen(function* () {
             workspaceStrategy,
             initialMessage: {
               messageId: MessageId.make(`bot-triage-init:${itemId}`),
-              text: triageText(proposal),
+              text: triageText(proposal, projectShell.title),
               attachments: [],
             },
             createdBy: "agent",
@@ -1034,62 +1794,13 @@ const make = Effect.gen(function* () {
         // would launch a second thread for the same proposal.
         yield* removeProposalUninterruptibly(itemId);
 
-        let workItemId: WorkItemId | null = null;
-        const issue = parseBranchIssueUrl(proposal.issueUrl);
-        if (issue !== null && Option.isSome(workItems)) {
-          const linked = yield* workItems.value
-            .associateIssue({
-              projectId: projectShell.id,
-              threadId: launched.threadId,
-              issue,
-              title: proposal.title,
-              automatic: true,
-            })
-            .pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.interrupt
-                  : Effect.logWarning("Bot triage issue association failed", {
-                      threadId: launched.threadId,
-                      cause,
-                    }).pipe(Effect.as(null)),
-              ),
-            );
-          workItemId = linked?.id ?? null;
-        }
-        // The thread issue link takes the tracker identity from the proposal itself, so it works
-        // for Linear, GitLab, and GitHub Enterprise URLs that `parseBranchIssueUrl` does not parse.
-        if (Option.isSome(threadIssues)) {
-          yield* threadIssues.value
-            .link({
-              threadId: launched.threadId,
-              ref: {
-                projectId: projectShell.id,
-                tracker: triage.tracker,
-                host: proposal.host,
-                scope: proposal.scope,
-                key: proposal.issueKey,
-              },
-              url: proposal.issueUrl,
-              displayKey: proposal.displayKey,
-              title: proposal.title,
-              source: "agent",
-            })
-            .pipe(Effect.ignore);
-        }
-        // Re-read settings after the launch: a concurrent settings change must not be clobbered by
-        // the snapshot taken before the thread existed.
-        const latestSettings = yield* serverSettings.getSettings.pipe(
-          Effect.orElseSucceed(() => null),
+        const workItemId = yield* associateIssueAndLink(
+          proposal,
+          triage,
+          projectShell.id,
+          launched.threadId,
         );
-        if (latestSettings !== null && !latestSettings.botGlobalSupervision) {
-          const watched = latestSettings.botWatchedThreadIds;
-          if (!watched.includes(launched.threadId)) {
-            yield* serverSettings
-              .updateSettings({ botWatchedThreadIds: [...watched, launched.threadId] })
-              .pipe(Effect.ignore);
-          }
-        }
+        yield* watchThreadForSupervision(launched.threadId);
 
         return {
           ok: true,

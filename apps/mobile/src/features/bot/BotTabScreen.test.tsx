@@ -31,6 +31,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     } | null,
     appendDraft: vi.fn(),
     commands: {} as Record<string, ReturnType<typeof vi.fn>>,
+    permissions: true,
   },
 }));
 
@@ -58,7 +59,7 @@ vi.mock("react-native", () => ({
   Keyboard: { dismiss: vi.fn() },
 }));
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => true,
+  useAtomValue: () => mocks.permissions,
 }));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ dispatch: mocks.dispatch, navigate: mocks.navigate }),
@@ -235,7 +236,9 @@ vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
 vi.mock("../../components/ui/ScreenContent", () => ({ ScreenContent: Children }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
 vi.mock("../../components/ui/AppText", () => ({
-  AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+  AppText: ({ children, ...props }: { children?: ReactNode; "data-privacy"?: string }) => (
+    <span data-privacy={props["data-privacy"]}>{children}</span>
+  ),
 }));
 
 import { ComposerKeyboardVisibleContext } from "../threads/composerKeyboardContext";
@@ -270,6 +273,7 @@ beforeEach(() => {
   mocks.threadRoute = null;
   mocks.appendDraft.mockClear();
   mocks.commands = {};
+  mocks.permissions = true;
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -495,6 +499,48 @@ const triageItem = {
   },
 };
 
+const MATCHED_THREAD = ThreadId.make("thread:matched");
+const matchedTriageItem = {
+  ...triageItem,
+  triage: {
+    ...triageItem.triage,
+    matchedThread: {
+      threadId: MATCHED_THREAD,
+      projectId: ProjectId.make("proj:1"),
+      projectTitle: "Business",
+      title: "Asset inventory work",
+      branch: "lg/asset-inventory-mvp",
+      reason: "Touches the same inventory schema.",
+    },
+  },
+};
+
+const multiProjectTriageItem = {
+  ...triageItem,
+  triage: {
+    ...triageItem.triage,
+    candidateProjects: [
+      { projectId: ProjectId.make("proj:1"), projectTitle: "Business" },
+      { projectId: ProjectId.make("proj:2"), projectTitle: "Platform" },
+    ],
+  },
+};
+
+const matchedMultiProjectTriageItem = {
+  ...multiProjectTriageItem,
+  triage: {
+    ...multiProjectTriageItem.triage,
+    matchedThread: {
+      threadId: MATCHED_THREAD,
+      projectId: ProjectId.make("proj:1"),
+      projectTitle: "Business",
+      title: "Asset inventory work",
+      branch: "lg/asset-inventory-mvp",
+      reason: "Touches the same inventory schema.",
+    },
+  },
+};
+
 const overviewWith = (inboxItems: ReadonlyArray<unknown>, lanes: ReadonlyArray<unknown> = []) => ({
   botThreadId: BOT_THREAD,
   inboxItems,
@@ -693,6 +739,125 @@ it("clarifies into the visible Bot thread without pushing a duplicate route", as
     type: "PUSH",
     payload: expect.objectContaining({ name: "Thread" }),
   });
+});
+
+it("continues a matched active thread from the mobile queue sheet", async () => {
+  mocks.overview = overviewWith([matchedTriageItem]);
+  mocks.commands.actOnTriage = vi.fn(async () => ({
+    _tag: "Success",
+    value: {
+      ok: true,
+      action: "continue_thread",
+      threadId: MATCHED_THREAD,
+      laneThreadId: null,
+      workItemId: null,
+      clarificationPrompt: null,
+      message: null,
+    },
+  }));
+
+  renderThreadScreen();
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  openQueueSheet(slot.host);
+  expect(slot.host.textContent).toContain("Active thread");
+  expect(slot.host.textContent).toContain("Asset inventory work");
+  expect(slot.host.textContent).toContain("lg/asset-inventory-mvp");
+  await act(async () => clickButtonIn(slot.host, "Continue thread"));
+  slot.dispose();
+
+  expect(mocks.commands.actOnTriage).toHaveBeenCalledWith({
+    environmentId: THREAD_ENV,
+    input: { itemId: "triage:1", action: "continue_thread", threadId: MATCHED_THREAD },
+  });
+  expect(mocks.dispatch).toHaveBeenCalledWith({
+    type: "PUSH",
+    payload: {
+      name: "Thread",
+      params: { environmentId: THREAD_ENV, threadId: MATCHED_THREAD },
+    },
+  });
+});
+
+it("switches the candidate project for a mobile triage card", async () => {
+  mocks.overview = overviewWith([multiProjectTriageItem]);
+  mocks.commands.actOnTriage = vi.fn(async () => ({
+    _tag: "Success",
+    value: {
+      ok: true,
+      action: "start_lane",
+      threadId: null,
+      laneThreadId: null,
+      workItemId: null,
+      clarificationPrompt: null,
+      message: null,
+    },
+  }));
+
+  renderThreadScreen();
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  openQueueSheet(slot.host);
+  await act(async () => clickButtonIn(slot.host, "Platform"));
+  expect(slot.host.textContent).toContain("Platform");
+  await act(async () => clickButtonIn(slot.host, "Start lane"));
+  expect(mocks.commands.actOnTriage).toHaveBeenCalledWith({
+    environmentId: THREAD_ENV,
+    input: { itemId: "triage:1", action: "start_lane", projectId: "proj:2" },
+  });
+  slot.dispose();
+});
+
+it("switches a matched mobile triage to start_lane when another candidate project is selected", async () => {
+  mocks.overview = overviewWith([matchedMultiProjectTriageItem]);
+  mocks.commands.actOnTriage = vi.fn(async () => ({
+    _tag: "Success",
+    value: {
+      ok: true,
+      action: "start_lane",
+      threadId: null,
+      laneThreadId: null,
+      workItemId: null,
+      clarificationPrompt: null,
+      message: null,
+    },
+  }));
+
+  renderThreadScreen();
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  openQueueSheet(slot.host);
+  expect(buttonByLabelIn(slot.host, "Continue thread")).not.toBeUndefined();
+  expect(
+    [...slot.host.querySelectorAll('[data-privacy="project"]')].filter(
+      (element) => element.textContent === "Business",
+    ).length,
+  ).toBeGreaterThanOrEqual(3);
+
+  await act(async () => clickButtonIn(slot.host, "Platform"));
+  expect(buttonByLabelIn(slot.host, "Start lane")).not.toBeUndefined();
+  expect(buttonByLabelIn(slot.host, "Start new lane")).toBeUndefined();
+
+  await act(async () => clickButtonIn(slot.host, "Business"));
+  expect(buttonByLabelIn(slot.host, "Continue thread")).not.toBeUndefined();
+
+  await act(async () => clickButtonIn(slot.host, "Platform"));
+  await act(async () => clickButtonIn(slot.host, "Start lane"));
+  expect(mocks.commands.actOnTriage).toHaveBeenCalledWith({
+    environmentId: THREAD_ENV,
+    input: { itemId: "triage:1", action: "start_lane", projectId: "proj:2" },
+  });
+  slot.dispose();
+});
+
+it("shows candidate projects read-only on mobile without triage permission", () => {
+  mocks.permissions = false;
+  mocks.overview = overviewWith([multiProjectTriageItem]);
+  renderThreadScreen();
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  openQueueSheet(slot.host);
+
+  expect(slot.host.textContent).toContain("Business");
+  expect(buttonByLabelIn(slot.host, "Business")).toBeUndefined();
+  expect(buttonByLabelIn(slot.host, "Platform")).toBeUndefined();
+  slot.dispose();
 });
 
 it("yields the running-only queue dock while the keyboard is open, but keeps pending decisions visible", () => {

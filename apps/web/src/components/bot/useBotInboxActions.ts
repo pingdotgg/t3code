@@ -22,6 +22,7 @@ import {
   type BotRouterOverviewSnapshot,
   type BotRouterTriageAction,
   type EnvironmentId,
+  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -74,6 +75,10 @@ function primaryActionLabel(kind: BotInboxPrimaryActionKind, gt: ReturnType<type
       return gt`Refresh delivery`;
     case "confirm_create":
       return gt`Confirm create`;
+    case "continue_thread":
+      return gt({
+        context: "continue a triaged issue in an existing active coding thread",
+      })`Continue thread`;
     case "start_lane":
       return gt({ context: "start a coding thread for a triaged issue" })`Start lane`;
     case "clarify":
@@ -97,6 +102,8 @@ function settledActionLabel(kind: BotInboxActionKind, gt: ReturnType<typeof useG
       return gt`Refreshed delivery`;
     case "confirm_create":
       return gt`Created issue`;
+    case "continue_thread":
+      return gt`Continued in thread`;
     case "start_lane":
       return gt`Started lane`;
     case "clarify":
@@ -466,11 +473,20 @@ export function useBotInboxActions({
     }
   };
 
-  const runTriageAction = async (item: BotRouterInboxItem, action: BotRouterTriageAction) => {
+  const runTriageAction = async (
+    item: BotRouterInboxItem,
+    action: BotRouterTriageAction,
+    options?: { readonly projectId?: ProjectId; readonly threadId?: ThreadId },
+  ) => {
     if (!canActOnTriage || !begin(item.id, action)) return;
     const result = await actOnTriage({
       environmentId,
-      input: { itemId: item.id, action },
+      input: {
+        itemId: item.id,
+        action,
+        ...(options?.projectId === undefined ? {} : { projectId: options.projectId }),
+        ...(options?.threadId === undefined ? {} : { threadId: options.threadId }),
+      },
     });
     end(item.id);
     if (result._tag === "Success") {
@@ -492,6 +508,20 @@ export function useBotInboxActions({
             type: "success",
             title: gt`Thread started`,
             description: result.value.message ?? gt`The thread is now supervised by the Bot.`,
+          }),
+        );
+        const openedThreadId = result.value.threadId ?? result.value.laneThreadId;
+        if (openedThreadId !== null) openThread(openedThreadId);
+        return;
+      }
+      if (action === "continue_thread") {
+        recordReceipt(item, "continue_thread");
+        toastManager.add(
+          stackedThreadToast({
+            type: "success",
+            title: gt`Sent to existing thread`,
+            // Server copy is English; keep the visible toast localized.
+            description: gt`The issue was sent to the existing thread.`,
           }),
         );
         const openedThreadId = result.value.threadId ?? result.value.laneThreadId;
@@ -576,8 +606,17 @@ export function useBotInboxActions({
   };
 
   /** The one primary decision a card offers; `null` when the reader can only open or dismiss. */
-  const resolvePrimaryAction = (item: BotRouterInboxItem): BotPrimaryInboxAction | null => {
-    const kind = resolveBotInboxPrimaryKind(item, permissions);
+  const resolvePrimaryAction = (
+    item: BotRouterInboxItem,
+    options?: { readonly projectId?: ProjectId; readonly selectedProjectId?: ProjectId },
+  ): BotPrimaryInboxAction | null => {
+    const kind = resolveBotInboxPrimaryKind(
+      item,
+      permissions,
+      options?.selectedProjectId === undefined
+        ? undefined
+        : { selectedProjectId: options.selectedProjectId },
+    );
     if (kind === null) return null;
     const activeKind = busyByItemId[item.id];
     const run = () => {
@@ -597,7 +636,22 @@ export function useBotInboxActions({
         case "confirm_create":
           void confirmCreate(item);
           return;
+        case "continue_thread":
+          void runTriageAction(
+            item,
+            "continue_thread",
+            item.triage?.matchedThread !== undefined
+              ? { threadId: item.triage.matchedThread.threadId }
+              : undefined,
+          );
+          return;
         case "start_lane":
+          void runTriageAction(
+            item,
+            "start_lane",
+            options?.projectId !== undefined ? { projectId: options.projectId } : undefined,
+          );
+          return;
         case "clarify":
         case "add_todo":
         case "ignore":
