@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-
 import { markdownTree } from "./markdown/wordsHast";
 import {
   restorePastedMarkdownLinks,
+  serializeRenderedMarkdownFragment,
   serializeTableElementToCsv,
   serializeTableElementToMarkdown,
 } from "./markdown-clipboard";
@@ -58,6 +58,20 @@ describe("restoring pasted Markdown links", () => {
       html: '<pre><code>pub fn new(v: <a href="https://doc.rust-lang.org/std/vec/struct.Vec.html">Vec</a>&lt;<a href="https://doc.rust-lang.org/std/primitive.u8.html">u8</a>&gt;) -&gt; Self</code></pre>',
       expected: "pub fn new(v: Vec<u8>) -> Self",
     },
+    {
+      case: "query-like text outside a pasted link",
+      plain: "See https://example.com/api/?view=full",
+      html: '<p>See <a href="https://example.com/api/">https://example.com/api/</a>?view=full</p>',
+      expected: "See [https://example.com/api/](https://example.com/api/)?view=full",
+    },
+    {
+      case: "bare web addresses that URL normalization rewrites",
+      plain:
+        "See https://t3.codes, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://t3.codes:443/docs, http://t3.codes:80/docs, https://t3.codes?q=1, and https://t3.codes#top.",
+      html: '<p>See <a href="https://t3.codes/">https://t3.codes</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://t3.codes/docs">https://T3.CODES/docs</a>, <a href="https://t3.codes/docs">https://t3.codes:443/docs</a>, <a href="http://t3.codes/docs">http://t3.codes:80/docs</a>, <a href="https://t3.codes/?q=1">https://t3.codes?q=1</a>, and <a href="https://t3.codes/#top">https://t3.codes#top</a>.</p>',
+      expected:
+        "See https://t3.codes, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://t3.codes:443/docs, http://t3.codes:80/docs, https://t3.codes?q=1, and https://t3.codes#top.",
+    },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
   });
@@ -87,6 +101,17 @@ describe("copying rendered Markdown tables", () => {
     expect(serializeTableElementToCsv(table)).toBe("Item,Cost\na,1\nb,2\nTotal,3");
     expect(serializeTableElementToMarkdown(table)).toBe(
       "| Item | Cost |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n| Total | 3 |",
+    );
+  });
+});
+
+describe("copying rendered links", () => {
+  it("keeps query-like text after chat's link wrapper outside the URL", () => {
+    const container = document.createElement("div");
+    container.innerHTML =
+      '<p>See <span><a href="https://example.com/api/">https://example.com/api/</a></span>?view=full</p>';
+    expect(serializeRenderedMarkdownFragment(container)).toBe(
+      "See [https://example.com/api/](https://example.com/api/)?view=full",
     );
   });
 });
