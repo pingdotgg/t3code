@@ -40,6 +40,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
   approveLayoutCommands,
   layerTaskFoldersWithGit,
@@ -820,4 +821,92 @@ it.live("leaves delegated tasks out of the top-level project list", () =>
       );
     }).pipe(Effect.provide(fixture.layer));
   }),
+);
+
+it.live(
+  "prunes dead auto-discovered repositories when launching on an existing_worktree or planning child worktrees",
+  () =>
+    withGitRepo("launch-existing-worktree-prune-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dep = path.join(repo, "code-wt", "ephemeral");
+        yield* fs.makeDirectory(dep, { recursive: true });
+        for (const args of [
+          ["init", "-b", "main"],
+          ["config", "user.email", "test@example.com"],
+          ["config", "user.name", "Test User"],
+          ["commit", "--allow-empty", "-m", "dep"],
+        ]) {
+          yield* git.execute({ operation: "launch-test", cwd: dep, args });
+        }
+
+        const taskFoldersLayer = layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [],
+          thread: null,
+        }).pipe(
+          Layer.provide(
+            GitVcsDriver.layer.pipe(
+              Layer.provideMerge(ServerConfig.layerTest(repo, { prefix: "t3-launch-prune-" })),
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.orDie,
+        );
+
+        yield* Effect.gen(function* () {
+          const taskFolders = yield* TaskFolders.TaskFolders;
+          const store = yield* TaskFolderStore.TaskFolderStore;
+          const plan = yield* taskFolders.plan({ projectId });
+          assert.isNotNull(plan);
+          const { taskFolder } = yield* taskFolders.create({
+            plan: plan!,
+            branch: "feature/stale-dep",
+            projectStart: { refName: "main", baseRefName: "main" },
+            startFromOrigin: false,
+            projectCommands: "permitted",
+          });
+          assert.lengthOf(taskFolder.repositories, 1);
+
+          // Remove the auto-discovered nested repo from both the root and the worktree.
+          yield* fs.remove(dep, { recursive: true });
+          yield* fs.remove(path.join(taskFolder.projectPath, "code-wt", "ephemeral"), {
+            recursive: true,
+          });
+
+          const fixture = makeLaunchFixture({
+            workspaceRoot: repo,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFolders),
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            const launched = yield* launches.launch(
+              launchInput({
+                command: "command:launch:existing-worktree-prune",
+                thread: "thread:existing-worktree-prune",
+                message: "Resume in cleaned worktree",
+                workspace: {
+                  type: "existing_worktree",
+                  worktreePath: taskFolder.projectPath,
+                  branch: "feature/stale-dep",
+                },
+              }),
+            );
+            const settled = yield* preparationSettled(launched.threadId);
+            assert.equal(settled.runs[0]?.status, "starting");
+            assert.deepEqual((yield* taskFolders.find(taskFolder.projectPath))?.repositories, []);
+
+            // Re-seed the dead entry to verify childWorktreeRepositories also prunes before planning.
+            yield* store.put(taskFolder);
+            const childRepos = yield* launches.childWorktreeRepositories({
+              projectId,
+              parentWorktreePath: taskFolder.projectPath,
+            });
+            assert.deepEqual(childRepos, []);
+            assert.deepEqual((yield* taskFolders.find(taskFolder.projectPath))?.repositories, []);
+          }).pipe(Effect.provide(fixture.layer));
+        }).pipe(Effect.provide(taskFoldersLayer));
+      }),
+    ),
 );

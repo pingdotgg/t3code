@@ -355,7 +355,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       yield* fileSystem.writeFileString(path.join(workspaceRoot, "mix.exs"), "");
       yield* fileSystem.writeFileString(path.join(workspaceRoot, ".gitignore"), "/deps/\n");
       // `mix deps.get` clones `{:heroicons, github: ...}` here, with its own history.
-      for (const folder of [".git", "deps/heroicons/.git", "code/.git"]) {
+      for (const folder of [".git", "deps/heroicons/.git", "_build/dev_dep/.git", "code/.git"]) {
         yield* fileSystem.makeDirectory(path.join(workspaceRoot, folder), { recursive: true });
       }
 
@@ -366,6 +366,59 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         [path.join(workspaceRoot, "code")],
       );
     }),
+  );
+
+  it.effect(
+    "skips gitignored package-manager directories in discovery while honoring explicit config and other gitignored repos",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspaceRoot = yield* makeTempDir;
+        yield* fileSystem.writeFileString(
+          path.join(workspaceRoot, ".gitignore"),
+          "/deps/\nvendor/*\n/_build/\n/target/\n/code/\n",
+        );
+        for (const folder of [
+          ".git",
+          "deps/fake_dep/.git",
+          "deps/explicit_dep/.git",
+          "vendor/pkg/.git",
+          "_build/dep/.git",
+          "target/dep/.git",
+          "code/.git",
+        ]) {
+          yield* fileSystem.makeDirectory(path.join(workspaceRoot, folder), { recursive: true });
+        }
+        yield* fileSystem.writeFileString(
+          path.join(workspaceRoot, "team.code-workspace"),
+          JSON.stringify({ folders: [{ path: "deps/explicit_dep" }] }),
+        );
+
+        const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot);
+
+        assert.deepEqual(
+          found.map((folder) => folder.path),
+          [path.join(workspaceRoot, "deps", "explicit_dep"), path.join(workspaceRoot, "code")],
+        );
+
+        const explicitDep = {
+          name: "fake_dep",
+          path: path.join(workspaceRoot, "deps", "fake_dep"),
+        };
+        const merged = yield* WorkspaceFolders.projectFolders({
+          workspaceRoot,
+          trackedFolders: [explicitDep],
+        });
+        assert.deepEqual(
+          merged.map((folder) => folder.path),
+          [
+            path.join(workspaceRoot, "deps", "explicit_dep"),
+            path.join(workspaceRoot, "code"),
+            explicitDep.path,
+          ],
+        );
+      }),
   );
 
   it.effect("reports each tracked folder's state and grants a thread the ones outside", () =>
@@ -565,6 +618,68 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           { folders: [], extraRoots: [] },
         );
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
+    }),
+  );
+
+  it.effect("omits dead auto-discovered nested repositories from a task folder workspace", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const project = path.join(tmp, "project");
+      const liveSub = path.join(project, "live");
+      const deadDep = path.join(project, "deps", "fake_dep");
+      const explicitMissing = path.join(project, "explicit-missing");
+      const taskRoot = path.join(tmp, "worktrees", "feature");
+      for (const directory of [
+        path.join(project, ".git"),
+        path.join(liveSub, ".git"),
+        path.join(taskRoot, "live"),
+      ]) {
+        yield* fileSystem.makeDirectory(directory, { recursive: true });
+      }
+
+      yield* Effect.gen(function* () {
+        const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        yield* taskFolders.put({
+          root: taskRoot,
+          projectId,
+          projectRoot: project,
+          anchor: project,
+          projectPath: taskRoot,
+          projectIsWorktree: true,
+          repositories: [
+            { repositoryPath: liveSub, worktreePath: path.join(taskRoot, "live"), name: "live" },
+            {
+              repositoryPath: deadDep,
+              worktreePath: path.join(taskRoot, "deps", "fake_dep"),
+              name: "fake_dep",
+            },
+            {
+              repositoryPath: explicitMissing,
+              worktreePath: path.join(taskRoot, "explicit-missing"),
+              name: "explicit-missing",
+            },
+          ],
+        });
+
+        const workspace = yield* workspaceFolders.forThread({
+          projectId,
+          worktreePath: taskRoot,
+        });
+        assert.deepEqual(
+          workspace.folders.map((folder) => folder.name),
+          ["live", "explicit-missing"],
+        );
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            workspaceRoot: project,
+            trackedFolders: [{ name: "explicit-missing", path: explicitMissing }],
+          }),
+        ),
+      );
     }),
   );
 });

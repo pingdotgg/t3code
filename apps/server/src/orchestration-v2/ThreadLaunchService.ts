@@ -1024,6 +1024,10 @@ const make = Effect.gen(function* () {
         yield* leftOutDetail === undefined
           ? setupTracker.stageStatus(threadId, "checkout", "done")
           : setupTracker.stageStatus(threadId, "checkout", "warning", leftOutDetail);
+      } else if (input.workspaceStrategy.type === "existing_worktree" && worktreePath !== null) {
+        // An existing worktree may carry a task-folder record from before a discovered nested
+        // dependency was removed; prune dead entries before binding the new thread to it.
+        yield* taskFolders.pruneStale(worktreePath).pipe(Effect.ignoreCause({ log: true }));
       }
 
       // Do not rewrite reused worktrees; that could undo the original branch rename.
@@ -2017,7 +2021,7 @@ const make = Effect.gen(function* () {
       const parentFolder =
         input.parentWorktreePath === null
           ? null
-          : yield* taskFolders.find(input.parentWorktreePath);
+          : yield* taskFolders.pruneStale(input.parentWorktreePath);
       const repositories = parentFolder?.repositories.map((repository) => ({
         path: repository.repositoryPath,
       }));

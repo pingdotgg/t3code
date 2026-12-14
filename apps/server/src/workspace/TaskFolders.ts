@@ -56,7 +56,7 @@ import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
-import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
+import { discoverFolders, projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
@@ -210,6 +210,11 @@ export class TaskFolders extends Context.Service<
     /** The task folder that is, or contains, `target`. */
     readonly find: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
     /**
+     * Drops stale auto-discovered repositories from an existing task folder record and returns
+     * the updated folder, or null when `target` is not inside a task folder.
+     */
+    readonly pruneStale: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
+    /**
      * Removes nested checkouts before their parents. Teardown inspection must leave files in
      * place for the layout command. `forget` shrinks the record to what was kept. Otherwise
      * the full record stays so the folder can be restored when its thread resumes.
@@ -256,7 +261,8 @@ export class TaskFolders extends Context.Service<
     }) => Effect.Effect<{ readonly branch: string }, TaskFolderError>;
     /**
      * Puts back whatever is missing; `recreate` checks a branch out again at a path. When the
-     * project's layout command may not run, every missing checkout comes back plain.
+     * project's layout command may not run, every missing checkout comes back plain. Returns the
+     * task folder record after any stale auto-discovered repositories are dropped.
      */
     readonly restore: <E>(input: {
       readonly taskFolder: TaskFolder;
@@ -264,7 +270,7 @@ export class TaskFolders extends Context.Service<
       /** The thread's branch, for a project that lays its folder out with its own command. */
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
-    }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
+    }) => Effect.Effect<TaskFolder, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
     /** The project's layout commands as its `t3.json` holds them now, and whether each is approved. */
     readonly layoutCommands: (
       projectId: ProjectId,
@@ -281,10 +287,15 @@ export class TaskFolderCheckoutBlockedError extends Schema.TaggedError<TaskFolde
     worktreePath: Schema.String,
     /** The folder as the user knows it: relative to the thread's folder, empty for that folder itself. */
     folder: Schema.String,
+    /** Set when the recorded source repository no longer exists, so moving the checkout away cannot restore it. */
+    missingSourcePath: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
     const folder = this.folder === "" ? "The thread's folder" : `The ${this.folder} folder`;
+    if (this.missingSourcePath !== undefined) {
+      return `${folder} is no longer linked to its source repository at ${this.missingSourcePath}, which no longer exists.`;
+    }
     return `${folder} holds a separate checkout instead of the thread's worktree. Move it away and try again.`;
   }
 }
@@ -1909,6 +1920,109 @@ const make = Effect.gen(function* () {
     return { branch };
   });
 
+  // Drops auto-discovered nested repositories whose source checkout was deleted, whose checkout in
+  // a Git-root project was replaced by a standalone clone, or that discovery/ignoreRepositories no
+  // longer track and no longer have a valid linked worktree. Explicitly tracked repositories stay.
+  const pruneStaleRepositories = Effect.fn("TaskFolders.pruneStaleRepositories")(function* (
+    taskFolder: TaskFolder,
+  ) {
+    if (taskFolder.repositories.length === 0) return taskFolder;
+    // Leave recorded entries untouched if the project root itself is unmounted or missing.
+    if (!(yield* exists(taskFolder.projectRoot))) return taskFolder;
+    const nested = taskFolder.repositories.filter(
+      (repository) =>
+        repository.repositoryPath !== taskFolder.projectRoot &&
+        isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) &&
+        isWithinRoot(path, repository.worktreePath, taskFolder.projectPath),
+    );
+    if (nested.length === 0) return taskFolder;
+    const project = yield* readProject("create", taskFolder.projectId);
+    const explicit = new Set(
+      project.trackedFolders
+        .filter((folder) => !folder.discovered)
+        .map((folder) => path.resolve(folder.path)),
+    );
+    const candidates = nested.filter(
+      (repository) => !explicit.has(path.resolve(repository.repositoryPath)),
+    );
+    if (candidates.length === 0) return taskFolder;
+    const config = yield* projectFile(taskFolder.projectRoot);
+    const ignored = (config?.ignoreRepositories ?? []).map((entry) =>
+      path.resolve(taskFolder.projectRoot, entry),
+    );
+    let discoveredPaths: ReadonlySet<string> | null = null;
+    // Untraced: called at most once per prune inside `TaskFolders.pruneStaleRepositories`.
+    const readDiscoveredPaths = Effect.fnUntraced(function* () {
+      if (discoveredPaths === null) {
+        const found = yield* discoverFolders(taskFolder.projectRoot).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+        discoveredPaths = new Set(found.map((folder) => path.resolve(folder.path)));
+      }
+      return discoveredPaths;
+    });
+    const dropped: Array<{
+      readonly repository: TaskFolderRepository;
+      readonly reason: "source-missing" | "excluded" | "standalone-clone";
+    }> = [];
+    for (const repository of candidates) {
+      const sourcePath = path.resolve(repository.repositoryPath);
+      if (!(yield* isRepository(repository.repositoryPath))) {
+        dropped.push({ repository, reason: "source-missing" });
+        continue;
+      }
+      const hasStandaloneClone = yield* fileSystem
+        .lstat(path.join(repository.worktreePath, ".git"))
+        .pipe(
+          Effect.map((stat) => stat.type === "Directory"),
+          Effect.orElseSucceed(() => false),
+        );
+      if (taskFolder.projectIsWorktree && hasStandaloneClone) {
+        dropped.push({ repository, reason: "standalone-clone" });
+        continue;
+      }
+      const isExcluded =
+        ignored.some((root) => isWithinRoot(path, sourcePath, root)) ||
+        !(yield* readDiscoveredPaths()).has(sourcePath);
+      if (isExcluded && (yield* linkedGitDir(repository)) === null) {
+        dropped.push({ repository, reason: "excluded" });
+      }
+    }
+    if (dropped.length === 0) return taskFolder;
+    const droppedSet = new Set(dropped.map((entry) => entry.repository));
+    const repositories = taskFolder.repositories.filter(
+      (repository) => !droppedSet.has(repository),
+    );
+    const updated: TaskFolder = { ...taskFolder, repositories };
+    yield* store.put(updated);
+    yield* Effect.logWarning("Dropped stale auto-discovered repositories from task folder", {
+      root: taskFolder.root,
+      dropped: dropped.map(({ repository, reason }) => ({
+        repositoryPath: repository.repositoryPath,
+        worktreePath: repository.worktreePath,
+        reason,
+      })),
+    });
+    return updated;
+  });
+
+  const pruneStale: TaskFolders["Service"]["pruneStale"] = Effect.fn("TaskFolders.pruneStale")(
+    function* (target) {
+      const found = yield* store.findContaining(target);
+      if (found === null) return null;
+      return yield* locked(
+        found,
+        Effect.gen(function* () {
+          // Read again under the lease so a concurrent add or remove is not overwritten.
+          const current = yield* store.findContaining(found.root);
+          if (current === null || current.root !== found.root) return null;
+          return yield* pruneStaleRepositories(current);
+        }),
+      );
+    },
+  );
+
   const restore: TaskFolders["Service"]["restore"] = Effect.fn("TaskFolders.restore")(function* ({
     taskFolder,
     branch,
@@ -1918,58 +2032,28 @@ const make = Effect.gen(function* () {
     const restoreFailed = fail("create", "Could not restore the worktrees");
     // A project that lays its own folder out rebuilds it; whatever is still missing after that
     // comes back as a plain checkout below.
-    const config = yield* projectFile(taskFolder.projectRoot);
-    // A package manager may replace an excluded dependency's worktree with its own clone. The
-    // thread resumes without it instead of refusing the clone, unless the project tracks it by hand.
-    const ignored = (config?.ignoreRepositories ?? []).map((entry) =>
-      path.resolve(taskFolder.projectRoot, entry),
-    );
-    const cloned = yield* Effect.filter(taskFolder.repositories, (repository) =>
-      ignored.some((root) => isWithinRoot(path, repository.repositoryPath, root)) &&
-      isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) &&
-      isWithinRoot(path, repository.worktreePath, taskFolder.projectPath)
-        ? fileSystem.lstat(path.join(repository.worktreePath, ".git")).pipe(
-            Effect.map((stat) => stat.type === "Directory"),
-            Effect.orElseSucceed(() => false),
-          )
-        : Effect.succeed(false),
-    );
-    let repositories = taskFolder.repositories;
-    if (cloned.length > 0) {
-      const project = yield* readProject("create", taskFolder.projectId);
-      const explicit = new Set(
-        project.trackedFolders
-          .filter((folder) => !folder.discovered)
-          .map((folder) => path.resolve(folder.path)),
-      );
-      const stale = cloned.filter(
-        (repository) => !explicit.has(path.resolve(repository.repositoryPath)),
-      );
-      if (stale.length > 0) {
-        repositories = repositories.filter((repository) => !stale.includes(repository));
-        yield* store.put({ ...taskFolder, repositories });
-      }
-    }
+    const activeTaskFolder = yield* pruneStaleRepositories(taskFolder);
+    const repositories = activeTaskFolder.repositories;
     const present = yield* Effect.forEach(
-      [taskFolder.projectPath, ...repositories.map((entry) => entry.worktreePath)],
+      [activeTaskFolder.projectPath, ...repositories.map((entry) => entry.worktreePath)],
       exists,
     );
     const layout = present.includes(false)
-      ? yield* layoutCommand(taskFolder, "create", projectCommands)
+      ? yield* layoutCommand(activeTaskFolder, "create", projectCommands)
       : null;
     if (layout !== null && "refusal" in layout) {
       yield* Effect.logInfo("Restoring plain checkouts in place of the project's worktree layout", {
-        root: taskFolder.root,
+        root: activeTaskFolder.root,
         reason: layout.refusal,
       });
     } else if (layout !== null) {
       yield* fileSystem
-        .makeDirectory(taskFolder.root, { recursive: true })
+        .makeDirectory(activeTaskFolder.root, { recursive: true })
         .pipe(Effect.mapError(restoreFailed));
       yield* runLayoutCommand(
         "create",
         layout.command,
-        taskFolder,
+        activeTaskFolder,
         branch,
         undefined,
         repositories.map((repository) => repository.repositoryPath),
@@ -1979,11 +2063,14 @@ const make = Effect.gen(function* () {
       if (yield* isRepository(checkout.worktreePath)) {
         // Another checkout in its place is not the thread's: resuming there would work on it.
         if ((yield* linkedGitDir(checkout)) !== null) return;
+        const folder = isWithinRoot(path, checkout.worktreePath, activeTaskFolder.projectPath)
+          ? path.relative(activeTaskFolder.projectPath, checkout.worktreePath)
+          : checkout.worktreePath;
+        const sourceExists = yield* isRepository(checkout.repositoryPath);
         return yield* new TaskFolderCheckoutBlockedError({
           worktreePath: checkout.worktreePath,
-          folder: isWithinRoot(path, checkout.worktreePath, taskFolder.projectPath)
-            ? path.relative(taskFolder.projectPath, checkout.worktreePath)
-            : checkout.worktreePath,
+          folder,
+          ...(sourceExists ? {} : { missingSourcePath: checkout.repositoryPath }),
         });
       }
       // A parent it cannot make fails `recreate` too, which reports the checkout it was for.
@@ -1992,19 +2079,19 @@ const make = Effect.gen(function* () {
         .pipe(Effect.ignore);
       yield* recreate(checkout);
     });
-    if (taskFolder.projectIsWorktree) {
+    if (activeTaskFolder.projectIsWorktree) {
       yield* recreateMissing({
-        worktreePath: taskFolder.projectPath,
-        repositoryPath: taskFolder.projectRoot,
+        worktreePath: activeTaskFolder.projectPath,
+        repositoryPath: activeTaskFolder.projectRoot,
       });
-    } else if (!(yield* exists(taskFolder.projectPath))) {
-      const project = yield* readProject("create", taskFolder.projectId);
+    } else if (!(yield* exists(activeTaskFolder.projectPath))) {
+      const project = yield* readProject("create", activeTaskFolder.projectId);
       const tracked = yield* Effect.filter(
         (yield* trackedFolders(project)).map((folder) => path.resolve(folder.path)),
         isRepository,
       );
       // A recorded repository the project no longer tracks still gets its worktree, never a link.
-      yield* linkFolder(taskFolder.projectRoot, taskFolder.projectPath, [
+      yield* linkFolder(activeTaskFolder.projectRoot, activeTaskFolder.projectPath, [
         ...tracked,
         ...repositories.map((repository) => repository.repositoryPath),
       ]).pipe(Effect.mapError(restoreFailed));
@@ -2014,6 +2101,7 @@ const make = Effect.gen(function* () {
     )) {
       yield* recreateMissing(repository);
     }
+    return activeTaskFolder;
   });
 
   const layoutCommands: TaskFolders["Service"]["layoutCommands"] = Effect.fn(
@@ -2040,6 +2128,7 @@ const make = Effect.gen(function* () {
     createForProjectFolder,
     addRepository,
     find: store.findContaining,
+    pruneStale,
     remove,
     removeWorktree,
     worktreeThreadIds,
