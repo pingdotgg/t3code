@@ -189,24 +189,13 @@ const eligible = (sql: SqlClient.SqlClient, cutoff: string) => sql`
   AND octet_length(run.thread_id) <= 4096 AND octet_length(run.run_id) <= 4096
 `;
 
-const candidates = (sql: SqlClient.SqlClient, run: Run, cutoff: string) => {
-  const bytes = sql.join(
-    " + ",
-    false,
-  )(
-    columns.map(
-      (name) => sql`CASE WHEN ${sql(name)} IS NULL THEN 1 ELSE 5 + octet_length(${sql(name)}) END`,
-    ),
-  );
-  return sql<NodeRow>`
-    WITH leaves AS (
-      SELECT node_id, parent_node_id, root_node_id, 1 + ${bytes} AS bytes
-      FROM orchestration_v2_projection_nodes AS node
-      WHERE thread_id = ${run.thread_id} AND run_id = ${run.run_id}
+const eligibleLeaf = (sql: SqlClient.SqlClient, run: Run, cutoff: string) => sql`
+      thread_id = ${run.thread_id} AND run_id = ${run.run_id}
         AND kind IN ('tool_call','reasoning','assistant_message')
         AND status IN ('completed','interrupted','failed','cancelled','rolled_back')
         AND julianday(completed_at) <= julianday(${cutoff})
         AND node_id <> root_node_id
+        AND octet_length(payload_json) < ${MAX_HISTORY_BLOCK_BYTES}
         AND CASE WHEN json_valid(payload_json) THEN
           json_extract(payload_json, '$.id') = node_id
           AND json_extract(payload_json, '$.threadId') = thread_id
@@ -236,6 +225,22 @@ const candidates = (sql: SqlClient.SqlClient, run: Run, cutoff: string) => {
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads WHERE owner_node_id = node.node_id)
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents WHERE parent_node_id = node.node_id)
         AND ${sql.and(columns.map((name) => sql`typeof(${sql(name)}) IN ('text','null')`))}
+`;
+
+const candidates = (sql: SqlClient.SqlClient, run: Run, cutoff: string) => {
+  const bytes = sql.join(
+    " + ",
+    false,
+  )(
+    columns.map(
+      (name) => sql`CASE WHEN ${sql(name)} IS NULL THEN 1 ELSE 5 + octet_length(${sql(name)}) END`,
+    ),
+  );
+  return sql<NodeRow>`
+    WITH leaves AS (
+      SELECT node_id, parent_node_id, root_node_id, 1 + ${bytes} AS bytes
+      FROM orchestration_v2_projection_nodes AS node
+      WHERE ${eligibleLeaf(sql, run, cutoff)}
     ), bounded AS (
       SELECT node_id, SUM(bytes) OVER (ORDER BY parent_node_id, root_node_id, node_id) AS total
       FROM leaves WHERE bytes <= ${MAX_HISTORY_BLOCK_BYTES}
@@ -248,10 +253,11 @@ const candidates = (sql: SqlClient.SqlClient, run: Run, cutoff: string) => {
 
 // Compare SQLite TEXT in SQLite. This also catches a NUL truncation or invalid UTF-8 replacement
 // at the driver boundary before the ordinary copy is retired.
-const exactCopies = (sql: SqlClient.SqlClient, rows: readonly HistoryRow[]) => sql`
-  SELECT n.node_id FROM json_each(${encodeRows(rows)}) AS source
-  CROSS JOIN orchestration_v2_projection_nodes n ON n.node_id = json_extract(source.value, '$[0]')
-  WHERE ${sql.and(columns.map((name, i) => sql`n.${sql(name)} IS json_extract(source.value, ${`$[${i}]`})`))}
+const exactCopies = (sql: SqlClient.SqlClient, run: Run, cutoff: string, encoded: string) => sql`
+  SELECT node.node_id FROM json_each(${encoded}) AS source
+  CROSS JOIN orchestration_v2_projection_nodes node ON node.node_id = json_extract(source.value, '$[0]')
+  WHERE ${eligibleLeaf(sql, run, cutoff)}
+    AND ${sql.and(columns.map((name, i) => sql`node.${sql(name)} IS json_extract(source.value, ${`$[${i}]`})`))}
 `;
 
 export const packNodesStep = Effect.fn("HistoryNodes.packStep")(function* (
@@ -263,7 +269,8 @@ export const packNodesStep = Effect.fn("HistoryNodes.packStep")(function* (
   const [run] = yield* sql<Run & { eligible: number }>`
     SELECT thread_id, run_id, (${eligible(sql, cutoff)}) AS eligible
     FROM orchestration_v2_projection_runs AS run
-    ${cursor === null ? sql`` : sql`WHERE run.run_id > ${cursor}`}
+    WHERE run.run_id IS NOT NULL AND instr(run.run_id,char(0)) = 0
+      ${cursor === null ? sql`` : sql`AND run.run_id > ${cursor}`}
     ORDER BY run.run_id LIMIT 1
   `.pipe(NodeSqliteClient.readOnly);
   const page = run?.eligible
@@ -284,17 +291,14 @@ export const packNodesStep = Effect.fn("HistoryNodes.packStep")(function* (
     { family: "nodes", threadId: run.thread_id, runId: run.run_id },
     rows,
   );
+  const encoded = encodeRows(rows);
   const packedRows = yield* sql.withTransaction(
     Effect.gen(function* () {
       const [current] = yield* sql`
       SELECT 1 FROM orchestration_v2_projection_runs run
       WHERE run.run_id = ${run.run_id} AND run.thread_id = ${run.thread_id} AND ${eligible(sql, cutoff)}
     `;
-      if (
-        !current ||
-        (yield* sql`SELECT node_id FROM (${candidates(sql, run, cutoff)}) WHERE node_id IN (${exactCopies(sql, rows)})`)
-          .length !== rows.length
-      ) {
+      if (!current || (yield* exactCopies(sql, run, cutoff, encoded)).length !== rows.length) {
         yield* saveProgress(run.run_id);
         return 0;
       }
@@ -303,7 +307,7 @@ export const packNodesStep = Effect.fn("HistoryNodes.packStep")(function* (
       VALUES (${blockId},${first.parent_node_id},${first.root_node_id})`;
       yield* sql`INSERT INTO history_nodes (block_id,row_index,node_id,started_at)
       SELECT ${blockId}, key, json_extract(value,'$[0]'),json_extract(value,'$[11]')
-      FROM json_each(${encodeRows(rows)})`;
+      FROM json_each(${encoded})`;
       const deleted = yield* sql`DELETE FROM orchestration_v2_projection_nodes
       WHERE node_id IN (SELECT node_id FROM history_nodes WHERE block_id = ${blockId}) RETURNING node_id`;
       if (deleted.length !== rows.length)
