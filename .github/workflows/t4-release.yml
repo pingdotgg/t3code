@@ -142,7 +142,7 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            runner: macos-26
+            runner: macos-15
             platform: mac
             target: dmg
             arch: arm64
