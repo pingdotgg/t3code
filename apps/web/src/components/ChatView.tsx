@@ -119,6 +119,7 @@ import {
   ProviderInteractionMode,
   resolveIdleCompaction,
   RuntimeMode,
+  isTaskOutputCitation,
 } from "@t3tools/contracts";
 import {
   canResumeThread,
@@ -803,7 +804,10 @@ export default function ChatView(props: ChatViewProps) {
   );
   const routeCitation =
     routeCitationHref === null ? null : assistantCitationFromLocation(routeCitationHref);
-  const locationCitation = poppedOut ? (popoutCitation?.citation ?? null) : routeCitation;
+  const anyLocationCitation = poppedOut ? (popoutCitation?.citation ?? null) : routeCitation;
+  // A task quote opens in Tasks, not in a thread.
+  const locationCitation =
+    anyLocationCitation && !isTaskOutputCitation(anyLocationCitation) ? anyLocationCitation : null;
   const citationActivation = poppedOut
     ? (popoutCitation?.activation ?? "")
     : (routeCitationKey ?? routeCitationHref ?? "");

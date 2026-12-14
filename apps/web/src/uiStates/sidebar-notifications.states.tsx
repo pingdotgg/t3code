@@ -2,7 +2,6 @@ import {
   type BackgroundNotice,
   type DesktopUpdateState,
   EnvironmentId,
-  PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -100,9 +99,7 @@ vi.mock("../components/sidebar/useUpdateEverything", async (importOriginal) => {
                 {
                   environmentId: "environment-ui-states" as EnvironmentId,
                   label: "This Mac",
-                  providers: source.providers.map(
-                    (provider) => PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
-                  ),
+                  candidates: source.providers.map(({ driver }) => ({ driver })),
                 },
               ],
         skipped: [],

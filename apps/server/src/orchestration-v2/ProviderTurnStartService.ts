@@ -1973,7 +1973,7 @@ export const layer: Layer.Layer<
               )).subagents,
             });
       const restartNote = [
-        !compactionMessageIds().has(run.userMessageId) &&
+        !commandMessageIds.has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE
           : "",

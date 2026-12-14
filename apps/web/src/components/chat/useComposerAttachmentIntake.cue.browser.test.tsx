@@ -8,7 +8,7 @@ import {
   DraftId,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { readConfirmDialogState, subscribeConfirmDialogHost } from "../../confirmDialog";
+import { confirmDialogsFor } from "../../confirmDialog";
 import { imageContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
@@ -27,7 +27,7 @@ it("removes a referenced image and its references without asking", async () => {
   const store = useComposerDraftStore.getState();
   using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
   // A mounted themed host would show the old confirmation.
-  const unsubscribeHost = subscribeConfirmDialogHost(() => {});
+  const unsubscribeHost = confirmDialogsFor(window).subscribe(() => {});
   using _host = { [Symbol.dispose]: unsubscribeHost };
 
   const file = new File([new Uint8Array(4)], "shot.png", { type: "image/png" });
@@ -55,6 +55,7 @@ it("removes a referenced image and its references without asking", async () => {
     projectSelectionRequired: false,
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
+    attachmentDraftTarget: target,
     fileStagingLimit: null,
     promptRef: { current: draft()?.prompt ?? "" },
     composerImagesRef: { current: draft()?.images ?? [] },
@@ -81,7 +82,7 @@ it("removes a referenced image and its references without asking", async () => {
 
   intake.removeComposerImage(image.id);
 
-  expect(readConfirmDialogState().status).toBe("idle");
+  expect(confirmDialogsFor(window).read().status).toBe("idle");
   expect(draft()?.images ?? []).toEqual([]);
   expect(draft()?.prompt).toBe("see and ok");
 });

@@ -661,7 +661,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     recordingStartedAt: owns ? snapshot.recordingStartedAt : null,
     draftHadText: owns && snapshot.draftHadText,
     preparing: state.phase === "preparing",
-    busyElsewhere,
     blocksSubmission: voiceInputBlocksSubmission(state),
     freezesEditor: voiceInputBlocksSubmission(state),
     start,

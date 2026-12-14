@@ -104,12 +104,10 @@ describe("linked project folders in provider sessions", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
           IdAllocator.layer,
           McpProviderSessions.layer,
           TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-        ),
+        ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
       ),
       Effect.scoped,
     ),

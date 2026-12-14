@@ -117,11 +117,12 @@ function harness(configuration: RelayConfiguration.RelayConfiguration["Service"]
             : null,
         ),
       removeWebPushSubscription: (input) => Effect.sync(() => void removed.push(input)),
+      pruneTokenless: Effect.succeed(0),
     }),
     Layer.succeed(AgentActivityRows.AgentActivityRows, {
       upsert: () => Effect.void,
       remove: () => Effect.void,
-      pruneTerminal: () => Effect.void,
+      prune: Effect.void,
       listForUser: () => Effect.succeed([]),
       getForUserThread: () => Effect.sync(() => current.state),
     }),
@@ -140,6 +141,7 @@ function harness(configuration: RelayConfiguration.RelayConfiguration["Service"]
       setHoldWebhooksWhileOffline: () => Effect.void,
       updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
       revokeForUser: () => Effect.succeed(false),
+      pruneRevoked: Effect.succeed(0),
       getForUser: (input) =>
         Effect.sync(() =>
           current.linked

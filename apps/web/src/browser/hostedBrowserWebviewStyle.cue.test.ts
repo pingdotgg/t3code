@@ -103,7 +103,6 @@ describe("resolveHostedBrowserWebviewWrapperStyle", () => {
         resolveHostedBrowserWebviewWrapperStyle({
           active: false,
           renderingActive: false,
-          keepPaintableWhenInactive: true,
           rect,
           hiddenSize: { width: 1280, height: 800 },
           hiddenBackdrop: inset,

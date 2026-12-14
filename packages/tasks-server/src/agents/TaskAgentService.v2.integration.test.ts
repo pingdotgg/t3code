@@ -79,7 +79,7 @@ import {
   restartContinuationRun,
 } from "../../../../apps/server/src/orchestration-v2/RestartContinuation.ts";
 import * as IdAllocator from "../../../provider-core/src/server/IdAllocator.ts";
-import { limitRecoveryCommand } from "../../../../apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts";
+import { limitRecoveryCommand } from "../../../../apps/server/src/orchestration-v2/usageLimitRecovery.ts";
 import { checkpointWorkspace } from "../../../provider-testing/src/replayWorkspace.ts";
 import {
   composeExperimentalServerFeatures,
@@ -1587,10 +1587,8 @@ const recoverAfterRestart = Effect.gen(function* () {
   Effect.provide(
     ProviderRuntimeRecovery.layer.pipe(
       Layer.provide(
-        Layer.mergeAll(
-          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
-          EffectOutbox.layer,
-          IdAllocator.layer,
+        Layer.mergeAll(ProjectionStore.layer, EffectOutbox.layer, IdAllocator.layer).pipe(
+          Layer.provideMerge(NodeCrypto.layer),
         ),
       ),
     ),

@@ -329,7 +329,6 @@ it("tests the selected model after download and preserves its transcript across 
           recordingStartedAt: null,
           draftHadText: false,
           preparing: false,
-          busyElsewhere: false,
           blocksSubmission: false,
           freezesEditor: false,
           start: async () => {

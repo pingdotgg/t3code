@@ -234,7 +234,6 @@ const withSavedProjectSettings = Effect.gen(function* () {
           : null,
       autoPull: resolved.settings.defaultAutoPull,
       scripts: resolveProjectScripts(settings, project),
-      autoPull: resolved.settings.defaultAutoPull,
     };
   };
 });

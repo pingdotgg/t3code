@@ -16,7 +16,7 @@ describe("T3 orchestration provider instructions", () => {
   it("distinguishes delegated subagents from ordinary top-level threads", () => {
     assert.include(
       T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-      "Use \`delegate_task\` for another provider's model",
+      "Use `delegate_task` for another provider's model",
     );
     assert.include(
       T3_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -47,7 +47,13 @@ describe("T3 orchestration provider instructions", () => {
 
   it("injects prompt fallback only until an MCP-enabled conversation has it", () => {
     const prompt = "Inspect the repository.";
-    const base = { prompt, hasDeviceTools: false, deviceInstructionsDelivered: false };
+    const base = {
+      prompt,
+      hasDeviceTools: false,
+      deviceInstructionsDelivered: false,
+      hasBrowserTools: false,
+      browserInstructionsDelivered: false,
+    };
     const injected = t3OrchestrationPrompt({
       ...base,
       hasT3Mcp: true,
@@ -67,14 +73,22 @@ describe("T3 orchestration provider instructions", () => {
   });
 
   it("only exposes the system prompt when the T3 MCP server is attached", () => {
-    assert.equal(t3OrchestrationSystemPrompt(false, false), undefined);
-    assert.equal(t3OrchestrationSystemPrompt(true, false), T3_CODE_ORCHESTRATION_INSTRUCTIONS);
+    assert.equal(t3OrchestrationSystemPrompt(false, false, false), undefined);
+    assert.equal(
+      t3OrchestrationSystemPrompt(true, false, false),
+      T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+    );
   });
 
   it("gives ACP sessions provider-neutral mode, browser, and orchestration guidance", () => {
     const injected = t3AcpPromptWithInstructions({
       prompt: "Inspect the repository.",
-      state: { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false },
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: true,
+      },
     });
 
     assert.include(injected, "Cue interaction mode: Default");
@@ -89,6 +103,7 @@ describe("T3 orchestration provider instructions", () => {
       interactionMode: "default",
       hasT3Mcp: true,
       hasDeviceTools: false,
+      hasBrowserTools: true,
     } as const;
 
     assert.equal(
@@ -105,7 +120,12 @@ describe("T3 orchestration provider instructions", () => {
     );
     const withoutMcp = t3AcpPromptWithInstructions({
       prompt,
-      state: { interactionMode: "default", hasT3Mcp: false, hasDeviceTools: false },
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: false,
+        hasDeviceTools: false,
+        hasBrowserTools: true,
+      },
     });
     assert.include(withoutMcp, "Cue interaction mode: Default");
     assert.notInclude(withoutMcp, "Cue browser");
@@ -118,6 +138,7 @@ describe("T3 orchestration provider instructions", () => {
       interactionMode: "default",
       hasT3Mcp: true,
       hasDeviceTools: false,
+      hasBrowserTools: true,
     } as const;
     const withoutBlock = { ...withBlock, orchestrationInstructions: false } as const;
 

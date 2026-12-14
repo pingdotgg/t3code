@@ -383,6 +383,7 @@ function ComputerInfo(props: {
             serverLabel={computer.name}
             fromVersion={undefined}
             targetVersion={APP_VERSION}
+            switchedOn={presentation.entry.enabled}
             label={updateLabel}
           />
         ) : null}
