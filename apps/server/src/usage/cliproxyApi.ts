@@ -225,6 +225,25 @@ const describeManagementFailure = (error: unknown) => {
   }
   return "The hub management request failed.";
 };
+const toSourceError = (error: unknown) =>
+  isUsageLimitSourceError(error)
+    ? error
+    : new UsageLimitSourceError({ detail: describeManagementFailure(error) });
+
+// CLIProxyAPI retires /v0/management on 2027-01-01. Hubs since v8.0.0 serve the same handlers
+// under /v8/management; older hubs have only v0.
+type ManagementVersion = "v8" | "v0";
+const MANAGEMENT_ROUTES = {
+  accounts: { v8: "credentials", v0: "auth-files" },
+  accountModels: { v8: "credentials/models", v0: "auth-files/models" },
+  apiCall: { v8: "requests/api-call", v0: "api-call" },
+  clearCooldown: { v8: "routing/cooldown/reset", v0: "reset-quota" },
+} as const;
+// Every v8 hub lists accounts, so an unknown v8 route there means the hub predates v8.
+const isMissingRoute = (error: unknown) =>
+  HttpClientError.isHttpClientError(error) &&
+  error.reason._tag === "StatusCodeError" &&
+  [404, 405, 501].includes(error.reason.response.status);
 const decodeConsumeResponse = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -362,7 +381,7 @@ const CODEX_HUB: HubProvider = {
 
 const GROK_CLI_VERSION = "1.0.77";
 
-// Keyed by the auth-files `provider`; accounts of any other provider are skipped.
+// Keyed by the hub account list's `provider`; accounts of any other provider are skipped.
 const HUB_PROVIDERS = new Map<string, HubProvider>([
   ["codex", CODEX_HUB],
   [
@@ -433,8 +452,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
 
-  const management = Effect.fn("CliproxyApi.management")(function* (
+  // Keeps HTTP errors intact so the account list can tell a missing v8 route from other failures.
+  const send = Effect.fn("CliproxyApi.send")(function* (
     hub: CliproxyHub,
+    version: ManagementVersion,
     path: string,
     body?: unknown,
   ) {
@@ -443,40 +464,51 @@ export const makeCliproxyApi = Effect.gen(function* () {
         const base = new URL(hub.url);
         // Users often paste the hub's web panel URL, which ends in management.html.
         base.pathname = base.pathname.replace(/(\/management\.html)?\/?$/i, "/");
-        return new URL(`v0/management/${path}`, base).toString();
+        return new URL(`${version}/management/${path}`, base).toString();
       },
       catch: () => new UsageLimitSourceError({ detail: "The hub URL is not valid." }),
     });
     const request = (
       body === undefined ? HttpClientRequest.get(url) : HttpClientRequest.post(url)
     ).pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${hub.managementKey}`));
-    const response = yield* client
+    return yield* client
       .execute(body === undefined ? request : request.pipe(HttpClientRequest.bodyJsonUnsafe(body)))
       .pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap((response) => response.json),
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.timeout("15 seconds"),
-        Effect.mapError(
-          (error) => new UsageLimitSourceError({ detail: describeManagementFailure(error) }),
-        ),
       );
-    return response;
   });
 
+  const management = (hub: CliproxyHub, version: ManagementVersion, path: string, body?: unknown) =>
+    send(hub, version, path, body).pipe(Effect.mapError(toSourceError));
+
+  // The account list decides the API version for the rest of the operation.
   const authFiles = Effect.fn("CliproxyApi.authFiles")(function* (hub: CliproxyHub) {
-    const response = yield* management(hub, "auth-files");
-    return (yield* decodeAuthFiles(response)).files;
+    const listed = yield* send(hub, "v8", MANAGEMENT_ROUTES.accounts.v8).pipe(
+      Effect.map((response) => ({ version: "v8" as const, response })),
+      Effect.catchIf(isMissingRoute, () =>
+        send(hub, "v0", MANAGEMENT_ROUTES.accounts.v0).pipe(
+          Effect.map((response) => ({ version: "v0" as const, response })),
+        ),
+      ),
+      Effect.mapError(toSourceError),
+    );
+    const version: ManagementVersion = listed.version;
+    return { version, files: (yield* decodeAuthFiles(listed.response)).files };
   });
 
   // Older hubs lack this endpoint; the account then counts for every model of its driver.
   const routedModels = Effect.fn("CliproxyApi.routedModels")(function* (
     hub: CliproxyHub,
+    version: ManagementVersion,
     account: AuthFile,
   ) {
     const response = yield* management(
       hub,
-      `auth-files/models?name=${encodeURIComponent(account.id)}`,
+      version,
+      `${MANAGEMENT_ROUTES.accountModels[version]}?name=${encodeURIComponent(account.id)}`,
     );
     return (yield* decodeAuthFileModels(response)).models.flatMap(({ id }) =>
       id.trim() ? [id.trim()] : [],
@@ -485,12 +517,13 @@ export const makeCliproxyApi = Effect.gen(function* () {
 
   const apiCall = Effect.fn("CliproxyApi.apiCall")(function* (
     hub: CliproxyHub,
+    version: ManagementVersion,
     account: AuthFile,
     header: Record<string, string>,
     url: string,
     data?: unknown,
   ) {
-    const raw = yield* management(hub, "api-call", {
+    const raw = yield* management(hub, version, MANAGEMENT_ROUTES.apiCall[version], {
       auth_index: account.auth_index,
       method: data === undefined ? "GET" : "POST",
       url,
@@ -508,11 +541,13 @@ export const makeCliproxyApi = Effect.gen(function* () {
 
   const readAccount = Effect.fn("CliproxyApi.readAccount")(function* (
     hub: CliproxyHub,
+    version: ManagementVersion,
     account: AuthFile,
     provider: HubProvider,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
+    const call: HubCall = (url, data) =>
+      apiCall(hub, version, account, provider.header(account), url, data);
     const reading = yield* provider.read({ account, call, checkedAt }).pipe(
       Effect.catch((error) =>
         Effect.succeed({
@@ -540,7 +575,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     },
     UsageLimitSourceError
   > {
-    const accounts = yield* authFiles(hub).pipe(
+    const { version, files: accounts } = yield* authFiles(hub).pipe(
       Effect.mapError((error) =>
         isUsageLimitSourceError(error)
           ? error
@@ -564,13 +599,15 @@ export const makeCliproxyApi = Effect.gen(function* () {
     // short deadline; a slow lookup must not push a refresh past its budget.
     const [readings, models] = yield* Effect.all(
       [
-        Effect.forEach(readable, ({ account, provider }) => readAccount(hub, account, provider), {
-          concurrency: 16,
-        }),
+        Effect.forEach(
+          readable,
+          ({ account, provider }) => readAccount(hub, version, account, provider),
+          { concurrency: 16 },
+        ),
         Effect.forEach(
           readable,
           ({ account }) =>
-            routedModels(hub, account).pipe(
+            routedModels(hub, version, account).pipe(
               Effect.timeoutOption("2 seconds"),
               Effect.orElseSucceed(() => Option.none()),
             ),
@@ -594,7 +631,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
     creditId: string,
   ): Effect.fn.Return<ProviderConsumeResetCreditResult, UsageLimitSourceError> {
     const operation = Effect.gen(function* () {
-      const account = (yield* authFiles(hub)).find((account) => account.id === accountId);
+      const { version, files } = yield* authFiles(hub);
+      const account = files.find((account) => account.id === accountId);
       if (!account || account.disabled || account.provider !== "codex") {
         return yield* new UsageLimitSourceError({
           detail: "The Codex hub account is missing or disabled.",
@@ -602,6 +640,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       }
       const body = yield* apiCall(
         hub,
+        version,
         account,
         CODEX_HUB.header(account),
         `${CREDIT_URL}/consume`,
@@ -623,7 +662,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         } as const
       )[response.code];
       if (outcome !== "reset" && outcome !== "alreadyRedeemed") return { outcome };
-      const cleared = yield* management(hub, "reset-quota", {
+      const cleared = yield* management(hub, version, MANAGEMENT_ROUTES.clearCooldown[version], {
         auth_index: account.auth_index,
       }).pipe(Effect.result);
       return {

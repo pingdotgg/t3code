@@ -60,9 +60,12 @@ function fixture(
     upstream?: (request: RequestBody) => { status: number; body: unknown };
     cooldownStatus?: number;
     models?: (name: string) => Response;
+    // "v0" stands in for a hub older than CLIProxyAPI v8.0.0, which has no v8 routes.
+    hubVersion?: "v8" | "v0";
   } = {},
 ) {
   const requests: Array<{ path: string; body?: RequestBody }> = [];
+  const version = options.hubVersion ?? "v8";
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
       expect(request.headers.authorization).toBe("Bearer management-secret");
@@ -72,23 +75,30 @@ function fixture(
           ? decodeRequest(new TextDecoder().decode(request.body.body))
           : undefined;
       requests.push({ path, ...(body ? { body } : {}) });
-      if (path.endsWith("/auth-files/models"))
+      if (!path.includes(`/${version}/management/`))
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response("404 page not found", { status: 404 }),
+        );
+      const route = (v8: string, v0: string) =>
+        path.endsWith(`/${version}/management/${version === "v8" ? v8 : v0}`);
+      if (route("credentials/models", "auth-files/models"))
         return HttpClientResponse.fromWeb(
           request,
           options.models?.(new URL(request.url).searchParams.get("name")!) ??
             Response.json({}, { status: 404 }),
         );
-      if (path.endsWith("/auth-files"))
+      if (route("credentials", "auth-files"))
         return HttpClientResponse.fromWeb(
           request,
           Response.json({ files: options.accounts ?? accounts }),
         );
-      if (path.endsWith("/reset-quota"))
+      if (route("routing/cooldown/reset", "reset-quota"))
         return HttpClientResponse.fromWeb(
           request,
           Response.json({}, { status: options.cooldownStatus ?? 200 }),
         );
-      expect(path).toMatch(/\/v0\/management\/api-call$/);
+      expect(route("requests/api-call", "api-call")).toBe(true);
       expect(body?.header?.Authorization).toBe("Bearer $TOKEN$");
       const upstream = options.upstream?.(body!) ?? {
         status: 200,
@@ -210,7 +220,7 @@ describe("CLIProxyAPI built-in management API", () => {
       yield* api.readAccounts({ ...config, url });
       expect(test.requests.length).toBeGreaterThan(0);
       expect(
-        test.requests.every((request) => request.path.startsWith("/cliproxy/v0/management/")),
+        test.requests.every((request) => request.path.startsWith("/cliproxy/v8/management/")),
       ).toBe(true);
     }),
   );
@@ -338,9 +348,29 @@ describe("CLIProxyAPI built-in management API", () => {
       );
       expect(
         test.requests
-          .filter((request) => request.path.endsWith("/reset-quota"))
+          .filter((request) => request.path.endsWith("/v8/management/routing/cooldown/reset"))
           .map((request) => request.body?.auth_index),
       ).toEqual(["b", "b"]);
+    }),
+  );
+
+  it.effect("uses the v0 routes of a hub older than CLIProxyAPI v8", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1788710400000);
+      const test = fixture({ hubVersion: "v0" });
+      const api = yield* test.api;
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result[0]?.usageLimits.windows).toMatchObject([
+        { id: "secondary", usedPercent: 78, kind: "weekly" },
+      ]);
+      expect(yield* api.consume(config, "second.json", "credit-b")).toEqual({ outcome: "reset" });
+      // Only the account list tries v8; everything after it stays on v0.
+      expect(
+        test.requests.filter((request) => request.path.includes("/v8/")).map((r) => r.path),
+      ).toEqual(["/v8/management/credentials", "/v8/management/credentials"]);
+      expect(
+        test.requests.filter((request) => request.path.endsWith("/v0/management/reset-quota")),
+      ).toHaveLength(1);
     }),
   );
 
@@ -352,7 +382,9 @@ describe("CLIProxyAPI built-in management API", () => {
       expect((yield* api.consume(config, "first.json", "credit").pipe(Effect.result))._tag).toBe(
         "Failure",
       );
-      expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
+      expect(
+        test.requests.every((request) => request.path.endsWith("/v8/management/credentials")),
+      ).toBe(true);
     }),
   );
 
@@ -371,7 +403,9 @@ describe("CLIProxyAPI built-in management API", () => {
         accounts: [],
         unreadProviders: ["antigravity", "kimi-ai"],
       });
-      expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
+      expect(
+        test.requests.every((request) => request.path.endsWith("/v8/management/credentials")),
+      ).toBe(true);
     }),
   );
 });
