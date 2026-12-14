@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 
+import { hashQueryKey } from "../../connection/queryCache.ts";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
 import type { NativeReviewDiffRow } from "../review/nativeReviewDiffTypes.ts";
@@ -54,6 +55,7 @@ export function SourceView(props: {
 }) {
   const { path, contents, notice, initialLine, selectedRowIds, onPressLine } = props;
   const lines = useMemo(() => splitSourceFileLines(contents), [contents]);
+  const contentsHash = useMemo(() => hashQueryKey(contents), [contents]);
   const data = useMemo((): NativeReviewDiffData => {
     const rows: NativeReviewDiffRow[] = lines.map((line, index) => ({
       kind: "line",
@@ -99,7 +101,7 @@ export function SourceView(props: {
     <ReviewDiffView
       data={data}
       source
-      contentResetKey={`source:${path}:${contents.length}`}
+      contentResetKey={`source:${path}:${contentsHash}`}
       collapsedFileIds={[]}
       viewedFileIds={[]}
       {...(targetIndex === null
