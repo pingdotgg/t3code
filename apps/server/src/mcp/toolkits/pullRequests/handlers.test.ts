@@ -839,9 +839,19 @@ describe("source control tools", () => {
         snapshot: null,
         stack: null,
       };
+      const dismissed = {
+        host: "github.com",
+        repository: "other/repo",
+        number: 55282,
+        url: "https://github.com/other/repo/pull/55282",
+        source: "stack-dismissed" as const,
+        linkedAt: "2026-12-12T00:00:00Z",
+        snapshot: null,
+        stack: null,
+      };
       const harness = yield* makeHarness({
         project: { ...makeProject(), repositoryIdentity: null },
-        thread: makeThread([linked]),
+        thread: makeThread([dismissed, linked]),
         pullRequests: {
           detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
           activity: () => Effect.succeed(activity),

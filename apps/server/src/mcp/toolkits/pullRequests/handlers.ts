@@ -759,7 +759,7 @@ const make = Effect.gen(function* () {
     const matchedLinks =
       input.number === undefined
         ? []
-        : links.filter(
+        : visibleThreadPullRequests(links).filter(
             (link) =>
               link.number === input.number &&
               (targetRepository === undefined ||
