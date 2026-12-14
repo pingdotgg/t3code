@@ -947,6 +947,15 @@ describe("AcpRegistryAdapter", () => {
       assert.isTrue(reg.harness.capabilities.turns.supportsActiveSteering);
       const turn = yield* reg.thread.startTurn("Run the tests");
       yield* Deferred.await(started);
+      // Mailbox deliveries must stay queued: an ambiguous receipt would allow a second send.
+      const wake = yield* reg.harness.session
+        .steerTurn({
+          ...turn.input,
+          providerTurnId: (yield* turn.awaitStarted()).id,
+          message: { ...turn.input.message, createdBy: "agent", creationSource: "server" },
+        })
+        .pipe(Effect.flip);
+      assert.equal(wake._tag, "ProviderAdapterSteerDeclinedError");
       yield* turn.steer("Skip the build");
       yield* Deferred.succeed(finish, undefined);
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
@@ -965,43 +974,54 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("projects a v1 agent's late steering reply once without sending another prompt", () =>
-    Effect.gen(function* () {
-      const finish = yield* Deferred.make<void>();
-      const reply = yield* Deferred.make<void>();
-      const reg = yield* openRegistryHarness({
-        settings: "example-agent",
-        runtime: {
-          initializeResult: STEERING_INIT,
-          onPrompt: () => Deferred.await(finish).pipe(Effect.as(END_TURN)),
-          onRequest: () =>
-            Deferred.succeed(finish, undefined).pipe(
-              Effect.andThen(Deferred.await(reply)),
-              Effect.as({ outcome: "startedNewTurn" }),
-            ),
-        },
-      });
-      const turn = yield* reg.thread.startTurn("First prompt");
-      const steer = yield* turn.steer("What changed?").pipe(Effect.forkScoped);
-      yield* turn.awaitTerminal();
-      yield* Deferred.succeed(reply, undefined);
-      yield* Fiber.join(steer);
-      yield* emit(reg.controller(), u.chunk("Only the tests."));
-      yield* reg.awaitMarker("reply received");
-      assert.lengthOf(reg.offers, 1);
-      yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
-      const cont = yield* reg.thread.startTurn("continue", reg.continuation);
-      yield* emit(reg.controller(), u.bash("late-tool", "sleep 5"));
-      yield* reg.awaitMarker("late tool running");
-      yield* TestClock.adjust("4 seconds");
-      assert.lengthOf(reg.harness.terminals(), 1, "a quiet tool is still running");
-      yield* emit(reg.controller(), u.tool("late-tool", { status: "completed" }));
-      yield* reg.awaitMarker("late tool completed");
-      yield* TestClock.adjust("3 seconds");
-      assert.equal((yield* cont.awaitTerminal()).status, "completed");
-      assert.equal(reg.harness.assistantText(cont), "Only the tests.");
-      assert.lengthOf(reg.controller().prompts(), 1);
-    }).pipe(Effect.provide(layerTest)),
+  it.effect.each(["completion", "process exit"] as const)(
+    "settles a v1 steering continuation on tool %s without another prompt",
+    (end) =>
+      Effect.gen(function* () {
+        const finish = yield* Deferred.make<void>();
+        const reply = yield* Deferred.make<void>();
+        const reg = yield* openRegistryHarness({
+          settings: "example-agent",
+          runtime: {
+            initializeResult: STEERING_INIT,
+            onPrompt: () => Deferred.await(finish).pipe(Effect.as(END_TURN)),
+            onRequest: () =>
+              Deferred.succeed(finish, undefined).pipe(
+                Effect.andThen(Deferred.await(reply)),
+                Effect.as({ outcome: "startedNewTurn" }),
+              ),
+          },
+        });
+        const turn = yield* reg.thread.startTurn("First prompt");
+        const steer = yield* turn.steer("What changed?").pipe(Effect.forkScoped);
+        yield* turn.awaitTerminal();
+        yield* Deferred.succeed(reply, undefined);
+        yield* Fiber.join(steer);
+        yield* emit(reg.controller(), u.chunk("Only the tests."));
+        yield* reg.awaitMarker("reply received");
+        assert.lengthOf(reg.offers, 1);
+        yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const cont = yield* reg.thread.startTurn("continue", reg.continuation);
+        yield* emit(reg.controller(), u.bash("late-tool", "sleep 5"));
+        yield* reg.awaitMarker("late tool running");
+        yield* TestClock.adjust("4 seconds");
+        assert.lengthOf(reg.harness.terminals(), 1, "a quiet tool is still running");
+        if (end === "process exit") {
+          yield* reg.controller().terminate(acpTransportError("Agent exited during the command"));
+          assert.equal((yield* cont.awaitTerminal()).status, "failed");
+          assert.equal(
+            reg.harness.turnItems().find((item) => item.type === "command_execution")?.status,
+            "failed",
+          );
+          return;
+        }
+        yield* emit(reg.controller(), u.tool("late-tool", { status: "completed" }));
+        yield* reg.awaitMarker("late tool completed");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* cont.awaitTerminal()).status, "completed");
+        assert.equal(reg.harness.assistantText(cont), "Only the tests.");
+        assert.lengthOf(reg.controller().prompts(), 1);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("leaves a late steer to the host only on explicit refusal", () =>
@@ -1014,6 +1034,7 @@ describe("AcpRegistryAdapter", () => {
           "ProviderAdapterSteerDeclinedError",
         ],
         [true, { outcome: "failed" }, "ProviderAdapterSteerRunError"],
+        [true, {}, "ProviderAdapterSteerRunError"],
       ] as const) {
         const reg = yield* openRegistryHarness({
           settings: { source: "local", commandPath: "/bin/example-agent" },
@@ -1026,7 +1047,10 @@ describe("AcpRegistryAdapter", () => {
         assert.equal(reg.harness.capabilities.turns.supportsActiveSteering, supported);
         const turn = yield* reg.thread.startTurn("Run the tests");
         const steer = turn.steer("Skip the build");
-        assert.equal((yield* Effect.flip(steer))._tag, error);
+        const failure = yield* Effect.flip(steer);
+        assert.equal(failure._tag, error);
+        if (failure._tag === "ProviderAdapterSteerRunError")
+          assert.isTrue(failure.deliveryUnconfirmed);
         assert.equal(reg.controller().requests().length, supported ? 1 : 0);
       }
     }).pipe(Effect.provide(layerTest)),
@@ -1050,10 +1074,11 @@ describe("AcpRegistryAdapter", () => {
       const error = yield* Fiber.join(steer);
       assert.instanceOf(error, ProviderAdapter.ProviderAdapterSteerRunError);
       assert.isTrue(error.deliveryUnconfirmed);
-      yield* reg.harness.awaitEventOf(
+      const notice = yield* reg.harness.awaitEventOf(
         "turn_item.updated",
         (e) => e.turnItem.type === "system_notice" && e.turnItem.level === "warning",
       );
+      assert.isTrue(notice.sessionScoped, "route the warning even after the run unsubscribes");
       assert.equal(reg.controller().cancels(), 0);
     }).pipe(Effect.provide(layerTest)),
   );

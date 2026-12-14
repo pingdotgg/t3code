@@ -717,6 +717,8 @@ export interface AcpAdapterFlavor {
    */
   readonly steering?: {
     readonly supported?: (initializeResult: EffectAcpSchema.InitializeResponse) => boolean;
+    /** Only an explicit refusal permits redelivery. Keep retryable mailbox wakes queued. */
+    readonly requiresReceipt?: boolean;
     readonly send: (
       runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
       sessionId: string,
@@ -3062,6 +3064,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let followsAgentWorkState = false;
         let steersWithPrompt = false;
         let activeSteering: AcpAdapterFlavor["steering"];
+        const isSteeringContinuation = (context: ActiveAcpTurn) =>
+          activeSteering !== undefined &&
+          !followsAgentWorkState &&
+          acpIsProviderContinuationMessage(context.input.message);
         let refreshSteeringCapability: Effect.Effect<void> = Effect.void;
         const supportsActiveSteering = () =>
           flavor.capabilities.turns.supportsActiveSteering ||
@@ -3984,7 +3990,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   held.promptSettled &&
                   !held.finalized &&
                   ((held.promptSettledStatus === "cancelled" && !held.interrupted) ||
-                    (flavor.toolOutlivesPrompt !== undefined &&
+                    ((flavor.toolOutlivesPrompt !== undefined || isSteeringContinuation(held)) &&
                       (hasDeferredBackgroundWork(held) || held.replyOpen)));
                 if (failHeldTurn) {
                   // Releasing the request hold below would let a sleeping deferred finalize
@@ -6381,10 +6387,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (flavor.wakeOnDetachedRequest && agentRequests.size > 0) return true;
           // A v1 steering continuation has no prompt response to signal completion.
           // Silence while a foreground tool runs is not the end of the reply.
-          const steeringContinuation =
-            activeSteering !== undefined &&
-            !followsAgentWorkState &&
-            acpIsProviderContinuationMessage(context.input.message);
+          const steeringContinuation = isSteeringContinuation(context);
           if (steeringContinuation || flavor.toolOutlivesPrompt !== undefined) {
             for (const tool of context.tools.values()) {
               if (ignoreTool?.(tool) || context.unawaitedToolCallIds.has(tool.toolCallId)) continue;
@@ -7384,6 +7387,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly severity: string;
             readonly title: string;
             readonly description?: string;
+            readonly sessionScoped?: boolean;
           },
         ) {
           const nativeItemId = `${context.nativeTurnId}:notice:${context.itemOrdinals.size}`;
@@ -7391,6 +7395,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver,
+            ...(notice.sessionScoped ? { sessionScoped: true } : {}),
             turnItem: {
               id: providerTurnItemId(nativeItemId),
               threadId: context.input.threadId,
@@ -13805,20 +13810,33 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     : appContextEntries.map(formatAcpAppContextEntry).join("\n");
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
-              const steerId = yield* steering
-                .send(runtime, context.nativeThreadId, steerText, images)
-                .pipe(
-                  Effect.tapError((cause) =>
-                    Cause.isTimeoutError(cause)
-                      ? emitNotice(context, {
-                          severity: "warning",
-                          title: "Steer delivery not confirmed",
-                          description:
-                            "The agent may have received your message. Check its reply before resending.",
-                        })
-                      : Effect.void,
-                  ),
-                );
+              // The mailbox reoffers unacknowledged wakes. Decline before sending rather
+              // than risk a second delivery if the agent consumes one but loses its reply.
+              const receipt =
+                steering.requiresReceipt && acpIsAppOwnedWakeTurn(turnInput.message)
+                  ? Result.succeed(false as const)
+                  : yield* Effect.result(
+                      steering.send(runtime, context.nativeThreadId, steerText, images),
+                    );
+              if (Result.isFailure(receipt)) {
+                if (!steering.requiresReceipt) return yield* receipt.failure;
+                // The original turn may have lost its subscriber while waiting for the receipt.
+                yield* emitNotice(context, {
+                  sessionScoped: true,
+                  severity: "warning",
+                  title: "Steer delivery not confirmed",
+                  description:
+                    "The agent may have received your message. Check its reply before resending.",
+                });
+                return yield* new ProviderAdapter.ProviderAdapterSteerRunError({
+                  driver,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                  deliveryUnconfirmed: true,
+                  cause: receipt.failure,
+                });
+              }
+              const steerId = receipt.success;
               if (steerId === false) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver,
@@ -13869,15 +13887,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               effect.pipe(
                 Effect.mapError((cause) =>
                   cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerRunError" ||
                   cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,
                         providerThreadId: turnInput.providerThread.id,
                         providerTurnId: turnInput.providerTurnId,
-                        ...(Cause.isTimeoutError(cause)
-                          ? { deliveryUnconfirmed: true as const }
-                          : {}),
                         cause,
                       }),
                 ),

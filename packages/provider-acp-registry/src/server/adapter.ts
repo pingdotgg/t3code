@@ -86,6 +86,7 @@ const STEERING_METHOD = "_session/steering";
 
 const registrySteering = {
   supported: (initialize) => advertisesSteering(initialize._meta),
+  requiresReceipt: true,
   send: Effect.fn("AcpRegistrySteering.send")(function* (runtime, sessionId, text, images) {
     const result = yield* runtime
       .request(STEERING_METHOD, {
