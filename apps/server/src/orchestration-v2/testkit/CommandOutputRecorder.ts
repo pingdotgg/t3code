@@ -35,11 +35,17 @@ export const layer: Layer.Layer<
       CommandOutputHub.CommandOutputHub.of({
         ...hub,
         append: Effect.fn("CommandOutputHub.append")(function (input) {
+          if (input.chunk.length === 0) return hub.append(input);
           return Effect.sync(() => {
             const previous = recorded.get(input.itemId);
             recorded.set(input.itemId, {
               chunks: (previous?.chunks ?? 0) + 1,
-              output: appendTerminalOutput(previous?.output ?? EMPTY_TERMINAL_OUTPUT, input.chunk),
+              output: appendTerminalOutput(
+                input.replace === true
+                  ? EMPTY_TERMINAL_OUTPUT
+                  : (previous?.output ?? EMPTY_TERMINAL_OUTPUT),
+                input.chunk,
+              ),
             });
           }).pipe(Effect.andThen(hub.append(input)));
         }),

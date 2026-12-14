@@ -78,7 +78,7 @@ export interface ReviewCommentSelection {
 const EMPTY_SELECTION: ReviewCommentSelection = { scope: null, target: null, pending: null };
 let selection = EMPTY_SELECTION;
 const listeners = new Set<() => void>();
-const REVIEW_COMMENT_OPENING_PATTERN = /<review_comment\b([^>]*)>/g;
+const REVIEW_COMMENT_OPENING_PATTERN = /<review_comment\b([^<>]*)>/g;
 const REVIEW_COMMENT_CLOSE = "</review_comment>";
 // Mirrors `ReviewCommentContextRecord.filePath`; a longer path never upgrades anywhere.
 const REVIEW_COMMENT_FILE_PATH_MAX_CHARS = 2_048;

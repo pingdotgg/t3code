@@ -1846,5 +1846,12 @@ it.effect(
         (r) => r.item.runId === runId && r.item.deferredWork !== undefined,
       );
       expect(detachedActivityAnchor?.item.deferredWork?.deferredTurn).toBe(true);
+
+      const start = yield* historyPage(
+        "&deferWork=1&deferTurns=1&detach=1&throughStart=1",
+        detachedCursor,
+      );
+      expect(start.detached).toBe(true);
+      expect(start.items[0]?.sourceItemId).toBe("item:compat:u");
     }),
 );

@@ -360,6 +360,19 @@ export function SettingsVoiceRouteScreen() {
             />
           </SettingsSection>
         ) : null}
+        {hasEnvironmentVoiceCapture ? (
+          <SettingsSection>
+            <SettingsSwitchRow
+              label={gt`Raw audio`}
+              subtitle={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+              value={
+                AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true
+              }
+              disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+              onValueChange={(rawAudioEnabled) => void savePreferences({ rawAudioEnabled })}
+            />
+          </SettingsSection>
+        ) : null}
         <SettingsSection>
           <ListRow
             icon="slider.horizontal.3"

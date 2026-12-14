@@ -6,12 +6,14 @@ import {
   EventId,
   MessageId,
   type OrchestrationV2Command,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -21,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -28,6 +31,7 @@ import {
   WorktreeRecreateError,
 } from "../workspace/restoreMissingWorktree.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
@@ -71,22 +75,19 @@ const makeLayer = (options?: {
     },
   );
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
-  const layerMgmt =
-    options?.worktreeRestore === undefined
-      ? Layer.fresh(ThreadManagementService.layer).pipe(
-          Layer.provide(Layer.mergeAll(layerCore, layerReceipts, layerSettings)),
-        )
-      : Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              layerCore,
-              layerReceipts,
-              layerSettings,
-              LegacyV1ThreadImporter.layer.pipe(Layer.provide(Layer.mergeAll(layerCore, layerDb))),
-              options.worktreeRestore,
-            ),
+  const layerMgmt = Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
+    Layer.provide(
+      options?.worktreeRestore === undefined
+        ? Layer.mergeAll(layerCore, layerReceipts, layerSettings)
+        : Layer.mergeAll(
+            layerCore,
+            layerReceipts,
+            layerSettings,
+            LegacyV1ThreadImporter.layer.pipe(Layer.provide(Layer.mergeAll(layerCore, layerDb))),
+            options.worktreeRestore,
           ),
-        );
+    ),
+  );
   const base = Layer.mergeAll(layerCore, layerReceipts, layerSettings, layerMgmt).pipe(
     Layer.provideMerge(NodeCrypto.layer),
   );
@@ -544,4 +545,81 @@ it.effect("forceStopThread refuses once a newer run has started without killing 
     expect(error.reason).toBe("superseded");
     expect(killed).toBe(false);
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("item, timeline and transcript reads carry a running command's live output", () => {
+  const projectId = ProjectId.make("project:thread-management:live-output");
+  const threadId = ThreadId.make("thread:thread-management:live-output");
+  const itemId = TurnItemId.make("item:thread-management:live-output");
+  const layer = makeLayer();
+
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const hub = yield* CommandOutputHub.CommandOutputHub;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const now = yield* DateTime.now;
+
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId,
+      title: "Live output",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const command: OrchestrationV2TurnItem = {
+      id: itemId,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "running",
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "command_execution",
+      input: "serve",
+      output: "starting\n",
+    };
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(`${threadId}:item`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: command,
+        },
+      ],
+    });
+    yield* hub.append({ threadId, itemId, chunk: "starting\nready\n" });
+
+    const outputOf = (item: OrchestrationV2TurnItem | null | undefined) =>
+      item?.type === "command_execution" ? item.output : undefined;
+    expect(outputOf((yield* threads.getTurnItem({ threadId, itemId })).item)).toBe(
+      "starting\nready\n",
+    );
+    const page = yield* threads.getTimelinePage(threadId, { view: "activity", limit: 10 });
+    expect(outputOf(page.items[0]?.item)).toBe("starting\nready\n");
+    const transcript = yield* threads.getThreadTranscript(threadId);
+    expect(outputOf(transcript.items[0]?.item)).toBe("starting\nready\n");
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:live-output")),
+    }),
+  );
 });

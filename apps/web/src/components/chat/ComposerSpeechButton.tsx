@@ -78,6 +78,7 @@ export function StopGlyph() {
 
 type SpeechControlsProps = {
   state: VoiceInputState;
+  rawAudio?: boolean | undefined;
   shortcutLabel?: string | null | undefined;
   disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
@@ -104,23 +105,28 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const m = useMessages();
   const { phase } = props.state;
   if (phase === "error" && !props.floatingStatus) return null;
-  const download = props.download ?? null;
+  const download = props.rawAudio ? null : (props.download ?? null);
   const recording = phase === "recording";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
   // A failed transcription keeps its audio, so the next press retries it instead of recording.
-  const retries = phase === "error" && props.state.errorCode === "transcription-failed";
+  const retries =
+    !props.rawAudio && phase === "error" && props.state.errorCode === "transcription-failed";
   const label = idle
     ? retries
       ? gt`Retry transcription`
-      : gt`Start voice input`
+      : props.rawAudio
+        ? gt`Record audio`
+        : gt`Start voice input`
     : recording
       ? gt`Stop voice input`
-      : (resolveSpeechPresentation(
-          download ? { ...props.state, phase: "preparing" } : props.state,
-          download,
-          m,
-        ).status ?? "");
+      : phase === "transcribing" && props.rawAudio
+        ? gt`Saving…`
+        : (resolveSpeechPresentation(
+            download ? { ...props.state, phase: "preparing" } : props.state,
+            download,
+            m,
+          ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
   const onClick = () => {
     if (recording) props.onStop();
@@ -247,7 +253,7 @@ export function ComposerDictationLevel(props: {
   /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. `compact` shares the controls row. */
   size?: "row" | "pill" | "compact";
 }) {
-  const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { levels } = useVoiceInputSessionActivity(session, props.ownerKey);
   // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
   return (

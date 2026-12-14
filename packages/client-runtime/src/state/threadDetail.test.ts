@@ -545,6 +545,41 @@ it("blocks promoting a queued message when only the Stop marker arrives", () => 
   registry.dispose();
 });
 
+it("follows a Stop and its unresponsive mark through the quiet thread", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const running = {
+    ...v2Projection,
+    runs: [{ id: "active", ordinal: 1, status: "running" }],
+  } as unknown as OrchestrationV2ThreadProjection;
+  const stop = {
+    id: "stop",
+    runId: "active",
+    type: "run_interrupt_request",
+    status: "running",
+    startedAt: v2Now,
+    updatedAt: v2Now,
+  } as unknown as OrchestrationV2TurnItem;
+  const state = (projection: OrchestrationV2ThreadProjection) =>
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
+  const stateAtom = Atom.make(state(running));
+  const runStop = createEnvironmentThreadDetailAtoms(() => stateAtom).runStopAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(runStop);
+  expect(registry.get(runStop)).toBeNull();
+
+  registry.set(stateAtom, state({ ...running, turnItems: [stop] }));
+  expect(registry.get(runStop)?.state).toBe("stopping");
+
+  const unresponsive = {
+    ...stop,
+    unresponsiveAt: later,
+    updatedAt: later,
+  } as unknown as OrchestrationV2TurnItem;
+  registry.set(stateAtom, state({ ...running, turnItems: [unresponsive] }));
+  expect(registry.get(runStop)?.state).toBe("unresponsive");
+  registry.dispose();
+});
+
 function replaceItem(projection: OrchestrationV2ThreadProjection, item: OrchestrationV2TurnItem) {
   return applyOrchestrationV2ProjectionEvent(projection, {
     id: EventId.make(`event-${item.id}`),
@@ -656,4 +691,56 @@ describe("deriveWorkspaceMutationId", () => {
       deriveWorkspaceMutationId(running, null),
     );
   });
+});
+
+it("finds a streaming reply's text without rescanning the thread on each delta", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  let itemReads = 0;
+  const items = Array.from({ length: 100 }, (_, index) => ({
+    ...assistant,
+    id: TurnItemId.make(`item-${index}`),
+    ordinal: index,
+  }));
+  const target = items.at(-1)!;
+  const initial: OrchestrationV2ThreadProjection = {
+    ...v2Projection,
+    turnItems: items,
+    visibleTurnItems: items.map((item, position) => ({
+      get item() {
+        itemReads++;
+        return item;
+      },
+      position,
+      visibility: "local" as const,
+      sourceThreadId: v2ThreadId,
+      sourceItemId: item.id,
+    })),
+  };
+  const stateAtom = Atom.make(
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(initial) }),
+  );
+  const textAtom = createEnvironmentThreadDetailAtoms(() => stateAtom).assistantMessageTextAtom(
+    ref,
+    target.id,
+  );
+  const registry = AtomRegistry.make();
+  registry.mount(textAtom);
+  let projection = initial;
+  for (const text of ["Hello", "Hello world"]) {
+    projection = applyOrchestrationV2ProjectionEvent(projection, {
+      id: EventId.make(`delta-${text}`),
+      type: "turn-item.updated",
+      threadId: v2ThreadId,
+      occurredAt: later,
+      payload: { ...target, text, updatedAt: later },
+    })!;
+    itemReads = 0;
+    registry.set(
+      stateAtom,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
+    );
+    expect(registry.get(textAtom)).toBe(text);
+    expect(itemReads).toBeLessThanOrEqual(2);
+  }
+  registry.dispose();
 });

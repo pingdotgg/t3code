@@ -1,7 +1,7 @@
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeUtil from "node:util";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -82,6 +82,7 @@ import {
 } from "./mcpInjection.ts";
 import {
   PI_FILE_CHANGE_TOOLS,
+  PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
@@ -599,7 +600,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             args: scopedLaunch.args,
             cwd,
             env: launch.env,
-            hold: scopeUnit === undefined ? undefined : (pid) => agentScope.hold(scopeUnit, pid),
+            hold: (pid) =>
+              scopeUnit === undefined
+                ? trackAgentProcess(agentScope, connectionScope, pid, "pi", input.threadId)
+                : agentScope.hold(scopeUnit, pid),
           });
           // Its tools carry T3CODE_THREAD_ID, so port discovery must scan while Pi runs.
           const trackAgent = host.trackAgent;
@@ -3330,8 +3334,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               Option.getOrUndefined(decodeSessionLine(lastLine)),
             )?.[0];
             if (end === -1 || leafId === undefined) {
-              return yield* protocolError("Pi's session has nothing to compact");
+              return null;
             }
+            const hook = path.join(dir, "compaction.ts");
+            yield* fileSystem.writeFileString(hook, PI_T3_COMPACTION_EXTENSION_SOURCE);
             const snapshot = path.join(dir, "snapshot.jsonl");
             yield* fileSystem.writeFile(snapshot, bytes.subarray(0, end + 1));
             const launch = buildPiRpcLaunch({
@@ -3345,7 +3351,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             });
             const copy = yield* makePiRpcConnection({
               command: options.settings.binaryPath || "pi",
-              args: [...launch.args, "--session-dir", dir, "--fork", snapshot],
+              args: [...launch.args, "--extension", hook, "--session-dir", dir, "--fork", snapshot],
               cwd,
               env: launch.env,
             });
@@ -3366,10 +3372,28 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (thinkingLevel !== undefined) {
               yield* copy.request({ type: "set_thinking_level", level: thinkingLevel });
             }
-            const result = yield* copy.request(
-              { type: "compact" },
-              PI_BACKGROUND_COMPACTION_TIMEOUT_MS,
-            );
+            // Pi appends this focus to its own summary prompt, including for split turns.
+            const result = yield* copy
+              .request(
+                {
+                  type: "compact",
+                  customInstructions:
+                    "Use terse bullets. State each fact once. Preserve user corrections, exact observed values and key function names with their conditions.",
+                },
+                PI_BACKGROUND_COMPACTION_TIMEOUT_MS,
+              )
+              .pipe(
+                Effect.catchIf(
+                  (error) =>
+                    error._tag === "PiRpcError" &&
+                    error.operation === "compact" &&
+                    (error.detail === "Nothing to compact (session too small)" ||
+                      error.detail === "Already compacted" ||
+                      error.detail === "Compaction cancelled"),
+                  () => Effect.succeed(null),
+                ),
+              );
+            if (result === null) return null;
             const summary = recordString(result, "summary");
             const firstKeptEntryId = recordString(result, "firstKeptEntryId");
             const tokensBefore = nonNegativeInteger(result, "tokensBefore");

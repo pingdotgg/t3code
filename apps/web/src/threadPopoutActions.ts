@@ -17,7 +17,7 @@ export function popOutThread(threadRef: ScopedThreadRef): void {
       ...(error instanceof Error ? { description: error.message } : {}),
     });
   };
-  void openThreadPopout(threadRef).then((opened) => {
+  void openThreadPopout(threadRef, () => import("./components/threadPopoutChat")).then((opened) => {
     if (!opened) reportFailure();
   }, reportFailure);
 }

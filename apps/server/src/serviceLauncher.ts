@@ -1207,17 +1207,30 @@ export class Launcher {
     const release = await acquireServiceSelectionLock(this.#statePath);
     try {
       const selected = await readServiceState(this.#statePath);
+      const restartPending = restartPendingPath(this.#baseDir);
+      // A local install that deferred its restart selects its version and leaves the marker;
+      // an update to exactly that version takes over the restart with the usual trial.
+      const takesOverDeferredInstall =
+        next.update?.status === "pending" &&
+        selected.update === undefined &&
+        selected.activeVersion === next.update.targetVersion &&
+        (await NodeFSP.readFile(restartPending, "utf8").catch(() => undefined))?.trim() ===
+          next.update.targetVersion;
       // Local installs replace the selection and clear its update record. An old
       // launcher must not restore its own selection when asked to update again.
       if (
-        selected.activeVersion !== this.#state.activeVersion ||
-        selected.update?.id !== this.#state.update?.id ||
-        selected.update?.status !== this.#state.update?.status
+        !takesOverDeferredInstall &&
+        (selected.activeVersion !== this.#state.activeVersion ||
+          selected.update?.id !== this.#state.update?.id ||
+          selected.update?.status !== this.#state.update?.status)
       ) {
         throw new Error("Service selection changed. Restart the service before updating.");
       }
       await writeServiceState(this.#statePath, next);
       this.#state = next;
+      if (takesOverDeferredInstall) {
+        await NodeFSP.rm(restartPending, { force: true }).catch(() => undefined);
+      }
     } finally {
       release();
     }

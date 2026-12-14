@@ -28,6 +28,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -779,7 +780,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
 
   // regression: #23701 a head no check runs on never woke the watch
   it.effect(
-    "reads a watched pull request when the host reports a change, and wakes once per change",
+    "reads a watched pull request when the host reports a change or the agent pushes, and wakes once per change",
     () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -819,6 +820,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         let checks: PullRequestDetail["checks"] = [
           { name: "lint", status: "pending", description: null, url: null, required: true },
         ];
+        let headSha = "aaaaaaaaaa";
         let fingerprints = 0;
         const events = yield* Queue.unbounded<void>();
         const following = yield* Deferred.make<void>();
@@ -835,7 +837,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                     number: 15,
                     at: "2026-10-02T12:00:00.000Z",
                   }),
-                  headSha: "aaaaaaaaaa",
+                  headSha,
                   checks,
                 }),
               ),
@@ -886,6 +888,22 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         const woken = yield* wakes;
         assert.lengthOf(woken, 1);
         assert.include(woken[0]!.notification?.summary ?? "", "failed");
+
+        // A push clears the watch's checks answer; its queued wakes wait for the read of the new
+        // head, which must come at once rather than on the next sweep.
+        yield* Queue.clear(detailReads);
+        headSha = "bbbbbbbbbb";
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.checks-reopen",
+          commandId: CommandId.make("pr-watch-host-event-push"),
+          threadId,
+        });
+        yield* Queue.take(detailReads);
+        yield* reactor.sweep;
+        assert.equal(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.headSha,
+          "bbbbbbbbbb",
+        );
 
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
@@ -1132,6 +1150,110 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }
     return { threadId, key, watch, snapshotSyncedAt };
   });
+
+  it.effect("holds a wake queued before a push until the watch reads the new head", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const { threadId, key, watch } = yield* createWatchedThread("push-hold");
+      const send = (name: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-${name}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}-${name}`),
+          text: name,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+      const runOf = (name: string) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
+          runs.find((run) => run.userMessageId === `${threadId}-${name}`),
+        );
+      const end = Effect.fnUntraced(function* (name: string) {
+        const run = (yield* runOf(name))!;
+        const now = yield* DateTime.now;
+        yield* eventSink.commitCommand({
+          commandId: CommandId.make(`${threadId}-${name}-end`),
+          threadId,
+          commandType: "provider-runtime.reconcile",
+          acceptedAt: now,
+          events: [
+            {
+              id: EventId.make(`${threadId}-${name}-end`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+          ],
+          effects: [],
+        });
+      });
+      const read = (headSha: string, wake?: string, checksPendingBefore?: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`${threadId}-read-${wake ?? headSha}`),
+          threadId,
+          ...key,
+          startedAt: watch.startedAt,
+          watch: { ...watch, headSha, checksPending: false, wakes: 1 },
+          ...(checksPendingBefore === undefined ? {} : { checksPendingBefore }),
+          ...(wake === undefined
+            ? {}
+            : {
+                wake: {
+                  messageId: MessageId.make(`${threadId}-${wake}`),
+                  text: "Checks failed",
+                  notification: {
+                    source: { kind: "monitor" as const },
+                    outcome: "updated" as const,
+                    summary: "#7: checks failed",
+                  },
+                },
+              }),
+        });
+
+      yield* send("work");
+      yield* read("aaaaaaaaaa", "wake");
+      yield* send("later");
+      assert.equal((yield* runOf("wake"))?.status, "queued");
+      // The agent pushes and ends its turn before the watch reads the new head.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.checks-reopen",
+        commandId: CommandId.make(`${threadId}-push`),
+        threadId,
+      });
+      const laterId = (yield* runOf("later"))!.id;
+      const beforeEnd = yield* eventSink.latestSequence({ threadId });
+      yield* end("work");
+      // The queue starts in its own fiber after the run ends; the replay cannot miss its event.
+      yield* eventSink.stream({ threadId, afterSequence: beforeEnd }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.id === laterId &&
+            event.payload.status !== "queued",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      // The held wake lets later work go ahead of it.
+      assert.equal((yield* runOf("wake"))?.status, "queued");
+      assert.equal((yield* runOf("later"))?.status, "starting");
+
+      yield* end("later");
+      // A read that started before the push reports the old head, so its wake never starts.
+      yield* Effect.flip(read("aaaaaaaaaa", "raced", false));
+      assert.equal(yield* runOf("raced"), undefined);
+      yield* read("bbbbbbbbbb");
+      assert.equal((yield* runOf("wake"))?.status, "cancelled");
+    }),
+  );
 
   it.effect.each(["open", "merged", "closed", "closed notice", "reopened"] as const)(
     "revalidates a pull-request wake before idle dispatch: %s",

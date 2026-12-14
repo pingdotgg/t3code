@@ -1579,7 +1579,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }),
     list: Effect.fn("Workflows.list")(function* (filter) {
       if (filter?.before !== undefined || filter?.limit !== undefined) {
-        if (filter.before !== undefined && (yield* store.run(filter.before)) === undefined) {
+        if (filter.before !== undefined && !(yield* store.runExists(filter.before))) {
           return yield* new WorkflowInputError({
             problem: `No run ${filter.before} to list after.`,
           });

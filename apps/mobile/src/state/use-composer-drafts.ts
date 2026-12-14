@@ -1,3 +1,4 @@
+import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -44,6 +45,7 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { imageMimeType } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import {
@@ -687,20 +689,22 @@ function restoreMissingComposerFileReferences(
   draft: ComposerDraft,
   attachments = draft.attachments,
 ): ComposerDraft {
-  const records = [...(draft.context?.records ?? [])];
+  let text = withoutVoiceReferences(draft.text, draft.context, draft.attachments);
+  let changed = text !== draft.text;
+  const context = changed ? referencedComposerContext(text, draft.context) : draft.context;
+  const records = [...(context?.records ?? [])];
   const usedIds = new Set<string>(records.map((record) => record.contextId));
   const referenced = new Set(
-    collectComposerContextReferences(draft.text).map(
+    collectComposerContextReferences(text).map(
       (reference) => `${reference.kind}:${reference.contextId}`,
     ),
   );
-  let text = draft.text;
-  let changed = false;
   for (const attachment of attachments) {
     if (
       attachment.type === "image" ||
       imageMimeType(attachment) !== null ||
-      videoMimeType(attachment) !== null
+      videoMimeType(attachment) !== null ||
+      voiceMessageDuration(attachment) !== null
     )
       continue;
     let record = records.find(
@@ -724,7 +728,9 @@ function restoreMissingComposerFileReferences(
     referenced.add(key);
     changed = true;
   }
-  return changed ? { ...draft, text, context: { version: 1, records } } : draft;
+  return changed
+    ? { ...draft, text, context: records.length ? { version: 1, records } : undefined }
+    : draft;
 }
 
 function normalizeDraft(draft: ComposerDraft | undefined): ComposerDraft {
@@ -1520,6 +1526,7 @@ export function appendComposerDraftAttachments(
       replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
     const needsReference = (attachment: DraftComposerAttachment) =>
       options?.appendReference === true &&
+      voiceMessageDuration(attachment) === null &&
       !(skipImageReferences && isImageDraftAttachment(attachment));
     const plan = (retained: ComposerDraft, allowReferences: boolean) => {
       const seen = [...retained.attachments];
@@ -1910,7 +1917,7 @@ export function mergeComposerDraftContentState(
   }
   return {
     ...current,
-    // The composer shows non-image files only as inline chips, so a shared file
+    // The composer shows documents only as inline chips, so a shared file
     // merged without one would be attached but invisible until sent. Other
     // merges carry their own text, and appending chips to it would defeat
     // mergeComposerDraftText's duplicate check on a retried merge.

@@ -815,6 +815,11 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
           }),
         ),
         Effect.catch((cause) => {
+          // A route an earlier run left on this port already reaches this server. Setting it
+          // again can fail, e.g. without a Tailscale operator, while the route still serves.
+          if (holder === "ours") {
+            return Effect.succeed({ route, published: true });
+          }
           // Only an install that cannot proxy to this host fails the same way every time.
           const permanent =
             cause._tag === "TailscaleCommandExitError" &&

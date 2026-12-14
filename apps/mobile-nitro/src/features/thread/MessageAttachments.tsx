@@ -1,6 +1,7 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { ChatAttachment, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { imageMimeType } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
@@ -20,6 +21,7 @@ import { shareUrl } from "../../ui/uikit.ts";
 import { MediaMenu, shareMediaUrl } from "../files/FilePreviews.tsx";
 import { openAttachment } from "../files/openAttachment.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
+import { VoiceMessage } from "./AttachmentStrip.tsx";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
 
 // apps/mobile's UserMessageMedia: a 320 pt collage, 20 pt corners and hairline gaps.
@@ -291,6 +293,14 @@ export function AttachmentFileCard(props: {
     props.download ? props.threadRef.environmentId : null,
     attachmentResource(attachment),
   );
+  const duration = voiceMessageDuration(attachment);
+  if (duration !== null) {
+    return (
+      <Pressable onPress={() => open(attachment)} layout={{ alignSelf: "flex-start" }}>
+        <VoiceMessage duration={duration} />
+      </Pressable>
+    );
+  }
   const extension = attachment.name.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toUpperCase();
   const typeLabel = extension ?? m(msg({ context: "generic file type label" })`File`);
   const detail =
