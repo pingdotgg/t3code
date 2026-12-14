@@ -312,13 +312,21 @@ export function PendingUserInputCard(props: {
   readonly composerShowsStop: boolean;
   readonly onBackToChat?: (() => void) | undefined; // fork: inbox
   readonly inline?: boolean; // fork: inbox
+  readonly task?: {
+    // fork: inbox
+    readonly busy: boolean;
+    readonly submit: (answers: Record<string, string | readonly string[]>) => void;
+    readonly dismiss: () => void;
+    readonly footer: React.ReactNode;
+  };
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { request } = props;
   const [collapsed, setCollapsed] = useState(false);
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
-  const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
+  const responding =
+    useAtomValue(respondingRequestsAtom)[request.requestId] === true || props.task?.busy === true;
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding;
@@ -547,7 +555,11 @@ export function PendingUserInputCard(props: {
             fullWidth
             tone={answers ? "primary" : "secondary"}
             disabled={!props.canOperate || disabled || answers === null}
-            onPress={() => void submitUserInput(props.threadRef, request)}
+            onPress={() =>
+              props.task
+                ? answers && props.task.submit(answers)
+                : void submitUserInput(props.threadRef, request)
+            }
           />
         </View>
         {stop}
@@ -558,9 +570,12 @@ export function PendingUserInputCard(props: {
           tone="text"
           fullWidth
           disabled={!props.canOperate || responding}
-          onPress={() => void dismissUserInput(props.threadRef, request)}
+          onPress={() =>
+            props.task ? props.task.dismiss() : void dismissUserInput(props.threadRef, request)
+          }
         />
       ) : null}
+      {props.task?.footer}
       {props.canOperate ? null : (
         <Text fontSize={12} color={theme.tertiary}>
           {m(msg("This connection cannot submit answers."))}

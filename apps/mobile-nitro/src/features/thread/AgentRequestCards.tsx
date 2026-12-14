@@ -1,3 +1,4 @@
+import { refreshInbox } from "../../state/forkInbox.ts"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import {
   feedbackCardPreview,
@@ -146,9 +147,23 @@ function SecretRequestCard(props: {
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
+  const canAnswer = useAtomValue(
+    serverEnvironment.answerSecretRequest.permissionAtom(props.environmentId),
+  ); // fork: inbox
   if (item.type !== "secret_request") return null;
-  const display = secretRequestDisplay(item, visibility, m);
+  const display = secretRequestDisplay(
+    item,
+    item.threadId === props.projectedItem.sourceThreadId ? visibility : "inherited",
+    m,
+  );
   if (display.kind === "pending") {
+    if (!canAnswer)
+      return (
+        <RequestOutcome
+          icon="lock"
+          label={item.label + " · " + m(msg("This connection cannot submit answers."))}
+        />
+      ); // fork: inbox
     return <PendingSecretRequest environmentId={props.environmentId} item={item} />;
   }
   return (
@@ -212,6 +227,7 @@ function PendingSecretRequest(props: {
     setSubmitting(false);
     if (result._tag === "Success") {
       setReference("");
+      refreshInbox(props.environmentId); // fork: inbox
     } else if (!isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
     }

@@ -1,3 +1,11 @@
+import { pickerNamesItem, forkBotItemKey } from "@t3tools/client-runtime/state/fork-bots";
+export { pickerNamesItem, forkBotItemKey };
+import { FORK_BOT_DISMISS_TEXT } from "@t3tools/client-runtime/state/fork-bots";
+export {
+  FORK_BOT_DISMISS_TEXT,
+  forkBotItemAnswer,
+  forkBotItemDismiss,
+} from "@t3tools/client-runtime/state/fork-bots";
 import { msg } from "gt-react";
 import { m } from "../i18n/messages";
 import {
@@ -56,20 +64,10 @@ export type ForkBotCard<
 
 const key = (environmentId: string, id: string) => `${environmentId}\n${id}`;
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Whether a picker names the item by id, so "ADS-3" matches "ADS-3: ship it?" but not "ADS-30". */
-export function pickerNamesItem(picker: PickerSource, id: string): boolean {
-  const pattern = new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(id)}(?![A-Za-z0-9])`);
-  return picker.questions.some(
-    (question) => pattern.test(question.header) || pattern.test(question.question),
-  );
-}
-
 /**
  * Cards grouped by bot thread: one per open picker, unnamed logged ask, and draft no later picker
  * takes. Due cards first, then follow-ups to answers given here, then sidebar order. Unquestioned
- * decides are only counted, in `olderAsks`, and `do` items stay out.
+ * decides are only counted, in `olderAsks`, and tasks can be completed independently.
  */
 export function buildForkBotCards<
   P extends PickerSource,
@@ -235,19 +233,6 @@ export function forkBotAskQuestion(item: ForkBotAskItem): OrchestrationV2UserInp
     ...(item.multiSelect === undefined ? {} : { multiSelect: item.multiSelect }),
     allowCustomAnswer: true,
   };
-}
-
-/** Text sent to a bot when the user drops a question from the questions view without answering. */
-export const FORK_BOT_DISMISS_TEXT = "Dismissed (user chose not to answer; drop this item)";
-
-/** The line that answers a logged ask: the bot reads which item it settles from the id. */
-export function forkBotItemAnswer(id: string, answer: string | readonly string[]) {
-  return `${id}: ${typeof answer === "string" ? answer.trim() : answer.join(", ")}`;
-}
-
-/** The line that dismisses a logged ask without answering it. */
-export function forkBotItemDismiss(id: string) {
-  return forkBotItemAnswer(id, FORK_BOT_DISMISS_TEXT);
 }
 
 /** Dismiss answers for every question in a live picker card. */
@@ -846,15 +831,6 @@ export const forkBotRequestKey = (question: {
   readonly requestId: string;
 }) => key(question.environmentId, question.requestId);
 
-/** Includes the question, so a bot that asks again under the same id gets a fresh card. */
-export const forkBotItemKey = (entry: ForkBotLoggedItem) =>
-  [
-    entry.environmentId,
-    entry.threadId,
-    entry.item.id,
-    entry.item.kind === "do" ? entry.item.summary : (entry.item.question ?? ""),
-  ].join("\n");
-
 export const forkBotDraftKey = (draft: {
   readonly environmentId: string;
   readonly turnItemId: string;
@@ -877,33 +853,10 @@ export function isForkBotDraftChoiceReady(choice: ForkBotDraftChoice): boolean {
   return false;
 }
 
-const FORK_BOT_DRAFT_PLATFORM_LABELS: Readonly<Record<string, string>> = {
-  imessage: "iMessage",
-  slack: "Slack",
-  gmail: "Gmail",
-};
-
-export interface ForkBotDraftClarificationSource {
-  readonly recipientName: string;
-  readonly recipientAddress?: string | undefined;
-  readonly platform: string;
-  readonly note?: string | undefined;
-  readonly subject?: string | undefined;
-}
-
-export function forkBotDraftClarificationMessage(
-  draft: ForkBotDraftClarificationSource,
-  clarification: string,
-): string {
-  const recipient = draft.recipientName.trim() || draft.recipientAddress?.trim() || "recipient";
-  const platform = FORK_BOT_DRAFT_PLATFORM_LABELS[draft.platform.trim()] ?? draft.platform.trim();
-  const qualifiers = [platform, draft.note?.trim(), draft.subject?.trim()].filter(
-    (entry): entry is string => entry !== undefined && entry.length > 0,
-  );
-  const qualifierText = qualifiers.length > 0 ? ` (${qualifiers.join(", ")})` : "";
-  // oxlint-disable-next-line t3code/no-untranslated-copy, t3code/no-em-dash-copy -- message sent to the bot thread, not UI copy
-  return `Draft to ${recipient}${qualifierText} — do not send yet: ${clarification.trim()}`;
-}
+export {
+  forkBotDraftClarificationMessage,
+  type ForkBotDraftClarificationSource,
+} from "@t3tools/client-runtime/state/fork-bots";
 
 /** The user's choice for a draft; a new text from Comma starts it over. */
 export function forkBotDraftChoice(

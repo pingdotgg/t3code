@@ -1,3 +1,4 @@
+import { ForkTaskBar } from "./ForkTaskBar.tsx"; // fork: inbox
 import { forkInboxSelection } from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -1679,6 +1680,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       environmentId={environmentId}
                     />
                   ) : null}
+                  {/* fork: inbox */}
+                  {shell?.botId && !approval && !userInput ? <ForkTaskBar thread={shell} /> : null}
                   <ChildThreadApprovals threadRef={threadRef} />
                   <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
                   <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />

@@ -1,5 +1,4 @@
-import { ForkWaitingCards } from "./ForkWaitingCards"; // fork: inbox
-import { forkInboxThreads } from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
+import { ForkWaitingCards, useForkWaitingThreads } from "./ForkWaitingCards"; // fork: inbox
 import { Chip } from "../../components/ui/Chip"; // fork: inbox
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { useGT, useMessages } from "gt-react-native";
@@ -525,7 +524,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const pendingOrder = usePendingThreadOrder();
   // fork: inbox
   const [onlyWaiting, setOnlyWaiting] = useState(false);
-  const waitingThreads = forkInboxThreads(props.threads);
+  const waitingThreads = useForkWaitingThreads(props.threads);
   const showWaiting = onlyWaiting && waitingThreads.length > 0;
   const {
     layout: threadListV2Layout,
@@ -978,7 +977,7 @@ export function HomeScreen(props: HomeScreenProps) {
         </View>
       ) : null}
       {showWaiting && !selectionMode && visibleThreads.length > 0 && (
-        <ForkWaitingCards threads={visibleThreads} />
+        <ForkWaitingCards threads={visibleThreads} openThread={selectThread} />
       )}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters

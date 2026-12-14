@@ -5,7 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  createForkBotsEnvironmentAtoms,
+  createForkInboxAtoms,
   decideForkLaunchBot,
   forkLaunchBotHold,
   forkLaunchBotThread,
@@ -13,9 +13,6 @@ import {
 import {
   type EnvironmentId,
   type ForkBot,
-  type ForkBotDraft,
-  type ForkBotQuestion,
-  type ForkBotQueueEntry,
   ForkBotsListResult,
   type ScopedThreadRef,
   ThreadId,
@@ -51,66 +48,10 @@ import { useOrchestrationCommand } from "./use-orchestration-command";
 import { forkQuestionsPrompt } from "../components/chat/ForkQuestionsButton";
 import { resolveBotsSection } from "../components/Sidebar.forkBots.logic";
 
-const botIdsKeyAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => {
-    const ids = new Set<string>();
-    for (const thread of get(environmentThreadShells.threadShellsAtom)) {
-      if (thread.environmentId === environmentId && thread.botId) ids.add(thread.botId);
-    }
-    return [...ids].toSorted().join(",");
-  }),
-);
-
-const botReportsKeyAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) =>
-    get(environmentThreadShells.threadShellsAtom)
-      .filter((thread) => thread.environmentId === environmentId && thread.botId)
-      .map(
-        (thread) =>
-          // The snoozes too: snoozing or waking an ask leaves `reportedAt` as the bot set it.
-          `${thread.id}:${thread.botReport?.reportedAt ?? ""}:${thread.archivedAt === null ? "" : "a"}:${thread.settledOverride ?? ""}:${thread.botReport?.snoozes?.map((snooze) => snooze.until).join("|") ?? ""}`,
-      )
-      .toSorted()
-      .join(","),
-  ),
-);
-
-// Run boundaries too, so a Comma draft a run wrote shows by the time that run ends.
-const inboxEnvironmentIdsAtom = Atom.make((get) =>
-  [...new Set(get(environmentThreadShells.threadShellsAtom).map((thread) => thread.environmentId))]
-    .toSorted()
-    .join(","),
-);
-// A draft can close after its run ends. Track the latest shell change even
-// for idle threads, without building a sorted string of the whole workspace.
-const botPickersKeyAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => {
-    let latest = "";
-    let count = 0;
-    const active = [];
-    for (const thread of get(environmentThreadShells.threadShellsAtom)) {
-      if (thread.environmentId !== environmentId || thread.archivedAt !== null) continue;
-      count++;
-      if (thread.updatedAt > latest) latest = thread.updatedAt;
-      if (thread.hasPendingUserInput || thread.runtime?.activeRunId != null) {
-        active.push([
-          thread.id,
-          thread.updatedAt,
-          thread.pendingUserInputAt,
-          thread.runtime?.activeRunId,
-        ]);
-      }
-    }
-    return JSON.stringify([count, latest, active]);
-  }),
-);
-
-const forkBotsEnvironment = createForkBotsEnvironmentAtoms(
+const forkBotsEnvironment = createForkInboxAtoms(
   connectionAtomRuntime,
+  environmentThreadShells.threadShellsAtom,
   serverEnvironment.settingsValueAtom,
-  botIdsKeyAtom,
-  botReportsKeyAtom,
-  botPickersKeyAtom,
 );
 
 /** Every item the environment's bots report for the user, fetched while the queue is shown. */
@@ -130,31 +71,6 @@ const botEnvironmentIdsAtom = Atom.make((get) =>
   ]
     .toSorted()
     .join(","),
-);
-
-const botQuestionsAtom = Atom.family((environmentIds: string) =>
-  Atom.make((get) => {
-    let pending = false;
-    const secretThreads: ScopedThreadRef[] = [];
-    const questions: Array<ForkBotQuestion & { readonly environmentId: EnvironmentId }> = [];
-    const drafts: Array<ForkBotDraft & { readonly environmentId: EnvironmentId }> = [];
-    const items: Array<ForkBotQueueEntry & { readonly environmentId: EnvironmentId }> = [];
-    for (const id of environmentIds.split(",").filter(Boolean)) {
-      const environmentId = id as EnvironmentId;
-      const result = get(forkBotsEnvironment.questions({ environmentId, input: {} }));
-      pending ||= result._tag === "Initial";
-      const value = AsyncResult.getOrElse(result, () => null);
-      for (const tid of value?.secretThreads ?? [])
-        secretThreads.push(scopeThreadRef(environmentId, tid));
-      for (const question of value?.questions ?? []) questions.push({ ...question, environmentId });
-      for (const draft of value?.drafts ?? []) drafts.push({ ...draft, environmentId });
-      const queue = get(forkBotsEnvironment.queue({ environmentId, input: {} }));
-      for (const entry of AsyncResult.getOrElse(queue, () => null)?.entries ?? []) {
-        items.push({ ...entry, environmentId });
-      }
-    }
-    return { pending, questions, drafts, items, secretThreads };
-  }),
 );
 
 /** Every bot thread, keyed `environmentId\nthreadId`, in the order the sidebar lists them fully open. */
@@ -189,8 +105,8 @@ export function refreshForkBotQuestions(environmentId: EnvironmentId) {
 
 /** Every open picker and draft on the bots' threads, every item their reports log, bot metadata, and sidebar order. */
 export function useForkBotQuestions() {
-  const environmentIds = useAtomValue(inboxEnvironmentIdsAtom);
-  const data = useAtomValue(botQuestionsAtom(environmentIds));
+  const environmentIds = useAtomValue(forkBotsEnvironment.inboxEnvironmentIdsAtom);
+  const data = useAtomValue(forkBotsEnvironment.inboxAtom);
   const bots = useAtomValue(botsLookupAtom(environmentIds));
   const sidebarOrder = useAtomValue(botSidebarOrderAtom);
   return { ...data, bots, sidebarOrder: sidebarOrder.split(",").filter(Boolean) };

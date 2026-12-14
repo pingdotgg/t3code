@@ -151,6 +151,17 @@ it.effect("posts independent decisions in the calling thread without requiring a
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    // Codex asks for approval before calling an open-world tool, blocking even the question.
+    for (const name of ["t3_ask_user", "t3_list_requests", "t3_update_request"]) {
+      expect(
+        server.tools.find((entry) => entry.tool.name === name)?.tool.annotations,
+      ).toMatchObject({
+        openWorldHint: false,
+        destructiveHint: false,
+      });
+    }
+    const open = yield* server.callTool({ name: "t3_list_requests", arguments: {} });
+    expect(open.structuredContent).toEqual({ requests: [] });
     const result = yield* server.callTool({
       name: "t3_ask_user",
       arguments: {
@@ -171,6 +182,15 @@ it.effect("posts independent decisions in the calling thread without requiring a
     ]);
     expect(result.structuredContent).toMatchObject({
       requestIds: [expect.any(String), expect.any(String)],
+    });
+    const update = { requestId: "fork:inbox:example:0", revision: 1, withdrawReason: "Resolved" };
+    const closed = yield* server.callTool({ name: "t3_update_request", arguments: update });
+    expect(closed.structuredContent).toEqual({ requestId: update.requestId, open: false });
+    expect(dispatched[1]).toMatchObject({
+      type: "fork.inbox.record",
+      threadId,
+      session: scope.thread?.providerSessionId,
+      change: { type: "update", ...update },
     });
   }).pipe(
     Effect.provideService(McpInvocationContext.McpInvocationContext, scope),

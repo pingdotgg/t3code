@@ -7,8 +7,6 @@ import {
   ThreadId,
   type ScopedThreadRef,
   NodeId,
-  ProviderInstanceId,
-  type ProviderAuthState,
   ProviderSessionId,
   RuntimeRequestId,
   TurnItemId,
@@ -24,7 +22,6 @@ import {
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
-  forkWatchSignIn,
   forkInboxSelection, // fork: inbox
   approvalTextParts,
   declinePendingApprovals,
@@ -576,42 +573,3 @@ it("shows the beginning and the end of approval text that passes its limit", () 
 });
 
 // fork: inbox
-it("resumes only the sign-in started for this request, once, without passing back provider data", () => {
-  const registry = AtomRegistry.make();
-  const instanceId = ProviderInstanceId.make("codex");
-  const target = {
-    threadRef: { environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("sign-in") },
-    requestId,
-    questionId: "decision-2",
-    instanceId,
-  };
-  const attempt: ProviderAuthState = {
-    instanceId,
-    flowId: "first",
-    phase: "waiting",
-    expiresAt: null,
-    authorizationUrl: "https://example.invalid/private",
-    message: "private",
-  };
-  const atom = Atom.make(AsyncResult.success<ProviderAuthState>(attempt));
-  const respond = vi.fn();
-  const retry = { ...attempt, flowId: "retry" };
-  forkWatchSignIn(registry, atom, target, attempt, respond);
-  registry.set(atom, AsyncResult.success({ ...attempt, phase: "failed" }));
-  registry.set(atom, AsyncResult.success({ ...attempt, phase: "succeeded" }));
-  expect(respond).not.toHaveBeenCalled();
-  forkWatchSignIn(registry, atom, target, retry, respond);
-  registry.set(atom, AsyncResult.success({ ...attempt, phase: "succeeded" }));
-  expect(respond).not.toHaveBeenCalled();
-  registry.set(atom, AsyncResult.success({ ...retry, phase: "succeeded" }));
-  registry.set(atom, AsyncResult.success({ ...retry, phase: "succeeded" }));
-  expect(respond.mock.calls).toEqual([
-    [
-      {
-        environmentId: "remote",
-        input: { threadId: "sign-in", requestId, answers: { "decision-2": "Signed in to codex." } },
-      },
-    ],
-  ]);
-  registry.dispose();
-});

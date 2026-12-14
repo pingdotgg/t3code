@@ -1,4 +1,4 @@
-import { forkInboxAnswerVisibleOnCard } from "@t3tools/contracts"; // fork: inbox
+import { forkInboxAnswerVisibleOnCard, forkInboxDetail } from "@t3tools/contracts"; // fork: inbox
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
@@ -944,6 +944,16 @@ export function formatItemFullDetail(
   item: OrchestrationV2TurnItem,
   resolve: M = mFallback,
 ): string {
+  // fork: inbox. Keep the decision and its revisions in copied history.
+  const decision = forkInboxDetail(item);
+  if (decision && item.type === "user_input_request") {
+    const response =
+      item.questionAnswer &&
+      getQuestionAnswerHistory(item.questionAnswer, item.questions, resolve).entries.flatMap(
+        (entry) => [entry.text, ...entry.attachments.map((file) => file.name)],
+      );
+    return [decision, ...(response ?? [])].filter(Boolean).join("\n\n");
+  }
   if (item.type === "user_input_request" && item.questionAnswer) {
     return getQuestionAnswerHistory(item.questionAnswer, item.questions, resolve)
       .entries.map(({ question, text, attachments }) =>

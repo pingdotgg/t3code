@@ -684,6 +684,31 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
         if (target.drafts.length > 0) restoreForkBotDrafts(target.drafts, key);
       },
       dispatch: async () => {
+        if (snappedClarifications.length > 0 && targetThread !== null) {
+          const result = await startTurn({
+            environmentId: target.environmentId,
+            input: {
+              threadId: targetThread.id,
+              message: {
+                messageId: newMessageId(),
+                role: "user",
+                text: snappedClarifications.join("\n"),
+                attachments: [],
+              },
+              runtimeMode: targetThread.runtimeMode,
+              interactionMode: targetThread.interactionMode,
+              dispatchMode: "auto",
+            },
+          });
+          if (result._tag !== "Success") {
+            const failure = isAtomCommandInterrupted(result)
+              ? gt`Failed to send the answer.`
+              : failureMessage(result);
+            returnForkBotDrafts(target.drafts, key, failure);
+            if (target.kind === "picker") settleForkBotQuestion(target, failure);
+            return;
+          }
+        }
         for (const [index, draft] of target.drafts.entries()) {
           const failure = await settleDraft(draft, snappedChoices[index]!);
           if (failure !== null) {
@@ -709,32 +734,8 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
               : failureMessage(result),
           );
         }
-        if (snappedClarifications.length > 0 && targetThread !== null) {
-          const result = await startTurn({
-            environmentId: target.environmentId,
-            input: {
-              threadId: targetThread.id,
-              message: {
-                messageId: newMessageId(),
-                role: "user",
-                text: snappedClarifications.join("\n"),
-                attachments: [],
-              },
-              runtimeMode: targetThread.runtimeMode,
-              interactionMode: targetThread.interactionMode,
-              dispatchMode: "auto",
-            },
-          });
-          if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
-            toastManager.add({
-              type: "error",
-              title: m(msg("Failed to send reply to agent")),
-              description: failureMessage(result),
-            });
-          } else if (result._tag === "Success" && target.kind === "draft") {
-            markForkBotDraftClarified(target);
-          }
-        }
+        if (snappedClarifications.length > 0 && target.kind === "draft")
+          markForkBotDraftClarified(target);
       },
     });
   };

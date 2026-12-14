@@ -84,3 +84,17 @@ export function forkInboxAnswerVisibleOnCard(
   const origin = runs.get(id);
   return origin === runId || (origin !== undefined && id.startsWith("async-answer:fork:inbox:"));
 }
+
+export function forkInboxDetail(item: import("./orchestrationV2.ts").OrchestrationV2TurnItem) {
+  const record = forkInboxHistory(item);
+  if (!record) return undefined;
+  return [
+    record.question,
+    record.context,
+    record.options.join("\n"),
+    record.reason,
+    ...record.revisions.map(({ version, lines }) => ["v" + version, ...lines].join("\n")),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}

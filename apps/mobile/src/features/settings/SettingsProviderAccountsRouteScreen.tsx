@@ -1,10 +1,7 @@
 import {
-  forkWatchSignIn,
+  forkSignInInput,
   type ForkSignInTarget,
 } from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
-import { threadEnvironment } from "../../state/threads"; // fork: inbox
-import { appAtomRegistry } from "../../state/atom-registry"; // fork: inbox
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime"; // fork: inbox
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -311,23 +308,12 @@ export function ProviderAccount({
       ]
     : [];
   function startSignIn(methodId?: string) {
-    void run(() =>
-      start(methodId ? { environmentId, input: { instanceId, methodId } } : target).then(
-        (result) => {
-          // fork: inbox — bind only the attempt initiated here.
-          if (inbox && result._tag === "Success")
-            forkWatchSignIn(
-              appAtomRegistry,
-              serverEnvironment.providerAuthState(target),
-              inbox,
-              result.value,
-              (command) => {
-                void runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, command);
-              },
-            );
-          return result;
-        },
-      ),
+    void run(
+      () =>
+        start({
+          environmentId,
+          input: { instanceId, ...(methodId ? { methodId } : {}), ...forkSignInInput(inbox) },
+        }), // fork: inbox
     );
   }
   function signOut() {

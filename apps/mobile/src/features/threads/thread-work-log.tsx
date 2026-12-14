@@ -1,3 +1,4 @@
+import { forkInboxDetail } from "@t3tools/contracts"; // fork: inbox
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -1222,8 +1223,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     call && shownItem.type === "command_execution" && shownItem.exitCode
       ? shownItem.exitCode
       : null;
+  const decision = expanded ? forkInboxDetail(shownItem) : undefined; // fork: inbox
   const fullDetail =
     expanded &&
+    !decision &&
     !reasoning &&
     !call &&
     !row.workEntry.questionAnswer &&
@@ -1474,6 +1477,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 
       {expanded &&
       (reasoning ||
+        decision ||
         fullDetail ||
         call ||
         fetchedOutput ||
@@ -1486,8 +1490,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           layout={WORK_LOG_LAYOUT_TRANSITION}
           className={reasoning ? "ml-7 py-1" : "pb-1 pt-0.5"}
         >
+          {decision ? <View className="ms-8">{props.renderReasoning(decision)}</View> : null}
           {history ? (
-            <QuestionAnswerHistory environmentId={props.environmentId} entries={history.entries} />
+            <QuestionAnswerHistory
+              environmentId={props.environmentId}
+              entries={
+                decision
+                  ? history.entries.map((entry) => ({ ...entry, question: undefined }))
+                  : history.entries
+              }
+            />
           ) : null}
           {viewedImagePath ? (
             <View className="pb-1.5">

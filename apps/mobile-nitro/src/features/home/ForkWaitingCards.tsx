@@ -6,6 +6,10 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useState } from "react";
 import { View } from "nitro-ui-renderer";
 import { environmentThreadDetails } from "../../state/threads.ts";
+import { forkInbox } from "../../state/forkInbox.ts";
+import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
+import { ForkTaskBar } from "../thread/ForkTaskBar.tsx";
+import { AgentRequestCard } from "../thread/AgentRequestCards.tsx";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { MenuChips } from "../../ui/MenuChips.tsx";
 import { PendingUserInputCard } from "../thread/RequestCards.tsx";
@@ -40,21 +44,61 @@ function WaitingThread({ thread }: { thread: EnvironmentThreadShell }) {
   const [selected, setSelected] = useState("");
   const choices = pending?.userInputs ?? [];
   const request = choices.find((r) => r.requestId === selected) ?? choices[0];
-  if (!request) return null;
+  const { drafts } = useAtomValue(forkInbox.inboxAtom);
+  const visible = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
+  const actionable = visible.filter(
+    ({ sourceThreadId, visibility, item }) =>
+      sourceThreadId === thread.id &&
+      visibility === "local" &&
+      ((item.type === "secret_request" &&
+        item.secretStatus === "pending" &&
+        item.status === "waiting") ||
+        (item.type === "comma_draft" && item.draftStatus === "open")),
+  );
   return (
-    <View layout={{ gap: 8, paddingHorizontal: 16 }}>
-      {choices.length > 1 && (
-        <ForkInboxBar choices={choices} selected={request.requestId} select={setSelected} />
-      )}
-      <PendingUserInputCard
-        inline
-        key={request.requestId}
-        threadRef={threadRef}
-        request={request}
-        canOperate={canOperate}
-        onStop={null}
-        composerShowsStop={false}
-      />
+    <View layout={{ gap: 8 }}>
+      {actionable.map((row) => {
+        const context =
+          row.item.type === "comma_draft"
+            ? drafts
+                .find(
+                  (d) =>
+                    d.turnItemId === row.item.id &&
+                    d.environmentId === thread.environmentId &&
+                    d.threadId === thread.id,
+                )
+                ?.context.join("\n\n")
+            : null;
+        return (
+          <View key={row.item.id} layout={{ gap: 8 }}>
+            {context ? (
+              <View layout={{ paddingHorizontal: 16 }}>
+                <MessageMarkdown threadRef={threadRef} text={context} />
+              </View>
+            ) : null}
+            <AgentRequestCard environmentId={thread.environmentId} projectedItem={row} />
+          </View>
+        );
+      })}
+      <View layout={{ gap: 8, paddingHorizontal: 16 }}>
+        {thread.botId && <ForkTaskBar thread={thread} inline />}
+        {request && (
+          <>
+            {choices.length > 1 && (
+              <ForkInboxBar choices={choices} selected={request.requestId} select={setSelected} />
+            )}
+            <PendingUserInputCard
+              inline
+              key={request.requestId}
+              threadRef={threadRef}
+              request={request}
+              canOperate={canOperate}
+              onStop={null}
+              composerShowsStop={false}
+            />
+          </>
+        )}
+      </View>
     </View>
   );
 }

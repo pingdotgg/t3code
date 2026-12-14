@@ -2400,6 +2400,7 @@ function renderFeedEntry(
   if (entry.type === "activity-group" && isSecretRequestActivityGroup(entry)) {
     return (
       <SecretRequestCard
+        threadId={props.threadId} // fork: inbox
         environmentId={props.environmentId}
         projectedItem={entry.activities[0]!.projectedItem}
         iconColor={iconSubtleColor}
@@ -2421,6 +2422,7 @@ function renderFeedEntry(
     // fork: comma-drafts
     return (
       <CommaDraftCard
+        threadId={props.threadId} // fork: inbox
         environmentId={props.environmentId}
         projectedItem={entry.activities[0]!.projectedItem}
       />

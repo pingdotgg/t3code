@@ -44,6 +44,7 @@ import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-f
 
 export interface PendingUserInputCardProps {
   readonly inline?: boolean; // fork: inbox
+  readonly textOnly?: boolean; // fork: inbox
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly workspaceRoot: string | null;
@@ -82,7 +83,7 @@ function proseDirectionStyle(text: string, setDirection: TextDirection | undefin
   } as const;
 }
 
-function QuestionText(props: {
+export function QuestionText(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -370,6 +371,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
               </ListSection>
               {question.allowCustomAnswer !== false ? (
                 <QuestionAttachments
+                  thread={{ environmentId: props.environmentId, id: props.threadId }}
+                  textOnly={props.textOnly === true}
                   key={`${props.pendingUserInput.requestId}:${question.id}`}
                   requestId={props.pendingUserInput.requestId}
                   question={question}

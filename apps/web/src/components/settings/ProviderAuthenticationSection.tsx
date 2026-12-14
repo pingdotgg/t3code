@@ -1,10 +1,7 @@
 import {
-  forkWatchSignIn,
+  forkSignInInput,
   type ForkSignInTarget,
 } from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
-import { threadEnvironment } from "../../state/threads"; // fork: inbox
-import { appAtomRegistry } from "../../rpc/atomRegistry"; // fork: inbox
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime"; // fork: inbox
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -327,27 +324,11 @@ export function ProviderAuthenticationSection({
                       input: {
                         instanceId,
                         callbackMode: readProviderAuthCallbackMode(environmentId),
+                        ...forkSignInInput(inbox), // fork: inbox
                         ...(methodId && auth?.methods?.some((method) => method.id === methodId)
                           ? { methodId }
                           : {}),
                       },
-                    }).then((result) => {
-                      // fork: inbox — bind only the attempt initiated here.
-                      if (inbox && result._tag === "Success")
-                        forkWatchSignIn(
-                          appAtomRegistry,
-                          serverEnvironment.providerAuthState(target),
-                          inbox,
-                          result.value,
-                          (command) => {
-                            void runAtomCommand(
-                              appAtomRegistry,
-                              threadEnvironment.respondToUserInput,
-                              command,
-                            );
-                          },
-                        );
-                      return result;
                     }),
                   )
                 }

@@ -1,5 +1,5 @@
 import { ForkWaitingCards } from "./ForkWaitingCards.tsx"; // fork: inbox
-import { forkInboxThreads } from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
+import { useForkWaitingThreads } from "../../state/forkInbox.ts"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -712,7 +712,7 @@ function ChatsContent() {
   ]);
   // fork: inbox
   const [onlyWaiting, setOnlyWaiting] = useState(false);
-  const waitingThreads = useMemo(() => forkInboxThreads(threads), [threads]);
+  const waitingThreads = useForkWaitingThreads(threads);
   const showWaiting = onlyWaiting && waitingThreads.length > 0;
   const inboxThreads = showWaiting ? waitingThreads : threads;
   const listChips = useMemo(

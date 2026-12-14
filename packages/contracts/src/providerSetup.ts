@@ -2,6 +2,8 @@ import * as Schema from "effect/Schema";
 
 import {
   EnvironmentId,
+  ThreadId,
+  RuntimeRequestId,
   ForwardCompatibleArray,
   ForwardCompatibleOptional,
   IsoDateTime,
@@ -92,6 +94,13 @@ export const ProviderAuthResponse = Schema.Union([
 export type ProviderAuthResponse = typeof ProviderAuthResponse.Type;
 
 export const ProviderAuthStartInput = Schema.Struct({
+  forkInbox: Schema.optionalKey(
+    Schema.Struct({
+      threadId: ThreadId,
+      requestId: RuntimeRequestId,
+      questionId: TrimmedNonEmptyString,
+    }),
+  ), // fork: inbox
   instanceId: ProviderInstanceId,
   methodId: Schema.optionalKey(SetupOperationId),
   returnUrl: Schema.optionalKey(Schema.String),

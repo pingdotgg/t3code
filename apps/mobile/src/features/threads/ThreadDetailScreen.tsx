@@ -1,3 +1,4 @@
+import { ForkThreadTasks } from "./ForkThreadTasks"; // fork: inbox
 import { ForkInboxBar, type ForkInboxBarProps } from "./ForkInboxBar"; // fork: inbox
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -2010,6 +2011,11 @@ function ThreadDetailBody(
                       </Animated.View>
                     ) : null}
                     {/* fork: inbox */}
+                    {props.selectedThread.botId &&
+                      !props.activePendingApproval &&
+                      !props.activePendingUserInput && (
+                        <ForkThreadTasks thread={props.selectedThread} />
+                      )}
                     {props.inboxBar &&
                       !props.activePendingApproval &&
                       !props.activePendingUserInput && <ForkInboxBar {...props.inboxBar} />}

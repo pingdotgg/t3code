@@ -19,6 +19,7 @@ import {
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
+  type ThreadId,
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
 } from "@t3tools/contracts";
@@ -31,6 +32,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
+import { refreshForkWaiting } from "../../state/fork-inbox"; // fork: inbox
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -45,12 +47,16 @@ const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 export function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly threadId: ThreadId; // fork: inbox
   readonly iconColor: ColorValue;
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
   if (item.type !== "secret_request") return null;
-  const display = secretRequestDisplay(item, visibility, m);
+  // fork: inbox
+  const local =
+    props.projectedItem.sourceThreadId === props.threadId && item.threadId === props.threadId;
+  const display = secretRequestDisplay(item, local ? visibility : "inherited", m);
   if (display.kind === "pending") {
     return (
       <PendingSecretRequestForm
@@ -125,6 +131,7 @@ function PendingSecretRequestForm(props: {
       setSubmitting(false);
     });
     if (result._tag === "Success") {
+      refreshForkWaiting(props.environmentId); // fork: inbox
       setReference("");
       return;
     }

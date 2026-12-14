@@ -664,8 +664,7 @@ export function createChildThreadApprovalsAtom(input: {
 }
 export {
   type ForkSignInTarget,
-  forkWatchSignIn,
+  forkSignInInput,
   forkInboxSelection,
-  forkInboxThreads,
   forkInboxLabel,
 } from "./forkInbox.ts"; // fork: inbox

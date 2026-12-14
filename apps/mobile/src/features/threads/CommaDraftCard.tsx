@@ -12,7 +12,14 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { T, msg, useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useState } from "react";
+import { Atom } from "effect/reactivity";
+import { AuthOrchestrationOperateScope, type ThreadId } from "@t3tools/contracts";
+import { forkBotDraftClarificationMessage } from "@t3tools/client-runtime/state/fork-bots";
+import * as Dialog from "../../components/ui/Dialog";
+import { refreshForkWaiting, useForkReply } from "../../state/fork-inbox";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { useEnvironmentScope } from "../../state/session";
 import { Linking, Pressable, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
@@ -82,16 +89,24 @@ function failureMessage(failure: unknown): string | null {
     : null;
 }
 
+const draftBusy = Atom.family((_key: string) => Atom.make(false));
+
 export function CommaDraftCard(props: {
+  readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
   const { item } = props.projectedItem;
   if (item.type !== "comma_draft") return null;
-  return <CommaDraft environmentId={props.environmentId} item={item} />;
+  const local =
+    props.projectedItem.visibility === "local" &&
+    props.projectedItem.sourceThreadId === props.threadId &&
+    item.threadId === props.threadId;
+  return <CommaDraft environmentId={props.environmentId} item={item} local={local} />;
 }
 
 function CommaDraft(props: {
+  readonly local: boolean;
   readonly environmentId: EnvironmentId;
   readonly item: CommaDraftItem;
 }) {
@@ -101,29 +116,40 @@ function CommaDraft(props: {
     label: "act on comma draft",
     reportFailure: false,
   });
-  const canAct = useAtomValue(
+  const permitted = useAtomValue(
     serverEnvironment.actOnCommaDraft.permissionAtom(props.environmentId),
   );
-  const [busy, setBusy] = useState(false);
+  const canAct = permitted && props.local;
+  const canReply = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const reply = useForkReply(props.environmentId, item.threadId);
+  const busyAtom = draftBusy(JSON.stringify([props.environmentId, item.threadId, item.id]));
+  const busy = useAtomValue(busyAtom);
   const [error, setError] = useState<string | null>(null);
   const [editedInComma, setEditedInComma] = useState(false);
   const [viewing, setViewing] = useState(false);
-  // Two taps can land before a re-render; this guard is synchronous.
-  const inFlight = useRef(false);
-
-  const run = async (action: ForkCommaDraftAction) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
+  // Both surfaces can be mounted at once, so share the guard before dispatch.
+  const run = async (action: ForkCommaDraftAction, clarification?: string) => {
+    if (!canAct || appAtomRegistry.get(busyAtom)) return;
+    appAtomRegistry.set(busyAtom, true);
     setError(null);
+    if (clarification !== undefined) {
+      const sent =
+        canReply &&
+        clarification.trim().length > 0 &&
+        (await reply(forkBotDraftClarificationMessage(item, clarification)));
+      if (!sent) {
+        appAtomRegistry.set(busyAtom, false);
+        return;
+      }
+    }
     const result = await act({
       environmentId: props.environmentId,
       input: { threadId: item.threadId, turnItemId: item.id, action },
     }).finally(() => {
-      inFlight.current = false;
-      setBusy(false);
+      appAtomRegistry.set(busyAtom, false);
     });
     if (result._tag === "Success") {
+      refreshForkWaiting(props.environmentId);
       setEditedInComma(result.value.outcome === "changed");
       return;
     }
@@ -190,6 +216,7 @@ function CommaDraft(props: {
       error={error}
       editedInComma={editedInComma}
       onAction={run}
+      onClarify={canReply && canAct ? (value) => void run({ type: "discard" }, value) : undefined}
     />
   );
 }
@@ -201,6 +228,7 @@ function OpenDraft(props: {
   readonly error: string | null;
   readonly editedInComma: boolean;
   readonly onAction: (action: ForkCommaDraftAction) => Promise<void>;
+  readonly onClarify: ((value: string) => void) | undefined;
 }) {
   const { item } = props;
   const m = useMessages();
@@ -277,6 +305,22 @@ function OpenDraft(props: {
           })
         }
       />
+      {props.onClarify && (
+        <Button
+          label={gt`Reply to agent`}
+          disabled={disabled}
+          fullWidth
+          onPress={() =>
+            Dialog.prompt({
+              title: gt`Reply to agent`,
+              message: item.recipientName || item.recipientAddress,
+              initialValue: "",
+              confirmText: gt`Reply and discard draft`,
+              onConfirm: (value) => props.onClarify?.(value),
+            })
+          }
+        />
+      )}
       <Button
         label={gt`Discard`}
         tone="text"

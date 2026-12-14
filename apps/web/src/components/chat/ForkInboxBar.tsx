@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import type { RuntimeRequestId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { PendingUserInput } from "../../session-logic";
+import { ComposerBanner } from "./ComposerBanner";
 import { Button } from "../ui/button";
 
 const BotDecisions = lazy(() =>
@@ -20,7 +21,7 @@ export function ForkInboxBar(props: {
   const gt = useGT();
   const [review, setReview] = useState(false);
   if (!props.requests.length && !props.botAsks) return null;
-  return (
+  const bar = (
     <>
       {review && props.botAsks > 0 && !props.selected && (
         <Suspense fallback={<span>{gt`Loading questions…`}</span>}>
@@ -82,5 +83,12 @@ export function ForkInboxBar(props: {
         )}
       </div>
     </>
+  );
+  return props.selected || review ? (
+    <ComposerBanner.Surface detached className="mb-1">
+      {bar}
+    </ComposerBanner.Surface>
+  ) : (
+    bar
   );
 }

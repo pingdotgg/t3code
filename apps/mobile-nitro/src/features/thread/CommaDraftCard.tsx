@@ -1,4 +1,9 @@
 // fork: comma-drafts. apps/mobile's CommaDraftCard: a draft the agent placed in Comma.
+import { forkBotDraftClarificationMessage } from "@t3tools/client-runtime/state/fork-bots";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { refreshInbox, sendInboxMessage } from "../../state/forkInbox.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
+import { prompt } from "../../ui/uikit.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -20,7 +25,7 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -61,6 +66,11 @@ export function CommaDraftCard(props: {
 }) {
   const { item } = props.projectedItem;
   if (item.type !== "comma_draft") return null;
+  if (
+    props.projectedItem.visibility !== "local" ||
+    props.projectedItem.sourceThreadId !== item.threadId
+  )
+    return <RequestNote>{item.recipientName + " · " + item.text}</RequestNote>;
   return <CommaDraft environmentId={props.environmentId} item={item} />;
 }
 
@@ -74,6 +84,7 @@ function CommaDraft(props: {
   const canAct = useAtomValue(
     serverEnvironment.actOnCommaDraft.permissionAtom(props.environmentId),
   );
+  const canReply = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editedInComma, setEditedInComma] = useState(false);
@@ -81,29 +92,56 @@ function CommaDraft(props: {
   // Two taps can land before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
 
-  const run = async (action: ForkCommaDraftAction) => {
-    if (inFlight.current) return;
+  const run = async (action: ForkCommaDraftAction, clarification?: string) => {
+    if (inFlight.current || !canAct) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.actOnCommaDraft,
-      {
-        environmentId: props.environmentId,
-        input: { threadId: item.threadId, turnItemId: item.id, action },
-      },
-      { reportFailure: false },
-    ).finally(() => {
+    try {
+      if (clarification) {
+        const ref = { environmentId: props.environmentId, threadId: item.threadId };
+        const isCurrent = () =>
+          appAtomRegistry
+            .get(environmentThreadDetails.timelineVisibleTurnItemsAtom(ref))
+            .some(
+              (row) =>
+                row.visibility === "local" &&
+                row.sourceThreadId === item.threadId &&
+                row.item.id === item.id &&
+                row.item.type === "comma_draft" &&
+                row.item.draftStatus === "open" &&
+                row.item.draftId === item.draftId &&
+                row.item.draftUpdatedAt === item.draftUpdatedAt,
+            );
+        if (
+          !isCurrent() ||
+          !(await sendInboxMessage(ref, forkBotDraftClarificationMessage(item, clarification)))
+        ) {
+          setError(m(msg("Could not send the answer")));
+          return;
+        }
+        if (!isCurrent()) return;
+      }
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.actOnCommaDraft,
+        {
+          environmentId: props.environmentId,
+          input: { threadId: item.threadId, turnItemId: item.id, action },
+        },
+        { reportFailure: false },
+      );
+      if (result._tag === "Success") {
+        refreshInbox(props.environmentId);
+        setEditedInComma(result.value.outcome === "changed");
+        return;
+      }
+      if (isAtomCommandInterrupted(result)) return;
+      setError(failureMessage(squashAtomCommandFailure(result)));
+    } finally {
       inFlight.current = false;
       setBusy(false);
-    });
-    if (result._tag === "Success") {
-      setEditedInComma(result.value.outcome === "changed");
-      return;
     }
-    if (isAtomCommandInterrupted(result)) return;
-    setError(failureMessage(squashAtomCommandFailure(result)));
   };
 
   if (item.draftStatus !== "open") {
@@ -158,6 +196,7 @@ function CommaDraft(props: {
       disabled={busy || !canAct}
       error={error}
       editedInComma={editedInComma}
+      canReply={canReply}
       onAction={run}
     />
   );
@@ -168,7 +207,8 @@ function OpenDraft(props: {
   readonly disabled: boolean;
   readonly error: string | null;
   readonly editedInComma: boolean;
-  readonly onAction: (action: ForkCommaDraftAction) => Promise<void>;
+  readonly canReply: boolean;
+  readonly onAction: (action: ForkCommaDraftAction, clarification?: string) => Promise<void>;
 }) {
   const { item } = props;
   const theme = useTheme();
@@ -197,6 +237,19 @@ function OpenDraft(props: {
       text,
       ...(item.subject !== undefined && subject !== item.subject ? { subject } : {}),
     });
+  };
+  const clarify = async () => {
+    if (saveTimer.current !== null) clearTimeout(saveTimer.current);
+    const reply = await prompt({
+      title: m(msg("Reply to agent")),
+      initialValue: "",
+      confirmText: m(msg("Reply and discard draft")),
+    });
+    if (!reply?.trim()) {
+      if (text !== item.text) onTextChanged(text);
+      return;
+    }
+    await props.onAction({ type: "discard" }, reply);
   };
   const fieldStyle = {
     background: theme.inputBackground,
@@ -257,11 +310,22 @@ function OpenDraft(props: {
         disabled={props.disabled || text.trim().length === 0}
         onPress={send}
       />
+      {props.canReply && (
+        <Button
+          label={m(msg("Reply to agent"))}
+          fullWidth
+          disabled={props.disabled}
+          onPress={() => void clarify()}
+        />
+      )}
       <Button
         label={m(msg("Discard"))}
         tone="text"
         disabled={props.disabled}
-        onPress={() => void props.onAction({ type: "discard" })}
+        onPress={() => {
+          if (saveTimer.current !== null) clearTimeout(saveTimer.current);
+          void props.onAction({ type: "discard" });
+        }}
       />
     </Card>
   );

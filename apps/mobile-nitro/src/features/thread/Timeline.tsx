@@ -1,3 +1,4 @@
+import { forkInboxDetail } from "@t3tools/contracts"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -974,14 +975,16 @@ function WorkRowDetail(props: {
   const { threadRef } = useActions();
   const theme = useTheme();
   const answer = row.workEntry.questionAnswer;
-  if (answer) {
+  const decision = forkInboxDetail(row.projectedItem.item); // fork: inbox
+  if (answer || decision) {
     const questions = userInputRequestQuestions(row.projectedItem.item);
-    const { entries } = getQuestionAnswerHistory(answer, questions, m);
+    const entries = answer ? getQuestionAnswerHistory(answer, questions, m).entries : [];
     return (
       <View layout={{ paddingLeft: 26, paddingTop: 8, paddingBottom: 4, gap: 8 }}>
+        {decision ? <MessageMarkdown threadRef={threadRef} text={decision} /> : null}
         {entries.map(({ id, question, text, attachments }) => (
           <View key={id} layout={{ gap: 4 }}>
-            {question ? (
+            {question && !decision ? (
               <Text fontSize={14} color={theme.muted}>
                 {question}
               </Text>

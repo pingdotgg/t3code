@@ -1,5 +1,8 @@
+import { waitForInboxSignIn } from "./ForkInboxSignIn.ts"; // fork: inbox
 import { assert, describe, it } from "@effect/vitest";
 import {
+  CommandId,
+  RuntimeRequestId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -398,6 +401,43 @@ const observeAuth = Effect.fn("ProviderAuthService.test.observeAuth")(function* 
 });
 
 describe("ProviderAuthService", () => {
+  // fork: inbox
+  it.effect(
+    "only the matching owner flow can answer and no authorization data reaches the thread",
+    () =>
+      Effect.gen(function* () {
+        const target = {
+          threadId: ThreadId.make("inbox"),
+          requestId: RuntimeRequestId.make("fork:inbox:test:0"),
+          questionId: "decision-3",
+        };
+        const started = { ...waitingAuthState, expiresAt: null };
+        const success = { ...started, phase: "succeeded" as const, message: "private callback" };
+        for (const interrupted of [
+          { ...success, flowId: "replacement" },
+          { ...success, instanceId: otherInstanceId },
+          { ...started, phase: "failed" as const },
+          { ...started, phase: "cancelled" as const },
+        ]) {
+          assert.isUndefined(
+            yield* waitForInboxSignIn(target, started, Stream.make(interrupted, success)),
+          );
+        }
+        const response = yield* waitForInboxSignIn(
+          target,
+          started,
+          Stream.make(started, success, success),
+        );
+        assert.deepStrictEqual(response, {
+          type: "runtime-request.respond",
+          commandId: CommandId.make("inbox-sign-in:fork:inbox:test:0:decision-3"),
+          threadId: target.threadId,
+          requestId: target.requestId,
+          answers: { "decision-3": "Signed in to antigravity-personal." },
+        });
+      }),
+  );
+
   it.effect(
     "stops sessions sharing credentials and invalidates their processes before logout",
     () =>

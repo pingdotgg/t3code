@@ -42,6 +42,7 @@ export const inboxTools = [
     success: Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId), note: Schema.String }),
   })
     .annotate(Tool.Destructive, false)
+    .annotate(Tool.OpenWorld, false)
     .annotate(Tool.Readonly, false)
     .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
@@ -60,6 +61,8 @@ export const inboxTools = [
     }),
   })
     .annotate(Tool.Readonly, true)
+    .annotate(Tool.Destructive, false)
+    .annotate(Tool.OpenWorld, false)
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   Tool.make("t3_update_request", {
     ...common,
@@ -69,6 +72,7 @@ export const inboxTools = [
     success: Schema.Struct({ requestId: RuntimeRequestId, open: Schema.Boolean }),
   })
     .annotate(Tool.Destructive, false)
+    .annotate(Tool.OpenWorld, false)
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
 ] as const;
 

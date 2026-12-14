@@ -1,8 +1,7 @@
 import {
-  forkWatchSignIn,
+  forkSignInInput,
   type ForkSignInTarget,
 } from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
-import { threadEnvironment } from "../../state/threads.ts"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -216,21 +215,11 @@ export function ProviderAccount(props: {
       runAtomCommand(
         appAtomRegistry,
         serverEnvironment.startProviderAuth,
-        methodId === undefined ? target : { environmentId, input: { instanceId, methodId } },
-      ).then((result) => {
-        // fork: inbox — bind only the attempt initiated here.
-        if (inbox && result._tag === "Success")
-          forkWatchSignIn(
-            appAtomRegistry,
-            serverEnvironment.providerAuthState(target),
-            inbox,
-            result.value,
-            (command) => {
-              void runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, command);
-            },
-          );
-        return result;
-      }),
+        {
+          environmentId,
+          input: { instanceId, ...(methodId ? { methodId } : {}), ...forkSignInInput(inbox) },
+        }, // fork: inbox
+      ),
     );
 
   const status =
