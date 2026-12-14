@@ -407,3 +407,25 @@ describe("isSnoozed", () => {
     ).toBeNull();
   });
 });
+
+describe("worktreeUsedByOtherThread", () => {
+  it("waits for the last open thread in the worktree, not for children of a thread there", () => {
+    const settling = ThreadId.make("thread-1");
+    const sibling = (id: string, overrides: Partial<SettlementShell> = {}) =>
+      shell({ id: ThreadId.make(id), ...overrides });
+    const child = sibling("child", {
+      lineage: {
+        rootThreadId: settling,
+        parentThreadId: settling,
+        relationshipToParent: "subagent",
+      },
+    });
+    const used = (...others: ReadonlyArray<SettlementShell>) =>
+      ThreadSettlementService.worktreeUsedByOtherThread(settling, [shell(), ...others]);
+
+    expect(used(sibling("open"))).toBe(true);
+    expect(used(sibling("settled", { settledOverride: "settled" }))).toBe(false);
+    expect(used(sibling("archived", { archivedAt: at(-1) }))).toBe(false);
+    expect(used(child)).toBe(false);
+  });
+});

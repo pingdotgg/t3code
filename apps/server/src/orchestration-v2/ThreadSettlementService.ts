@@ -239,6 +239,26 @@ export function isAutoSettlementCandidate(
 
 export const isSnoozed = ProjectionStore.isSnoozed;
 
+/**
+ * Another open thread in the worktree may still need what a settle script tears down, so only the
+ * last one to settle runs it. Children that leave cleanup to a parent there don't hold it back.
+ */
+export function worktreeUsedByOtherThread(
+  threadId: ThreadId,
+  threadsInWorktree: ReadonlyArray<
+    Pick<OrchestrationV2ThreadShell, "id" | "archivedAt" | "settledOverride" | "lineage">
+  >,
+): boolean {
+  const ids = new Set(threadsInWorktree.map((thread) => thread.id));
+  return threadsInWorktree.some(
+    (other) =>
+      other.id !== threadId &&
+      other.archivedAt === null &&
+      other.settledOverride !== "settled" &&
+      (other.lineage.parentThreadId === null || !ids.has(other.lineage.parentThreadId)),
+  );
+}
+
 export function resolveAutoSettlementAt(input: {
   readonly thread: ProjectionStore.ProjectionSettlementCandidate;
   readonly pullRequest: SettlementPullRequest | null;
@@ -862,6 +882,8 @@ export const make = Effect.gen(function* () {
         );
         if (parent?.worktreePath === worktreePath) return yield* dequeue;
       }
+      const { threads: threadsInWorktree } = yield* projections.getShellSnapshot({ worktreePath });
+      if (worktreeUsedByOtherThread(threadId, threadsInWorktree)) return yield* dequeue;
       const run = yield* projectScripts.runForThread({
         threadId,
         projectId: thread.projectId,
