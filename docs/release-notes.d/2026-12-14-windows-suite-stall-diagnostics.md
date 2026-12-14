@@ -1,0 +1,3 @@
+## 2026-12-14 — Full Windows suite jobs report the runner's early stall window
+
+- For people who work on T3.CodeShip: the full Windows suite that runs after each push to `main` (eight server shards, Web and Other packages) now samples the runner's busiest processes, disk and clock gaps from right after checkout, as the changed-files Windows check already did. At the end of every job, whether its tests passed or failed, it prints the samples from job minutes 3 to 10, where the recurring stall falls, with the boot time, Defender status and scheduled tasks. A stall later in the job is sampled but not yet printed. The diagnostics never change a job's result, and a workflow test fails when a Windows job of either workflow loses them.

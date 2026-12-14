@@ -12,6 +12,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Each job adds actions: read, because its stall sampler reads the job's start
+# time from the run's job list.
 permissions:
   contents: read
 
@@ -26,6 +28,9 @@ jobs:
   server:
     name: Server ${{ matrix.shard }}
     if: github.repository != 'pingdotgg/t3code'
+    permissions:
+      actions: read
+      contents: read
     runs-on: windows-2025
     timeout-minutes: 45
     strategy:
@@ -40,6 +45,14 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      - name: Start Windows stall sampler
+        continue-on-error: true
+        shell: pwsh
+        env:
+          WINDOWS_DIAGNOSTICS_TOKEN: ${{ github.token }}
+          WINDOWS_DIAGNOSTICS_JOB: Server ${{ matrix.shard }}
+        run: ./.github/scripts/windows-stall-sampler.ps1 -Mode Start
 
       # setup-vp's own cache restores a Linux-shaped store on Windows, which is
       # slower than no cache (see #7975). Cache pnpm's Windows store directly.
@@ -71,9 +84,21 @@ jobs:
         working-directory: apps/server
         run: vp test run --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
+      - name: Publish Windows stall diagnostics
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          node .github/scripts/windows-stall-report.cjs
+          ./.github/scripts/windows-stall-sampler.ps1 -Mode Diagnostics
+
   web:
     name: Web
     if: github.repository != 'pingdotgg/t3code'
+    permissions:
+      actions: read
+      contents: read
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -84,6 +109,14 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      - name: Start Windows stall sampler
+        continue-on-error: true
+        shell: pwsh
+        env:
+          WINDOWS_DIAGNOSTICS_TOKEN: ${{ github.token }}
+          WINDOWS_DIAGNOSTICS_JOB: Web
+        run: ./.github/scripts/windows-stall-sampler.ps1 -Mode Start
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1
@@ -112,9 +145,21 @@ jobs:
       - name: Test
         run: vp run --filter @t3tools/web test
 
+      - name: Publish Windows stall diagnostics
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          node .github/scripts/windows-stall-report.cjs
+          ./.github/scripts/windows-stall-sampler.ps1 -Mode Diagnostics
+
   packages:
     name: Other packages
     if: github.repository != 'pingdotgg/t3code'
+    permissions:
+      actions: read
+      contents: read
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -125,6 +170,14 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      - name: Start Windows stall sampler
+        continue-on-error: true
+        shell: pwsh
+        env:
+          WINDOWS_DIAGNOSTICS_TOKEN: ${{ github.token }}
+          WINDOWS_DIAGNOSTICS_JOB: Other packages
+        run: ./.github/scripts/windows-stall-sampler.ps1 -Mode Start
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1
@@ -174,3 +227,12 @@ jobs:
           node --test (Get-ChildItem .github/scripts -Filter *.test.cjs).FullName
           if ($LASTEXITCODE -ne 0) { $failed += '.github/scripts' }
           if ($failed.Count -gt 0) { throw "Tests failed on Windows in: $($failed -join ', ')" }
+
+      - name: Publish Windows stall diagnostics
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          node .github/scripts/windows-stall-report.cjs
+          ./.github/scripts/windows-stall-sampler.ps1 -Mode Diagnostics
