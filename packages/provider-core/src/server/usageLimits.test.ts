@@ -72,6 +72,16 @@ describe("applyUsageLimitsUpdate", () => {
       windows: [{ ...session, usedPercent: 55 }, weekly],
     });
   });
+
+  it("keeps the credential fingerprint when a streamed window update changes usage", () => {
+    const next = applyUsageLimitsUpdate({
+      previous: { ...published, credentialFingerprint: "account:abc" },
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...session, usedPercent: 55 }] },
+    });
+
+    expect(next?.credentialFingerprint).toBe("account:abc");
+  });
 });
 
 describe("resolveUsageLimitsAfterProbe", () => {

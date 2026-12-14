@@ -56,6 +56,7 @@ export interface MuseSdkHostOptions {
   readonly environment?: NodeJS.ProcessEnv;
   readonly runtimeMode?: RuntimeMode;
   readonly readOnly?: boolean;
+  readonly experimentalApi?: boolean;
   /** Read-only generation needs session logging for turn/item notifications. */
   readonly sessionLogging?: boolean;
   readonly signal?: AbortSignal;
@@ -159,10 +160,13 @@ export function museServeArgs(
   return args;
 }
 
-export function museInitializeParams(readOnly = false) {
+export function museInitializeParams(readOnly = false, experimentalApi = false) {
   return {
     clientInfo: { name: "t3_code", title: "T3 Code", version: "1" },
-    capabilities: { requestedCapabilities: readOnly ? [] : ["sessionMcp"] },
+    capabilities: {
+      requestedCapabilities: readOnly ? [] : ["sessionMcp"],
+      ...(experimentalApi ? { experimentalApi: true } : {}),
+    },
   };
 }
 
@@ -204,7 +208,7 @@ export async function createMuseSdkHost(
   timer.unref();
   try {
     const host = await Promise.race([
-      handshake.initialize(museInitializeParams(options.readOnly)),
+      handshake.initialize(museInitializeParams(options.readOnly, options.experimentalApi)),
       interrupted,
     ]);
     if (host.initializeResult.schema?.version !== 1) {
