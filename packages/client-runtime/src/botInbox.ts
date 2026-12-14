@@ -2,6 +2,8 @@ import {
   BOT_ROUTER_INBOX_KIND_PRIORITY,
   type BotRouterInboxItem,
   type BotRouterInboxItemKind,
+  type BotSupervisionLaneSummary,
+  type OrchestrationV2ShellThreadStatus,
   type ThreadId,
 } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-i18n";
@@ -270,4 +272,109 @@ export function hasQueueDockContent(counts: {
   readonly receipts?: number | undefined;
 }): boolean {
   return counts.items > 0 || counts.lanes > 0 || (counts.receipts ?? 0) > 0;
+}
+
+export type BotSupervisionLaneState = "failed" | "attention" | "running" | "idle";
+
+type BotSupervisionLaneStateInput = Pick<
+  BotSupervisionLaneSummary,
+  "laneStatus" | "targetStatus" | "targetHasPendingApprovals" | "targetHasPendingUserInput"
+>;
+
+const ACTIVE_LANE_SHELL_STATUSES = new Set<OrchestrationV2ShellThreadStatus>([
+  "queued",
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+/** One derived state for every surface, tolerant of older servers without `targetStatus`. */
+export function resolveBotSupervisionLaneState(
+  lane: BotSupervisionLaneStateInput,
+): BotSupervisionLaneState {
+  if (lane.targetHasPendingApprovals === true || lane.targetHasPendingUserInput === true) {
+    return "attention";
+  }
+  if (lane.laneStatus === "failed" || lane.targetStatus === "failed") {
+    return "failed";
+  }
+  if (
+    (lane.targetStatus !== undefined && ACTIVE_LANE_SHELL_STATUSES.has(lane.targetStatus)) ||
+    (lane.laneStatus !== null && ACTIVE_LANE_SHELL_STATUSES.has(lane.laneStatus))
+  ) {
+    return "running";
+  }
+  return "idle";
+}
+
+const LANE_STATE_RANK: Readonly<Record<BotSupervisionLaneState, number>> = {
+  failed: 0,
+  attention: 1,
+  running: 2,
+  idle: 3,
+};
+
+export function compareBotSupervisionLanes(
+  left: BotSupervisionLaneStateInput,
+  right: BotSupervisionLaneStateInput,
+): number {
+  return (
+    LANE_STATE_RANK[resolveBotSupervisionLaneState(left)] -
+    LANE_STATE_RANK[resolveBotSupervisionLaneState(right)]
+  );
+}
+
+export interface BotSupervisionLaneSummaryCounts {
+  readonly total: number;
+  readonly runningCount: number;
+  readonly attentionCount: number;
+  readonly failedCount: number;
+  readonly idleCount: number;
+}
+
+export function summarizeBotSupervisionLanes(
+  lanes: ReadonlyArray<BotSupervisionLaneStateInput>,
+): BotSupervisionLaneSummaryCounts {
+  let runningCount = 0;
+  let attentionCount = 0;
+  let failedCount = 0;
+  let idleCount = 0;
+  for (const lane of lanes) {
+    switch (resolveBotSupervisionLaneState(lane)) {
+      case "failed":
+        failedCount += 1;
+        break;
+      case "attention":
+        attentionCount += 1;
+        break;
+      case "running":
+        runningCount += 1;
+        break;
+      case "idle":
+        idleCount += 1;
+        break;
+    }
+  }
+  return { total: lanes.length, runningCount, attentionCount, failedCount, idleCount };
+}
+
+export interface BotSupervisionLaneHeadline {
+  readonly state: BotSupervisionLaneState;
+  readonly count: number;
+}
+
+/**
+ * The single headline state/count shared by the router pill and every queue dock. Priority is
+ * `failed > attention > running > idle`, matching `compareBotSupervisionLanes`, so a failure or a
+ * pending input is never masked by a green "running" label.
+ */
+export function resolveBotSupervisionLaneHeadline(
+  summary: BotSupervisionLaneSummaryCounts,
+): BotSupervisionLaneHeadline | null {
+  if (summary.total === 0) return null;
+  if (summary.failedCount > 0) return { state: "failed", count: summary.failedCount };
+  if (summary.attentionCount > 0) return { state: "attention", count: summary.attentionCount };
+  if (summary.runningCount > 0) return { state: "running", count: summary.runningCount };
+  return { state: "idle", count: summary.total };
 }

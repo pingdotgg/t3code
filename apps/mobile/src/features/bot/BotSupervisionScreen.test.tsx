@@ -26,7 +26,9 @@ const { Children, mocks } = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  View: ({ children, className }: { children?: ReactNode; className?: string }) => (
+    <div className={className}>{children}</div>
+  ),
   TextInput: () => <input />,
   Pressable: ({
     children,
@@ -271,4 +273,55 @@ describe("BotSupervisionScreen", () => {
     expect(container.textContent).toContain("Business B");
     expect(container.textContent).not.toContain("Bot workspace");
   });
+});
+
+it("paints lane summary rows by derived lane state instead of a default green dot", () => {
+  const lane = (input: {
+    readonly id: string;
+    readonly title: string;
+    readonly laneStatus?: string | null;
+    readonly targetStatus?: string;
+    readonly targetHasPendingApprovals?: boolean;
+  }) => ({
+    targetThreadId: ThreadId.make(`thread:${input.id}`),
+    laneThreadId: ThreadId.make(`bot:lane:thread:${input.id}`),
+    targetTitle: input.title,
+    laneStatus: input.laneStatus ?? null,
+    laneExists: true,
+    bypassedEventCount: 0,
+    escalatedEventCount: 0,
+    lastEventAt: null,
+    lastEventSummary: null,
+    lanePath: null,
+    ...(input.targetStatus === undefined ? {} : { targetStatus: input.targetStatus }),
+    ...(input.targetHasPendingApprovals === undefined
+      ? {}
+      : { targetHasPendingApprovals: input.targetHasPendingApprovals }),
+  });
+  mocks.overview = {
+    ...overview,
+    inboxItems: [],
+    lanes: [
+      lane({ id: "idle", title: "Idle lane" }),
+      lane({ id: "running", title: "Running lane", targetStatus: "running" }),
+      lane({
+        id: "attention",
+        title: "Attention lane",
+        targetHasPendingApprovals: true,
+      }),
+      lane({ id: "failed", title: "Failed lane", targetStatus: "failed" }),
+    ],
+  };
+  renderScreen();
+
+  act(() => buttonByLabel("Lanes")!.click());
+
+  const dots = [...container.querySelectorAll<HTMLElement>("div")].filter(
+    (element) => element.className.includes("size-2") && element.className.includes("rounded-full"),
+  );
+  expect(dots).toHaveLength(4);
+  expect(dots[0]?.className).toContain("bg-foreground-muted/50");
+  expect(dots[1]?.className).toContain("bg-adaptive-emerald-600-400");
+  expect(dots[2]?.className).toContain("bg-warning-foreground");
+  expect(dots[3]?.className).toContain("bg-danger-foreground");
 });

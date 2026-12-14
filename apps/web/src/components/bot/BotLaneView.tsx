@@ -16,6 +16,7 @@ import { useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 
+import { botLaneDotClass } from "../../lib/bot";
 import { cn } from "../../lib/utils";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 
@@ -153,10 +154,7 @@ export function BotLaneView({
             >
               <span
                 aria-hidden
-                className={cn(
-                  "size-1.5 shrink-0 rounded-full",
-                  lane.laneStatus === "failed" ? "bg-destructive" : "bg-success",
-                )}
+                className={cn("size-1.5 shrink-0 rounded-full", botLaneDotClass(lane))}
               />
               <span data-privacy="title" className="min-w-0 truncate">
                 {lane.targetTitle}

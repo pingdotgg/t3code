@@ -1,7 +1,13 @@
+import {
+  compareBotSupervisionLanes,
+  resolveBotSupervisionLaneHeadline,
+  summarizeBotSupervisionLanes,
+} from "@t3tools/client-runtime/bot-inbox";
 import type { BotSupervisionLaneSummary, ThreadId } from "@t3tools/contracts";
 import { useGT, plural, part } from "gt-react";
 import { ArrowLeftIcon, BookMarkedIcon } from "lucide-react";
 
+import { BOT_LANE_DOT_CLASS, botLaneDotClass } from "../../lib/bot";
 import { cn } from "../../lib/utils";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { Button } from "../ui/button";
@@ -9,10 +15,6 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { BotPetIcon } from "./BotPetIcon";
 import { BOT_TOPBAR_ROW_CLASS } from "./botTopbar";
-
-function laneDotClass(lane: BotSupervisionLaneSummary): string {
-  return lane.laneStatus === "failed" ? "bg-destructive" : "bg-success";
-}
 
 function ActiveLanesPill({
   lanes,
@@ -23,13 +25,43 @@ function ActiveLanesPill({
 }) {
   const gt = useGT();
   if (lanes.length === 0) return null;
-  const label = gt`${plural(
-    { count: lanes.length },
-    {
-      one: part`${{ count: lanes.length }} active task`,
-      other: part`${{ count: lanes.length }} active tasks`,
-    },
-  )}`;
+  const headline = resolveBotSupervisionLaneHeadline(summarizeBotSupervisionLanes(lanes));
+  if (headline === null) return null;
+  const sortedLanes = [...lanes].toSorted(compareBotSupervisionLanes);
+  const { count } = headline;
+  const dotClass = BOT_LANE_DOT_CLASS[headline.state];
+  const label =
+    headline.state === "running"
+      ? gt`${plural(
+          { count },
+          {
+            one: part`${{ count }} task running`,
+            other: part`${{ count }} tasks running`,
+          },
+        )}`
+      : headline.state === "failed"
+        ? gt`${plural(
+            { count },
+            {
+              one: part`${{ count }} task failed`,
+              other: part`${{ count }} tasks failed`,
+            },
+          )}`
+        : headline.state === "attention"
+          ? gt`${plural(
+              { count },
+              {
+                one: part`${{ count }} task needs input`,
+                other: part`${{ count }} tasks need input`,
+              },
+            )}`
+          : gt`${plural(
+              { count },
+              {
+                one: part`${{ count }} supervised task`,
+                other: part`${{ count }} supervised tasks`,
+              },
+            )}`;
   return (
     <Menu>
       <MenuTrigger
@@ -43,16 +75,16 @@ function ActiveLanesPill({
           />
         }
       >
-        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-success" />
+        <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
         <span className="max-sm:hidden">{label}</span>
-        <span className="hidden tabular-nums max-sm:inline">{lanes.length}</span>
+        <span className="hidden tabular-nums max-sm:inline">{count}</span>
       </MenuTrigger>
       <MenuPopup align="start" width="content">
-        {lanes.map((lane) => (
+        {sortedLanes.map((lane) => (
           <MenuItem key={String(lane.targetThreadId)} onClick={() => onOpenLane(lane.laneThreadId)}>
             <span
               aria-hidden
-              className={cn("size-1.5 shrink-0 rounded-full", laneDotClass(lane))}
+              className={cn("size-1.5 shrink-0 rounded-full", botLaneDotClass(lane))}
             />
             <span data-privacy="title" className="min-w-0 truncate">
               {lane.targetTitle}

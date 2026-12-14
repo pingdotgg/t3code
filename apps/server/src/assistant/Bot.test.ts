@@ -6297,6 +6297,296 @@ describe("BotSupervisionLaneService", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("excludes settled targets while keeping an explicit active override", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "bot-lane-settled-" });
+      yield* TestClock.setTime(WATCHDOG_NOW_MS);
+      const botThreadId = ThreadId.make("bot:router-settled");
+      const projectId = ProjectId.make("project:app");
+      const settledAt = ThreadId.make("thread:settled-at");
+      const settledByOverride = ThreadId.make("thread:settled-override");
+      const activeOverride = ThreadId.make("thread:active-override");
+      const fixture = makeSupervisionLaneTestLayer({
+        baseDir,
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+        },
+        shells: [
+          makeThreadShell({
+            id: botThreadId,
+            projectId,
+            title: "Router",
+            worktreePath: `${baseDir}/scratch/bot`,
+          }),
+          makeThreadShell({
+            id: settledAt,
+            projectId,
+            title: "Settled at",
+            settledAt: NOW_UTC,
+            status: "completed",
+          }),
+          makeThreadShell({
+            id: settledByOverride,
+            projectId,
+            title: "Settled override",
+            settledAt: NOW_UTC,
+            settledOverride: "settled",
+            status: "completed",
+          }),
+          makeThreadShell({
+            id: activeOverride,
+            projectId,
+            title: "Active override",
+            settledAt: NOW_UTC,
+            settledOverride: "active",
+            status: "completed",
+          }),
+        ],
+      });
+      yield* Effect.gen(function* () {
+        const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
+        const overview = yield* lane.getRouterOverview();
+        assert.deepEqual(
+          overview.lanes.map((entry) => entry.targetThreadId),
+          [activeOverride],
+        );
+        const summary = overview.lanes[0];
+        assert.equal(summary?.targetStatus, "completed");
+        assert.equal(summary?.targetHasPendingApprovals, false);
+        assert.equal(summary?.targetHasPendingUserInput, false);
+      }).pipe(Effect.provide(fixture.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps milestone cards and lane dispatch when a target settles after recording", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "bot-lane-settled-card-",
+      });
+      yield* TestClock.setTime(WATCHDOG_NOW_MS);
+      const botThreadId = ThreadId.make("bot:router-settled-card");
+      const projectId = ProjectId.make("project:app");
+      const targetThreadId = ThreadId.make("thread:settled-card");
+      const fixture = makeSupervisionLaneTestLayer({
+        baseDir,
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+        },
+        shells: [
+          makeThreadShell({
+            id: botThreadId,
+            projectId,
+            title: "Router",
+            worktreePath: `${baseDir}/scratch/bot`,
+          }),
+          makeThreadShell({
+            id: targetThreadId,
+            projectId,
+            title: "Merged PR",
+            status: "completed",
+          }),
+        ],
+      });
+      yield* Effect.gen(function* () {
+        const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
+        yield* lane.recordEscalation({
+          kind: "milestone_ready",
+          targetThreadId,
+          targetTitle: "Merged PR",
+          summary: 'Run completed on "Merged PR"',
+          detail: "run:settled",
+          dedupeKey: `${String(targetThreadId)}\0milestone_ready`,
+        });
+
+        // The run then settles (e.g. its PR merged) after the milestone card was recorded.
+        fixture.shells.set(
+          targetThreadId,
+          makeThreadShell({
+            id: targetThreadId,
+            projectId,
+            title: "Merged PR",
+            status: "completed",
+            settledAt: NOW_UTC,
+          }),
+        );
+
+        const overview = yield* lane.getRouterOverview();
+        // Settled targets are hidden from lanes, but their recorded card must survive the next
+        // overview instead of being pruned by activeTargetIds.
+        assert.deepEqual(overview.lanes, []);
+        assert.isTrue(
+          overview.inboxItems.some(
+            (item) => item.targetThreadId === targetThreadId && item.kind === "milestone_ready",
+          ),
+        );
+
+        // Lane ensure/dispatch must not degrade to `not_supervised` for a settled target.
+        const ensured = yield* Effect.result(lane.ensureLane({ targetThreadId }));
+        assert.isTrue(Result.isSuccess(ensured));
+        const delivered = yield* lane.dispatchToLane({
+          targetThreadId,
+          text: "failure body",
+          summary: "failure",
+          outcome: "failed",
+        });
+        assert.isTrue(delivered);
+      }).pipe(Effect.provide(fixture.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reports target status and pending approval or input flags on lane summaries", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "bot-lane-target-" });
+      yield* TestClock.setTime(WATCHDOG_NOW_MS);
+      const botThreadId = ThreadId.make("bot:router-target");
+      const projectId = ProjectId.make("project:app");
+      const approvalThread = ThreadId.make("thread:approval");
+      const userInputThread = ThreadId.make("thread:user-input");
+      const authRefreshThread = ThreadId.make("thread:auth-refresh");
+      const heldThread = ThreadId.make("thread:held");
+      const needsActionThread = ThreadId.make("thread:needs-action");
+      const failedHeldThread = ThreadId.make("thread:failed-held");
+      const activityThread = ThreadId.make("thread:activity");
+      const fixture = makeSupervisionLaneTestLayer({
+        baseDir,
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+        },
+        shells: [
+          makeThreadShell({
+            id: botThreadId,
+            projectId,
+            title: "Router",
+            worktreePath: `${baseDir}/scratch/bot`,
+          }),
+          makeThreadShell({
+            id: approvalThread,
+            projectId,
+            title: "Approval",
+            status: "running",
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("req:approval"),
+              kind: "command",
+              createdAt: NOW_UTC,
+            },
+          }),
+          makeThreadShell({
+            id: userInputThread,
+            projectId,
+            title: "Input",
+            status: "running",
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("req:input"),
+              kind: "user_input",
+              createdAt: NOW_UTC,
+            },
+          }),
+          makeThreadShell({
+            id: authRefreshThread,
+            projectId,
+            title: "Auth",
+            status: "running",
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("req:auth"),
+              kind: "auth_refresh",
+              createdAt: NOW_UTC,
+            },
+          }),
+          makeThreadShell({
+            id: heldThread,
+            projectId,
+            title: "Held",
+            status: "completed",
+            pendingBackgroundTasks: [
+              { taskId: TrimmedNonEmptyString.make("sub:held"), kind: "subagent" },
+            ],
+          }),
+          makeThreadShell({
+            id: needsActionThread,
+            projectId,
+            title: "Needs action",
+            status: "completed",
+            pendingBackgroundTasks: [
+              {
+                taskId: TrimmedNonEmptyString.make("cmd:signin"),
+                kind: "command",
+                awaited: true,
+                needsUserAction: true,
+              },
+            ],
+          }),
+          makeThreadShell({
+            id: failedHeldThread,
+            projectId,
+            title: "Failed held",
+            status: "failed",
+            pendingBackgroundTasks: [
+              { taskId: TrimmedNonEmptyString.make("sub:failed"), kind: "subagent" },
+            ],
+          }),
+          makeThreadShell({
+            id: activityThread,
+            projectId,
+            title: "Activity",
+            status: "completed",
+            activityRunStatus: "running",
+          }),
+        ],
+      });
+      yield* Effect.gen(function* () {
+        const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
+        const overview = yield* lane.getRouterOverview();
+        const byTarget = new Map(
+          overview.lanes.map((entry) => [entry.targetThreadId, entry] as const),
+        );
+        const expectSummary = (
+          threadId: ThreadId,
+          expected: {
+            readonly targetStatus?: string;
+            readonly approvals: boolean;
+            readonly input: boolean;
+          },
+        ) => {
+          const summary = byTarget.get(threadId);
+          assert.equal(summary?.targetStatus, expected.targetStatus);
+          assert.equal(summary?.targetHasPendingApprovals, expected.approvals);
+          assert.equal(summary?.targetHasPendingUserInput, expected.input);
+        };
+        expectSummary(approvalThread, { targetStatus: "running", approvals: true, input: false });
+        expectSummary(userInputThread, { targetStatus: "running", approvals: false, input: true });
+        expectSummary(authRefreshThread, {
+          targetStatus: "running",
+          approvals: false,
+          input: false,
+        });
+        expectSummary(heldThread, { targetStatus: "waiting", approvals: false, input: false });
+        expectSummary(needsActionThread, {
+          targetStatus: "waiting",
+          approvals: false,
+          input: true,
+        });
+        expectSummary(failedHeldThread, {
+          targetStatus: "failed",
+          approvals: false,
+          input: false,
+        });
+        expectSummary(activityThread, { targetStatus: "running", approvals: false, input: false });
+      }).pipe(Effect.provide(fixture.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "refreshes deduped escalations in place, preserves bot_router watchdog alerts, and avoids TOCTOU pruning on overview",
     () =>

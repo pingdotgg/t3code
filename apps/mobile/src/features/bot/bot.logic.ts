@@ -1,4 +1,8 @@
-import { rankBotRouterInboxItems } from "@t3tools/client-runtime/bot-inbox";
+import {
+  rankBotRouterInboxItems,
+  resolveBotSupervisionLaneState,
+  type BotSupervisionLaneState,
+} from "@t3tools/client-runtime/bot-inbox";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import type {
   EnvironmentProject,
@@ -10,6 +14,7 @@ import {
   isListedThreadLineage,
   type BotIconId,
   type BotRouterInboxItem,
+  type BotSupervisionLaneSummary,
   type BotWatchdogHealthStatus,
   type BotWatchdogTargetSnapshot,
   type EnvironmentId,
@@ -500,4 +505,15 @@ export function summarizeMobileBotStatus(input: {
     pendingSupervisedCount,
     workingSupervisedCount,
   };
+}
+
+export const BOT_LANE_DOT_CLASS: Readonly<Record<BotSupervisionLaneState, string>> = {
+  failed: "bg-danger-foreground",
+  attention: "bg-warning-foreground",
+  running: "bg-adaptive-emerald-600-400",
+  idle: "bg-foreground-muted/50",
+};
+
+export function botLaneDotClass(lane: BotSupervisionLaneSummary): string {
+  return BOT_LANE_DOT_CLASS[resolveBotSupervisionLaneState(lane)];
 }

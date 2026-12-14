@@ -1,3 +1,7 @@
+import {
+  resolveBotSupervisionLaneState,
+  type BotSupervisionLaneState,
+} from "@t3tools/client-runtime/bot-inbox";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import type {
@@ -8,6 +12,7 @@ import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import {
   isListedThreadLineage,
+  type BotSupervisionLaneSummary,
   type EnvironmentId,
   type ServerSettings,
   type ThreadId,
@@ -336,4 +341,15 @@ export function resolveBotIndicatorState(status: BotStatusSummary): BotIndicator
   if (status.botNeedsInput || status.pendingSupervisedCount > 0) return "attention";
   if (status.botWorking || status.workingSupervisedCount > 0) return "working";
   return "idle";
+}
+
+export const BOT_LANE_DOT_CLASS: Readonly<Record<BotSupervisionLaneState, string>> = {
+  failed: "bg-destructive",
+  attention: "bg-warning",
+  running: "bg-success",
+  idle: "bg-muted-foreground/50",
+};
+
+export function botLaneDotClass(lane: BotSupervisionLaneSummary): string {
+  return BOT_LANE_DOT_CLASS[resolveBotSupervisionLaneState(lane)];
 }

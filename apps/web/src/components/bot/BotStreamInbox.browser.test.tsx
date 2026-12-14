@@ -145,6 +145,40 @@ const lane = {
   lanePath: null,
 };
 
+const laneWith = (input: {
+  readonly id: string;
+  readonly title: string;
+  readonly laneStatus?: string | null;
+  readonly targetStatus?: string;
+  readonly targetHasPendingApprovals?: boolean;
+  readonly targetHasPendingUserInput?: boolean;
+}) => ({
+  targetThreadId: ThreadId.make(`thread:${input.id}`),
+  laneThreadId: ThreadId.make(`bot:lane:thread:${input.id}`),
+  targetTitle: input.title,
+  laneStatus: input.laneStatus ?? null,
+  laneExists: true,
+  bypassedEventCount: 0,
+  escalatedEventCount: 0,
+  lastEventAt: null,
+  lastEventSummary: null,
+  lanePath: null,
+  ...(input.targetStatus === undefined ? {} : { targetStatus: input.targetStatus }),
+  ...(input.targetHasPendingApprovals === undefined
+    ? {}
+    : { targetHasPendingApprovals: input.targetHasPendingApprovals }),
+  ...(input.targetHasPendingUserInput === undefined
+    ? {}
+    : { targetHasPendingUserInput: input.targetHasPendingUserInput }),
+});
+
+const laneDot = (container: Element) =>
+  container.querySelector<HTMLElement>('span[aria-hidden][class*="rounded-full"]')?.className ?? "";
+
+const dockDotClass = (container: HTMLElement) =>
+  container.querySelector<HTMLElement>("[data-bot-queue-dock] [class*='bg-current']")?.className ??
+  "";
+
 const overview = (
   inboxItems: ReadonlyArray<unknown>,
   lanes: ReadonlyArray<unknown> = [],
@@ -593,4 +627,195 @@ it("shows active lane pill and Ledger action without redundant topbar counters",
   await expect.element(page.getByRole("button", { name: "Ledger" }).first()).toBeVisible();
   expect(page.getByRole("button", { name: "Watchdog" }).query()).toBeNull();
   expect(page.getByRole("button", { name: "More Bot actions" }).query()).toBeNull();
+});
+
+it("reports completed and idle lanes as supervised tasks rather than running", async () => {
+  reset();
+  state.overview = overview(
+    [],
+    [
+      lane,
+      laneWith({
+        id: "completed",
+        title: "Completed work",
+        laneStatus: "completed",
+        targetStatus: "completed",
+      }),
+    ],
+  );
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const pill = page.getByRole("button", { name: "2 supervised tasks" });
+  await expect.element(pill).toBeVisible();
+  expect(laneDot(pill.element())).toContain("bg-muted-foreground/50");
+  expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
+    "2 supervised tasks",
+  );
+  expect(dockDotClass(screen.container)).toContain("text-muted-foreground");
+
+  // With decisions present the expanded dock names the group Supervised tasks.
+  state.overview = overview([approvalItem], [lane]);
+  await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
+  const trigger = screen.container.querySelector<HTMLButtonElement>(
+    "[data-bot-queue-dock] > button",
+  )!;
+  await act(() => trigger.click());
+  expect(screen.container.textContent).toContain("Supervised tasks");
+  expect(screen.container.querySelector('[class*="bg-muted-foreground/50"]')).not.toBeNull();
+});
+
+it("maps running, failed, and attention lanes to their own pill and dock states", async () => {
+  reset();
+  state.overview = overview(
+    [],
+    [laneWith({ id: "running", title: "Running", targetStatus: "running" })],
+  );
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const runningPill = page.getByRole("button", { name: "1 task running" });
+  await expect.element(runningPill).toBeVisible();
+  expect(laneDot(runningPill.element())).toContain("bg-success");
+  expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
+    "1 task running",
+  );
+  expect(dockDotClass(screen.container)).toContain("text-success");
+
+  state.overview = overview(
+    [],
+    [laneWith({ id: "failed", title: "Failed", targetStatus: "failed" })],
+  );
+  await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
+  const failedPill = page.getByRole("button", { name: "1 task failed" });
+  await expect.element(failedPill).toBeVisible();
+  expect(laneDot(failedPill.element())).toContain("bg-destructive");
+  expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
+    "1 task failed",
+  );
+  expect(dockDotClass(screen.container)).toContain("text-destructive");
+
+  state.overview = overview(
+    [],
+    [
+      laneWith({
+        id: "approval",
+        title: "Needs approval",
+        targetHasPendingApprovals: true,
+      }),
+    ],
+  );
+  await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
+  const attentionPill = page.getByRole("button", { name: "1 task needs input" });
+  await expect.element(attentionPill).toBeVisible();
+  expect(laneDot(attentionPill.element())).toContain("bg-warning");
+  expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
+    "1 task needs input",
+  );
+  expect(dockDotClass(screen.container)).toContain("text-warning");
+});
+
+it("sorts mixed lanes in the pill menu and keeps each lane's state color", async () => {
+  reset();
+  state.overview = overview(
+    [],
+    [
+      laneWith({ id: "idle", title: "Idle" }),
+      laneWith({ id: "running", title: "Running", targetStatus: "running" }),
+      laneWith({ id: "failed", title: "Failed", targetStatus: "failed" }),
+      laneWith({
+        id: "approval",
+        title: "Needs approval",
+        targetHasPendingApprovals: true,
+      }),
+      laneWith({
+        id: "input",
+        title: "Needs input",
+        targetHasPendingUserInput: true,
+      }),
+    ],
+  );
+  await using _screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const pill = page.getByRole("button", { name: "1 task failed" });
+  await expect.element(pill).toBeVisible();
+  expect(laneDot(pill.element())).toContain("bg-destructive");
+  await userEvent.click(pill);
+
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items.map((item) => item.textContent?.trim())).toEqual([
+    "Failed",
+    "Needs approval",
+    "Needs input",
+    "Running",
+    "Idle",
+  ]);
+  expect(laneDot(items[0]!)).toContain("bg-destructive");
+  expect(laneDot(items[1]!)).toContain("bg-warning");
+  expect(laneDot(items[2]!)).toContain("bg-warning");
+  expect(laneDot(items[3]!)).toContain("bg-success");
+  expect(laneDot(items[4]!)).toContain("bg-muted-foreground/50");
+});
+
+it("keeps the pill and dock aligned on a failed lane over a running one", async () => {
+  reset();
+  state.overview = overview(
+    [],
+    [
+      laneWith({ id: "running", title: "Running", targetStatus: "running" }),
+      laneWith({ id: "failed", title: "Failed", targetStatus: "failed" }),
+    ],
+  );
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const pill = page.getByRole("button", { name: "1 task failed" });
+  await expect.element(pill).toBeVisible();
+  expect(laneDot(pill.element())).toContain("bg-destructive");
+  expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
+    "1 task failed",
+  );
+  expect(dockDotClass(screen.container)).toContain("text-destructive");
+
+  await userEvent.click(pill);
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items.map((item) => item.textContent?.trim())).toEqual(["Failed", "Running"]);
+  expect(laneDot(items[0]!)).toContain("bg-destructive");
+  expect(laneDot(items[1]!)).toContain("bg-success");
+});
+
+it("keeps the pill and dock aligned on an attention lane over a running one", async () => {
+  reset();
+  state.overview = overview(
+    [],
+    [
+      laneWith({ id: "running", title: "Running", targetStatus: "running" }),
+      laneWith({
+        id: "approval",
+        title: "Needs approval",
+        targetHasPendingApprovals: true,
+      }),
+    ],
+  );
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const pill = page.getByRole("button", { name: "1 task needs input" });
+  await expect.element(pill).toBeVisible();
+  expect(laneDot(pill.element())).toContain("bg-warning");
+  expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
+    "1 task needs input",
+  );
+  expect(dockDotClass(screen.container)).toContain("text-warning");
 });

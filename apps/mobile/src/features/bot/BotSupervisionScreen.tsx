@@ -38,6 +38,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { BotInboxCard, BotSettledReceiptRow } from "./BotInboxCard";
 import {
+  botLaneDotClass,
   countMobileOpenCircuits,
   countMobileWatchdogAttention,
   filterMobileNonBotProjects,
@@ -809,7 +810,7 @@ function LaneSummaryRow({
   return (
     <View className="gap-1 border-b border-border/60 py-3">
       <View className="flex-row items-center gap-2">
-        <StatusDot tone={lane.laneStatus === "failed" ? "danger" : "healthy"} />
+        <View className={cn("size-2 shrink-0 rounded-full", botLaneDotClass(lane))} />
         <Text
           className="min-w-0 flex-1 text-sm font-t3-medium"
           data-privacy="title"
