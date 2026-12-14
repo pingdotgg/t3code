@@ -305,6 +305,7 @@ export default function PdfViewer(props: {
   const [match, setMatch] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLInputElement>(null);
+  const findText = useRef<{ pdf: PDFDocumentProxy; pages: string[] } | null>(null);
   const zoomAnchor = useRef<{
     page: number;
     offset: number;
@@ -607,6 +608,7 @@ export default function PdfViewer(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce pdf.js text extraction and cancel obsolete searches when the query or document changes.
   useEffect(() => {
     if (!pdf || !query.trim()) {
+      findText.current = null;
       // oxlint-disable-next-line react/set-state-in-effect -- A blank query cancels the previous search.
       setFinding(false);
       return;
@@ -618,6 +620,8 @@ export default function PdfViewer(props: {
       setMatches([]);
       setMatch(0);
       void (async () => {
+        if (findText.current?.pdf !== pdf) findText.current = { pdf, pages: [] };
+        const { pages } = findText.current;
         const found: number[] = [];
         const sizes: number[] = [];
         let size = 0;
@@ -625,14 +629,15 @@ export default function PdfViewer(props: {
           const page = await pdf.getPage(index + 1);
           const pageSize = page.getViewport({ scale: 1 });
           sizes.push(pageSize.height / pageSize.width);
-          const content = await page.getTextContent();
           if (cancelled) return;
-          const text = pdfPageText(content.items);
+          const text = pages[index] ?? pdfPageText((await page.getTextContent()).items);
+          if (cancelled) return;
           size += text.length;
           if (size > MAX_FIND_TEXT)
             throw new Error(
               m(msg("This PDF has too much text to search. Save it to search in another app.")),
             );
+          pages[index] = text;
           if (!pdfFindIncludes(text, query)) continue;
           found.push(index);
           if (found.length > 1) continue;

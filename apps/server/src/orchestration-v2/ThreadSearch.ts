@@ -366,6 +366,80 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
 
+/**
+ * Settled before `before`, judged per run for pipeline steps: shells leave a step out with its
+ * run's parent, so a step is older settled exactly when that parent is.
+ */
+const olderSettledCondition = (sql: SqlClient.SqlClient, alias: string, before: string) => {
+  const thread = sql(alias);
+  return sql`CASE WHEN json_extract(${thread}.payload_json, '$.pipeline.stepId') IS NULL
+    THEN json_extract(${thread}.payload_json, '$.settledOverride') = 'settled'
+      AND json_extract(${thread}.payload_json, '$.settledAt') < ${before}
+    ELSE json_extract(${thread}.payload_json, '$.pipeline.runId') IN (
+      SELECT json_extract(run_parent.payload_json, '$.pipeline.runId')
+      FROM orchestration_v2_projection_threads AS run_parent
+      WHERE run_parent.deleted_at IS NULL
+        AND run_parent.archived_at IS NULL
+        AND json_extract(run_parent.payload_json, '$.pipeline.runId') IS NOT NULL
+        AND json_extract(run_parent.payload_json, '$.pipeline.stepId') IS NULL
+        AND json_extract(run_parent.payload_json, '$.settledOverride') = 'settled'
+        AND json_extract(run_parent.payload_json, '$.settledAt') < ${before}
+    )
+  END`;
+};
+
+// Settled predicates repeat the active shell index expressions so SQLite filters on the index
+// before it reads and parses payload_json. Pipeline steps follow their run's parent instead.
+export const olderSettledTitleCandidatesQuery = (
+  sql: SqlClient.SqlClient,
+  { before, projectIds }: { readonly before: string; readonly projectIds: string | null },
+) => sql`
+  SELECT
+    threads.thread_id AS id,
+    json_extract(threads.payload_json, '$.title') AS title,
+    json_extract(threads.payload_json, '$.branch') AS branch,
+    json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
+    json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
+    json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
+    json_extract(threads.payload_json, '$.issues') AS issues,
+    json_extract(threads.payload_json, '$.opens') AS opens,
+    json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
+    json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
+    json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
+    projects.title AS "projectTitle"
+  FROM orchestration_v2_projection_threads AS threads
+  INNER JOIN projection_projects AS projects
+    ON projects.project_id = threads.project_id
+  WHERE (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledOverride') END) = 'settled'
+    AND (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledAt') END) < ${before}
+    AND ${searchableThreadCondition(sql, "threads")}
+    AND projects.deleted_at IS NULL
+    AND json_extract(threads.payload_json, '$.pipeline.stepId') IS NULL
+    ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+  UNION ALL
+  SELECT
+    threads.thread_id AS id,
+    json_extract(threads.payload_json, '$.title') AS title,
+    json_extract(threads.payload_json, '$.branch') AS branch,
+    json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
+    json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
+    json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
+    json_extract(threads.payload_json, '$.issues') AS issues,
+    json_extract(threads.payload_json, '$.opens') AS opens,
+    json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
+    json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
+    json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
+    projects.title AS "projectTitle"
+  FROM orchestration_v2_projection_threads AS threads
+  INNER JOIN projection_projects AS projects
+    ON projects.project_id = threads.project_id
+  WHERE ${searchableThreadCondition(sql, "threads")}
+    AND projects.deleted_at IS NULL
+    AND json_extract(threads.payload_json, '$.pipeline.stepId') IS NOT NULL
+    AND ${olderSettledCondition(sql, "threads", before)}
+    ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+`;
+
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without FTS5 trigrams, or for two-character CJK words, scan the same eligible messages;
@@ -567,28 +641,6 @@ const OlderSettledTitleRow = Schema.Struct({
   projectTitle: Schema.String,
 });
 
-/**
- * Settled before `before`, judged per run for pipeline steps: shells leave a step out with its
- * run's parent, so a step is older settled exactly when that parent is.
- */
-const olderSettledCondition = (sql: SqlClient.SqlClient, alias: string, before: string) => {
-  const thread = sql(alias);
-  return sql`CASE WHEN json_extract(${thread}.payload_json, '$.pipeline.stepId') IS NULL
-    THEN json_extract(${thread}.payload_json, '$.settledOverride') = 'settled'
-      AND json_extract(${thread}.payload_json, '$.settledAt') < ${before}
-    ELSE json_extract(${thread}.payload_json, '$.pipeline.runId') IN (
-      SELECT json_extract(run_parent.payload_json, '$.pipeline.runId')
-      FROM orchestration_v2_projection_threads AS run_parent
-      WHERE run_parent.deleted_at IS NULL
-        AND run_parent.archived_at IS NULL
-        AND json_extract(run_parent.payload_json, '$.pipeline.runId') IS NOT NULL
-        AND json_extract(run_parent.payload_json, '$.pipeline.stepId') IS NULL
-        AND json_extract(run_parent.payload_json, '$.settledOverride') = 'settled'
-        AND json_extract(run_parent.payload_json, '$.settledAt') < ${before}
-    )
-  END`;
-};
-
 const isUntouchedAutomated = (
   createdBy: string | null | undefined,
   latestUserMessageAt: string | null,
@@ -663,28 +715,7 @@ export const make = Effect.gen(function* () {
       projectIds: Schema.NullOr(TokenList),
     }),
     Result: OlderSettledTitleRow,
-    execute: ({ before, projectIds }) => sql`
-      SELECT
-        threads.thread_id AS id,
-        json_extract(threads.payload_json, '$.title') AS title,
-        json_extract(threads.payload_json, '$.branch') AS branch,
-        json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
-        json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
-        json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
-        json_extract(threads.payload_json, '$.issues') AS issues,
-        json_extract(threads.payload_json, '$.opens') AS opens,
-        json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
-        json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
-        json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
-        projects.title AS "projectTitle"
-      FROM orchestration_v2_projection_threads AS threads
-      INNER JOIN projection_projects AS projects
-        ON projects.project_id = threads.project_id
-      WHERE ${searchableThreadCondition(sql, "threads")}
-        AND projects.deleted_at IS NULL
-        AND ${olderSettledCondition(sql, "threads", before)}
-        ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
-    `,
+    execute: (request) => olderSettledTitleCandidatesQuery(sql, request),
   });
 
   const olderSettledIds = SqlSchema.findAll({
