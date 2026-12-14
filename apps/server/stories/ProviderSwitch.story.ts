@@ -22,7 +22,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   });
   const { codex, claude } = story.providers;
 
-  it.effect("keeps the scheduled question in context when returning to the conversation", () => {
+  it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
     return story(
       Story.runningTurn(t, "Check the draft"),
@@ -38,7 +38,17 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.emit(Provider.assistantMessage(t, "Should I retry the build?")),
       Story.emit(Provider.turnCompleted(t)),
       Story.when(Thread.send(t, "yes")),
-      Story.turnStarts(t, /Should I retry the build\?[\s\S]*User message:\nyes$/),
+      Story.call(codex.startTurn, {
+        threadId: t,
+        text: /Should I retry the build\?[\s\S]*User message:\nyes$/,
+      }),
+      Story.fail(
+        codex.startTurn,
+        Provider.startError("rate limit exceeded", { refusedBeforePrompt: true }),
+      ),
+      Story.runs(t, ["completed", "completed", "failed"]),
+      Story.when(Thread.send(t, "yes")),
+      Story.turnStarts(t, /Should I retry the build\?[\s\S]*yes$/),
       Story.emit(Provider.assistantMessage(t, "Which action do you mean?")),
       Story.emit(Provider.turnCompleted(t)),
       Story.when(Thread.send(t, "Retry the build")),

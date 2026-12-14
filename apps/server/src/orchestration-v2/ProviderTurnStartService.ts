@@ -987,19 +987,21 @@ export const layer: Layer.Layer<
       const slashCommandMessageIds = new Set(
         projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
       );
-      const keptAcceptedRunsAfter = (ordinal: number) => {
-        const deliveredRunIds = new Set(
+      let deliveredRuns: ReadonlySet<RunId> | undefined;
+      const deliveredRunIds = () =>
+        (deliveredRuns ??= new Set(
           projection.attempts
             .filter((attempt) => deliveredAttemptIds.has(attempt.id))
             .map((attempt) => attempt.runId),
-        );
+        ));
+      const keptAcceptedRunsAfter = (ordinal: number) => {
         return projection.runs.filter(
           (source) =>
             source.providerThreadId === run.providerThreadId &&
             source.ordinal > ordinal &&
             source.ordinal < run.ordinal &&
             source.status !== "rolled_back" &&
-            (source.status === "completed" || deliveredRunIds.has(source.id)),
+            (source.status === "completed" || deliveredRunIds().has(source.id)),
         );
       };
       // A retry delta carries later refused prompts. An accepted prompt and its reply need the full recovery history.
@@ -1761,29 +1763,53 @@ export const layer: Layer.Layer<
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
-      const previous = projection.runs.findLast((source) => source.ordinal === run.ordinal - 1);
+      const followUp = resumeSource ?? run;
+      // An undelivered send stays in the retry handoff until a prompt reaches the provider.
+      let firstSend = followUp;
+      const previous = projection.runs.findLast((source) => {
+        if (source.ordinal >= followUp.ordinal) return false;
+        if (
+          source.ordinal !== firstSend.ordinal - 1 ||
+          source.status !== "failed" ||
+          source.freshContext ||
+          source.providerThreadId !== providerThread.id ||
+          deliveredRunIds().has(source.id)
+        )
+          return true;
+        firstSend = source;
+        return false;
+      });
+      const eligibleReply = (reply: typeof message) =>
+        reply.createdBy === "user" &&
+        reply.scheduledTaskId === undefined &&
+        reply.notification === undefined &&
+        !reply.context?.records.some((record) => record.kind === "response") &&
+        !isSlashCommandMessage(reply);
       let scheduledContext = "";
       if (
         previous?.freshContext === true &&
+        previous.ordinal === firstSend.ordinal - 1 &&
         previous.status === "completed" &&
         previous.providerThreadId !== providerThread.id &&
         previous.completedAt !== null &&
-        DateTime.isGreaterThanOrEqualTo(run.requestedAt, previous.completedAt) &&
+        DateTime.isGreaterThanOrEqualTo(firstSend.requestedAt, previous.completedAt) &&
         !run.freshContext &&
-        !manualResume &&
+        !followUp.freshContext &&
+        (!manualResume ||
+          (unsentResumeMessage !== undefined && !deliveredRunIds().has(followUp.id))) &&
         attempt.reason !== "steering_restart" &&
-        message.createdBy === "user" &&
-        message.scheduledTaskId === undefined &&
-        message.notification === undefined &&
-        !message.context?.records.some((record) => record.kind === "response") &&
-        !slashCommand
+        eligibleReply(providerMessage)
       ) {
         // Let read failures stop the turn. Sending a bare confirmation could approve an older offer.
         const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
           turnItemRunIds: [previous.id],
           turnItemTypes: ["user_message", "assistant_message"],
         });
-        if (isScheduledFreshRun(previous, turnItems)) {
+        const original =
+          firstSend === followUp
+            ? providerMessage
+            : yield* projectionStore.getRunMessage(threadId, firstSend.id);
+        if (original && eligibleReply(original) && isScheduledFreshRun(previous, turnItems)) {
           const answer = turnItems.findLast(
             (item) =>
               item.type === "assistant_message" &&
