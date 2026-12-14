@@ -37,6 +37,7 @@ const task = {
   projectId: projectA,
   threadId: thread1,
   threadMode: "continue",
+  sendMode: "queue",
   workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo/wt" },
   modelSelection: selection,
   runtimeMode: "full-access",
@@ -167,10 +168,12 @@ describe("scheduledTaskDraft", () => {
       ...task,
       enabled: false,
       title: "Triage",
+      sendMode: "auto",
     });
     expect(paused.draft).toMatchObject({
       prompt: "Check all open tickets",
       title: "Triage",
+      sendMode: "auto",
       enabled: false,
       threadId: thread1,
     });

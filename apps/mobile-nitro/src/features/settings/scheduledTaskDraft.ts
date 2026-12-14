@@ -277,6 +277,7 @@ const DRAFT_FIELD_GROUPS: FieldGroups<ScheduledTaskDraft> = [
   ["prompt"],
   ["enabled"],
   ["runtimeMode"],
+  ["sendMode"],
   ["gateScript"],
   ["modelSelection", "modelSelectionIsExplicit"],
 ];
