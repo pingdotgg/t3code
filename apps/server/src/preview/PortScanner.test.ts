@@ -2,7 +2,6 @@ import * as NodeNet from "node:net";
 
 import { it as effectIt } from "@effect/vitest";
 import { ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
-import * as ProcessGroup from "@t3tools/provider-core/server/processGroup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Duration from "effect/Duration";
@@ -23,7 +22,23 @@ import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "./PortScanner.ts";
 
-vi.mock("@t3tools/provider-core/server/processGroup", { spy: true });
+const makeBackgroundPolicy = (shouldRunOpportunisticWork: Effect.Effect<boolean>) =>
+  Layer.succeed(
+    BackgroundPolicy.BackgroundPolicy,
+    BackgroundPolicy.BackgroundPolicy.of({
+      reportClientActivity: () => Effect.void,
+      removeRpcClient: () => Effect.void,
+      snapshot: Effect.die("unused in PortScanner tests"),
+      shouldRunScopeWork: () => shouldRunOpportunisticWork,
+      shouldRunOpportunisticWork,
+      shouldRunHostWork: shouldRunOpportunisticWork,
+    }),
+  );
+
+const makeMissingSignal = () =>
+  vi.fn((_pgid: number, _signal: "SIGTERM" | "SIGKILL") => {
+    throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+  });
 
 const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (input) =>
   Effect.fail(
@@ -42,9 +57,7 @@ const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (inpu
 
 const layerNoProc = FileSystem.layerNoop({});
 
-const layerForeground = Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-  shouldRunOpportunisticWork: Effect.succeed(true),
-});
+const layerForeground = makeBackgroundPolicy(Effect.succeed(true));
 
 const layerScanner = PortScanner.layer.pipe(Layer.provide(layerForeground));
 
@@ -164,9 +177,7 @@ effectIt.effect("skips scheduled scans while no client is in the foreground", ()
       lsofRuns += 1;
       return `p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`;
     },
-    backgroundPolicy: Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-      shouldRunOpportunisticWork: Effect.sync(() => foreground),
-    }),
+    backgroundPolicy: makeBackgroundPolicy(Effect.sync(() => foreground)),
   });
 
   return Effect.gen(function* () {
@@ -611,11 +622,8 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
     }),
   );
 
+  const signal = makeMissingSignal();
   return Effect.gen(function* () {
-    const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
-      throw Object.assign(new Error("No such process"), { code: "ESRCH" });
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
     const scanner = yield* PortScanner.PortDiscovery;
     expect(yield* scanner.scan()).toMatchObject([{ pid: 4242, port: 8765 }]);
 
@@ -629,7 +637,7 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
     expect(yield* scanner.scan()).toMatchObject([{ pid: 5000, port: 8765 }]);
     yield* scanner.stopServer({ pid: 5000, port: 8765 });
     expect(signal).toHaveBeenCalledExactlyOnceWith(5300, "SIGTERM");
-  }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layer), Effect.provideService(PortScanner.ProcessGroupSignaler, signal));
 });
 
 effectIt.effect.each(["linux", "darwin"] as const)(
@@ -721,11 +729,8 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       ),
     );
 
+    const signal = makeMissingSignal();
     return Effect.gen(function* () {
-      const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
-        throw Object.assign(new Error("No such process"), { code: "ESRCH" });
-      });
-      yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
       const scanner = yield* PortScanner.PortDiscovery;
       // Startup reads listeners once. With none marked, later scans stay idle.
       expect(yield* scanner.scan()).toEqual([]);
@@ -762,7 +767,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       const lsofCallsAfterExit = lsofCalls;
       expect(yield* scanner.scan()).toEqual([]);
       expect(lsofCalls).toBe(lsofCallsAfterExit);
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layer), Effect.provideService(PortScanner.ProcessGroupSignaler, signal));
   },
 );
 
@@ -913,11 +918,8 @@ effectIt.effect.each([
     ),
   );
 
+  const signal = makeMissingSignal();
   return Effect.gen(function* () {
-    const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
-      throw Object.assign(new Error("No such process"), { code: "ESRCH" });
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
     const scanner = yield* PortScanner.PortDiscovery;
     scanner.trackAgent();
     const stops: string[] = [];
@@ -930,7 +932,11 @@ effectIt.effect.each([
     yield* scanner.stopServer({ pid: 4242, port });
     expect(signal).toHaveBeenCalledExactlyOnceWith(4242, "SIGTERM");
     expect(stops).toEqual(scenario.stops);
-  }).pipe(Effect.scoped, Effect.provide(layer));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(layer),
+    Effect.provideService(PortScanner.ProcessGroupSignaler, signal),
+  );
 });
 
 effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(

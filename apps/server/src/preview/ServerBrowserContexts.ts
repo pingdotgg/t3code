@@ -5,7 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { Browser, BrowserContext, CDPSession } from "playwright-core";
+import type { Browser, BrowserContext, BrowserType, CDPSession } from "playwright-core";
 
 import { sandboxDisabled } from "./PreviewBrowserHost.ts";
 
@@ -51,7 +51,7 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
   };
 };
 
-interface Options {
+export interface ServerBrowserContextsOptions {
   readonly profilesDir: string;
   readonly executable: () => Promise<string>;
   /**
@@ -68,6 +68,18 @@ interface Options {
   /** Closes the shared browser once it has held no context for this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
+  readonly browserType?: {
+    readonly launch: BrowserType["launch"];
+    readonly launchPersistentContext: BrowserType["launchPersistentContext"];
+    readonly connectOverCDP: (
+      endpointURL: string,
+      options?: { readonly isLocal?: boolean; readonly timeout?: number },
+    ) => Promise<Browser>;
+  };
+  readonly fs?: {
+    readonly mkdir: typeof NodeFSP.mkdir;
+    readonly rm: typeof NodeFSP.rm;
+  };
 }
 
 const UA_PLATFORMS: Partial<Record<NodeJS.Platform, string>> = {
@@ -85,7 +97,7 @@ const UA_SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
 
 const chromeToken = (major: string) => `Chrome/${major}.0.0.0`;
 
-const chromeUserAgent = (chrome: Options["chrome"]) => {
+const chromeUserAgent = (chrome: ServerBrowserContextsOptions["chrome"]) => {
   const major = /^\d+/.exec(chrome.version)?.[0];
   const system = UA_SYSTEMS[chrome.platform];
   return major && system
@@ -134,7 +146,7 @@ export const presentAsChrome = async (
 };
 
 export class ServerBrowserContexts {
-  private readonly options: Options;
+  private readonly options: ServerBrowserContextsOptions;
   private readonly contexts = new Map<string, Promise<BrowserContext>>();
   private readonly clearing = new Map<string, Promise<void>>();
   private browser: Promise<Browser> | undefined;
@@ -142,8 +154,16 @@ export class ServerBrowserContexts {
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private pendingSharedContexts = 0;
 
-  constructor(options: Options) {
+  constructor(options: ServerBrowserContextsOptions) {
     this.options = options;
+  }
+
+  private chromium() {
+    return this.options.browserType ?? loadPlaywright().chromium;
+  }
+
+  private fs() {
+    return this.options.fs ?? NodeFSP;
   }
 
   private async launchOptions() {
@@ -183,7 +203,7 @@ export class ServerBrowserContexts {
   private sharedBrowser() {
     if (!this.browser) {
       const launched = this.launchOptions().then(async ({ executable, ...options }) => {
-        const { chromium } = loadPlaywright();
+        const chromium = this.chromium();
         const browser = await this.launch(executable, (executablePath) =>
           chromium.launch({ ...options, executablePath }),
         );
@@ -268,9 +288,9 @@ export class ServerBrowserContexts {
       return this.sharedContext(contextOptions);
     }
     const directory = this.profileDirectory(profileId);
-    await NodeFSP.mkdir(directory, { recursive: true });
+    await this.fs().mkdir(directory, { recursive: true });
     const { executable, ...options } = await this.launchOptions();
-    const { chromium } = loadPlaywright();
+    const chromium = this.chromium();
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
         ...options,
@@ -304,7 +324,7 @@ export class ServerBrowserContexts {
   }
 
   async connectDesktopPage(endpoint: string) {
-    const { chromium } = loadPlaywright();
+    const chromium = this.chromium();
     // Only a same-machine desktop backend gets the browser channel, so uploads can pass file paths.
     const browser = await chromium.connectOverCDP(endpoint, { isLocal: true, timeout: 15_000 });
     const page = browser.contexts().flatMap((context) => context.pages())[0];
@@ -327,7 +347,7 @@ export class ServerBrowserContexts {
         const context = await pending.catch(() => undefined);
         await context?.close();
       }
-      await NodeFSP.rm(this.profileDirectory(profileId), { recursive: true, force: true });
+      await this.fs().rm(this.profileDirectory(profileId), { recursive: true, force: true });
     })();
     this.clearing.set(key, clearing);
     try {
