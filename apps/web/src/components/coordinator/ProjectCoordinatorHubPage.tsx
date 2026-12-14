@@ -208,7 +208,26 @@ export function ProjectCoordinatorHubPage(props: {
   const boardOpen = useCoordinatorHubStore((state) =>
     projectGroup ? (state.boardOpenByProjectKey[projectGroup.projectKey] ?? true) : true,
   );
+  const currentProjectKey = projectGroup?.projectKey ?? null;
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetProjectKey, setSheetProjectKey] = useState<string | null>(currentProjectKey);
+  if (sheetProjectKey !== currentProjectKey) {
+    setSheetProjectKey(currentProjectKey);
+    if (sheetOpen) setSheetOpen(false);
+  }
+  if (boardFits && sheetOpen) {
+    setSheetOpen(false);
+  }
   const boardDocked = boardOpen && boardFits;
+  const openRightBoard = () => {
+    if (boardFits) {
+      if (projectGroup) {
+        useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
+      }
+    } else {
+      setSheetOpen(true);
+    }
+  };
   const storedBoardScope = useCoordinatorHubStore((state) =>
     projectGroup ? (state.boardScopeByProjectKey[projectGroup.projectKey] ?? null) : null,
   );
@@ -535,9 +554,7 @@ export function ProjectCoordinatorHubPage(props: {
   };
 
   const handleInspectBubbledThread = (threadRef: ScopedThreadRef) => {
-    if (projectGroup) {
-      useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
-    }
+    openRightBoard();
     setRightPaneMode({ kind: "thread", workerRef: threadRef });
   };
 
@@ -586,9 +603,7 @@ export function ProjectCoordinatorHubPage(props: {
       ownEnvironmentsById.get(envId)?.connected === true ||
       (coordinatorRef !== null && linkedEnvironmentLabels.has(envId))
     ) {
-      if (projectGroup) {
-        useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
-      }
+      openRightBoard();
       setRightPaneMode({
         kind: "thread",
         workerRef: ref,
@@ -603,9 +618,7 @@ export function ProjectCoordinatorHubPage(props: {
     if (item.filePath === null) return;
     const itemEnvId = item.environmentId ?? targetEnvironmentId;
     if (itemEnvId !== null && resolveFilePreviewTarget(itemEnvId) !== null) {
-      if (projectGroup) {
-        useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
-      }
+      openRightBoard();
       setRightPaneMode({
         kind: "file",
         environmentId: itemEnvId,
@@ -755,9 +768,7 @@ export function ProjectCoordinatorHubPage(props: {
       ? {
           hostRef: coordinatorRef,
           openToolDiff: () => {
-            if (projectGroup) {
-              useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
-            }
+            openRightBoard();
             setRightPaneMode({ kind: "diff", workerRef: coordinatorRef });
           },
           runShellCommand: NO_OP_RUN_SHELL,
@@ -1026,13 +1037,7 @@ export function ProjectCoordinatorHubPage(props: {
             {!boardDocked ? (
               <SharedTooltipTrigger
                 render={
-                  <Button
-                    size="xs-pill"
-                    variant="outline"
-                    onClick={() =>
-                      useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true)
-                    }
-                  >
+                  <Button size="xs-pill" variant="outline" onClick={openRightBoard}>
                     {visibleGroups.needs_attention.length > 0 ? (
                       <span aria-hidden className="size-1.5 rounded-full bg-warning" />
                     ) : visibleGroups.running.length > 0 ? (
@@ -1062,14 +1067,16 @@ export function ProjectCoordinatorHubPage(props: {
           <>
             {showSoftModeStrip ? (
               <div className="mx-3 mb-1.5 flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-warning/25 bg-warning/6 px-3 py-1.5 text-xs text-warning-foreground sm:mx-5">
-                <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0" />
-                <span className="min-w-0 flex-1 text-2xs leading-relaxed">
-                  <T>
-                    Soft mode: add an Antigravity Coordinator instance in Providers and run the
-                    read-only hook installer for hard isolation.
-                  </T>
-                </span>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex min-w-[14rem] flex-1 items-start gap-2">
+                  <ShieldAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 text-2xs leading-relaxed">
+                    <T>
+                      Soft mode: add an Antigravity Coordinator instance in Providers and run the
+                      read-only hook installer for hard isolation.
+                    </T>
+                  </span>
+                </div>
+                <div className="ml-auto flex shrink-0 items-center gap-1">
                   <Button
                     size="micro"
                     variant="ghost-warning"
@@ -1411,11 +1418,9 @@ export function ProjectCoordinatorHubPage(props: {
 
       {!boardFits ? (
         <RightPanelSheet
-          open={boardOpen}
+          open={sheetOpen}
           animationDurationMs={panelAnimationDurationMs}
-          onClose={() =>
-            useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, false)
-          }
+          onClose={() => setSheetOpen(false)}
         >
           <CoordinatorKanbanWall
             electron={isElectron}
@@ -1447,9 +1452,7 @@ export function ProjectCoordinatorHubPage(props: {
             }
             onModeChange={setRightPaneMode}
             onBackFromDrillIn={handleBackFromDrillIn}
-            onCollapse={() =>
-              useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, false)
-            }
+            onCollapse={() => setSheetOpen(false)}
             onOpenMainView={openThreadInMainView}
             onStopWorker={(card) => void handleStopWorker(card)}
             resolveFilePreviewTarget={resolveFilePreviewTarget}

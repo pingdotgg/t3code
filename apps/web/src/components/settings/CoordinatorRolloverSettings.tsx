@@ -84,7 +84,7 @@ export function CoordinatorRolloverSettingsSection() {
         `${rollover.summaryModelSelection.instanceId}: ${rollover.summaryModelSelection.model}`);
 
   return (
-    <SettingsSection id="coordinator-rollover" title={gt`Coordinator rolling sessions`}>
+    <SettingsSection id="coordinator-rollover-section" title={gt`Coordinator rolling sessions`}>
       <SettingsRow
         serverScoped
         settingKeys={["coordinatorRollover"]}

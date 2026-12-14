@@ -205,6 +205,7 @@ function EmbeddedLibraryFileView(props: {
             effectiveRelativePath !== null && pendingPath === effectiveRelativePath
           }
           workspaceMutationId={null}
+          defaultExplorerOpen={false}
         />
       </Suspense>
     </FileMetadataThreadProvider>
@@ -641,7 +642,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                     <ArrowLeftIcon aria-hidden />
                     <span
                       className={cn(
-                        "hidden @min-[28rem]/board:inline",
+                        "hidden @min-[24rem]/board:inline",
                         applyWcoHeaderReserve && "wco:hidden",
                       )}
                     >
