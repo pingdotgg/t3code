@@ -59,6 +59,7 @@ export class GitHubGraphQlTarget extends Context.Service<
   {
     readonly host: string;
     readonly operation: string;
+    readonly onResponseDate?: (time: number) => void;
     /** Overrides `SourceControlRateLimit.Interactive` for this one call. */
     readonly allowReserve?: boolean | undefined;
     /** A longer answer fails as a `GitHubApiResponseError`. Defaults to 8 MB. */
@@ -119,7 +120,7 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
             "github.kind": "graphql",
             "github.graphql.query_hash": queryHash(request.query),
           });
-          return yield* policy.request(
+          const response = yield* policy.request(
             {
               host,
               operation: target.operation,
@@ -184,6 +185,11 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                 ),
               ),
           );
+          if (target.onResponseDate) {
+            const date = Date.parse(response.headers.date ?? "");
+            if (Number.isFinite(date)) target.onResponseDate(date);
+          }
+          return response;
         }),
         subscribe: () => Stream.die(new Error("GitHub GraphQL has no subscriptions.")),
       });
