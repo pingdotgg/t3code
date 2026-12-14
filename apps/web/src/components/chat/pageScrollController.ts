@@ -212,7 +212,7 @@ export function createPageScrollController({
 
   const scrollBy = (container: PageScrollContainer, deltaY: number) => {
     const fromScrollTop =
-      state.discreteAnimationFrame !== 0 && state.discreteTarget?.container === container
+      state.discreteTarget?.container === container
         ? state.discreteTarget.scrollTop
         : container.scrollTop;
     cancelDiscreteAnimation();
