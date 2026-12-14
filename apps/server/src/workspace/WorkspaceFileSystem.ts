@@ -420,7 +420,8 @@ async function writeExisting(
 ) {
   // Recheck after taking the lease. The preceding save may have changed the file.
   const stat = await handle.stat({ bigint: true });
-  const input = request.exchange?.update ?? request.exchange ?? request;
+  const input =
+    request.exchange?.whenIdle ?? request.exchange?.update ?? request.exchange ?? request;
   if (!input.repair && input.expectedContentSha256 === undefined) {
     const keepsBom = !input.contents.startsWith(UTF8_BOM) && (await startsWithUtf8Bom(filePath));
     if (!(await stillNamesFile(requestedPath, filePath, stat))) return false;
@@ -1258,6 +1259,13 @@ export const make = Effect.gen(function* () {
         cause,
       });
     const requestedPath = path.resolve(input.cwd, input.relativePath);
+    const conditional =
+      input.exchange !== undefined ||
+      input.repair !== undefined ||
+      input.expectedContentSha256 !== undefined;
+    if (input.exchange?.whenIdle && !canReplace) {
+      return yield* new WorkspaceFileBusyError({ resolvedPath: realTargetPath });
+    }
     const checkedWrite = Effect.fnUntraced(function* (
       write: (
         checkCheckout?: () => Promise<boolean>,
@@ -1266,7 +1274,7 @@ export const make = Effect.gen(function* () {
       // Run the last activity check after the file and checkout leases. The
       // reservation keeps a new turn from starting until native I/O finishes.
       const commit = (current?: () => Promise<boolean>) =>
-        input.exchange && canReplace
+        conditional && canReplace
           ? Effect.scoped(
               Effect.gen(function* () {
                 if (
@@ -1297,7 +1305,14 @@ export const make = Effect.gen(function* () {
             : expected.repository !== actual.repository || expected.branch !== actual.branch
         )
           return;
-        return yield* commit(checkout.current);
+        // The checkout can also change during native I/O, including after the swap.
+        let changed = false;
+        const saved = yield* commit(async () => {
+          const current = await checkout.current();
+          if (!current) changed = true;
+          return current;
+        });
+        return changed ? undefined : saved;
       });
       return yield* tree ? withGitCheckoutLease(tree.root, guarded) : guarded;
     });
@@ -1319,10 +1334,6 @@ export const make = Effect.gen(function* () {
       yield* workspaceEntries.refresh(input.cwd);
       return;
     }
-    const conditional =
-      input.exchange !== undefined ||
-      input.repair !== undefined ||
-      input.expectedContentSha256 !== undefined;
     if (conditional) yield* assertReadable(input, realTargetPath);
     if (
       !conditional &&
@@ -1403,7 +1414,12 @@ export const make = Effect.gen(function* () {
       (handle) =>
         handle ? Effect.tryPromise({ try: () => handle.close(), catch: writeError }) : Effect.void,
     );
-    if (!saved) return yield* new WorkspaceFileChangedError({ resolvedPath: realTargetPath });
+    if (!saved) {
+      return yield* new WorkspaceFileChangedError({
+        resolvedPath: realTargetPath,
+        checkoutChanged: saved === undefined,
+      });
+    }
   });
 
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(

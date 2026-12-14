@@ -8,8 +8,10 @@ final class FilesTests: XCTestCase {
         let machine = UUID().uuidString
         let id = FileEdits.Key(environment: machine, cwd: "/shared", path: "a").machine
         defer { UserDefaults.standard.removeObject(forKey: "fileReplacement/" + id) }
-        let write: JSON = ["cwd": "/shared", "relativePath": "app/a", "exchange": ["contents": "replacement", "expectedContentSha256": "hash"]]
-        let repair: JSON = ["cwd": "/shared", "relativePath": "app/a", "exchange": ["repair": ["contents": "repair", "expectedBytesSha256": "hash"]]]
+        let write: JSON = ["cwd": "/shared", "relativePath": "app/a",
+                           "exchange": ["checkout": "plain", "whenIdle": ["contents": "replacement", "expectedContentSha256": "hash"]]]
+        let repair: JSON = ["cwd": "/shared", "relativePath": "app/a",
+                            "exchange": ["checkout": "plain", "whenIdle": ["repair": ["contents": "repair", "expectedBytesSha256": "hash"]]]]
         let copy: JSON = ["cwd": "/shared", "relativePath": "app/b", "create": ["contents": "copy"]]
         let once = FileEdits.Key(environment: machine, cwd: "/shared", path: "app/a")
         XCTAssertNoThrow(try FileEdits.checkWrite(write, environment: machine, savingOnce: once))
@@ -263,18 +265,18 @@ final class FilesTests: XCTestCase {
         let bytes = Data([0xef, 0xbb, 0xbf, 65, 0xf0, 66])
         var response: JSON = [
             "contents": "", "byteLength": 6, "truncated": false, "readOnly": true,
-            "supportsFileExchange": true, "supportsCreateOnly": true,
+            "supportsFileExchange": true, "supportsGuardedFileExchange": true, "checkout": "plain", "supportsCreateOnly": true,
             "invalidUtf8Base64": .string(bytes.base64EncodedString()),
         ]
         XCTAssertThrowsError(try WorkspaceDocument(response)) { XCTAssertTrue($0 is DamagedFile) }
         let damage = try DamagedFile(response)
         XCTAssertEqual(damage.bytes, bytes)
         XCTAssertEqual(damage.preview, "A�B")
-        let draft = FileEdits.Draft(original: "before", text: "A�B")
+        let draft = FileEdits.Draft(original: "before", text: "A�B", checkout: .plain)
         let payload = damage.replacement(draft, cwd: "/repo", path: "file")
         XCTAssertEqual(payload["contents"], .null)
-        XCTAssertEqual(payload["exchange"]["repair"]["contents"].string, draft.text)
-        XCTAssertEqual(payload["exchange"]["repair"]["expectedBytesSha256"],
+        XCTAssertEqual(payload["exchange"]["whenIdle"]["repair"]["contents"].string, draft.text)
+        XCTAssertEqual(payload["exchange"]["whenIdle"]["repair"]["expectedBytesSha256"],
                        "24a291c9ebab9ed3b11c62b575c9383a8d1a5522efac5a6affcdb58c7b3d491b")
         let repaired = WorkspaceDocument(saved: draft.text, using: damage.writes)
         XCTAssertTrue(repaired.writes.createOnly)

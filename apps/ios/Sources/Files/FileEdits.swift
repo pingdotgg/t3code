@@ -98,15 +98,16 @@ actor FileEdits {
         guard create == nil || payload.object?["exchange"] == nil else { throw OriginalProtected() }
         let request = create ?? payload["exchange"]
         let update: JSON
-        if let checkout = request.object?["checkout"] {
-            guard FileCheckout(checkout) != .unavailable, request.object?["contents"] == nil,
-                  request.object?["expectedContentSha256"] == nil, request.object?["repair"] == nil
-            else { throw OriginalProtected() }
-            update = request["update"]
-        } else {
+        if create != nil && request.object?["checkout"] == nil {
             update = request
+        } else {
+            guard FileCheckout(request["checkout"]) != .unavailable, request.object?["contents"] == nil,
+                  request.object?["expectedContentSha256"] == nil, request.object?["repair"] == nil,
+                  request.object?[create == nil ? "update" : "whenIdle"] == nil else { throw OriginalProtected() }
+            update = request[create == nil ? "whenIdle" : "update"]
         }
-        guard update.object?["checkout"] == nil, update.object?["update"] == nil else { throw OriginalProtected() }
+        guard update.object?["checkout"] == nil, update.object?["update"] == nil,
+              update.object?["whenIdle"] == nil else { throw OriginalProtected() }
         if create != nil {
             guard update["contents"].string != nil, update.object?["repair"] == nil,
                   update.object?["expectedContentSha256"] == nil else { throw OriginalProtected() }
@@ -215,8 +216,7 @@ actor FileEdits {
         func matches(_ original: String) -> Bool { baseline == digest(original) }
 
         func exchange(_ update: JSON) -> JSON {
-            guard let checkout else { return update }
-            return ["checkout": checkout.json, "update": update]
+            ["checkout": checkout?.json ?? .null, "whenIdle": update]
         }
 
         mutating func merge(_ merged: String, against original: String) {

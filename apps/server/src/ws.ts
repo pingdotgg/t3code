@@ -4044,6 +4044,11 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.projectsReadFile]: (input) =>
           workspaceFileSystem.readFile(input).pipe(
+            Effect.map((file) =>
+              file.supportsFileExchange && file.checkout && file.checkout !== "unavailable"
+                ? { ...file, supportsGuardedFileExchange: true }
+                : file,
+            ),
             Effect.mapError(
               (cause) =>
                 new ProjectReadFileError({

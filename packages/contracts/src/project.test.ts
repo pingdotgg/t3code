@@ -76,7 +76,13 @@ describe("checked file writes", () => {
     expect(() => Schema.decodeUnknownSync(legacyCopy)(encodedGuardedCopy)).toThrow();
     const guarded = { ...path, exchange: { checkout, update: exchange } };
     expect(encodeProjectWriteFileInput(decodeProjectWriteFileInput(guarded))).toEqual(guarded);
+    const idle = { ...path, exchange: { checkout, whenIdle: exchange } };
+    const encodedIdle = encodeProjectWriteFileInput(decodeProjectWriteFileInput(idle));
+    expect(encodedIdle).toEqual(idle);
+    const legacyExchange = Schema.Struct({ exchange: Schema.Struct({ update: Schema.Unknown }) });
+    expect(() => Schema.decodeUnknownSync(legacyExchange)(encodedIdle)).toThrow();
     for (const mixed of [
+      { ...path, exchange: { ...idle.exchange, update: exchange } },
       { ...path, create: { ...create, checkout } },
       { ...path, exchange: { ...exchange, checkout } },
       { ...path, exchange: { ...guarded.exchange, ...exchange } },

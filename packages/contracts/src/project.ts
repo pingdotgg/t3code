@@ -522,6 +522,8 @@ export const ProjectReadFileResult = Schema.Struct({
   supportsConditionalWrite: Schema.optional(Schema.Boolean),
   // This file is eligible for a checked exchange. The write rechecks before publishing.
   supportsFileExchange: Schema.optional(Schema.Boolean),
+  // An atomic exchange alone cannot prevent an edit during an agent turn.
+  supportsGuardedFileExchange: Schema.optional(Schema.Boolean),
   checkout: Schema.optional(Schema.Union([FileCheckout, Schema.Literal("unavailable")])),
   supportsCreateOnly: Schema.optional(Schema.Boolean),
   // Compare with the first subscription value to catch saves between reading and watching.
@@ -606,6 +608,7 @@ const FileExchange = Schema.Union([
     repair: Schema.optionalKey(Schema.Never),
     checkout: Schema.optionalKey(Schema.Never),
     update: Schema.optionalKey(Schema.Never),
+    whenIdle: Schema.optionalKey(Schema.Never),
   }),
   Schema.Struct({
     repair: FileRepair,
@@ -613,6 +616,7 @@ const FileExchange = Schema.Union([
     expectedContentSha256: Schema.optionalKey(Schema.Never),
     checkout: Schema.optionalKey(Schema.Never),
     update: Schema.optionalKey(Schema.Never),
+    whenIdle: Schema.optionalKey(Schema.Never),
   }),
 ]);
 
@@ -670,6 +674,16 @@ export const ProjectWriteFileInput = Schema.Union([
         // Nest the update so an older host cannot ignore the checkout and still write.
         checkout: FileCheckout,
         update: FileExchange,
+        whenIdle: Schema.optionalKey(Schema.Never),
+        repair: Schema.optionalKey(Schema.Never),
+        contents: Schema.optionalKey(Schema.Never),
+        expectedContentSha256: Schema.optionalKey(Schema.Never),
+      }),
+      Schema.Struct({
+        // A reconnect can reach an older host after a successful read. It must reject this write.
+        checkout: FileCheckout,
+        whenIdle: FileExchange,
+        update: Schema.optionalKey(Schema.Never),
         repair: Schema.optionalKey(Schema.Never),
         contents: Schema.optionalKey(Schema.Never),
         expectedContentSha256: Schema.optionalKey(Schema.Never),

@@ -790,7 +790,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const edit = {
             cwd,
             relativePath,
-            exchange: { checkout, update: { contents, expectedContentSha256 } },
+            exchange: { checkout, whenIdle: { contents, expectedContentSha256 } },
           };
           const save = files.writeFile(edit, () => Effect.succeed(true));
           const copy = files.writeFile({
@@ -805,13 +805,18 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             checkoutChanged: true,
           });
           expect(yield* fs.exists(`${cwd}/nested/copy`)).toBe(false);
-          expect((yield* save.pipe(Effect.flip))._tag).toBe("WorkspaceFileChangedError");
+          expect(yield* save.pipe(Effect.flip)).toMatchObject({
+            _tag: "WorkspaceFileChangedError",
+            checkoutChanged: true,
+          });
           expect(yield* fs.readFileString(`${cwd}/${relativePath}`)).toBe("original");
           yield* git("-C", "nested", "switch", "work");
           const starting = yield* withTurnStartReservation(fs, yield* Path.Path, cwd, save).pipe(
             Effect.flip,
           );
           expect(starting._tag).toBe("WorkspaceFileBusyError");
+          const unsupported = yield* files.writeFile(edit).pipe(Effect.flip);
+          expect(unsupported._tag).toBe("WorkspaceFileBusyError");
           const busy = yield* files.writeFile(edit, () => Effect.succeed(false)).pipe(Effect.flip);
           expect(busy._tag).toBe("WorkspaceFileBusyError");
           expect(yield* fs.readFileString(`${cwd}/${relativePath}`)).toBe("original");

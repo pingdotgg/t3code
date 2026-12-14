@@ -3,13 +3,16 @@ import UIKit
 // A repair and a normal save both keep the host's byte order mark and write capabilities.
 struct FileWriteOptions: Sendable {
     let exchange: Bool
+    let needsHostUpdate: Bool
     let createOnly: Bool
     let checkout: FileCheckout?
     fileprivate(set) var hasBOM: Bool
 
     init(_ json: JSON, hasBOM: Bool) {
-        exchange = json["supportsFileExchange"] == true
         checkout = json.object?["checkout"].map(FileCheckout.init)
+        let canSwap = json["supportsFileExchange"] == true
+        needsHostUpdate = canSwap && json["supportsGuardedFileExchange"] == .null && checkout != .unavailable
+        exchange = canSwap && json["supportsGuardedFileExchange"] == true && checkout != nil && checkout != .unavailable
         createOnly = json["supportsCreateOnly"] == true && checkout != .unavailable
         self.hasBOM = hasBOM
     }
@@ -1046,7 +1049,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let current = savePolicy
         let heading = String(localized: "Save Options")
         if copyOnly {
-            return .init(heading, [.init(String(localized: "This server can’t safely replace this file. Save a copy instead."), symbol: "lock")])
+            let message = document?.writes.needsHostUpdate == true
+                ? String(localized: "Update the host to check for agent work before replacing this file. You can still save a copy.")
+                : String(localized: "This server can’t safely replace this file. Save a copy instead.")
+            return .init(heading, [.init(message, symbol: "lock")])
         }
         if current == .unsupported {
             return .init(heading, [.init(String(localized: "The app cannot match this path to a project. Save a separate copy."), symbol: "lock")])
@@ -2244,7 +2250,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             return
         }
         let title = document == nil ? String(localized: "Keep your edits") : String(localized: "Keep the original")
-        confirm(draft, from: page, question: reason ?? title, warning: nil,
+        let upgrade = (damage?.writes ?? document?.writes)?.needsHostUpdate == true
+            ? String(localized: "Update the host to check for agent work before replacing this file. You can still save a copy.") : nil
+        confirm(draft, from: page, question: reason ?? title, warning: upgrade,
                 action: nil, damage: damage, offerCopy: true)
     }
 
@@ -2474,6 +2482,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             operation = .idle
             if expected != nil { cleanupBlocked(nil) }
             else if let edit { reviewDamage(damage, draft: edit) }
+        } catch let error as RPCError where error.detail["failure"] == "checkout_changed" {
+            operation = .idle
+            updateControls()
+            showNotice(String(localized: "Couldn’t verify this checkout. Your edits are still here."), action: UIAction(
+                title: String(localized: "Check again"), image: UIImage(systemName: "arrow.clockwise")
+            ) { [weak self] _ in self?.checkForChanges() })
         } catch let error as RPCError where error.detail["failure"] == "checkout_busy" {
             operation = .idle
             updateControls()

@@ -73,24 +73,27 @@ final class InlineEditorTests: XCTestCase {
     func testConditionalWriteUsesExactOriginalBytesAndRefusesStalePreflight() throws {
         let original = try WorkspaceDocument([
             "contents": "café", "byteLength": 8, "truncated": false, "supportsFileExchange": true,
+            "supportsGuardedFileExchange": true, "checkout": "plain",
         ])
         XCTAssertEqual(original.bytes, Data("\u{feff}café".utf8))
-        let draft = FileEdits.Draft(original: original.text, text: "new contents")
+        let draft = FileEdits.Draft(original: original.text, text: "new contents", checkout: .plain)
         guard case .write(let payload) = original.save(draft, cwd: "/project", path: "main.swift") else {
             return XCTFail("Unchanged original should allow the write")
         }
-        XCTAssertEqual(payload["exchange"]["contents"], "new contents")
-        XCTAssertEqual(payload["exchange"]["expectedContentSha256"],
+        XCTAssertEqual(payload["exchange"]["whenIdle"]["contents"], "new contents")
+        XCTAssertEqual(payload["exchange"]["whenIdle"]["expectedContentSha256"],
                        "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e")
 
         guard case .protected = original.save(draft, cwd: "/project", path: "main.swift", agentWorking: true) else {
             return XCTFail("An earlier approval must not permit a write while an agent is working")
         }
-        let older = try WorkspaceDocument(["contents": "café", "byteLength": 5, "truncated": false, "supportsConditionalWrite": true])
+        let older = try WorkspaceDocument([
+            "contents": "café", "byteLength": 5, "truncated": false, "supportsFileExchange": true, "checkout": "plain",
+        ])
         guard case .protected = older.save(draft, cwd: "/project", path: "main.swift") else {
-            return XCTFail("A digest check alone cannot protect a simultaneous edit")
+            return XCTFail("An exchange alone cannot protect work that started after the phone checked")
         }
-        let changed = try WorkspaceDocument(["contents": "cafe\u{301}", "byteLength": 6, "truncated": false])
+        let changed = try WorkspaceDocument(["contents": "cafe\u{301}", "byteLength": 6, "truncated": false, "checkout": "plain"])
         guard case .review = changed.save(draft, cwd: "/project", path: "main.swift") else {
             return XCTFail("A normalized spelling is still a different file")
         }
@@ -107,6 +110,7 @@ final class InlineEditorTests: XCTestCase {
         func file(_ branch: String, _ text: String) throws -> WorkspaceDocument {
             try WorkspaceDocument([
                 "contents": .string(text), "byteLength": 3, "truncated": false, "supportsFileExchange": true,
+                "supportsGuardedFileExchange": true,
                 "checkout": ["repository": .string(repo), "branch": .string(branch)], "supportsCreateOnly": true,
             ])
         }
@@ -119,7 +123,7 @@ final class InlineEditorTests: XCTestCase {
             return XCTFail("Restoring the original branch should allow a retry")
         }
         XCTAssertEqual(payload["exchange"]["checkout"]["branch"], "work")
-        XCTAssertEqual(payload["exchange"]["update"]["contents"], "new")
+        XCTAssertEqual(payload["exchange"]["whenIdle"]["contents"], "new")
         let copy = try XCTUnwrap(other.writes.copy(recovered, cwd: "/repo", path: "copy.txt"))
         XCTAssertEqual(copy["create"]["checkout"]["branch"], "other")
         XCTAssertEqual(copy["create"]["update"]["contents"], "new")
@@ -153,8 +157,9 @@ final class InlineEditorTests: XCTestCase {
     func testTypingDuringSaveSurvivesConfirmationAndUsesTheNewBaseline() throws {
         let saved = try WorkspaceDocument([
             "contents": "sent", "byteLength": 7, "truncated": false, "supportsFileExchange": true,
+            "supportsGuardedFileExchange": true, "checkout": "plain",
         ])
-        var draft = FileEdits.Draft(original: "before", text: "sent")
+        var draft = FileEdits.Draft(original: "before", text: "sent", checkout: .plain)
         _ = try draft.keepBackup(Data("before".utf8), repairing: false)
         draft.text = "sent and still typing"
         draft.confirm(saved, keepingCopies: false)
@@ -165,7 +170,7 @@ final class InlineEditorTests: XCTestCase {
         guard case .write(let next) = saved.save(draft, cwd: "/project", path: "main.swift") else {
             return XCTFail("The next save should compare against the version the host accepted")
         }
-        XCTAssertEqual(next["exchange"]["contents"], "sent and still typing")
+        XCTAssertEqual(next["exchange"]["whenIdle"]["contents"], "sent and still typing")
         draft.text = "sent"
         XCTAssertFalse(draft.needsRecovery(against: saved))
     }
