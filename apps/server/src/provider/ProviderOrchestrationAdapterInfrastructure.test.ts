@@ -36,7 +36,7 @@ it.effect("subagent threads stored under a legacy id keep it when re-derived", (
         `;
       }),
     ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
-    const ids = yield* IdAllocator.IdAllocatorV2.pipe(
+    const ids = yield* IdAllocator.IdAllocator.pipe(
       Effect.provide(
         layerIdAllocator.pipe(
           Layer.provide(Layer.merge(layerStored, NodeCrypto.layerSecureRandom)),

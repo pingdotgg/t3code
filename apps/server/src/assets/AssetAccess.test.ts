@@ -31,7 +31,7 @@ import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -144,7 +144,7 @@ const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = 
 const layerTest = Layer.mergeAll(
   NodeHttpPlatform.layer,
   gitHubMediaDriver(() => new Response(null, { status: 404 })),
-  Layer.mock(Orchestrator.OrchestratorV2)({
+  Layer.mock(Orchestrator.Orchestrator)({
     getTurnItem: ({ itemId }) =>
       Effect.succeed(
         itemId === screenshotItem.id

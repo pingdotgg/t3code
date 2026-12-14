@@ -1,4 +1,4 @@
-import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
+import type { OrchestrationHistoricalMessage } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
   ChatAttachment,
@@ -6,20 +6,20 @@ import {
   MessageId,
   ModelSelection,
   NodeId,
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2PendingBackgroundTask,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2PlanArtifact,
-  OrchestrationV2ProviderCapabilities,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
+  OrchestrationAppThread,
+  OrchestrationConversationMessage,
+  OrchestrationExecutionNode,
+  OrchestrationPendingBackgroundTask,
+  OrchestrationProviderSession,
+  OrchestrationPlanArtifact,
+  OrchestrationProviderCapabilities,
+  OrchestrationProviderFailure,
+  OrchestrationProviderRetry,
+  OrchestrationProviderThread,
+  OrchestrationProviderTurn,
+  OrchestrationRuntimeRequest,
+  OrchestrationSubagent,
+  OrchestrationTurnItem,
   ProviderApprovalDecision,
   ProviderInteractionMode,
   ProviderDriverKind,
@@ -81,10 +81,10 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   messageId: MessageId,
   text: Schema.String,
   attachments: Schema.Array(ChatAttachment),
-  createdBy: OrchestrationV2ConversationMessage.fields.createdBy,
-  creationSource: OrchestrationV2ConversationMessage.fields.creationSource,
-  scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
-  senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
+  createdBy: OrchestrationConversationMessage.fields.createdBy,
+  creationSource: OrchestrationConversationMessage.fields.creationSource,
+  scheduledTaskId: OrchestrationConversationMessage.fields.scheduledTaskId,
+  senderThreadId: OrchestrationConversationMessage.fields.senderThreadId,
   /** Pending steers included in this prompt, in delivery order. */
   carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
 });
@@ -104,18 +104,18 @@ export const ProviderAdapterEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("app_thread.created"),
     driver: ProviderDriverKind,
-    appThread: OrchestrationV2AppThread,
+    appThread: OrchestrationAppThread,
     createOnly: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("provider_session.updated"),
     driver: ProviderDriverKind,
-    providerSession: OrchestrationV2ProviderSession,
+    providerSession: OrchestrationProviderSession,
   }),
   Schema.Struct({
     type: Schema.Literal("provider_thread.updated"),
     driver: ProviderDriverKind,
-    providerThread: OrchestrationV2ProviderThread,
+    providerThread: OrchestrationProviderThread,
     /** Work remaining at this point in the event stream, including native continuations. */
     pendingBackgroundWork: Schema.optional(Schema.Boolean),
     /** Persist idle background snapshots before a run subscriber exists. */
@@ -137,29 +137,29 @@ export const ProviderAdapterEvent = Schema.Union([
     type: Schema.Literal("provider_turn.updated"),
     driver: ProviderDriverKind,
     threadId: Schema.optional(ThreadId),
-    providerTurn: OrchestrationV2ProviderTurn,
+    providerTurn: OrchestrationProviderTurn,
     /** Questions and approvals the adapter keeps open after this turn ends. */
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
   Schema.Struct({
     type: Schema.Literal("node.updated"),
     driver: ProviderDriverKind,
-    node: OrchestrationV2ExecutionNode,
+    node: OrchestrationExecutionNode,
   }),
   Schema.Struct({
     type: Schema.Literal("subagent.updated"),
     driver: ProviderDriverKind,
-    subagent: OrchestrationV2Subagent,
+    subagent: OrchestrationSubagent,
   }),
   Schema.Struct({
     type: Schema.Literal("message.updated"),
     driver: ProviderDriverKind,
-    message: OrchestrationV2ConversationMessage,
+    message: OrchestrationConversationMessage,
   }),
   Schema.Struct({
     type: Schema.Literal("turn_item.updated"),
     driver: ProviderDriverKind,
-    turnItem: OrchestrationV2TurnItem,
+    turnItem: OrchestrationTurnItem,
     /** Persist recovered activity independently of a run subscription. */
     sessionScoped: Schema.optional(Schema.Boolean),
   }),
@@ -188,7 +188,7 @@ export const ProviderAdapterEvent = Schema.Union([
     driver: ProviderDriverKind,
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
-    tasks: Schema.Array(OrchestrationV2PendingBackgroundTask),
+    tasks: Schema.Array(OrchestrationPendingBackgroundTask),
   }),
   /** Unpersisted deltas go only to clients showing the row; final output arrives in turn_item.updated. */
   Schema.Struct({
@@ -212,12 +212,12 @@ export const ProviderAdapterEvent = Schema.Union([
     type: Schema.Literal("runtime_request.updated"),
     driver: ProviderDriverKind,
     threadId: Schema.optional(ThreadId),
-    runtimeRequest: OrchestrationV2RuntimeRequest,
+    runtimeRequest: OrchestrationRuntimeRequest,
   }),
   Schema.Struct({
     type: Schema.Literal("plan.updated"),
     driver: ProviderDriverKind,
-    plan: OrchestrationV2PlanArtifact,
+    plan: OrchestrationPlanArtifact,
   }),
   /** Ends a root turn. The server ends its stored provider turn too; no terminal provider_turn.updated is needed. */
   Schema.Struct({
@@ -244,8 +244,8 @@ export const ProviderAdapterEvent = Schema.Union([
     /** The row the failure lands on; defaults to the turn's `terminal-failure` row. */
     failureItemId: Schema.optional(TurnItemId),
     status: Schema.Literal("failed"),
-    failure: OrchestrationV2ProviderFailure,
-    retry: Schema.optional(OrchestrationV2ProviderRetry),
+    failure: OrchestrationProviderFailure,
+    retry: Schema.optional(OrchestrationProviderRetry),
     retryStartedAt: Schema.optional(Schema.DateTimeUtc),
     threadDisposition: Schema.Literals(["reusable", "broken"]),
     /** The provider dropped this turn's request before persisting it to native history. */
@@ -580,7 +580,7 @@ export interface ProviderAdapterOpenSessionInput {
   readonly promptSuggestions?: Effect.Effect<boolean>;
   /** Labs flag, read live: compact a thread's context beside the turn, where the provider can. */
   readonly backgroundCompaction?: Effect.Effect<boolean>;
-  readonly resumeFromSession?: OrchestrationV2ProviderSession;
+  readonly resumeFromSession?: OrchestrationProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
 }
@@ -591,13 +591,13 @@ export interface ProviderAdapterEnsureThreadInput {
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly providerSessionId?: ProviderSessionId;
-  readonly existingProviderThread?: OrchestrationV2ProviderThread;
+  readonly existingProviderThread?: OrchestrationProviderThread;
   readonly forceNewNativeThread?: boolean;
 }
 
 export interface ProviderAdapterTurnInput {
   readonly agentFeedback?: AgentFeedbackMode;
-  readonly appThread: OrchestrationV2AppThread;
+  readonly appThread: OrchestrationAppThread;
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly runOrdinal: number;
@@ -607,7 +607,7 @@ export interface ProviderAdapterTurnInput {
   readonly resume?: true;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;
-  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly providerThread: OrchestrationProviderThread;
   readonly message: ProviderAdapterTurnMessage;
   /** Leading characters of `message.text` that are inline handoff context, not the user's words. */
   readonly inlineContextLength?: number;
@@ -645,7 +645,7 @@ export function resumeTurnInput(input: ProviderAdapterResumeTurnInput): Provider
 export interface ProviderAdapterSteerInput {
   readonly threadId: ThreadId;
   readonly runId: RunId;
-  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly providerThread: OrchestrationProviderThread;
   readonly providerTurnId: ProviderTurnId;
   readonly message: ProviderAdapterTurnMessage;
   /** The selection sent with the message when it differs from the running turn's. */
@@ -655,7 +655,7 @@ export interface ProviderAdapterSteerInput {
 }
 
 export interface ProviderAdapterInterruptInput {
-  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly providerThread: OrchestrationProviderThread;
   readonly providerTurnId: ProviderTurnId;
   readonly requestRuntimeRestart?: boolean;
 }
@@ -668,16 +668,16 @@ export interface ProviderAdapterRuntimeRequestResponseInput {
 }
 
 export interface ProviderAdapterThreadSnapshot {
-  readonly providerThread: OrchestrationV2ProviderThread;
-  readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly providerThread: OrchestrationProviderThread;
+  readonly messages: ReadonlyArray<OrchestrationConversationMessage>;
   /** Ids in `messages` that hold the agent's reasoning, not its reply. */
-  readonly reasoningMessageIds?: ReadonlyArray<OrchestrationV2ConversationMessage["id"]>;
-  readonly runtimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest>;
+  readonly reasoningMessageIds?: ReadonlyArray<OrchestrationConversationMessage["id"]>;
+  readonly runtimeRequests: ReadonlyArray<OrchestrationRuntimeRequest>;
   readonly providerPayload?: unknown;
 }
 
 export interface ProviderAdapterReadThreadSnapshotInput {
-  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly providerThread: OrchestrationProviderThread;
 }
 
 export type ProviderAdapterRollbackTarget =
@@ -690,22 +690,22 @@ export type ProviderAdapterRollbackTarget =
       readonly type: "provider_turn";
       readonly checkpointId: CheckpointId;
       readonly appRunOrdinal: number;
-      readonly providerTurn: OrchestrationV2ProviderTurn;
-      readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments">;
+      readonly providerTurn: OrchestrationProviderTurn;
+      readonly message?: Pick<OrchestrationConversationMessage, "role" | "text" | "attachments">;
     };
 
 export interface ProviderAdapterRollbackThreadInput {
-  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly providerThread: OrchestrationProviderThread;
   readonly target: ProviderAdapterRollbackTarget;
-  readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  readonly providerThreadTurns: ReadonlyArray<OrchestrationProviderTurn>;
 }
 
 export interface ProviderAdapterForkThreadInput {
-  readonly sourceProviderThread: OrchestrationV2ProviderThread;
-  readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  readonly sourceProviderThread: OrchestrationProviderThread;
+  readonly sourceProviderTurns?: ReadonlyArray<OrchestrationProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;
   /** The message that started the run `providerTurnId` belongs to. */
-  readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments">;
+  readonly message?: Pick<OrchestrationConversationMessage, "role" | "text" | "attachments">;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
@@ -734,7 +734,7 @@ export interface ProviderAdapterEventSubscription {
 }
 
 export interface ProviderAdapterHistoricalContext {
-  readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
+  readonly messages: ReadonlyArray<OrchestrationHistoricalMessage>;
   readonly context: string;
 }
 
@@ -755,17 +755,17 @@ export interface ProviderAdapterMcpCallToolResult {
 
 export interface ProviderAdapterMcpApps {
   readonly listTools: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly server: string;
   }) => Effect.Effect<ReadonlyArray<ProviderAdapterMcpTool>, ProviderAdapterError>;
   readonly callTool: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly server: string;
     readonly tool: string;
     readonly arguments: Record<string, unknown>;
   }) => Effect.Effect<ProviderAdapterMcpCallToolResult, ProviderAdapterError>;
   readonly readResource: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly server: string;
     readonly uri: string;
   }) => Effect.Effect<{ readonly contents: ReadonlyArray<unknown> }, ProviderAdapterError>;
@@ -778,14 +778,14 @@ export interface ProviderAdapterMcpApps {
  */
 export interface ProviderAdapterMcpSignIn {
   readonly start: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly server: string;
   }) => Effect.Effect<
     { readonly authorizationUrl: string | null },
     ProviderMcpSignInError | ProviderAdapterError
   >;
   readonly complete: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly server: string;
     readonly callbackUrl: string;
   }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterError>;
@@ -794,22 +794,22 @@ export interface ProviderAdapterMcpSignIn {
    * provider without it reopens the session instead.
    */
   readonly reconnect?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly server: string;
   }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterError>;
 }
 
 export type ProviderAdapterSubagentOutcome = {
   readonly status: "completed" | "failed" | "cancelled";
-  readonly completedAt: NonNullable<OrchestrationV2Subagent["completedAt"]>;
-  readonly result: OrchestrationV2Subagent["result"];
+  readonly completedAt: NonNullable<OrchestrationSubagent["completedAt"]>;
+  readonly result: OrchestrationSubagent["result"];
 };
 
 export interface ProviderAdapterSessionRuntime {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;
-  readonly providerSession: OrchestrationV2ProviderSession;
+  readonly providerSession: OrchestrationProviderSession;
   /** False keeps conversations alive when the provider cannot restore them after a restart. */
   readonly canResumeAfterRestart?: boolean;
   /** How long an idle session stays open, when the provider does useful work while idle. */
@@ -822,7 +822,7 @@ export interface ProviderAdapterSessionRuntime {
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
-    providerThread: OrchestrationV2ProviderThread,
+    providerThread: OrchestrationProviderThread,
     options?: { readonly includeSubagents?: boolean },
   ) => Effect.Effect<boolean>;
   /**
@@ -841,16 +841,16 @@ export interface ProviderAdapterSessionRuntime {
    * providers that can drop one, so a turn a restart cut off is settled like a Stop.
    */
   readonly nativeTurnKept?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly nativeTurnId: string;
   }) => Effect.Effect<boolean, ProviderAdapterError>;
   /** Excludes turn-scoped options from native thread load matching. */
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
   readonly ensureThread: (
     input: ProviderAdapterEnsureThreadInput,
-  ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
+  ) => Effect.Effect<OrchestrationProviderThread, ProviderAdapterError>;
   readonly resumeThread: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly threadId?: ThreadId;
     readonly modelSelection?: ModelSelection;
     readonly runtimePolicy?: ProviderAdapterRuntimePolicy;
@@ -858,13 +858,13 @@ export interface ProviderAdapterSessionRuntime {
     readonly importedNativeSession?: boolean;
     /** The run this load is for, when it continues a run a server restart cut off. */
     readonly restartContinuationRunId?: RunId;
-  }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
+  }) => Effect.Effect<OrchestrationProviderThread, ProviderAdapterError>;
   /**
    * Stops what a restart load keeps running for `runId`, once that run ended for good before
    * its turn started. A load for another run is left alone.
    */
   readonly endRestartLoad?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly runId: RunId;
   }) => Effect.Effect<void>;
   /**
@@ -872,14 +872,14 @@ export interface ProviderAdapterSessionRuntime {
    * A session that still has the thread loaded gets no second load to learn this from.
    */
   readonly retryRestartLoad?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly runId: RunId;
     readonly retryRunId: RunId;
   }) => Effect.Effect<void>;
   /** False means the native protocol explicitly does not support history injection. */
   readonly injectHistory?: (
     input: ProviderAdapterHistoricalContext & {
-      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly providerThread: OrchestrationProviderThread;
     },
   ) => Effect.Effect<boolean, ProviderAdapterError>;
   readonly startTurn: (
@@ -900,7 +900,7 @@ export interface ProviderAdapterSessionRuntime {
    * retry on later usage in this turn. The prepare scope owns cleanup on failure or interruption.
    */
   readonly prepareCompaction?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly modelSelection: ModelSelection;
   }) => Effect.Effect<ProviderAdapterPreparedCompaction | null, ProviderAdapterError, Scope.Scope>;
   /**
@@ -909,11 +909,11 @@ export interface ProviderAdapterSessionRuntime {
    * source moved on (its cut is gone, or work would be lost) and the caller compacts as before.
    */
   readonly applyPreparedCompaction?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly prepared: ProviderAdapterPreparedCompaction;
     /** The selection the copy was prepared with. */
     readonly modelSelection: ModelSelection;
-  }) => Effect.Effect<OrchestrationV2ProviderThread | null, ProviderAdapterError>;
+  }) => Effect.Effect<OrchestrationProviderThread | null, ProviderAdapterError>;
   /**
    * Where the provider compacts this native session by itself, when it knows and token usage
    * leaves `autoCompactThreshold` out. Only background compaction reads it.
@@ -930,16 +930,16 @@ export interface ProviderAdapterSessionRuntime {
   ) => Effect.Effect<void, ProviderAdapterError>;
   /** Applies a thread's new selection to its running process where the provider can; otherwise it waits for the next turn. */
   readonly applyModelSelection?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly modelSelection: ModelSelection;
   }) => Effect.Effect<void, ProviderAdapterError>;
   /** Renames the provider's native session while its process is running; otherwise the next turn does. */
   readonly applyThreadTitle?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly title: string;
   }) => Effect.Effect<void, ProviderAdapterError>;
   readonly stopTask?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly taskId: string;
   }) => Effect.Effect<void, ProviderAdapterError>;
   /**
@@ -948,7 +948,7 @@ export interface ProviderAdapterSessionRuntime {
    * replaces the last, so `needsUserAction` is set only while `awaited` is, and a plain mark clears it.
    */
   readonly awaitBackgroundTasks?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly taskIds: ReadonlyArray<string>;
     readonly awaited: boolean;
     /** Only a person can end this work, so the thread asks for input instead of showing Working. */
@@ -970,13 +970,13 @@ export interface ProviderAdapterSessionRuntime {
     input: ProviderAdapterInterruptInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
   readonly stopSubagent?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly nativeTaskId: string;
     /** A delayed Stop must not interrupt a task resumed after this request. */
-    readonly requestedAt?: NonNullable<OrchestrationV2Subagent["startedAt"]>;
+    readonly requestedAt?: NonNullable<OrchestrationSubagent["startedAt"]>;
   }) => Effect.Effect<void | ProviderAdapterSubagentOutcome, ProviderAdapterError>;
   readonly unloadThread?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     /** Wait for native unload before another runtime takes over this thread. */
     readonly awaitClosed?: boolean;
     /** Also hide it from the provider's own clients where it can; resuming it must restore it. */
@@ -989,7 +989,7 @@ export interface ProviderAdapterSessionRuntime {
     input: ProviderAdapterReadThreadSnapshotInput,
   ) => Effect.Effect<ProviderAdapterThreadSnapshot, ProviderAdapterError>;
   readonly uploadFeedback?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThread: OrchestrationProviderThread;
     readonly reason?: string;
   }) => Effect.Effect<{ readonly feedbackId: string }, ProviderAdapterError>;
   /** Absent means non-interactive apps with plain tool rows. */
@@ -1001,7 +1001,7 @@ export interface ProviderAdapterSessionRuntime {
   ) => Effect.Effect<ProviderAdapterThreadSnapshot, ProviderAdapterError>;
   readonly forkThread: (
     input: ProviderAdapterForkThreadInput,
-  ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
+  ) => Effect.Effect<OrchestrationProviderThread, ProviderAdapterError>;
 }
 
 export interface ViewedIdlePolicy {
@@ -1028,7 +1028,7 @@ export class ProviderAdapter extends Context.Service<
     /** Captured before opening each shared runtime. */
     readonly viewedIdlePolicy?: () => ViewedIdlePolicy;
     readonly getCapabilities: () => Effect.Effect<
-      OrchestrationV2ProviderCapabilities,
+      OrchestrationProviderCapabilities,
       ProviderAdapterError
     >;
     readonly planSelectionTransition: (

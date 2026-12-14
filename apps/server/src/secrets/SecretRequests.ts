@@ -6,7 +6,7 @@ import {
   CommandId,
   SecretRef,
   SecretRequestError,
-  type OrchestrationV2TurnItem,
+  type OrchestrationTurnItem,
   type ProjectId,
   type SecretReference,
   type SecretRequestAnswerInput,
@@ -29,7 +29,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Metrics from "../observability/Metrics.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 
 const SECRET_REF_PREFIX = "secret-ref:";
 const storeName = (ref: SecretRef) => `secret-request-${ref.slice(SECRET_REF_PREFIX.length)}`;
@@ -44,7 +44,7 @@ const StoredSecret = Schema.fromJsonString(
 const encodeStored = Schema.encodeEffect(StoredSecret);
 const decodeStored = Schema.decodeUnknownOption(StoredSecret);
 
-type SecretRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "secret_request" }>;
+type SecretRequestItem = Extract<OrchestrationTurnItem, { readonly type: "secret_request" }>;
 /** `undefined` names the value of a request without fields. */
 type FieldName = string | undefined;
 const fieldNames = (item: SecretRequestItem): ReadonlyArray<FieldName> =>

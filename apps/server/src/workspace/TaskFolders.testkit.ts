@@ -1,6 +1,6 @@
 import {
   type ManagedPolicyDocument,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
   ProjectId,
   type ProjectTrackedFolder,
   type TaskFolderError,
@@ -11,8 +11,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -134,7 +134,7 @@ export const layerTaskFoldersWithGit = (
     Layer.provide(layerWorkflow),
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(ProjectStore.ProjectStoreV2)({
+        Layer.mock(ProjectStore.ProjectStore)({
           get: () => Effect.succeedSome(project()),
           listShells: () =>
             Effect.sync(() =>
@@ -150,7 +150,7 @@ export const layerTaskFoldersWithGit = (
               workspaceRoot === state.workspaceRoot ? Option.some(project()) : Option.none(),
             ),
         }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        Layer.mock(ProjectionStore.ProjectionStore)({
           getThreadShell: () =>
             Effect.succeed(
               state.thread === null
@@ -158,7 +158,7 @@ export const layerTaskFoldersWithGit = (
                 : ({
                     projectId: taskFoldersTestProjectId,
                     ...state.thread,
-                  } as OrchestrationV2ThreadShell),
+                  } as OrchestrationThreadShell),
             ),
         }),
         ServerSettings.layerTest(),

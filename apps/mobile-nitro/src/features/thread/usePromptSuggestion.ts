@@ -3,15 +3,15 @@ import { offeredPromptSuggestion } from "@t3tools/client-runtime/state/thread-ac
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type {
   EnvironmentId,
-  OrchestrationV2PromptSuggestion,
-  OrchestrationV2Run,
+  OrchestrationPromptSuggestion,
+  OrchestrationRun,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 
-const NO_SUGGESTION = Atom.make(AsyncResult.initial<OrchestrationV2PromptSuggestion>()).pipe(
+const NO_SUGGESTION = Atom.make(AsyncResult.initial<OrchestrationPromptSuggestion>()).pipe(
   Atom.withLabel("nitro-prompt-suggestion:none"),
 );
 
@@ -19,7 +19,7 @@ const NO_SUGGESTION = Atom.make(AsyncResult.initial<OrchestrationV2PromptSuggest
 export function usePromptSuggestion(
   environmentId: EnvironmentId,
   shell: EnvironmentThreadShell | null,
-  runs: ReadonlyArray<OrchestrationV2Run>,
+  runs: ReadonlyArray<OrchestrationRun>,
 ): string | null {
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const enabled = useAtomValue(
@@ -29,7 +29,7 @@ export function usePromptSuggestion(
   );
   const result = useAtomValue(
     enabled && shell?.latestRun
-      ? orchestrationEnvironment.v2.promptSuggestion({
+      ? orchestrationEnvironment.promptSuggestion({
           environmentId,
           input: { threadId: shell.id },
         })

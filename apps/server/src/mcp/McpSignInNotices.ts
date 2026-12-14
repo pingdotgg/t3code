@@ -7,8 +7,8 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 
 import * as ServerSettings from "../serverSettings.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 
 export class McpSignInNotices extends Context.Service<
   McpSignInNotices,
@@ -28,9 +28,9 @@ export class McpSignInNotices extends Context.Service<
 >()("t3/mcp/McpSignInNotices") {}
 
 const make = Effect.gen(function* () {
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const eventSink = yield* EventSink.EventSinkV2;
-  const ids = yield* IdAllocator.IdAllocatorV2;
+  const projections = yield* ProjectionStore.ProjectionStore;
+  const eventSink = yield* EventSink.EventSink;
+  const ids = yield* IdAllocator.IdAllocator;
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const announce = Effect.fn("McpSignInNotices.announce")(
     function* (threadId: ThreadId, server: string, requested?: boolean) {

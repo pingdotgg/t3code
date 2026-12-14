@@ -4,9 +4,9 @@ import {
   OrchestrationSearchThreadsInput,
   ProjectId,
   type OrchestrationThreadSearchMatch,
-  type OrchestrationV2SearchThreadsInput,
-  type OrchestrationV2SearchThreadsResult,
-  type OrchestrationV2ThreadFamily,
+  type OrchestrationSearchThreadsRpcInput,
+  type OrchestrationSearchThreadsRpcResult,
+  type OrchestrationThreadFamily,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -78,7 +78,7 @@ export interface ThreadSearchResultsState {
   /** Rows of matching older settled threads, which shells that omit them do not hold. */
   readonly rows: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
-    readonly read: OrchestrationV2ThreadFamily;
+    readonly read: OrchestrationThreadFamily;
   }>;
 }
 
@@ -164,7 +164,7 @@ const ThreadSearchKey = Schema.fromJsonString(
 );
 const decodeThreadSearchKey = Schema.decodeUnknownOption(ThreadSearchKey);
 const EMPTY_SEARCH_ROWS: ThreadSearchResultsState["rows"] = [];
-const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
+const EMPTY_READS: ReadonlyArray<OrchestrationThreadFamily> = [];
 
 export function makeThreadSearchKey(
   environmentIds: ReadonlyArray<EnvironmentId>,
@@ -193,8 +193,8 @@ export function threadSearchMatchKey(
 export function createThreadSearchResultsAtomFamily<E>(options: {
   readonly getSearchAtom: (
     environmentId: EnvironmentId,
-    input: OrchestrationV2SearchThreadsInput,
-  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2SearchThreadsResult, E>>;
+    input: OrchestrationSearchThreadsRpcInput,
+  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationSearchThreadsRpcResult, E>>;
   readonly olderSettledBefore?: (environmentId: EnvironmentId) => Atom.Atom<string | null>;
   readonly labelPrefix: string;
 }) {

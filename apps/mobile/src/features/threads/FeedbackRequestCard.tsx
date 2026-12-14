@@ -17,7 +17,7 @@ import {
 import type {
   AgentFeedbackPreview,
   EnvironmentId,
-  OrchestrationV2ProjectedTurnItem,
+  OrchestrationProjectedTurnItem,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
@@ -35,7 +35,7 @@ const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 
 export function FeedbackRequestCard(props: {
   readonly environmentId: EnvironmentId;
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: OrchestrationProjectedTurnItem;
   readonly iconColor: ColorValue;
 }) {
   const m = useMessages();

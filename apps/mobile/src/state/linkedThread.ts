@@ -3,7 +3,7 @@ import {
   connectLinkedEnvironment,
   type LinkedThreadTarget,
 } from "@t3tools/client-runtime/linked-thread";
-import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationSubagent } from "@t3tools/contracts";
 import { useState } from "react";
 
 import { connectPairingUrl, reachesEnvironment } from "../connection/onboarding";
@@ -20,7 +20,7 @@ import { useAtomCommand } from "./use-atom-command";
  */
 export function useLinkedThreadReach(
   environmentId: EnvironmentId,
-  subagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "childThreadId" | "remoteChild">>,
+  subagents: ReadonlyArray<Pick<OrchestrationSubagent, "childThreadId" | "remoteChild">>,
 ) {
   const { presentationById } = useEnvironments();
   const ownConnection = (id: EnvironmentId) => {

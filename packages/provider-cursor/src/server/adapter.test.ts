@@ -10,7 +10,7 @@ import {
   MessageId,
   type ModelSelection,
   NodeId,
-  type OrchestrationV2ProviderTurn,
+  type OrchestrationProviderTurn,
   ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
@@ -572,7 +572,7 @@ describe("CursorAdapter", () => {
 
       // Starts at run 5: a conversation from before device instructions existed, now resumed.
       let runOrdinal = 4;
-      let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
+      let lastProviderTurn: OrchestrationProviderTurn | undefined;
       let notices = 0;
       const send = Effect.fn("CursorInstructions.send")(function* (
         compact = false,

@@ -3,7 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
-import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import { ORCHESTRATION_WS_METHODS } from "./orchestration.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 describe("WebSocket RPC contracts", () => {
@@ -42,7 +42,7 @@ describe("WebSocket RPC contracts", () => {
   });
 
   it("rejects server-internal commands sent to dispatchCommand", () => {
-    const dispatchCommand = WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.dispatchCommand);
+    const dispatchCommand = WsRpcGroup.requests.get(ORCHESTRATION_WS_METHODS.dispatchCommand);
     if (dispatchCommand === undefined) throw new Error("dispatchCommand is not registered");
     const decode = Schema.decodeUnknownExit(dispatchCommand.payloadSchema);
 

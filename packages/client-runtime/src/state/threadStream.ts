@@ -1,14 +1,14 @@
 import type {
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadStreamItem,
+  OrchestrationThreadHistoryPage,
+  OrchestrationThreadProjection,
+  OrchestrationThreadStreamItem,
 } from "@t3tools/contracts";
-import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationBoundedSnapshot";
 
 import {
-  applyOrchestrationV2ProjectionEvent,
-  applyOrchestrationV2ThreadTextDelta,
-} from "./orchestrationV2Projection.ts";
+  applyOrchestrationProjectionEvent,
+  applyOrchestrationThreadTextDelta,
+} from "./orchestrationProjection.ts";
 import {
   mergeOlderHistoryIntoProjection,
   mergeOlderMessagesIntoProjection,
@@ -22,7 +22,7 @@ import {
  */
 export interface ThreadStreamState {
   /** The thread as the owner's client holds it, built with the same reducer. */
-  readonly projection: OrchestrationV2ThreadProjection | null;
+  readonly projection: OrchestrationThreadProjection | null;
   readonly sequence: number;
   /** Set while the snapshot is a window of a longer history, as the owner's client tracks it. */
   readonly partial: { readonly latestLocalTurnOrdinal: number | null } | null;
@@ -44,7 +44,7 @@ export const initialThreadStreamState: ThreadStreamState = {
  */
 export function applyThreadStreamItem(
   state: ThreadStreamState,
-  item: OrchestrationV2ThreadStreamItem,
+  item: OrchestrationThreadStreamItem,
 ): ThreadStreamState {
   if (item.kind === "snapshot") {
     return {
@@ -60,7 +60,7 @@ export function applyThreadStreamItem(
   if (item.kind === "synchronized" || item.sequence <= state.sequence) return state;
   if (item.kind === "unknown-event") return { ...state, sequence: item.sequence };
   if (item.kind === "text-delta") {
-    const projection = applyOrchestrationV2ThreadTextDelta(
+    const projection = applyOrchestrationThreadTextDelta(
       state.projection,
       item,
       state.partial === null ? undefined : { partialTimeline: true, ...state.partial },
@@ -73,7 +73,7 @@ export function applyThreadStreamItem(
     };
   }
   const projection =
-    applyOrchestrationV2ProjectionEvent(
+    applyOrchestrationProjectionEvent(
       state.projection,
       item.event,
       state.partial === null ? undefined : { partialTimeline: true, ...state.partial },
@@ -97,7 +97,7 @@ export function applyThreadStreamItem(
 export function applyThreadHistoryPage(
   state: ThreadStreamState,
   cursor: string,
-  page: OrchestrationV2ThreadHistoryPage,
+  page: OrchestrationThreadHistoryPage,
 ): ThreadStreamState {
   // A snapshot since the request replaced the thread and its cursor.
   if (state.historyCursor !== cursor) return state;
@@ -107,7 +107,7 @@ export function applyThreadHistoryPage(
 /** Adds older timeline rows, subagents, and messages, with the cursor that follows them. */
 export function prependThreadHistory(
   state: ThreadStreamState,
-  history: Pick<OrchestrationV2ThreadHistoryPage, "items" | "subagents" | "messages">,
+  history: Pick<OrchestrationThreadHistoryPage, "items" | "subagents" | "messages">,
   nextCursor: string | null,
 ): ThreadStreamState {
   if (state.projection === null) return state;

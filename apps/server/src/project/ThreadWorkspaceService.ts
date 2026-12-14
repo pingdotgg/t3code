@@ -1,6 +1,6 @@
 import {
   CommandId,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
   ProjectId,
   type ThreadId,
   type ThreadWorkspaceDestination,
@@ -20,9 +20,9 @@ import * as Schema from "effect/Schema";
 import {
   OrchestratorDispatchError,
   threadHasUnfinishedWork,
-} from "../orchestration-v2/Orchestrator.ts";
-import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+} from "../orchestration/Orchestrator.ts";
+import { userFacingDispatchErrorMessage } from "../orchestration/UserFacingErrors.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -119,7 +119,7 @@ const make = Effect.gen(function* () {
     const snapshot = yield* Effect.flatten(
       threads.readShellSnapshot({ worktreePath: folder }),
     ).pipe(Effect.mapError(fail("Could not read the threads in this folder.")));
-    const moveSet = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    const moveSet = new Map<ThreadId, OrchestrationThreadShell>();
     if (isScratch) moveSet.set(thread.id, thread);
     for (const candidate of [...snapshot.threads, ...snapshot.archivedThreads]) {
       if (yield* managedFolders.isScratchProject(candidate.projectId)) {

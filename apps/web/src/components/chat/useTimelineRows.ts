@@ -10,7 +10,7 @@ import {
   type StableMessagesTimelineRowsState,
   type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
-import { type HandoffTimelineRun } from "./V2LifecycleRow";
+import { type HandoffTimelineRun } from "./LifecycleRow";
 
 const EMPTY_TIMELINE_RUNS: ReadonlyArray<HandoffTimelineRun> = [];
 

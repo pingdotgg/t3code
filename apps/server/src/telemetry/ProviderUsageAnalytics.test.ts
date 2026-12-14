@@ -4,7 +4,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
-  type OrchestrationV2ProviderTurn,
+  type OrchestrationProviderTurn,
   type ServerProvider,
   type TurnTokenUsage,
 } from "@t3tools/contracts";
@@ -61,8 +61,8 @@ const complete = (input: number, output: number, extra: Partial<TurnTokenUsage> 
 const turn = (
   id: string,
   usage: TurnTokenUsage | undefined,
-  status: OrchestrationV2ProviderTurn["status"] = "completed",
-): OrchestrationV2ProviderTurn => ({
+  status: OrchestrationProviderTurn["status"] = "completed",
+): OrchestrationProviderTurn => ({
   id: ProviderTurnId.make(id),
   providerThreadId: ProviderThreadId.make("provider-thread"),
   nodeId: NodeId.make(`node:${id}`),

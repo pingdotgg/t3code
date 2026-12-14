@@ -27,8 +27,8 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RunId,
   ThreadId,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ShellSnapshot,
+  type OrchestrationThreadShell,
+  type OrchestrationShellSnapshot,
   type ModelSelection,
   type PreviewAnnotationPayload,
   type ProviderOptionSelection,
@@ -981,7 +981,7 @@ function modelReconciliationHarness(
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
   };
   const selectedThreadId = ThreadId.make("another-selected-thread");
-  const thread: OrchestrationV2ThreadShell = {
+  const thread: OrchestrationThreadShell = {
     ...makeThreadProjectionFixture().thread,
     latestRunId: null,
     activeRunId: null,
@@ -993,7 +993,7 @@ function modelReconciliationHarness(
     itemCount: 0,
     visibleItemCount: 0,
   };
-  const initialSnapshot: OrchestrationV2ShellSnapshot = {
+  const initialSnapshot: OrchestrationShellSnapshot = {
     schemaVersion: 1,
     snapshotSequence: 0,
     projects: [],
@@ -1076,7 +1076,7 @@ function modelReconciliationHarness(
       registry.set(shellStateAtom, { ...registry.get(shellStateAtom), status });
       flush();
     },
-    update(changes: Partial<OrchestrationV2ThreadShell>, status?: EnvironmentShellStatus) {
+    update(changes: Partial<OrchestrationThreadShell>, status?: EnvironmentShellStatus) {
       const state = registry.get(shellStateAtom);
       const snapshot = Option.getOrThrow(state.snapshot);
       registry.set(shellStateAtom, {

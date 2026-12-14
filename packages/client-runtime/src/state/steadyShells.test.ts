@@ -1,6 +1,6 @@
 import {
   EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
+  type OrchestrationShellSnapshot,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -15,7 +15,7 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
-import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { fixtureShellSnapshot, fixtureThreadShell } from "./orchestrationTestFixtures.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import {
   createSteadyShellAtoms,
@@ -33,13 +33,13 @@ const C = EnvironmentId.make("c");
 const WINDOW = 3_000;
 const TRAILING = 5_000;
 
-const snapshot = (snapshotSequence: number): OrchestrationV2ShellSnapshot => ({
-  ...v2ShellSnapshot,
+const snapshot = (snapshotSequence: number): OrchestrationShellSnapshot => ({
+  ...fixtureShellSnapshot,
   snapshotSequence,
 });
-type Thread = OrchestrationV2ShellSnapshot["threads"][number];
+type Thread = OrchestrationShellSnapshot["threads"][number];
 const thread = (id: string, title = id): Thread => ({
-  ...v2ThreadShell,
+  ...fixtureThreadShell,
   id: ThreadId.make(id),
   title,
 });
@@ -52,7 +52,7 @@ const asking = (row: Thread): Thread => ({
   pendingRuntimeRequest: {
     id: RuntimeRequestId.make(`request-${row.id}`),
     kind: "permission",
-    createdAt: v2ThreadShell.updatedAt,
+    createdAt: fixtureThreadShell.updatedAt,
   },
 });
 /** A running subagent of `parent`. Its requests roll up through `parent` to the listed row. */
@@ -72,7 +72,7 @@ type Phase = "connecting" | "synchronizing" | "disconnected" | "offline" | "live
  */
 const shell = (
   environmentId: EnvironmentId,
-  value: OrchestrationV2ShellSnapshot | null,
+  value: OrchestrationShellSnapshot | null,
   phase: Phase,
   generation = 0,
   rowActions = 0,
@@ -502,7 +502,7 @@ describe("createSteadyShellAtoms", () => {
       [B, snapshot(2)],
     ]);
     const snapshots = Atom.family((environmentId: EnvironmentId) =>
-      Atom.make<OrchestrationV2ShellSnapshot | null>(cached.get(environmentId) ?? null),
+      Atom.make<OrchestrationShellSnapshot | null>(cached.get(environmentId) ?? null),
     );
     const shellStates = Atom.family((_: EnvironmentId) =>
       Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "synchronizing" }),
@@ -564,7 +564,7 @@ describe("createSteadyShellAtoms", () => {
     });
     const [oldA, oldB, freshA, freshB] = [snapshot(1), snapshot(2), snapshot(3), snapshot(4)];
     const snapshots = Atom.family((environmentId: EnvironmentId) =>
-      Atom.make<OrchestrationV2ShellSnapshot | null>(environmentId === A ? oldA : oldB),
+      Atom.make<OrchestrationShellSnapshot | null>(environmentId === A ? oldA : oldB),
     );
     const connections = Atom.family((_: EnvironmentId) => Atom.make(connected));
     const confirmed = AsyncResult.success<SupervisorConnectionState>({
@@ -623,7 +623,7 @@ describe("createSteadyShellAtoms", () => {
     const steady = createSteadyShellAtoms({
       catalogValueAtom: catalog,
       snapshotAtom: Atom.family((environmentId: EnvironmentId) =>
-        Atom.make<OrchestrationV2ShellSnapshot | null>(cached.get(environmentId) ?? null),
+        Atom.make<OrchestrationShellSnapshot | null>(cached.get(environmentId) ?? null),
       ),
       shellStateAtom: shellStates,
       rowActionsAtom: Atom.family((_: EnvironmentId) => Atom.make(0)),

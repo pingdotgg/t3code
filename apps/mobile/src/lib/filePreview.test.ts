@@ -211,7 +211,7 @@ vi.mock("../state/presentation", () => ({
 }));
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
 vi.mock("../state/use-atom-command", () => ({}));
-vi.mock("../state/v2-item-support", () => ({}));
+vi.mock("../state/item-support", () => ({}));
 vi.mock("../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: (props: {
     markdown: string;

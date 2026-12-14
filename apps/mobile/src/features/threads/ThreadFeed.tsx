@@ -84,7 +84,7 @@ import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRunt
 import {
   AuthFilesystemReadScope,
   idleCompactionOf,
-  isOrchestrationV2WorkActive,
+  isOrchestrationWorkActive,
   type OrchestrationMessageContext,
   type ReviewCommentContextRecord,
   ThreadId,
@@ -94,7 +94,7 @@ import {
   type EnvironmentId,
   isThreadMoveMessage,
   type MessageId,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
@@ -377,7 +377,7 @@ import {
 } from "../../state/threads";
 import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-opening";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useV2ItemSupport } from "../../state/v2-item-support";
+import { useItemSupport } from "../../state/item-support";
 import {
   fileRoutePathSegments,
   isAbsolutePath,
@@ -564,10 +564,10 @@ function AssistantForkButton(props: {
   readonly iconColor: ColorValue;
   readonly buttonSize: number;
   readonly iconSize: number;
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: OrchestrationProjectedTurnItem;
   readonly sourceTitle: string;
 }) {
-  const support = useV2ItemSupport({
+  const support = useItemSupport({
     environmentId: props.environmentId,
     sourceThreadId: props.projectedItem.sourceThreadId,
     sourceItemId: props.projectedItem.sourceItemId,
@@ -1365,7 +1365,7 @@ function ThreadMediaVisibility(props: {
 }
 
 /** The reply a link sits in; a file it cites may be where the agent worked before writing it. */
-type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
+type MarkdownLinkReply = Pick<OrchestrationProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 interface MarkdownLinkHandlers {
   readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
@@ -1984,7 +1984,7 @@ function ThreadAutomationMessageRow(props: {
 function compactionLabel(
   label: string,
   title: string | undefined,
-  item: OrchestrationV2ProjectedTurnItem["item"],
+  item: OrchestrationProjectedTurnItem["item"],
   m: ReturnType<typeof useMessages>,
 ) {
   const compacted =
@@ -1992,7 +1992,7 @@ function compactionLabel(
     item.status !== "failed" &&
     item.status !== "cancelled" &&
     item.status !== "interrupted" &&
-    !isOrchestrationV2WorkActive(item.status);
+    !isOrchestrationWorkActive(item.status);
   const tokens = compacted ? contextCompactionTokenCounts(item) : null;
   const text =
     title === undefined || !compacted

@@ -7,9 +7,9 @@ import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
-import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
-import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
-import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
+import * as PullRequestSyncReactor from "./orchestration/PullRequestSyncReactor.ts";
+import * as PullRequestWatchReactor from "./orchestration/PullRequestWatchReactor.ts";
+import * as DelegatedTaskQuestionReactor from "./orchestration/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -95,7 +95,7 @@ import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
-import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
+import * as NativeChildWorkQuery from "./orchestration/NativeChildWorkQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
@@ -156,7 +156,7 @@ import * as VendorCliInstallation from "./provider/VendorCliInstallation.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
-import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderAdapterRegistry from "./orchestration/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -253,25 +253,25 @@ import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAcco
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
-import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
-import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
+import * as RuntimeLayer from "./orchestration/runtimeLayer.ts";
+import * as ThreadViewers from "./orchestration/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
-import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
-import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
-import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
-import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
-import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
-import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
-import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
-import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
-import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
-import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
-import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
-import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "./orchestration/ProjectStore.ts";
+import * as ThreadSearch from "./orchestration/ThreadSearch.ts";
+import * as PendingSettleScripts from "./orchestration/PendingSettleScripts.ts";
+import * as ThreadSettlementService from "./orchestration/ThreadSettlementService.ts";
+import * as IdleCompactionService from "./orchestration/IdleCompactionService.ts";
+import { Orchestrator } from "./orchestration/Orchestrator.ts";
+import * as BackgroundCompactionService from "./orchestration/BackgroundCompactionService.ts";
+import * as ThreadPullRequestService from "./orchestration/ThreadPullRequestService.ts";
+import * as ThreadIssueService from "./orchestration/ThreadIssueService.ts";
+import * as RunFinalizationService from "./orchestration/RunFinalizationService.ts";
+import * as ProjectionMaintenance from "./orchestration/ProjectionMaintenance.ts";
+import * as ProjectionStore from "./orchestration/ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
-import * as OrchestrationHttp from "./orchestration-v2/http.ts";
+import * as OrchestrationHttp from "./orchestration/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
@@ -509,7 +509,7 @@ const layerIssueService = Layer.merge(IssueService.layer, IssueTrackerConnection
 const layerThreadIssueService = ThreadIssueService.layer;
 
 const layerGitManager = GitManager.layer.pipe(
-  Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)),
+  Layer.provide(Layer.merge(ProjectionStore.layer, ProjectStore.layer)),
   Layer.provide(layerPullRequestService.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
   Layer.provideMerge(RuntimeLayer.layerProjectSetupScriptRunner),
   Layer.provideMerge(WorktreeSetupTracker.layer),
@@ -678,14 +678,14 @@ const layerTaskFolders = TaskFolders.layer.pipe(
       LayoutCommandApprovals.layer,
       ManagedPolicy.layer,
       ProjectStore.layer,
-      ProjectionStoreV2.layer,
+      ProjectionStore.layer,
       VcsProcess.layer,
     ),
   ),
   Layer.provide(layerGitWorkflow),
 );
 
-const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+const layerOrchestrationRuntime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -701,7 +701,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerGitWorkflow),
   Layer.provide(
     RunFinalizationService.layerObserver.pipe(
-      Layer.provide(ProjectionStoreV2.layer),
+      Layer.provide(ProjectionStore.layer),
       Layer.provide(layerPullRequestService),
       Layer.provide(RuntimeLayer.layerProjectService),
     ),
@@ -711,23 +711,23 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
 const layerOrchestrationApplication = Layer.merge(
   CheckpointDiffQuery.layer,
   NativeChildWorkQuery.layer,
-).pipe(Layer.provideMerge(layerCheckpointStore), Layer.provideMerge(layerOrchestrationV2Runtime));
+).pipe(Layer.provideMerge(layerCheckpointStore), Layer.provideMerge(layerOrchestrationRuntime));
 
 const layerThreadSettlementWorker = Layer.effectDiscard(
   ThreadSettlementService.make.pipe(Effect.flatMap((service) => service.start())),
-).pipe(Layer.provide(layerPullRequestService), Layer.provide(ProjectionStoreV2.layer));
+).pipe(Layer.provide(layerPullRequestService), Layer.provide(ProjectionStore.layer));
 
 const layerIdleCompactionWorker = Layer.effectDiscard(
   IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
-).pipe(Layer.provide(ProjectionStoreV2.layer));
+).pipe(Layer.provide(ProjectionStore.layer));
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
   Effect.gen(function* () {
-    const orchestrator = yield* OrchestratorV2;
+    const orchestrator = yield* Orchestrator;
     const service = yield* BackgroundCompactionService.make;
     yield* service.start(orchestrator.streamDomainEvents);
   }),
-).pipe(Layer.provide(ProjectionStoreV2.layer));
+).pipe(Layer.provide(ProjectionStore.layer));
 
 const layerThreadPullRequestWorker = Layer.effectDiscard(
   ThreadPullRequestService.make.pipe(Effect.flatMap((service) => service.start())),
@@ -785,7 +785,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
-  StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  StorageCleanup.layer.pipe(Layer.provide(ProjectionStore.layer)),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
@@ -801,7 +801,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(
     Layer.provideMerge(PullRequestSyncReactor.layer),
     Layer.provide(layerPullRequestService),
-    Layer.provide(ProjectionStoreV2.layer),
+    Layer.provide(ProjectionStore.layer),
   ),
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -811,19 +811,19 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(
     Layer.provide(PullRequestWatchReactor.layer),
     Layer.provide(layerPullRequestService),
-    Layer.provide(ProjectionStoreV2.layer),
+    Layer.provide(ProjectionStore.layer),
   ),
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
       yield* service.start();
     }),
-  ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStore.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
     }),
-  ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
+  ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStore.layer)),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
@@ -1006,10 +1006,10 @@ const layerMakeRoutes = Layer.mergeAll(
   McpGatewayHttp.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ProjectionStoreV2.layer,
+        ProjectionStore.layer,
         McpSignInNotices.layer.pipe(
           Layer.provide(
-            Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
+            Layer.mergeAll(ProjectionStore.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
           ),
         ),
       ),
@@ -1018,7 +1018,7 @@ const layerMakeRoutes = Layer.mergeAll(
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
-    Layer.provide(ProjectionStoreV2.layer),
+    Layer.provide(ProjectionStore.layer),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
@@ -1033,14 +1033,14 @@ const layerMakeRoutes = Layer.mergeAll(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
   // delegate_task to a linked environment, from /mcp and the follower above.
-  Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
+  Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStore.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
   // Moving a thread to a linked environment, from Settings, menus and agents,
   // and applying one moved here (t3_thread_import).
   Layer.provide(
     Layer.merge(
-      ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+      ThreadHandoff.layer.pipe(Layer.provide(ProjectionStore.layer)),
       HandoffImport.layer,
     ).pipe(Layer.provideMerge(HandoffGit.layer)),
   ),

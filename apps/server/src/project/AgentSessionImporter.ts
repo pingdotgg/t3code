@@ -15,9 +15,9 @@ import {
   TurnItemId,
   type AgentSessionImportInput,
   type AgentSessionImportResult,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderThread,
+  type OrchestrationAppThread,
+  type OrchestrationDomainEvent,
+  type OrchestrationProviderThread,
 } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -29,14 +29,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import * as ImportedHistory from "../orchestration/importedHistory.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProjectionMaintenance from "../orchestration/ProjectionMaintenance.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
+import * as ThreadCommandExecutor from "../orchestration/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
@@ -94,7 +94,7 @@ const NATIVE_HISTORY_READ_TIMEOUT = "2 minutes";
  * its history can no longer be imported as run-less items.
  */
 export function isNativeHistoryPending(input: {
-  readonly historyOrigin: OrchestrationV2AppThread["historyOrigin"];
+  readonly historyOrigin: OrchestrationAppThread["historyOrigin"];
   readonly hasRun: boolean;
 }): boolean {
   return input.historyOrigin !== "v1_import" && !input.hasRun;
@@ -114,7 +114,7 @@ function historyTruncatedEvent(input: {
   readonly threadId: ThreadId;
   readonly at: DateTime.Utc;
   readonly omittedMessageCount: number;
-}): OrchestrationV2DomainEvent {
+}): OrchestrationDomainEvent {
   const { threadId, at, omittedMessageCount } = input;
   return {
     id: EventId.make(`${IMPORT_EVENT_PREFIX}:history-truncated:${threadId}`),
@@ -144,17 +144,17 @@ function historyTruncatedEvent(input: {
 
 const make = Effect.gen(function* () {
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const orchestrator = yield* Orchestrator.Orchestrator;
   const projects = yield* ProjectService.ProjectService;
-  const eventSink = yield* EventSink.EventSinkV2;
-  const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const eventSink = yield* EventSink.EventSink;
+  const idAllocator = yield* IdAllocator.IdAllocator;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
-  const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+  const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistry;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-  const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+  const maintenance = yield* ProjectionMaintenance.ProjectionMaintenance;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
-  const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
+  const importRecentAgentThreads = Effect.fn("importRecentAgentThreads")(function* (
     input: AgentSessionImportInput,
   ) {
     const project = yield* projects.getById(input.projectId).pipe(
@@ -358,7 +358,7 @@ const make = Effect.gen(function* () {
           });
           const createdAt = dateTime(thread.createdAt);
           const updatedAt = dateTime(thread.updatedAt);
-          const appThread: OrchestrationV2AppThread = {
+          const appThread: OrchestrationAppThread = {
             createdBy: "system",
             creationSource: "server",
             id: threadId,
@@ -394,7 +394,7 @@ const make = Effect.gen(function* () {
             lastVisitedAt: null,
             deletedAt: null,
           };
-          const providerThread: OrchestrationV2ProviderThread = {
+          const providerThread: OrchestrationProviderThread = {
             id: providerThreadId,
             driver,
             providerInstanceId: thread.providerInstanceId,
@@ -417,7 +417,7 @@ const make = Effect.gen(function* () {
             updatedAt,
           };
 
-          const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+          const events: ReadonlyArray<OrchestrationDomainEvent> = [
             {
               id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
               type: "thread.created",
@@ -510,7 +510,7 @@ const make = Effect.gen(function* () {
    * `v1_import` origin keeps it in forks and marks the import done, so a call
    * after a failed read repairs the thread and any later call does nothing.
    */
-  const importNativeHistory = Effect.fn("importNativeHistoryV2")(function* (input: {
+  const importNativeHistory = Effect.fn("importNativeHistory")(function* (input: {
     readonly threadId: ThreadId;
     readonly workspaceRoot: string;
   }) {

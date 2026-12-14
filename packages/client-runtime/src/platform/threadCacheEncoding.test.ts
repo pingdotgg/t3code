@@ -7,15 +7,19 @@ import {
   ProviderDriverKind,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
+  type OrchestrationThreadProjection,
+  type OrchestrationTurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
+import {
+  fixtureNow,
+  fixtureProjection,
+  fixtureThreadId,
+} from "../state/orchestrationTestFixtures.ts";
 import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
@@ -31,7 +35,7 @@ const encodeOriginal = Schema.encodeEffect(
   Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
 
-const itemBase = (index: number, threadId = v2ThreadId) => ({
+const itemBase = (index: number, threadId = fixtureThreadId) => ({
   id: TurnItemId.make(`item-${threadId}-${index}`),
   threadId,
   runId: null,
@@ -43,12 +47,12 @@ const itemBase = (index: number, threadId = v2ThreadId) => ({
   ordinal: index,
   status: "completed" as const,
   title: index % 2 === 0 ? null : `  Notice ${index}  `,
-  startedAt: DateTime.add(v2Now, { seconds: index }),
-  completedAt: index % 3 === 0 ? null : v2Now,
-  updatedAt: v2Now,
+  startedAt: DateTime.add(fixtureNow, { seconds: index }),
+  completedAt: index % 3 === 0 ? null : fixtureNow,
+  updatedAt: fixtureNow,
 });
 
-const notice = (index: number, threadId = v2ThreadId) => ({
+const notice = (index: number, threadId = fixtureThreadId) => ({
   ...itemBase(index, threadId),
   type: "system_notice" as const,
   message: `Notice ${index}`,
@@ -57,15 +61,15 @@ const notice = (index: number, threadId = v2ThreadId) => ({
 // Inherited rows come first, as in a fork, then local rows whose items alias turnItems.
 function projectionWith(
   noticeCount: number,
-  ...previews: OrchestrationV2TurnItem[]
-): OrchestrationV2ThreadProjection {
+  ...previews: OrchestrationTurnItem[]
+): OrchestrationThreadProjection {
   const inherited = Array.from({ length: 5 }, (_, index) => notice(index, otherThreadId));
   const turnItems = [
     ...previews,
     ...Array.from({ length: noticeCount }, (_, index) => notice(index + previews.length)),
   ];
   return {
-    ...v2Projection,
+    ...fixtureProjection,
     turnItems,
     visibleTurnItems: [
       ...inherited.map((item) => ({
@@ -78,7 +82,7 @@ function projectionWith(
       ...turnItems.map((item) => ({
         position: 0,
         visibility: "local" as const,
-        sourceThreadId: v2ThreadId,
+        sourceThreadId: fixtureThreadId,
         sourceItemId: item.id,
         item,
       })),
@@ -86,9 +90,9 @@ function projectionWith(
   };
 }
 
-const stored = (projection: OrchestrationV2ThreadProjection) => ({
+const stored = (projection: OrchestrationThreadProjection) => ({
   environmentId,
-  threadId: v2ThreadId,
+  threadId: fixtureThreadId,
   snapshot: { snapshotSequence: 7, projection, historyCursor: null, hasMoreHistory: false },
 });
 
@@ -96,7 +100,7 @@ describe("cooperative thread cache encoding", () => {
   it.effect("matches the plain encoding across chunks, cold and after rows change", () =>
     Effect.gen(function* () {
       const encode = makeStoredThreadSnapshotEncoder({ format: "full" });
-      const original = (projection: OrchestrationV2ThreadProjection) =>
+      const original = (projection: OrchestrationThreadProjection) =>
         encodeOriginal({
           ...stored(projection),
           schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
@@ -107,7 +111,7 @@ describe("cooperative thread cache encoding", () => {
       const [first, ...rest] = cold.turnItems;
       const replaced = { ...first!, message: "Edited" };
       const added = notice(70);
-      const warm: OrchestrationV2ThreadProjection = {
+      const warm: OrchestrationThreadProjection = {
         ...cold,
         turnItems: [replaced, ...rest, added],
         visibleTurnItems: [
@@ -117,7 +121,7 @@ describe("cooperative thread cache encoding", () => {
           {
             position: cold.visibleTurnItems.length,
             visibility: "local",
-            sourceThreadId: v2ThreadId,
+            sourceThreadId: fixtureThreadId,
             sourceItemId: added.id,
             item: added,
           },
@@ -147,7 +151,7 @@ describe("cooperative thread cache encoding", () => {
           subagentId: NodeId.make("child"),
           origin: "app_owned",
           driver: ProviderDriverKind.make("codex"),
-          providerInstanceId: v2Projection.thread.providerInstanceId,
+          providerInstanceId: fixtureProjection.thread.providerInstanceId,
           childThreadId: null,
           prompt: "",
           promptOmitted: true,

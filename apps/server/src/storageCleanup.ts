@@ -3,8 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import {
   CheckpointScopeId,
   GitCommandError,
-  OrchestrationV2AppThreadJson,
-  OrchestrationV2ProviderSessionJson,
+  OrchestrationAppThreadJson,
+  OrchestrationProviderSessionJson,
   StorageCleanupReportEntry,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
@@ -12,7 +12,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type {
-  OrchestrationV2ThreadShell,
+  OrchestrationThreadShell,
   ProjectId,
   ServerSettings,
   ServerSettingsError,
@@ -48,23 +48,24 @@ import { parse as parseYaml } from "yaml";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
-import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import * as ProjectStore from "./orchestration/ProjectStore.ts";
 import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
-import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
-import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
-import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
+import * as Orchestrator from "./orchestration/Orchestrator.ts";
+import * as ProjectionStore from "./orchestration/ProjectionStore.ts";
+import * as ProviderSessionManager from "./orchestration/ProviderSessionManager.ts";
+import { checkpointRefForScopeOrdinal } from "./orchestration/CheckpointService.ts";
 import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
-import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
-import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
-import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
-import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
+import * as PendingSettleScripts from "./orchestration/PendingSettleScripts.ts";
+import { threadHasQueuedTurnStart } from "./orchestration/ThreadSettlementService.ts";
+import { MAX_OVERDUE_ARM_MS } from "./orchestration/usageLimitRecovery.ts";
+import * as WorktreeBranchSync from "./orchestration/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import { CHECKPOINT_REFS_PREFIX } from "./vcs/VcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
   isLinkedWorktree,
@@ -78,10 +79,10 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath, isWslSharePath } from "@t3tools/shared/path";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2AppThreadJson),
+  Schema.fromJsonString(OrchestrationAppThreadJson),
 );
 const decodeCleanupSession = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2ProviderSessionJson),
+  Schema.fromJsonString(OrchestrationProviderSessionJson),
 );
 const decodeWorktreeLeftovers = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -182,7 +183,7 @@ type LimitRecoverySettings = Pick<
 >;
 
 export function storageCleanupThreadIdle(
-  thread: OrchestrationV2ThreadShell,
+  thread: OrchestrationThreadShell,
   now: number,
   settings: LimitRecoverySettings,
 ): boolean {
@@ -190,7 +191,7 @@ export function storageCleanupThreadIdle(
 }
 
 function threadIdle(
-  thread: OrchestrationV2ThreadShell,
+  thread: OrchestrationThreadShell,
   now: number,
   settings: LimitRecoverySettings,
 ): boolean {
@@ -212,7 +213,7 @@ function threadIdle(
 // A run held for its usage-limit reset has its work still ahead of it, and a
 // fresh worktree would otherwise look unchanged and be removed before it runs.
 function heldForLimitRecovery(
-  thread: OrchestrationV2ThreadShell,
+  thread: OrchestrationThreadShell,
   now: number,
   settings: LimitRecoverySettings,
 ): boolean {
@@ -242,7 +243,7 @@ function heldForLimitRecovery(
 }
 
 /** PR metadata refreshes must not reset the inactivity clock. */
-function storageCleanupActivityAt(thread: OrchestrationV2ThreadShell): number {
+function storageCleanupActivityAt(thread: OrchestrationThreadShell): number {
   return Math.max(
     ...[
       thread.createdAt,
@@ -255,7 +256,7 @@ function storageCleanupActivityAt(thread: OrchestrationV2ThreadShell): number {
 }
 
 /** Only a complete subagent or side chat chain within this worktree shares ownership. */
-function worktreeOwner<T extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">>(
+function worktreeOwner<T extends Pick<OrchestrationThreadShell, "id" | "lineage">>(
   threads: ReadonlyArray<T>,
 ) {
   if (threads.length === 1) return threads[0];
@@ -284,8 +285,8 @@ function worktreeOwner<T extends Pick<OrchestrationV2ThreadShell, "id" | "lineag
 }
 
 function worktreeSettlementChain(
-  thread: OrchestrationV2ThreadShell,
-  byId: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>,
+  thread: OrchestrationThreadShell,
+  byId: ReadonlyMap<ThreadId, OrchestrationThreadShell>,
   now: number,
   settings: LimitRecoverySettings,
 ) {
@@ -350,10 +351,10 @@ export class StorageCleanup extends Context.Service<
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* Settings.ServerSettingsService;
-  const projectStore = yield* ProjectStore.ProjectStoreV2;
-  const engine = yield* Orchestrator.OrchestratorV2;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const projectStore = yield* ProjectStore.ProjectStore;
+  const engine = yield* Orchestrator.Orchestrator;
+  const projections = yield* ProjectionStore.ProjectionStore;
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManager;
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const gitManager = yield* GitManager.GitManager;
@@ -2165,7 +2166,7 @@ const make = Effect.gen(function* () {
           // its work counts as shipped when a parent's merged pull request head contains it.
           if (!eligible && !detached && subagentFinished && remote !== null) {
             const seen = new Set<string>([thread.id]);
-            let child: Pick<OrchestrationV2ThreadShell, "lineage"> = thread;
+            let child: Pick<OrchestrationThreadShell, "lineage"> = thread;
             while (!eligible && child.lineage.relationshipToParent === "subagent") {
               const parent = threadsById.get(child.lineage.parentThreadId!);
               if (parent === undefined || seen.has(parent.id)) break;
@@ -2488,7 +2489,7 @@ const make = Effect.gen(function* () {
         const patterns =
           prefixes.size <= 64
             ? [...prefixes].map((prefix) => prefix.slice(0, -1))
-            : ["refs/t3/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
+            : ["refs/t3/checkpoints/", `${CHECKPOINT_REFS_PREFIX}/`];
         const result = yield* git.execute({
           operation: "StorageCleanup.listCheckpointRefs",
           cwd,

@@ -13,7 +13,7 @@ import {
   EventId,
   ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2AppThread,
+  type OrchestrationAppThread,
   type ProjectId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -30,10 +30,10 @@ import { FetchHttpClient } from "effect/http";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { cli } from "../binCli.ts";
 import * as ServerConfig from "../config.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as EventStore from "../orchestration-v2/EventStore.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import * as EventStore from "../orchestration/EventStore.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as RuntimeLayer from "../orchestration/runtimeLayer.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -122,12 +122,12 @@ const readProjects = (baseDir: string) =>
   withProjectService(baseDir, (projects) => projects.snapshot);
 
 it.effect(
-  "adds, renames, and removes projects, and tracks folders on add, through the V2 project CLI domain",
+  "adds, renames, and removes projects, and tracks folders on add, through the project CLI domain",
   () =>
     Effect.gen(function* () {
-      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-cli-"));
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-project-cli-"));
       const workspaceRoot = NodeFS.mkdtempSync(
-        NodePath.join(NodeOS.tmpdir(), "t3-v2-project-workspace-"),
+        NodePath.join(NodeOS.tmpdir(), "t3-project-workspace-"),
       );
 
       yield* runCli(["project", "add", workspaceRoot, "--title", "Alpha", "--base-dir", baseDir]);
@@ -141,8 +141,8 @@ it.effect(
       yield* runCli(["project", "remove", added?.id ?? "", "--base-dir", baseDir]);
       assert.deepEqual((yield* readProjects(baseDir)).projects, []);
 
-      const shared = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-shared-"));
-      const liveBaseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-live-"));
+      const shared = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-project-shared-"));
+      const liveBaseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-project-live-"));
       yield* persistServerRuntimeState({
         path: NodePath.join(liveBaseDir, "userdata", "server-runtime.json"),
         state: yield* makePersistedServerRuntimeState({
@@ -192,11 +192,11 @@ it.effect(
       assert.equal(liveRequests, 0);
 
       // Repositories inside the folder are found; `--track` adds one from outside it.
-      const homeShared = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-home-"));
+      const homeShared = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-project-home-"));
       NodeFS.mkdirSync(NodePath.join(workspaceRoot, "api", ".git"), { recursive: true });
       NodeFS.mkdirSync(NodePath.join(workspaceRoot, "notes"));
       // Names are cut to 128 UTF-16 units, never between the halves of an emoji.
-      const named = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-names-"));
+      const named = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-project-names-"));
       const straddling = NodePath.join(named, `${"a".repeat(127)}🚀`);
       const fitting = NodePath.join(named, `${"b".repeat(126)}🚀`);
       const padded = NodePath.join(named, `${" ".repeat(127)}🚀`);
@@ -231,9 +231,9 @@ it.effect(
 
 it.effect("renames and removes a project added through a symlink by its real folder", () =>
   Effect.gen(function* () {
-    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-cli-"));
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-project-cli-"));
     const realRoot = NodeFS.realpathSync(
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-real-")),
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-project-real-")),
     );
     const linkRoot = `${realRoot}-link`;
     const otherLinkRoot = `${realRoot}-other-link`;
@@ -328,7 +328,7 @@ it.effect("tells the user to pass --force when a live server refuses a nonempty 
 
 const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixture")(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-lookup-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-project-lookup-" });
   const baseDir = NodePath.join(root, "state");
   const workspaceRoot = NodePath.join(root, "workspace");
   yield* fs.makeDirectory(workspaceRoot);
@@ -415,11 +415,11 @@ const seedNativeThreads = Effect.fn("ProjectCliTest.seedNativeThreads")(function
   const createdAt = DateTime.makeUnsafe("2026-09-04T12:00:00.000Z");
   const providerInstanceId = ProviderInstanceId.make("codex");
   yield* Effect.gen(function* () {
-    const eventSink = yield* EventSink.EventSinkV2;
+    const eventSink = yield* EventSink.EventSink;
     yield* eventSink.write({
       commandId: CommandId.make("project-cli-seed-threads"),
       events: threads.map(({ id, projectId, archived }) => {
-        const payload: OrchestrationV2AppThread = {
+        const payload: OrchestrationAppThread = {
           createdBy: "user",
           creationSource: "web",
           id,
@@ -461,8 +461,8 @@ const readNativeThreadState = Effect.fn("ProjectCliTest.readNativeThreadState")(
 ) {
   const layer = yield* makeThreadPersistenceLayer(baseDir);
   return yield* Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const events = yield* EventStore.EventStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStore;
+    const events = yield* EventStore.EventStore;
     return {
       thread: yield* projections.getThread(threadId),
       events: yield* events.read({ threadId }).pipe(Stream.runCollect),
@@ -471,7 +471,7 @@ const readNativeThreadState = Effect.fn("ProjectCliTest.readNativeThreadState")(
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
-  "project deletion with native V2 threads",
+  "project deletion with native threads",
   (it) => {
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       "does not remove a project from a sibling whose name ends in a space",
@@ -535,7 +535,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
     );
 
     it.effect.each(["present", "missing"] as const)(
-      "force-removes active and archived V2 threads with the workspace %s, preserving unrelated projects",
+      "force-removes active and archived threads with the workspace %s, preserving unrelated projects",
       (workspace) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;

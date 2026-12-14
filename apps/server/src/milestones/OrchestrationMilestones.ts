@@ -5,9 +5,9 @@ import {
   type MilestoneEvent,
   MilestoneId,
   type MilestoneInputKind,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2RuntimeRequest,
+  type OrchestrationAppThread,
+  type OrchestrationDomainEvent,
+  type OrchestrationRuntimeRequest,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -17,12 +17,12 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 
-const inputKind = (kind: OrchestrationV2RuntimeRequest["kind"]): MilestoneInputKind | null => {
+const inputKind = (kind: OrchestrationRuntimeRequest["kind"]): MilestoneInputKind | null => {
   switch (kind) {
     case "user_input":
     case "mcp-elicitation":
@@ -42,13 +42,13 @@ export class OrchestrationMilestones extends Context.Service<
   OrchestrationMilestones,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
-    readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
+    readonly handle: (event: OrchestrationDomainEvent) => Effect.Effect<void>;
   }
 >()("t3/milestones/OrchestrationMilestones") {}
 
 const make = Effect.gen(function* () {
-  const engine = yield* Orchestrator.OrchestratorV2;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const engine = yield* Orchestrator.Orchestrator;
+  const projections = yield* ProjectionStore.ProjectionStore;
   const hub = yield* MilestoneHub.MilestoneHub;
   // A record updated again after a restart is not news unless its change is from after it.
   const since = yield* DateTime.now;
@@ -59,7 +59,7 @@ const make = Effect.gen(function* () {
 
   const envelope = (
     id: string,
-    thread: OrchestrationV2AppThread,
+    thread: OrchestrationAppThread,
     occurredAt: DateTime.Utc,
     actor: MilestoneActor,
   ) => ({
@@ -74,7 +74,7 @@ const make = Effect.gen(function* () {
   });
 
   const guestMilestones = (
-    thread: OrchestrationV2AppThread,
+    thread: OrchestrationAppThread,
     occurredAt: DateTime.Utc,
   ): ReadonlyArray<MilestoneEvent> => {
     const share = thread.guestShare ?? null;

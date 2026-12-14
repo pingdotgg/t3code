@@ -15,9 +15,9 @@ import {
   GuestSubmitRequest,
   guestSessionCookieName,
   isProviderSendTurnSupportedImageMimeType,
-  OrchestrationV2CommandOutputFrame,
-  OrchestrationV2GetTurnItemResult,
-  OrchestrationV2ThreadHistoryPage,
+  OrchestrationCommandOutputFrame,
+  OrchestrationGetTurnItemResult,
+  OrchestrationThreadHistoryPage,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Duration from "effect/Duration";
@@ -49,10 +49,10 @@ const encodeStreamEvent = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(GuestStreamEvent)),
 );
 const encodeOutputFrame = Schema.encodeEffect(
-  Schema.fromJsonString(OrchestrationV2CommandOutputFrame),
+  Schema.fromJsonString(OrchestrationCommandOutputFrame),
 );
-const encodeItem = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
-const encodeHistoryPage = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
+const encodeItem = Schema.encodeEffect(Schema.toCodecJson(OrchestrationGetTurnItemResult));
+const encodeHistoryPage = Schema.encodeEffect(Schema.toCodecJson(OrchestrationThreadHistoryPage));
 
 const errorResponse = (error: GuestShareAccessError) =>
   HttpServerResponse.json(

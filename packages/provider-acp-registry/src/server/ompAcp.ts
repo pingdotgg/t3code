@@ -1,4 +1,4 @@
-import { type OrchestrationV2UserInputQuestion, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { type OrchestrationUserInputQuestion, TrimmedNonEmptyString } from "@t3tools/contracts";
 import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import * as Schema from "effect/Schema";
 
@@ -28,7 +28,7 @@ export const extractOmpElicitationForm: NonNullable<AcpAdapterFlavor["extractEli
 ) => {
   if (request.mode !== "form" || !isForm(request.requestedSchema)) return undefined;
   const { properties } = request.requestedSchema;
-  const questions: OrchestrationV2UserInputQuestion[] = [];
+  const questions: OrchestrationUserInputQuestion[] = [];
   for (const [id, field] of Object.entries(properties)) {
     if (!/^q\d+$/.test(id)) continue;
     if (!isQuestion(field) || !isCompanion(properties[`${id}__other`])) return undefined;

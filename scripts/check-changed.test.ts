@@ -86,7 +86,7 @@ describe("check:changed", () => {
     const packages = readWorkspace();
     const launches = (file: string) => decide([file], packages, false).outputs.desktop_launch;
     for (const file of [
-      "apps/server/src/orchestration-v2/ThreadSettlementService.ts",
+      "apps/server/src/orchestration/ThreadSettlementService.ts",
       "apps/server/src/persistence/Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts",
       "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
       "apps/desktop/src/backend/DesktopBackendManager.ts",
@@ -97,7 +97,7 @@ describe("check:changed", () => {
       assert.isTrue(launches(file), file);
     }
     for (const file of [
-      "apps/server/src/orchestration-v2/ThreadSettlementService.test.ts",
+      "apps/server/src/orchestration/ThreadSettlementService.test.ts",
       "apps/web/src/components/chat/ChatView.tsx",
       "apps/desktop/src/updates/DesktopRemoteUpdates.ts",
       "packages/contracts/src/orchestration.ts",

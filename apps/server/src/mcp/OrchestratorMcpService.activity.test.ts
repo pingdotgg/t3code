@@ -2,8 +2,8 @@ import {
   EnvironmentId,
   NodeId,
   type OrchestratorMcpThreadReadResult,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadProjection,
+  type OrchestrationThreadShell,
   ProjectId,
   ProviderInstanceId,
   RunAttemptId,
@@ -22,17 +22,17 @@ import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "vite-plus/test";
 
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadLaunchService from "../orchestration/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -124,7 +124,7 @@ function makeRun(input: {
 it("readThread preserves caller access errors and matches shell status and latestRunId", async () => {
   let callerUnavailable = false;
   let shellState: Pick<
-    OrchestrationV2ThreadShell,
+    OrchestrationThreadShell,
     "status" | "latestRunId" | "activeRunId" | "activityRunStatus"
   > = {
     status: "running",
@@ -132,7 +132,7 @@ it("readThread preserves caller access errors and matches shell status and lates
     activeRunId,
     activityRunStatus: "running",
   };
-  let pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"] = [
+  let pendingBackgroundTasks: OrchestrationThreadShell["pendingBackgroundTasks"] = [
     {
       taskId: "task-subagent",
       kind: "subagent",
@@ -191,7 +191,7 @@ it("readThread preserves caller access errors and matches shell status and lates
     contextTransfers: [],
     subagents: [],
     updatedAt: now,
-  } as unknown as OrchestrationV2ThreadProjection;
+  } as unknown as OrchestrationThreadProjection;
 
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
@@ -221,7 +221,7 @@ it("readThread preserves caller access errors and matches shell status and lates
                         pinnedAt: now,
                         blockedOnThreadWait: true,
                         pendingBackgroundTasks,
-                      } as unknown as OrchestrationV2ThreadShell)
+                      } as unknown as OrchestrationThreadShell)
                     : null,
                 ),
           getProjectThreadRecords: (input) =>
@@ -240,9 +240,9 @@ it("readThread preserves caller access errors and matches shell status and lates
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),
         } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
-        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistry["Service"]>),
         NodeCrypto.layer,
       ),
     ),
@@ -387,7 +387,7 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
     contextTransfers: [],
     subagents: [],
     updatedAt: now,
-  } as unknown as OrchestrationV2ThreadProjection;
+  } as unknown as OrchestrationThreadProjection;
   const row = {
     position: 0,
     visibility: "visible",
@@ -448,7 +448,7 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
               items: remaining.slice(
                 0,
                 options.limit,
-              ) as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
+              ) as unknown as OrchestrationThreadProjection["visibleTurnItems"],
               totalItems: rows.length,
               hasMore: remaining.length > options.limit,
               hasEarlier: false,
@@ -458,7 +458,7 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
           getProjectThreadRecords: () => Effect.succeed(projection),
           getRunCount: () => Effect.succeed(projection.runs.length),
           getThreadShell: () =>
-            Effect.succeed(projection.thread as unknown as OrchestrationV2ThreadShell),
+            Effect.succeed(projection.thread as unknown as OrchestrationThreadShell),
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -470,9 +470,9 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),
         } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
-        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistry["Service"]>),
         NodeCrypto.layer,
       ),
     ),
@@ -594,7 +594,7 @@ it("readThread returns the newest items that fit the response budget", async () 
     contextTransfers: [],
     subagents: [],
     updatedAt: now,
-  } as unknown as OrchestrationV2ThreadProjection;
+  } as unknown as OrchestrationThreadProjection;
   // A long thread's newest 100 activity items, the read agents make most.
   const rows = Array.from({ length: 100 }, (_, position) => ({
     position,
@@ -619,7 +619,7 @@ it("readThread returns the newest items that fit the response budget", async () 
           getTimelinePage: (_threadId, options) => {
             pageOptions.push(options);
             return Effect.succeed({
-              items: rows as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
+              items: rows as unknown as OrchestrationThreadProjection["visibleTurnItems"],
               totalItems: 3_000,
               hasMore: false,
               hasEarlier: true,
@@ -629,7 +629,7 @@ it("readThread returns the newest items that fit the response budget", async () 
           getProjectThreadRecords: () => Effect.succeed(projection),
           getRunCount: () => Effect.succeed(projection.runs.length),
           getThreadShell: () =>
-            Effect.succeed(projection.thread as unknown as OrchestrationV2ThreadShell),
+            Effect.succeed(projection.thread as unknown as OrchestrationThreadShell),
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -641,9 +641,9 @@ it("readThread returns the newest items that fit the response budget", async () 
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),
         } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
-        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistry["Service"]>),
         NodeCrypto.layer,
       ),
     ),
@@ -723,7 +723,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     contextTransfers: [],
     subagents: [],
     updatedAt: now,
-  } as unknown as OrchestrationV2ThreadProjection;
+  } as unknown as OrchestrationThreadProjection;
   const rows = Array.from({ length: 60 }, (_, position) => ({
     position,
     visibility: "visible",
@@ -753,7 +753,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
               items: after.slice(
                 0,
                 options.limit,
-              ) as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
+              ) as unknown as OrchestrationThreadProjection["visibleTurnItems"],
               totalItems: rows.length,
               hasMore: after.length > options.limit,
               hasEarlier: false,
@@ -763,7 +763,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
           getProjectThreadRecords: () => Effect.succeed(projection),
           getRunCount: () => Effect.succeed(projection.runs.length),
           getThreadShell: () =>
-            Effect.succeed(projection.thread as unknown as OrchestrationV2ThreadShell),
+            Effect.succeed(projection.thread as unknown as OrchestrationThreadShell),
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -775,9 +775,9 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),
         } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
-        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistry["Service"]>),
         NodeCrypto.layer,
       ),
     ),
@@ -836,7 +836,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
 });
 
 it("readThread and sendToThread reach threads in other projects", async () => {
-  let parentShell: OrchestrationV2ThreadShell | null = null;
+  let parentShell: OrchestrationThreadShell | null = null;
   let parentRuns: ReadonlyArray<unknown> = [
     makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" }),
   ];
@@ -859,7 +859,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     contextTransfers: [],
     subagents: [],
     updatedAt: now,
-  } as unknown as OrchestrationV2ThreadProjection;
+  } as unknown as OrchestrationThreadProjection;
   const foreignProjection = (threadId: ThreadId) =>
     ({
       thread: {
@@ -896,7 +896,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
       contextTransfers: [],
       subagents: [],
       updatedAt: now,
-    }) as unknown as OrchestrationV2ThreadProjection;
+    }) as unknown as OrchestrationThreadProjection;
 
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
@@ -910,7 +910,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
           getThreadShell: (threadId) =>
             Effect.succeed(
               threadId === foreignThreadId
-                ? (foreignProjection(threadId).thread as unknown as OrchestrationV2ThreadShell)
+                ? (foreignProjection(threadId).thread as unknown as OrchestrationThreadShell)
                 : threadId === parentThreadId
                   ? parentShell
                   : null,
@@ -958,9 +958,9 @@ it("readThread and sendToThread reach threads in other projects", async () => {
               ],
             }),
         } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
-        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistry["Service"]>),
         NodeCrypto.layer,
       ),
     ),
@@ -1095,7 +1095,7 @@ it("requestSecret saves a pasted value to a file without opening a card", async 
     contextTransfers: [],
     subagents: [],
     updatedAt: now,
-  } as unknown as OrchestrationV2ThreadProjection;
+  } as unknown as OrchestrationThreadProjection;
   const dispatched: Array<unknown> = [];
   const saved: Array<{
     readonly requestNamespace: string;
@@ -1115,7 +1115,7 @@ it("requestSecret saves a pasted value to a file without opening a card", async 
           getThreadShell: (threadId) =>
             Effect.succeed(
               threadId === parentThreadId
-                ? (projection.thread as unknown as OrchestrationV2ThreadShell)
+                ? (projection.thread as unknown as OrchestrationThreadShell)
                 : null,
             ),
           dispatch: (command) => Effect.sync(() => void dispatched.push(command) as never),
@@ -1138,7 +1138,7 @@ it("requestSecret saves a pasted value to a file without opening a card", async 
         }),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({}),
         NodeCrypto.layer,
       ),
     ),
@@ -1221,7 +1221,7 @@ it("requestSecret returns the unsaved note for a declined, cancelled or timed-ou
         contextTransfers: [],
         subagents: [],
         updatedAt: now,
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as OrchestrationThreadProjection;
     };
     let steerWaits = 0;
     const layer = layerOrchestratorService.pipe(
@@ -1230,7 +1230,7 @@ it("requestSecret returns the unsaved note for a declined, cancelled or timed-ou
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadRecords: () => Effect.sync(projection),
             getThreadShell: () =>
-              Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
+              Effect.sync(() => projection().thread as unknown as OrchestrationThreadShell),
             dispatch: (command) => Effect.sync(() => void dispatched.push(command) as never),
             awaitActiveSteerDelivery: () =>
               Effect.sync(() => {
@@ -1245,7 +1245,7 @@ it("requestSecret returns the unsaved note for a declined, cancelled or timed-ou
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({}),
           NodeCrypto.layer,
         ),
       ),
@@ -1324,7 +1324,7 @@ it("requestSecret cancels its card when a steering restart supersedes the reques
       contextTransfers: [],
       subagents: [],
       updatedAt: now,
-    } as unknown as OrchestrationV2ThreadProjection;
+    } as unknown as OrchestrationThreadProjection;
   };
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
@@ -1332,7 +1332,7 @@ it("requestSecret cancels its card when a steering restart supersedes the reques
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () => Effect.sync(projection),
           getThreadShell: () =>
-            Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
+            Effect.sync(() => projection().thread as unknown as OrchestrationThreadShell),
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command as (typeof dispatched)[number]);
@@ -1351,7 +1351,7 @@ it("requestSecret cancels its card when a steering restart supersedes the reques
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({}),
         NodeCrypto.layer,
       ),
     ),
@@ -1405,7 +1405,7 @@ it("requestSecret delivers a fields card as one file per field", async () => {
       contextTransfers: [],
       subagents: [],
       updatedAt: now,
-    } as unknown as OrchestrationV2ThreadProjection;
+    } as unknown as OrchestrationThreadProjection;
   };
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
@@ -1413,7 +1413,7 @@ it("requestSecret delivers a fields card as one file per field", async () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () => Effect.sync(projection),
           getThreadShell: () =>
-            Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
+            Effect.sync(() => projection().thread as unknown as OrchestrationThreadShell),
           dispatch: (command) => Effect.sync(() => void dispatched.push(command) as never),
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         ServerSettings.layerTest(),
@@ -1426,7 +1426,7 @@ it("requestSecret delivers a fields card as one file per field", async () => {
         }),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({}),
         NodeCrypto.layer,
       ),
     ),
@@ -1506,13 +1506,13 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
       contextTransfers: [],
       subagents: [],
       updatedAt: now,
-    }) as unknown as OrchestrationV2ThreadProjection;
+    }) as unknown as OrchestrationThreadProjection;
   const shell = (threadId: ThreadId) =>
     ({
       ...liveThreadShell(threadId, { activeRunId: null }),
       ...threads.get(threadId),
       status: "completed",
-    }) as unknown as OrchestrationV2ThreadShell;
+    }) as unknown as OrchestrationThreadShell;
   const sends: Array<ThreadId> = [];
 
   const layer = layerOrchestratorService.pipe(
@@ -1546,9 +1546,9 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),
         } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
-        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistry["Service"]>),
         NodeCrypto.layer,
       ),
     ),

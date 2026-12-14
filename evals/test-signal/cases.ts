@@ -218,7 +218,7 @@ export const cases: ReadonlyArray<Case> = [
     source: "#22094 run metrics read lineage inside the transaction so a writer cannot deadlock",
     type: "real",
     rev: "f8e4834861",
-    paths: ["apps/server/src/orchestration-v2/RunMetrics.test.ts"],
+    paths: ["apps/server/src/orchestration/RunMetrics.test.ts"],
     targets: [],
   },
   {
@@ -269,7 +269,7 @@ export const cases: ReadonlyArray<Case> = [
     source: "#49178 keeps inherited conversation when a forked thread is rewound to its baseline",
     type: "real",
     rev: "8ed54ef220c",
-    paths: ["apps/server/src/orchestration-v2/testkit/ProviderSwitch.integration.test.ts"],
+    paths: ["apps/server/src/orchestration/testkit/ProviderSwitch.integration.test.ts"],
     targets: [],
   },
 ];

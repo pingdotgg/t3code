@@ -5,8 +5,8 @@ import {
   NodeId,
   RunId,
   ThreadId,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2CheckpointScope,
+  type OrchestrationCheckpoint,
+  type OrchestrationCheckpointScope,
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -39,7 +39,7 @@ function scope(
   id: string,
   cwd: string,
   repository?: { readonly label?: string; readonly path?: string },
-): OrchestrationV2CheckpointScope {
+): OrchestrationCheckpointScope {
   return {
     id: CheckpointScopeId.make(id),
     threadId: ThreadId.make("thread"),
@@ -61,8 +61,8 @@ function checkpoint(
   id: string,
   scopeId: string,
   ordinal: number,
-  overrides: Partial<OrchestrationV2Checkpoint> = {},
-): OrchestrationV2Checkpoint {
+  overrides: Partial<OrchestrationCheckpoint> = {},
+): OrchestrationCheckpoint {
   return {
     id: CheckpointId.make(id),
     threadId: ThreadId.make("thread"),

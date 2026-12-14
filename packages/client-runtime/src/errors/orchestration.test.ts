@@ -1,11 +1,11 @@
-import { CommandId, OrchestrationV2ThreadLaunchError, ProjectId } from "@t3tools/contracts";
+import { CommandId, OrchestrationThreadLaunchError, ProjectId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wasLaunchThreadIdTaken } from "./orchestration.ts";
 
 const launchError = (fields: { readonly threadIdTaken?: true } = {}) =>
-  new OrchestrationV2ThreadLaunchError({
+  new OrchestrationThreadLaunchError({
     commandId: CommandId.make("command-1"),
     projectId: ProjectId.make("project-1"),
     message: "Failed to launch thread",
@@ -14,8 +14,8 @@ const launchError = (fields: { readonly threadIdTaken?: true } = {}) =>
 
 describe("wasLaunchThreadIdTaken", () => {
   it("recognizes a launch refused because its thread id is taken, after a wire round trip", () => {
-    const codec = Schema.toCodecJson(OrchestrationV2ThreadLaunchError);
-    const decode = (error: OrchestrationV2ThreadLaunchError) =>
+    const codec = Schema.toCodecJson(OrchestrationThreadLaunchError);
+    const decode = (error: OrchestrationThreadLaunchError) =>
       Schema.decodeSync(codec)(Schema.encodeSync(codec)(error));
 
     expect(wasLaunchThreadIdTaken(decode(launchError({ threadIdTaken: true })))).toBe(true);

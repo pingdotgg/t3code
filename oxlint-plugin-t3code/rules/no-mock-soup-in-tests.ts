@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 import { getPropertyName, isIdentifier, unwrapExpression } from "../utils.ts";
 
 const TEST_FILE_PATTERN =
-  /(?:\.(?:test|spec|story)\.[cm]?[jt]sx?$|[\\/]orchestration-v2[\\/]story[\\/].*\.[cm]?[jt]sx?$)/u;
+  /(?:\.(?:test|spec|story)\.[cm]?[jt]sx?$|[\\/]orchestration[\\/]story[\\/].*\.[cm]?[jt]sx?$)/u;
 const VI_MOCK_METHODS = new Set(["mock", "doMock"]);
 
 const readMaxOccurrences = (options: ReadonlyArray<unknown>): number => {

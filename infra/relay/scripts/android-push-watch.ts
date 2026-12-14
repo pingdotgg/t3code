@@ -3,14 +3,14 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
   type OrchestrationProjectShell,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
 } from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
-import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
+import { projectThreadAwareness } from "@t3tools/shared/agentAwareness";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Clock from "effect/Clock";
@@ -145,11 +145,11 @@ const main = Effect.gen(function* () {
     const sender = yield* FcmClient.FcmClient;
     const config = yield* rpc[WS_METHODS.serverGetConfig]({});
     const projects = new Map<string, OrchestrationProjectShell>();
-    const threads = new Map<string, OrchestrationV2ThreadShell>();
+    const threads = new Map<string, OrchestrationThreadShell>();
     let states = new Map<string, RelayAgentActivityState>();
     let previouslyActive = false;
     yield* Effect.logInfo("Watching this paired environment for Android push verification.");
-    yield* rpc[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
+    yield* rpc[ORCHESTRATION_WS_METHODS.subscribeShell]({}).pipe(
       Stream.runForEach(
         Effect.fnUntraced(function* (item) {
           switch (item.kind) {
@@ -178,7 +178,7 @@ const main = Effect.gen(function* () {
           for (const thread of threads.values()) {
             const project = projects.get(thread.projectId);
             if (!project || thread.archivedAt) continue;
-            const state = projectThreadAwarenessV2({
+            const state = projectThreadAwareness({
               environmentId: config.environment.environmentId,
               project,
               thread,

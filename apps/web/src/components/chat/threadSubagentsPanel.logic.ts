@@ -9,12 +9,12 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import {
-  isOrchestrationV2WorkActive,
+  isOrchestrationWorkActive,
   type NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItemStatus,
+  type OrchestrationRun,
+  type OrchestrationSubagent,
+  type OrchestrationThreadShell,
+  type OrchestrationTurnItemStatus,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -22,7 +22,7 @@ import * as DateTime from "effect/DateTime";
 export type PanelSubagentStopTarget = OverviewSubagentStopTarget;
 
 export function toSubagentElapsedInput(input: {
-  readonly status: OrchestrationV2TurnItemStatus;
+  readonly status: OrchestrationTurnItemStatus;
   readonly startedAt: DateTime.Utc | null;
   readonly completedAt: DateTime.Utc | null;
 }) {
@@ -38,7 +38,7 @@ export function projectionToTimingSource(
 ): SubagentShellTimingSource | null {
   if (projection == null) return null;
   const liveRun = resolveActiveThreadRun(projection);
-  const latestRun = projection.runs.reduce<OrchestrationV2Run | null>(
+  const latestRun = projection.runs.reduce<OrchestrationRun | null>(
     (best, run) => (best === null || run.ordinal >= best.ordinal ? run : best),
     null,
   );
@@ -67,7 +67,7 @@ export function reconcileProjectedSubagent<
   agent: Agent | null | undefined,
   childShell: SubagentShellTimingSource | null | undefined,
 ): Agent | null {
-  if (!agent || !childShell || isOrchestrationV2WorkActive(agent.status)) return agent ?? null;
+  if (!agent || !childShell || isOrchestrationWorkActive(agent.status)) return agent ?? null;
   const parsed = Date.parse(agent.completedAt ?? agent.updatedAt ?? agent.startedAt ?? "");
   const timing = resolveShellReconciledSubagentTiming(
     Number.isFinite(parsed) ? parsed : 0,
@@ -87,9 +87,9 @@ export function reconcileProjectedSubagent<
 }
 
 export function resolvePanelSubagentStopTarget(input: {
-  readonly subagent: OrchestrationV2Subagent | null | undefined;
+  readonly subagent: OrchestrationSubagent | null | undefined;
   readonly childThreadId: ThreadId | null;
-  readonly childThread: Pick<OrchestrationV2ThreadShell, "lineage" | "creationSource"> | null;
+  readonly childThread: Pick<OrchestrationThreadShell, "lineage" | "creationSource"> | null;
   readonly active: boolean;
   readonly canOperate: boolean;
   readonly canOperateWorkflow: boolean;
@@ -106,11 +106,11 @@ export function resolvePanelSubagentStopTarget(input: {
 
 /** Whether any direct, nested, remote, or directly prompted child subagent is actively running. */
 export function hasActiveFamilySubagents(input: {
-  readonly projectedSubagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "status">>;
+  readonly projectedSubagents: ReadonlyArray<Pick<OrchestrationSubagent, "status">>;
   readonly pendingSubagentTasks: ReadonlyArray<unknown>;
   readonly runningSubagentCount: number;
   readonly childSubagentShells: ReadonlyArray<
-    Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">
+    Pick<OrchestrationThreadShell, "activityRunStatus" | "status">
   >;
   readonly reopenedRemoteTaskIds: ReadonlySet<NodeId>;
 }): boolean {
@@ -118,7 +118,7 @@ export function hasActiveFamilySubagents(input: {
     input.pendingSubagentTasks.length > 0 ||
     input.runningSubagentCount > 0 ||
     input.reopenedRemoteTaskIds.size > 0 ||
-    input.projectedSubagents.some((agent) => isOrchestrationV2WorkActive(agent.status)) ||
+    input.projectedSubagents.some((agent) => isOrchestrationWorkActive(agent.status)) ||
     input.childSubagentShells.some(isSubagentShellActive)
   );
 }
@@ -131,10 +131,10 @@ export function hasActiveFamilySubagents(input: {
  */
 export function deriveProactiveSubagentsKey(input: {
   readonly subagents: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "id" | "childThreadId" | "remoteChild" | "status" | "workflow">
+    Pick<OrchestrationSubagent, "id" | "childThreadId" | "remoteChild" | "status" | "workflow">
   >;
   readonly childSubagentShells: ReadonlyArray<
-    Pick<OrchestrationV2ThreadShell, "id" | "activityRunStatus" | "status">
+    Pick<OrchestrationThreadShell, "id" | "activityRunStatus" | "status">
   >;
   readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
 }): {
@@ -161,7 +161,7 @@ export function deriveProactiveSubagentsKey(input: {
           agent.childThreadId != null && activeShellIds.has(agent.childThreadId as ThreadId),
       );
     const active =
-      isOrchestrationV2WorkActive(subagent.status) ||
+      isOrchestrationWorkActive(subagent.status) ||
       shellActive ||
       input.reopenedRemoteTaskIds?.has(subagent.id) === true;
     const childKey = subagentChildKey(subagent);
@@ -196,7 +196,7 @@ export function deriveProactiveSubagentsKey(input: {
 }
 
 function subagentChildKey(
-  subagent: Pick<OrchestrationV2Subagent, "childThreadId" | "remoteChild">,
+  subagent: Pick<OrchestrationSubagent, "childThreadId" | "remoteChild">,
 ): string | null {
   if (subagent.childThreadId !== null) return `thread:${subagent.childThreadId}`;
   const remote = subagent.remoteChild;

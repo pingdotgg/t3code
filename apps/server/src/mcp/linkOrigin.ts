@@ -1,8 +1,8 @@
 import {
   linkOriginIsFenced,
   OrchestratorMcpFailure,
-  type OrchestrationV2LinkOrigin,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationLinkOrigin,
+  type OrchestrationThreadShell,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
@@ -18,7 +18,7 @@ import { assertFullAccess, type Caller } from "./threadAccess.ts";
 /** The link a caller acts for: its own session, or the link that started its thread. */
 export const callerLinkOrigin = (
   caller: Pick<Caller, "scope" | "caller">,
-): OrchestrationV2LinkOrigin | undefined =>
+): OrchestrationLinkOrigin | undefined =>
   caller.caller?.linkOrigin ??
   (caller.scope.client?.linked === true
     ? {
@@ -34,10 +34,10 @@ export const fencingLinkOrigin = (caller: Pick<Caller, "scope" | "caller">) => {
   return origin !== undefined && linkOriginIsFenced(origin) ? origin : undefined;
 };
 
-const outsideLinkMessage = (origin: OrchestrationV2LinkOrigin, message: string) =>
+const outsideLinkMessage = (origin: OrchestrationLinkOrigin, message: string) =>
   `This work was started from ${origin.label} through a linked environment, so ${message} A link paired with full access is not limited this way.`;
 
-const outsideLink = (origin: OrchestrationV2LinkOrigin, message: string) =>
+const outsideLink = (origin: OrchestrationLinkOrigin, message: string) =>
   new OrchestratorMcpFailure({
     code: "capability_denied",
     message: outsideLinkMessage(origin, message),
@@ -46,7 +46,7 @@ const outsideLink = (origin: OrchestrationV2LinkOrigin, message: string) =>
 /** A thread a fenced caller may change: one its own link started. */
 export const assertSameLink = (
   caller: Pick<Caller, "scope" | "caller">,
-  target: Pick<OrchestrationV2ThreadShell, "id" | "linkOrigin">,
+  target: Pick<OrchestrationThreadShell, "id" | "linkOrigin">,
 ) => {
   const origin = fencingLinkOrigin(caller);
   return origin === undefined || target.linkOrigin?.sessionId === origin.sessionId

@@ -6,7 +6,7 @@ import {
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  ORCHESTRATION_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -66,8 +66,8 @@ import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.l
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
-import { SubagentNotificationLink } from "./V2LifecycleRow";
+import { FetchedToolOutput, TurnItemDetailStatus, ItemInspector } from "./ItemInspector";
+import { SubagentNotificationLink } from "./LifecycleRow";
 import {
   TimelineRowCtx,
   TimelineRowActivityCtx,
@@ -89,7 +89,7 @@ import {
   sliceThoughtPreviewSource,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
-import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
+import { inspectorHasDetail, inspectorRepeatsLabel } from "./ItemInspector.logic";
 
 const NO_TARGET_ENVIRONMENT = Atom.make(null);
 const readThreadTitles = (result: AsyncResult.AsyncResult<Record<ThreadId, string>, unknown>) =>
@@ -498,7 +498,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     const retryRunId =
       item.runId !== null &&
       retryableWorkspacePreparationRunIds.has(item.runId) &&
-      item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE
+      item.failure.code === ORCHESTRATION_WORKSPACE_PREPARATION_FAILURE_CODE
         ? item.runId
         : null;
     return (
@@ -874,7 +874,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         (workEntry.projectedItem && plainOutput === undefined)) ? (
         <WorkLogDetails kind={item?.type === "file_change" ? "compact-panel" : "panel"}>
           {workEntry.projectedItem && plainOutput === undefined ? (
-            <V2ItemInspector
+            <ItemInspector
               projectedItem={workEntry.projectedItem}
               environmentId={ctx.activeThreadEnvironmentId}
               cwd={ctx.markdownCwd}

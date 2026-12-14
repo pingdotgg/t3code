@@ -5,7 +5,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2DomainEvent,
+  type OrchestrationDomainEvent,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { PersistenceDecodeError } from "./Errors.ts";
-import { toShellApplicationEvent } from "../orchestration-v2/ShellStream.ts";
+import { toShellApplicationEvent } from "../orchestration/ShellStream.ts";
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 const isPersistenceDecodeError = Schema.is(PersistenceDecodeError);
@@ -33,7 +33,7 @@ layer("OrchestrationEventStore", (it) => {
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:large-shell-body");
       const input = "x".repeat(9 * 1024 * 1024);
-      const event: OrchestrationV2DomainEvent = {
+      const event: OrchestrationDomainEvent = {
         id: EventId.make("event:large-shell-body:replay"),
         type: "turn-item.updated",
         threadId,
@@ -129,7 +129,7 @@ layer("OrchestrationEventStore", (it) => {
             completedAt: null,
             updatedAt: now,
           },
-        }) satisfies OrchestrationV2DomainEvent;
+        }) satisfies OrchestrationDomainEvent;
       const item = (index: number, progress: string, nextPrompt = prompt) =>
         ({
           id: EventId.make(`event:subagent-prompt:item:${index}`),
@@ -161,7 +161,7 @@ layer("OrchestrationEventStore", (it) => {
             completedAt: null,
             updatedAt: now,
           },
-        }) satisfies OrchestrationV2DomainEvent;
+        }) satisfies OrchestrationDomainEvent;
       const events = [
         subagent(0, "Reading files"),
         item(0, "Reading files"),
@@ -238,7 +238,7 @@ layer("OrchestrationEventStore", (it) => {
           completedAt: null,
           updatedAt: now,
         },
-      } satisfies OrchestrationV2DomainEvent;
+      } satisfies OrchestrationDomainEvent;
       const rolledBack = yield* sql
         .withTransaction(
           store

@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   MessageId,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   RunId,
   ThreadId,
   TurnItemId,
@@ -26,7 +26,7 @@ async function drainPromises() {
   await Promise.resolve();
 }
 
-function deferredTurnFeedItems(): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
+function deferredTurnFeedItems(): ReadonlyArray<OrchestrationProjectedTurnItem> {
   const threadId = ThreadId.make("thread-nitro-fold");
   const runId = RunId.make("run-deferred-1");
   const base = (id: string, iso: string, ordinal: number) => {

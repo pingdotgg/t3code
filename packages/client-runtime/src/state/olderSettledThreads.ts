@@ -1,13 +1,13 @@
 import {
   isListedThreadLineage,
   isOlderSettledThreadShell,
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   type EnvironmentId,
-  type OrchestrationV2OlderSettledCursor,
-  type OrchestrationV2OlderSettledThreadsPage,
-  type OrchestrationV2SearchThreadsInput,
-  type OrchestrationV2ThreadFamily,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationOlderSettledCursor,
+  type OrchestrationOlderSettledThreadsPage,
+  type OrchestrationSearchThreadsRpcInput,
+  type OrchestrationThreadFamily,
+  type OrchestrationThreadShell,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -46,15 +46,15 @@ export interface OlderSettledScope {
  * frontier means no more can load: every older thread is loaded, or this session has no snapshot.
  */
 export interface OlderSettledPages {
-  readonly reads: ReadonlyArray<OrchestrationV2ThreadFamily>;
-  readonly frontier: OrchestrationV2OlderSettledCursor | null;
+  readonly reads: ReadonlyArray<OrchestrationThreadFamily>;
+  readonly frontier: OrchestrationOlderSettledCursor | null;
   readonly status: "ready" | "pending" | "failed";
 }
 
 const NO_PAGES: OlderSettledPages = { reads: [], frontier: null, status: "ready" };
 
 type OlderSettledRow = Pick<
-  OrchestrationV2ThreadShell,
+  OrchestrationThreadShell,
   "id" | "projectId" | "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
 >;
 
@@ -85,7 +85,7 @@ export function sortOlderSettledScopes(
  * Archived-thread events arrive as removals too, each costing one count read.
  */
 function olderSettledCountKey(
-  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  threads: ReadonlyArray<OrchestrationThreadShell>,
   beforeMs: number,
   removedAt: ReadonlyMap<ThreadId, number>,
 ): string {
@@ -104,8 +104,8 @@ function olderSettledCountKey(
 
 /** Whether a row sits at or above a page cursor in the server's order (settle time desc, id asc). */
 function atOrAboveCursor(
-  thread: Pick<OrchestrationV2ThreadShell, "id" | "settledAt">,
-  cursor: OrchestrationV2OlderSettledCursor,
+  thread: Pick<OrchestrationThreadShell, "id" | "settledAt">,
+  cursor: OrchestrationOlderSettledCursor,
 ): boolean {
   if (thread.settledAt === null) return true;
   const settledAt = DateTime.formatIso(thread.settledAt);
@@ -123,8 +123,8 @@ function atOrAboveCursor(
  */
 export function settledShelfFrontier(
   environments: ReadonlyArray<OlderSettledShelfEnvironment>,
-): OrchestrationV2OlderSettledCursor | null {
-  let highest: OrchestrationV2OlderSettledCursor | null = null;
+): OrchestrationOlderSettledCursor | null {
+  let highest: OrchestrationOlderSettledCursor | null = null;
   for (const { older, pages } of environments) {
     if (older === null || pages.frontier === null || pages.status === "failed") continue;
     const frontier = pages.frontier;
@@ -148,8 +148,8 @@ export function settledShelfFrontier(
  * range that holds it.
  */
 export function isListedSettledThread(
-  thread: Pick<OrchestrationV2ThreadShell, "id" | "settledAt">,
-  frontier: OrchestrationV2OlderSettledCursor | null,
+  thread: Pick<OrchestrationThreadShell, "id" | "settledAt">,
+  frontier: OrchestrationOlderSettledCursor | null,
 ): boolean {
   return frontier === null || atOrAboveCursor(thread, frontier);
 }
@@ -242,7 +242,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       readonly key: string;
     }) {
       yield* Effect.sleep(COUNT_REREAD_DELAY);
-      return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
+      return yield* request(ORCHESTRATION_WS_METHODS.getOlderSettledThreads, {
         before: { settledAt: input.before },
         limit: 0,
       });
@@ -258,9 +258,9 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     execute: Effect.fn("OlderSettledThreads.readPage")(function* (input: {
       readonly generation: number;
       readonly projectIds: ReadonlyArray<ProjectId> | null;
-      readonly before: OrchestrationV2OlderSettledCursor;
+      readonly before: OrchestrationOlderSettledCursor;
     }) {
-      return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
+      return yield* request(ORCHESTRATION_WS_METHODS.getOlderSettledThreads, {
         before: input.before,
         ...(input.projectIds === null ? {} : { projectIds: input.projectIds }),
         limit: OLDER_SETTLED_PAGE_SIZE,
@@ -270,9 +270,8 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     }),
   });
 
-  const countsOf = (source: {
-    readonly counts: OrchestrationV2OlderSettledThreadsPage["counts"];
-  }) => new Map(source.counts.map(({ projectId, count }) => [projectId, count] as const));
+  const countsOf = (source: { readonly counts: OrchestrationOlderSettledThreadsPage["counts"] }) =>
+    new Map(source.counts.map(({ projectId, count }) => [projectId, count] as const));
 
   const olderSettledAtom = Atom.family((environmentId: EnvironmentId) => {
     let generation = -1;
@@ -282,7 +281,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     let key = "";
     let fromSnapshot: OlderSettled | null = null;
     let lastRead: OlderSettled | null = null;
-    let lastReadPage: OrchestrationV2OlderSettledThreadsPage | null = null;
+    let lastReadPage: OrchestrationOlderSettledThreadsPage | null = null;
     return Atom.make((get): OlderSettled | null => {
       const state = shellStateValue(get(shellStateAtom(environmentId)));
       const snapshot = state === null ? null : Option.getOrNull(state.snapshot);
@@ -354,9 +353,9 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       // A cached shell (an environment not connected yet, or offline) must not hold the shelf
       // back for other environments, so it lists what it holds until its first snapshot.
       if (state === null || cut === undefined || state.generation === 0) return keep(NO_PAGES);
-      let frontier: OrchestrationV2OlderSettledCursor = { settledAt: cut.before };
+      let frontier: OrchestrationOlderSettledCursor = { settledAt: cut.before };
       if (pages === 0) return keep({ reads: [], frontier, status: "ready" });
-      const reads: OrchestrationV2ThreadFamily[] = [];
+      const reads: OrchestrationThreadFamily[] = [];
       for (let index = 0; index < pages; index += 1) {
         const result = get(
           pageReadAtom({
@@ -402,9 +401,9 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     idleTtlMs: 0,
     execute: Effect.fn("OlderSettledThreads.search")(function* (input: {
       readonly generation: number;
-      readonly search: OrchestrationV2SearchThreadsInput;
+      readonly search: OrchestrationSearchThreadsRpcInput;
     }) {
-      return yield* request(ORCHESTRATION_V2_WS_METHODS.searchThreads, input.search);
+      return yield* request(ORCHESTRATION_WS_METHODS.searchThreads, input.search);
     }),
   });
   // Keyed by shell generation like pages: rows read before a new snapshot do not merge, so the
@@ -412,7 +411,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   const searchAtom = Atom.family((key: string) => {
     const [environmentId, search] = JSON.parse(key) as [
       EnvironmentId,
-      OrchestrationV2SearchThreadsInput,
+      OrchestrationSearchThreadsRpcInput,
     ];
     return Atom.make((get) => {
       const generation = get(searchGenerationAtom(environmentId));
@@ -483,7 +482,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     pageRowsAtom: (scope: OlderSettledScope, pages: number) => pageRowsAtom(pagesKey(scope, pages)),
     rowsKey: (scope: OlderSettledScope, pages: number) => `older-settled:${pagesKey(scope, pages)}`,
     /** `orchestration.searchThreads` for a search that asks for older settled rows. */
-    searchAtom: (environmentId: EnvironmentId, search: OrchestrationV2SearchThreadsInput) =>
+    searchAtom: (environmentId: EnvironmentId, search: OrchestrationSearchThreadsRpcInput) =>
       searchAtom(JSON.stringify([environmentId, search])),
   };
 }

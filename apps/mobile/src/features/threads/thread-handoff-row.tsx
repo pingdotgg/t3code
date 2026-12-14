@@ -16,8 +16,8 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   ModelSelection,
-  OrchestrationV2ModelSwitch,
-  OrchestrationV2ProjectedTurnItem,
+  OrchestrationModelSwitch,
+  OrchestrationProjectedTurnItem,
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
@@ -41,7 +41,7 @@ type HandoffProvider = ServerProvider & {
 
 function handoffEndpointsAtom(
   environmentId: EnvironmentId,
-  { item, sourceThreadId }: OrchestrationV2ProjectedTurnItem,
+  { item, sourceThreadId }: OrchestrationProjectedTurnItem,
 ) {
   let previous: ReturnType<typeof resolveHandoffEndpoints> | null = null;
   const ref = scopeThreadRef(environmentId, sourceThreadId);
@@ -112,7 +112,7 @@ export function ThreadMovedDivider(props: {
 /** A same-harness model or effort change. Shows only what changed. */
 export function ThreadModelSwitchDivider(props: {
   environmentId: EnvironmentId;
-  modelSwitch: OrchestrationV2ModelSwitch;
+  modelSwitch: OrchestrationModelSwitch;
   iconColor: ColorValue;
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
@@ -138,7 +138,7 @@ export function ThreadModelSwitchDivider(props: {
 
 export function ThreadHandoffRow(props: {
   environmentId: EnvironmentId;
-  projectedItem: OrchestrationV2ProjectedTurnItem;
+  projectedItem: OrchestrationProjectedTurnItem;
   iconColor: ColorValue;
   surfaceColor: string;
 }) {

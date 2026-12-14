@@ -4,10 +4,10 @@ import {
   type ComposerContextRecord,
   type GuestMessageAttribution,
   type OrchestrationMessageContext,
-  type OrchestrationV2Actor,
-  type OrchestrationV2CreationSource,
-  type OrchestrationV2IdleCompaction,
-  type OrchestrationV2UserMessageInputIntent,
+  type OrchestrationActor,
+  type OrchestrationCreationSource,
+  type OrchestrationIdleCompaction,
+  type OrchestrationUserMessageInputIntent,
   type ReviewCommentContextRecord,
   ScheduledTaskId,
 } from "@t3tools/contracts";
@@ -27,13 +27,13 @@ import { msg } from "gt-i18n";
 export const IDLE_COMPACTING_LABELS = {
   beforeCacheExpires: msg("Compacting before the cache expires…"),
   onReturn: msg("Compacting…"),
-} satisfies Record<OrchestrationV2IdleCompaction, string>;
+} satisfies Record<OrchestrationIdleCompaction, string>;
 
 /** Leads the finished compaction's token counts, in place of "Context compacted". */
 export const IDLE_COMPACTION_TITLES = {
   beforeCacheExpires: msg("Auto-compacted before cache expiry"),
   onReturn: msg("Context compacted before sending"),
-} satisfies Record<OrchestrationV2IdleCompaction, string>;
+} satisfies Record<OrchestrationIdleCompaction, string>;
 
 const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n\r?\n/;
 const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:scheduled|manual)$/;
@@ -139,8 +139,8 @@ export function resolveUserMessagePresentation(message: {
   readonly id?: string;
   readonly role: string;
   readonly text: string;
-  readonly createdBy?: OrchestrationV2Actor;
-  readonly creationSource?: OrchestrationV2CreationSource;
+  readonly createdBy?: OrchestrationActor;
+  readonly creationSource?: OrchestrationCreationSource;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
@@ -195,7 +195,7 @@ export function resolveUserMessagePresentation(message: {
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
-  readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
+  readonly inputIntent?: OrchestrationUserMessageInputIntent;
 };
 
 export function resolveUserMessageGrouping(

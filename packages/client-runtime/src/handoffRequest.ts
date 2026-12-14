@@ -1,15 +1,11 @@
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type {
-  AuthMcpClientAccess,
-  EnvironmentId,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import type { AuthMcpClientAccess, EnvironmentId, OrchestrationTurnItem } from "@t3tools/contracts";
 
 import type { LinkableMachine } from "./linkRequest.ts";
 
 export type HandoffRequestItem = Extract<
-  OrchestrationV2TurnItem,
+  OrchestrationTurnItem,
   { readonly type: "handoff_request" }
 >;
 

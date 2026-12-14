@@ -5,12 +5,12 @@ import {
   PlanId,
   RunId,
   TurnItemId,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2TurnItem,
+  type OrchestrationProjectedTurnItem,
+  type OrchestrationTurnItem,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationThreadProjection,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -23,7 +23,7 @@ export type ThreadFixtureOverrides = Partial<Thread> & {
   readonly proposedPlans?: ReadonlyArray<unknown>;
 };
 
-export function makeThreadProjectionFixture(): OrchestrationV2ThreadProjection {
+export function makeThreadProjectionFixture(): OrchestrationThreadProjection {
   const now = DateTime.makeUnsafe(DEFAULT_TIMESTAMP);
   const id = ThreadId.make("thread-test");
   const providerInstanceId = ProviderInstanceId.make("codex");
@@ -159,7 +159,7 @@ export function makeStreamingTimelineFixture(text = "") {
     completedAt: DateTime.makeUnsafe(time(second)),
     updatedAt: DateTime.makeUnsafe(time(second)),
   });
-  const items: OrchestrationV2TurnItem[] = [
+  const items: OrchestrationTurnItem[] = [
     {
       ...base("history-user-item", historyRunId, 0),
       type: "user_message",
@@ -213,7 +213,7 @@ export function makeStreamingTimelineFixture(text = "") {
       completedAt: null,
     },
   ];
-  const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = items.map((item, position) => ({
+  const visibleTurnItems: OrchestrationProjectedTurnItem[] = items.map((item, position) => ({
     position,
     visibility: "local",
     sourceThreadId: threadId,
@@ -231,7 +231,7 @@ export function makeStreamingWorkTimelineFixture(kind: "reasoning" | "proposed_p
     status: "running" as const,
     completedAt: null,
   };
-  const streamingItem: OrchestrationV2TurnItem =
+  const streamingItem: OrchestrationTurnItem =
     kind === "proposed_plan"
       ? {
           ...live,
@@ -251,11 +251,11 @@ export function makeStreamingWorkTimelineFixture(kind: "reasoning" | "proposed_p
 
 /** One coalesced provider flush: only the streamed text and `updatedAt` change. */
 export function withStreamedText(
-  rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  rows: ReadonlyArray<OrchestrationProjectedTurnItem>,
   itemId: string,
   text: string,
   updatedAt: string,
-): OrchestrationV2ProjectedTurnItem[] {
+): OrchestrationProjectedTurnItem[] {
   return rows.map((row) => {
     if (row.item.id !== itemId) return row;
     const updated = DateTime.makeUnsafe(updatedAt);

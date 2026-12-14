@@ -4,7 +4,7 @@ import {
   CommandId,
   EventId,
   NodeId,
-  type OrchestrationV2AppThread,
+  type OrchestrationAppThread,
   ProjectId,
   ProviderInstanceId,
   RuntimeRequestId,
@@ -20,16 +20,16 @@ import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
-import { OrchestrationEffectRequestV2 } from "../orchestration-v2/EffectOutbox.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as EventStore from "../orchestration-v2/EventStore.ts";
+import { OrchestrationEffectRequest } from "../orchestration/EffectOutbox.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import * as EventStore from "../orchestration/EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
-import * as ProjectionReplay from "../orchestration-v2/testkit/ProjectionReplay.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
-import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
+import * as LegacyV1ThreadImporter from "../orchestration/legacy/LegacyV1ThreadImporter.ts";
+import * as ProjectionReplay from "../orchestration/testkit/ProjectionReplay.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
+import * as ThreadCommandExecutor from "../orchestration/ThreadCommandExecutor.ts";
+import { planThreadDeletion } from "../orchestration/ThreadDeletion.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSettingsOverrideSweep from "../provider/ProjectSettingsOverrideSweep.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -82,7 +82,7 @@ const layerDatabase = SqlitePersistence.layerMemory.pipe(
   Layer.provideMerge(NodeServices.layer),
 );
 const decodeEffectRequest = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationEffectRequestV2),
+  Schema.fromJsonString(OrchestrationEffectRequest),
 );
 
 const seedProject = Effect.fn("ProjectDeletionTest.seedProject")(function* (projectId: ProjectId) {
@@ -101,7 +101,7 @@ const seedProject = Effect.fn("ProjectDeletionTest.seedProject")(function* (proj
 function nativeThreadCreated(projectId: ProjectId, threadId: ThreadId) {
   const createdAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
   const providerInstanceId = ProviderInstanceId.make("codex");
-  const payload: OrchestrationV2AppThread = {
+  const payload: OrchestrationAppThread = {
     createdBy: "user",
     creationSource: "web",
     id: threadId,
@@ -144,16 +144,16 @@ it.effect("retries a partial project deletion without repeating child events or 
     yield* TestClock.setTime(Date.parse("2026-09-04T12:00:00.000Z"));
 
     yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSink;
+      const projections = yield* ProjectionStore.ProjectionStore;
       yield* eventSink.write({
         events: threadIds.map((threadId) => nativeThreadCreated(projectId, threadId)),
       });
       const attempts: ThreadId[] = [];
-      const failingEventSink = EventSink.EventSinkV2.of({
+      const failingEventSink = EventSink.EventSink.of({
         ...eventSink,
         commitCommand: Effect.fn("ProjectDeletionTest.failSecondChild")(function* (
-          input: Parameters<EventSink.EventSinkV2Shape["commitCommand"]>[0],
+          input: Parameters<EventSink.EventSinkShape["commitCommand"]>[0],
         ) {
           attempts.push(input.threadId);
           if (attempts.length === 2) {
@@ -167,7 +167,7 @@ it.effect("retries a partial project deletion without repeating child events or 
         }),
       });
       const service = yield* ProjectService.make.pipe(
-        Effect.provideService(EventSink.EventSinkV2, failingEventSink),
+        Effect.provideService(EventSink.EventSink, failingEventSink),
       );
       const input = { commandId, projectId, force: true };
       const failure = yield* service.delete(input).pipe(Effect.flip);
@@ -328,7 +328,7 @@ it.effect(
       yield* Effect.gen(function* () {
         const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
         const maintenance = yield* ProjectionReplay.ProjectionReplay;
-        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const projections = yield* ProjectionStore.ProjectionStore;
         const service = yield* ProjectService.make;
         assert.deepEqual(yield* importer.reconcileShells, {
           importedThreadCount: 1,
@@ -414,9 +414,9 @@ it.effect("deletes a project without force once its imported threads were delete
 
     yield* Effect.gen(function* () {
       const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const projections = yield* ProjectionStore.ProjectionStore;
+      const eventSink = yield* EventSink.EventSink;
+      const idAllocator = yield* IdAllocator.IdAllocator;
       const service = yield* ProjectService.make;
       yield* importer.reconcileShells;
       const early = yield* service
@@ -540,8 +540,8 @@ it.effect("force-deletes a project without reading its threads' finished-run his
     yield* seedProject(projectId);
 
     yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSink;
+      const projections = yield* ProjectionStore.ProjectionStore;
       const service = yield* ProjectService.make;
       yield* eventSink.write({
         events: [

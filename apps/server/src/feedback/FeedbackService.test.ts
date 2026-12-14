@@ -5,8 +5,8 @@ import { expect, it } from "@effect/vitest";
 import {
   type AgentFeedbackMode,
   DEFAULT_SERVER_SETTINGS,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
+  type OrchestrationRun,
+  type OrchestrationTurnItem,
   type Project,
   ProviderInstanceId,
   RunId,
@@ -27,7 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ToolFailures from "../mcp/ToolFailures.ts";
-import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
+import * as Threads from "../orchestration/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
@@ -54,7 +54,7 @@ const run = (ordinal: number, started = true) =>
     modelSelection: { instanceId, model: "gpt-5.5" },
     rootNodeId: `node:${ordinal}`,
     startedAt: started ? at(ordinal * 60_000) : null,
-  }) as unknown as OrchestrationV2Run;
+  }) as unknown as OrchestrationRun;
 let ordinal = 0;
 const item = (runOrdinal: number, fields: Record<string, unknown>) =>
   ({
@@ -65,7 +65,7 @@ const item = (runOrdinal: number, fields: Record<string, unknown>) =>
     startedAt: null,
     completedAt: null,
     ...fields,
-  }) as unknown as OrchestrationV2TurnItem;
+  }) as unknown as OrchestrationTurnItem;
 // Four queued runs after the six started ones: the trace still covers five started turns.
 const runs = [1, 2, 3, 4, 5, 6]
   .map((ordinal) => run(ordinal))

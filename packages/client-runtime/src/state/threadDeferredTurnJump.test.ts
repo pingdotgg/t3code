@@ -2,15 +2,15 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ThreadHistoryPage,
+  ORCHESTRATION_WS_METHODS,
+  OrchestrationThreadHistoryPage,
   RunId,
   TurnItemId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadStreamItem,
-  type OrchestrationV2TurnItem,
+  type OrchestrationConversationMessage,
+  type OrchestrationProjectedTurnItem,
+  type OrchestrationThreadProjection,
+  type OrchestrationThreadStreamItem,
+  type OrchestrationTurnItem,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -35,7 +35,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { fixtureNow, fixtureProjection, fixtureThreadId } from "./orchestrationTestFixtures.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 import { makeEnvironmentThreadState } from "./threads.ts";
@@ -65,9 +65,7 @@ const CONNECTED_STATE: SupervisorConnectionState = {
   generation: 1,
 };
 
-const encodeHistoryPageJson = Schema.encodeSync(
-  Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
-);
+const encodeHistoryPageJson = Schema.encodeSync(Schema.toCodecJson(OrchestrationThreadHistoryPage));
 
 const cacheStoreStub = Persistence.EnvironmentCacheStore.of({
   loadShell: () => Effect.succeedNone,
@@ -88,11 +86,11 @@ function makeCommandItem(
   id: string,
   runId: RunId,
   ordinal: number,
-  deferredWork?: OrchestrationV2TurnItem["deferredWork"],
-): OrchestrationV2TurnItem {
+  deferredWork?: OrchestrationTurnItem["deferredWork"],
+): OrchestrationTurnItem {
   return {
     id: TurnItemId.make(id),
-    threadId: v2ThreadId,
+    threadId: fixtureThreadId,
     runId,
     nodeId: NodeId.make(`node:${runId}`),
     providerThreadId: null,
@@ -104,9 +102,9 @@ function makeCommandItem(
     title: id,
     input: `echo ${id}`,
     exitCode: 0,
-    startedAt: v2Now,
-    completedAt: v2Now,
-    updatedAt: v2Now,
+    startedAt: fixtureNow,
+    completedAt: fixtureNow,
+    updatedAt: fixtureNow,
     type: "command_execution",
     ...(deferredWork === undefined ? {} : { deferredWork }),
   };
@@ -118,10 +116,10 @@ function makeAssistantItem(
   runId: RunId,
   ordinal: number,
   text: string,
-): OrchestrationV2TurnItem {
+): OrchestrationTurnItem {
   return {
     id: TurnItemId.make(id),
-    threadId: v2ThreadId,
+    threadId: fixtureThreadId,
     runId,
     nodeId: NodeId.make(`node:${runId}`),
     providerThreadId: null,
@@ -131,9 +129,9 @@ function makeAssistantItem(
     ordinal,
     status: "completed",
     title: null,
-    startedAt: v2Now,
-    completedAt: v2Now,
-    updatedAt: v2Now,
+    startedAt: fixtureNow,
+    completedAt: fixtureNow,
+    updatedAt: fixtureNow,
     type: "assistant_message",
     messageId: MessageId.make(messageId),
     text,
@@ -145,10 +143,10 @@ function makeMessage(
   messageId: string,
   runId: RunId,
   text: string,
-): OrchestrationV2ConversationMessage {
+): OrchestrationConversationMessage {
   return {
     id: MessageId.make(messageId),
-    threadId: v2ThreadId,
+    threadId: fixtureThreadId,
     runId,
     nodeId: NodeId.make(`node:${runId}`),
     role: "assistant",
@@ -163,12 +161,12 @@ function makeMessage(
 }
 
 function projectRows(
-  items: ReadonlyArray<OrchestrationV2TurnItem>,
-): Array<OrchestrationV2ProjectedTurnItem> {
+  items: ReadonlyArray<OrchestrationTurnItem>,
+): Array<OrchestrationProjectedTurnItem> {
   return items.map((item, position) => ({
     position,
     visibility: "local" as const,
-    sourceThreadId: v2ThreadId,
+    sourceThreadId: fixtureThreadId,
     sourceItemId: item.id,
     item,
   }));
@@ -225,8 +223,8 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           );
           const mid2Message = makeMessage("msg-r2-mid", run2, "Deferred mid-turn note in run 2.");
 
-          const initialProjection: OrchestrationV2ThreadProjection = {
-            ...v2Projection,
+          const initialProjection: OrchestrationThreadProjection = {
+            ...fixtureProjection,
             messages: [
               makeMessage("msg-r1-final", run1, "Run 1 done."),
               makeMessage("msg-r2-final", run2, "Run 2 done."),
@@ -273,7 +271,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
 
           const rpcSession = {
             client: {
-              [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+              [ORCHESTRATION_WS_METHODS.subscribeThread]: () =>
                 Stream.concat(
                   Stream.make({
                     kind: "synchronized" as const,
@@ -327,7 +325,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           );
 
           return yield* Effect.gen(function* () {
-            const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+            const stateRef = yield* makeEnvironmentThreadState(fixtureThreadId);
             const controller = yield* ThreadHistoryController.ThreadHistoryController;
 
             yield* Stream.runHead(
@@ -337,7 +335,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             // Jumping with a known runId (Web Find) expands only that run's deferredTurn anchor.
             const foundResult = yield* controller.loadEarlier(
               TARGET.environmentId,
-              v2ThreadId,
+              fixtureThreadId,
               "msg-r1-mid",
               undefined,
               { detach: true, runId: run1 },
@@ -371,7 +369,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             // remaining deferredTurn anchor, clears loading, and returns noop without looping.
             const missingResult = yield* controller.loadEarlier(
               TARGET.environmentId,
-              v2ThreadId,
+              fixtureThreadId,
               "msg-does-not-exist",
               undefined,
               { detach: true },
@@ -392,7 +390,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             // A subsequent jump makes no further HTTP requests once all deferredTurn anchors expanded.
             const secondMiss = yield* controller.loadEarlier(
               TARGET.environmentId,
-              v2ThreadId,
+              fixtureThreadId,
               "msg-does-not-exist",
               undefined,
               { detach: true },
@@ -437,14 +435,14 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             return { index, runId, anchor, midItem, midMessage, finalItem, finalMessage };
           });
 
-          const initialProjection: OrchestrationV2ThreadProjection = {
-            ...v2Projection,
+          const initialProjection: OrchestrationThreadProjection = {
+            ...fixtureProjection,
             messages: runs.map((run) => run.finalMessage),
             turnItems: runs.flatMap((run) => [run.anchor, run.finalItem]),
             visibleTurnItems: projectRows(runs.flatMap((run) => [run.anchor, run.finalItem])),
           };
-          const replacementProjection: OrchestrationV2ThreadProjection = {
-            ...v2Projection,
+          const replacementProjection: OrchestrationThreadProjection = {
+            ...fixtureProjection,
             messages: [runs[3]!.finalMessage],
             turnItems: [runs[3]!.finalItem],
             visibleTurnItems: projectRows([runs[3]!.finalItem]),
@@ -497,7 +495,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
 
           const rpcSession = {
             client: {
-              [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+              [ORCHESTRATION_WS_METHODS.subscribeThread]: () =>
                 Stream.concat(
                   Stream.make({ kind: "synchronized" as const, sequence: 20 }),
                   Stream.fromQueue(streamQueue),
@@ -548,7 +546,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           );
 
           return yield* Effect.gen(function* () {
-            const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+            const stateRef = yield* makeEnvironmentThreadState(fixtureThreadId);
             const controller = yield* ThreadHistoryController.ThreadHistoryController;
 
             yield* Stream.runHead(
@@ -559,7 +557,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             // instead of blasting all 4 folds at once.
             const step1 = yield* controller.loadEarlier(
               TARGET.environmentId,
-              v2ThreadId,
+              fixtureThreadId,
               "msg-b2-mid",
               undefined,
               { detach: true },
@@ -578,7 +576,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             // immediately without touching run 1.
             const failed = yield* controller.loadEarlier(
               TARGET.environmentId,
-              v2ThreadId,
+              fixtureThreadId,
               "msg-b2-mid",
               undefined,
               { detach: true },
@@ -588,7 +586,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
 
             const retried = yield* controller.loadEarlier(
               TARGET.environmentId,
-              v2ThreadId,
+              fixtureThreadId,
               "msg-b2-mid",
               undefined,
               { detach: true },
@@ -610,7 +608,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
 
             // 3. Replacement snapshot (also with historyCursor=null) arriving mid-jump aborts cleanly.
             const inFlight = yield* controller
-              .loadEarlier(TARGET.environmentId, v2ThreadId, "msg-b1-mid", undefined, {
+              .loadEarlier(TARGET.environmentId, fixtureThreadId, "msg-b1-mid", undefined, {
                 detach: true,
               })
               .pipe(Effect.forkScoped);
@@ -657,7 +655,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             161,
             "Run 1 done.",
           );
-          const runningBackground: OrchestrationV2TurnItem = {
+          const runningBackground: OrchestrationTurnItem = {
             ...makeCommandItem("item-bg-running", run1, 162),
             status: "running",
             completedAt: null,
@@ -672,8 +670,8 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           );
           const midMessage = makeMessage("msg-rec-mid", run1, "Deferred mid-turn note.");
 
-          const initialProjection: OrchestrationV2ThreadProjection = {
-            ...v2Projection,
+          const initialProjection: OrchestrationThreadProjection = {
+            ...fixtureProjection,
             messages: [makeMessage("msg-rec-final", run1, "Run 1 done.")],
             turnItems: [anchor, finalItem, runningBackground],
             visibleTurnItems: projectRows([anchor, finalItem, runningBackground]),
@@ -705,16 +703,12 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
 
           const rpcSession = {
             client: {
-              [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+              [ORCHESTRATION_WS_METHODS.subscribeThread]: () =>
                 Stream.concat(
                   Stream.make({ kind: "synchronized" as const, sequence: 30 }),
                   Stream.never,
                 ),
-              [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: ({
-                itemId,
-              }: {
-                readonly itemId: string;
-              }) =>
+              [ORCHESTRATION_WS_METHODS.getTurnItem]: ({ itemId }: { readonly itemId: string }) =>
                 Effect.succeed({
                   item: itemId === "item-bg-running" ? settledBackground : null,
                 }),
@@ -764,7 +758,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           );
 
           return yield* Effect.gen(function* () {
-            const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+            const stateRef = yield* makeEnvironmentThreadState(fixtureThreadId);
             const controller = yield* ThreadHistoryController.ThreadHistoryController;
 
             yield* Stream.runHead(
@@ -772,7 +766,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             );
 
             const jump = yield* controller
-              .loadEarlier(TARGET.environmentId, v2ThreadId, "msg-rec-mid", undefined, {
+              .loadEarlier(TARGET.environmentId, fixtureThreadId, "msg-rec-mid", undefined, {
                 detach: true,
                 runId: run1,
               })
@@ -780,7 +774,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             yield* Deferred.await(fetchStarted);
             expect((yield* SubscriptionRef.get(stateRef)).history.loading).toBe(true);
 
-            yield* controller.reconcilePendingWork(TARGET.environmentId, v2ThreadId);
+            yield* controller.reconcilePendingWork(TARGET.environmentId, fixtureThreadId);
             const midJump = yield* SubscriptionRef.get(stateRef);
             expect(midJump.history.loading).toBe(true);
             expect(
@@ -805,7 +799,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             // Subsequent non-work jump is not wedged on busy.
             const followUp = yield* controller.loadEarlier(
               TARGET.environmentId,
-              v2ThreadId,
+              fixtureThreadId,
               "msg-absent",
               undefined,
               { detach: true },
@@ -826,7 +820,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             JSON.stringify({
               v: 1,
               seq: 0,
-              st: String(v2ThreadId),
+              st: String(fixtureThreadId),
               si: "item-dg-work-2",
               p: 3,
               inclusive: true,
@@ -838,7 +832,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             JSON.stringify({
               v: 1,
               seq: 0,
-              st: String(v2ThreadId),
+              st: String(fixtureThreadId),
               si: "item-dg-work-2",
               p: 3,
               inclusive: true,
@@ -872,14 +866,14 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           const finalItem = makeAssistantItem("item-dg-final", "msg-dg-final", run1, 4, "Done.");
           const finalMessage = makeMessage("msg-dg-final", run1, "Done.");
 
-          const initialProjection: OrchestrationV2ThreadProjection = {
-            ...v2Projection,
+          const initialProjection: OrchestrationThreadProjection = {
+            ...fixtureProjection,
             messages: [finalMessage],
             turnItems: [dtAnchor, finalItem],
             visibleTurnItems: projectRows([dtAnchor, finalItem]),
           };
-          const reloadedProjection: OrchestrationV2ThreadProjection = {
-            ...v2Projection,
+          const reloadedProjection: OrchestrationThreadProjection = {
+            ...fixtureProjection,
             messages: [midMessage, finalMessage],
             turnItems: [legacyAnchor, midItem, finalItem],
             visibleTurnItems: projectRows([legacyAnchor, midItem, finalItem]),
@@ -919,7 +913,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
 
           const rpcSession = {
             client: {
-              [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+              [ORCHESTRATION_WS_METHODS.subscribeThread]: () =>
                 Stream.concat(
                   Stream.make({ kind: "synchronized" as const, sequence: 40 }),
                   Stream.never,
@@ -973,7 +967,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           );
 
           return yield* Effect.gen(function* () {
-            const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+            const stateRef = yield* makeEnvironmentThreadState(fixtureThreadId);
             const controller = yield* ThreadHistoryController.ThreadHistoryController;
 
             yield* Stream.runHead(
@@ -982,7 +976,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
 
             const expanded = yield* controller.loadEarlier(
               TARGET.environmentId,
-              v2ThreadId,
+              fixtureThreadId,
               undefined,
               "item-dg-anchor",
             );
@@ -1007,7 +1001,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             expect(afterExpand.visibleTurnItems[0]?.item.deferredWork).toBeUndefined();
 
             // Subsequent older history paging stops requesting `deferTurns=1`.
-            const older = yield* controller.loadEarlier(TARGET.environmentId, v2ThreadId);
+            const older = yield* controller.loadEarlier(TARGET.environmentId, fixtureThreadId);
             expect(older).toEqual({ _tag: "loaded" });
             expect(historyUrls.at(-1)?.searchParams.get("deferTurns")).toBeNull();
           }).pipe(Effect.provide(layer));
@@ -1024,7 +1018,13 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           const run2 = RunId.make("run-dg-window-2");
           const cursorOf = (fields: Record<string, unknown>) =>
             Buffer.from(
-              JSON.stringify({ v: 1, seq: 0, st: String(v2ThreadId), inclusive: true, ...fields }),
+              JSON.stringify({
+                v: 1,
+                seq: 0,
+                st: String(fixtureThreadId),
+                inclusive: true,
+                ...fields,
+              }),
               "utf8",
             ).toString("base64url");
           const dtCursor = cursorOf({ si: "item-dgw-work-2", p: 3, dt: true });
@@ -1053,21 +1053,21 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             "Newer.",
           );
 
-          const initialProjection: OrchestrationV2ThreadProjection = {
-            ...v2Projection,
+          const initialProjection: OrchestrationThreadProjection = {
+            ...fixtureProjection,
             turnItems: [dtAnchor, finalItem, newerItem, newerReply],
             visibleTurnItems: projectRows([dtAnchor, finalItem, newerItem, newerReply]),
           };
           // The legacy snapshot holds more rows per turn, so its window no longer reaches run1.
-          const reloadedProjection: OrchestrationV2ThreadProjection = {
-            ...v2Projection,
+          const reloadedProjection: OrchestrationThreadProjection = {
+            ...fixtureProjection,
             turnItems: [newerItem, newerReply],
             visibleTurnItems: projectRows([newerItem, newerReply]),
           };
 
           const historyCursors: Array<string | null> = [];
           const pageResponse = (
-            items: ReadonlyArray<OrchestrationV2TurnItem>,
+            items: ReadonlyArray<OrchestrationTurnItem>,
             hasMoreHistory = false,
           ) =>
             Promise.resolve(
@@ -1093,7 +1093,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
 
           const rpcSession = {
             client: {
-              [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+              [ORCHESTRATION_WS_METHODS.subscribeThread]: () =>
                 Stream.concat(
                   Stream.make({ kind: "synchronized" as const, sequence: 40 }),
                   Stream.never,
@@ -1142,7 +1142,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           );
 
           return yield* Effect.gen(function* () {
-            const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+            const stateRef = yield* makeEnvironmentThreadState(fixtureThreadId);
             const controller = yield* ThreadHistoryController.ThreadHistoryController;
             yield* Stream.runHead(
               Stream.filter(SubscriptionRef.changes(stateRef), (next) => Option.isSome(next.data)),
@@ -1150,7 +1150,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
 
             const expanded = yield* controller.loadEarlier(
               TARGET.environmentId,
-              v2ThreadId,
+              fixtureThreadId,
               undefined,
               "item-dgw-anchor",
             );
@@ -1182,8 +1182,8 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           deferredTurn: true,
         });
         const finalItem = makeAssistantItem("item-s404-final", "msg-s404-final", run1, 3, "Done.");
-        const initialProjection: OrchestrationV2ThreadProjection = {
-          ...v2Projection,
+        const initialProjection: OrchestrationThreadProjection = {
+          ...fixtureProjection,
           messages: [makeMessage("msg-s404-final", run1, "Done.")],
           turnItems: [dtAnchor, finalItem],
           visibleTurnItems: projectRows([dtAnchor, finalItem]),
@@ -1195,8 +1195,8 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           4,
           "Restored.",
         );
-        const restoredProjection: OrchestrationV2ThreadProjection = {
-          ...v2Projection,
+        const restoredProjection: OrchestrationThreadProjection = {
+          ...fixtureProjection,
           messages: [makeMessage("msg-s404-restored", run1, "Restored.")],
           turnItems: [restoredItem],
           visibleTurnItems: projectRows([restoredItem]),
@@ -1215,10 +1215,10 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             ),
           )) satisfies typeof fetch;
 
-        const liveItems = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const liveItems = yield* Queue.unbounded<OrchestrationThreadStreamItem>();
         const rpcSession = {
           client: {
-            [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+            [ORCHESTRATION_WS_METHODS.subscribeThread]: () =>
               Stream.concat(
                 Stream.make({ kind: "synchronized" as const, sequence: 50 }),
                 Stream.fromQueue(liveItems),
@@ -1282,7 +1282,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
         );
 
         return yield* Effect.gen(function* () {
-          const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+          const stateRef = yield* makeEnvironmentThreadState(fixtureThreadId);
           const controller = yield* ThreadHistoryController.ThreadHistoryController;
 
           yield* Stream.runHead(
@@ -1290,7 +1290,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           );
 
           const expand = yield* controller
-            .loadEarlier(TARGET.environmentId, v2ThreadId, undefined, "item-s404-anchor")
+            .loadEarlier(TARGET.environmentId, fixtureThreadId, undefined, "item-s404-anchor")
             .pipe(Effect.forkScoped);
           yield* Deferred.await(reloadStarted);
 
@@ -1349,26 +1349,26 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           );
           const finalItem = makeAssistantItem("item-dgr-final", "msg-dgr-final", run1, 4, "Done.");
           const finalMessage = makeMessage("msg-dgr-final", run1, "Done.");
-          const bgRunning1: OrchestrationV2TurnItem = {
+          const bgRunning1: OrchestrationTurnItem = {
             ...makeCommandItem("item-dgr-bg-1", run1, 5),
             status: "running",
             completedAt: null,
           };
-          const bgCompleted1: OrchestrationV2TurnItem = {
+          const bgCompleted1: OrchestrationTurnItem = {
             ...bgRunning1,
             status: "completed",
-            completedAt: v2Now,
+            completedAt: fixtureNow,
           };
-          const bgRunning2: OrchestrationV2TurnItem = {
+          const bgRunning2: OrchestrationTurnItem = {
             ...makeCommandItem("item-dgr-bg-2", run1, 6),
             status: "running",
             completedAt: null,
           };
 
-          const activeRuns: OrchestrationV2ThreadProjection["runs"] = [
-            ...v2Projection.runs,
+          const activeRuns: OrchestrationThreadProjection["runs"] = [
+            ...fixtureProjection.runs,
             {
-              ...v2Projection.runs[0]!,
+              ...fixtureProjection.runs[0]!,
               id: RunId.make("run-dg-rewind-active"),
               ordinal: 99,
               status: "running",
@@ -1376,15 +1376,15 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             },
           ];
 
-          const initialProjection: OrchestrationV2ThreadProjection = {
-            ...v2Projection,
+          const initialProjection: OrchestrationThreadProjection = {
+            ...fixtureProjection,
             runs: activeRuns,
             messages: [finalMessage],
             turnItems: [dtAnchor, finalItem, bgRunning1, bgRunning2],
             visibleTurnItems: projectRows([dtAnchor, finalItem, bgRunning1, bgRunning2]),
           };
-          const reloadedProjection: OrchestrationV2ThreadProjection = {
-            ...v2Projection,
+          const reloadedProjection: OrchestrationThreadProjection = {
+            ...fixtureProjection,
             runs: activeRuns,
             messages: [midMessage, finalMessage],
             turnItems: [anchorExpanded, midItem, finalItem, bgRunning1, bgRunning2],
@@ -1401,16 +1401,16 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             sequence: number,
             itemId: string,
             ordinal: number,
-          ): OrchestrationV2ThreadStreamItem => ({
+          ): OrchestrationThreadStreamItem => ({
             kind: "event",
             sequence,
             event: {
               id: `event:dgr:${sequence}` as never,
               type: "turn-item.updated",
-              threadId: v2ThreadId,
+              threadId: fixtureThreadId,
               runId: run1,
               nodeId: NodeId.make(`node:${run1}`),
-              occurredAt: v2Now,
+              occurredAt: fixtureNow,
               payload: makeCommandItem(itemId, run1, ordinal),
             },
           });
@@ -1432,8 +1432,8 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
               ),
             )) satisfies typeof fetch;
 
-          const liveItems1 = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
-          const liveItems2 = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+          const liveItems1 = yield* Queue.unbounded<OrchestrationThreadStreamItem>();
+          const liveItems2 = yield* Queue.unbounded<OrchestrationThreadStreamItem>();
           const event13Pulled = yield* Deferred.make<void>();
           const resubscribed = yield* Deferred.make<void>();
           const subscribeInputs: Array<{
@@ -1443,7 +1443,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
 
           const rpcSession = {
             client: {
-              [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: {
+              [ORCHESTRATION_WS_METHODS.subscribeThread]: (input: {
                 readonly afterSequence?: number;
                 readonly acceptDeferredTurns?: boolean;
               }) => {
@@ -1470,12 +1470,12 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
                     Stream.fromIterable([
                       ...replayed,
                       { kind: "synchronized" as const },
-                    ] satisfies ReadonlyArray<OrchestrationV2ThreadStreamItem>),
+                    ] satisfies ReadonlyArray<OrchestrationThreadStreamItem>),
                   ),
                   Stream.concat(Stream.fromQueue(liveItems2)),
                 );
               },
-              [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: ({
+              [ORCHESTRATION_WS_METHODS.getTurnItem]: ({
                 itemId,
               }: {
                 readonly itemId: TurnItemId;
@@ -1554,7 +1554,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
           );
 
           return yield* Effect.gen(function* () {
-            const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+            const stateRef = yield* makeEnvironmentThreadState(fixtureThreadId);
             const controller = yield* ThreadHistoryController.ThreadHistoryController;
 
             yield* Stream.runHead(
@@ -1573,12 +1573,12 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
 
             // Hold applyLock so downgrade recovery and a live batch from the prior attempt queue behind it.
             const reconcile = yield* controller
-              .reconcilePendingWork(TARGET.environmentId, v2ThreadId)
+              .reconcilePendingWork(TARGET.environmentId, fixtureThreadId)
               .pipe(Effect.forkScoped);
             yield* Deferred.await(lockHeld);
 
             const expand = yield* controller
-              .loadEarlier(TARGET.environmentId, v2ThreadId, undefined, "item-dgr-anchor")
+              .loadEarlier(TARGET.environmentId, fixtureThreadId, undefined, "item-dgr-anchor")
               .pipe(Effect.forkScoped);
             yield* Deferred.await(reloadResolved);
 

@@ -35,23 +35,23 @@ import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { CodexProviderCapabilities } from "../orchestration/Adapters/CodexAdapter.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
+import * as ProviderReplayHarness from "../orchestration/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as CommandReceiptStore from "../orchestration/CommandReceiptStore.ts";
+import * as ThreadLaunch from "../orchestration/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
@@ -172,7 +172,7 @@ const makeLaptopWith = (
       Layer.provide(NodeCrypto.layer),
       Layer.provideMerge(layerThreads),
       Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-      Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
+      Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({})),
       Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
       Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
       Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
@@ -193,9 +193,9 @@ const makeLaptopWith = (
       linksSql: Context.get(linking, SqlClient.SqlClient),
       requests: Context.get(here, PeerLinkRequests.PeerLinkRequests),
       threads: Context.get(here, ThreadManagement.ThreadManagementService),
-      orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
-      sink: Context.get(here, EventSink.EventSinkV2),
-      projections: Context.get(here, ProjectionStore.ProjectionStoreV2),
+      orchestrator: Context.get(here, Orchestrator.Orchestrator),
+      sink: Context.get(here, EventSink.EventSink),
+      projections: Context.get(here, ProjectionStore.ProjectionStore),
       sql: Context.get(database, SqlClient.SqlClient),
       call: (args: Record<string, unknown>, callScope = scope) =>
         server

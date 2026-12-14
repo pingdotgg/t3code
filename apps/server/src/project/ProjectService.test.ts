@@ -29,13 +29,13 @@ import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
-import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as LegacyV1ThreadImporter from "../orchestration/legacy/LegacyV1ThreadImporter.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
+import * as RuntimeLayer from "../orchestration/runtimeLayer.ts";
+import * as ThreadCommandExecutor from "../orchestration/ThreadCommandExecutor.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -868,10 +868,10 @@ it.effect("keeps project snapshots available when optional metadata enrichment f
 
 it.effect("serializes two projects claiming the same workspace root", () =>
   Effect.gen(function* () {
-    const eventSink = yield* EventSink.EventSinkV2;
+    const eventSink = yield* EventSink.EventSink;
     const firstReachedCommit = yield* Deferred.make<void>();
     const releaseFirst = yield* Deferred.make<void>();
-    const gatedSink = EventSink.EventSinkV2.of({
+    const gatedSink = EventSink.EventSink.of({
       ...eventSink,
       commitProjectCommand: (input) =>
         input.projectId === "project:race:first"
@@ -882,7 +882,7 @@ it.effect("serializes two projects claiming the same workspace root", () =>
           : eventSink.commitProjectCommand(input),
     });
     const service = yield* ProjectService.make.pipe(
-      Effect.provideService(EventSink.EventSinkV2, gatedSink),
+      Effect.provideService(EventSink.EventSink, gatedSink),
     );
     const claim = (name: string) =>
       service.create({
@@ -907,10 +907,10 @@ it.effect("serializes two projects claiming the same workspace root", () =>
 
 it.effect("bumps topologyRevision even when interrupted after a durable project commit", () =>
   Effect.gen(function* () {
-    const eventSink = yield* EventSink.EventSinkV2;
+    const eventSink = yield* EventSink.EventSink;
     const committed = yield* Deferred.make<void>();
     const releaseCommit = yield* Deferred.make<void>();
-    const gatedSink = EventSink.EventSinkV2.of({
+    const gatedSink = EventSink.EventSink.of({
       ...eventSink,
       commitProjectCommand: (input) =>
         Effect.gen(function* () {
@@ -921,7 +921,7 @@ it.effect("bumps topologyRevision even when interrupted after a durable project 
         }),
     });
     const service = yield* ProjectService.make.pipe(
-      Effect.provideService(EventSink.EventSinkV2, gatedSink),
+      Effect.provideService(EventSink.EventSink, gatedSink),
     );
     const projectId = ProjectId.make("project:interrupt-topology");
     const commandId = CommandId.make("command:interrupt-topology:create");
@@ -963,7 +963,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const settings = yield* ServerSettings.ServerSettingsService;
-      const eventSink = yield* EventSink.EventSinkV2;
+      const eventSink = yield* EventSink.EventSink;
       let failSettingsWrite = true;
       let failCommit = false;
       const observedDuringBeforeCommit: Array<number> = [];
@@ -988,7 +988,7 @@ it.effect(
               return yield* settings.updateSettings(patch);
             }),
         }),
-        Effect.provideService(EventSink.EventSinkV2, {
+        Effect.provideService(EventSink.EventSink, {
           ...eventSink,
           commitProjectCommand: (input) =>
             failCommit

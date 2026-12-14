@@ -1,10 +1,10 @@
 import {
   EnvironmentId,
   type ExecutionEnvironmentDescriptor,
-  ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadShell,
+  ORCHESTRATION_WS_METHODS,
+  type OrchestrationShellSnapshot,
+  type OrchestrationShellStreamItem,
+  type OrchestrationThreadShell,
   ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -33,7 +33,11 @@ import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { type EnvironmentShellState, makeEnvironmentShellState } from "./shell.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
-import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import {
+  fixtureProject,
+  fixtureShellSnapshot,
+  fixtureThreadShell,
+} from "./orchestrationTestFixtures.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -51,8 +55,8 @@ const PREPARED: PreparedConnection = {
   target: TARGET,
 };
 
-const LIVE_SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
-  ...v2ShellSnapshot,
+const LIVE_SHELL_SNAPSHOT: OrchestrationShellSnapshot = {
+  ...fixtureShellSnapshot,
   snapshotSequence: 1,
 };
 
@@ -76,9 +80,9 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
   saveShell: Persistence.EnvironmentCacheStore["Service"]["saveShell"],
   cachedShell?: Persistence.CachedShellSnapshot,
 ) {
-  const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+  const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();
   const client = {
-    [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
+    [ORCHESTRATION_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
   } as unknown as WsRpcProtocolClient;
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
@@ -111,8 +115,8 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
     }),
   );
   const send = Effect.fn("test.sendShellItem")(function* (
-    item: OrchestrationV2ShellStreamItem,
-    ready: (snapshot: OrchestrationV2ShellSnapshot) => boolean,
+    item: OrchestrationShellStreamItem,
+    ready: (snapshot: OrchestrationShellSnapshot) => boolean,
   ) {
     const previous = yield* SubscriptionRef.get(state);
     yield* Queue.offer(events, item);
@@ -142,10 +146,10 @@ describe("environment shell synchronization", () => {
   ])("batches $bufferSize events (existing: $existingRows)", (input) =>
     Effect.gen(function* () {
       const { bufferSize, expectedSequences, existingRows } = input;
-      const events = yield* Queue.bounded<OrchestrationV2ShellStreamItem>(bufferSize);
+      const events = yield* Queue.bounded<OrchestrationShellStreamItem>(bufferSize);
       let rowVisits = 0;
       const rows = Array.from({ length: 50 }, (_, index) => ({
-        ...v2ThreadShell,
+        ...fixtureThreadShell,
         get id() {
           rowVisits += 1;
           return ThreadId.make(`thread-${index}`);
@@ -153,7 +157,7 @@ describe("environment shell synchronization", () => {
       }));
       const batchSnapshot = { ...LIVE_SHELL_SNAPSHOT, threads: existingRows ? rows : [] };
       const client = {
-        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
+        [ORCHESTRATION_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
       } as unknown as WsRpcProtocolClient;
       const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
       const activeSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
@@ -227,7 +231,7 @@ describe("environment shell synchronization", () => {
           sequence: 2 + index,
           location: "active" as const,
           thread: {
-            ...v2ThreadShell,
+            ...fixtureThreadShell,
             get id() {
               rowVisits += 1;
               return ThreadId.make(`thread-${index}`);
@@ -274,7 +278,7 @@ describe("environment shell synchronization", () => {
       expect([...removedState.removedAt]).toEqual([[ThreadId.make("thread-0"), 52]]);
 
       // An authoritative snapshot resets even a higher live cursor in the same batch.
-      const resetRow = { ...v2ThreadShell, id: ThreadId.make("reset-row") };
+      const resetRow = { ...fixtureThreadShell, id: ThreadId.make("reset-row") };
       const resetObserved = yield* SubscriptionRef.changes(shellState).pipe(
         Stream.filter(
           (state) => Option.isSome(state.snapshot) && state.snapshot.value.snapshotSequence === 4,
@@ -320,7 +324,7 @@ describe("environment shell synchronization", () => {
 
   it.effect("skips unchanged shell writes, persists resets and flushes changed rows", () =>
     Effect.gen(function* () {
-      const saved = yield* SubscriptionRef.make<ReadonlyArray<OrchestrationV2ShellSnapshot>>([]);
+      const saved = yield* SubscriptionRef.make<ReadonlyArray<OrchestrationShellSnapshot>>([]);
       yield* Effect.scoped(
         Effect.gen(function* () {
           const h = yield* makePersistenceHarness((_id, snapshot) =>
@@ -328,7 +332,12 @@ describe("environment shell synchronization", () => {
           );
           yield* TestClock.adjust("500 millis");
           yield* h.send(
-            { kind: "thread.updated", sequence: 10, location: "active", thread: v2ThreadShell },
+            {
+              kind: "thread.updated",
+              sequence: 10,
+              location: "active",
+              thread: fixtureThreadShell,
+            },
             (snapshot) => snapshot.snapshotSequence === 10,
           );
           yield* TestClock.adjust("10 seconds");
@@ -364,7 +373,7 @@ describe("environment shell synchronization", () => {
               snapshot: {
                 ...LIVE_SHELL_SNAPSHOT,
                 snapshotSequence: 4,
-                projects: [{ ...v2Project, title: "Changed at same sequence" }],
+                projects: [{ ...fixtureProject, title: "Changed at same sequence" }],
               },
             },
             (snapshot) => snapshot.projects[0]?.title === "Changed at same sequence",
@@ -377,8 +386,8 @@ describe("environment shell synchronization", () => {
           snapshot.projects[0]?.title,
         ]),
       ).toEqual([
-        [1, v2Project.title],
-        [4, v2Project.title],
+        [1, fixtureProject.title],
+        [4, fixtureProject.title],
         [4, "Changed at same sequence"],
       ]);
     }),
@@ -387,9 +396,9 @@ describe("environment shell synchronization", () => {
   it.effect("reuses unchanged thread rows in an authoritative reconnect snapshot", () =>
     Effect.gen(function* () {
       const h = yield* makePersistenceHarness(() => Effect.void);
-      const renamed = { ...v2ThreadShell, id: ThreadId.make("renamed-thread") };
+      const renamed = { ...fixtureThreadShell, id: ThreadId.make("renamed-thread") };
       const linked = {
-        ...v2ThreadShell,
+        ...fixtureThreadShell,
         id: ThreadId.make("linked-thread"),
         pullRequests: [{ linked: true }] as never,
       };
@@ -399,7 +408,7 @@ describe("environment shell synchronization", () => {
           snapshot: {
             ...LIVE_SHELL_SNAPSHOT,
             snapshotSequence: 2,
-            threads: [v2ThreadShell, renamed, linked],
+            threads: [fixtureThreadShell, renamed, linked],
           },
         },
         (snapshot) => snapshot.snapshotSequence === 2,
@@ -412,7 +421,7 @@ describe("environment shell synchronization", () => {
             ...previous,
             snapshotSequence: 3,
             threads: [
-              { ...v2ThreadShell, modelSelection: { ...v2ThreadShell.modelSelection } },
+              { ...fixtureThreadShell, modelSelection: { ...fixtureThreadShell.modelSelection } },
               { ...renamed, title: "Renamed on reconnect" },
               { ...linked, pullRequests: undefined },
             ],
@@ -431,9 +440,9 @@ describe("environment shell synchronization", () => {
 
   it.effect("publishes only the connection stages that change the shell", () =>
     Effect.gen(function* () {
-      const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+      const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();
       const client = {
-        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
+        [ORCHESTRATION_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
       } as unknown as WsRpcProtocolClient;
       const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -504,11 +513,11 @@ describe("environment shell synchronization", () => {
 
   it.effect("opts in to shell omissions and counts authoritative snapshots and removals", () =>
     Effect.gen(function* () {
-      const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+      const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();
       const subscribeInputs = yield* Queue.unbounded<unknown>();
       const loadOptions = yield* Ref.make<ReadonlyArray<unknown>>([]);
       const client = {
-        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+        [ORCHESTRATION_WS_METHODS.subscribeShell]: (input: unknown) =>
           Stream.unwrap(
             Queue.offer(subscribeInputs, input).pipe(Effect.as(Stream.fromQueue(events))),
           ),
@@ -668,7 +677,7 @@ describe("environment shell cold start", () => {
       readonly snapshotSequence?: number;
       readonly emptyCache?: boolean;
       readonly cachedSequence?: number;
-      readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+      readonly threads?: ReadonlyArray<OrchestrationThreadShell>;
       // Answers HTTP loads with these rows' links deferred to this effect.
       readonly loadPullRequests?: Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<never>>>;
     },
@@ -677,10 +686,10 @@ describe("environment shell cold start", () => {
     const cachedSequence = early?.cachedSequence ?? CACHED_SEQUENCE;
     const subscriptions = yield* Queue.unbounded<{
       readonly input: unknown;
-      readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
+      readonly events: Queue.Queue<OrchestrationShellStreamItem>;
     }>();
     const saved = yield* Queue.unbounded<{
-      readonly snapshot: OrchestrationV2ShellSnapshot;
+      readonly snapshot: OrchestrationShellSnapshot;
       readonly origin: Persistence.ShellCacheOrigin | undefined;
     }>();
     const httpLoads = yield* Ref.make(0);
@@ -697,10 +706,10 @@ describe("environment shell cold start", () => {
           ? Queue.take(releases)
           : Effect.void;
     const client = {
-      [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+      [ORCHESTRATION_WS_METHODS.subscribeShell]: (input: unknown) =>
         Stream.unwrap(
           Effect.gen(function* () {
-            const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+            const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();
             yield* Queue.offer(subscriptions, { input, events });
             return Stream.fromQueue(events);
           }),
@@ -726,7 +735,7 @@ describe("environment shell cold start", () => {
         early?.emptyCache === true
           ? Effect.succeedNone
           : Effect.succeedSome({
-              ...v2ShellSnapshot,
+              ...fixtureShellSnapshot,
               ...(early?.threads === undefined ? {} : { threads: early.threads }),
               snapshotSequence: cachedSequence,
               ...(origin === undefined ? {} : { origin }),
@@ -754,7 +763,7 @@ describe("environment shell cold start", () => {
               early?.serverResumes === true && options.resumeFrom !== undefined
                 ? { resumable: true }
                 : {
-                    ...v2ShellSnapshot,
+                    ...fixtureShellSnapshot,
                     ...(early?.threads === undefined
                       ? {}
                       : { threads: early.threads.map(({ pullRequests: _links, ...row }) => row) }),
@@ -978,7 +987,7 @@ describe("environment shell cold start", () => {
 
   it.effect("keeps a late HTTP link fill off rows a socket snapshot confirmed", () =>
     Effect.gen(function* () {
-      const row = { ...v2ThreadShell, pullRequests: [] };
+      const row = { ...fixtureThreadShell, pullRequests: [] };
       const linksReady = yield* Deferred.make<void>();
       const h = yield* makeColdStart(
         { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
@@ -999,7 +1008,7 @@ describe("environment shell cold start", () => {
           kind: "snapshot",
           // A decoded copy, as the socket delivers it.
           snapshot: {
-            ...v2ShellSnapshot,
+            ...fixtureShellSnapshot,
             snapshotSequence: HTTP_SEQUENCE + 1,
             threads: [{ ...row }],
           },
@@ -1073,7 +1082,10 @@ describe("environment shell cold start", () => {
         requestCompletionMarker: true,
       });
       yield* Queue.offerAll(first.events, [
-        { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE + 1 } },
+        {
+          kind: "snapshot",
+          snapshot: { ...fixtureShellSnapshot, snapshotSequence: HTTP_SEQUENCE + 1 },
+        },
         { kind: "synchronized" },
       ]);
       yield* h.liveAt(HTTP_SEQUENCE + 1);
@@ -1096,7 +1108,7 @@ describe("environment shell cold start", () => {
         kind: "thread.updated" as const,
         sequence,
         location: "active" as const,
-        thread: { ...v2ThreadShell, status },
+        thread: { ...fixtureThreadShell, status },
       });
       const liveRow = (sequence: number, status: "completed" | "running") =>
         SubscriptionRef.changes(h.shellState).pipe(
@@ -1108,7 +1120,7 @@ describe("environment shell cold start", () => {
                 (snapshot) =>
                   snapshot.snapshotSequence === sequence &&
                   snapshot.threads.some(
-                    (thread) => thread.id === v2ThreadShell.id && thread.status === status,
+                    (thread) => thread.id === fixtureThreadShell.id && thread.status === status,
                   ),
               ),
           ),
@@ -1200,15 +1212,15 @@ describe("environment shell cold start", () => {
         ) {
           const subscriptions = yield* Queue.unbounded<{
             readonly input: unknown;
-            readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
+            readonly events: Queue.Queue<OrchestrationShellStreamItem>;
           }>();
-          const saved = yield* Queue.unbounded<OrchestrationV2ShellSnapshot>();
+          const saved = yield* Queue.unbounded<OrchestrationShellSnapshot>();
           const releaseLoad = yield* Deferred.make<void>();
           const client = {
-            [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+            [ORCHESTRATION_WS_METHODS.subscribeShell]: (input: unknown) =>
               Stream.unwrap(
                 Effect.gen(function* () {
-                  const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+                  const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();
                   yield* Queue.offer(subscriptions, { input, events });
                   return Stream.fromQueue(events);
                 }),
@@ -1292,7 +1304,7 @@ describe("environment shell cold start", () => {
           requestCompletionMarker: true,
         });
         yield* Queue.offerAll(wrongSub.events, [
-          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 99 } },
+          { kind: "snapshot", snapshot: { ...fixtureShellSnapshot, snapshotSequence: 99 } },
           { kind: "synchronized" },
         ]);
         yield* TestClock.adjust("1 millis");
@@ -1329,7 +1341,7 @@ describe("environment shell cold start", () => {
         const liveSub = yield* Queue.take(preMismatch.subscriptions);
         expect(liveSub.input).toEqual({ ...SHELL_WIRE_FLAGS, requestCompletionMarker: true });
         yield* Queue.offerAll(liveSub.events, [
-          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 42 } },
+          { kind: "snapshot", snapshot: { ...fixtureShellSnapshot, snapshotSequence: 42 } },
           { kind: "synchronized" },
         ]);
         yield* SubscriptionRef.changes(preMismatch.shellState).pipe(
@@ -1351,7 +1363,7 @@ describe("environment shell cold start", () => {
           requestCompletionMarker: true,
         });
         yield* Queue.offerAll(firstSub.events, [
-          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 55 } },
+          { kind: "snapshot", snapshot: { ...fixtureShellSnapshot, snapshotSequence: 55 } },
           { kind: "synchronized" },
         ]);
         yield* TestClock.adjust("1 millis");
@@ -1370,7 +1382,7 @@ describe("environment shell cold start", () => {
         const reloadedSub = yield* Queue.take(lateMismatch.subscriptions);
         expect(reloadedSub.input).toEqual({ ...SHELL_WIRE_FLAGS, requestCompletionMarker: true });
         yield* Queue.offerAll(reloadedSub.events, [
-          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 56 } },
+          { kind: "snapshot", snapshot: { ...fixtureShellSnapshot, snapshotSequence: 56 } },
           { kind: "synchronized" },
         ]);
         yield* SubscriptionRef.changes(lateMismatch.shellState).pipe(
@@ -1386,7 +1398,7 @@ describe("environment shell cold start", () => {
         const cancelled = yield* makeOpeningHarness(Effect.never);
         const cancelledSub = yield* Queue.take(cancelled.subscriptions);
         yield* Queue.offerAll(cancelledSub.events, [
-          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 77 } },
+          { kind: "snapshot", snapshot: { ...fixtureShellSnapshot, snapshotSequence: 77 } },
           { kind: "synchronized" },
         ]);
         yield* TestClock.adjust("1 millis");
@@ -1406,7 +1418,7 @@ describe("environment shell cold start", () => {
         );
         const replacementSub = yield* Queue.take(cancelled.subscriptions);
         yield* Queue.offerAll(replacementSub.events, [
-          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 78 } },
+          { kind: "snapshot", snapshot: { ...fixtureShellSnapshot, snapshotSequence: 78 } },
           { kind: "synchronized" },
         ]);
         yield* SubscriptionRef.changes(cancelled.shellState).pipe(
@@ -1441,13 +1453,13 @@ describe("environment shell cold start", () => {
       Effect.gen(function* () {
         const subscriptions = yield* Queue.unbounded<{
           readonly input: unknown;
-          readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
+          readonly events: Queue.Queue<OrchestrationShellStreamItem>;
         }>();
         const client = {
-          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+          [ORCHESTRATION_WS_METHODS.subscribeShell]: (input: unknown) =>
             Stream.unwrap(
               Effect.gen(function* () {
-                const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+                const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();
                 yield* Queue.offer(subscriptions, { input, events });
                 return Stream.fromQueue(events);
               }),
@@ -1475,7 +1487,7 @@ describe("environment shell cold start", () => {
         const cache = Persistence.EnvironmentCacheStore.of({
           loadShell: () =>
             Effect.succeedSome({
-              ...v2ShellSnapshot,
+              ...fixtureShellSnapshot,
               snapshotSequence: 3,
               origin: { ...RECENT_ORIGIN, snapshotAt: 0 },
             }),
@@ -1514,7 +1526,7 @@ describe("environment shell cold start", () => {
         yield* TestClock.adjust("250 millis");
         const retrySub = yield* Queue.take(subscriptions);
         yield* Queue.offerAll(retrySub.events, [
-          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 12 } },
+          { kind: "snapshot", snapshot: { ...fixtureShellSnapshot, snapshotSequence: 12 } },
           { kind: "synchronized" },
         ]);
         const live = Option.getOrThrow(
@@ -1535,7 +1547,7 @@ describe("environment shell cold start", () => {
         let attempt = 0;
         const subscriptions = yield* Queue.unbounded<unknown>();
         const client = {
-          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+          [ORCHESTRATION_WS_METHODS.subscribeShell]: (input: unknown) =>
             Stream.unwrap(
               Effect.gen(function* () {
                 attempt += 1;
@@ -1546,12 +1558,12 @@ describe("environment shell cold start", () => {
                 }
                 if (attempt === 2) {
                   // Completion marker with no snapshot loaded yet.
-                  return Stream.fromIterable<OrchestrationV2ShellStreamItem>([
+                  return Stream.fromIterable<OrchestrationShellStreamItem>([
                     { kind: "synchronized" },
                   ]);
                 }
-                return Stream.fromIterable<OrchestrationV2ShellStreamItem>([
-                  { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 21 } },
+                return Stream.fromIterable<OrchestrationShellStreamItem>([
+                  { kind: "snapshot", snapshot: { ...fixtureShellSnapshot, snapshotSequence: 21 } },
                   { kind: "synchronized" },
                 ]);
               }),
@@ -1618,10 +1630,10 @@ describe("environment shell cold start", () => {
     "preserves the active subscription for a promoted session when prepared updates on a relay route",
     () =>
       Effect.gen(function* () {
-        const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+        const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();
         const subscriptions = yield* Queue.unbounded<unknown>();
         const client = {
-          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+          [ORCHESTRATION_WS_METHODS.subscribeShell]: (input: unknown) =>
             Stream.unwrap(
               Queue.offer(subscriptions, input).pipe(Effect.as(Stream.fromQueue(events))),
             ),
@@ -1699,7 +1711,7 @@ describe("environment shell cold start", () => {
         );
         yield* TestClock.adjust("1 millis");
         yield* Queue.offerAll(events, [
-          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 33 } },
+          { kind: "snapshot", snapshot: { ...fixtureShellSnapshot, snapshotSequence: 33 } },
           { kind: "synchronized" },
         ]);
         const live = Option.getOrThrow(
@@ -1806,7 +1818,7 @@ describe("environment shell cold start", () => {
             kind: "thread.updated",
             sequence: 10_950,
             location: "active",
-            thread: { ...v2ThreadShell, title: "Updated during replay" },
+            thread: { ...fixtureThreadShell, title: "Updated during replay" },
           },
           { kind: "synchronized", throughSequence: 11_001 },
         ]);
@@ -1838,7 +1850,7 @@ describe("environment shell cold start", () => {
         const midstreamSnapshot = {
           ...bundledSnapshot,
           snapshotSequence: 11_500,
-          threads: [{ ...v2ThreadShell, title: "Midstream snapshot" }],
+          threads: [{ ...fixtureThreadShell, title: "Midstream snapshot" }],
         };
         yield* Queue.offer(fifth.events, { kind: "snapshot", snapshot: midstreamSnapshot });
         yield* SubscriptionRef.changes(h.shellState).pipe(
@@ -1858,13 +1870,13 @@ describe("environment shell cold start", () => {
             kind: "thread.updated",
             sequence: 11_400,
             location: "active",
-            thread: { ...v2ThreadShell, title: "Stale delta" },
+            thread: { ...fixtureThreadShell, title: "Stale delta" },
           },
           {
             kind: "thread.updated",
             sequence: 11_501,
             location: "active",
-            thread: { ...v2ThreadShell, title: "Live after midstream" },
+            thread: { ...fixtureThreadShell, title: "Live after midstream" },
           },
         ]);
         const afterLive = yield* h.liveAt(11_501);
@@ -1883,7 +1895,7 @@ describe("environment shell cold start", () => {
             snapshot: {
               ...bundledSnapshot,
               snapshotSequence: 11_700,
-              threads: [{ ...v2ThreadShell, title: "Authoritative rewind" }],
+              threads: [{ ...fixtureThreadShell, title: "Authoritative rewind" }],
             },
           },
           { kind: "synchronized", throughSequence: 11_900 },
@@ -1903,7 +1915,7 @@ describe("environment shell cold start", () => {
           Persistence.EnvironmentCacheStore.of({
             loadShell: () =>
               Effect.succeedSome({
-                ...v2ShellSnapshot,
+                ...fixtureShellSnapshot,
                 snapshotSequence: 10_000,
                 origin,
               }),
@@ -1954,7 +1966,7 @@ describe("environment shell cold start", () => {
           kind: "thread.updated",
           sequence: 10_100,
           location: "active",
-          thread: { ...v2ThreadShell, title: "Partial" },
+          thread: { ...fixtureThreadShell, title: "Partial" },
         });
         yield* SubscriptionRef.changes(h.shellState).pipe(
           Stream.filter((state) =>
@@ -1994,22 +2006,22 @@ describe("environment shell cold start", () => {
           readonly initialConfig: RpcSession.RpcSession["initialConfig"];
           readonly firstStream?: (
             buffered: Deferred.Deferred<void>,
-          ) => Stream.Stream<OrchestrationV2ShellStreamItem>;
+          ) => Stream.Stream<OrchestrationShellStreamItem>;
           readonly state?: SupervisorConnectionState;
         }) {
           const buffered = yield* Deferred.make<void>();
           const subs = yield* Queue.unbounded<{
             readonly input: unknown;
-            readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
+            readonly events: Queue.Queue<OrchestrationShellStreamItem>;
           }>();
           const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
           let attempts = 0;
           const client = {
-            [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+            [ORCHESTRATION_WS_METHODS.subscribeShell]: (input: unknown) =>
               Stream.unwrap(
                 Effect.gen(function* () {
                   const attempt = ++attempts;
-                  const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+                  const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();
                   yield* Queue.offer(subs, { input, events });
                   return attempt === 1 && options.firstStream !== undefined
                     ? options.firstStream(buffered)
@@ -2170,13 +2182,13 @@ describe("environment shell cold start", () => {
         // 5. Timed-out attempt drops late markers, and post-refusal reload keeps its sync watchdog.
         const subscriptions = yield* Queue.unbounded<{
           readonly input: unknown;
-          readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
+          readonly events: Queue.Queue<OrchestrationShellStreamItem>;
         }>();
         const client = {
-          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+          [ORCHESTRATION_WS_METHODS.subscribeShell]: (input: unknown) =>
             Stream.unwrap(
               Effect.gen(function* () {
-                const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+                const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();
                 yield* Queue.offer(subscriptions, { input, events });
                 return Stream.fromQueue(events);
               }),
@@ -2227,7 +2239,7 @@ describe("environment shell cold start", () => {
         yield* TestClock.adjust("150 millis");
         const recovered = yield* Queue.take(subscriptions);
         yield* Queue.offerAll(recovered.events, [
-          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 10_400 } },
+          { kind: "snapshot", snapshot: { ...fixtureShellSnapshot, snapshotSequence: 10_400 } },
           { kind: "synchronized" },
         ]);
         yield* SubscriptionRef.changes(timedOutShell).pipe(
@@ -2319,7 +2331,7 @@ describe("environment shell cold start", () => {
             kind: "thread.patched",
             sequence: CACHED_SEQUENCE + 1,
             location: "active",
-            threadId: v2ThreadShell.id,
+            threadId: fixtureThreadShell.id,
             patch: { title: "Patched title" },
           },
         ]);
@@ -2387,7 +2399,7 @@ describe("environment shell cold start", () => {
             kind: "thread.updated",
             sequence: 10_050,
             location: "active",
-            thread: { ...v2ThreadShell, title: "Should not commit before missing patch" },
+            thread: { ...fixtureThreadShell, title: "Should not commit before missing patch" },
           },
           {
             kind: "thread.patched",
@@ -2408,7 +2420,7 @@ describe("environment shell cold start", () => {
         expect(beforeReload.status).toBe("synchronizing");
         expect(Option.getOrThrow(beforeReload.snapshot).snapshotSequence).toBe(10_000);
         expect(Option.getOrThrow(beforeReload.snapshot).threads[0]?.title).toBe(
-          v2ThreadShell.title,
+          fixtureThreadShell.title,
         );
 
         yield* h.releaseLoads;

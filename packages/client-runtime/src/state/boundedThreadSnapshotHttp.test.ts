@@ -1,4 +1,4 @@
-import { OrchestrationV2ThreadBoundedSnapshot, ThreadId } from "@t3tools/contracts";
+import { OrchestrationThreadBoundedSnapshot, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -118,7 +118,7 @@ const boundedBody = (compact: boolean) => ({
   latestLocalTurnOrdinal: 2,
   ...(compact ? { turnItemsOmitLocalVisible: true } : {}),
 });
-const BoundedJson = Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot);
+const BoundedJson = Schema.toCodecJson(OrchestrationThreadBoundedSnapshot);
 const idTableBody = () => {
   const decodeBoundedJson = Schema.decodeSync(BoundedJson);
 

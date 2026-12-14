@@ -31,7 +31,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import {
   CommandId,
   MessageId,
-  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationThreadStreamItem,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
@@ -1216,7 +1216,7 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
   /** Sees every item a thread subscription delivers, the snapshot included. */
   onThreadItem: (
     threadId: string,
-    item: OrchestrationV2ThreadStreamItem,
+    item: OrchestrationThreadStreamItem,
   ) => Effect.Effect<void> = () => Effect.void,
   /** How long the server may go silent before the client drops the connection or a report fails. */
   pingTimeout?: Duration.Input,

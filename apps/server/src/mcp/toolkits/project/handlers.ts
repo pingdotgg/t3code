@@ -7,7 +7,7 @@ import {
   type ModelSelection,
   ThreadId,
   OrchestratorMcpFailure,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type OrchestrationThreadLaunchWorkspaceStrategy,
   ProjectId,
   type TaskFolderError,
   type Project as ProjectRecord,
@@ -23,14 +23,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
-import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
-import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
-import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
-import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration/Orchestrator.ts";
+import { outputRequestProblem } from "../../../orchestration/runOutput.ts";
+import { runOutcome } from "../../../orchestration/RestartBackgroundNote.ts";
+import * as ThreadImportService from "../../../orchestration/ThreadImportService.ts";
+import * as ThreadLaunch from "../../../orchestration/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
-import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
-import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import * as ThreadMessageIntake from "../../../orchestration/ThreadMessageIntake.ts";
+import * as Claims from "../../../orchestration/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -162,7 +162,7 @@ const NON_REPOSITORY_FATAL =
 const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(function* (
   workspaceRoot: string,
 ): Effect.fn.Return<
-  OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined,
+  OrchestrationThreadLaunchWorkspaceStrategy | undefined,
   OrchestratorMcpFailure,
   GitVcsDriver.GitVcsDriver
 > {
@@ -426,7 +426,7 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
-      let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+      let workspaceStrategy: OrchestrationThreadLaunchWorkspaceStrategy | undefined;
       if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
         workspaceStrategy = {
           ...input.workspaceStrategy,

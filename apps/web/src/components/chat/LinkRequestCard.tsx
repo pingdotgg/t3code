@@ -24,7 +24,7 @@ import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -67,7 +67,7 @@ const picksMachine = (item: LinkRequestItem) =>
 export function LinkRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: LinkRequestItem;
-  readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly visibility: OrchestrationProjectedTurnItem["visibility"];
 }) {
   const { item } = props;
   const messages = useMessages();

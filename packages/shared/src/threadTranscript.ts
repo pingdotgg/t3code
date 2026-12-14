@@ -1,9 +1,9 @@
-import type { EnvironmentId, OrchestrationV2ThreadTranscript } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationThreadTranscript } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 export function threadTranscriptHeader(
   environmentId: EnvironmentId,
-  transcript: Pick<OrchestrationV2ThreadTranscript, "title" | "threadId" | "updatedAt">,
+  transcript: Pick<OrchestrationThreadTranscript, "title" | "threadId" | "updatedAt">,
 ): string {
   return `${JSON.stringify({
     title: transcript.title,

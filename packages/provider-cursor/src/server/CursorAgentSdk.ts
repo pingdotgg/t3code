@@ -12,7 +12,7 @@ import type {
 import * as NodeAsyncHooks from "node:async_hooks";
 import {
   NonNegativeInt,
-  type OrchestrationV2ProviderSession,
+  type OrchestrationProviderSession,
   ProviderDriverKind,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -112,7 +112,7 @@ export interface CursorAgentSdkOpenInput {
   readonly storeCwd?: string;
   readonly options: AgentOptions;
   readonly threadId: ThreadId;
-  readonly providerSessionId: OrchestrationV2ProviderSession["id"];
+  readonly providerSessionId: OrchestrationProviderSession["id"];
 }
 
 export interface CursorAgentSdkSendInput<Error> {
@@ -459,7 +459,7 @@ export function loggedCursorSendOptions(
 export function makeCursorAgentSdkProtocolLogger(input: {
   readonly nativeEventLogger: ProviderEventLoggers.EventNdjsonLogger | undefined;
   readonly threadId: ThreadId;
-  readonly providerSessionId: OrchestrationV2ProviderSession["id"];
+  readonly providerSessionId: OrchestrationProviderSession["id"];
 }): CursorAgentSdkProtocolLogger | undefined {
   if (input.nativeEventLogger === undefined) {
     return undefined;

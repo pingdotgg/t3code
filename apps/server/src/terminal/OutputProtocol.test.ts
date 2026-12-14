@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   type TerminalAttachStreamEvent,
   TerminalAttachStreamEvent as TerminalAttachStreamEventSchema,
   WS_METHODS,
@@ -86,7 +86,7 @@ describe("terminal output window", () => {
       releasedPerAck: 1,
     },
     {
-      tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+      tag: ORCHESTRATION_WS_METHODS.subscribeThread,
       field: "data",
       size: 64 * 1024,
       limit: 8,
@@ -102,7 +102,7 @@ describe("terminal output window", () => {
       releasedPerAck: 1,
     },
     {
-      tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+      tag: ORCHESTRATION_WS_METHODS.subscribeThread,
       field: "data",
       size: 1,
       limit: 8,

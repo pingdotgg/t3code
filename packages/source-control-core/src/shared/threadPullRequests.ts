@@ -1,5 +1,5 @@
 import type {
-  OrchestrationV2AppThread,
+  OrchestrationAppThread,
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
   ThreadPullRequestLink,
@@ -436,9 +436,9 @@ export function makeThreadPullRequests(
   }
 
   function applyThreadPullRequestLinkUpdate(
-    thread: OrchestrationV2AppThread,
+    thread: OrchestrationAppThread,
     updated: ThreadPullRequestLink,
-  ): OrchestrationV2AppThread {
+  ): OrchestrationAppThread {
     // Links stored before a forge's key canonicalization widened (a TanStack Source companion
     // repository) can name one pull request twice; the update stands for both.
     let replaced = false;

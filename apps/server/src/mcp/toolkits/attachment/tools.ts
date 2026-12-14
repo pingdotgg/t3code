@@ -6,7 +6,7 @@ import {
   MessageId,
   RunId,
   ThreadId,
-  OrchestrationV2RunStatus,
+  OrchestrationRunStatus,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -16,7 +16,7 @@ import { Tool, Toolkit } from "effect/ai";
 import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../../../orchestration/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const shared = {
@@ -64,7 +64,7 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
     threadId: ThreadId,
     messageId: MessageId,
     runId: RunId,
-    status: OrchestrationV2RunStatus,
+    status: OrchestrationRunStatus,
   }),
 })
   .annotate(Tool.Destructive, true)

@@ -23,9 +23,9 @@ import type { Tool } from "effect/ai";
 
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
-import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
-import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
-import { v2PullRequestThread } from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
+import * as Orchestrator from "../../../orchestration/Orchestrator.ts";
+import * as ThreadIssueService from "../../../orchestration/ThreadIssueService.ts";
+import { toPullRequestThreadShell } from "../../../orchestration/testkit/pullRequestFixtures.ts";
 import * as IssueTrackerBindings from "../../../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentityResolver.ts";
@@ -78,7 +78,7 @@ const project: OrchestrationProjectShell = {
 
 function makeThread(issues: ReadonlyArray<ThreadIssueLink>) {
   return {
-    ...v2PullRequestThread({
+    ...toPullRequestThreadShell({
       id: THREAD_ID,
       projectId: PROJECT_ID,
       title: "Thread",
@@ -152,7 +152,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const layerDependencies = Layer.mergeAll(
     projectLayer,
-    Layer.mock(Orchestrator.OrchestratorV2)({
+    Layer.mock(Orchestrator.Orchestrator)({
       getThreadShell: (id) => Effect.succeed(id === THREAD_ID ? makeThread(issues) : null),
     }),
     issueLayer ??

@@ -25,7 +25,7 @@ import {
 import { type ReactNode, useRef, useState } from "react";
 import type {
   EnvironmentId,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  OrchestrationThreadLaunchWorkspaceStrategy,
   ProjectId,
   ScheduledTask,
   ScheduledTaskId,
@@ -1794,7 +1794,7 @@ function ScheduledTaskEditorForm({
       reportFailure(gt`Checkout path is required`, gt`Enter the path of the checkout to run in.`);
       return;
     }
-    const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
+    const workspaceStrategy: OrchestrationThreadLaunchWorkspaceStrategy =
       draft.workspaceMode === "root"
         ? { type: "root" }
         : draft.workspaceMode === "existing_worktree"

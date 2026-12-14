@@ -20,15 +20,15 @@ import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Keybindings from "./keybindings.ts";
-import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
-import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
-import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
-import * as ProviderRuntimeRecovery from "./orchestration-v2/ProviderRuntimeRecoveryService.ts";
-import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
-import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as EffectWorker from "./orchestration/EffectWorker.ts";
+import * as LegacyV1ThreadImporter from "./orchestration/legacy/LegacyV1ThreadImporter.ts";
+import * as Orchestrator from "./orchestration/Orchestrator.ts";
+import * as ProjectionStore from "./orchestration/ProjectionStore.ts";
+import * as ProjectStore from "./orchestration/ProjectStore.ts";
+import * as ProviderRuntimeRecovery from "./orchestration/ProviderRuntimeRecoveryService.ts";
+import * as ProviderSessionManager from "./orchestration/ProviderSessionManager.ts";
+import * as ThreadLaunch from "./orchestration/ThreadLaunchService.ts";
+import * as ThreadManagement from "./orchestration/ThreadManagementService.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
@@ -119,10 +119,10 @@ it.effect("parks automatic pull until activation without delaying command readin
         prepareForShutdown: Effect.void,
         reconcile: () => Effect.succeed(recovery),
       }),
-      Layer.mock(Orchestrator.OrchestratorV2)({ recoverDelegatedTasks: Effect.void }),
-      Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ shutdown: Effect.void }),
+      Layer.mock(Orchestrator.Orchestrator)({ recoverDelegatedTasks: Effect.void }),
+      Layer.mock(ProviderSessionManager.ProviderSessionManager)({ shutdown: Effect.void }),
       Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ start: () => Effect.void }),
-      Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({ runOnce: () => Effect.never }),
+      Layer.mock(EffectWorker.OrchestrationEffectWorker)({ runOnce: () => Effect.never }),
       Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({
         publish: (event) => Effect.succeed({ ...event, sequence: 1 }),
       }),
@@ -140,8 +140,8 @@ it.effect("parks automatic pull until activation without delaying command readin
           capabilities: { repositoryIdentity: true },
         }),
       }),
-      Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-      Layer.mock(ProjectStore.ProjectStoreV2)({
+      Layer.mock(ProjectionStore.ProjectionStore)({}),
+      Layer.mock(ProjectStore.ProjectStore)({
         listShells: () => Effect.succeed(snapshot.projects),
       }),
       Layer.mock(ProjectService.ProjectService)({ snapshot: Effect.succeed(snapshot) }),

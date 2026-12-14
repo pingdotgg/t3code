@@ -25,9 +25,9 @@ import {
   NodeId,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ThreadFamily,
-  OrchestrationV2WorktreeThreadIds,
+  ORCHESTRATION_WS_METHODS,
+  OrchestrationThreadFamily,
+  OrchestrationWorktreeThreadIds,
   EnvironmentId,
   EventId,
   GitManagerError,
@@ -47,7 +47,7 @@ import {
   WsServerRefreshProvidersRpc,
   WsSubscribeServerConfigRpc,
   isListedThreadLineage,
-  OrchestrationV2ThreadStreamItem,
+  OrchestrationThreadStreamItem,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   ServerConfigStreamEvent,
   ServerSettingsUpdateResult,
@@ -56,17 +56,17 @@ import {
   expandCompactServerConfig,
   expandProviderModelCapabilities,
   type AuthAccessStreamEvent,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2CheckpointScope,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationAppThread,
+  type OrchestrationCheckpoint,
+  type OrchestrationCheckpointScope,
+  type OrchestrationDomainEvent,
+  type OrchestrationProviderSession,
+  type OrchestrationSearchThreadInput,
+  type OrchestrationShellSnapshot,
+  type OrchestrationStoredEvent,
+  type OrchestrationSubagent,
+  type OrchestrationThreadProjection,
+  type OrchestrationThreadShell,
   type OrchestrationProjectShell,
   type ProviderOptionDescriptor,
   type ServerProvider,
@@ -123,9 +123,9 @@ import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts"
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
-import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
-import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
-import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
+import * as NativeChildWorkQuery from "./orchestration/NativeChildWorkQuery.ts";
+import * as CommandOutputHub from "./orchestration/CommandOutputHub.ts";
+import * as ThreadViewers from "./orchestration/ThreadViewers.ts";
 import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -146,7 +146,7 @@ import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
-import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as Orchestrator from "./orchestration/Orchestrator.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
@@ -167,13 +167,13 @@ import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.t
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
-import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
+import * as ProviderSessionManager from "./orchestration/ProviderSessionManager.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as IssueService from "./issue/IssueService.ts";
-import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
+import * as ThreadIssueService from "./orchestration/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
-import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
+import * as PullRequestSyncReactor from "./orchestration/PullRequestSyncReactor.ts";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -197,8 +197,8 @@ import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
+import * as ThreadLaunchService from "./orchestration/ThreadLaunchService.ts";
+import * as ThreadSearch from "./orchestration/ThreadSearch.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
@@ -224,13 +224,13 @@ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
-import * as EventStore from "./orchestration-v2/EventStore.ts";
-import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
-import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
-import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
-import * as EventSink from "./orchestration-v2/EventSink.ts";
+import * as EventStore from "./orchestration/EventStore.ts";
+import * as ThreadManagement from "./orchestration/ThreadManagementService.ts";
+import * as ProjectStore from "./orchestration/ProjectStore.ts";
+import * as ProjectionStore from "./orchestration/ProjectionStore.ts";
+import * as EventSink from "./orchestration/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { projectIdentitiesDigest } from "./orchestration-v2/ShellStream.ts";
+import { projectIdentitiesDigest } from "./orchestration/ShellStream.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -239,8 +239,8 @@ import * as ProjectService from "./project/ProjectService.ts";
 import {
   layerWsRpc,
   sameProvidersIgnoringCheckedAt,
-  subscribeOrchestrationV2Shell,
-  subscribeOrchestrationV2Thread,
+  subscribeOrchestrationShell,
+  subscribeOrchestrationThread,
   WS_RPC_SERVER_OPTIONS,
 } from "./ws.ts";
 
@@ -395,12 +395,12 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
       );
     const subscription = Effect.gen(function* () {
       return scope === "thread"
-        ? yield* subscribeOrchestrationV2Thread({
+        ? yield* subscribeOrchestrationThread({
             threadId,
             afterSequence: before!.sequence,
             requestCompletionMarker: true,
           }).pipe(Effect.flatMap(consume))
-        : yield* subscribeOrchestrationV2Shell({
+        : yield* subscribeOrchestrationShell({
             afterSequence: before!.sequence,
             requestCompletionMarker: true,
           }).pipe(Effect.flatMap(consume));
@@ -418,12 +418,12 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
           assert.equal(input?.afterSequence, highWater!.sequence);
           return store
             .streamApplicationEvents({ afterSequence: input?.afterSequence ?? 0 })
-            .pipe(Stream.filter((event): event is OrchestrationV2StoredEvent => "event" in event));
+            .pipe(Stream.filter((event): event is OrchestrationStoredEvent => "event" in event));
         },
       } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-      Effect.provideService(ProjectStore.ProjectStoreV2, {
+      Effect.provideService(ProjectStore.ProjectStore, {
         listShells: () => Effect.succeed([]),
-      } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+      } as unknown as ProjectStore.ProjectStore["Service"]),
       Effect.provideService(ProjectService.ProjectService, {
         getShell: () => Effect.succeedSome(project),
       } as unknown as ProjectService.ProjectService["Service"]),
@@ -490,7 +490,7 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
     yield* insert(1, "He", true);
     const [latest] = yield* insert(2, "Hello", true);
     const [completed] = yield* insert(3, "Hello!", false);
-    const items = yield* subscribeOrchestrationV2Thread({
+    const items = yield* subscribeOrchestrationThread({
       threadId,
       afterSequence: 0,
       requestCompletionMarker: true,
@@ -544,7 +544,7 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
       ) RETURNING sequence
     `.pipe(Effect.map(([row]) => row!.sequence));
     const shell = (id: string, archivedAt: string | null = null) =>
-      ({ id: ThreadId.make(id), archivedAt }) as unknown as OrchestrationV2ThreadShell;
+      ({ id: ThreadId.make(id), archivedAt }) as unknown as OrchestrationThreadShell;
     const project = {
       id: ProjectId.make("project:group"),
     } as unknown as OrchestrationProjectShell;
@@ -559,7 +559,7 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     const shellReads: Array<ReadonlyArray<string> | undefined> = [];
     let batchFails = false;
     const collect = (afterSequence: number) =>
-      subscribeOrchestrationV2Shell({ afterSequence, requestCompletionMarker: true }).pipe(
+      subscribeOrchestrationShell({ afterSequence, requestCompletionMarker: true }).pipe(
         Effect.flatMap((stream) =>
           stream.pipe(
             Stream.takeUntil((item) => item.kind === "synchronized"),
@@ -588,9 +588,9 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
                 : shell(threadId, threadId === "thread:archived" ? now : null);
             }),
         } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
+        Effect.provideService(ProjectStore.ProjectStore, {
           listShells: () => Effect.succeed([]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+        } as unknown as ProjectStore.ProjectStore["Service"]),
         Effect.provideService(ProjectService.ProjectService, {
           getShell: () => Effect.succeedSome(project),
         } as unknown as ProjectService.ProjectService["Service"]),
@@ -764,13 +764,13 @@ it.effect(
       assert.equal(afterFiltered, 10_900);
 
       const runShell = (
-        input: Parameters<typeof subscribeOrchestrationV2Shell>[0],
+        input: Parameters<typeof subscribeOrchestrationShell>[0],
         eventStore: OrchestrationEventStore.OrchestrationEventStore["Service"] = {
           ...store,
           streamProjectedApplicationEvents: () => Stream.empty,
         },
       ) =>
-        subscribeOrchestrationV2Shell(input).pipe(
+        subscribeOrchestrationShell(input).pipe(
           Effect.flatMap(Stream.runCollect),
           Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, eventStore),
           Effect.provideService(ThreadManagement.ThreadManagementService, {
@@ -786,9 +786,9 @@ it.effect(
                 }),
               ),
           } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-          Effect.provideService(ProjectStore.ProjectStoreV2, {
+          Effect.provideService(ProjectStore.ProjectStore, {
             listShells: () => Effect.succeed([]),
-          } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+          } as unknown as ProjectStore.ProjectStore["Service"]),
           Effect.provideService(ProjectService.ProjectService, {
             getShell: () => Effect.succeedSome(project),
           } as unknown as ProjectService.ProjectService["Service"]),
@@ -883,7 +883,7 @@ it.effect(
       const runFailingReplay = (afterSequence: number) =>
         Effect.gen(function* () {
           const emittedBeforeFailure: Array<unknown> = [];
-          const exit = yield* subscribeOrchestrationV2Shell({
+          const exit = yield* subscribeOrchestrationShell({
             afterSequence,
             httpSnapshotFallback: true,
             requestCompletionMarker: true,
@@ -905,9 +905,9 @@ it.effect(
             Effect.provideService(ThreadManagement.ThreadManagementService, {
               listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
             } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-            Effect.provideService(ProjectStore.ProjectStoreV2, {
+            Effect.provideService(ProjectStore.ProjectStore, {
               listShells: () => Effect.succeed([]),
-            } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+            } as unknown as ProjectStore.ProjectStore["Service"]),
             Effect.provideService(ProjectService.ProjectService, {
               getShell: () => Effect.fail("project read failed"),
             } as unknown as ProjectService.ProjectService["Service"]),
@@ -1122,7 +1122,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
           activityRunStatus: title === null ? null : "running",
           pendingRuntimeRequest: null,
           pendingBackgroundTasks: [],
-        }) as unknown as OrchestrationV2ThreadShell;
+        }) as unknown as OrchestrationThreadShell;
       const root = shell("thread:root", null);
       const middle = shell("thread:middle", "thread:root");
       let child = shell("thread:child", "thread:middle");
@@ -1143,7 +1143,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
       if (mode !== "events") yield* publish(0);
 
       let again = 0;
-      const items = yield* subscribeOrchestrationV2Shell({
+      const items = yield* subscribeOrchestrationShell({
         afterSequence: cursor,
         requestCompletionMarker: true,
         omitIdleSubagents: true,
@@ -1202,9 +1202,9 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
               })),
             ),
         } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
+        Effect.provideService(ProjectStore.ProjectStore, {
           listShells: () => Effect.succeed([]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+        } as unknown as ProjectStore.ProjectStore["Service"]),
         Effect.provideService(
           ProjectService.ProjectService,
           {} as unknown as ProjectService.ProjectService["Service"],
@@ -1224,7 +1224,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
 
       // The client's reducer commits a cursor after each item, and the completion marker moves it
       // past the filtered events it certifies.
-      let held: OrchestrationV2ShellSnapshot = {
+      let held: OrchestrationShellSnapshot = {
         schemaVersion: 1,
         snapshotSequence: cursor,
         projects: [],
@@ -1301,7 +1301,7 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
       }
       return value;
     };
-    const live: ReadonlyArray<OrchestrationV2StoredEvent> = freeze([
+    const live: ReadonlyArray<OrchestrationStoredEvent> = freeze([
       {
         sequence: 1,
         commandId: null,
@@ -1349,14 +1349,14 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
           },
         },
       },
-    ] as ReadonlyArray<OrchestrationV2StoredEvent>);
+    ] as ReadonlyArray<OrchestrationStoredEvent>);
     const stringify = yield* Effect.acquireRelease(
       Effect.sync(() => vi.spyOn(JSON, "stringify")),
       (spy) => Effect.sync(() => spy.mockRestore()),
     );
     // The EventSink hands every subscriber the same projected objects.
     const subscribe = (acceptDedupedBodies: boolean) =>
-      subscribeOrchestrationV2Thread({ threadId, afterSequence: 0, acceptDedupedBodies }).pipe(
+      subscribeOrchestrationThread({ threadId, afterSequence: 0, acceptDedupedBodies }).pipe(
         Effect.flatMap(Stream.runCollect),
         Effect.map((items) => Array.from(items)),
         Effect.provideService(ThreadManagement.ThreadManagementService, {
@@ -1424,14 +1424,14 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
       faviconPath: null,
       repositoryIdentityResolved: false,
     };
-    const stream = yield* subscribeOrchestrationV2Shell({
+    const stream = yield* subscribeOrchestrationShell({
       afterSequence: 0,
       requestCompletionMarker: true,
     }).pipe(
       Effect.provideService(ThreadManagement.ThreadManagementService, {
         listActiveSubagentThreadIds: () => Effect.succeed([]),
       } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-      Effect.provideService(ProjectStore.ProjectStoreV2, {
+      Effect.provideService(ProjectStore.ProjectStore, {
         ...projects,
         listShells: (options) =>
           projects
@@ -1496,7 +1496,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
           relationshipToParent: parent === null ? null : "subagent",
           rootThreadId: ThreadId.make(root),
         },
-      }) as unknown as OrchestrationV2ThreadShell;
+      }) as unknown as OrchestrationThreadShell;
     const threads = [
       shell("parent", null, null),
       shell("idle", "parent", null),
@@ -1517,7 +1517,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       readonly omitIdleSubagents?: boolean;
       readonly omitOlderSettled?: boolean;
     }) =>
-      subscribeOrchestrationV2Shell(input).pipe(
+      subscribeOrchestrationShell(input).pipe(
         Effect.flatMap((stream) => stream.pipe(Stream.take(1), Stream.runCollect)),
         Effect.map(([item]) => (item?.kind === "snapshot" ? item.snapshot : null)),
         Effect.provideService(ThreadManagement.ThreadManagementService, {
@@ -1543,9 +1543,9 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
               }),
             ),
         } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
+        Effect.provideService(ProjectStore.ProjectStore, {
           listShells: () => Effect.succeed([]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+        } as unknown as ProjectStore.ProjectStore["Service"]),
         Effect.provideService(ProjectService.ProjectService, {
           getShell: () => Effect.succeedNone,
         } as unknown as ProjectService.ProjectService["Service"]),
@@ -1644,7 +1644,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AgentMcpServers.AgentMcpServers)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
-  Layer.mock(Orchestrator.OrchestratorV2)({}),
+  Layer.mock(Orchestrator.Orchestrator)({}),
   Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
   Layer.mock(PairingGrantStore.PairingGrantStore)({}),
   Layer.mock(PeerLinks.PeerLinks)({}),
@@ -1659,13 +1659,13 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
   Layer.mock(ProjectService.ProjectService)({}),
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
-  Layer.mock(ProjectStore.ProjectStoreV2)({}),
+  Layer.mock(ProjectStore.ProjectStore)({}),
   Layer.mock(ProviderAuthService.ProviderAuthService)({}),
   Layer.mock(ProviderInstallation.ProviderInstallation)({}),
   Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
   Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({}),
   Layer.mock(ProviderMaintenanceRunner.ProviderMaintenanceRunner)({}),
-  Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+  Layer.mock(ProviderSessionManager.ProviderSessionManager)({}),
   Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
   Layer.mock(PullRequestService.PullRequestService)({}),
   Layer.mock(IssueService.IssueService)({}),
@@ -3555,10 +3555,10 @@ it.effect.each([
         const items: ReadonlyArray<unknown> =
           scope === "thread"
             ? yield* Stream.runCollect(
-                yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: first!.sequence }),
+                yield* subscribeOrchestrationThread({ threadId, afterSequence: first!.sequence }),
               )
             : yield* Stream.runCollect(
-                yield* subscribeOrchestrationV2Shell({
+                yield* subscribeOrchestrationShell({
                   afterSequence: first!.sequence,
                   ...(httpSnapshotFallback ? { httpSnapshotFallback: true as const } : {}),
                 }),
@@ -3573,9 +3573,9 @@ it.effect.each([
           readShellSnapshot: () => Effect.die("snapshot"),
           listActiveSubagentThreadIds: () => Effect.die("replay"),
         } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
+        Effect.provideService(ProjectStore.ProjectStore, {
           listShells: () => Effect.succeed([]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+        } as unknown as ProjectStore.ProjectStore["Service"]),
         Effect.provideService(
           ProjectService.ProjectService,
           {} as ProjectService.ProjectService["Service"],
@@ -3633,7 +3633,7 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
       lastVisitedAt: null,
     });
 
-    const items = yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }).pipe(
+    const items = yield* subscribeOrchestrationThread({ threadId, afterSequence: 0 }).pipe(
       Effect.flatMap(Stream.runCollect),
       Effect.provideService(ThreadManagement.ThreadManagementService, {
         ensureLegacyTranscript: () => Effect.void,
@@ -3647,7 +3647,7 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in", () =>
+it.effect("subscribeOrchestrationThread emits text-deltas only when opted in", () =>
   Effect.gen(function* () {
     const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
     const later = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
@@ -3656,15 +3656,15 @@ it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in",
     const itemId = TurnItemId.make("item:text-deltas");
     const stored = (
       sequence: number,
-      event: Omit<OrchestrationV2DomainEvent, "id" | "threadId">,
-    ): OrchestrationV2StoredEvent => ({
+      event: Omit<OrchestrationDomainEvent, "id" | "threadId">,
+    ): OrchestrationStoredEvent => ({
       sequence,
       commandId: null,
       event: {
         id: EventId.make(`delta:${sequence}`),
         threadId,
         ...event,
-      } as OrchestrationV2DomainEvent,
+      } as OrchestrationDomainEvent,
     });
     const makeMessage = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
       id: messageId,
@@ -3719,7 +3719,7 @@ it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in",
       completedAt: now,
       updatedAt: now,
     });
-    const liveEvents: ReadonlyArray<OrchestrationV2StoredEvent> = [
+    const liveEvents: ReadonlyArray<OrchestrationStoredEvent> = [
       stored(1, {
         type: "message.updated",
         occurredAt: now,
@@ -3763,7 +3763,7 @@ it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in",
       }),
     ];
     const collect = (acceptTextDeltas: boolean) =>
-      subscribeOrchestrationV2Thread({
+      subscribeOrchestrationThread({
         threadId,
         afterSequence: 0,
         acceptDedupedBodies: true,
@@ -3853,8 +3853,8 @@ it.effect(
         { occurredAt: now, payload: reasoning(streamedText, true, now) },
         { occurredAt: later, payload: reasoning(`${streamedText}Final tail.`, false, later) },
       ];
-      const subscribe = (live: ReadonlyArray<OrchestrationV2StoredEvent>) =>
-        subscribeOrchestrationV2Thread({
+      const subscribe = (live: ReadonlyArray<OrchestrationStoredEvent>) =>
+        subscribeOrchestrationThread({
           threadId,
           afterSequence: 0,
           acceptDedupedBodies: true,
@@ -4026,7 +4026,7 @@ it.effect(
         occurredAt: t0,
         payload: makeToolItem("item:resume-tool-1", 2, t0),
       });
-      const preDropLive: ReadonlyArray<OrchestrationV2StoredEvent> = [
+      const preDropLive: ReadonlyArray<OrchestrationStoredEvent> = [
         {
           sequence: initialHighWater + 1,
           commandId: null,
@@ -4052,7 +4052,7 @@ it.effect(
       ];
 
       const makeLiveTailService = (
-        events: ReadonlyArray<OrchestrationV2StoredEvent>,
+        events: ReadonlyArray<OrchestrationStoredEvent>,
         onAfterSequence?: (afterSequence: number | undefined) => void,
       ) =>
         ({
@@ -4069,7 +4069,7 @@ it.effect(
         }) as unknown as ThreadManagement.ThreadManagementService["Service"];
 
       let preDropTailAfterSequence: number | undefined;
-      const preDropItems = yield* subscribeOrchestrationV2Thread({
+      const preDropItems = yield* subscribeOrchestrationThread({
         threadId,
         afterSequence: 0,
         requestCompletionMarker: true,
@@ -4131,7 +4131,7 @@ it.effect(
       });
 
       // Live tail events arriving after resume completes the turn.
-      const liveTail: ReadonlyArray<OrchestrationV2StoredEvent> = [
+      const liveTail: ReadonlyArray<OrchestrationStoredEvent> = [
         {
           sequence: replayEndSequence + 1,
           commandId: null,
@@ -4157,7 +4157,7 @@ it.effect(
       ];
 
       let resumedTailAfterSequence: number | undefined;
-      const resumedItems = yield* subscribeOrchestrationV2Thread({
+      const resumedItems = yield* subscribeOrchestrationThread({
         threadId,
         afterSequence: dropSequence,
         requestCompletionMarker: true,
@@ -4177,7 +4177,7 @@ it.effect(
 
       // Unbroken legacy non-delta stream over the exact same sequence of events.
       let legacyTailAfterSequence: number | undefined;
-      const legacyItems = yield* subscribeOrchestrationV2Thread({
+      const legacyItems = yield* subscribeOrchestrationThread({
         threadId,
         afterSequence: 0,
         requestCompletionMarker: true,
@@ -4194,13 +4194,13 @@ it.effect(
       );
       assert.equal(legacyTailAfterSequence, replayEndSequence);
 
-      const codec = Schema.toCodecJson(OrchestrationV2ThreadStreamItem);
-      const wireRoundTrip = (items: ReadonlyArray<OrchestrationV2ThreadStreamItem>) =>
+      const codec = Schema.toCodecJson(OrchestrationThreadStreamItem);
+      const wireRoundTrip = (items: ReadonlyArray<OrchestrationThreadStreamItem>) =>
         items.map((item) =>
           Schema.decodeSync(codec)(JSON.parse(JSON.stringify(Schema.encodeSync(codec)(item)))),
         );
 
-      const initialProjection: OrchestrationV2ThreadProjection = {
+      const initialProjection: OrchestrationThreadProjection = {
         thread: {
           id: threadId,
           projectId,
@@ -4315,8 +4315,8 @@ it.effect.each(["thread", "shell"] as const)(
       const subscription = Effect.gen(function* () {
         const stream =
           scope === "thread"
-            ? yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: first!.sequence })
-            : yield* subscribeOrchestrationV2Shell({
+            ? yield* subscribeOrchestrationThread({ threadId, afterSequence: first!.sequence })
+            : yield* subscribeOrchestrationShell({
                 afterSequence: first!.sequence,
                 requestCompletionMarker: true,
               });
@@ -4330,9 +4330,9 @@ it.effect.each(["thread", "shell"] as const)(
           readShellSnapshot: () => Effect.die("snapshot"),
           listActiveSubagentThreadIds: () => Effect.succeed([]),
         } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
+        Effect.provideService(ProjectStore.ProjectStore, {
           listShells: () => Effect.succeed([]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+        } as unknown as ProjectStore.ProjectStore["Service"]),
         Effect.provideService(
           ProjectService.ProjectService,
           {} as ProjectService.ProjectService["Service"],
@@ -4420,13 +4420,13 @@ it.effect.each([
       } satisfies OrchestrationProjectShell;
       const subscription = Effect.gen(function* () {
         if (scope === "thread") {
-          return yield* subscribeOrchestrationV2Thread({
+          return yield* subscribeOrchestrationThread({
             threadId,
             afterSequence: last!.sequence,
           }).pipe(Effect.as([]));
         }
         const events = yield* OrchestrationEventStore.OrchestrationEventStore;
-        const stream = yield* subscribeOrchestrationV2Shell({
+        const stream = yield* subscribeOrchestrationShell({
           afterSequence: last!.sequence,
           requestCompletionMarker: true,
           ...(knowsIdentities
@@ -4457,9 +4457,9 @@ it.effect.each([
           listActiveSubagentThreadIds: () => Effect.succeed([]),
           streamStoredEventsFrom: () => Stream.empty,
         } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-        Effect.provideService(ProjectStore.ProjectStoreV2, {
+        Effect.provideService(ProjectStore.ProjectStore, {
           listShells: () => Effect.succeed([project]),
-        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+        } as unknown as ProjectStore.ProjectStore["Service"]),
         Effect.provideService(
           ProjectService.ProjectService,
           {} as ProjectService.ProjectService["Service"],
@@ -4517,10 +4517,10 @@ const seedAcpThread = Effect.fn(function* (
   sessionId: string,
   state: { readonly imported: boolean; readonly ran: boolean; readonly nativeId?: string },
 ) {
-  const sink = yield* EventSink.EventSinkV2;
+  const sink = yield* EventSink.EventSink;
   const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
   const threadId = acpThreadId(sessionId);
-  const thread: OrchestrationV2AppThread = {
+  const thread: OrchestrationAppThread = {
     createdBy: "user",
     creationSource: "web",
     id: threadId,
@@ -4544,7 +4544,7 @@ const seedAcpThread = Effect.fn(function* (
     settledAt: null,
     lastVisitedAt: null,
   };
-  const events: Array<OrchestrationV2DomainEvent> = [
+  const events: Array<OrchestrationDomainEvent> = [
     {
       id: EventId.make(`${threadId}:created`),
       type: "thread.created",
@@ -4612,7 +4612,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
   Effect.gen(function* () {
     const otherProjectId = ProjectId.make("project:acp-other");
     let ownerRoot = "/workspace/acp";
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStore;
     const sql = yield* SqlClient.SqlClient;
     const pending = yield* seedAcpThread("pending", { imported: false, ran: false });
     const complete = yield* seedAcpThread("complete", { imported: true, ran: false });
@@ -5042,8 +5042,8 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
 );
 
 const omittableShellTags = [
-  ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
-  ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
+  ORCHESTRATION_WS_METHODS.getThreadFamily,
+  ORCHESTRATION_WS_METHODS.getWorktreeThreadIds,
 ] as const;
 const omittableShellRpcs = WsRpcGroup.omit(
   ...[...WsRpcGroup.requests.keys()].filter(
@@ -5061,10 +5061,10 @@ const omittableShellStores = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
 ).pipe(Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)));
 const decodeWireThreadFamily = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2ThreadFamily),
+  Schema.toCodecJson(OrchestrationThreadFamily),
 );
 const decodeWireWorktreeThreadIds = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2WorktreeThreadIds),
+  Schema.toCodecJson(OrchestrationWorktreeThreadIds),
 );
 
 const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(function* (input: {
@@ -5077,10 +5077,10 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
   readonly archived?: boolean;
   readonly deleted?: boolean;
 }) {
-  const sink = yield* EventSink.EventSinkV2;
+  const sink = yield* EventSink.EventSink;
   const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
   const parentThreadId = input.parentThreadId ?? null;
-  const baseThread: OrchestrationV2AppThread = {
+  const baseThread: OrchestrationAppThread = {
     createdBy: "user",
     creationSource: "web",
     id: input.id,
@@ -5107,7 +5107,7 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
     settledAt: null,
     lastVisitedAt: null,
   };
-  const events: Array<OrchestrationV2DomainEvent> = [
+  const events: Array<OrchestrationDomainEvent> = [
     {
       id: EventId.make(`${input.id}:created`),
       type: "thread.created",
@@ -5139,7 +5139,7 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
 
 // Serves the omittable-shell RPCs through RpcServer JSON wire serialization against real SQLite stores.
 const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCaller")(function* () {
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projections = yield* ProjectionStore.ProjectionStore;
   const sql = yield* SqlClient.SqlClient;
   const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
   const scopes = [AuthOrchestrationReadScope];
@@ -5272,10 +5272,10 @@ it.effect(
       yield* seedOmittableShellThread({ id: unrelatedId, projectId, instanceId });
 
       const call = yield* makeOmittableShellWireCaller();
-      const plainWire = (yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+      const plainWire = (yield* call(ORCHESTRATION_WS_METHODS.getThreadFamily, {
         threadId: rootId,
       })) as Record<string, unknown>;
-      const compactWire = (yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+      const compactWire = (yield* call(ORCHESTRATION_WS_METHODS.getThreadFamily, {
         threadId: activeChildId,
         compactShell: true,
         compactIds: true,
@@ -5359,7 +5359,7 @@ it.effect("getWorktreeThreadIds returns both active and archived threads owning 
 
     const call = yield* makeOmittableShellWireCaller();
     const sharedResult = yield* decodeWireWorktreeThreadIds(
-      yield* call(ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds, {
+      yield* call(ORCHESTRATION_WS_METHODS.getWorktreeThreadIds, {
         worktreePath: sharedWorktree,
       }),
     );
@@ -5369,7 +5369,7 @@ it.effect("getWorktreeThreadIds returns both active and archived threads owning 
     );
 
     const archivedOnlyResult = yield* decodeWireWorktreeThreadIds(
-      yield* call(ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds, {
+      yield* call(ORCHESTRATION_WS_METHODS.getWorktreeThreadIds, {
         worktreePath: archivedOnlyWorktree,
       }),
     );
@@ -5396,7 +5396,7 @@ it.effect("getWorktreeThreadIds finds a thread that stores a symlink alias of th
 
     const call = yield* makeOmittableShellWireCaller();
     const result = yield* decodeWireWorktreeThreadIds(
-      yield* call(ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds, { worktreePath: worktree }),
+      yield* call(ORCHESTRATION_WS_METHODS.getWorktreeThreadIds, { worktreePath: worktree }),
     );
     assert.deepEqual(result.threadIds, [aliasOwnerId]);
   }).pipe(
@@ -6200,9 +6200,9 @@ it.effect(
 );
 
 const txCleanupTags = [
-  ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
-  ORCHESTRATION_V2_WS_METHODS.searchThread,
-  ORCHESTRATION_V2_WS_METHODS.searchThreadStream,
+  ORCHESTRATION_WS_METHODS.getThreadProjection,
+  ORCHESTRATION_WS_METHODS.searchThread,
+  ORCHESTRATION_WS_METHODS.searchThreadStream,
   WS_METHODS.serverGetConfig,
 ] as const;
 const txCleanupRpcs = WsRpcGroup.omit(
@@ -6224,7 +6224,7 @@ it.effect(
       const threadId = ThreadId.make("thread-targeted-projection");
       const projectId = ProjectId.make("project-targeted-projection");
       const providerInstanceId = ProviderInstanceId.make("claudeAgent");
-      const thread: OrchestrationV2AppThread = {
+      const thread: OrchestrationAppThread = {
         createdBy: "user",
         creationSource: "web",
         id: threadId,
@@ -6247,7 +6247,7 @@ it.effect(
         settledAt: null,
         lastVisitedAt: null,
       };
-      const session: OrchestrationV2ProviderSession = {
+      const session: OrchestrationProviderSession = {
         id: ProviderSessionId.make("session-targeted"),
         driver: ProviderDriverKind.make("claudeAgent"),
         providerInstanceId,
@@ -6350,7 +6350,7 @@ it.effect(
         updatedAt: now,
         lastError: null,
       };
-      const subagentA: OrchestrationV2Subagent = {
+      const subagentA: OrchestrationSubagent = {
         id: NodeId.make("subagent-a"),
         threadId,
         runId: RunId.make("run-1"),
@@ -6371,12 +6371,12 @@ it.effect(
         completedAt: null,
         updatedAt: now,
       };
-      const subagentB: OrchestrationV2Subagent = {
+      const subagentB: OrchestrationSubagent = {
         ...subagentA,
         id: NodeId.make("subagent-b"),
         prompt: "Second",
       };
-      const scope: OrchestrationV2CheckpointScope = {
+      const scope: OrchestrationCheckpointScope = {
         id: CheckpointScopeId.make("scope-root"),
         threadId,
         runId: null,
@@ -6389,7 +6389,7 @@ it.effect(
         cwd: "/workspace/targeted",
         createdAt: now,
       };
-      const checkpoint: OrchestrationV2Checkpoint = {
+      const checkpoint: OrchestrationCheckpoint = {
         id: CheckpointId.make("checkpoint-1"),
         threadId,
         scopeId: scope.id,
@@ -6449,7 +6449,7 @@ it.effect(
         scopeId: scope.id,
         files: checkpoint.files,
       } as const;
-      const fullProjection: OrchestrationV2ThreadProjection = {
+      const fullProjection: OrchestrationThreadProjection = {
         thread,
         runs: [],
         attempts: [],
@@ -6564,7 +6564,7 @@ it.effect(
         ),
       );
 
-      const sessionsOnly = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+      const sessionsOnly = yield* client[ORCHESTRATION_WS_METHODS.getThreadProjection]({
         threadId,
         fields: ["providerSessions"],
       });
@@ -6575,7 +6575,7 @@ it.effect(
       assert.deepEqual(sessionsOnly.messages, []);
       assert.deepEqual(sessionsOnly.checkpoints, []);
 
-      const singleSubagent = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+      const singleSubagent = yield* client[ORCHESTRATION_WS_METHODS.getThreadProjection]({
         threadId,
         fields: ["subagents"],
         subagentId: subagentB.id,
@@ -6587,7 +6587,7 @@ it.effect(
       assert.deepEqual(singleSubagent.providerSessions, []);
 
       const expectedFilesTotal = { count: 1, additions: 10, deletions: 2 };
-      const checkpointsLight = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+      const checkpointsLight = yield* client[ORCHESTRATION_WS_METHODS.getThreadProjection]({
         threadId,
         fields: ["checkpoints", "checkpointScopes"],
         omitCheckpointFiles: true,
@@ -6607,13 +6607,13 @@ it.effect(
         { fields: ["checkpoints", "checkpointScopes"], filter: undefined },
       ]);
 
-      const deletedError = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+      const deletedError = yield* client[ORCHESTRATION_WS_METHODS.getThreadProjection]({
         threadId: deletedThreadId,
         fields: [],
       }).pipe(Effect.flip);
       assert.strictEqual(deletedError._tag, "OrchestrationV2GetThreadProjectionError");
 
-      const transcriptSlice = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+      const transcriptSlice = yield* client[ORCHESTRATION_WS_METHODS.getThreadProjection]({
         threadId,
         fields: ["runs", "providerThreads", "turnItems"],
         omitCheckpointFiles: true,
@@ -6629,7 +6629,7 @@ it.effect(
       assert.deepEqual(slicedCheckpointItem?.filesTotal, expectedFilesTotal);
       assert.strictEqual(slicedCheckpointItem?.filesOmitted, true);
 
-      const legacyFull = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+      const legacyFull = yield* client[ORCHESTRATION_WS_METHODS.getThreadProjection]({
         threadId,
       });
       assert.equal(snapshotWindowCalls, 2);
@@ -6652,7 +6652,7 @@ it.effect(
       );
 
       const legacyWithoutCheckpointFiles = yield* client[
-        ORCHESTRATION_V2_WS_METHODS.getThreadProjection
+        ORCHESTRATION_WS_METHODS.getThreadProjection
       ]({
         threadId,
         omitCheckpointFiles: true,
@@ -6766,8 +6766,8 @@ it.effect(
           ],
         },
       ];
-      const receivedSearchInputs: Array<OrchestrationV2SearchThreadInput> = [];
-      const receivedStreamInputs: Array<OrchestrationV2SearchThreadInput> = [];
+      const receivedSearchInputs: Array<OrchestrationSearchThreadInput> = [];
+      const receivedStreamInputs: Array<OrchestrationSearchThreadInput> = [];
       const emptyResult = {
         complete: true,
         snapshotSequence: 1,
@@ -6898,26 +6898,26 @@ it.effect(
       const serverConfig = yield* client[WS_METHODS.serverGetConfig]({});
       assert.strictEqual(serverConfig.threadFindServerSkills, true);
 
-      yield* client[ORCHESTRATION_V2_WS_METHODS.searchThread]({
+      yield* client[ORCHESTRATION_WS_METHODS.searchThread]({
         threadId,
         query: "Worktree Skill",
       });
       worktreePath = null;
-      yield* client[ORCHESTRATION_V2_WS_METHODS.searchThread]({
+      yield* client[ORCHESTRATION_WS_METHODS.searchThread]({
         threadId,
         query: "Project Skill",
       });
-      yield* client[ORCHESTRATION_V2_WS_METHODS.searchThread]({
+      yield* client[ORCHESTRATION_WS_METHODS.searchThread]({
         threadId,
         providerInstanceId: overrideProviderId,
         query: "Codex Skill",
       });
-      yield* client[ORCHESTRATION_V2_WS_METHODS.searchThread]({
+      yield* client[ORCHESTRATION_WS_METHODS.searchThread]({
         threadId,
         query: "Legacy",
         skills: [{ name: "legacy-skill", displayName: "Legacy Skill" }],
       });
-      yield* client[ORCHESTRATION_V2_WS_METHODS.searchThreadStream]({
+      yield* client[ORCHESTRATION_WS_METHODS.searchThreadStream]({
         threadId,
         query: "Stream Skill",
       }).pipe(Stream.runCollect);

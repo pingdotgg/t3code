@@ -3,22 +3,22 @@ import {
   MUSE_DEFAULT_MODEL,
   ProviderDriverKind,
   type ModelSelection,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderRetry,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItemStatus,
+  type OrchestrationAppThread,
+  type OrchestrationConversationMessage,
+  type OrchestrationExecutionNode,
+  type OrchestrationProviderCapabilities,
+  type OrchestrationProviderRetry,
+  type OrchestrationProviderSession,
+  type OrchestrationProviderThread,
+  type OrchestrationProviderTurn,
+  type OrchestrationRuntimeRequest,
+  type OrchestrationSubagent,
+  type OrchestrationTurnItemStatus,
   type NodeId,
-  type OrchestrationV2TurnItem,
+  type OrchestrationTurnItem,
   type ProviderInstanceId,
   type PlanId,
-  type OrchestrationV2PlanStep,
+  type OrchestrationPlanStep,
   type ProviderApprovalDecision,
   type RuntimeRequestId,
   type ServerProviderModel,
@@ -200,7 +200,7 @@ const MuseProviderCapabilities = {
     nativeItemIds: "strong",
     nativeRequestIds: "strong",
   },
-} satisfies OrchestrationV2ProviderCapabilities;
+} satisfies OrchestrationProviderCapabilities;
 
 export interface MuseAdapterOptions {
   readonly instanceId: ProviderInstanceId;
@@ -221,7 +221,7 @@ export interface MuseAdapterOptions {
 
 interface ActiveTurn {
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
-  providerTurn: OrchestrationV2ProviderTurn;
+  providerTurn: OrchestrationProviderTurn;
   readonly nativeId: string;
   readonly joined: Set<string>;
   readonly items: Map<string, MuseItem>;
@@ -241,7 +241,7 @@ interface ActiveTurn {
 interface MuseRetryRow {
   readonly method: string;
   readonly nativeId: string;
-  readonly retry: OrchestrationV2ProviderRetry;
+  readonly retry: OrchestrationProviderRetry;
   readonly cause: string;
   readonly code: string | undefined;
   running: boolean;
@@ -251,10 +251,10 @@ interface PendingRequest {
   readonly native:
     | { type: "approval"; value: MuseApproval }
     | { type: "question"; value: MuseUserInput };
-  request: OrchestrationV2RuntimeRequest;
-  node: OrchestrationV2ExecutionNode;
-  item: OrchestrationV2TurnItem;
-  response?: Pick<OrchestrationV2RuntimeRequest, "decision" | "answers">;
+  request: OrchestrationRuntimeRequest;
+  node: OrchestrationExecutionNode;
+  item: OrchestrationTurnItem;
+  response?: Pick<OrchestrationRuntimeRequest, "decision" | "answers">;
   shown: boolean;
 }
 
@@ -262,10 +262,10 @@ interface PendingRequest {
 interface ChildContext {
   readonly childSessionId: string;
   readonly childThreadId: ThreadId;
-  readonly appThread: OrchestrationV2AppThread;
+  readonly appThread: OrchestrationAppThread;
   readonly rootNodeId: NodeId;
   readonly parentThreadId: ThreadId;
-  status: OrchestrationV2TurnItemStatus;
+  status: OrchestrationTurnItemStatus;
   result?: string;
 }
 
@@ -294,7 +294,7 @@ const responseAnswerSchema = Schema.Union([Schema.String, Schema.Array(Schema.St
 export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
   options: MuseAdapterOptions,
 ) {
-  const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const idAllocator = yield* IdAllocator.IdAllocator;
   const providerHost = yield* ProviderHost.ProviderHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -327,7 +327,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       const cwd = yield* museCanonicalPath(requestedCwd);
       const workspaceRoot = yield* museWorkspaceRoot(cwd);
       const now = yield* DateTime.now;
-      let session: OrchestrationV2ProviderSession = {
+      let session: OrchestrationProviderSession = {
         id: input.providerSessionId,
         driver: MUSE_PROVIDER,
         providerInstanceId: options.instanceId,
@@ -357,11 +357,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       // Only idle host failures can be retried on this runtime.
       let relaunchable = false;
       let nativeSessionId: string | undefined;
-      let thread: OrchestrationV2ProviderThread | undefined;
+      let thread: OrchestrationProviderThread | undefined;
       let hasT3Mcp = false;
       let hasBrowserTools = false;
       let active: ActiveTurn | undefined;
-      let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
+      let lastProviderTurn: OrchestrationProviderTurn | undefined;
       let latestSubscriptionUsage: MuseSubscriptionUsage | undefined;
       const agentEndedAt = new Map<string, DateTime.Utc>();
       const resolveModel = Effect.fnUntraced(function* (selection: ModelSelection) {
@@ -423,7 +423,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           }),
         );
       const updateSession = Effect.fnUntraced(function* (
-        status: OrchestrationV2ProviderSession["status"],
+        status: OrchestrationProviderSession["status"],
         lastError: string | null = null,
       ) {
         session = {
@@ -457,7 +457,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         });
       });
       const updateThread = Effect.fnUntraced(function* (
-        patch: Partial<OrchestrationV2ProviderThread>,
+        patch: Partial<OrchestrationProviderThread>,
       ) {
         if (!thread) return;
         thread = { ...thread, ...patch, updatedAt: yield* DateTime.now };
@@ -541,7 +541,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       });
       const childItemIdentity = (context: ChildContext, nativeId: string) =>
         `${options.instanceId}:child:${context.childSessionId}:${nativeId}`;
-      const itemStatus = (item: MuseItem): OrchestrationV2TurnItemStatus => {
+      const itemStatus = (item: MuseItem): OrchestrationTurnItemStatus => {
         const status = museItemStatus(item);
         return status === "running" &&
           item.kind === "subagent" &&
@@ -551,7 +551,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       };
       const publishChildRoot = Effect.fnUntraced(function* (
         context: ChildContext,
-        status: OrchestrationV2TurnItemStatus,
+        status: OrchestrationTurnItemStatus,
         time: DateTime.Utc,
       ) {
         context.status = status;
@@ -618,7 +618,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         parentNodeId: NodeId,
         title: string,
         prompt: string,
-        status: OrchestrationV2TurnItemStatus,
+        status: OrchestrationTurnItemStatus,
         time: DateTime.Utc,
       ) {
         const existing = childrenByItemId.get(item.itemId);
@@ -662,11 +662,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         turn: ActiveTurn,
         item: MuseItem,
         base: ReturnType<typeof baseItem> & {
-          readonly status: OrchestrationV2TurnItemStatus;
+          readonly status: OrchestrationTurnItemStatus;
           readonly completedAt: DateTime.Utc | null;
           readonly title: string | null;
         },
-        status: OrchestrationV2TurnItemStatus,
+        status: OrchestrationTurnItemStatus,
         time: DateTime.Utc,
       ) {
         const prompt = item.objective ?? item.fallbackText ?? "";
@@ -701,7 +701,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           (status === "failed" ? item.failureReason : undefined);
         const result = resultText ?? null;
         const nativeTaskRef = nativeRef(backgroundTaskId(item));
-        const subagent: OrchestrationV2Subagent = {
+        const subagent: OrchestrationSubagent = {
           id: base.nodeId,
           threadId: base.threadId,
           runId: base.runId,
@@ -790,7 +790,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       const publishItem = Effect.fnUntraced(function* (
         turn: ActiveTurn,
         item: MuseItem,
-        terminal?: OrchestrationV2TurnItem["status"],
+        terminal?: OrchestrationTurnItem["status"],
       ) {
         // Muse's skill-reminder child runs on every model step; it is housekeeping, not work.
         if (item.kind === "userMessage" || item.kind === "reminderChild") return;
@@ -837,13 +837,13 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           return;
         }
         const text = item.text ?? item.summary?.join("\n") ?? item.fallbackText ?? "";
-        let turnItem: OrchestrationV2TurnItem;
+        let turnItem: OrchestrationTurnItem;
         if (item.kind === "agentMessage") {
           const messageId = idAllocator.derive.messageFromProviderItem({
             driver: MUSE_PROVIDER,
             nativeItemId: itemIdentity(turn, item.itemId),
           });
-          const message: OrchestrationV2ConversationMessage = {
+          const message: OrchestrationConversationMessage = {
             id: messageId,
             threadId: turn.input.threadId,
             runId: turn.input.runId,
@@ -903,15 +903,15 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       const publishWorkflowAgents = Effect.fnUntraced(function* (
         turn: ActiveTurn,
         item: MuseItem,
-        workflow: { readonly id: OrchestrationV2TurnItem["id"]; readonly nodeId: NodeId },
-        workflowStatus: OrchestrationV2TurnItemStatus,
+        workflow: { readonly id: OrchestrationTurnItem["id"]; readonly nodeId: NodeId },
+        workflowStatus: OrchestrationTurnItemStatus,
       ) {
         const latest = new Map((item.children ?? []).map((child) => [child.childId, child]));
         for (const [index, child] of [...latest.values()].entries()) {
           const time = yield* DateTime.now;
           const base = baseItem(turn, `${item.itemId}:agent:${child.childId}`, time);
           // Muse marks a failed attempt with `failureKind`, even when its terminal is `completed`.
-          const status: OrchestrationV2TurnItemStatus =
+          const status: OrchestrationTurnItemStatus =
             child.terminal === "completed" && child.failureKind === undefined
               ? "completed"
               : child.terminal === "cancelled"
@@ -931,7 +931,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           if (child.label?.trim()) agentTitles.set(endKey, child.label.trim());
           const title = agentTitles.get(endKey) || `Agent ${index + 1}`;
           const result = child.failureReason ?? child.failureKind ?? null;
-          const subagent: OrchestrationV2Subagent = {
+          const subagent: OrchestrationSubagent = {
             id: base.nodeId,
             threadId: base.threadId,
             runId: base.runId,
@@ -1247,7 +1247,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               : subject.access === "read"
                 ? "file-read"
                 : "file-change";
-        const runtimeRequest: OrchestrationV2RuntimeRequest = {
+        const runtimeRequest: OrchestrationRuntimeRequest = {
           id: requestId,
           nodeId,
           providerTurnId,
@@ -1258,7 +1258,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           createdAt: previous?.request.createdAt ?? time,
           resolvedAt: null,
         };
-        const node: OrchestrationV2ExecutionNode = {
+        const node: OrchestrationExecutionNode = {
           id: nodeId,
           threadId,
           runId: turn?.input.runId ?? null,
@@ -1296,7 +1296,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           title: null,
           completedAt: null,
         };
-        const item: OrchestrationV2TurnItem =
+        const item: OrchestrationTurnItem =
           native.type === "approval"
             ? {
                 ...base,
@@ -1652,7 +1652,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           }
           case "session/todoListChanged": {
             const todo = yield* decode(MuseTodoList, params);
-            const steps: ReadonlyArray<OrchestrationV2PlanStep> = todo.items
+            const steps: ReadonlyArray<OrchestrationPlanStep> = todo.items
               .filter((item) => item.text.trim() && item.status !== "cancelled")
               .map((item, index) => ({
                 id: `${turn.nativeId}:todo:${index}`,
@@ -2091,7 +2091,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         if (!parts.length) return yield* protocolError("Muse needs text or an image");
         return parts;
       });
-      const validateThread = (candidate: OrchestrationV2ProviderThread) =>
+      const validateThread = (candidate: OrchestrationProviderThread) =>
         thread !== undefined &&
         candidate.driver === MUSE_PROVIDER &&
         candidate.providerInstanceId === options.instanceId &&
@@ -2141,7 +2141,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         }
         const nativeId = adopted?.nativeId ?? host.connection.mintCommandId();
         const startedAt = yield* DateTime.now;
-        const providerTurn: OrchestrationV2ProviderTurn = {
+        const providerTurn: OrchestrationProviderTurn = {
           id: idAllocator.derive.providerTurn({
             driver: MUSE_PROVIDER,
             nativeTurnId: `${options.instanceId}:${nativeSessionId}:${nativeId}`,
@@ -2266,7 +2266,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         );
       });
       const snapshot = Effect.fnUntraced(function* (
-        current: OrchestrationV2ProviderThread,
+        current: OrchestrationProviderThread,
       ): Effect.fn.Return<
         ProviderAdapter.ProviderAdapterThreadSnapshot,
         ProviderAdapter.ProviderAdapterError
@@ -2280,7 +2280,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         const now = yield* DateTime.now;
         return {
           providerThread: current,
-          messages: items.flatMap((item): OrchestrationV2ConversationMessage[] =>
+          messages: items.flatMap((item): OrchestrationConversationMessage[] =>
             item.kind === "agentMessage" || item.kind === "userMessage"
               ? [
                   {

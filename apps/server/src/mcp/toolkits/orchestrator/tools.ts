@@ -1,7 +1,7 @@
 import {
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
-  OrchestrationV2StopWorkflowInput,
+  OrchestrationStopWorkflowInput,
   OrchestratorMcpEnvironmentLinkInput,
   OrchestratorMcpEnvironmentLinkResult,
   OrchestratorMcpEnvironmentLinksResult,
@@ -26,7 +26,7 @@ import {
   OrchestratorMcpTaskCancelInput,
   OrchestratorMcpTaskCancelResult,
   OrchestratorMcpTaskStatusInput,
-  OrchestrationV2ForceStopThreadResult,
+  OrchestrationForceStopThreadResult,
   OrchestratorMcpThreadForceStopInput,
   OrchestratorMcpThreadInterruptInput,
   OrchestratorMcpThreadInterruptResult,
@@ -46,7 +46,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../../../orchestration/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -138,7 +138,7 @@ const WorkflowStopTool = Tool.make("t3_workflow_stop", {
     "Stop a running Claude workflow in a thread. `subagentId`: coordinator from `t3_thread_read` 'activity'. Stops only the workflow, not the thread.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    ...OrchestrationV2StopWorkflowInput.fields,
+    ...OrchestrationStopWorkflowInput.fields,
   }),
   success: Schema.Struct({}),
   failure: OrchestratorMcpFailure,
@@ -332,7 +332,7 @@ const ThreadForceStopTool = Tool.make("t3_thread_force_stop", {
   description:
     "Force stop a thread's specified run after it ignores Stop. Can kill the thread's agent process. Use only when the user asks to force stop. For a delegate, use `task_cancel`.",
   parameters: OrchestratorMcpThreadForceStopInput,
-  success: OrchestrationV2ForceStopThreadResult,
+  success: OrchestrationForceStopThreadResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,

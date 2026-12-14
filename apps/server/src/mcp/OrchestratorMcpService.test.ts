@@ -13,7 +13,7 @@ import {
   type OrchestratorMcpCapabilitiesResult,
   type Project,
   OrchestratorMcpTarget,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
   ScheduledTaskId,
@@ -24,9 +24,9 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationServerCommand,
+  type OrchestrationStoredEvent,
+  type OrchestrationThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -46,26 +46,23 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
-import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { CodexProviderCapabilities } from "../orchestration/Adapters/CodexAdapter.ts";
+import * as CommandReceiptStore from "../orchestration/CommandReceiptStore.ts";
+import * as EffectWorker from "../orchestration/EffectWorker.ts";
+import * as LegacyV1ThreadImporter from "../orchestration/legacy/LegacyV1ThreadImporter.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProviderReplayHarness from "../orchestration/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import {
-  DispatchModeLimit,
-  type DispatchModeRefusal,
-} from "../orchestration-v2/DispatchModeLimit.ts";
+import { DispatchModeLimit, type DispatchModeRefusal } from "../orchestration/DispatchModeLimit.ts";
 import {
   OrchestratorProjectionError,
   OrchestratorThreadAboveModeLimitError,
-} from "../orchestration-v2/Orchestrator.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+} from "../orchestration/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
 import * as ServerConfig from "../config.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadLaunchService from "../orchestration/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -77,7 +74,7 @@ import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
-import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
+import type { ProjectionRecordFilter } from "../orchestration/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
@@ -113,7 +110,7 @@ describe("OrchestratorMcpService", () => {
             completionDelivery: { state: "pending" },
           },
         ],
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as OrchestrationThreadProjection;
       const childProjection = {
         thread: { id: childThreadId, title: "Child" },
         runs: [
@@ -156,7 +153,7 @@ describe("OrchestratorMcpService", () => {
         providerThreads: [],
         providerTurns: [],
         runtimeRequests: [],
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as OrchestrationThreadProjection;
       let hasNestedWork = true;
       let settleAfterTaskRead = false;
       const layerDependencies = Layer.mergeAll(
@@ -209,7 +206,7 @@ describe("OrchestratorMcpService", () => {
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
         }),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
@@ -292,7 +289,7 @@ describe("OrchestratorMcpService", () => {
             completionDelivery: { state: "pending" },
           },
         ],
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as OrchestrationThreadProjection;
       const childProjection = {
         thread: { id: childThreadId, title: "Child" },
         runs: [
@@ -313,7 +310,7 @@ describe("OrchestratorMcpService", () => {
         providerTurns: [],
         runtimeRequests: [],
         turnItems: [],
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as OrchestrationThreadProjection;
       let childRuns = childProjection.runs;
       const layerDependencies = Layer.mergeAll(
         NodeServices.layer,
@@ -333,7 +330,7 @@ describe("OrchestratorMcpService", () => {
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
         }),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
@@ -447,7 +444,7 @@ describe("OrchestratorMcpService", () => {
           result: null,
           completionDelivery: null,
         })),
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as OrchestrationThreadProjection;
       const run = (ordinal: number, delegatedTaskId: NodeId) => ({
         id: RunId.make(`run:mcp-report-${ordinal}`),
         ordinal,
@@ -477,7 +474,7 @@ describe("OrchestratorMcpService", () => {
           providerTurns: [],
           runtimeRequests: [],
           turnItems: [],
-        }) as unknown as OrchestrationV2ThreadProjection;
+        }) as unknown as OrchestrationThreadProjection;
       const layerDependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -489,7 +486,7 @@ describe("OrchestratorMcpService", () => {
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
         }),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
@@ -557,7 +554,7 @@ describe("OrchestratorMcpService", () => {
               completionDelivery: { state: "pending" },
             },
           ],
-        }) as unknown as OrchestrationV2ThreadProjection;
+        }) as unknown as OrchestrationThreadProjection;
       const childRun = () => ({
         id: RunId.make("run:mcp-next-child"),
         ordinal: 1,
@@ -590,7 +587,7 @@ describe("OrchestratorMcpService", () => {
                 ],
           nodes: [],
           turnItems: [],
-        }) as unknown as OrchestrationV2ThreadProjection;
+        }) as unknown as OrchestrationThreadProjection;
       const layerDependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -602,14 +599,14 @@ describe("OrchestratorMcpService", () => {
           waitForThread: () =>
             Effect.succeed({
               threadId: childThreadId,
-              run: childRun() as unknown as OrchestrationV2ThreadProjection["runs"][number],
+              run: childRun() as unknown as OrchestrationThreadProjection["runs"][number],
               timedOut: !finished || firstRun,
             }),
           dispatch: () => Effect.succeed({} as never),
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
         }),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
@@ -680,7 +677,7 @@ describe("OrchestratorMcpService", () => {
         const childThreadId = ThreadId.make("thread:mcp-orphan-child");
         const taskId = NodeId.make("node:mcp-orphan-task");
         const parentRunId = RunId.make("run:mcp-orphan-parent");
-        const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+        const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationServerCommand>>([]);
         const status = yield* Ref.make("running");
         const parentProjection = (taskStatus: string) =>
           ({
@@ -701,7 +698,7 @@ describe("OrchestratorMcpService", () => {
                 completionDelivery: { state: "pending" },
               },
             ],
-          }) as unknown as OrchestrationV2ThreadProjection;
+          }) as unknown as OrchestrationThreadProjection;
         // A finished run whose binding to the follow-up was lost.
         const childProjection = {
           thread: { id: childThreadId, title: "Child" },
@@ -716,7 +713,7 @@ describe("OrchestratorMcpService", () => {
           providerTurns: [],
           runtimeRequests: [],
           turnItems: [],
-        } as unknown as OrchestrationV2ThreadProjection;
+        } as unknown as OrchestrationThreadProjection;
         const layerDependencies = Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
@@ -742,7 +739,7 @@ describe("OrchestratorMcpService", () => {
           }),
           ServerSettings.layerTest(),
           Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
             list: () => Effect.succeed([]),
           }),
           Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
@@ -811,7 +808,7 @@ describe("OrchestratorMcpService", () => {
             completionDelivery: { state: "pending" },
           },
         ],
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as OrchestrationThreadProjection;
       const childProjection = {
         thread: { id: childThreadId, title: "Child" },
         runs: [{ id: childRunId, status: "running" }],
@@ -821,7 +818,7 @@ describe("OrchestratorMcpService", () => {
         providerThreads: [],
         providerTurns: [],
         runtimeRequests: [],
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as OrchestrationThreadProjection;
       const layerDependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -846,7 +843,7 @@ describe("OrchestratorMcpService", () => {
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
         }),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
@@ -905,7 +902,7 @@ describe("OrchestratorMcpService", () => {
             completionDelivery: { state: "pending" },
           },
         ],
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as OrchestrationThreadProjection;
       const childProjection = {
         thread: { id: childThreadId, title: "Child" },
         runs: [{ id: childRunId, status: "running" }],
@@ -915,7 +912,7 @@ describe("OrchestratorMcpService", () => {
         providerThreads: [],
         providerTurns: [],
         runtimeRequests: [],
-      } as unknown as OrchestrationV2ThreadProjection;
+      } as unknown as OrchestrationThreadProjection;
       const layerDependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -940,7 +937,7 @@ describe("OrchestratorMcpService", () => {
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
         }),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
@@ -1071,7 +1068,7 @@ describe("OrchestratorMcpService", () => {
             runtimeRequests: [],
           },
         ],
-      ]) as unknown as ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection>;
+      ]) as unknown as ReadonlyMap<ThreadId, OrchestrationThreadProjection>;
       const layerDependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -1131,7 +1128,7 @@ describe("OrchestratorMcpService", () => {
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
         }),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
@@ -1258,8 +1255,8 @@ describe("OrchestratorMcpService provider resolution", () => {
 
   const adapterRegistryLayer = (instanceIds: ReadonlyArray<ProviderInstanceId>) =>
     Layer.succeed(
-      ProviderAdapterRegistry.ProviderAdapterRegistryV2,
-      ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+      ProviderAdapterRegistry.ProviderAdapterRegistry,
+      ProviderAdapterRegistry.ProviderAdapterRegistry.of({
         list: () => Effect.succeed(instanceIds),
         get: (instanceId) =>
           instanceIds.includes(instanceId)
@@ -1279,7 +1276,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       readonly model: string;
       readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
     } = { instanceId: codexInstanceId, model: "gpt-5.4" },
-  ): OrchestrationV2ThreadProjection =>
+  ): OrchestrationThreadProjection =>
     ({
       thread: {
         id: parentThreadId,
@@ -1303,7 +1300,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       ],
       contextTransfers: [],
       subagents,
-    }) as unknown as OrchestrationV2ThreadProjection;
+    }) as unknown as OrchestrationThreadProjection;
 
   const childProjection = {
     thread: { id: childThreadId, title: "Child" },
@@ -1315,7 +1312,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     providerTurns: [],
     runtimeRequests: [],
     turnItems: [],
-  } as unknown as OrchestrationV2ThreadProjection;
+  } as unknown as OrchestrationThreadProjection;
 
   it.effect.each([
     "parent completion",
@@ -1326,7 +1323,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     "Node fetch's 300 s idle timeout",
   ] as const)("a task wait still returns on %s", (wake) =>
     Effect.gen(function* () {
-      const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+      const events = yield* Queue.unbounded<OrchestrationStoredEvent>();
       const subscribed = yield* Deferred.make<void>();
       const nestedId = NodeId.make("node:mcp-wait-nested");
       const childRunId = RunId.make("run:mcp-wait-child");
@@ -1384,7 +1381,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                   },
                 ]
               : [],
-        }) as unknown as OrchestrationV2ThreadProjection;
+        }) as unknown as OrchestrationThreadProjection;
       const dependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -1456,7 +1453,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               threadId: parentThreadId,
               payload: { ...task(), id: nestedId },
             },
-          } as unknown as OrchestrationV2StoredEvent);
+          } as unknown as OrchestrationStoredEvent);
         }
         yield* Queue.offer(events, {
           sequence: 3,
@@ -1465,7 +1462,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             threadId: eventThreadId,
             payload: { id: wake === "parent completion" ? taskId : nestedId },
           },
-        } as unknown as OrchestrationV2StoredEvent);
+        } as unknown as OrchestrationStoredEvent);
         const result = yield* Fiber.join(waiting);
         assert.isFalse(result.waitTimedOut);
         if (terminal) {
@@ -2325,7 +2322,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                           worktreePath: "/work/task-folders/parent/several-repos",
                           branch: "feature/parent",
                         },
-                      } as OrchestrationV2ThreadProjection;
+                      } as OrchestrationThreadProjection;
                     })()
                   : childProjection,
               ),
@@ -2441,7 +2438,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                       return {
                         ...parent,
                         thread: { ...parent.thread, worktreePath: null, branch: "release" },
-                      } as OrchestrationV2ThreadProjection;
+                      } as OrchestrationThreadProjection;
                     })()
                   : childProjection,
               ),
@@ -2790,7 +2787,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           ),
         );
         yield* Effect.gen(function* () {
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const orchestrator = yield* Orchestrator.Orchestrator;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const settings = yield* ServerSettings.ServerSettingsService;
           yield* orchestrator.dispatch({
@@ -3027,7 +3024,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         // Records the task as the real delegation does once the linked environment launched it.
         const layerRemoteDelegation = Layer.unwrap(
           Effect.gen(function* () {
-            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const orchestrator = yield* Orchestrator.Orchestrator;
             return Layer.mock(RemoteDelegation.RemoteDelegation)({
               delegate: (_scope, input) =>
                 Effect.gen(function* () {
@@ -3070,7 +3067,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           ),
         );
         yield* Effect.gen(function* () {
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const orchestrator = yield* Orchestrator.Orchestrator;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           yield* orchestrator.dispatch({
             type: "thread.create",
@@ -3430,7 +3427,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     };
     const service = (
       tasks: ReadonlyArray<ScheduledTask>,
-      boundThread: OrchestrationV2ThreadShell | null,
+      boundThread: OrchestrationThreadShell | null,
       upserted: Ref.Ref<number>,
       saved: ScheduledTask = tasks[0]!,
       /** Stores each keyed create under the id its key derives, as the real service does. */
@@ -3455,7 +3452,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             }),
             ServerSettings.layerTest(),
             Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
               list: () => Effect.succeed([]),
             }),
             Layer.mock(ProjectService.ProjectService)({
@@ -3680,7 +3677,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 : { defaultModelSelection: defaults.environment },
             ),
             Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
               list: () => Effect.succeed([]),
             }),
             Layer.mock(ProjectService.ProjectService)({
@@ -4237,7 +4234,7 @@ describe("OrchestratorMcpService thread lookup", () => {
     issuedAt: 1,
   };
   const service = (
-    shells: ReadonlyArray<OrchestrationV2ThreadShell>,
+    shells: ReadonlyArray<OrchestrationThreadShell>,
     sent: Ref.Ref<number>,
     overrides: Partial<ThreadManagementService.ThreadManagementService["Service"]> = {},
   ) =>
@@ -4254,7 +4251,7 @@ describe("OrchestratorMcpService thread lookup", () => {
           }),
           ServerSettings.layerTest(),
           Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
             list: () => Effect.succeed([]),
           }),
           Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
@@ -4379,7 +4376,7 @@ describe("OrchestratorMcpService thread list", () => {
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
           list: () => Effect.succeed([]),
         }),
         Layer.mock(ProjectService.ProjectService)({
@@ -4600,8 +4597,8 @@ describe("OrchestratorMcpService thread stop", () => {
         ),
       );
       yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const orchestrator = yield* Orchestrator.Orchestrator;
+        const worker = yield* EffectWorker.OrchestrationEffectWorker;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const send = (text: string, type: "start_immediately" | "queue_after_active") =>
           orchestrator.dispatch({

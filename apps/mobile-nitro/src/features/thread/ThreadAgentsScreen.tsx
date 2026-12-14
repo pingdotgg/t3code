@@ -15,9 +15,9 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type {
   EnvironmentId,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShell,
+  OrchestrationSubagent,
+  OrchestrationThreadProjection,
+  OrchestrationThreadShell,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -55,14 +55,14 @@ import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 import { useSubagentStop } from "./useSubagentStop.ts";
 
-type Subagent = OrchestrationV2Subagent;
+type Subagent = OrchestrationSubagent;
 
 const NO_LINK_NAMES = Atom.make(AsyncResult.initial<{ readonly links: [] }>());
 const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
-  OrchestrationV2ThreadProjection,
+  OrchestrationThreadProjection,
   "runs" | "subagents"
 > | null>(null);
-const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
+const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationThreadShell>>([]);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(

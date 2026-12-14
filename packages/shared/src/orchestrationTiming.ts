@@ -1,15 +1,15 @@
-import { isOrchestrationV2WorkActive, type OrchestrationV2Subagent } from "@t3tools/contracts";
+import { isOrchestrationWorkActive, type OrchestrationSubagent } from "@t3tools/contracts";
 
 export function deriveSubagentElapsedMs(
   agent: {
-    readonly status: OrchestrationV2Subagent["status"];
+    readonly status: OrchestrationSubagent["status"];
     readonly startedAt: string | null;
     readonly completedAt: string | null;
   },
   nowMs: number,
 ): number | null {
   if (agent.startedAt === null) return null;
-  const end = isOrchestrationV2WorkActive(agent.status)
+  const end = isOrchestrationWorkActive(agent.status)
     ? nowMs
     : agent.completedAt === null
       ? null

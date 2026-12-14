@@ -1,7 +1,7 @@
 import type { ProcessExit } from "@muse-code/sdk";
 import {
   type ModelSelection,
-  type OrchestrationV2ProviderThread,
+  type OrchestrationProviderThread,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -242,7 +242,7 @@ export const openMuseHarness = Effect.fn("MuseTest.openHarness")(function* (
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly initialNativeThreadId?: string | undefined;
     readonly replacement?: FakeMuse;
-    readonly existingProviderThread?: OrchestrationV2ProviderThread;
+    readonly existingProviderThread?: OrchestrationProviderThread;
     readonly adapterOverrides?: Pick<
       MuseAdapterOptions,
       "createHost" | "nativeEventLogger" | "modelCatalog" | "continuationRequests" | "onUsageLimits"

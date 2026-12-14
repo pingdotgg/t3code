@@ -1,7 +1,7 @@
 import {
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
+  type OrchestrationShellSnapshot,
   ORCHESTRATION_PROTOCOL_VERSION,
   type ServerConfig,
   type ServerConfigStreamEvent,
@@ -73,7 +73,7 @@ import {
 } from "./layer.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
-import { v2ShellSnapshot } from "../state/orchestrationV2TestFixtures.ts";
+import { fixtureShellSnapshot } from "../state/orchestrationTestFixtures.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -140,8 +140,8 @@ const SSH_PROFILE = new SshConnectionProfile({
   target: SSH_TARGET,
 });
 
-const CACHED_SNAPSHOT: OrchestrationV2ShellSnapshot = {
-  ...v2ShellSnapshot,
+const CACHED_SNAPSHOT: OrchestrationShellSnapshot = {
+  ...fixtureShellSnapshot,
   snapshotSequence: 1,
 };
 

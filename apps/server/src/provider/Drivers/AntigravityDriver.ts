@@ -86,7 +86,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import {
   makeAntigravityAdapter,
   type AntigravityAdapterRuntimeInput,
-} from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
+} from "../../orchestration/Adapters/AntigravityAdapter.ts";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import {
@@ -372,7 +372,7 @@ export type AntigravityDriverEnv =
   | Digest.Digest
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
-  | IdAllocator.IdAllocatorV2
+  | IdAllocator.IdAllocator
   | McpProviderSessions.McpProviderSessions
   | ModelCatalog.ModelCatalog
   | Path.Path

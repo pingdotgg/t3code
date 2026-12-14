@@ -8,8 +8,8 @@ import {
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
-import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import type { EnvironmentId, OrchestrationThreadShell, ThreadId } from "@t3tools/contracts";
+import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationPendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
@@ -56,7 +56,7 @@ import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 
 interface NotificationState extends ThreadNotificationObservation {
-  readonly raw: OrchestrationV2ThreadShell;
+  readonly raw: OrchestrationThreadShell;
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
@@ -294,7 +294,7 @@ export function startThreadNotifications(
   const observeThreads = (
     environmentId: EnvironmentId,
     entry: WatchedEnvironment,
-    threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+    threads: ReadonlyArray<OrchestrationThreadShell>,
   ) => {
     const previous = entry.previous;
     const next = new Map<ThreadId, NotificationState>();
@@ -386,7 +386,7 @@ export function startThreadNotifications(
         if (state) present(environmentId, state, kind);
       }),
     };
-    let threads: ReadonlyArray<OrchestrationV2ThreadShell> | null = null;
+    let threads: ReadonlyArray<OrchestrationThreadShell> | null = null;
     const unsubscribeShell = registry.subscribe(
       environmentShell.stateValueAtom(environmentId),
       (shell) => {

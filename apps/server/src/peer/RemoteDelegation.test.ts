@@ -8,7 +8,7 @@ import {
   MessageId,
   type ModelSelection,
   NodeId,
-  type OrchestrationV2Run,
+  type OrchestrationRun,
   type OrchestratorMcpThreadReadInput,
   ProjectId,
   ProviderDriverKind,
@@ -43,17 +43,17 @@ import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { CodexProviderCapabilities } from "../orchestration/Adapters/CodexAdapter.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ThreadLaunch from "../orchestration/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
+import * as ThreadSearch from "../orchestration/ThreadSearch.ts";
+import * as ProviderReplayHarness from "../orchestration/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -63,7 +63,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as CommandReceiptStore from "../orchestration/CommandReceiptStore.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -71,7 +71,7 @@ import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
-import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
+import * as ThreadImportService from "../orchestration/ThreadImportService.ts";
 
 // The laptop's agent delegates a task to the box through a link. The box is
 // its real /mcp behind real OAuth, with one thread the test finishes; the
@@ -114,7 +114,7 @@ interface BoxThread {
   readonly launchedWith: Ref.Ref<LaunchedWith | null>;
   /** The first message the thread there was launched with. */
   readonly message: Ref.Ref<string | null>;
-  readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
+  readonly status: Ref.Ref<OrchestrationRun["status"]>;
   readonly reply: Ref.Ref<string | null>;
   readonly error: Ref.Ref<string | null>;
   readonly laterError: Ref.Ref<string | null>;
@@ -178,7 +178,7 @@ const makeBoxThread = Effect.gen(function* () {
     delegatedFrom: yield* Ref.make<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>(null),
     launchedWith: yield* Ref.make<LaunchedWith | null>(null),
     message: yield* Ref.make<string | null>(null),
-    status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
+    status: yield* Ref.make<OrchestrationRun["status"]>("running"),
     reply: yield* Ref.make<string | null>("Working…"),
     error: yield* Ref.make<string | null>(null),
     laterError: yield* Ref.make<string | null>(null),
@@ -267,7 +267,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
         ...(linkOrigin === null ? {} : { linkOrigin }),
       };
     });
-  const runOf = (status: OrchestrationV2Run["status"]) =>
+  const runOf = (status: OrchestrationRun["status"]) =>
     ({
       id: runId,
       threadId: ThreadId.make("thread:box"),
@@ -278,7 +278,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
       requestedAt: DateTime.makeUnsafe(0),
       startedAt: DateTime.makeUnsafe(0),
       completedAt: null,
-    }) as unknown as OrchestrationV2Run;
+    }) as unknown as OrchestrationRun;
   const projectionOf = (threadId: ThreadId) =>
     Effect.gen(function* () {
       const shell = yield* shellOf(threadId);
@@ -359,7 +359,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
           queuedStartSeen = true;
           return {
             threadId: input.threadId,
-            run: { id: boxQueuedRunId, status: "running" } as OrchestrationV2Run,
+            run: { id: boxQueuedRunId, status: "running" } as OrchestrationRun,
             timedOut: true,
           };
         }
@@ -388,14 +388,14 @@ const boxToolkitLayer = (thread: BoxThread) => {
             run: {
               id: latest(boxLaterRunId),
               status: Option.isSome(laterDone) ? "completed" : "running",
-            } as OrchestrationV2Run,
+            } as OrchestrationRun,
             timedOut: Option.isNone(laterDone),
             ...(woke
               ? {
                   resultRun: {
                     id: latest(yield* Ref.get(thread.nestedRunId)),
                     status: "completed",
-                  } as OrchestrationV2Run,
+                  } as OrchestrationRun,
                 }
               : {}),
           };
@@ -415,10 +415,10 @@ const boxToolkitLayer = (thread: BoxThread) => {
           );
           return {
             threadId: input.threadId,
-            run: { id: runId, status: yield* Ref.get(thread.status) } as OrchestrationV2Run,
+            run: { id: runId, status: yield* Ref.get(thread.status) } as OrchestrationRun,
             timedOut: Option.isNone(settled),
             ...(Option.isSome(settled)
-              ? { resultRun: { id: boxLaterRunId, status: "completed" } as OrchestrationV2Run }
+              ? { resultRun: { id: boxLaterRunId, status: "completed" } as OrchestrationRun }
               : {}),
           };
         }
@@ -429,7 +429,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
           run: {
             id: later ? boxLaterRunId : runId,
             status: later ? "completed" : yield* Ref.get(thread.status),
-          } as OrchestrationV2Run,
+          } as OrchestrationRun,
           timedOut: Option.isNone(done),
         };
       }),
@@ -702,7 +702,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
       }),
     ),
     Layer.provide(
-      Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+      Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
         list: () => Effect.succeed([boxClaude.instanceId]),
       }),
     ),
@@ -783,7 +783,7 @@ const makeLaptop = (
   /** The laptop's links from before a restart, which keep their sessions there. */
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
-  beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorError> = Effect.void,
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -864,7 +864,7 @@ const makeLaptop = (
       Layer.provide(
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
       ),
-      Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
+      Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({})),
       Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
       Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
       Layer.provide(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({})),
@@ -878,11 +878,11 @@ const makeLaptop = (
     return {
       links: Context.get(linking, PeerLinks.PeerLinks),
       settings: Context.get(linking, ServerSettings.ServerSettingsService),
-      orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
+      orchestrator: Context.get(here, Orchestrator.Orchestrator),
       remote: Context.get(here, RemoteDelegation.RemoteDelegation),
       threads: Context.get(here, ThreadManagement.ThreadManagementService),
-      projections: Context.get(here, ProjectionStore.ProjectionStoreV2),
-      sink: Context.get(here, EventSink.EventSinkV2),
+      projections: Context.get(here, ProjectionStore.ProjectionStore),
+      sink: Context.get(here, EventSink.EventSink),
       call: (name: string, args: Record<string, unknown>, scope = parentScope) =>
         server
           .callTool({ name, arguments: args })
@@ -1268,7 +1268,7 @@ it.effect.each(["no active parent run"] as const)(
         if (parentRun === undefined) return yield* Effect.die("The parent run was not seeded.");
         const now = yield* DateTime.now;
         const otherInstanceId = ProviderInstanceId.make("codex-other");
-        const observingRun: OrchestrationV2Run =
+        const observingRun: OrchestrationRun =
           observer === "no active parent run"
             ? { ...parentRun, status: "completed", completedAt: now }
             : {

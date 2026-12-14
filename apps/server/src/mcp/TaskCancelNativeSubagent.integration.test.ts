@@ -16,7 +16,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2DomainEvent,
+  type OrchestrationDomainEvent,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -28,18 +28,18 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { ClaudeProviderCapabilities } from "../orchestration/Adapters/ClaudeAdapter.ts";
+import * as CommandReceiptStore from "../orchestration/CommandReceiptStore.ts";
+import * as EffectWorker from "../orchestration/EffectWorker.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
+import * as ThreadLaunchService from "../orchestration/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../orchestration/testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -246,14 +246,14 @@ const cancelBackgroundOnlyTask = (
       );
 
       const stopped = yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const orchestrator = yield* Orchestrator.Orchestrator;
+        const worker = yield* EffectWorker.OrchestrationEffectWorker;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const eventSink = yield* EventSink.EventSinkV2;
+        const eventSink = yield* EventSink.EventSink;
         const parentThreadId = ThreadId.make("thread:task-cancel-parent");
         // Read the cursor before forking: provider events offered right after a watch can
         // commit before a live-tail subscriber has read its starting sequence.
-        const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+        const watch = (predicate: (event: OrchestrationDomainEvent) => boolean) =>
           eventSink.latestSequence().pipe(
             Effect.flatMap((afterSequence) =>
               eventSink.stream({ afterSequence }).pipe(
@@ -527,7 +527,7 @@ const cancelBackgroundOnlyTask = (
           const user = { ...messages[0]!, id: MessageId.make("message:monitor"), runId: run.id };
           const message = { ...user, notification };
           const at = { threadId: run.threadId, runId: run.id, occurredAt: now };
-          yield* (yield* EventSink.EventSinkV2).write({
+          yield* (yield* EventSink.EventSink).write({
             commandId: CommandId.make("command:runtime-reconcile:monitor"),
             events: [
               { ...at, id: EventId.make("event:m1"), type: "message.updated", payload: message },
@@ -682,8 +682,8 @@ const cancelBackgroundOnlyTask = (
       // A server restarted on the same database runs startup recovery and keeps the outcome.
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        const orchestrator = yield* Orchestrator.Orchestrator;
+        yield* (yield* EffectWorker.OrchestrationEffectWorker).drain();
         yield* orchestrator.recoverDelegatedTasks;
         const task = (yield* orchestrator.getThreadProjection(
           stopped.scope.thread!.threadId,

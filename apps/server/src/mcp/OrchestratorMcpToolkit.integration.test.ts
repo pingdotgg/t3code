@@ -30,18 +30,18 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { McpSchema, McpServer } from "effect/ai";
 
-import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/CodexAdapter.testkit.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import { CodexOrchestratorReplayHarness } from "../orchestration/Adapters/CodexAdapter.testkit.ts";
+import * as CommandReceiptStore from "../orchestration/CommandReceiptStore.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ThreadLaunchService from "../orchestration/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../orchestration/testkit/ProviderReplayHarness.ts";
 import {
   decodeProviderReplayNdjson,
   materializeReplayTranscriptWorkspace,
@@ -97,7 +97,7 @@ const codexSelection = {
 } satisfies ModelSelection;
 
 const delegatedTaskStatusTranscriptFile = new URL(
-  "../orchestration-v2/testkit/fixtures/delegated_task_status/codex_transcript.ndjson",
+  "../orchestration/testkit/fixtures/delegated_task_status/codex_transcript.ndjson",
   import.meta.url,
 );
 
@@ -307,7 +307,7 @@ describe("orchestrator MCP toolkit", () => {
       );
 
       yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const orchestrator = yield* Orchestrator.Orchestrator;
         const server = yield* McpServer.McpServer;
         const parentCreate = yield* orchestrator.dispatch({
           type: "thread.create",

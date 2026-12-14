@@ -1,18 +1,18 @@
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@t3tools/shared/orchestrationPendingBackgroundWork";
 import { isThreadPullRequestDismissed, threadPullRequestsOf } from "../threadPullRequests.ts";
 import type {
   ThreadLinkedPullRequest,
   EnvironmentId,
   MessageId,
   OrchestrationProjectShell,
-  OrchestrationV2ProviderGoal,
-  OrchestrationV2RunStatus,
-  OrchestrationV2ProviderFailureClass,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShell,
+  OrchestrationProviderGoal,
+  OrchestrationRunStatus,
+  OrchestrationProviderFailureClass,
+  OrchestrationThreadProjection,
+  OrchestrationThreadShell,
   PlanId,
   ProjectId,
   ProviderDriverKind,
@@ -38,10 +38,10 @@ export interface EnvironmentProject extends OrchestrationProjectShell {
  */
 export interface EnvironmentThread {
   readonly environmentId: EnvironmentId;
-  readonly projection: OrchestrationV2ThreadProjection;
+  readonly projection: OrchestrationThreadProjection;
 }
 
-type ProjectionTurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
+type ProjectionTurnItem = OrchestrationThreadProjection["turnItems"][number];
 type StreamedProjectionTurnItem = Extract<
   ProjectionTurnItem,
   { readonly type: "assistant_message" | "reasoning" }
@@ -54,7 +54,7 @@ export type ThreadStructureTurnItem =
   | Omit<Extract<ProjectionTurnItem, { readonly type: "reasoning" }>, "text" | "updatedAt">;
 
 export type ThreadStructureVisibleTurnItem = Omit<
-  OrchestrationV2ThreadProjection["visibleTurnItems"][number],
+  OrchestrationThreadProjection["visibleTurnItems"][number],
   "item"
 > & {
   readonly item: ThreadStructureTurnItem;
@@ -66,12 +66,12 @@ export type ThreadStructureVisibleTurnItem = Omit<
  * projection is assignable to it.
  */
 export type ThreadStructureThread = Omit<
-  OrchestrationV2ThreadProjection["thread"],
+  OrchestrationThreadProjection["thread"],
   "updatedAt" | "lastVisitedAt" | "opens"
 >;
 
 export type ThreadStructure = Omit<
-  OrchestrationV2ThreadProjection,
+  OrchestrationThreadProjection,
   "thread" | "turnItems" | "visibleTurnItems" | "updatedAt"
 > & {
   readonly thread: ThreadStructureThread;
@@ -86,7 +86,7 @@ export interface EnvironmentThreadStructure {
 
 export interface ThreadRunSummary {
   readonly runId: RunId;
-  readonly status: OrchestrationV2RunStatus;
+  readonly status: OrchestrationRunStatus;
   readonly requestedAt: string | null;
   readonly startedAt: string | null;
   readonly completedAt: string | null;
@@ -116,13 +116,13 @@ export interface ThreadRunSummary {
 }
 
 export interface ThreadRuntimeSummary {
-  readonly status: OrchestrationV2RunStatus | "idle";
+  readonly status: OrchestrationRunStatus | "idle";
   readonly activeRunId: RunId | null;
   readonly activityStartedAt?: string | null | undefined;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providerName: string | null;
   readonly lastError: string | null;
-  readonly lastErrorClass?: OrchestrationV2ProviderFailureClass | null;
+  readonly lastErrorClass?: OrchestrationProviderFailureClass | null;
   readonly lastErrorCode?: string | null;
   /** The record `lastError` came from, with its change time so a repeated failure differs. */
   readonly lastErrorSource?: string | null;
@@ -200,21 +200,21 @@ export interface EnvironmentThreadShell {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly providerInstanceId: ProviderInstanceId;
-  readonly modelSelection: OrchestrationV2ThreadShell["modelSelection"];
-  readonly runtimeMode: OrchestrationV2ThreadShell["runtimeMode"];
-  readonly interactionMode: OrchestrationV2ThreadShell["interactionMode"];
+  readonly modelSelection: OrchestrationThreadShell["modelSelection"];
+  readonly runtimeMode: OrchestrationThreadShell["runtimeMode"];
+  readonly interactionMode: OrchestrationThreadShell["interactionMode"];
   readonly branch: string | null;
   readonly worktreePath: string | null;
-  readonly lineage: OrchestrationV2ThreadShell["lineage"];
-  readonly forkedFrom: OrchestrationV2ThreadShell["forkedFrom"];
-  readonly linkOrigin: OrchestrationV2ThreadShell["linkOrigin"] | null;
+  readonly lineage: OrchestrationThreadShell["lineage"];
+  readonly forkedFrom: OrchestrationThreadShell["forkedFrom"];
+  readonly linkOrigin: OrchestrationThreadShell["linkOrigin"] | null;
   /** The thread in a linked environment that delegated this one, if one did. */
-  readonly delegatedFrom: OrchestrationV2ThreadShell["delegatedFrom"] | null;
+  readonly delegatedFrom: OrchestrationThreadShell["delegatedFrom"] | null;
   /** A move to a linked environment: waiting, under way, done, or failed. */
-  readonly handoff: NonNullable<OrchestrationV2ThreadShell["handoff"]> | null;
+  readonly handoff: NonNullable<OrchestrationThreadShell["handoff"]> | null;
   /** The workflow run this thread is an agent step of, if it is one. */
-  readonly workflowRun: OrchestrationV2ThreadShell["workflowRun"] | null;
-  readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
+  readonly workflowRun: OrchestrationThreadShell["workflowRun"] | null;
+  readonly activeProviderThreadId: OrchestrationThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
   readonly runtime: ThreadRuntimeSummary | null;
   readonly blockedOnThreadWait?: boolean;
@@ -228,11 +228,11 @@ export interface EnvironmentThreadShell {
   readonly pendingGuestMessageCount?: number;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: ReadonlyArray<
-    NonNullable<OrchestrationV2ThreadShell["pendingBackgroundTasks"]>[number]
+    NonNullable<OrchestrationThreadShell["pendingBackgroundTasks"]>[number]
   >;
   readonly runningSubagentCount?: number;
   readonly providerInstanceHistory: ReadonlyArray<ProviderInstanceId>;
-  readonly goal: OrchestrationV2ProviderGoal | null;
+  readonly goal: OrchestrationProviderGoal | null;
   readonly itemCount: number;
   readonly visibleItemCount: number;
   readonly createdAt: string;
@@ -243,13 +243,13 @@ export interface EnvironmentThreadShell {
   readonly unsettledAt: string | null;
   readonly snoozedUntil: string | null;
   readonly snoozedAt: string | null;
-  readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecovery | null;
+  readonly limitRecovery?: import("@t3tools/contracts").OrchestrationLimitRecovery | null;
   readonly pinnedAt: string | null;
   readonly autoSettleDisabledAt?: string | null;
   readonly pinOrderKey: string | null;
   readonly activeOrderKey: string | null;
   readonly activeOrderAt?: string | null;
-  readonly group?: OrchestrationV2ThreadShell["group"];
+  readonly group?: OrchestrationThreadShell["group"];
   readonly pullRequests: ReadonlyArray<import("@t3tools/contracts").ThreadPullRequestLink>;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
@@ -262,10 +262,10 @@ export interface EnvironmentThreadShell {
    */
   readonly lastVisitedAt?: string | null;
   /** Server-tracked open history for search ranking. */
-  readonly opens?: import("@t3tools/contracts").OrchestrationV2ThreadOpens | null;
+  readonly opens?: import("@t3tools/contracts").OrchestrationThreadOpens | null;
   readonly titleRegeneration?: { readonly requestId: string; readonly startedAt: string } | null;
   readonly deletedAt: string | null;
-  readonly source: OrchestrationV2ThreadShell;
+  readonly source: OrchestrationThreadShell;
 }
 
 function iso(value: DateTime.Utc): string {
@@ -276,7 +276,7 @@ function nullableIso(value: DateTime.Utc | null): string | null {
   return value === null ? null : iso(value);
 }
 
-function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
+function terminalRunStatus(status: OrchestrationRunStatus): boolean {
   return (
     status === "completed" ||
     status === "interrupted" ||
@@ -287,7 +287,7 @@ function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
 }
 
 /** Whether a delegated child's thread is at work now, read the way its own row reads. */
-export function delegatedChildIsWorking(thread: OrchestrationV2ThreadShell): boolean {
+export function delegatedChildIsWorking(thread: OrchestrationThreadShell): boolean {
   return threadRuntimeIsActive(shellRuntime(thread)) && thread.blockedOnThreadWait !== true;
 }
 
@@ -295,7 +295,7 @@ export function delegatedChildIsWorking(thread: OrchestrationV2ThreadShell): boo
 // unmarked, such as a dev server, present the run's own status. The
 // server suppresses the roster while an interruptible activity run exists, so a
 // remaining roster is stronger than checkpoint-oriented waiting.
-export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeSummary | null {
+export function shellRuntime(thread: OrchestrationThreadShell): ThreadRuntimeSummary | null {
   const parkAtIdle =
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
     thread.status !== "failed";
@@ -332,7 +332,7 @@ export type PendingSubagentRequest = "approval" | "user_input";
 
 export function presentThreadShell(
   environmentId: EnvironmentId,
-  thread: OrchestrationV2ThreadShell,
+  thread: OrchestrationThreadShell,
   pendingSubagentRequest: PendingSubagentRequest | null = null,
 ): EnvironmentThreadShell {
   const updatedAt = iso(thread.updatedAt);
@@ -458,7 +458,7 @@ export function presentThreadShell(
 
 export function scopeThreadShell(
   environmentId: EnvironmentId,
-  thread: OrchestrationV2ThreadShell,
+  thread: OrchestrationThreadShell,
 ): EnvironmentThreadShell {
   return presentThreadShell(environmentId, thread);
 }

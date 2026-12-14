@@ -13,11 +13,11 @@ import {
   RunAttemptId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2TurnItem,
+  type OrchestrationRunAttempt,
+  type OrchestrationProjectedTurnItem,
+  type OrchestrationTurnItem,
 } from "@t3tools/contracts";
-import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
+import { fixtureProjection } from "../state/orchestrationTestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
@@ -68,7 +68,7 @@ it("shows a captured MCP app for a failed deferred write", () => {
     tool: "create_pull_request",
     resourceUri: "ui://github-mcp-server/pr-create",
   };
-  const item: OrchestrationV2TurnItem = {
+  const item: OrchestrationTurnItem = {
     ...base("deferred-app", "2026-08-29T00:00:00.000Z", 1),
     type: "dynamic_tool",
     toolName: "github.create_pull_request",
@@ -89,7 +89,7 @@ it("keeps an MCP app call's tool activity beside its app card", () => {
     tool: "aggregate_rum_events",
     resourceUri: "ui://repro/dataviz",
   };
-  const item: OrchestrationV2TurnItem = {
+  const item: OrchestrationTurnItem = {
     ...base("repro-app", "2026-08-29T00:00:00.000Z", 1),
     type: "dynamic_tool",
     toolName: "repro.aggregate_rum_events",
@@ -115,7 +115,7 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
     planId: "plan-historical",
     markdown: "Full historical plan text",
     streaming: false,
-  } as OrchestrationV2TurnItem;
+  } as OrchestrationTurnItem;
 
   const entries = buildThreadFeed([projected(item, 0)]);
   const activity = entries.flatMap((entry) =>
@@ -153,7 +153,7 @@ it("shows a compact command as one mobile divider before, during, and after comp
   const startedAt = "2026-06-20T00:00:01.000Z";
   const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);
   const latestRun = { runId, status: "running" as const, startedAt, completedAt: null };
-  const present = (items: OrchestrationV2ProjectedTurnItem[]) =>
+  const present = (items: OrchestrationProjectedTurnItem[]) =>
     deriveThreadFeedPresentation(
       buildThreadFeed(items),
       latestRun,
@@ -261,7 +261,7 @@ it("keeps the interrupted row for a compaction stopped before its provider start
 
 it("folds a stopped run once a newer run has finished after it", () => {
   const nextRunId = RunId.make("run-2");
-  const next = (item: OrchestrationV2TurnItem) => ({ ...item, runId: nextRunId });
+  const next = (item: OrchestrationTurnItem) => ({ ...item, runId: nextRunId });
   const latestRun = {
     runId: nextRunId,
     status: "completed" as const,
@@ -317,7 +317,7 @@ it("folds a stopped run once a newer run has finished after it", () => {
 
 it("folds settled subagent wakes into the response that launched them", () => {
   const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
-  const inRun = (run: string, item: OrchestrationV2TurnItem) => ({
+  const inRun = (run: string, item: OrchestrationTurnItem) => ({
     ...item,
     runId: RunId.make(run),
   });
@@ -335,12 +335,12 @@ it("folds settled subagent wakes into the response that launched them", () => {
       outcome: "completed",
       summary: "Subagent finished",
     });
-  const feedFor = (intervening: OrchestrationV2TurnItem[] = []) =>
+  const feedFor = (intervening: OrchestrationTurnItem[] = []) =>
     buildThreadFeed(
       [
         userMessage(at(1)),
         command(at(2)),
-        ...["wake-a", "wake-b"].map((id, index): OrchestrationV2TurnItem => ({
+        ...["wake-a", "wake-b"].map((id, index): OrchestrationTurnItem => ({
           ...base(`child-${id}`, at(2), index + 2),
           type: "subagent",
           subagentId: NodeId.make(id),
@@ -575,10 +575,10 @@ function base(id: string, updatedAt: string, ordinal: number) {
 }
 
 function projected(
-  item: OrchestrationV2TurnItem,
+  item: OrchestrationTurnItem,
   position: number,
-  visibility: OrchestrationV2ProjectedTurnItem["visibility"] = "local",
-): OrchestrationV2ProjectedTurnItem {
+  visibility: OrchestrationProjectedTurnItem["visibility"] = "local",
+): OrchestrationProjectedTurnItem {
   return {
     position,
     visibility,
@@ -624,7 +624,7 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 describe("buildThreadFeed", () => {
   it("hides a withdrawn reply after its replacement completes", () => {
     const reply = assistantMessage();
-    const withdrawn: OrchestrationV2TurnItem = {
+    const withdrawn: OrchestrationTurnItem = {
       ...reply,
       ...base("item-draft", "2026-06-20T00:00:02.000Z", 1),
       messageId: MessageId.make("message-draft"),
@@ -652,7 +652,7 @@ describe("buildThreadFeed", () => {
   it("keeps async answers in question history instead of user bubbles", () => {
     const requestId = RuntimeRequestId.make("question");
     const answer = { requestId, answers: { color: "", sizes: [] }, attachmentsByQuestionId: {} };
-    const question: OrchestrationV2TurnItem = {
+    const question: OrchestrationTurnItem = {
       ...base("question", "2026-06-20T00:00:01.000Z", 0),
       type: "user_input_request",
       requestId,
@@ -667,7 +667,7 @@ describe("buildThreadFeed", () => {
       ],
       questionAnswer: answer,
     };
-    const reply: OrchestrationV2TurnItem = {
+    const reply: OrchestrationTurnItem = {
       ...userMessage(),
       id: TurnItemId.make("answer"),
       messageId: MessageId.make(`async-answer:${requestId}`),
@@ -691,9 +691,9 @@ describe("buildThreadFeed", () => {
     "shows an async answer that started a later run where that run begins (cache: %s)",
     (cached) => {
       const requestId = RuntimeRequestId.make("late-question");
-      const inRun = (item: OrchestrationV2TurnItem, run: string, position: number) =>
+      const inRun = (item: OrchestrationTurnItem, run: string, position: number) =>
         projected({ ...item, runId: RunId.make(run) }, position);
-      const message = (id: string, role: "user" | "assistant"): OrchestrationV2TurnItem => ({
+      const message = (id: string, role: "user" | "assistant"): OrchestrationTurnItem => ({
         ...(role === "user" ? userMessage() : assistantMessage()),
         id: TurnItemId.make(id),
         messageId: MessageId.make(id),
@@ -730,7 +730,7 @@ describe("buildThreadFeed", () => {
   );
 
   it("returns the cached feed when its rows have not changed", () => {
-    const message = (id: string, role: "user" | "assistant"): OrchestrationV2TurnItem => ({
+    const message = (id: string, role: "user" | "assistant"): OrchestrationTurnItem => ({
       ...(role === "user" ? userMessage() : assistantMessage()),
       id: TurnItemId.make(id),
       messageId: MessageId.make(id),
@@ -749,7 +749,7 @@ describe("buildThreadFeed", () => {
     "keeps answered questions outside settled work (attachments only: %s)",
     (attachmentsOnly) => {
       const requestId = RuntimeRequestId.make("answered-question");
-      const question: OrchestrationV2TurnItem = {
+      const question: OrchestrationTurnItem = {
         ...base("answered-question", "2026-06-20T00:00:02.500Z", 2),
         type: "user_input_request",
         requestId,
@@ -797,7 +797,7 @@ describe("buildThreadFeed", () => {
 
   it("omits cached tool output and patch bodies from expanded and copied activity", () => {
     const rawOutput = "RAW_TOOL_OUTPUT";
-    const items: OrchestrationV2TurnItem[] = [
+    const items: OrchestrationTurnItem[] = [
       { ...command(), output: rawOutput },
       {
         ...base("dynamic-output", "2026-06-20T00:00:03.000Z", 2),
@@ -831,7 +831,7 @@ describe("buildThreadFeed", () => {
   });
 
   it("counts every file of a multi-file patch", () => {
-    const item: OrchestrationV2TurnItem = {
+    const item: OrchestrationTurnItem = {
       ...base("multi-file-change", "2026-06-20T00:00:04.000Z", 3),
       type: "file_change",
       fileName: "src/a.ts",
@@ -849,7 +849,7 @@ describe("buildThreadFeed", () => {
   });
 
   it("labels a running command without command text by its status", () => {
-    const item: OrchestrationV2TurnItem = {
+    const item: OrchestrationTurnItem = {
       ...base("commandless", "2026-06-20T00:00:02.000Z", 1),
       type: "command_execution",
       title: "Ran command",
@@ -933,7 +933,7 @@ describe("buildThreadFeed", () => {
     ).toBe(true);
   });
 
-  it("preserves authoritative V2 order instead of sorting reconstructed collections", () => {
+  it("preserves authoritative order instead of sorting reconstructed collections", () => {
     const rows = [
       projected(userMessage("2026-06-20T00:00:03.000Z"), 0),
       projected(command("2026-06-20T00:00:01.000Z"), 1),
@@ -952,7 +952,7 @@ describe("buildThreadFeed", () => {
     expect(activity?.getFullDetail()).toContain('"input": "vp check"');
   });
 
-  it("keeps adjacent work from different V2 attempts in separate groups", () => {
+  it("keeps adjacent work from different attempts in separate groups", () => {
     const firstRootNodeId = NodeId.make("node-attempt-1");
     const secondRootNodeId = NodeId.make("node-attempt-2");
     const firstCommand = { ...command(), nodeId: firstRootNodeId };
@@ -989,7 +989,7 @@ describe("buildThreadFeed", () => {
         startedAt: DateTime.makeUnsafe("2026-06-20T00:00:02.000Z"),
         completedAt: DateTime.makeUnsafe("2026-06-20T00:00:03.000Z"),
       },
-    ] satisfies ReadonlyArray<OrchestrationV2RunAttempt>;
+    ] satisfies ReadonlyArray<OrchestrationRunAttempt>;
 
     const feed = buildThreadFeed([projected(firstCommand, 0), projected(secondCommand, 1)], {
       attempts,
@@ -1200,7 +1200,7 @@ describe("buildThreadFeed", () => {
   });
 
   it("drops blank replies and treats subagent items as real work", () => {
-    const subagent: OrchestrationV2TurnItem = {
+    const subagent: OrchestrationTurnItem = {
       ...base("item-subagent", "2026-06-20T00:00:02.000Z", 2),
       type: "subagent",
       subagentId: NodeId.make("child-agent"),
@@ -1223,7 +1223,7 @@ describe("buildThreadFeed", () => {
       "2026-06-20T00:00:01.500Z",
       "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter. Both reviewers get the same brief before we open the pull request.",
     );
-    const presentedIds = (...work: OrchestrationV2TurnItem[]) =>
+    const presentedIds = (...work: OrchestrationTurnItem[]) =>
       deriveThreadFeedPresentation(
         buildThreadFeed(
           [
@@ -1243,7 +1243,7 @@ describe("buildThreadFeed", () => {
   });
 
   it("keeps a substantive reply visible before a trailing watch_pull_request wrap-up", () => {
-    const watchTool: OrchestrationV2TurnItem = {
+    const watchTool: OrchestrationTurnItem = {
       ...base("item-watch", "2026-06-20T00:00:03.000Z", 3),
       type: "dynamic_tool",
       toolName: "mcp__t3-code__watch_pull_request",
@@ -1375,7 +1375,7 @@ describe("buildThreadFeed", () => {
         targetProviderInstanceId: ProviderInstanceId.make("codex"),
         targetModel: "gpt-5.4",
       },
-    ] satisfies ReadonlyArray<OrchestrationV2TurnItem>;
+    ] satisfies ReadonlyArray<OrchestrationTurnItem>;
     const projectedResources = [
       projected(resourceItems[0]!, 1),
       projected(resourceItems[1]!, 2),
@@ -1424,8 +1424,8 @@ describe("buildThreadFeed", () => {
       id: string,
       updatedAt: string,
       ordinal: number,
-      status: OrchestrationV2TurnItem["status"],
-    ): Extract<OrchestrationV2TurnItem, { type: "subagent" }> => ({
+      status: OrchestrationTurnItem["status"],
+    ): Extract<OrchestrationTurnItem, { type: "subagent" }> => ({
       ...base(id, updatedAt, ordinal),
       providerTurnId: ProviderTurnId.make("provider-turn-1"),
       status,
@@ -1445,7 +1445,7 @@ describe("buildThreadFeed", () => {
       startedAt: "2026-06-20T00:00:01.000Z",
       completedAt: "2026-06-20T00:00:05.000Z",
     };
-    const present = (children: ReadonlyArray<OrchestrationV2TurnItem>) =>
+    const present = (children: ReadonlyArray<OrchestrationTurnItem>) =>
       deriveThreadFeedPresentation(
         buildThreadFeed([
           projected(userMessage(), 0),
@@ -1525,7 +1525,7 @@ describe("buildThreadFeed", () => {
   });
 
   it("folds each run of a provider-native subagent thread like a normal turn", () => {
-    const runless = <T extends OrchestrationV2TurnItem>(item: T, id: string, ordinal: number) => ({
+    const runless = <T extends OrchestrationTurnItem>(item: T, id: string, ordinal: number) => ({
       ...item,
       id: TurnItemId.make(id),
       runId: null,
@@ -1610,12 +1610,12 @@ describe("buildThreadFeed", () => {
   });
 
   it("keeps imported V1 turns folded once the thread's first V2 run starts", () => {
-    const imported = <T extends OrchestrationV2TurnItem>(item: T, id: string) => ({
+    const imported = <T extends OrchestrationTurnItem>(item: T, id: string) => ({
       ...item,
       id: TurnItemId.make(id),
       runId: null,
     });
-    const presented = (start: OrchestrationV2TurnItem) =>
+    const presented = (start: OrchestrationTurnItem) =>
       deriveThreadFeedPresentation(
         buildThreadFeed(
           [
@@ -1667,7 +1667,7 @@ describe("buildThreadFeed", () => {
   it("keeps a provider-native subagent's runless tool call live while it works", () => {
     const startedAt = "2026-06-20T00:00:01.000Z";
     const { exitCode: _exitCode, ...completedCommand } = command();
-    const runningCommand: OrchestrationV2TurnItem = {
+    const runningCommand: OrchestrationTurnItem = {
       ...completedCommand,
       runId: null,
       status: "running",
@@ -1700,7 +1700,7 @@ describe("buildThreadFeed", () => {
       id: string,
       ordinal: number,
       status: "running" | "completed",
-    ): OrchestrationV2TurnItem => ({
+    ): OrchestrationTurnItem => ({
       ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
       status,
       completedAt:
@@ -1734,7 +1734,7 @@ describe("buildThreadFeed", () => {
       new Set(),
     ).find((entry) => entry.type === "run-fold");
     const loaded = mergeOlderHistoryIntoProjection(
-      { ...v2Projection, visibleTurnItems },
+      { ...fixtureProjection, visibleTurnItems },
       [projected({ ...command(), id: TurnItemId.make("loaded"), ordinal: 3 }, 0)],
       { anchorId: anchor.id, nextCursor: null },
     );
@@ -1758,7 +1758,7 @@ describe("buildThreadFeed", () => {
       ),
     ).toEqual(["loaded"]);
     const present = (
-      tail: ReadonlyArray<OrchestrationV2TurnItem>,
+      tail: ReadonlyArray<OrchestrationTurnItem>,
       toolCallVisibility: "showAll" | "zen" = "showAll",
     ) =>
       deriveThreadFeedPresentation(
@@ -1855,7 +1855,7 @@ describe("buildThreadFeed", () => {
     ];
     const running = { runId, status: "running" as const, startedAt: at(1), completedAt: null };
     const rows = (
-      items: ReadonlyArray<OrchestrationV2TurnItem>,
+      items: ReadonlyArray<OrchestrationTurnItem>,
       toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
       latestRun: ThreadFeedLatestRun | null = null,
     ) =>
@@ -1927,7 +1927,7 @@ describe("buildThreadFeed", () => {
       "follow-up",
       "thinking:",
     ]);
-    const wake: OrchestrationV2TurnItem = {
+    const wake: OrchestrationTurnItem = {
       ...base("wake", at(6), 5),
       runId: nextRun.runId,
       type: "notification",
@@ -1944,7 +1944,7 @@ describe("buildThreadFeed", () => {
   });
 });
 
-describe("retained v2 feed presentation", () => {
+describe("retained feed presentation", () => {
   it("retains unchanged rows while the assistant streams", () => {
     const rows = [
       projected(userMessage(), 0),
@@ -2016,7 +2016,7 @@ describe("retained v2 feed presentation", () => {
       const delegation = (
         id: string,
         index: number,
-        overrides: Partial<Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>> = {},
+        overrides: Partial<Extract<OrchestrationTurnItem, { type: "dynamic_tool" }>> = {},
       ) =>
         projected(
           {
@@ -2151,7 +2151,7 @@ describe("subagent continued by a later turn", () => {
     text: "Thinking",
     streaming: false,
   });
-  const items: OrchestrationV2TurnItem[] = [
+  const items: OrchestrationTurnItem[] = [
     user("prompt-1", runId, 1_000_001, 0),
     reasoning("reasoning-1", runId, 1_000_002, 1),
     {
@@ -2222,7 +2222,7 @@ describe("subagent continued by a later turn", () => {
           planId: "plan",
           markdown: "The plan",
           streaming: false,
-        } as OrchestrationV2TurnItem,
+        } as OrchestrationTurnItem,
         reasoning("reasoning", run2, 3, 2),
         assistant("closing", run2, 4, 9),
       ].map((entry, index) => projected(entry, index)),
@@ -2246,7 +2246,7 @@ describe("subagent continued by a later turn", () => {
 
 it("stops stranded thinking after a steer and follows the next thought or tool", () => {
   const at = "2026-06-20T00:00:02.000Z";
-  const thought = (id: string): OrchestrationV2TurnItem => ({
+  const thought = (id: string): OrchestrationTurnItem => ({
     ...base(id, at, 1),
     type: "reasoning",
     status: "running",
@@ -2258,7 +2258,7 @@ it("stops stranded thinking after a steer and follows the next thought or tool",
   const next = thought("next-thought");
   const steer = { ...userMessage(at), inputIntent: "steer" as const };
   const tool = { ...command(at), status: "running" as const, completedAt: null };
-  const rows = (items: ReadonlyArray<OrchestrationV2TurnItem>, expanded = new Set<string>()) =>
+  const rows = (items: ReadonlyArray<OrchestrationTurnItem>, expanded = new Set<string>()) =>
     deriveThreadFeedPresentation(
       buildThreadFeed(items.map((item, position) => projected(item, position))),
       { runId, status: "running", startedAt: at, completedAt: null },
@@ -2309,7 +2309,7 @@ it.each(
   "keeps a $failureClass failure visible while preceding $toolStatus work collapses and reopens cleanly",
   ({ failureClass, toolStatus }) => {
     const at = "2026-06-20T00:00:04.000Z";
-    const error: OrchestrationV2TurnItem = {
+    const error: OrchestrationTurnItem = {
       ...base("failure", at, 3),
       type: "error",
       status: "failed",
@@ -2320,14 +2320,14 @@ it.each(
         retryable: true,
       },
     };
-    const firstCommand: OrchestrationV2TurnItem = {
+    const firstCommand: OrchestrationTurnItem = {
       ...base("command", "2026-06-20T00:00:02.000Z", 1),
       type: "command_execution",
       input: "pwd",
       output: "",
       exitCode: 0,
     };
-    const secondCommand: OrchestrationV2TurnItem = {
+    const secondCommand: OrchestrationTurnItem = {
       ...base("command-2", "2026-06-20T00:00:03.000Z", 2),
       type: "command_execution",
       status: toolStatus,
@@ -2431,7 +2431,7 @@ it.each(
   "keeps trailing $statuses tools after the final reply visible while preceding work collapses",
   ({ statuses }) => {
     const at = "2026-06-20T00:00:05.000Z";
-    const precedingCommand: OrchestrationV2TurnItem = {
+    const precedingCommand: OrchestrationTurnItem = {
       ...base("command-before", "2026-06-20T00:00:02.000Z", 1),
       type: "command_execution",
       input: "pwd",
@@ -2439,7 +2439,7 @@ it.each(
       exitCode: 0,
     };
     const reply = assistantMessage("2026-06-20T00:00:03.000Z");
-    const trailingFailedCommand: OrchestrationV2TurnItem = {
+    const trailingFailedCommand: OrchestrationTurnItem = {
       ...base("command-after-failed", "2026-06-20T00:00:04.000Z", 3),
       type: "command_execution",
       status: "failed",
@@ -2447,7 +2447,7 @@ it.each(
       output: "exit status 1",
       exitCode: 1,
     };
-    const error: OrchestrationV2TurnItem = {
+    const error: OrchestrationTurnItem = {
       ...base("failure", at, statuses.length + 3),
       type: "error",
       status: "failed",
@@ -2458,7 +2458,7 @@ it.each(
         retryable: true,
       },
     };
-    const trailingCommands = statuses.map((status, index): OrchestrationV2TurnItem => ({
+    const trailingCommands = statuses.map((status, index): OrchestrationTurnItem => ({
       ...trailingFailedCommand,
       id: TurnItemId.make(`trailing-${index}`),
       ordinal: index + 3,
@@ -2536,7 +2536,7 @@ it("keeps contiguous mid-turn tool calls in one group across a non-zero command 
     id: string,
     second: number,
     status: "completed" | "failed",
-  ): OrchestrationV2TurnItem => ({
+  ): OrchestrationTurnItem => ({
     ...base(id, `2026-06-20T00:00:0${second}.000Z`, second),
     type: "command_execution",
     status,
@@ -2598,7 +2598,7 @@ it("keeps contiguous mid-turn tool calls in one group across a non-zero command 
 
 it("settles superseded reasoning before splitting a settled trailing activity group", () => {
   const at = "2026-06-20T00:00:06.000Z";
-  const trailingReasoning: OrchestrationV2TurnItem = {
+  const trailingReasoning: OrchestrationTurnItem = {
     ...base("trailing-reasoning", "2026-06-20T00:00:04.000Z", 2),
     type: "reasoning",
     status: "running",
@@ -2606,7 +2606,7 @@ it("settles superseded reasoning before splitting a settled trailing activity gr
     text: "Checking the output before finishing.",
     streaming: true,
   };
-  const trailingCommand: OrchestrationV2TurnItem = {
+  const trailingCommand: OrchestrationTurnItem = {
     ...base("trailing-command", "2026-06-20T00:00:05.000Z", 3),
     type: "command_execution",
     status: "completed",
@@ -2647,7 +2647,7 @@ describe("streamed feed updates", () => {
     id: string,
     second: number,
     run: RunId,
-  ): Extract<OrchestrationV2TurnItem, { type: "user_message" }> => ({
+  ): Extract<OrchestrationTurnItem, { type: "user_message" }> => ({
     ...item(id, second, run),
     type: "user_message",
     messageId: MessageId.make(`message-${id}`),
@@ -2665,8 +2665,8 @@ describe("streamed feed updates", () => {
       messageId: MessageId.make(`message-${id}`),
       text,
       streaming,
-    }) satisfies OrchestrationV2TurnItem;
-  const shell = (id: string, second: number, run: RunId): OrchestrationV2TurnItem => ({
+    }) satisfies OrchestrationTurnItem;
+  const shell = (id: string, second: number, run: RunId): OrchestrationTurnItem => ({
     ...item(id, second, run),
     type: "command_execution",
     input: `echo ${id}`,
@@ -2674,7 +2674,7 @@ describe("streamed feed updates", () => {
     exitCode: 0,
   });
   const requestId = RuntimeRequestId.make("request-color");
-  const question = (answered: boolean): OrchestrationV2TurnItem => ({
+  const question = (answered: boolean): OrchestrationTurnItem => ({
     ...item("question", 12, runs[1]),
     type: "user_input_request",
     requestId,
@@ -2683,18 +2683,18 @@ describe("streamed feed updates", () => {
       ? { questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} } }
       : {}),
   });
-  const answer: OrchestrationV2TurnItem = {
+  const answer: OrchestrationTurnItem = {
     ...user("answer", 40, runs[1]),
     messageId: MessageId.make(`async-answer:${requestId}`),
   };
-  const delegation: OrchestrationV2TurnItem = {
+  const delegation: OrchestrationTurnItem = {
     ...item("delegation", 3, runs[0]),
     type: "dynamic_tool",
     toolName: "t3-code.delegate_task",
     input: { task: "Check" },
     output: { taskId: "child" },
   };
-  const lateChild: OrchestrationV2TurnItem = {
+  const lateChild: OrchestrationTurnItem = {
     ...item("late-child", 30, runs[0]),
     type: "subagent",
     subagentId: NodeId.make("child"),
@@ -2705,14 +2705,14 @@ describe("streamed feed updates", () => {
     prompt: "Check",
     result: "Fine",
   };
-  const resumed: OrchestrationV2TurnItem = {
+  const resumed: OrchestrationTurnItem = {
     ...lateChild,
     ...item("resumed", 3, runs[2]),
     subagentId: NodeId.make("resumed"),
     origin: "provider_native",
     childThreadId: null,
   };
-  const history: OrchestrationV2TurnItem[] = [
+  const history: OrchestrationTurnItem[] = [
     user("u1", 1, runs[0]),
     shell("s1", 2, runs[0]),
     delegation,
@@ -2732,7 +2732,7 @@ describe("streamed feed updates", () => {
   };
   const settled = { ...running, status: "completed" as const, completedAt: at(50) };
   // A follow-up the server accepted waits under the running turn until a run picks it up.
-  const queuedBehindRun: OrchestrationV2TurnItem[] = [
+  const queuedBehindRun: OrchestrationTurnItem[] = [
     ...history,
     reply("a3", 22, runs[2], "Working", true),
     shell("s4", 23, runs[2]),
@@ -2741,7 +2741,7 @@ describe("streamed feed updates", () => {
   // Each step is what one streamed event leaves behind, including the edits
   // that reach back into earlier runs.
   const steps: ReadonlyArray<{
-    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly items: ReadonlyArray<OrchestrationTurnItem>;
     readonly latestRun: ThreadFeedLatestRun;
   }> = [
     { items: [...history, reply("a3", 22, runs[2], "W", true)], latestRun: running },
@@ -2828,12 +2828,9 @@ describe("streamed feed updates", () => {
     { items: queuedBehindRun, latestRun: running },
   ];
   // Like the projection reducer, an unchanged item at an unchanged position keeps its row.
-  const rowsByItem = new Map<
-    OrchestrationV2TurnItem,
-    Map<number, OrchestrationV2ProjectedTurnItem>
-  >();
-  const row = (entry: OrchestrationV2TurnItem, position: number) => {
-    const byPosition = rowsByItem.get(entry) ?? new Map<number, OrchestrationV2ProjectedTurnItem>();
+  const rowsByItem = new Map<OrchestrationTurnItem, Map<number, OrchestrationProjectedTurnItem>>();
+  const row = (entry: OrchestrationTurnItem, position: number) => {
+    const byPosition = rowsByItem.get(entry) ?? new Map<number, OrchestrationProjectedTurnItem>();
     rowsByItem.set(entry, byPosition);
     const cached = byPosition.get(position) ?? projected(entry, position);
     byPosition.set(position, cached);
@@ -2885,7 +2882,7 @@ it.each([false, true])(
   (grouped) => {
     const at = "2026-06-20T00:00:02.000Z";
     const prompt = `python3 - <<'PY'\n${"print('approval')\n".repeat(400)}PY`;
-    const approval: OrchestrationV2TurnItem = {
+    const approval: OrchestrationTurnItem = {
       ...base("long-approval", at, 2),
       type: "approval_request",
       status: "waiting",
@@ -2931,7 +2928,7 @@ it.each([false, true])(
 it("caps live thought previews while preserving reasoning detail", () => {
   const at = "2026-06-20T00:00:02.000Z";
   const text = "Considering the pending approval\n".repeat(100);
-  const thought: OrchestrationV2TurnItem = {
+  const thought: OrchestrationTurnItem = {
     ...base("long-thought", at, 1),
     type: "reasoning",
     status: "running",
@@ -2960,14 +2957,14 @@ it("caps live thought previews while preserving reasoning detail", () => {
 
 it("marks compacted reasoning as expandable detail-fetch and preserves checkpoint changed-file counts", () => {
   const at = "2026-06-20T00:00:02.000Z";
-  const reasoning: OrchestrationV2TurnItem = {
+  const reasoning: OrchestrationTurnItem = {
     ...base("compacted-reasoning", at, 1),
     type: "reasoning",
     text: "Single-line reasoning preview…",
     textOmitted: true,
     streaming: false,
   };
-  const checkpointMany: OrchestrationV2TurnItem = {
+  const checkpointMany: OrchestrationTurnItem = {
     ...base("compacted-checkpoint-many", at, 2),
     type: "checkpoint",
     checkpointId: CheckpointId.make("cp-many"),
@@ -2976,7 +2973,7 @@ it("marks compacted reasoning as expandable detail-fetch and preserves checkpoin
     filesTotal: { count: 40, additions: 210, deletions: 45 },
     filesOmitted: true,
   };
-  const checkpointOne: OrchestrationV2TurnItem = {
+  const checkpointOne: OrchestrationTurnItem = {
     ...base("compacted-checkpoint-one", at, 3),
     type: "checkpoint",
     checkpointId: CheckpointId.make("cp-one"),
@@ -2985,7 +2982,7 @@ it("marks compacted reasoning as expandable detail-fetch and preserves checkpoin
     filesTotal: { count: 1, additions: 4, deletions: 1 },
     filesOmitted: true,
   };
-  const checkpointSingleFile: OrchestrationV2TurnItem = {
+  const checkpointSingleFile: OrchestrationTurnItem = {
     ...base("full-checkpoint-one", at, 4),
     type: "checkpoint",
     checkpointId: CheckpointId.make("cp-single"),
@@ -2993,7 +2990,7 @@ it("marks compacted reasoning as expandable detail-fetch and preserves checkpoin
     files: [{ path: "src/only.ts", kind: "modified", additions: 4, deletions: 1 }],
   };
 
-  const fullReasoning: OrchestrationV2TurnItem = {
+  const fullReasoning: OrchestrationTurnItem = {
     ...base("compacted-reasoning", at, 1),
     type: "reasoning",
     text: "Full fetched reasoning text across multiple lines.\nSecond line.",
@@ -3023,20 +3020,20 @@ it("marks compacted reasoning as expandable detail-fetch and preserves checkpoin
 
 it("fetches full detail on unexpanded long-press copy for compacted reasoning and subagent items and falls back cleanly on failure or abort", async () => {
   const at = "2026-06-20T00:00:02.000Z";
-  const compactedReasoning: OrchestrationV2TurnItem = {
+  const compactedReasoning: OrchestrationTurnItem = {
     ...base("compacted-reasoning-copy", at, 1),
     type: "reasoning",
     text: "Short reasoning preview…",
     textOmitted: true,
     streaming: false,
   };
-  const fullReasoning: OrchestrationV2TurnItem = {
+  const fullReasoning: OrchestrationTurnItem = {
     ...base("compacted-reasoning-copy", at, 1),
     type: "reasoning",
     text: "Complete uncompacted reasoning body.\nWith every line preserved.",
     streaming: false,
   };
-  const compactedSubagent: OrchestrationV2TurnItem = {
+  const compactedSubagent: OrchestrationTurnItem = {
     ...base("compacted-subagent-copy", at, 2),
     type: "subagent",
     subagentId: NodeId.make("node:subagent-copy"),
@@ -3055,12 +3052,12 @@ it("fetches full detail on unexpanded long-press copy for compacted reasoning an
     resultOmitted: _resultOmitted,
     ...subagentBase
   } = compactedSubagent;
-  const fullSubagent: OrchestrationV2TurnItem = {
+  const fullSubagent: OrchestrationTurnItem = {
     ...subagentBase,
     prompt: "Audit the full cache invalidation path across every worker.",
     result: "Full subagent report with every file and finding included.",
   };
-  const plainReasoning: OrchestrationV2TurnItem = {
+  const plainReasoning: OrchestrationTurnItem = {
     ...base("plain-reasoning-copy", at, 3),
     type: "reasoning",
     text: "Short uncompacted thought.",
@@ -3160,7 +3157,7 @@ it("fetches full detail on unexpanded long-press copy for compacted reasoning an
     isRead: false,
     signal: abortController.signal,
     fetchTurnItem: async (_request, signal) =>
-      new Promise<OrchestrationV2TurnItem | null>((resolve) => {
+      new Promise<OrchestrationTurnItem | null>((resolve) => {
         signal.addEventListener("abort", () => resolve(null), { once: true });
       }),
   });
@@ -3179,33 +3176,33 @@ describe("createWorkRowCopyCoordinator", () => {
 
   function buildCopyRows() {
     const at = "2026-06-20T00:00:02.000Z";
-    const compactedA: OrchestrationV2TurnItem = {
+    const compactedA: OrchestrationTurnItem = {
       ...base("compacted-row-a", at, 1),
       type: "reasoning",
       text: "Preview A…",
       textOmitted: true,
       streaming: false,
     };
-    const fullA: OrchestrationV2TurnItem = {
+    const fullA: OrchestrationTurnItem = {
       ...base("compacted-row-a", at, 1),
       type: "reasoning",
       text: "Full detail body for row A.",
       streaming: false,
     };
-    const compactedB: OrchestrationV2TurnItem = {
+    const compactedB: OrchestrationTurnItem = {
       ...base("compacted-row-b", at, 2),
       type: "reasoning",
       text: "Preview B…",
       textOmitted: true,
       streaming: false,
     };
-    const fullB: OrchestrationV2TurnItem = {
+    const fullB: OrchestrationTurnItem = {
       ...base("compacted-row-b", at, 2),
       type: "reasoning",
       text: "Full detail body for row B.",
       streaming: false,
     };
-    const plainB: OrchestrationV2TurnItem = {
+    const plainB: OrchestrationTurnItem = {
       ...base("plain-row-b", at, 3),
       type: "reasoning",
       text: "Uncompacted row B text.",
@@ -3222,7 +3219,7 @@ describe("createWorkRowCopyCoordinator", () => {
   it("aborts row A and ignores its late resolution after a newer synchronous copy of row B completes", async () => {
     const { rowA, rowBSync, fullA } = buildCopyRows();
     const coordinator = createWorkRowCopyCoordinator();
-    const deferredA = createDeferred<OrchestrationV2TurnItem | null>();
+    const deferredA = createDeferred<OrchestrationTurnItem | null>();
     let signalA: AbortSignal | undefined;
 
     let clipboard: string | null = null;
@@ -3270,8 +3267,8 @@ describe("createWorkRowCopyCoordinator", () => {
   it("ignores a slow detail fetch for row A that resolves after a newer async copy of row B starts or completes", async () => {
     const { rowA, rowBAsync, fullA, fullB } = buildCopyRows();
     const coordinator = createWorkRowCopyCoordinator();
-    const deferredA = createDeferred<OrchestrationV2TurnItem | null>();
-    const deferredB = createDeferred<OrchestrationV2TurnItem | null>();
+    const deferredA = createDeferred<OrchestrationTurnItem | null>();
+    const deferredB = createDeferred<OrchestrationTurnItem | null>();
     let signalA: AbortSignal | undefined;
     let signalB: AbortSignal | undefined;
 
@@ -3319,8 +3316,8 @@ describe("createWorkRowCopyCoordinator", () => {
     expect(clipboard).toContain(fullB.text);
 
     // Also verify when superseded row A resolves while row B's fetch is still pending.
-    const deferredA2 = createDeferred<OrchestrationV2TurnItem | null>();
-    const deferredB2 = createDeferred<OrchestrationV2TurnItem | null>();
+    const deferredA2 = createDeferred<OrchestrationTurnItem | null>();
+    const deferredB2 = createDeferred<OrchestrationTurnItem | null>();
     const copyA2 = coordinator.copy({
       row: rowA,
       fetchedItem: null,
@@ -3352,7 +3349,7 @@ describe("createWorkRowCopyCoordinator", () => {
   it("drops an already-resolved fetch for row A when row B starts before A's continuation runs, and cancels cleanly on feed teardown", async () => {
     const { rowA, rowBSync, fullA } = buildCopyRows();
     const coordinator = createWorkRowCopyCoordinator();
-    const deferredA = createDeferred<OrchestrationV2TurnItem | null>();
+    const deferredA = createDeferred<OrchestrationTurnItem | null>();
 
     let clipboard: string | null = null;
     let copiedRowId: string | null = null;
@@ -3387,7 +3384,7 @@ describe("createWorkRowCopyCoordinator", () => {
     expect(clipboard).toBe(rowBSync.getCopyText());
 
     // Cancel aborts in-flight requests and prevents late clipboard writes.
-    const deferredAfterCancel = createDeferred<OrchestrationV2TurnItem | null>();
+    const deferredAfterCancel = createDeferred<OrchestrationTurnItem | null>();
     let cancelSignal: AbortSignal | undefined;
     const copyC = coordinator.copy({
       row: rowA,
@@ -3422,7 +3419,7 @@ describe("createWorkRowCopyCoordinator", () => {
     };
 
     // Case 1: another clipboard action starts while the detail fetch is still in flight.
-    const deferredInFlight = createDeferred<OrchestrationV2TurnItem | null>();
+    const deferredInFlight = createDeferred<OrchestrationTurnItem | null>();
     let inFlightSignal: AbortSignal | undefined;
     const pendingInFlight = coordinator.copy({
       row: rowA,
@@ -3446,7 +3443,7 @@ describe("createWorkRowCopyCoordinator", () => {
     expect(clipboard).toBe("$review-skill");
 
     // Case 2: the detail fetch resolves, then another clipboard action cancels before the continuation runs.
-    const deferredQueued = createDeferred<OrchestrationV2TurnItem | null>();
+    const deferredQueued = createDeferred<OrchestrationTurnItem | null>();
     const pendingQueued = coordinator.copy({
       row: rowA,
       fetchedItem: null,
@@ -3462,7 +3459,7 @@ describe("createWorkRowCopyCoordinator", () => {
     expect(clipboard).toBe("https://app.t3.codes/thread/123");
 
     // Subsequent uninterrupted work-row copies still commit even when commitCopy triggers cancel().
-    const deferredNext = createDeferred<OrchestrationV2TurnItem | null>();
+    const deferredNext = createDeferred<OrchestrationTurnItem | null>();
     const pendingNext = coordinator.copy({
       row: rowA,
       fetchedItem: null,
@@ -3508,8 +3505,8 @@ describe("createWorkRowCopyCoordinator", () => {
 
     try {
       // Screen A starts an async fetch, then Screen B starts its own async fetch.
-      const deferredA = createDeferred<OrchestrationV2TurnItem | null>();
-      const deferredB = createDeferred<OrchestrationV2TurnItem | null>();
+      const deferredA = createDeferred<OrchestrationTurnItem | null>();
+      const deferredB = createDeferred<OrchestrationTurnItem | null>();
       let signalA: AbortSignal | undefined;
       let signalB: AbortSignal | undefined;
 
@@ -3551,8 +3548,8 @@ describe("createWorkRowCopyCoordinator", () => {
       expect(clipboard).toContain(fullB.text);
 
       // Screen A's fetch already resolved before Screen B starts, ahead of A's continuation.
-      const deferredA2 = createDeferred<OrchestrationV2TurnItem | null>();
-      const deferredB2 = createDeferred<OrchestrationV2TurnItem | null>();
+      const deferredA2 = createDeferred<OrchestrationTurnItem | null>();
+      const deferredB2 = createDeferred<OrchestrationTurnItem | null>();
       let signalB2: AbortSignal | undefined;
 
       const copyA2 = coordinatorA.copy({
@@ -3586,7 +3583,7 @@ describe("createWorkRowCopyCoordinator", () => {
       expect(clipboard).toContain(fullB.text);
 
       // A synchronous copy on Screen B cancels Screen A's pending fetch before A resolves late.
-      const deferredA3 = createDeferred<OrchestrationV2TurnItem | null>();
+      const deferredA3 = createDeferred<OrchestrationTurnItem | null>();
       let signalA3: AbortSignal | undefined;
       const copyA3 = coordinatorA.copy({
         row: rowA,
@@ -3625,7 +3622,7 @@ it.each(["hideAll", "hideSuccessful"] as const)(
   "keeps a deferredTurn run-fold reachable under %s without leaking the hidden tool row",
   (toolCallVisibility) => {
     const makeFeed = (deferredTurn: boolean) => {
-      const cmd: OrchestrationV2TurnItem = {
+      const cmd: OrchestrationTurnItem = {
         ...command(),
         id: TurnItemId.make("cmd-anchor"),
         ordinal: 2,
@@ -3636,7 +3633,7 @@ it.each(["hideAll", "hideSuccessful"] as const)(
           ...(deferredTurn ? { deferredTurn: true as const } : {}),
         },
       };
-      const answer: OrchestrationV2TurnItem = {
+      const answer: OrchestrationTurnItem = {
         ...assistantMessage(),
         ordinal: 162,
       };

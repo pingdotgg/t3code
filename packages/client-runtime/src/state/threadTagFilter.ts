@@ -1,17 +1,14 @@
 import {
   type EnvironmentId,
   isListedThreadLineage,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 
 import { threadKey } from "./entities.ts";
 
-type FilterableThread = Pick<
-  OrchestrationV2ThreadShell,
-  "id" | "lineage" | "tags" | "delegatedFrom"
->;
+type FilterableThread = Pick<OrchestrationThreadShell, "id" | "lineage" | "tags" | "delegatedFrom">;
 
 export interface TagFilteredEnvironment {
   readonly environmentId: EnvironmentId;

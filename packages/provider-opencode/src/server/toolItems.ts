@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationTurnItem } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
@@ -42,7 +42,7 @@ const searchPreview = (output: string) =>
   );
 
 type ToolItemBase = Omit<
-  Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+  Extract<OrchestrationTurnItem, { type: "dynamic_tool" }>,
   "type" | "toolName" | "input" | "output"
 >;
 
@@ -296,7 +296,7 @@ export function openCodeToolTurnItem(
     readonly completedMetadata: unknown;
     readonly files?: ReadonlyArray<{ readonly uri: string; readonly mime: string }> | undefined;
   },
-): OrchestrationV2TurnItem {
+): OrchestrationTurnItem {
   const { input, output } = tool;
   switch (openCodeToolProjectionKind(tool.name)) {
     case "command_execution": {

@@ -53,8 +53,8 @@ import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
-import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
-import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { makeSideChatContext } from "../../apps/server/src/orchestration/ContextHandoffService.ts";
+import { withInlineContext } from "../../apps/server/src/orchestration/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
@@ -83,10 +83,10 @@ import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/too
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
-} from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts";
+} from "../../apps/server/src/orchestration/Adapters/ClaudeAdapter.ts";
 import { transportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
-import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
+import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration/PullRequestSyncReactor.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
@@ -349,7 +349,7 @@ const McpToolUseWorld = Schema.StructWithRest(
           title: Schema.String,
           brief: Schema.String,
           requestId: Schema.String,
-          questions: Schema.Array(Contracts.OrchestrationV2UserInputQuestion),
+          questions: Schema.Array(Contracts.OrchestrationUserInputQuestion),
         }),
       ),
     ),
@@ -1925,9 +1925,9 @@ const unsavedSecretNote = (Contracts as Record<string, unknown>).SECRET_REQUEST_
   | Readonly<Record<string, string>>
   | undefined;
 
-const isCreationSource = Schema.is(Contracts.OrchestrationV2CreationSource);
+const isCreationSource = Schema.is(Contracts.OrchestrationCreationSource);
 const isRelationshipToParent = Schema.is(
-  Contracts.OrchestrationV2AppThreadLineage.fields.relationshipToParent,
+  Contracts.OrchestrationAppThreadLineage.fields.relationshipToParent,
 );
 /** The thread's lineage, as a listed or read thread in a case states it. */
 const caseThreadLineage = (thread: unknown) => {

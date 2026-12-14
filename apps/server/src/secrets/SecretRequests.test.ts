@@ -4,7 +4,7 @@ import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   ProjectId,
-  type OrchestrationV2ServerCommand,
+  type OrchestrationServerCommand,
   SecretProviderId,
   SecretProviderKind,
   SecretRef,
@@ -26,7 +26,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as SecretRequests from "./SecretRequests.ts";
 
 const threadId = ThreadId.make("thread-orchestrator");
@@ -66,7 +66,7 @@ const withService = <A, E>(
   body: (input: {
     readonly service: SecretRequests.SecretRequests["Service"];
     readonly stored: Map<string, Uint8Array>;
-    readonly dispatched: Array<OrchestrationV2ServerCommand>;
+    readonly dispatched: Array<OrchestrationServerCommand>;
   }) => Effect.Effect<A, E>,
   options: {
     readonly threadId?: ThreadId;
@@ -83,7 +83,7 @@ const withService = <A, E>(
 ) =>
   Effect.gen(function* () {
     const stored = new Map<string, Uint8Array>();
-    const dispatched: Array<OrchestrationV2ServerCommand> = [];
+    const dispatched: Array<OrchestrationServerCommand> = [];
     let secretStatus = "pending";
     let failedRecords = options.failedRecords ?? 0;
     const requestThreadId = options.threadId ?? threadId;

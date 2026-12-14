@@ -15,7 +15,7 @@ import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
@@ -41,7 +41,7 @@ const TITLE = msg("Move this thread");
 export function HandoffRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: HandoffRequestItem;
-  readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly visibility: OrchestrationProjectedTurnItem["visibility"];
 }) {
   const m = useMessages();
   const display = handoffRequestDisplay(props.item, props.visibility, m);

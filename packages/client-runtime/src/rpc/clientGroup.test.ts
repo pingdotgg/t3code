@@ -1,7 +1,7 @@
 import {
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ShellStreamItem,
-  OrchestrationV2ThreadShell,
+  ORCHESTRATION_WS_METHODS,
+  OrchestrationShellStreamItem,
+  OrchestrationThreadShell,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
@@ -9,24 +9,24 @@ import { RpcSchema } from "effect/rpc";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { v2ShellSnapshot, v2ThreadShell } from "../state/orchestrationV2TestFixtures.ts";
+import { fixtureShellSnapshot, fixtureThreadShell } from "../state/orchestrationTestFixtures.ts";
 import { WsRpcClientGroup } from "./clientGroup.ts";
 
 const shellSuccess = WsRpcClientGroup.requests.get(
-  ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+  ORCHESTRATION_WS_METHODS.subscribeShell,
 )!.successSchema;
 if (!RpcSchema.isStreamSchema(shellSuccess)) throw new Error("subscribeShell must stream");
 // The chunk decoder RpcClient derives from the rpc's stream schema.
 const decodeChunk = Schema.decodeUnknownSync(
   Schema.toCodecJson(Schema.NonEmptyArray(shellSuccess.success)),
 );
-const threadCodec = Schema.toCodecJson(OrchestrationV2ThreadShell);
+const threadCodec = Schema.toCodecJson(OrchestrationThreadShell);
 const encodeThread = Schema.encodeSync(threadCodec);
 const decodeThread = Schema.decodeUnknownSync(threadCodec);
 
 // A fresh object per call, like each socket message.
-const wireThread = (thread: Partial<OrchestrationV2ThreadShell>) =>
-  structuredClone(encodeThread({ ...v2ThreadShell, ...thread }));
+const wireThread = (thread: Partial<OrchestrationThreadShell>) =>
+  structuredClone(encodeThread({ ...fixtureThreadShell, ...thread }));
 
 function decodeThreadUpdated(thread: unknown) {
   const [item] = decodeChunk([{ kind: "thread.updated", sequence: 1, location: "active", thread }]);
@@ -54,20 +54,23 @@ describe("WsRpcClientGroup shell stream", () => {
   });
 
   it("decodes compact shell snapshots, compact thread.updated with reuse, thread.patched, and cursor", () => {
-    const streamItemCodec = Schema.toCodecJson(OrchestrationV2ShellStreamItem);
+    const streamItemCodec = Schema.toCodecJson(OrchestrationShellStreamItem);
     const encodeStreamItem = Schema.encodeSync(streamItemCodec);
     const decodeStreamItem = Schema.decodeUnknownSync(streamItemCodec);
     const id = ThreadId.make("thread-compact-client-group");
-    const active: OrchestrationV2ThreadShell = {
-      ...v2ThreadShell,
+    const active: OrchestrationThreadShell = {
+      ...fixtureThreadShell,
       id,
-      lineage: { ...v2ThreadShell.lineage, rootThreadId: id },
+      lineage: { ...fixtureThreadShell.lineage, rootThreadId: id },
       runningSubagentCount: 2,
     };
-    const owedZero: OrchestrationV2ThreadShell = {
-      ...v2ThreadShell,
+    const owedZero: OrchestrationThreadShell = {
+      ...fixtureThreadShell,
       id: ThreadId.make("thread-compact-zero"),
-      lineage: { ...v2ThreadShell.lineage, rootThreadId: ThreadId.make("thread-compact-zero") },
+      lineage: {
+        ...fixtureThreadShell.lineage,
+        rootThreadId: ThreadId.make("thread-compact-zero"),
+      },
       runningSubagentCount: 0,
     };
 
@@ -77,7 +80,7 @@ describe("WsRpcClientGroup shell stream", () => {
           encodeStreamItem({
             kind: "snapshot",
             snapshot: {
-              ...v2ShellSnapshot,
+              ...fixtureShellSnapshot,
               snapshotSequence: 7,
               threads: [active, owedZero],
             },

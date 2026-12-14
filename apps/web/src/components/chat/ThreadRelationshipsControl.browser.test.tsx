@@ -3,7 +3,7 @@ import {
   EnvironmentId,
   NodeId,
   ThreadId,
-  type OrchestrationV2ThreadFamily,
+  type OrchestrationThreadFamily,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -19,7 +19,7 @@ const state = vi.hoisted(() => ({
   relatedShells: [] as unknown[],
   remoteShells: new Map<string, { title: string }>(),
   connectedEnvironment: null as EnvironmentId | null,
-  family: null as OrchestrationV2ThreadFamily | null,
+  family: null as OrchestrationThreadFamily | null,
   familyQuery: {},
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
   threadTitles: {} as Record<string, string>,

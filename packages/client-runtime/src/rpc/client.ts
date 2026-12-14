@@ -14,7 +14,7 @@ import {
   type AuthEnvironmentScope,
   type EnvironmentId,
   type ClientGuardedRpcTag,
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -62,12 +62,12 @@ type RpcMethod<TTag extends EnvironmentRpcTag> = WsRpcProtocolClient[TTag];
 export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.providerAuthSubscribe
   | typeof WS_METHODS.providerInstallSubscribe
-  | typeof ORCHESTRATION_V2_WS_METHODS.subscribeShell
-  | typeof ORCHESTRATION_V2_WS_METHODS.subscribeThread
+  | typeof ORCHESTRATION_WS_METHODS.subscribeShell
+  | typeof ORCHESTRATION_WS_METHODS.subscribeThread
   | typeof WS_METHODS.peerLinksSubscribeThread
-  | typeof ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput
-  | typeof ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion
-  | typeof ORCHESTRATION_V2_WS_METHODS.searchThreadStream
+  | typeof ORCHESTRATION_WS_METHODS.subscribeCommandOutput
+  | typeof ORCHESTRATION_WS_METHODS.subscribePromptSuggestion
+  | typeof ORCHESTRATION_WS_METHODS.searchThreadStream
   | typeof WS_METHODS.subscribeAuthAccess
   | typeof WS_METHODS.subscribeServerConfig
   | typeof WS_METHODS.subscribeServerLifecycle
@@ -443,7 +443,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       // interrupts this retry through switchMap. A finite search must settle
                       // rather than restart, so it keeps waiting for the next session.
                       const resubscribesOnSameSession =
-                        tag !== ORCHESTRATION_V2_WS_METHODS.searchThreadStream;
+                        tag !== ORCHESTRATION_WS_METHODS.searchThreadStream;
                       if (isTransportFailure && !resubscribesOnSameSession) {
                         return Stream.fromEffect(
                           Effect.logWarning(

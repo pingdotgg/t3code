@@ -4,13 +4,13 @@ import {
   EnvironmentId,
   MessageId,
   RunId,
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2Command,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadFamily,
+  type OrchestrationCommand,
+  type OrchestrationShellSnapshot,
+  type OrchestrationThreadFamily,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -46,7 +46,7 @@ const ENVIRONMENT_ID = EnvironmentId.make("remote");
 const THREAD_ID = ThreadId.make("thread");
 const NOW = DateTime.makeUnsafe("2026-09-12T10:00:00.000Z");
 const FUTURE = DateTime.makeUnsafe("2099-01-01T00:00:00.000Z");
-const SNAPSHOT: OrchestrationV2ShellSnapshot = {
+const SNAPSHOT: OrchestrationShellSnapshot = {
   snapshotSequence: 1,
   schemaVersion: 2,
   archivedThreads: [],
@@ -99,22 +99,22 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly changes?: Stream.Stream<void>;
   readonly family?: (input: {
     threadId: ThreadId;
-  }) => Effect.Effect<OrchestrationV2ThreadFamily, Error>;
+  }) => Effect.Effect<OrchestrationThreadFamily, Error>;
 }) {
   const requests = yield* Queue.unbounded<{
-    command: OrchestrationV2Command;
+    command: OrchestrationCommand;
     reply: Deferred.Deferred<{ sequence: number }, Error>;
   }>();
   const reconciled = yield* Queue.unbounded<ThreadId>();
   const liveSession = Option.some({
     client: {
-      [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+      [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: OrchestrationCommand) =>
         Effect.gen(function* () {
           const reply = yield* Deferred.make<{ sequence: number }, Error>();
           yield* Queue.offer(requests, { command, reply });
           return yield* Deferred.await(reply);
         }),
-      [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { threadId: ThreadId }) =>
+      [ORCHESTRATION_WS_METHODS.getThreadFamily]: (input: { threadId: ThreadId }) =>
         options?.family?.(input) ?? Effect.die("unused"),
     },
   } as unknown as RpcSession);
@@ -175,7 +175,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     ),
   );
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make<OrchestrationV2ShellSnapshot | null>(SNAPSHOT),
+    Atom.make<OrchestrationShellSnapshot | null>(SNAPSHOT),
   );
   const statusAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<EnvironmentShellStatus>(options?.connected === false ? "cached" : "live"),

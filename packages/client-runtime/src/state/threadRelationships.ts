@@ -1,6 +1,6 @@
 import {
-  isOrchestrationV2WorkActive,
-  type OrchestrationV2ThreadShell,
+  isOrchestrationWorkActive,
+  type OrchestrationThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -11,7 +11,7 @@ export type ThreadRelationshipKind = "parent" | "fork" | "subagent" | "transfer"
 
 export interface ThreadRelationshipNode {
   readonly threadId: ThreadId;
-  readonly thread: OrchestrationV2ThreadShell | null;
+  readonly thread: OrchestrationThreadShell | null;
   readonly missing: boolean;
 }
 
@@ -50,14 +50,14 @@ function edgeKey(edge: ThreadRelationshipEdge): string {
 export function selectLatestSubagentsByChildThread<
   Subagent extends {
     readonly childThreadId: ThreadId | null;
-    readonly status: Parameters<typeof isOrchestrationV2WorkActive>[0];
+    readonly status: Parameters<typeof isOrchestrationWorkActive>[0];
     readonly startedAt: DateTime.Utc | null;
     readonly updatedAt: DateTime.Utc;
   },
 >(subagents: ReadonlyArray<Subagent>): Map<ThreadId, Subagent> {
   // A queued follow-up is stamped startedAt while still pending; only its status says it waits.
   const isRunning = (subagent: Subagent) =>
-    subagent.status !== "pending" && isOrchestrationV2WorkActive(subagent.status);
+    subagent.status !== "pending" && isOrchestrationWorkActive(subagent.status);
   const orderMs = (subagent: Subagent) =>
     DateTime.toEpochMillis(subagent.startedAt ?? subagent.updatedAt);
   const latestByChildId = new Map<ThreadId, Subagent>();
@@ -79,10 +79,10 @@ export function selectLatestSubagentsByChildThread<
 }
 
 export function deriveThreadRelationshipGraph(input: {
-  readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly threads: ReadonlyArray<OrchestrationThreadShell>;
   readonly projection: ThreadStructure | null;
 }): ThreadRelationshipGraph {
-  const threadsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
+  const threadsById = new Map<ThreadId, OrchestrationThreadShell>();
   for (const thread of input.threads) {
     // Callers order shells from most to least authoritative. In particular,
     // live shells precede archived snapshots, which may still contain a stale
@@ -142,7 +142,7 @@ export function deriveThreadRelationshipGraph(input: {
         kind: "subagent",
         status:
           child?.activityRunStatus ??
-          (child?.latestRunId != null && !isOrchestrationV2WorkActive(subagent.status)
+          (child?.latestRunId != null && !isOrchestrationWorkActive(subagent.status)
             ? child.status
             : subagent.status),
       });

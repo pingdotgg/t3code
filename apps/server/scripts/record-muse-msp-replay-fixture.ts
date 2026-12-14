@@ -23,7 +23,7 @@ import {
   MUSE_PROVIDER_KIND,
   museRecordLabel,
   MuseOrchestratorReplayHarness,
-} from "../src/orchestration-v2/Adapters/MuseAdapter.testkit.ts";
+} from "../src/orchestration/Adapters/MuseAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   makeMuseEnvironment,
@@ -32,13 +32,13 @@ import {
   museWorkspaceRoot,
   parseMuseVersion,
 } from "@t3tools/provider-muse/testing";
-import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
-import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
-import { materializeFixtureInput } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
+import { provideDeterministicTestRuntime } from "../src/orchestration/testkit/DeterministicRuntime.ts";
+import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration/testkit/fixtures/index.ts";
+import { materializeFixtureInput } from "../src/orchestration/testkit/fixtures/shared.ts";
 import {
   enabledInstanceSettings,
-  runOrchestratorV2ProviderReplayScenario,
-} from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+  runOrchestratorProviderReplayScenario,
+} from "../src/orchestration/testkit/ProviderReplayHarness.ts";
 import {
   checkpointWorkspace,
   makeCheckpointWorkspace,
@@ -236,7 +236,7 @@ const record = Effect.gen(function* () {
   yield* Effect.gen(function* () {
     yield* followWallClock.pipe(Effect.forkScoped);
     const materialized = yield* materializeInput;
-    yield* runOrchestratorV2ProviderReplayScenario(
+    yield* runOrchestratorProviderReplayScenario(
       {
         name: `${fixture.name}/muse:record`,
         transcript: placeholder,
@@ -276,7 +276,7 @@ const record = Effect.gen(function* () {
   yield* Effect.gen(function* () {
     const replayWorkspace = yield* checkpointWorkspace(fixture.name, fixtureInput.workspaceFiles);
     const materialized = yield* materializeInput;
-    const replayResult = yield* runOrchestratorV2ProviderReplayScenario(
+    const replayResult = yield* runOrchestratorProviderReplayScenario(
       {
         name: `${fixture.name}/muse:verify`,
         transcript: yield* MuseOrchestratorReplayHarness.decodeTranscript(

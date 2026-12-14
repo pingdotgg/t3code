@@ -49,7 +49,7 @@ const DRIVER_KIND = ProviderDriverKind.make("muse");
 const decodeMuseSettings = Schema.decodeSync(MuseSettings);
 
 export type MuseDriverEnv =
-  | IdAllocator.IdAllocatorV2
+  | IdAllocator.IdAllocator
   | McpProviderSessions.McpProviderSessions
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner

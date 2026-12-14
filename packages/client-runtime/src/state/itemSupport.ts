@@ -4,7 +4,7 @@ import type { ThreadStructure } from "./models.ts";
 // Support never needs streamed text, so the structure that holds through it is enough.
 type Projection = ThreadStructure;
 
-export interface V2ItemSupport {
+export interface ItemSupport {
   readonly item: Projection["turnItems"][number] | null;
   readonly run: Projection["runs"][number] | null;
   readonly attempts: ReadonlyArray<Projection["attempts"][number]>;
@@ -19,7 +19,7 @@ export interface V2ItemSupport {
   readonly contextTransfer: Projection["contextTransfers"][number] | null;
 }
 
-export const EMPTY_V2_ITEM_SUPPORT: V2ItemSupport = Object.freeze({
+export const EMPTY_ITEM_SUPPORT: ItemSupport = Object.freeze({
   item: null,
   run: null,
   attempts: Object.freeze([]),
@@ -34,12 +34,12 @@ export const EMPTY_V2_ITEM_SUPPORT: V2ItemSupport = Object.freeze({
   contextTransfer: null,
 });
 
-export function resolveV2ItemSupport(projection: Projection, itemId: TurnItemId): V2ItemSupport {
+export function resolveItemSupport(projection: Projection, itemId: TurnItemId): ItemSupport {
   const item =
     projection.turnItems.find((candidate) => candidate.id === itemId) ??
     projection.visibleTurnItems.find((candidate) => candidate.sourceItemId === itemId)?.item ??
     null;
-  if (item === null) return EMPTY_V2_ITEM_SUPPORT;
+  if (item === null) return EMPTY_ITEM_SUPPORT;
 
   const run =
     item.runId === null
@@ -47,7 +47,7 @@ export function resolveV2ItemSupport(projection: Projection, itemId: TurnItemId)
       : (projection.runs.find((candidate) => candidate.id === item.runId) ?? null);
   const attempts =
     item.runId === null
-      ? EMPTY_V2_ITEM_SUPPORT.attempts
+      ? EMPTY_ITEM_SUPPORT.attempts
       : projection.attempts.filter((candidate) => candidate.runId === item.runId);
   const node =
     item.nodeId === null
@@ -117,7 +117,7 @@ function sameEntities<A>(left: ReadonlyArray<A>, right: ReadonlyArray<A>): boole
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
-export function v2ItemSupportEqual(left: V2ItemSupport, right: V2ItemSupport): boolean {
+export function itemSupportEqual(left: ItemSupport, right: ItemSupport): boolean {
   return (
     left.item === right.item &&
     left.run === right.run &&

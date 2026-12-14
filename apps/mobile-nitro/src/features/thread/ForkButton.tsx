@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support";
+import { resolveItemSupport } from "@t3tools/client-runtime/state/item-support";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   type ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -56,7 +56,7 @@ const SPINNER_LAYOUT = { width: 16, height: 16 } as const;
 /** apps/mobile's AssistantForkButton: a new thread that starts from this response. */
 export const ForkButton = memo(function ForkButton(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: OrchestrationProjectedTurnItem;
 }) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -74,7 +74,7 @@ export const ForkButton = memo(function ForkButton(props: {
       capabilities:
         scoped === null
           ? undefined
-          : resolveV2ItemSupport(scoped.projection, projectedItem.sourceItemId).providerSession
+          : resolveItemSupport(scoped.projection, projectedItem.sourceItemId).providerSession
               ?.capabilities,
     }),
   );

@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Sqlite from "./persistence/Sqlite.ts";
-import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
+import { checkpointRefForScopeOrdinal } from "./orchestration/CheckpointService.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
   type WorktreeKeepWhen,
@@ -33,14 +33,14 @@ import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/Task
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Settings from "./serverSettings.ts";
-import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
-import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
-import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
-import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
-import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
-import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as PendingSettleScripts from "./orchestration/PendingSettleScripts.ts";
+import * as ProjectionStore from "./orchestration/ProjectionStore.ts";
+import * as ProviderSessionManager from "./orchestration/ProviderSessionManager.ts";
+import * as ProjectStore from "./orchestration/ProjectStore.ts";
+import * as Orchestrator from "./orchestration/Orchestrator.ts";
+import * as ThreadManagement from "./orchestration/ThreadManagementService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./orchestration/Adapters/CodexAdapter.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import { withTurnStartLease } from "./workspace/workspaceLease.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -54,9 +54,9 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationDomainEvent,
+  type OrchestrationServerCommand,
+  type OrchestrationThreadShell,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { storageCleanupPullRequestMerged, storageCleanupThreadIdle } from "./storageCleanup.ts";
@@ -68,7 +68,7 @@ function at(offsetMs: number): DateTime.Utc {
   return DateTime.makeUnsafe(NOW_MS + offsetMs);
 }
 
-function shell(overrides: Partial<OrchestrationV2ThreadShell> = {}): OrchestrationV2ThreadShell {
+function shell(overrides: Partial<OrchestrationThreadShell> = {}): OrchestrationThreadShell {
   return {
     id: ThreadId.make("thread-1"),
     projectId: ProjectId.make("project-1"),
@@ -247,7 +247,7 @@ describe("V2 storage cleanup eligibility", () => {
     },
   );
 
-  function candidateWithStatus(status: OrchestrationV2ThreadShell["status"]) {
+  function candidateWithStatus(status: OrchestrationThreadShell["status"]) {
     return { ...candidate(), status };
   }
 });
@@ -345,7 +345,7 @@ const cleanupFixture = (
       storageCleanup,
     };
     let threads = [shell({ branch: "feature", worktreePath: worktree })];
-    let deletedThreads: OrchestrationV2ThreadShell[] = [];
+    let deletedThreads: OrchestrationThreadShell[] = [];
     let storedWorktreePaths: string[] = [worktree];
     let projectRoots = [repo];
     let editBeforeRemoval = false;
@@ -367,7 +367,7 @@ const cleanupFixture = (
       find: () => Effect.succeed(null),
       remove: () => Effect.succeed({ removed: [], kept: [] }),
     };
-    let events: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty;
+    let events: Stream.Stream<OrchestrationDomainEvent> = Stream.empty;
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
@@ -394,7 +394,7 @@ const cleanupFixture = (
         getSettings: Effect.sync(() => settings),
         subscribeChanges: Effect.succeed(Stream.empty),
       } as unknown as Settings.ServerSettingsService["Service"]),
-      Effect.provideService(ProjectStore.ProjectStoreV2, {
+      Effect.provideService(ProjectStore.ProjectStore, {
         list: () => Effect.sync(() => projectRoots.map((workspaceRoot) => ({ workspaceRoot }))),
         listShells: () =>
           Effect.sync(() =>
@@ -403,8 +403,8 @@ const cleanupFixture = (
               workspaceRoot,
             })),
           ),
-      } as unknown as ProjectStore.ProjectStoreV2["Service"]),
-      Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+      } as unknown as ProjectStore.ProjectStore["Service"]),
+      Effect.provideService(ProjectionStore.ProjectionStore, {
         getShellSnapshot: (input?: { location?: string }) =>
           Effect.sync(() => {
             snapshotReads++;
@@ -432,14 +432,14 @@ const cleanupFixture = (
           ),
         getThreadShell: (threadId: ThreadId) =>
           Effect.sync(() => threads.find((thread) => thread.id === threadId) ?? null),
-      } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+      } as unknown as ProjectionStore.ProjectionStore["Service"]),
       Effect.provideService(ThreadManagement.ThreadManagementService, {
         getShellSnapshot: (input?: { threadIds?: ReadonlyArray<ThreadId> }) =>
           Effect.sync(() => ({
             threads: threads.filter((thread) => input?.threadIds?.includes(thread.id) ?? true),
             archivedThreads: [],
           })),
-        dispatch: (command: OrchestrationV2ServerCommand) =>
+        dispatch: (command: OrchestrationServerCommand) =>
           Effect.sync(() => {
             if (command.type === "thread.metadata.update" && command.branch != null) {
               const branch = command.branch;
@@ -458,16 +458,16 @@ const cleanupFixture = (
             Effect.map((result) => result.stdout.trim() || null),
           ),
       } as unknown as GitWorkflowService.GitWorkflowService["Service"]),
-      Effect.provideService(ProviderSessionManager.ProviderSessionManagerV2, {
+      Effect.provideService(ProviderSessionManager.ProviderSessionManager, {
         isLive: () =>
           Effect.sync(() => {
             sessionLiveChecks++;
             return sessionLive;
           }).pipe(Effect.tap(() => Effect.suspend(() => onLiveCheck))),
-      } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
-      Effect.provideService(Orchestrator.OrchestratorV2, {
+      } as unknown as ProviderSessionManager.ProviderSessionManager["Service"]),
+      Effect.provideService(Orchestrator.Orchestrator, {
         streamDomainEvents: Stream.suspend(() => events),
-      } as unknown as Orchestrator.OrchestratorV2["Service"]),
+      } as unknown as Orchestrator.Orchestrator["Service"]),
       Effect.provideService(
         SqlClient.SqlClient,
         sqlOverride ??
@@ -605,7 +605,7 @@ const cleanupFixture = (
       setScheduledThreadIds: (next: string[]) => {
         scheduledThreadIds = next;
       },
-      setDeletedThreads: (next: OrchestrationV2ThreadShell[]) => {
+      setDeletedThreads: (next: OrchestrationThreadShell[]) => {
         deletedThreads = next;
       },
       setStoredWorktreePaths: (paths: string[]) => {
@@ -648,7 +648,7 @@ const cleanupFixture = (
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
       sessionLiveChecks: () => sessionLiveChecks,
-      activate: (domainEvents: Stream.Stream<OrchestrationV2DomainEvent>) => {
+      activate: (domainEvents: Stream.Stream<OrchestrationDomainEvent>) => {
         events = domainEvents;
         return Deferred.succeed(activated, undefined);
       },
@@ -2180,8 +2180,8 @@ describe("deleted thread worktrees", () => {
     shell({ branch: "feature", worktreePath, deletedAt: at(-DAY_MS) });
   // Deleting the parent leaves its native subagent thread in the projection.
   const subagent = (
-    owner: OrchestrationV2ThreadShell,
-    overrides: Partial<OrchestrationV2ThreadShell> = {},
+    owner: OrchestrationThreadShell,
+    overrides: Partial<OrchestrationThreadShell> = {},
   ) =>
     shell({
       id: ThreadId.make("child"),
@@ -2248,7 +2248,7 @@ describe("deleted thread worktrees", () => {
     Effect.gen(function* () {
       const startupSwept = yield* Deferred.make<void>();
       const delivered = yield* Deferred.make<void>();
-      const stopped: OrchestrationV2DomainEvent = {
+      const stopped: OrchestrationDomainEvent = {
         id: EventId.make("event:session-stopped"),
         type: "provider-session.updated",
         threadId,

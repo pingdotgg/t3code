@@ -8,8 +8,8 @@ import {
   GUEST_SHARE_TTL_MS,
   type GuestStreamEvent,
   MessageId,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2TurnItem,
+  type OrchestrationThreadHistoryPage,
+  type OrchestrationTurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -41,16 +41,16 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
-import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
-import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
-import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { CodexProviderCapabilities } from "../orchestration/Adapters/CodexAdapter.ts";
+import * as CommandOutputHub from "../orchestration/CommandOutputHub.ts";
+import * as EffectOutbox from "../orchestration/EffectOutbox.ts";
+import * as EffectWorker from "../orchestration/EffectWorker.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
+import * as ResourceCleanupService from "../orchestration/ResourceCleanupService.ts";
+import * as ProviderReplayHarness from "../orchestration/testkit/ProviderReplayHarness.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -160,7 +160,7 @@ const threadId = ThreadId.make("thread:guest-share-service");
 
 const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
   yield* Ref.set(hostname, "env.t3.test");
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const orchestrator = yield* Orchestrator.Orchestrator;
   yield* orchestrator.dispatch({
     type: "thread.create",
     commandId: CommandId.make(`create:${threadId}`),
@@ -351,7 +351,7 @@ it.effect("ends an open guest stream when the link expires", () =>
 );
 
 const ownerRun = Effect.gen(function* () {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const orchestrator = yield* Orchestrator.Orchestrator;
   yield* orchestrator.dispatch({
     type: "message.dispatch",
     commandId: CommandId.make("owner-message-for-command"),
@@ -372,21 +372,21 @@ const writeItem = (
   id: string,
   fields:
     | Pick<
-        Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
+        Extract<OrchestrationTurnItem, { type: "command_execution" }>,
         "type" | "status" | "input" | "output"
       >
     | Pick<
-        Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
+        Extract<OrchestrationTurnItem, { type: "file_change" }>,
         "type" | "status" | "fileName" | "diffStr" | "oldStr" | "newStr"
       >
     | Pick<
-        Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+        Extract<OrchestrationTurnItem, { type: "dynamic_tool" }>,
         "type" | "status" | "toolName" | "input" | "output"
       >,
 ) =>
   Effect.gen(function* () {
     const runId = yield* ownerRun;
-    const eventSink = yield* EventSink.EventSinkV2;
+    const eventSink = yield* EventSink.EventSink;
     const now = yield* DateTime.now;
     yield* eventSink.write({
       events: [
@@ -527,7 +527,7 @@ it.effect("pages the guest back through turns older than the stream's snapshot",
     const directory = yield* fileSystem.makeTempDirectoryScoped();
     const shot = `${directory}/old.png`;
     yield* fileSystem.writeFile(shot, PNG);
-    const eventSink = yield* EventSink.EventSinkV2;
+    const eventSink = yield* EventSink.EventSink;
     const now = yield* DateTime.now;
     const base = { threadId, runId, nodeId: null, providerThreadId: null, providerTurnId: null };
     const turnItem = (id: string, ordinal: number, payload: object) => ({
@@ -550,7 +550,7 @@ it.effect("pages the guest back through turns older than the stream's snapshot",
         updatedAt: now,
         messageId: MessageId.make(id),
         ...payload,
-      } as OrchestrationV2TurnItem,
+      } as OrchestrationTurnItem,
     });
     yield* eventSink.write({
       events: [
@@ -596,7 +596,7 @@ it.effect("pages the guest back through turns older than the stream's snapshot",
 
     const older: Array<string> = [];
     while (cursor !== null) {
-      const page: OrchestrationV2ThreadHistoryPage = yield* guestShares.history(session, cursor);
+      const page: OrchestrationThreadHistoryPage = yield* guestShares.history(session, cursor);
       older.push(...ids(page.items));
       for (const { item } of page.items) assert.notProperty(item, "diffStr");
       cursor = page.hasMoreHistory ? page.nextCursor : null;
@@ -719,7 +719,7 @@ const joinedGuest = Effect.gen(function* () {
 });
 
 const waitingMessages = Effect.gen(function* () {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const orchestrator = yield* Orchestrator.Orchestrator;
   const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
   return thread.guestShare?.messages ?? [];
 });
@@ -799,7 +799,7 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
 it.effect("deletes a waiting message's files when the owner dismisses it or stops sharing", () =>
   Effect.gen(function* () {
     const { orchestrator, guestShares, session, shareId } = yield* joinedGuest;
-    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorker;
     yield* guestShares.submit(
       session,
       { shareId, text: "First" },
@@ -1005,7 +1005,7 @@ it.effect("gives a fork's guest the files on messages the fork shows from its so
     const inherited = yield* ownerImage("before.png");
     const run = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs[0]!;
     const now = yield* DateTime.now;
-    yield* (yield* EventSink.EventSinkV2).write({
+    yield* (yield* EventSink.EventSink).write({
       events: [
         {
           id: EventId.make("event:run-done"),
@@ -1063,7 +1063,7 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
       yield* fileSystem.writeFile(path, PNG);
     }
     yield* fileSystem.writeFileString(page, "<script>alert(1)</script>");
-    const eventSink = yield* EventSink.EventSinkV2;
+    const eventSink = yield* EventSink.EventSink;
     const now = yield* DateTime.now;
     const run = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs[0];
     const item = (
@@ -1235,7 +1235,7 @@ it.effect(
       yield* fileSystem.writeFile(olderShot, PNG);
       yield* fileSystem.writeFile(shot, PNG);
 
-      const eventSink = yield* EventSink.EventSinkV2;
+      const eventSink = yield* EventSink.EventSink;
       const now = yield* DateTime.now;
       const replyId = MessageId.make("message:deduped-image");
       const replyText = `Here it is: ![Deduped](${shot})`;

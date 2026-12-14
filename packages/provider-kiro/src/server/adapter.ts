@@ -3,7 +3,7 @@ import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/node
 import {
   type ModelSelection,
   ProviderDriverKind,
-  type OrchestrationV2ProviderCapabilities,
+  type OrchestrationProviderCapabilities,
 } from "@t3tools/contracts";
 import type { KiroSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
@@ -88,7 +88,7 @@ const KiroProviderCapabilities = {
     supportsSubagents: true,
     emitsSubagentLifecycle: true,
   },
-} satisfies OrchestrationV2ProviderCapabilities;
+} satisfies OrchestrationProviderCapabilities;
 
 const KiroCompactResult = Schema.Struct({ success: Schema.Boolean });
 const decodeKiroCompactResult = Schema.decodeUnknownOption(KiroCompactResult);
@@ -606,7 +606,7 @@ export type KiroAdapterDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
-  | IdAllocator.IdAllocatorV2
+  | IdAllocator.IdAllocator
   | Path.Path
   | McpProviderSessions.McpProviderSessions
   | ProviderEventLoggers.ProviderEventLoggers

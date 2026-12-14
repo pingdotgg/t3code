@@ -6,8 +6,8 @@ import {
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_ITEM_ROUTE,
   GUEST_SHARE_PARAM,
-  OrchestrationV2CommandOutputFrame,
-  OrchestrationV2GetTurnItemResult,
+  OrchestrationCommandOutputFrame,
+  OrchestrationGetTurnItemResult,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -27,9 +27,9 @@ class GuestItemReadError extends Schema.TaggedError<GuestItemReadError>()("Guest
   message: Schema.String,
 }) {}
 
-const decodeDetail = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+const decodeDetail = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationGetTurnItemResult));
 const decodeFrame = Schema.decodeUnknownOption(
-  Schema.fromJsonString(OrchestrationV2CommandOutputFrame),
+  Schema.fromJsonString(OrchestrationCommandOutputFrame),
 );
 
 const itemUrl = (route: string, shareId: string, itemId: string) =>
@@ -39,7 +39,7 @@ const itemUrl = (route: string, shareId: string, itemId: string) =>
 async function fetchGuestItemDetail(
   shareId: string,
   itemId: string,
-): Promise<OrchestrationV2GetTurnItemResult> {
+): Promise<OrchestrationGetTurnItemResult> {
   const response = await fetch(itemUrl(GUEST_ITEM_ROUTE, shareId, itemId));
   if (response.status === 403) return { item: null };
   if (!response.ok) throw new Error(`Guest item request failed with ${response.status}.`);
@@ -60,7 +60,7 @@ const guestItemDetailAtom = Atom.family((key: string) => {
 /** Ends after the frame of a settled command, so the browser does not reconnect to it. */
 const guestCommandOutputAtom = Atom.family((key: string) => {
   const [shareId, itemId] = JSON.parse(key) as [string, string];
-  const frames = Stream.callback<OrchestrationV2CommandOutputFrame, GuestItemReadError>((queue) =>
+  const frames = Stream.callback<OrchestrationCommandOutputFrame, GuestItemReadError>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         const source = new EventSource(itemUrl(GUEST_COMMAND_OUTPUT_ROUTE, shareId, itemId));

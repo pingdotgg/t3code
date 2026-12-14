@@ -26,7 +26,7 @@ import {
   createClaudeAdapter,
   resolveClaudeModeAvailability,
   type ClaudeAdapterDriverEnv,
-} from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
+} from "../../orchestration/Adapters/ClaudeAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";

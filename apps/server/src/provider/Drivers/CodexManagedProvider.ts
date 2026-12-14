@@ -25,7 +25,7 @@ import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
-import { createCodexAdapter } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import { createCodexAdapter } from "../../orchestration/Adapters/CodexAdapter.ts";
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,

@@ -6,8 +6,8 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
 import type {
-  OrchestrationV2NativeChildStep,
-  OrchestrationV2NativeChildWork,
+  OrchestrationNativeChildStep,
+  OrchestrationNativeChildWork,
 } from "@t3tools/contracts";
 import type {
   AcpPromptBackgroundActivity,
@@ -932,7 +932,7 @@ const capText = (value: string, limit: number) =>
 function transcriptSteps(
   contents: string,
   prompt: string,
-): ReadonlyArray<OrchestrationV2NativeChildStep> {
+): ReadonlyArray<OrchestrationNativeChildStep> {
   const launchPrompt = prompt.trim();
   return contents.split("\n").flatMap((line) =>
     Option.match(decodeTranscriptLine(line), {
@@ -1198,7 +1198,7 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
     children,
     (child, index) =>
       Effect.tryPromise({
-        try: async (): Promise<OrchestrationV2NativeChildWork> => {
+        try: async (): Promise<OrchestrationNativeChildWork> => {
           const transcript = await readChildTranscript(
             profileRoot,
             child,

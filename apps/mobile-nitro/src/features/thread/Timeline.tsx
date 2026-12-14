@@ -50,7 +50,7 @@ import {
   isThreadMoveMessage,
   MessageId,
   type OrchestrationMessageContext,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   type ReviewCommentContextRecord,
   type RunId,
   type ScopedThreadRef,
@@ -1133,7 +1133,7 @@ const WorkToggle = memo(function WorkToggle(props: {
   );
 });
 
-function detailTarget(environmentId: EnvironmentId, row: OrchestrationV2ProjectedTurnItem) {
+function detailTarget(environmentId: EnvironmentId, row: OrchestrationProjectedTurnItem) {
   return orchestrationEnvironment.turnItem({
     environmentId,
     input: {
@@ -1669,7 +1669,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
 }
 
 function AgentMark(props: {
-  item: Extract<OrchestrationV2ProjectedTurnItem["item"], { type: "subagent" }>;
+  item: Extract<OrchestrationProjectedTurnItem["item"], { type: "subagent" }>;
 }) {
   const { threadRef } = useActions();
   return (

@@ -1,6 +1,6 @@
 import {
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2UserInputQuestion,
+  type OrchestrationTurnItem,
+  type OrchestrationUserInputQuestion,
   type UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
 import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
@@ -12,9 +12,9 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-type AnsweredQuestion = Pick<OrchestrationV2UserInputQuestion, "id" | "options">;
+type AnsweredQuestion = Pick<OrchestrationUserInputQuestion, "id" | "options">;
 
-export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefined) {
+export function userInputRequestQuestions(item: OrchestrationTurnItem | undefined) {
   return item?.type === "user_input_request" ? item.questions : undefined;
 }
 

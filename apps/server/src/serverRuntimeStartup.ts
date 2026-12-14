@@ -34,20 +34,20 @@ import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { flushCompileCache } from "./compileCache.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
-import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
-import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
-import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
-import * as ProviderRuntimeRecovery from "./orchestration-v2/ProviderRuntimeRecoveryService.ts";
-import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
-import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as EffectWorker from "./orchestration/EffectWorker.ts";
+import * as LegacyV1ThreadImporter from "./orchestration/legacy/LegacyV1ThreadImporter.ts";
+import * as Orchestrator from "./orchestration/Orchestrator.ts";
+import * as ProviderRuntimeRecovery from "./orchestration/ProviderRuntimeRecoveryService.ts";
+import * as ProviderSessionManager from "./orchestration/ProviderSessionManager.ts";
+import * as ThreadLaunch from "./orchestration/ThreadLaunchService.ts";
+import * as ThreadManagement from "./orchestration/ThreadManagementService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
 import { remoteRefreshFailureDelay } from "./vcs/VcsStatusBroadcaster.ts";
-import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "./orchestration/ProjectionStore.ts";
+import * as ProjectStore from "./orchestration/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -303,7 +303,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   const randomUUID = random.uuidV4();
   const serverConfig = yield* ServerConfig.ServerConfig;
   const projects = yield* ProjectService.ProjectService;
-  const threads = yield* ProjectionStore.ProjectionStoreV2;
+  const threads = yield* ProjectionStore.ProjectionStore;
   const threadLaunch = yield* ThreadLaunch.ThreadLaunchService;
   const path = yield* Path.Path;
 
@@ -459,7 +459,7 @@ const startEffectWorkerWithRelay = Effect.fn("ServerRuntimeStartup.startEffectWo
   },
 );
 
-const runOrderedV2StartupPhases = Effect.fn("serverRuntimeStartup.runOrderedV2StartupPhases")(
+const runOrderedStartupPhases = Effect.fn("serverRuntimeStartup.runOrderedStartupPhases")(
   function* <
     Import,
     Recovery,
@@ -495,8 +495,8 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   const keybindings = yield* Keybindings.Keybindings;
   const legacyV1ThreadImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const providerRuntimeRecovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const orchestrator = yield* Orchestrator.Orchestrator;
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManager;
   const agentAwarenessRelay = yield* AgentAwarenessRelay.AgentAwarenessRelay;
   const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -526,11 +526,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         Effect.ensuring(providerSessions.shutdown),
       );
       const reconciliation = yield* providerRuntimeRecovery.reconcile("shutdown");
-      yield* Effect.logInfo("V2 orchestration shutdown reconciliation completed", reconciliation);
+      yield* Effect.logInfo("Orchestration shutdown reconciliation completed", reconciliation);
     }).pipe(
       Effect.withSpan("server.shutdown"),
       Effect.catchCause((cause) =>
-        Effect.logWarning("V2 orchestration shutdown reconciliation failed", {
+        Effect.logWarning("Orchestration shutdown reconciliation failed", {
           cause: Cause.pretty(cause),
         }),
       ),
@@ -581,7 +581,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         },
       });
     }
-    const { recovery, bootstrap: bootstrapTargets } = yield* runOrderedV2StartupPhases({
+    const { recovery, bootstrap: bootstrapTargets } = yield* runOrderedStartupPhases({
       importLegacyShells: runStartupPhase(
         "orchestration-v2.legacy-v1.import-shells",
         legacyV1ThreadImporter.reconcileShells.pipe(
@@ -615,10 +615,10 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         : Effect.succeed({})
       ).pipe(Effect.map((targets): AutoBootstrapWelcomeTargets => targets)),
     });
-    yield* Effect.logInfo("V2 orchestration recovery completed", recovery);
+    yield* Effect.logInfo("Orchestration recovery completed", recovery);
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.
-    const projectStore = yield* ProjectStore.ProjectStoreV2;
+    const projectStore = yield* ProjectStore.ProjectStore;
     const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
     const autoPullRoots: AutoPullPacing["roots"] = new Map();

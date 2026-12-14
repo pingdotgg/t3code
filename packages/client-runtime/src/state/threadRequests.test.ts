@@ -10,13 +10,13 @@ import {
   ProviderSessionId,
   RuntimeRequestId,
   TurnItemId,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationThreadProjection,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
-import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { applyOrchestrationProjectionEvent } from "./orchestrationProjection.ts";
+import { fixtureNow, fixtureProjection, fixtureThreadShell } from "./orchestrationTestFixtures.ts";
 import {
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
@@ -137,7 +137,7 @@ describe("pruning resolved user input drafts", () => {
 
 describe("announcing resolved thread requests", () => {
   const environmentId = EnvironmentId.make("env");
-  const threadId = v2Projection.thread.id;
+  const threadId = fixtureProjection.thread.id;
   const first = RuntimeRequestId.make("first");
   const second = RuntimeRequestId.make("second");
 
@@ -197,8 +197,8 @@ describe("initial user input drafts", () => {
     });
   });
 });
-const projection: OrchestrationV2ThreadProjection = {
-  ...v2Projection,
+const projection: OrchestrationThreadProjection = {
+  ...fixtureProjection,
   runtimeRequests: [
     {
       id: requestId,
@@ -208,14 +208,14 @@ const projection: OrchestrationV2ThreadProjection = {
       kind: "user_input",
       status: "pending",
       responseCapability: { type: "message" },
-      createdAt: v2Now,
+      createdAt: fixtureNow,
       resolvedAt: null,
     },
   ],
   turnItems: [
     {
       id: TurnItemId.make("async-question-item"),
-      threadId: v2Projection.thread.id,
+      threadId: fixtureProjection.thread.id,
       runId: null,
       nodeId,
       providerThreadId: null,
@@ -225,9 +225,9 @@ const projection: OrchestrationV2ThreadProjection = {
       ordinal: 0,
       status: "completed",
       title: null,
-      startedAt: v2Now,
-      completedAt: v2Now,
-      updatedAt: v2Now,
+      startedAt: fixtureNow,
+      completedAt: fixtureNow,
+      updatedAt: fixtureNow,
       type: "user_input_request",
       requestId,
       responseMode: "message",
@@ -245,7 +245,7 @@ const projection: OrchestrationV2ThreadProjection = {
   ],
 };
 
-describe("pending v2 questions", () => {
+describe("pending questions", () => {
   it("keeps message responses available after the originating runtime exits", () => {
     expect(projection.providerSessions).toEqual([]);
     expect(derivePendingThreadRequests(projection).userInputs).toEqual([
@@ -272,13 +272,13 @@ describe("pending v2 questions", () => {
 });
 
 type QuestionItem = Extract<
-  OrchestrationV2ThreadProjection["turnItems"][number],
+  OrchestrationThreadProjection["turnItems"][number],
   { readonly type: "user_input_request" }
 >;
 
 describe("question history through exact row replacements", () => {
   const baseItem = {
-    threadId: v2Projection.thread.id,
+    threadId: fixtureProjection.thread.id,
     runId: null,
     nodeId,
     providerThreadId: null,
@@ -287,9 +287,9 @@ describe("question history through exact row replacements", () => {
     parentItemId: null,
     status: "running" as const,
     title: null,
-    startedAt: v2Now,
+    startedAt: fixtureNow,
     completedAt: null,
-    updatedAt: v2Now,
+    updatedAt: fixtureNow,
   };
   const assistantItem = (ordinal: number, text = "Hel") => ({
     ...baseItem,
@@ -301,7 +301,7 @@ describe("question history through exact row replacements", () => {
     streaming: true,
   });
   const localRow = (
-    item: OrchestrationV2ThreadProjection["turnItems"][number],
+    item: OrchestrationThreadProjection["turnItems"][number],
     position: number,
   ) => ({
     item,
@@ -311,14 +311,14 @@ describe("question history through exact row replacements", () => {
     visibility: "local" as const,
   });
   const updated = (
-    current: OrchestrationV2ThreadProjection,
-    item: OrchestrationV2ThreadProjection["turnItems"][number],
+    current: OrchestrationThreadProjection,
+    item: OrchestrationThreadProjection["turnItems"][number],
   ) =>
-    applyOrchestrationV2ProjectionEvent(current, {
+    applyOrchestrationProjectionEvent(current, {
       id: EventId.make(`event-${item.id}`),
       type: "turn-item.updated",
       threadId: current.thread.id,
-      occurredAt: v2Now,
+      occurredAt: fixtureNow,
       payload: item,
     })!;
 
@@ -354,14 +354,14 @@ describe("question history through exact row replacements", () => {
       sourceThreadId: ThreadId.make("parent-thread"),
     };
     const turnItems = [question, explicit, stream];
-    let current: OrchestrationV2ThreadProjection = {
-      ...v2Projection,
+    let current: OrchestrationThreadProjection = {
+      ...fixtureProjection,
       turnItems,
       visibleTurnItems: [...turnItems.map(localRow), inherited],
       runtimeRequests: [projection.runtimeRequests[0]!, explicitRequest],
     };
     const project = createQuestionHistoryProjector();
-    const step = (next: OrchestrationV2ThreadProjection) => {
+    const step = (next: OrchestrationThreadProjection) => {
       current = next;
       const result = project(next);
       expect(result).toEqual(createQuestionHistoryProjector()(next));
@@ -425,7 +425,7 @@ it("loads only child approvals and retains their destination across environments
   const childId = ThreadId.make("child");
   const children = Atom.make(
     [local, remote].map((environmentId) => ({
-      ...presentThreadShell(environmentId, v2ThreadShell),
+      ...presentThreadShell(environmentId, fixtureThreadShell),
       id: childId,
       title: environmentId,
       hasPendingApprovals: true,

@@ -7,7 +7,7 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
-  type OrchestrationV2DomainEvent,
+  type OrchestrationDomainEvent,
   ProviderInstanceId,
   ProviderThreadId,
   type ResolvedMcpServer,
@@ -24,9 +24,9 @@ import { FetchHttpClient, HttpRouter } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
@@ -236,7 +236,7 @@ const registry = Layer.succeed(
   }),
 );
 
-const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+const projections = Layer.mock(ProjectionStore.ProjectionStore)({
   getThreadShell: (threadId) =>
     Effect.succeed(
       threadId === threadA || threadId === threadB
@@ -258,15 +258,15 @@ const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
 });
 
 /** Events the relay writes to threads, such as its Sign in notices. */
-const written: Array<OrchestrationV2DomainEvent> = [];
-const eventSink = Layer.mock(EventSink.EventSinkV2)({
+const written: Array<OrchestrationDomainEvent> = [];
+const eventSink = Layer.mock(EventSink.EventSink)({
   write: (input) =>
     Effect.sync(() => {
       written.push(...input.events);
       return [];
     }),
 });
-const ids = Layer.mock(IdAllocator.IdAllocatorV2)({
+const ids = Layer.mock(IdAllocator.IdAllocator)({
   allocate: { event: () => Effect.succeed(EventId.make(`event-${written.length}`)) } as never,
   derive: {
     runSignalTurnItem: ({ runId, signal }: { runId: RunId; signal: string }) =>

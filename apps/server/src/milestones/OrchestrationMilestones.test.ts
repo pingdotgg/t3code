@@ -6,9 +6,9 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
+  type OrchestrationAppThread,
+  type OrchestrationDomainEvent,
+  type OrchestrationRun,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -23,12 +23,12 @@ import * as Layer from "effect/Layer";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
-import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { CodexProviderCapabilities } from "../orchestration/Adapters/CodexAdapter.ts";
+import * as EffectOutbox from "../orchestration/EffectOutbox.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "../orchestration/testkit/ProviderReplayHarness.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 import * as OrchestrationMilestones from "./OrchestrationMilestones.ts";
 
@@ -63,8 +63,8 @@ const layerTest = OrchestrationMilestones.layer.pipe(
 
 it.effect("tells each thread transition once, with its lineage", () =>
   Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const orchestrator = yield* Orchestrator.Orchestrator;
+    const projections = yield* ProjectionStore.ProjectionStore;
     const feeder = yield* OrchestrationMilestones.OrchestrationMilestones;
     const hub = yield* MilestoneHub.MilestoneHub;
     const parentThreadId = ThreadId.make("thread:milestone-parent");
@@ -152,13 +152,13 @@ it.effect("tells each thread transition once, with its lineage", () =>
       threadId,
       occurredAt: now,
     });
-    const ended = (id: string, run: OrchestrationV2Run, status: OrchestrationV2Run["status"]) =>
+    const ended = (id: string, run: OrchestrationRun, status: OrchestrationRun["status"]) =>
       ({
         ...base(id, run.threadId),
         type: "run.updated",
         runId: run.id,
         payload: { ...run, status, startedAt: now, completedAt: now },
-      }) satisfies OrchestrationV2DomainEvent;
+      }) satisfies OrchestrationDomainEvent;
     const request = (id: string, status: "pending" | "resolved") =>
       ({
         ...base(id, parentThreadId),
@@ -174,7 +174,7 @@ it.effect("tells each thread transition once, with its lineage", () =>
           createdAt: now,
           resolvedAt: status === "pending" ? null : now,
         },
-      }) satisfies OrchestrationV2DomainEvent;
+      }) satisfies OrchestrationDomainEvent;
     const shareId = GuestShareId.make("share:milestone");
     const guestMessage = (id: string, status: ThreadGuestMessage["status"]) => ({
       id: GuestMessageId.make(id),
@@ -189,8 +189,8 @@ it.effect("tells each thread transition once, with its lineage", () =>
         | "thread.guest-share-updated"
         | "thread.archived"
         | "thread.deleted" = "thread.guest-share-updated",
-    ): OrchestrationV2DomainEvent => {
-      const payload: OrchestrationV2AppThread = {
+    ): OrchestrationDomainEvent => {
+      const payload: OrchestrationAppThread = {
         ...parent,
         guestShare:
           messages === null
@@ -238,7 +238,7 @@ it.effect("tells each thread transition once, with its lineage", () =>
           summary: "#7: checks passed",
         },
       },
-    } satisfies OrchestrationV2DomainEvent;
+    } satisfies OrchestrationDomainEvent;
 
     for (const event of [
       ended("event:parent-done", parentRun, "completed"),

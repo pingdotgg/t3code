@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, type OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type OrchestrationThreadShell, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 import { assertTargetWithinLimits, readThread } from "./threadAccess.ts";
@@ -27,7 +27,7 @@ const linksHint =
   "Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
 
 const readBare = (
-  existing: ReadonlyArray<OrchestrationV2ThreadShell | ThreadId>,
+  existing: ReadonlyArray<OrchestrationThreadShell | ThreadId>,
   scope: McpInvocationContext.McpInvocationScope = client,
   threadId: ThreadId = bareId,
 ) => {

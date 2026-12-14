@@ -9,7 +9,7 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
+  type OrchestrationRun,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -31,16 +31,16 @@ import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { CodexProviderCapabilities } from "../orchestration/Adapters/CodexAdapter.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
 import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
-import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
-import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ThreadForkService from "../orchestration/ThreadForkService.ts";
+import * as ThreadLaunch from "../orchestration/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
+import * as ProviderReplayHarness from "../orchestration/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -48,7 +48,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as CommandReceiptStore from "../orchestration/CommandReceiptStore.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
@@ -57,9 +57,9 @@ import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
-import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
+import * as ThreadSearch from "../orchestration/ThreadSearch.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
-import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
+import * as ThreadImportService from "../orchestration/ThreadImportService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
 // A linked environment's session drives this one's real orchestrator through
@@ -140,7 +140,7 @@ const layerTools = Layer.mergeAll(
     Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
   ),
   Layer.provide(
-    Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+    Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({
       list: () => Effect.succeed([]),
     }),
   ),
@@ -289,7 +289,7 @@ const launch = (
   );
 
 const usersOwnThread = Effect.gen(function* () {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const orchestrator = yield* Orchestrator.Orchestrator;
   const threadId = ThreadId.make("thread:users-own");
   yield* orchestrator.dispatch({
     type: "thread.create",
@@ -312,7 +312,7 @@ const usersOwnThread = Effect.gen(function* () {
 it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts", (it) => {
   it.effect("is stamped, and so is the work it derives", () =>
     Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const projections = yield* ProjectionStore.ProjectionStore;
       const launched = yield* launch(laptop, "Started from the laptop");
       const shell = yield* projections.getThreadShell(launched);
       assert.deepEqual(shell?.linkOrigin, {
@@ -349,11 +349,11 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       });
       assert.deepEqual(child.linkOrigin, shell?.linkOrigin);
       assert.isUndefined(child.handoff);
-      const fork = yield* ThreadForkService.ThreadForkServiceV2.pipe(
+      const fork = yield* ThreadForkService.ThreadForkService.pipe(
         Effect.flatMap((forks) =>
           forks.plan({
             sourceProjection: { thread },
-            sourceRun: { id: RunId.make("run:source"), status: "completed" } as OrchestrationV2Run,
+            sourceRun: { id: RunId.make("run:source"), status: "completed" } as OrchestrationRun,
             sourceProviderThread: undefined,
             canonicalSourcePoint: { threadId: launched },
             transferId: ContextTransferId.make("transfer:fork"),
@@ -386,7 +386,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
 
   it.effect("changes only that link's threads below full access", () =>
     Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const projections = yield* ProjectionStore.ProjectionStore;
       const users = yield* usersOwnThread;
       const ownLaunch = yield* launch(laptop, "The laptop's");
       const rename = (scope: McpInvocationContext.McpInvocationScope, threadId: ThreadId) =>
@@ -434,8 +434,8 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
 
   it.effect("thread groups reach agents only while the Labs setting is on", () =>
     Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStore;
+      const orchestrator = yield* Orchestrator.Orchestrator;
       const parent = ThreadId.make("thread:groups-parent");
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -672,7 +672,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
 
   it.effect("is not fenced when the link has full access, but still says where it came from", () =>
     Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const projections = yield* ProjectionStore.ProjectionStore;
       const users = yield* usersOwnThread;
       const launched = yield* launch(trusted, "Started from the desk");
       assert.deepEqual((yield* projections.getThreadShell(launched))?.linkOrigin, {
@@ -699,8 +699,8 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
 
   it.effect("records an agent's answer to a live question as the agent's, not the user's", () =>
     Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStore;
+      const orchestrator = yield* Orchestrator.Orchestrator;
       const threadId = ThreadId.make("thread:live-question-agent-answer");
       const sessionId = ProviderSessionId.make("session:live-question-agent-answer");
       const requestId = RuntimeRequestId.make("request:live-question-agent-answer");

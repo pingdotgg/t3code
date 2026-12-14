@@ -3,14 +3,14 @@ import * as DateTime from "effect/DateTime";
 import type {
   ModelSelection,
   NodeId,
-  OrchestrationV2AppThread,
-  OrchestrationV2Subagent,
-  OrchestrationV2SubagentWorkflow,
-  OrchestrationV2TurnItem,
+  OrchestrationAppThread,
+  OrchestrationSubagent,
+  OrchestrationSubagentWorkflow,
+  OrchestrationTurnItem,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t3tools/contracts";
+import { isOrchestrationWorkActive, isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -96,11 +96,11 @@ export function isTerminalSubagentStatus(status: RuntimeSubagentStatus): boolean
 }
 
 export function isActiveSubagentStatus(status: RuntimeSubagentStatus): boolean {
-  return isOrchestrationV2WorkActive(status);
+  return isOrchestrationWorkActive(status);
 }
 
-export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
-  return item.type === "subagent" && isOrchestrationV2WorkActive(item.status);
+export function isLiveSubagentTurnItem(item: OrchestrationTurnItem): boolean {
+  return item.type === "subagent" && isOrchestrationWorkActive(item.status);
 }
 
 /** A child can finish after another prompt. Only join a wake to a known launching turn. */
@@ -108,12 +108,12 @@ export function createSubagentWakeMatcher() {
   const tasks = new Map<NodeId, RunId>();
   const threads = new Map<ThreadId, RunId>();
   return {
-    record(item: OrchestrationV2TurnItem, runId: RunId) {
+    record(item: OrchestrationTurnItem, runId: RunId) {
       if (item.type !== "subagent") return;
       tasks.set(item.subagentId, runId);
       if (item.childThreadId != null) threads.set(item.childThreadId, runId);
     },
-    matches(item: OrchestrationV2TurnItem | undefined, runId: RunId) {
+    matches(item: OrchestrationTurnItem | undefined, runId: RunId) {
       if (
         item?.type !== "notification" ||
         item.outcome === "updated" ||
@@ -176,7 +176,7 @@ function isoFromEpochMillis(value: number | undefined): string | null {
 
 function workflowMembersToRuntime(
   coordinator: RuntimeSubagent,
-  workflow: OrchestrationV2SubagentWorkflow,
+  workflow: OrchestrationSubagentWorkflow,
 ): ReadonlyArray<RuntimeSubagent> {
   return workflow.agents.map((agent) => {
     const status =
@@ -256,10 +256,10 @@ export function projectedSubagentsToRuntime(
     readonly title: string | null;
     readonly prompt: string;
     readonly model: string | null;
-    readonly status: OrchestrationV2Subagent["status"];
+    readonly status: OrchestrationSubagent["status"];
     readonly progress?: string | undefined;
     readonly childThreadId?: string | null | undefined;
-    readonly workflow?: OrchestrationV2SubagentWorkflow | undefined;
+    readonly workflow?: OrchestrationSubagentWorkflow | undefined;
     readonly result: string | null;
     readonly startedAt: DateTime.Utc | null;
     readonly completedAt: DateTime.Utc | null;
@@ -391,15 +391,15 @@ export function isWorkflowScriptMessage(message: {
 }
 
 type ProjectedSubagent = Parameters<typeof projectedSubagentsToRuntime>[0][number] &
-  Pick<OrchestrationV2Subagent, "driver" | "providerInstanceId">;
+  Pick<OrchestrationSubagent, "driver" | "providerInstanceId">;
 
 export interface WorkflowOpening {
   readonly messageId: string;
   readonly script: string;
   readonly name: string | null;
   readonly description: string | null;
-  readonly driver: OrchestrationV2Subagent["driver"] | null;
-  readonly providerInstanceId: OrchestrationV2Subagent["providerInstanceId"] | null;
+  readonly driver: OrchestrationSubagent["driver"] | null;
+  readonly providerInstanceId: OrchestrationSubagent["providerInstanceId"] | null;
   /** Null until the parent thread's coordinator row is loaded. */
   readonly group: SubagentWorkflowGroup | null;
 }
@@ -411,7 +411,7 @@ export interface WorkflowOpening {
  */
 export function resolveWorkflowOpening(
   input: {
-    readonly thread: Pick<OrchestrationV2AppThread, "id" | "lineage" | "creationSource">;
+    readonly thread: Pick<OrchestrationAppThread, "id" | "lineage" | "creationSource">;
     readonly messages: ReadonlyArray<{
       readonly id: string;
       readonly role: string;
@@ -450,9 +450,9 @@ export function resolveWorkflowOpening(
  * never subscribe to their parent's detail.
  */
 export function workflowOpeningParentThreadId(input: {
-  readonly thread: Pick<OrchestrationV2AppThread, "lineage" | "creationSource">;
+  readonly thread: Pick<OrchestrationAppThread, "lineage" | "creationSource">;
   readonly messages: ReadonlyArray<Parameters<typeof isWorkflowScriptMessage>[0]>;
-}): OrchestrationV2AppThread["id"] | null {
+}): OrchestrationAppThread["id"] | null {
   if (!isProviderNativeSubagentThread(input.thread)) return null;
   const first = input.messages.find((message) => message.role === "user");
   return first !== undefined && isWorkflowScriptMessage(first)

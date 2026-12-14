@@ -13,7 +13,7 @@ import {
   type OrchestrationProjectShell,
   type PullRequestState,
   type PullRequestWatchUntil,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
   type SourceControlFailureReason,
   SourceControlProviderError,
   type ThreadId,
@@ -31,7 +31,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as GitManager from "../../../git/GitManager.ts";
-import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as Orchestrator from "../../../orchestration/Orchestrator.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import { resolveTarget, type ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
@@ -232,7 +232,7 @@ function pullRequestListPosition(link: ThreadPullRequestLink): string {
 }
 
 function listThreadPullRequests(
-  thread: Pick<OrchestrationV2ThreadShell, "pullRequests">,
+  thread: Pick<OrchestrationThreadShell, "pullRequests">,
   cursor?: string,
   states?: ReadonlyArray<PullRequestState>,
 ): ListThreadPullRequestsResult {
@@ -431,7 +431,7 @@ const pushHooksQuestion = (
 };
 
 const make = Effect.gen(function* () {
-  const engine = yield* Orchestrator.OrchestratorV2;
+  const engine = yield* Orchestrator.Orchestrator;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
   const watches = yield* PullRequestWatchService.PullRequestWatchService;
   const pullRequests = yield* PullRequestService.PullRequestService;
@@ -476,7 +476,7 @@ const make = Effect.gen(function* () {
   });
 
   const projectOf = (
-    thread: OrchestrationV2ThreadShell,
+    thread: OrchestrationThreadShell,
     Failure:
       | typeof PullRequestLinkFailedError
       | typeof PullRequestUnlinkFailedError
@@ -489,7 +489,7 @@ const make = Effect.gen(function* () {
   // A multi-repository project's folder is usually not a repository itself, so the PR opens from
   // the one repository the thread works in there.
   const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
-    thread: OrchestrationV2ThreadShell,
+    thread: OrchestrationThreadShell,
     project: OrchestrationProjectShell,
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
@@ -949,7 +949,7 @@ const make = Effect.gen(function* () {
   });
 
   const linkToThread = Effect.fn("PullRequestsToolkit.linkToThread")(function* (
-    thread: OrchestrationV2ThreadShell,
+    thread: OrchestrationThreadShell,
     target: ResolvedTarget,
   ) {
     if (

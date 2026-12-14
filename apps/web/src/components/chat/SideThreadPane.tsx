@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
-  isOrchestrationV2WorkActive,
+  isOrchestrationWorkActive,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
@@ -273,7 +273,7 @@ export default function SideThreadPane(props: {
               (timingSource.status === "queued" ? "pending" : timingSource.status),
           )
         : null;
-  const subagentRunning = subagentStatus !== null && isOrchestrationV2WorkActive(subagentStatus);
+  const subagentRunning = subagentStatus !== null && isOrchestrationWorkActive(subagentStatus);
   const subagentProviderInstanceId =
     thread?.modelSelection.instanceId ?? matchedSubagent?.providerInstanceId;
   const subagentProvider = providers?.find(

@@ -2,10 +2,10 @@ import * as Schema from "effect/Schema";
 
 import { GuestShareId, IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ThreadGuestMessage } from "./guestShare.ts";
-import { OrchestrationV2ThreadStreamItem } from "./orchestrationV2.ts";
+import { OrchestrationThreadStreamItem } from "./orchestration.ts";
 import { ProviderDriverKind } from "./providerInstance.ts";
 
-// This lives apart from guestShare.ts because orchestrationV2.ts imports that file.
+// This lives apart from guestShare.ts because orchestration.ts imports that file.
 
 /**
  * What the composer's model label shows; nothing else from the owner's provider settings. The
@@ -36,7 +36,7 @@ export type GuestShareView = typeof GuestShareView.Type;
  */
 export const GuestStreamEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("view"), view: GuestShareView }),
-  Schema.Struct({ type: Schema.Literal("thread"), item: OrchestrationV2ThreadStreamItem }),
+  Schema.Struct({ type: Schema.Literal("thread"), item: OrchestrationThreadStreamItem }),
   Schema.Struct({ type: Schema.Literal("ended") }),
 ]);
 export type GuestStreamEvent = typeof GuestStreamEvent.Type;

@@ -9,8 +9,8 @@ import {
   linkOriginIsFenced,
   MessageId,
   OrchestratorMcpFailure,
-  OrchestrationV2TurnItem,
-  type OrchestrationV2ThreadProjection,
+  OrchestrationTurnItem,
+  type OrchestrationThreadProjection,
   type Project,
   type TaskFolder,
   ProjectId,
@@ -39,20 +39,20 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
-import * as EventSink from "../../orchestration-v2/EventSink.ts";
-import * as EventStore from "../../orchestration-v2/EventStore.ts";
-import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
-import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
-import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as EventSink from "../../orchestration/EventSink.ts";
+import * as EventStore from "../../orchestration/EventStore.ts";
+import * as CommandReceiptStore from "../../orchestration/CommandReceiptStore.ts";
+import * as Orchestrator from "../../orchestration/Orchestrator.ts";
+import * as ProjectionStore from "../../orchestration/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../../orchestration/ProviderAdapterRegistry.ts";
+import * as ThreadImportService from "../../orchestration/ThreadImportService.ts";
+import * as ThreadLaunch from "../../orchestration/ThreadLaunchService.ts";
+import * as ThreadManagement from "../../orchestration/ThreadManagementService.ts";
 import {
   type CapturedTurn,
   makeCapturingCodexAdapter,
-} from "../../orchestration-v2/testkit/CapturingCodexAdapter.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+} from "../../orchestration/testkit/CapturingCodexAdapter.ts";
+import * as ProviderReplayHarness from "../../orchestration/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -214,7 +214,7 @@ const layerOrchestration = (
 
 const unusedServices = Layer.mergeAll(
   Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-  Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({ list: () => Effect.succeed([]) }),
+  Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)({ list: () => Effect.succeed([]) }),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
   Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
@@ -290,7 +290,7 @@ const serveBox = (
     );
     return {
       ...served,
-      orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      orchestrator: Context.get(core, Orchestrator.Orchestrator),
       settings: Context.get(core, ServerSettings.ServerSettingsService),
     };
   });
@@ -428,8 +428,8 @@ const makeLaptop = (
     const here = yield* Layer.build(layerHere);
     return {
       links: Context.get(linking, PeerLinks.PeerLinks),
-      sink: Context.get(core, EventSink.EventSinkV2),
-      orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      sink: Context.get(core, EventSink.EventSink),
+      orchestrator: Context.get(core, Orchestrator.Orchestrator),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
     };
@@ -490,9 +490,9 @@ const seedThread = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, la
 
 /** The thread's projection once `done` holds, read after each of its events. */
 const until = (
-  orchestrator: Orchestrator.OrchestratorV2["Service"],
+  orchestrator: Orchestrator.Orchestrator["Service"],
   id: ThreadId,
-  done: (projection: OrchestrationV2ThreadProjection) => boolean,
+  done: (projection: OrchestrationThreadProjection) => boolean,
 ) =>
   orchestrator.streamStoredEvents.pipe(
     Stream.filter((stored) => stored.event.threadId === id),
@@ -503,7 +503,7 @@ const until = (
     Effect.orDie,
   );
 
-const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId) =>
+const idle = (orchestrator: Orchestrator.Orchestrator["Service"], id: ThreadId) =>
   until(
     orchestrator,
     id,
@@ -1609,7 +1609,7 @@ it.live("a move accepted while startup recovery runs departs when its turn ends"
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-const encodeTurnItem = Schema.encodeUnknownEffect(OrchestrationV2TurnItem);
+const encodeTurnItem = Schema.encodeUnknownEffect(OrchestrationTurnItem);
 /** A move card as clients built before `failure` decode it. */
 const decodeBeforeFailure = Schema.decodeUnknownEffect(
   Schema.Struct({

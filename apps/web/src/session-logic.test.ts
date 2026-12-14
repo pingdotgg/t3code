@@ -13,12 +13,12 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2Run,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2TurnItem,
+  type OrchestrationPlanArtifact,
+  type OrchestrationProjectedTurnItem,
+  type OrchestrationExecutionNode,
+  type OrchestrationRun,
+  type OrchestrationRunAttempt,
+  type OrchestrationTurnItem,
 } from "@t3tools/contracts";
 import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
@@ -51,7 +51,7 @@ function streamingPlanArtifact(
   fixture: ReturnType<typeof makeStreamingWorkTimelineFixture>,
   markdown: string,
   status: "active" | "superseded",
-): OrchestrationV2PlanArtifact {
+): OrchestrationPlanArtifact {
   return {
     id: PlanId.make("live-plan"),
     threadId: fixture.threadId,
@@ -63,7 +63,7 @@ function streamingPlanArtifact(
   };
 }
 
-describe("V2 session presentation", () => {
+describe("session presentation", () => {
   it("uses run status as the settlement boundary", () => {
     const runId = RunId.make("run-1");
     expect(
@@ -482,24 +482,24 @@ describe("V2 session presentation", () => {
       attachments: [],
       createdBy: "user" as const,
       creationSource: "web" as const,
-    } satisfies OrchestrationV2TurnItem;
+    } satisfies OrchestrationTurnItem;
     const requestItem = {
       ...base("item-interrupt-request", 1),
       type: "run_interrupt_request" as const,
       message: "Stopping",
-    } satisfies OrchestrationV2TurnItem;
+    } satisfies OrchestrationTurnItem;
     const commandItem = {
       ...base("item-command", 2),
       type: "command_execution" as const,
       input: "sleep 1",
       output: "done",
       exitCode: 0,
-    } satisfies OrchestrationV2TurnItem;
+    } satisfies OrchestrationTurnItem;
     const resultItem = {
       ...base("item-interrupt-result", 3),
       type: "run_interrupt_result" as const,
       message: "Stopped",
-    } satisfies OrchestrationV2TurnItem;
+    } satisfies OrchestrationTurnItem;
     const todoItem = {
       ...base("item-todo", 4),
       type: "todo_list" as const,
@@ -509,7 +509,7 @@ describe("V2 session presentation", () => {
         { id: "step-1", text: "First", status: "completed" as const },
         { id: "step-2", text: "Second", status: "pending" as const },
       ],
-    } satisfies OrchestrationV2TurnItem;
+    } satisfies OrchestrationTurnItem;
     const errorItem = {
       ...base("item-error", 5),
       status: "failed" as const,
@@ -520,7 +520,7 @@ describe("V2 session presentation", () => {
         code: "invalid_request",
         retryable: false,
       },
-    } satisfies OrchestrationV2TurnItem;
+    } satisfies OrchestrationTurnItem;
     const threadCreatedItem = {
       ...base("item-thread-created", 6),
       type: "thread_created" as const,
@@ -529,7 +529,7 @@ describe("V2 session presentation", () => {
       targetRunId: RunId.make("run-follow-up"),
       targetProviderInstanceId: ProviderInstanceId.make("claude-default"),
       targetModel: "claude-sonnet-4-6",
-    } satisfies OrchestrationV2TurnItem;
+    } satisfies OrchestrationTurnItem;
     const workspacePreparationItem = {
       ...base("item-workspace-preparation", 7),
       type: "command_execution" as const,
@@ -537,8 +537,8 @@ describe("V2 session presentation", () => {
       input: "Preparing workspace",
       output: "Workspace preparation completed.",
       exitCode: 0,
-    } satisfies OrchestrationV2TurnItem;
-    const visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [
+    } satisfies OrchestrationTurnItem;
+    const visibleTurnItems: ReadonlyArray<OrchestrationProjectedTurnItem> = [
       userItem,
       requestItem,
       commandItem,
@@ -662,7 +662,7 @@ describe("V2 session presentation", () => {
       creationSource: "mcp" as const,
       scheduledTaskId: ScheduledTaskId.make("task-queued"),
       senderThreadId: ThreadId.make("thread-agent-sender"),
-    } satisfies OrchestrationV2TurnItem;
+    } satisfies OrchestrationTurnItem;
     for (const inputIntent of [
       "queued_turn",
       "turn_start",
@@ -712,7 +712,7 @@ describe("V2 session presentation", () => {
       readonly role: "user" | "assistant";
       readonly createdAt: string;
       readonly ordinal: number;
-    }): OrchestrationV2TurnItem => {
+    }): OrchestrationTurnItem => {
       const timestamp = DateTime.makeUnsafe(input.createdAt);
       const common = {
         id: TurnItemId.make(`item-${input.id}`),
@@ -836,7 +836,7 @@ describe("V2 session presentation", () => {
       planId,
       markdown: "Finished plan",
       streaming: false,
-    } satisfies OrchestrationV2TurnItem;
+    } satisfies OrchestrationTurnItem;
     const fileItem = {
       ...base,
       id: TurnItemId.make("item-file-change"),
@@ -844,8 +844,8 @@ describe("V2 session presentation", () => {
       type: "file_change" as const,
       fileName: "src/example.ts",
       newStr: "export const answer = 42;\n",
-    } satisfies OrchestrationV2TurnItem;
-    const visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [
+    } satisfies OrchestrationTurnItem;
+    const visibleTurnItems: ReadonlyArray<OrchestrationProjectedTurnItem> = [
       planItem,
       fileItem,
     ].map((item, position) => ({
@@ -885,7 +885,7 @@ describe("V2 session presentation", () => {
     }
   });
 
-  it("resolves attempt identity through V2 execution nodes", () => {
+  it("resolves attempt identity through execution nodes", () => {
     const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
     const threadId = ThreadId.make("thread-attempts");
     const runId = RunId.make("run-steered");
@@ -896,7 +896,7 @@ describe("V2 session presentation", () => {
     const activeAttemptId = RunAttemptId.make("attempt-2");
     const providerInstanceId = ProviderInstanceId.make("codex-default");
     const providerThreadId = ProviderThreadId.make("provider-thread-attempts");
-    const attempts: ReadonlyArray<OrchestrationV2RunAttempt> = [
+    const attempts: ReadonlyArray<OrchestrationRunAttempt> = [
       {
         id: supersededAttemptId,
         runId,
@@ -925,10 +925,10 @@ describe("V2 session presentation", () => {
       },
     ];
     const node = (
-      id: OrchestrationV2ExecutionNode["id"],
-      rootNodeId: OrchestrationV2ExecutionNode["rootNodeId"],
-      parentNodeId: OrchestrationV2ExecutionNode["parentNodeId"],
-    ): OrchestrationV2ExecutionNode => ({
+      id: OrchestrationExecutionNode["id"],
+      rootNodeId: OrchestrationExecutionNode["rootNodeId"],
+      parentNodeId: OrchestrationExecutionNode["parentNodeId"],
+    ): OrchestrationExecutionNode => ({
       id,
       threadId,
       runId,
@@ -956,7 +956,7 @@ describe("V2 session presentation", () => {
       nodeId: NodeId,
       text: string,
       ordinal: number,
-    ): OrchestrationV2TurnItem => ({
+    ): OrchestrationTurnItem => ({
       id: TurnItemId.make(id),
       threadId,
       runId,
@@ -986,7 +986,7 @@ describe("V2 session presentation", () => {
       ),
       assistantItem("item-active", "message-active", activeRootNodeId, "Current response", 1),
     ];
-    const visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = items.map(
+    const visibleTurnItems: ReadonlyArray<OrchestrationProjectedTurnItem> = items.map(
       (item, position) => ({
         position,
         visibility: "local",
@@ -1022,7 +1022,7 @@ describe("V2 session presentation", () => {
   });
 });
 
-describe("native provider presentation in the v2 timeline", () => {
+describe("native provider presentation in the timeline", () => {
   const timestamp = DateTime.makeUnsafe("2026-09-04T12:00:00.000Z");
   const base = {
     id: TurnItemId.make("native-item"),
@@ -1040,7 +1040,7 @@ describe("native provider presentation in the v2 timeline", () => {
     completedAt: timestamp,
     updatedAt: timestamp,
   };
-  const visible = (item: OrchestrationV2TurnItem): OrchestrationV2ProjectedTurnItem => ({
+  const visible = (item: OrchestrationTurnItem): OrchestrationProjectedTurnItem => ({
     position: 0,
     visibility: "local",
     sourceThreadId: item.threadId,
@@ -1050,14 +1050,14 @@ describe("native provider presentation in the v2 timeline", () => {
 
   it("keeps async answers in the question row, including incrementally appended replies", () => {
     const requestId = RuntimeRequestId.make("question");
-    const question: OrchestrationV2TurnItem = {
+    const question: OrchestrationTurnItem = {
       ...base,
       type: "user_input_request",
       requestId,
       questions: [],
       questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} },
     };
-    const reply: OrchestrationV2TurnItem = {
+    const reply: OrchestrationTurnItem = {
       ...base,
       id: TurnItemId.make("answer"),
       type: "user_message",
@@ -1096,14 +1096,14 @@ describe("native provider presentation in the v2 timeline", () => {
   });
 
   it("excludes checkpoint-only work from the timeline", () => {
-    const message: OrchestrationV2TurnItem = {
+    const message: OrchestrationTurnItem = {
       ...base,
       type: "assistant_message",
       messageId: MessageId.make("done"),
       text: "Done",
       streaming: false,
     };
-    const checkpoint: OrchestrationV2TurnItem = {
+    const checkpoint: OrchestrationTurnItem = {
       ...base,
       id: TurnItemId.make("checkpoint"),
       type: "checkpoint",
@@ -1140,7 +1140,7 @@ describe("native provider presentation in the v2 timeline", () => {
         type: "command_execution" as const,
         input: "foo",
         ...result,
-      } satisfies OrchestrationV2TurnItem;
+      } satisfies OrchestrationTurnItem;
       const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: [visible(item)],
         optimisticMessages: [],
@@ -1176,7 +1176,7 @@ describe("HTML renders in the timeline", () => {
     completedAt: at(second),
     updatedAt: at(second),
   });
-  const visible = (item: OrchestrationV2TurnItem): OrchestrationV2ProjectedTurnItem => ({
+  const visible = (item: OrchestrationTurnItem): OrchestrationProjectedTurnItem => ({
     position: item.ordinal,
     visibility: "local",
     sourceThreadId: item.threadId,
@@ -1185,9 +1185,9 @@ describe("HTML renders in the timeline", () => {
   });
   const htmlRender = { attachmentId: "render-thread-chart.html", title: "Chart", height: 420 };
   const renderCall = (
-    status: OrchestrationV2TurnItem["status"],
+    status: OrchestrationTurnItem["status"],
     output?: unknown,
-  ): OrchestrationV2TurnItem => ({
+  ): OrchestrationTurnItem => ({
     ...base("render", 2),
     status,
     type: "dynamic_tool",
@@ -1195,13 +1195,13 @@ describe("HTML renders in the timeline", () => {
     input: { title: "Chart", height: 420 },
     ...(output === undefined ? {} : { output }),
   });
-  const command = (id: string, second: number): OrchestrationV2TurnItem => ({
+  const command = (id: string, second: number): OrchestrationTurnItem => ({
     ...base(id, second),
     type: "command_execution",
     input: "vp test run",
   });
-  const turn = (render: OrchestrationV2TurnItem) => {
-    const items: OrchestrationV2TurnItem[] = [
+  const turn = (render: OrchestrationTurnItem) => {
+    const items: OrchestrationTurnItem[] = [
       {
         ...base("prompt", 0),
         type: "user_message",
@@ -1267,9 +1267,9 @@ describe("HTML renders in the timeline", () => {
   it("shows a sent message in place through the turn fold, and only once sent", () => {
     const sentMessage = "Draft reply:\n\n> Thanks, Thursday works.";
     const send = (
-      status: OrchestrationV2TurnItem["status"],
+      status: OrchestrationTurnItem["status"],
       output?: unknown,
-    ): OrchestrationV2TurnItem => ({
+    ): OrchestrationTurnItem => ({
       ...base("render", 2),
       status,
       type: "dynamic_tool",
@@ -1315,7 +1315,7 @@ describe("HTML renders in the timeline", () => {
   });
 });
 
-describe("incremental v2 timeline entries", () => {
+describe("incremental timeline entries", () => {
   it("retains history and attachment previews through decoded streaming updates", () => {
     const fixture = makeStreamingTimelineFixture("Partial");
     const attachment = {
@@ -1415,7 +1415,7 @@ describe("incremental v2 timeline entries", () => {
   });
 
   it.each(["completion", "provenance", "ordering", "attachment", "run"] as const)(
-    "rebuilds entries for a %s change instead of retaining stale v2 metadata",
+    "rebuilds entries for a %s change instead of retaining stale metadata",
     (change) => {
       const fixture = makeStreamingTimelineFixture("Partial");
       const input = { visibleTurnItems: fixture.visibleTurnItems, optimisticMessages: [] };
@@ -1656,7 +1656,7 @@ describe("findLatestTaskList", () => {
   const projection = makeThreadProjectionFixture();
   const runId = RunId.make("todo-run");
   const at = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
-  const withRun = (status: OrchestrationV2Run["status"]) => ({
+  const withRun = (status: OrchestrationRun["status"]) => ({
     ...projection,
     runs: [
       {
@@ -1675,7 +1675,7 @@ describe("findLatestTaskList", () => {
         completedAt: status === "running" ? null : at,
         checkpointId: null,
         contextHandoffId: null,
-      } satisfies OrchestrationV2Run,
+      } satisfies OrchestrationRun,
     ],
     plans: [
       {
@@ -1690,10 +1690,10 @@ describe("findLatestTaskList", () => {
           { id: "2", text: "Count to three", status: "running" },
           { id: "3", text: "Name a color", status: "pending" },
         ],
-      } satisfies OrchestrationV2PlanArtifact,
+      } satisfies OrchestrationPlanArtifact,
     ],
   });
-  const statuses = (status: OrchestrationV2Run["status"]) =>
+  const statuses = (status: OrchestrationRun["status"]) =>
     findLatestTaskList(withRun(status))?.steps.map((step) => step.status);
 
   it("keeps the running step while its run is active", () => {

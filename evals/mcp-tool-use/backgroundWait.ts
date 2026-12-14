@@ -5,8 +5,8 @@
  */
 import {
   EnvironmentId,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationProviderThread,
+  type OrchestrationThreadProjection,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -29,10 +29,10 @@ import * as OrchestratorMcpService from "../../apps/server/src/mcp/OrchestratorM
 import * as ThreadMetadataMcpService from "../../apps/server/src/mcp/ThreadMetadataMcpService.ts";
 import * as OrchestratorHandlers from "../../apps/server/src/mcp/toolkits/orchestrator/handlers.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
-import * as CommandReceiptStore from "../../apps/server/src/orchestration-v2/CommandReceiptStore.ts";
-import * as Orchestrator from "../../apps/server/src/orchestration-v2/Orchestrator.ts";
-import * as ProviderSessionManager from "../../apps/server/src/orchestration-v2/ProviderSessionManager.ts";
-import * as ThreadManagementService from "../../apps/server/src/orchestration-v2/ThreadManagementService.ts";
+import * as CommandReceiptStore from "../../apps/server/src/orchestration/CommandReceiptStore.ts";
+import * as Orchestrator from "../../apps/server/src/orchestration/Orchestrator.ts";
+import * as ProviderSessionManager from "../../apps/server/src/orchestration/ProviderSessionManager.ts";
+import * as ThreadManagementService from "../../apps/server/src/orchestration/ThreadManagementService.ts";
 import * as PeerForwarding from "../../apps/server/src/peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../apps/server/src/peer/PeerLinkRequests.ts";
 import * as ThreadHandoff from "../../apps/server/src/peer/handoff/ThreadHandoff.ts";
@@ -62,7 +62,7 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
     pendingBackgroundTasks: running.map((taskId) => ({ taskId, kind: "command" })),
     createdAt: now,
     updatedAt: now,
-  } as unknown as OrchestrationV2ProviderThread;
+  } as unknown as OrchestrationProviderThread;
   const runtime = {
     driver,
     providerSessionId,
@@ -73,14 +73,14 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
     ThreadManagementService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
-          Layer.mock(Orchestrator.OrchestratorV2)({
+          Layer.mock(Orchestrator.Orchestrator)({
             getThreadRecords: () =>
               Effect.succeed({
                 thread: { id: threadId, deletedAt: null, activeProviderThreadId: providerThreadId },
                 providerThreads: [providerThread],
-              } as unknown as OrchestrationV2ThreadProjection),
+              } as unknown as OrchestrationThreadProjection),
           }),
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          Layer.mock(ProviderSessionManager.ProviderSessionManager)({
             get: () => Effect.succeedSome(runtime),
           }),
           ServerSettings.layerTest(),

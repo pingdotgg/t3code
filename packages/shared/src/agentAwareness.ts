@@ -2,7 +2,7 @@ import {
   isListedThreadLineage,
   type EnvironmentId,
   isProviderNativeSubagentThread,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
   type Project,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -12,7 +12,7 @@ import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
   monitorHoldsWakeCompletion,
-} from "./orchestrationV2PendingBackgroundWork.ts";
+} from "./orchestrationPendingBackgroundWork.ts";
 
 export type AgentAwarenessPhase =
   | "starting"
@@ -47,7 +47,7 @@ export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
  */
 export function subagentUserWait(
   thread: Pick<
-    OrchestrationV2ThreadShell,
+    OrchestrationThreadShell,
     | "activityRunStatus"
     | "creationSource"
     | "lineage"
@@ -107,11 +107,11 @@ function buildAgentAwarenessDeepLink(input: {
   return `/threads/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(input.threadId)}`;
 }
 
-export interface ProjectThreadAwarenessV2Input {
+export interface ProjectThreadAwarenessInput {
   readonly environmentId: EnvironmentId;
   readonly project: Pick<Project, "title">;
   readonly thread: Pick<
-    OrchestrationV2ThreadShell,
+    OrchestrationThreadShell,
     | "activityRunStatus"
     | "delegatedFrom"
     | "id"
@@ -131,13 +131,13 @@ export interface ProjectThreadAwarenessV2Input {
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
 }
 
-export function projectThreadAwarenessV2(
-  input: ProjectThreadAwarenessV2Input,
+export function projectThreadAwareness(
+  input: ProjectThreadAwarenessInput,
 ): AgentAwarenessState | null {
   const { environmentId, project, thread } = input;
   if (!isListedThreadLineage(thread.lineage)) return null;
   const subagentRequest = input.pendingSubagentRequest ?? null;
-  const phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest);
+  const phase = resolveThreadAwarenessPhase(thread, subagentRequest);
   if (phase === null) {
     return null;
   }
@@ -189,8 +189,8 @@ export function projectThreadAwarenessV2(
   };
 }
 
-function resolveThreadAwarenessPhaseV2(
-  thread: ProjectThreadAwarenessV2Input["thread"],
+function resolveThreadAwarenessPhase(
+  thread: ProjectThreadAwarenessInput["thread"],
   subagentRequest: SubagentRequestAwareness | null,
 ): AgentAwarenessPhase | null {
   if (thread.pendingRuntimeRequest?.kind === "user_input") return "waiting_for_input";

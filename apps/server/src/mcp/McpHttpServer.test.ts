@@ -1,6 +1,6 @@
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import { expect, it } from "@effect/vitest";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -33,7 +33,7 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadLaunchService from "../orchestration/ThreadLaunchService.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -1486,8 +1486,8 @@ it.effect(
               }),
               Layer.mock(GitManager.GitManager)({}),
               Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
-              Layer.mock(Orchestrator.OrchestratorV2)({}),
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              Layer.mock(Orchestrator.Orchestrator)({}),
+              Layer.mock(ProjectionStore.ProjectionStore)({
                 getThreadShell: (threadId) =>
                   Effect.succeed({
                     projectId: ProjectId.make(threadId.replace("thread-", "project-")),
@@ -1603,8 +1603,8 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
             }),
             Layer.mock(GitManager.GitManager)({}),
             Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
-            Layer.mock(Orchestrator.OrchestratorV2)({}),
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            Layer.mock(Orchestrator.Orchestrator)({}),
+            Layer.mock(ProjectionStore.ProjectionStore)({
               getThreadShell: () =>
                 Effect.succeed({ projectId: ProjectId.make("project-1") } as never),
             }),

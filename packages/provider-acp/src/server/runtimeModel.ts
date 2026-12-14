@@ -17,7 +17,7 @@ import {
   type AcpChangedPaths,
 } from "./clientPolicy.ts";
 import type {
-  OrchestrationV2ProviderThreadNativeMetadata,
+  OrchestrationProviderThreadNativeMetadata,
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
 } from "@t3tools/contracts";
@@ -300,7 +300,7 @@ export type AcpParsedSessionEvent =
     }
   | {
       readonly _tag: "SessionInfoUpdated";
-      readonly metadata: OrchestrationV2ProviderThreadNativeMetadata;
+      readonly metadata: OrchestrationProviderThreadNativeMetadata;
       readonly rawPayload: unknown;
     }
   | {

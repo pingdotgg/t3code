@@ -41,7 +41,7 @@ it("keeps recovery keys stable and separates new attempts, roots and provider th
 
 it.effect("allocates compact monotonic UUIDv7 event ids across contexts", () =>
   Effect.gen(function* () {
-    const ids = yield* IdAllocator.IdAllocatorV2;
+    const ids = yield* IdAllocator.IdAllocator;
     const allocate = ids.allocate.event({
       threadId: ThreadId.make("thread:z"),
       commandId: CommandId.make("command:z"),

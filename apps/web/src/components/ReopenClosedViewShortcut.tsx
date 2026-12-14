@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
-  type OrchestrationV2ThreadFamily,
+  type OrchestrationThreadFamily,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
@@ -114,7 +114,7 @@ const readThreadFamily = (ref: ScopedThreadRef) =>
     ),
   );
 
-type OwnerFamilies = ReadonlyMap<string, OrchestrationV2ThreadFamily | null>;
+type OwnerFamilies = ReadonlyMap<string, OrchestrationThreadFamily | null>;
 const familyRow = (families: OwnerFamilies, ref: ScopedThreadRef) =>
   families.get(scopedThreadKey(ref))?.threads.find((row) => row.id === ref.threadId) ?? null;
 
@@ -219,7 +219,7 @@ export function ReopenClosedViewShortcut() {
   const reopenNext = useEffectEvent(async (request: ReopenNavigation) => {
     const requested = new Set(useClosedViewStore.getState().entries.map((entry) => entry.id));
     const workflowRunIds = new Map<EnvironmentId, ReadonlySet<string> | null>();
-    const ownerFamilies = new Map<string, OrchestrationV2ThreadFamily | null>();
+    const ownerFamilies = new Map<string, OrchestrationThreadFamily | null>();
     let plan = planReopen(requested, workflowRunIds, ownerFamilies);
     while (plan.restore) {
       const restore = plan.restore;

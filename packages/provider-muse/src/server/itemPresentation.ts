@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItem, OrchestrationV2TurnItemStatus } from "@t3tools/contracts";
+import type { OrchestrationTurnItem, OrchestrationTurnItemStatus } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -22,11 +22,11 @@ const decodeWebSearchOutput = Schema.decodeUnknownOption(
 );
 
 type Fields<
-  T extends OrchestrationV2TurnItem["type"],
-  K extends keyof Extract<OrchestrationV2TurnItem, { type: T }>,
-> = Pick<Extract<OrchestrationV2TurnItem, { type: T }>, K>;
+  T extends OrchestrationTurnItem["type"],
+  K extends keyof Extract<OrchestrationTurnItem, { type: T }>,
+> = Pick<Extract<OrchestrationTurnItem, { type: T }>, K>;
 type MuseToolPresentation = {
-  readonly status: OrchestrationV2TurnItemStatus;
+  readonly status: OrchestrationTurnItemStatus;
   readonly title: string | null;
 } & (
   | Fields<"command_execution", "type" | "input" | "output" | "exitCode">
@@ -35,7 +35,7 @@ type MuseToolPresentation = {
   | Fields<"dynamic_tool", "type" | "toolName" | "input" | "output">
 );
 
-export function museItemStatus(item: MuseItem): OrchestrationV2TurnItemStatus {
+export function museItemStatus(item: MuseItem): OrchestrationTurnItemStatus {
   if (item.status === "inProgress") return "running";
   if (item.status === "cancelled") return "cancelled";
   if (

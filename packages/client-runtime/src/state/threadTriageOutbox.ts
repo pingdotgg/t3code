@@ -1,9 +1,9 @@
 import {
   CommandId,
   type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadFamily,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationShellSnapshot,
+  type OrchestrationThreadFamily,
+  type OrchestrationThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -42,7 +42,7 @@ const isTransient = (cause: Cause.Cause<unknown>) =>
  * What the user acted on: the thread's work and every triage decision with its time. A rename,
  * tag change or visit is left out, so it does not drop the queued change.
  */
-function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
+function seenState(thread: OrchestrationThreadShell, withOrder = true) {
   return JSON.stringify([
     thread.latestRunId,
     thread.status,
@@ -71,20 +71,20 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   readonly runtime: Atom.AtomRuntime<SecureRandom.SecureRandom | R, E>;
   readonly sourceSnapshotAtom: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
+  ) => Atom.Atom<OrchestrationShellSnapshot | null>;
   readonly shellStatusAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellStatus>;
   /** Returns the thread itself when the action cannot apply to it. */
   readonly apply: (
-    thread: OrchestrationV2ThreadShell,
+    thread: OrchestrationThreadShell,
     action: PendingThreadTriage["action"],
     queuedAt: DateTime.Utc,
-  ) => OrchestrationV2ThreadShell;
+  ) => OrchestrationThreadShell;
   /** Sends the action under its command id, which the server answers only once. */
   readonly send: (
     registry: AtomRegistry.AtomRegistry,
     entry: PendingThreadTriage,
   ) => Effect.Effect<unknown, SendError>;
-  readonly readFamily: AtomCommand<Target<{ threadId: ThreadId }>, OrchestrationV2ThreadFamily, RE>;
+  readonly readFamily: AtomCommand<Target<{ threadId: ThreadId }>, OrchestrationThreadFamily, RE>;
 }) {
   const entriesAtom = Atom.make<PendingThreadTriages>([]).pipe(Atom.keepAlive);
   // Storage is shared with other tabs, so memory takes each result in the order storage gave it.
@@ -138,7 +138,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     replayed.set(environmentId, new Set(entries.map((entry) => entry.commandId)));
     for (const entry of entries) {
       if (entry.environmentId !== environmentId) continue;
-      const find = (rows: OrchestrationV2ThreadFamily | null) =>
+      const find = (rows: OrchestrationThreadFamily | null) =>
         rows?.threads.find((candidate) => candidate.id === entry.threadId);
       const shell = () => registry.get(input.sourceSnapshotAtom(environmentId));
       const target = { environmentId, input: { threadId: entry.threadId } };
@@ -231,7 +231,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   const queue = Effect.fn("ThreadTriageOutbox.queue")(function* (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
-    thread: OrchestrationV2ThreadShell,
+    thread: OrchestrationThreadShell,
     action: PendingThreadTriage["action"],
     queuedAt: DateTime.Utc,
   ) {

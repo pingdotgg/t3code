@@ -1,13 +1,13 @@
 import type {
   GuestShareView,
   GuestThreadModel,
-  OrchestrationV2AppThread,
+  OrchestrationAppThread,
   ServerProvider,
 } from "@t3tools/contracts";
 
 /** The thread's model as the owner's composer labels it, from the configured providers. */
 export function guestThreadModel(
-  selection: OrchestrationV2AppThread["modelSelection"],
+  selection: OrchestrationAppThread["modelSelection"],
   providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver" | "models">>,
 ): GuestThreadModel {
   const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
@@ -22,7 +22,7 @@ export function guestThreadModel(
 
 /** The share as its guest sees it, or null before the guest has joined. */
 export function guestShareView(
-  thread: OrchestrationV2AppThread,
+  thread: OrchestrationAppThread,
   model: GuestThreadModel,
 ): GuestShareView | null {
   const share = thread.guestShare;

@@ -2,9 +2,9 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   EnvironmentId,
   EventId,
-  type OrchestrationV2StoredEvent,
-  OrchestrationV2ThreadStreamItem,
-  OrchestrationV2TurnItem,
+  type OrchestrationStoredEvent,
+  OrchestrationThreadStreamItem,
+  OrchestrationTurnItem,
   type PeerLinkThreadReadError,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
@@ -24,7 +24,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationBoundedSnapshot";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -35,7 +35,7 @@ import * as ServerHttp from "../http.ts";
 
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as LinkThreadHttp from "./linkThreadHttp.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -51,7 +51,7 @@ const input = { environmentId: box.environmentId, threadId: boxThread };
 const boxShell = { ...liveThreadShell(boxThread, { activeRunId: null }), title: "On the box" };
 const boxProjection = idleThreadProjection(boxShell);
 
-const archived = (sequence: number): OrchestrationV2StoredEvent => ({
+const archived = (sequence: number): OrchestrationStoredEvent => ({
   sequence,
   commandId: null,
   event: {
@@ -68,7 +68,7 @@ const archived = (sequence: number): OrchestrationV2StoredEvent => ({
  * completes when B's stream of them is torn down.
  */
 const serveBox = Effect.gen(function* () {
-  const live = yield* Queue.unbounded<OrchestrationV2StoredEvent, Cause.Done>();
+  const live = yield* Queue.unbounded<OrchestrationStoredEvent, Cause.Done>();
   const closed = yield* Deferred.make<void>();
   const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: (threadId) => Effect.succeed(threadId === boxThread ? boxShell : null),
@@ -116,7 +116,7 @@ const makeLaptop = Effect.gen(function* () {
 });
 
 const encodeStreamItem = Schema.encodeSync(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationThreadStreamItem)),
 );
 
 it.effect("relays a linked thread's snapshot and live items, and stops when the client does", () =>
@@ -288,7 +288,7 @@ it.effect("leaves out what a newer linked environment sends that this one cannot
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);
+const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationTurnItem);
 
 it.effect(
   "negotiates compact wire opt-ins and streams live events cleanly behind HTTP compression",
@@ -329,7 +329,7 @@ it.effect(
             },
           ],
         };
-        const live = yield* Queue.unbounded<OrchestrationV2StoredEvent, Cause.Done>();
+        const live = yield* Queue.unbounded<OrchestrationStoredEvent, Cause.Done>();
         const seenUrls = yield* Ref.make<ReadonlyArray<string>>([]);
         const recordUrls = HttpRouter.middleware(
           (httpEffect) =>
@@ -369,7 +369,7 @@ it.effect(
 
         // Default subscription without client opt-ins keeps turnItems/bodies expanded while
         // still using peer-to-peer compactIds (expanded transparently by PeerThreadRelay).
-        const defaultReceived = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const defaultReceived = yield* Queue.unbounded<OrchestrationThreadStreamItem>();
         const defaultSub = yield* a.relay.subscribe(input).pipe(
           Stream.runForEach((item) => Queue.offer(defaultReceived, item)),
           Effect.forkScoped,
@@ -382,7 +382,7 @@ it.effect(
         }
         yield* Fiber.interrupt(defaultSub);
 
-        const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const received = yield* Queue.unbounded<OrchestrationThreadStreamItem>();
         const subscription = yield* a.relay
           .subscribe({ ...input, acceptCompactTurnItems: true, acceptDedupedBodies: true })
           .pipe(

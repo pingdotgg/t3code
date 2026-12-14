@@ -4,7 +4,7 @@ import { Pressable } from "react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
-import type { EnvironmentId, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationTurnItem } from "@t3tools/contracts";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { environmentThreadDetails } from "../../state/threads";
@@ -20,7 +20,7 @@ import { WorkLogBlock, WorkLogIconSlot, WorkLogPressable } from "./work-log-layo
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
-type SubagentItem = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
+type SubagentItem = Extract<OrchestrationTurnItem, { type: "subagent" }>;
 function AgentMark({ environmentId, item }: { environmentId: EnvironmentId; item: SubagentItem }) {
   return <SubagentProviderMark provider={useSubagentProvider(environmentId, item)} size={16} />;
 }

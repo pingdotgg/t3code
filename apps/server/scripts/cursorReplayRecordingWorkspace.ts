@@ -1,4 +1,4 @@
-import { TOOL_CALL_READ_ONLY_WORKSPACE_ROOT } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
+import { TOOL_CALL_READ_ONLY_WORKSPACE_ROOT } from "../src/orchestration/testkit/fixtures/shared.ts";
 
 const SEEDED_CURSOR_REPLAY_SCENARIOS = new Set(["subagent", "tool_call_read_only", "todo_list"]);
 

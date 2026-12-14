@@ -4,8 +4,8 @@ import {
   ScheduledTask,
   OrchestrationSearchThreadsInput,
   OrchestrationThreadSearchMatch,
-  OrchestrationV2ThreadForkSourcePoint,
-  OrchestrationV2ContextTransfer,
+  OrchestrationThreadForkSourcePoint,
+  OrchestrationContextTransfer,
   TrimmedNonEmptyString,
   ModelSelection,
   RuntimeMode,
@@ -15,7 +15,7 @@ import {
   IsoDateTime,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
-  OrchestrationV2DispatchCommandResult,
+  OrchestrationDispatchCommandResult,
   ThreadGroup,
   ThreadId,
   RunId,
@@ -27,10 +27,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
-import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as ThreadSearch from "../../../orchestration/ThreadSearch.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../../../orchestration/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
@@ -53,7 +53,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
     snoozedUntil: Schema.optional(IsoDateTime),
   }),
   success: Schema.Union([
-    OrchestrationV2DispatchCommandResult,
+    OrchestrationDispatchCommandResult,
     Schema.Struct({ settlesWhenTurnEnds: Schema.Literal(true) }),
   ]),
   failure: OrchestratorMcpFailure,
@@ -69,7 +69,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   .annotate(Tool.Destructive, true);
 
 const commandTool = {
-  success: OrchestrationV2DispatchCommandResult,
+  success: OrchestrationDispatchCommandResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
@@ -125,7 +125,7 @@ const QueueTool = Tool.make("t3_queue", {
   success: Schema.Union([
     Schema.Struct({ items: Schema.Array(queueEntry), nextCursor: Schema.NullOr(NonNegativeInt) }),
     queueEntry,
-    OrchestrationV2DispatchCommandResult,
+    OrchestrationDispatchCommandResult,
   ]),
 }).annotate(Tool.Destructive, true);
 
@@ -160,7 +160,7 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
   success: Schema.Union([
     Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
     Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
-    OrchestrationV2DispatchCommandResult,
+    OrchestrationDispatchCommandResult,
   ]),
 })
   .annotate(Tool.Destructive, true)
@@ -181,7 +181,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
   }),
-  success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
+  success: Schema.Union([threadConfiguration, OrchestrationDispatchCommandResult]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
 }).annotate(Tool.Destructive, true);
 
@@ -193,7 +193,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
     action: Schema.Literals(["fork", "merge_back", "status"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
-    sourcePoint: Schema.optional(OrchestrationV2ThreadForkSourcePoint),
+    sourcePoint: Schema.optional(OrchestrationThreadForkSourcePoint),
     targetThreadId: Schema.optional(ThreadId),
     title: Schema.optional(TrimmedNonEmptyString),
   }),
@@ -202,10 +202,10 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
     Schema.Struct({
       transfers: Schema.Array(
         Schema.Struct({
-          id: OrchestrationV2ContextTransfer.fields.id,
-          sourceThreadId: OrchestrationV2ContextTransfer.fields.sourceThreadId,
-          targetThreadId: OrchestrationV2ContextTransfer.fields.targetThreadId,
-          status: OrchestrationV2ContextTransfer.fields.status,
+          id: OrchestrationContextTransfer.fields.id,
+          sourceThreadId: OrchestrationContextTransfer.fields.sourceThreadId,
+          targetThreadId: OrchestrationContextTransfer.fields.targetThreadId,
+          status: OrchestrationContextTransfer.fields.status,
         }),
       ),
     }),

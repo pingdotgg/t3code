@@ -7,10 +7,10 @@ import {
 } from "@t3tools/contracts";
 import type {
   CheckpointScopeId,
-  OrchestrationV2Checkpoint,
-  OrchestrationV2CheckpointFileTotals,
-  OrchestrationV2CheckpointScope,
-  OrchestrationV2ThreadProjection,
+  OrchestrationCheckpoint,
+  OrchestrationCheckpointFileTotals,
+  OrchestrationCheckpointScope,
+  OrchestrationThreadProjection,
   RunId,
   ThreadTurnRepositoryDiff,
   VcsStatusResult,
@@ -19,7 +19,7 @@ import type {
 import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { fileBasename, isAbsolutePath } from "@t3tools/shared/path";
 
-type ChangedFiles = OrchestrationV2Checkpoint["files"];
+type ChangedFiles = OrchestrationCheckpoint["files"];
 
 /** One tracked Git repository a thread reaches. */
 export interface ThreadRepositoryScope {
@@ -41,14 +41,14 @@ export interface ThreadRepositoryScope {
 export interface TurnRepositoryChanges extends ThreadRepositoryScope {
   /** May be a prefix of the changed files when `filesTotal` is set. */
   readonly files: ChangedFiles;
-  readonly filesTotal?: OrchestrationV2CheckpointFileTotals;
+  readonly filesTotal?: OrchestrationCheckpointFileTotals;
   /** The turn changed this repository, but nothing was recorded before it to compare with. */
   readonly baselineMissing: boolean;
 }
 
 interface ChangedFileList {
   readonly files: ChangedFiles;
-  readonly filesTotal?: OrchestrationV2CheckpointFileTotals | undefined;
+  readonly filesTotal?: OrchestrationCheckpointFileTotals | undefined;
 }
 
 /** A turn's own files plus its repositories; `ThreadCheckpointSummary` has this shape. */
@@ -61,7 +61,7 @@ export interface TurnChanges {
   readonly rootFiles: ChangedFiles;
   readonly repositories: ReadonlyArray<TurnRepositoryChanges>;
   /** Across the thread's folder and every repository. */
-  readonly totals: OrchestrationV2CheckpointFileTotals;
+  readonly totals: OrchestrationCheckpointFileTotals;
 }
 
 /** One patch of a turn diff. Its file paths are relative to `relativePath`. */
@@ -83,14 +83,14 @@ const NO_TURN_REPOSITORY_CHANGES: ReadonlyMap<
 > = new Map();
 
 export function isRepositoryCheckpointScope(
-  scope: Pick<OrchestrationV2CheckpointScope, "repositoryPath">,
+  scope: Pick<OrchestrationCheckpointScope, "repositoryPath">,
 ): boolean {
   return typeof scope.repositoryPath === "string";
 }
 
 /** Scopes whose checkpoints belong to a repository, never to the thread's own timeline. */
 export function repositoryCheckpointScopeIds(
-  scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "repositoryPath">>,
+  scopes: ReadonlyArray<Pick<OrchestrationCheckpointScope, "id" | "repositoryPath">>,
 ): ReadonlySet<CheckpointScopeId> {
   return new Set(scopes.flatMap((scope) => (isRepositoryCheckpointScope(scope) ? [scope.id] : [])));
 }
@@ -101,9 +101,9 @@ export function repositoryCheckpointScopeIds(
  * The server refuses a file rewind this does not offer.
  */
 export function rewindFileRestore(input: {
-  readonly projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">;
+  readonly projection: Pick<OrchestrationThreadProjection, "checkpoints" | "checkpointScopes">;
   readonly checkpoint:
-    | Pick<OrchestrationV2Checkpoint, "status" | "appRunOrdinal" | "conversationOnly">
+    | Pick<OrchestrationCheckpoint, "status" | "appRunOrdinal" | "conversationOnly">
     | undefined;
   readonly taskFolder: Pick<TaskFolder, "projectIsWorktree"> | null | undefined;
 }): "files" | "repositories" | null {
@@ -165,7 +165,7 @@ export function isRelativePathInsideFolder(relativePath: string, folder?: string
 }
 
 function repositoryScope(
-  scope: OrchestrationV2CheckpointScope,
+  scope: OrchestrationCheckpointScope,
   repositoryPath: string,
   threadCwd: string | undefined,
 ): ThreadRepositoryScope {
@@ -188,7 +188,7 @@ function byNameThenPath(left: ThreadRepositoryScope, right: ThreadRepositoryScop
 
 /** The repositories a thread reaches, by name and then path. */
 export function threadRepositoryScopes(
-  projection: Pick<OrchestrationV2ThreadProjection, "checkpointScopes">,
+  projection: Pick<OrchestrationThreadProjection, "checkpointScopes">,
 ): ReadonlyArray<ThreadRepositoryScope> {
   const scopes = projection.checkpointScopes;
   return scopes
@@ -209,9 +209,9 @@ export function threadRepositoryScopes(
 // Rows compare a turn's repositories by identity, so an unchanged turn keeps the same objects
 // while later turns append checkpoints.
 const changesByCheckpoint = new WeakMap<
-  OrchestrationV2Checkpoint,
+  OrchestrationCheckpoint,
   {
-    readonly scope: OrchestrationV2CheckpointScope;
+    readonly scope: OrchestrationCheckpointScope;
     readonly threadCwd: string | undefined;
     readonly changes: TurnRepositoryChanges;
   }
@@ -226,7 +226,7 @@ const turnChangesByFirst = new WeakMap<
  * entry. Unchanged runs keep their array across calls.
  */
 export function deriveTurnRepositoryChanges(
-  projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">,
+  projection: Pick<OrchestrationThreadProjection, "checkpoints" | "checkpointScopes">,
 ): ReadonlyMap<RunId, ReadonlyArray<TurnRepositoryChanges>> {
   const scopes = projection.checkpointScopes;
   if (!scopes.some(isRepositoryCheckpointScope)) return NO_TURN_REPOSITORY_CHANGES;
@@ -289,7 +289,7 @@ export function deriveTurnRepositoryChanges(
 }
 
 /** Totals for a file list that may be a prefix of what changed. */
-function changedFileTotals(list: ChangedFileList): OrchestrationV2CheckpointFileTotals {
+function changedFileTotals(list: ChangedFileList): OrchestrationCheckpointFileTotals {
   if (list.filesTotal !== undefined) return list.filesTotal;
   let additions = 0;
   let deletions = 0;
@@ -427,7 +427,7 @@ const NO_SECTIONS: ThreadRepositorySections = Object.freeze({
  * checkpoint for yet sorts last, by name.
  */
 export function threadChangedRepositories(
-  projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">,
+  projection: Pick<OrchestrationThreadProjection, "checkpoints" | "checkpointScopes">,
 ): ReadonlyArray<ThreadRepositoryScope> {
   const scopes = threadRepositoryScopes(projection);
   if (scopes.length < 2) return scopes;

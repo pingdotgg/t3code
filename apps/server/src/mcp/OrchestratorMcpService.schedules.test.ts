@@ -5,9 +5,9 @@ import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as ProviderAdapters from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as Launch from "../orchestration-v2/ThreadLaunchService.ts";
-import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderAdapters from "../orchestration/ProviderAdapterRegistry.ts";
+import * as Launch from "../orchestration/ThreadLaunchService.ts";
+import * as Threads from "../orchestration/ThreadManagementService.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -34,7 +34,7 @@ const dependencies = Layer.mergeAll(
   }),
   Layer.mock(Projects.ProjectService)({}),
   Layer.mock(Providers.ProviderRegistry)({}),
-  Layer.mock(ProviderAdapters.ProviderAdapterRegistryV2)({}),
+  Layer.mock(ProviderAdapters.ProviderAdapterRegistry)({}),
   Layer.mock(Threads.ThreadManagementService)({}),
   Layer.mock(Launch.ThreadLaunchService)({}),
   Layer.mock(Git.GitVcsDriver)({}),

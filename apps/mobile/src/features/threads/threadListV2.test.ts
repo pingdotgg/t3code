@@ -30,7 +30,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
-  OrchestrationV2ThreadShell,
+  OrchestrationThreadShell,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -54,7 +54,7 @@ import {
 } from "./threadListV2";
 
 const environmentId = EnvironmentId.make("environment-1");
-const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationV2ThreadShell);
+const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationThreadShell);
 
 function makeThread(
   input: Partial<EnvironmentThreadShell> & Pick<EnvironmentThreadShell, "id" | "title">,

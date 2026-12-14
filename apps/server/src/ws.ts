@@ -17,7 +17,7 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
-import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as Orchestrator from "./orchestration/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -62,7 +62,7 @@ import {
   type EditorId,
   type ExecutionEnvironmentCapabilities,
   type FileManagerRevealKind,
-  type OrchestrationV2Command,
+  type OrchestrationCommand,
   type GitActionProgressEvent,
   type GitManagerServiceError,
   type MessageId,
@@ -73,26 +73,26 @@ import {
   type AcpRegistrySetProviderInput,
   OrchestrationGetFullThreadDiffError,
   OrchestrationSearchThreadsError,
-  OrchestrationV2SearchThreadError,
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2ThreadProjection,
+  OrchestrationSearchThreadError,
+  type OrchestrationSearchThreadInput,
+  type OrchestrationThreadProjection,
   OrchestrationGetTurnDiffError,
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-  OrchestrationV2DispatchCommandError,
-  OrchestrationV2GetShellSnapshotError,
-  OrchestrationV2GetThreadProjectionError,
-  OrchestrationV2ThreadLaunchError,
+  OrchestrationDispatchRpcError,
+  OrchestrationGetShellSnapshotError,
+  OrchestrationGetThreadProjectionError,
+  OrchestrationThreadLaunchError,
   type OrchestrationProjectShell,
-  type OrchestrationV2GetArchivedShellSnapshotInput,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationGetArchivedShellSnapshotInput,
+  type OrchestrationShellSnapshot,
+  type OrchestrationShellStreamItem,
+  type OrchestrationThreadStreamItem,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
   type ProjectFileFailure,
@@ -148,19 +148,19 @@ import {
 import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
-import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
+import * as NativeChildWorkQuery from "./orchestration/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
-import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
-import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
-import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
+import * as ThreadManagementService from "./orchestration/ThreadManagementService.ts";
+import * as ThreadViewers from "./orchestration/ThreadViewers.ts";
+import * as CommandOutputHub from "./orchestration/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
-import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
-import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
+import * as ProviderSessionManager from "./orchestration/ProviderSessionManager.ts";
+import * as ThreadLaunchService from "./orchestration/ThreadLaunchService.ts";
+import * as ThreadMessageIntake from "./orchestration/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -189,16 +189,16 @@ import {
   skipUnchangedThreadShells,
   toShellApplicationEvent,
   type ShellApplicationEvent,
-} from "./orchestration-v2/ShellStream.ts";
-import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
+} from "./orchestration/ShellStream.ts";
+import { shellReplayFromChanges } from "./orchestration/ShellChangeLog.ts";
 import {
-  ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+  ORCHESTRATION_PROJECTION_SCHEMA_VERSION,
   ProjectionStoreThreadNotFoundError,
-} from "./orchestration-v2/ProjectionStore.ts";
+} from "./orchestration/ProjectionStore.ts";
 import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,
-} from "./orchestration-v2/ThreadLiveEventCoalescer.ts";
+} from "./orchestration/ThreadLiveEventCoalescer.ts";
 import {
   buildBoundedThreadStreamSnapshot,
   decideThreadResume,
@@ -206,12 +206,12 @@ import {
   threadReplayEncodedBytes,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
   withLiveTextDeltas,
-} from "./orchestration-v2/ThreadStream.ts";
+} from "./orchestration/ThreadStream.ts";
 import {
   buildBoundedThreadProjection,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-} from "./orchestration-v2/threadHistoryPaging.ts";
+} from "./orchestration/threadHistoryPaging.ts";
 import {
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
@@ -219,12 +219,12 @@ import {
   projectDomainEventForWire,
   projectThreadProjectionForWire,
   threadStreamEventItem,
-} from "./orchestration-v2/WireProjection.ts";
-import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
-import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
-import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
+} from "./orchestration/WireProjection.ts";
+import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationDedupedBodies";
+import * as ProjectStore from "./orchestration/ProjectStore.ts";
+import * as ThreadSearch from "./orchestration/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
-import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
+import { userFacingDispatchErrorMessage } from "./orchestration/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
@@ -269,7 +269,7 @@ import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalW
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
-import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
+import { readWorkflowScript } from "./orchestration/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
@@ -309,13 +309,13 @@ import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
-import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
+import * as ThreadIssueService from "./orchestration/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
 import { pullRequestSyncKey } from "./pullRequest/pullRequestSyncKey.ts";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
+import * as PullRequestSyncReactor from "./orchestration/PullRequestSyncReactor.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
@@ -1371,7 +1371,7 @@ function readClientOwners(
   );
 }
 
-const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
+const enrichProjectShells = Effect.fn("ws.orchestration.enrichProjectShells")(
   (projects: ReadonlyArray<OrchestrationProjectShell>) =>
     Effect.flatMap(ProjectEnrichmentService.ProjectEnrichmentService, (projectEnrichment) =>
       Effect.forEach(
@@ -1398,7 +1398,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
     ),
 );
 
-export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
+export const subscribeOrchestrationThread = Effect.fn("ws.orchestration.subscribeThread")(
   function* (input: {
     readonly threadId: ThreadId;
     readonly afterSequence?: number;
@@ -1421,7 +1421,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       input.acceptBoundedSnapshot === true && input.acceptPrunedOffWindowMessages === true;
     // Replay, snapshot, and live tail share one encoder and deduper: each must see every delivered record.
     // Compact after delta encoding: a settling item's final chunk must match its full streamed text.
-    const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>) => {
+    const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationThreadStreamItem, E, R>) => {
       const withDeltas = textDeltas ? withLiveTextDeltas(stream) : stream;
       const compacted = compactItemBodies
         ? Stream.map(withDeltas, compactThreadStreamItemForWire)
@@ -1438,7 +1438,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     yield* threadManagement.ensureLegacyTranscript(input.threadId).pipe(
       Effect.mapError(
         (cause) =>
-          new OrchestrationV2GetThreadProjectionError({
+          new OrchestrationGetThreadProjectionError({
             threadId: input.threadId,
             message: `Failed to hydrate migrated thread ${input.threadId}`,
             cause,
@@ -1457,7 +1457,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           coalesceThreadLiveStream,
           Stream.mapError(
             (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
+              new OrchestrationGetThreadProjectionError({
                 threadId: input.threadId,
                 message: `Failed while streaming orchestration V2 thread ${input.threadId}`,
                 cause,
@@ -1485,7 +1485,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           Effect.map((items) => Array.from(items)),
           Effect.mapError(
             (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
+              new OrchestrationGetThreadProjectionError({
                 threadId: input.threadId,
                 message: `Failed while replaying orchestration V2 thread ${input.threadId}`,
                 cause,
@@ -1495,7 +1495,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
 
     // The marker shares the initial chunk, so RPC sends it without waiting for an Ack.
     const initialThenLive = (
-      items: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
+      items: ReadonlyArray<OrchestrationThreadStreamItem>,
       liveAfterSequence: number,
     ) =>
       rpcInitialItems(
@@ -1504,7 +1504,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           : items,
       ).pipe(Stream.concat(eventStreamFrom(liveAfterSequence)), withLiveDedupe);
 
-    const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
+    const snapshotThenLive = Effect.fn("ws.orchestration.threadSnapshotThenLive")(function* () {
       const useBoundedSnapshot = shouldUseBoundedThreadSnapshot(input);
       const snapshot = yield* (
         useBoundedSnapshot
@@ -1523,7 +1523,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       ).pipe(
         Effect.mapError(
           (cause) =>
-            new OrchestrationV2GetThreadProjectionError({
+            new OrchestrationGetThreadProjectionError({
               threadId: input.threadId,
               message: `Failed to load orchestration V2 thread ${input.threadId}`,
               cause,
@@ -1558,7 +1558,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       const highWater = yield* applicationEvents.latestAgentSequence(input.threadId).pipe(
         Effect.mapError(
           (cause) =>
-            new OrchestrationV2GetThreadProjectionError({
+            new OrchestrationGetThreadProjectionError({
               threadId: input.threadId,
               message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
               cause,
@@ -1568,7 +1568,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       const prunedThrough = yield* applicationEvents.prunedThroughSequence.pipe(
         Effect.mapError(
           (cause) =>
-            new OrchestrationV2GetThreadProjectionError({
+            new OrchestrationGetThreadProjectionError({
               threadId: input.threadId,
               message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
               cause,
@@ -1592,7 +1592,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         .pipe(
           Effect.mapError(
             (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
+              new OrchestrationGetThreadProjectionError({
                 threadId: input.threadId,
                 message: `Failed to measure orchestration V2 thread ${input.threadId} replay`,
                 cause,
@@ -1610,7 +1610,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         const shell = yield* threadManagement.getThreadShell(input.threadId).pipe(
           Effect.mapError(
             (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
+              new OrchestrationGetThreadProjectionError({
                 threadId: input.threadId,
                 message: `Failed to locate recreated orchestration V2 thread ${input.threadId}`,
                 cause,
@@ -1628,7 +1628,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           (yield* applicationEvents.prunedThroughSequence.pipe(
             Effect.mapError(
               (cause) =>
-                new OrchestrationV2GetThreadProjectionError({
+                new OrchestrationGetThreadProjectionError({
                   threadId: input.threadId,
                   message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
                   cause,
@@ -1677,7 +1677,7 @@ const shellReads = new WeakMap<
   ShellRead
 >();
 
-export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
+export const subscribeOrchestrationShell = Effect.fn("ws.orchestration.subscribeShell")(
   function* (input: {
     readonly afterSequence?: number;
     readonly httpSnapshotFallback?: true;
@@ -1692,7 +1692,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
-    const projects = yield* ProjectStore.ProjectStoreV2;
+    const projects = yield* ProjectStore.ProjectStore;
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     let subagentThreadIds = new Set<string>();
@@ -1700,22 +1700,22 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       shouldPublishShellApplicationEvent(stored, subagentThreadIds);
 
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
-    const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
+    const loadProjectMetadataSnapshot = Effect.fn("ws.orchestration.loadProjectMetadataSnapshot")(
       function* (snapshotSequence: number) {
         const enriched = yield* enrichProjectShells(yield* projects.listShells());
         return {
           snapshot: {
-            schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+            schemaVersion: ORCHESTRATION_PROJECTION_SCHEMA_VERSION,
             snapshotSequence,
             projects: enriched.projects,
             threads: [],
             archivedThreads: [],
-          } as OrchestrationV2ShellSnapshot,
+          } as OrchestrationShellSnapshot,
           resolvedRepositoryIdentityRoots: enriched.resolvedRepositoryIdentityRoots,
         };
       },
     );
-    const loadSnapshot = Effect.fn("ws.orchestrationV2.loadShellSnapshot")(function* () {
+    const loadSnapshot = Effect.fn("ws.orchestration.loadShellSnapshot")(function* () {
       const forSubscriber = yield* loadSubscriberShellSnapshot({
         sql,
         listShellIndex: threadManagement.listActiveShellIndex(),
@@ -1737,11 +1737,11 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         snapshot: {
           ...forSubscriber.snapshot,
           projects: enriched.projects,
-        } as OrchestrationV2ShellSnapshot,
+        } as OrchestrationShellSnapshot,
         resolvedRepositoryIdentityRoots: enriched.resolvedRepositoryIdentityRoots,
       };
     });
-    const projectItem = Effect.fn("ws.orchestrationV2.projectShellItem")(function* (
+    const projectItem = Effect.fn("ws.orchestration.projectShellItem")(function* (
       stored: Extract<ShellApplicationEvent, { readonly aggregateKind: "project" }>,
     ) {
       if (stored.type === "project.deleted") {
@@ -1766,7 +1766,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       });
     });
 
-    const projectShellItems = Effect.fn("ws.orchestrationV2.projectShellItems")(function* (
+    const projectShellItems = Effect.fn("ws.orchestration.projectShellItems")(function* (
       events: ReadonlyArray<ShellApplicationEvent>,
     ) {
       const coalesced = coalesceShellApplicationEvents(events);
@@ -1858,12 +1858,12 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           }));
           return shellStreamItemFromEnrichmentRefresh({
             snapshot: {
-              schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+              schemaVersion: ORCHESTRATION_PROJECTION_SCHEMA_VERSION,
               snapshotSequence,
               projects: changedProjects,
               threads: [],
               archivedThreads: [],
-            } as OrchestrationV2ShellSnapshot,
+            } as OrchestrationShellSnapshot,
             changes: Array.from(changes),
           });
         }),
@@ -1879,7 +1879,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           })
         : Stream.empty;
     const initialSnapshotItems = (loaded: {
-      readonly snapshot: OrchestrationV2ShellSnapshot;
+      readonly snapshot: OrchestrationShellSnapshot;
       readonly resolvedRepositoryIdentityRoots: ReadonlyArray<string>;
     }) =>
       rpcInitialItems(
@@ -1889,7 +1889,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         }),
       );
     const initialEnrichmentItems = (loaded: {
-      readonly snapshot: OrchestrationV2ShellSnapshot;
+      readonly snapshot: OrchestrationShellSnapshot;
       readonly resolvedRepositoryIdentityRoots: ReadonlyArray<string>;
     }) =>
       rpcInitialItems(
@@ -1928,7 +1928,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         });
       }
 
-      const snapshotRequired: Stream.Stream<OrchestrationV2ShellStreamItem> = Stream.make({
+      const snapshotRequired: Stream.Stream<OrchestrationShellStreamItem> = Stream.make({
         kind: "snapshot-required",
       });
       const fromSnapshot =
@@ -2001,7 +2001,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     }).pipe(
       Effect.mapError(
         (cause) =>
-          new OrchestrationV2GetShellSnapshotError({
+          new OrchestrationGetShellSnapshotError({
             message: "Failed to prepare the application shell stream",
             cause,
           }),
@@ -2033,7 +2033,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     }).pipe(
       Stream.mapError(
         (cause) =>
-          new OrchestrationV2GetShellSnapshotError({
+          new OrchestrationGetShellSnapshotError({
             message: "Failed while streaming the application shell",
             cause,
           }),
@@ -2065,14 +2065,14 @@ export const layerWsRpc = (
         | DocumentText.DocumentText
       >();
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
-      const projectStore = yield* ProjectStore.ProjectStoreV2;
+      const projectStore = yield* ProjectStore.ProjectStore;
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
 
-      const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const providerSessions = yield* ProviderSessionManager.ProviderSessionManager;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -2094,7 +2094,7 @@ export const layerWsRpc = (
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
-      const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
+      const recordClientCommandAnalytics = (command: OrchestrationCommand) => {
         const usage = commandFeatureUsage(command);
         return Effect.all(
           [
@@ -2114,7 +2114,7 @@ export const layerWsRpc = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
-      const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManager;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -2133,7 +2133,7 @@ export const layerWsRpc = (
       const deviceService = yield* DeviceService.DeviceService;
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
-      const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
+      const orchestrationEngine = yield* Orchestrator.Orchestrator;
       const random = yield* SecureRandom.SecureRandom;
       // RPC client ids are only unique within one socket; terminals share viewers across sockets.
       const terminalViewerPrefix = yield* random.uuidV4();
@@ -2637,10 +2637,10 @@ export const layerWsRpc = (
           .refreshStatus(cwd)
           .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid);
 
-      const getOrchestrationV2ArchivedShellSnapshot = Effect.fn(
-        "ws.orchestrationV2.getArchivedShellSnapshot",
+      const getOrchestrationArchivedShellSnapshot = Effect.fn(
+        "ws.orchestration.getArchivedShellSnapshot",
       )(
-        function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
+        function* (input: OrchestrationGetArchivedShellSnapshotInput) {
           const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
             sql,
             readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
@@ -2659,7 +2659,7 @@ export const layerWsRpc = (
         },
         Effect.mapError(
           (cause) =>
-            new OrchestrationV2GetShellSnapshotError({
+            new OrchestrationGetShellSnapshotError({
               message: "Failed to load archived thread snapshot",
               cause,
             }),
@@ -2667,7 +2667,7 @@ export const layerWsRpc = (
       );
 
       // Rows the shell can omit, read with the same snapshot sequence the shell uses.
-      const readOmittableShellRows = Effect.fn("ws.orchestrationV2.readOmittableShellRows")(
+      const readOmittableShellRows = Effect.fn("ws.orchestration.readOmittableShellRows")(
         function* (
           options: { readonly location: "active"; readonly familyOf: ThreadId },
           message: string,
@@ -2678,9 +2678,7 @@ export const layerWsRpc = (
             listProjects: Effect.succeed([]),
             latestSequence: applicationEvents.latestApplicationSequence,
           }).pipe(
-            Effect.mapError(
-              (cause) => new OrchestrationV2GetShellSnapshotError({ message, cause }),
-            ),
+            Effect.mapError((cause) => new OrchestrationGetShellSnapshotError({ message, cause })),
           );
           return { snapshotSequence, threads: [...threads.threads, ...threads.archivedThreads] };
         },
@@ -2690,8 +2688,8 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
-      const resolveSearchThreadInput = Effect.fn("ws.orchestrationV2.resolveSearchThreadInput")(
-        function* (input: OrchestrationV2SearchThreadInput) {
+      const resolveSearchThreadInput = Effect.fn("ws.orchestration.resolveSearchThreadInput")(
+        function* (input: OrchestrationSearchThreadInput) {
           if (input.skills !== undefined) return input;
           const records = yield* threadManagement
             .getThreadRecords(input.threadId, [])
@@ -2744,7 +2742,7 @@ export const layerWsRpc = (
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
-        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
+        [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": command.commandId,
             "orchestration_v2.command_type": command.type,
@@ -2789,7 +2787,7 @@ export const layerWsRpc = (
                   Effect.mapError((cause) => {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
                     const detail = userFacingDispatchErrorMessage(cause);
-                    return new OrchestrationV2DispatchCommandError({
+                    return new OrchestrationDispatchRpcError({
                       commandId: command.commandId,
                       commandType: command.type,
                       message: detail ?? "Failed to dispatch orchestration V2 command",
@@ -2800,25 +2798,25 @@ export const layerWsRpc = (
                 ),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
-        [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
+        [ORCHESTRATION_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
+        [ORCHESTRATION_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread(input),
-        [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
+        [ORCHESTRATION_WS_METHODS.getWorkflowScript]: (input) =>
           readWorkflowScript({ scriptPath: input.scriptPath }),
-        [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
+        [ORCHESTRATION_WS_METHODS.getNativeChildWork]: (input) =>
           nativeChildWork.getNativeChildWork(input),
-        [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input) =>
+        [ORCHESTRATION_WS_METHODS.getTurnItem]: (input) =>
           threadManagement.getTurnItem(input).pipe(
             Effect.mapError(
               (cause) =>
-                new OrchestrationV2GetThreadProjectionError({
+                new OrchestrationGetThreadProjectionError({
                   threadId: input.threadId,
                   message: "Failed to load turn item",
                   cause,
                 }),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.getTurnDiff]: (input) =>
+        [ORCHESTRATION_WS_METHODS.getTurnDiff]: (input) =>
           checkpointDiffQuery.getTurnDiff(input).pipe(
             Effect.mapError(
               (cause) =>
@@ -2828,7 +2826,7 @@ export const layerWsRpc = (
                 }),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff]: (input) =>
+        [ORCHESTRATION_WS_METHODS.getFullThreadDiff]: (input) =>
           checkpointDiffQuery.getFullThreadDiff(input).pipe(
             Effect.mapError(
               (cause) =>
@@ -2838,18 +2836,18 @@ export const layerWsRpc = (
                 }),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.searchThread]: (input) =>
+        [ORCHESTRATION_WS_METHODS.searchThread]: (input) =>
           resolveSearchThreadInput(input).pipe(
             Effect.flatMap((resolved) => threadManagement.searchThread(resolved)),
-            Effect.mapError((cause) => new OrchestrationV2SearchThreadError({ cause })),
+            Effect.mapError((cause) => new OrchestrationSearchThreadError({ cause })),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.searchThreadStream]: (input) =>
+        [ORCHESTRATION_WS_METHODS.searchThreadStream]: (input) =>
           Stream.unwrap(
             resolveSearchThreadInput(input).pipe(
               Effect.map((resolved) => threadManagement.searchThreadStream(resolved)),
             ),
-          ).pipe(Stream.mapError((cause) => new OrchestrationV2SearchThreadError({ cause }))),
-        [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input) =>
+          ).pipe(Stream.mapError((cause) => new OrchestrationSearchThreadError({ cause }))),
+        [ORCHESTRATION_WS_METHODS.searchThreads]: (input) =>
           ThreadSearch.searchThreadsWithOlderSettledRows({
             request: input,
             search: threadSearch.search,
@@ -2867,9 +2865,9 @@ export const layerWsRpc = (
                 }),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (input) =>
-          getOrchestrationV2ArchivedShellSnapshot(input),
-        [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>
+        [ORCHESTRATION_WS_METHODS.getArchivedShellSnapshot]: (input) =>
+          getOrchestrationArchivedShellSnapshot(input),
+        [ORCHESTRATION_WS_METHODS.getThreadFamily]: (input) =>
           readOmittableShellRows(
             { location: "active", familyOf: input.threadId },
             "Failed to load the thread family",
@@ -2880,27 +2878,27 @@ export const layerWsRpc = (
               ...(input.compactIds === true ? { idTable: true as const } : {}),
             })),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>
+        [ORCHESTRATION_WS_METHODS.getThreadLinkMetadata]: (input) =>
           threadManagement.getThreadLinkMetadata(input.threadIds).pipe(
             Effect.mapError(
               (cause) =>
-                new OrchestrationV2GetShellSnapshotError({
+                new OrchestrationGetShellSnapshotError({
                   message: "Failed to load thread link metadata",
                   cause,
                 }),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.getThreadTitles]: (input) =>
+        [ORCHESTRATION_WS_METHODS.getThreadTitles]: (input) =>
           threadManagement.getThreadTitles(input.threadIds).pipe(
             Effect.mapError(
               (cause) =>
-                new OrchestrationV2GetShellSnapshotError({
+                new OrchestrationGetShellSnapshotError({
                   message: "Failed to load thread titles",
                   cause,
                 }),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: (input) =>
+        [ORCHESTRATION_WS_METHODS.getOlderSettledThreads]: (input) =>
           loadOlderSettledThreadsPage({
             sql,
             listThreads: threadManagement.listOlderSettledThreads(input),
@@ -2915,30 +2913,30 @@ export const layerWsRpc = (
             })),
             Effect.mapError(
               (cause) =>
-                new OrchestrationV2GetShellSnapshotError({
+                new OrchestrationGetShellSnapshotError({
                   message: "Failed to load older settled threads",
                   cause,
                 }),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: (input) =>
+        [ORCHESTRATION_WS_METHODS.getWorktreeThreadIds]: (input) =>
           taskFolders.worktreeThreadIds(input.worktreePath).pipe(
             Effect.map((threadIds) => ({ threadIds })),
             Effect.mapError(
               (cause) =>
-                new OrchestrationV2GetShellSnapshotError({
+                new OrchestrationGetShellSnapshotError({
                   message: "Failed to load the worktree's threads",
                   cause,
                 }),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) => {
+        [ORCHESTRATION_WS_METHODS.getThreadProjection]: (input) => {
           const pruneOffWindowMessages = input.acceptPrunedOffWindowMessages === true;
           const omitCheckpointFiles = input.omitCheckpointFiles === true;
           const sliceProjection = (
-            records: Pick<OrchestrationV2ThreadProjection, "thread"> &
-              Partial<OrchestrationV2ThreadProjection>,
-          ): OrchestrationV2ThreadProjection => {
+            records: Pick<OrchestrationThreadProjection, "thread"> &
+              Partial<OrchestrationThreadProjection>,
+          ): OrchestrationThreadProjection => {
             const requested = new Set(input.fields);
             const rawSubagents = requested.has("subagents") ? (records.subagents ?? []) : [];
             return {
@@ -3032,7 +3030,7 @@ export const layerWsRpc = (
               ).pipe(
                 Effect.mapError(
                   (cause) =>
-                    new OrchestrationV2GetThreadProjectionError({
+                    new OrchestrationGetThreadProjectionError({
                       threadId: input.threadId,
                       message: `Failed to load orchestration V2 thread ${input.threadId}`,
                       cause,
@@ -3042,7 +3040,7 @@ export const layerWsRpc = (
             ),
           );
         },
-        [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input) =>
+        [ORCHESTRATION_WS_METHODS.launchThread]: (input) =>
           Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": input.commandId,
             "orchestration_v2.project_id": input.projectId,
@@ -3124,14 +3122,14 @@ export const layerWsRpc = (
                   })),
                   Effect.catchTags({
                     AttachmentClaimError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                      new OrchestrationThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: cause.message,
                         cause,
                       }),
                     ThreadLaunchError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                      new OrchestrationThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: "Failed to launch thread",
@@ -3141,63 +3139,63 @@ export const layerWsRpc = (
                           : {}),
                       }),
                     ServerRuntimeStartupError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                      new OrchestrationThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: "Failed to launch thread",
                         cause,
                       }),
                     ThreadManagementProviderInstanceDisabledError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                      new OrchestrationThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: cause.message,
                         cause,
                       }),
                     ThreadLaunchBaseRefError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                      new OrchestrationThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: cause.message,
                         cause,
                       }),
                     ThreadLaunchBaseRefRequiredError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                      new OrchestrationThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: cause.message,
                         cause,
                       }),
                     ThreadLaunchBranchExistsError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                      new OrchestrationThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: cause.message,
                         cause,
                       }),
                     ThreadLaunchBranchConflictError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                      new OrchestrationThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: cause.message,
                         cause,
                       }),
                     ThreadLaunchNotRepositoryError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                      new OrchestrationThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: cause.message,
                         cause,
                       }),
                     ThreadLaunchRepositoryUnusableError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                      new OrchestrationThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: cause.message,
                         cause,
                       }),
                     TaskFolderError: (cause) =>
-                      new OrchestrationV2ThreadLaunchError({
+                      new OrchestrationThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         message: cause.message,
@@ -3207,22 +3205,22 @@ export const layerWsRpc = (
                 ),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
-          Stream.unwrap(subscribeOrchestrationV2Shell(input)),
-        [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
+        [ORCHESTRATION_WS_METHODS.subscribeShell]: (input) =>
+          Stream.unwrap(subscribeOrchestrationShell(input)),
+        [ORCHESTRATION_WS_METHODS.subscribeThread]: (input) =>
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadViewers.view(input.threadId)),
-              Effect.andThen(subscribeOrchestrationV2Thread(input)),
+              Effect.andThen(subscribeOrchestrationThread(input)),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
+        [ORCHESTRATION_WS_METHODS.subscribeCommandOutput]: (input) =>
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.as(commandOutputHub.subscribe(input)),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
+        [ORCHESTRATION_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
@@ -3563,7 +3561,7 @@ export const layerWsRpc = (
                   cause: "No provider session has run in this thread yet.",
                 });
               }
-              const runtime = Option.getOrNull(yield* providerSessionsV2.get(providerSessionId));
+              const runtime = Option.getOrNull(yield* providerSessions.get(providerSessionId));
               if (runtime === null) {
                 return yield* new ProviderUploadFeedbackError({
                   threadId: input.threadId,
@@ -4286,7 +4284,7 @@ export const layerWsRpc = (
                         result,
                         commandId: serverCommandId("pr-created-link"),
                       }).pipe(
-                        Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
+                        Effect.provideService(Orchestrator.Orchestrator, orchestrationEngine),
                         Effect.provideService(ProjectService.ProjectService, projectService),
                         Effect.provideService(
                           RepositoryIdentityResolver.RepositoryIdentityResolver,
@@ -4296,8 +4294,8 @@ export const layerWsRpc = (
                   ).pipe(
                     Effect.andThen(
                       refreshPushedPullRequests(input, result).pipe(
-                        Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
-                        Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
+                        Effect.provideService(Orchestrator.Orchestrator, orchestrationEngine),
+                        Effect.provideService(ProjectStore.ProjectStore, projectStore),
                         Effect.provideService(PullRequestService.PullRequestService, pullRequests),
                       ),
                     ),

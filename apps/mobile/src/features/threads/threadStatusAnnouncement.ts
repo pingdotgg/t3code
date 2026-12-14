@@ -1,5 +1,5 @@
 import type { ThreadActivitySnapshot } from "@t3tools/client-runtime/state/thread-activity-announcement";
-import type { RunId, OrchestrationV2RunStatus } from "@t3tools/contracts";
+import type { RunId, OrchestrationRunStatus } from "@t3tools/contracts";
 
 export interface ThreadActivityInput {
   readonly approvalRequestId: string | null;
@@ -8,7 +8,7 @@ export interface ThreadActivityInput {
   readonly shellRequestId: string | null;
   readonly shellPendingUserInput: boolean;
   readonly working: boolean;
-  readonly run: { readonly runId: RunId; readonly status: OrchestrationV2RunStatus } | null;
+  readonly run: { readonly runId: RunId; readonly status: OrchestrationRunStatus } | null;
 }
 
 export interface ThreadActivityMemory {

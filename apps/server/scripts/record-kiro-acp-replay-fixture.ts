@@ -26,12 +26,12 @@ import { KIRO_PROVIDER, makeKiroAdapter } from "@t3tools/provider-kiro/testing";
 import { ACP_PROTOCOL } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
-import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
-import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
-import { materializeFixtureInput } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
-import { runOrchestratorV2Scenario } from "../src/orchestration-v2/testkit/OrchestratorScenario.ts";
-import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderAdapterRegistry from "../src/orchestration/ProviderAdapterRegistry.ts";
+import { provideDeterministicTestRuntime } from "../src/orchestration/testkit/DeterministicRuntime.ts";
+import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration/testkit/fixtures/index.ts";
+import { materializeFixtureInput } from "../src/orchestration/testkit/fixtures/shared.ts";
+import { runOrchestratorScenario } from "../src/orchestration/testkit/OrchestratorScenario.ts";
+import * as ProviderReplayHarness from "../src/orchestration/testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { makeKiroAcpRuntime } from "@t3tools/provider-kiro/testing";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -525,7 +525,7 @@ const recordScenario = Effect.fn("recordKiroScenario")(function* (fixtureName: s
     Effect.asVoid,
     Effect.provideService(Clock.Clock, wallClock),
   );
-  const result = yield* runOrchestratorV2Scenario(scenario, { afterSteps: waitForKiroIdle }).pipe(
+  const result = yield* runOrchestratorScenario(scenario, { afterSteps: waitForKiroIdle }).pipe(
     Effect.provide(
       ProviderReplayHarness.layerWithRegistry(scenario, layerRegistry, {
         settings: ProviderReplayHarness.enabledInstanceSettings(variant),

@@ -1,6 +1,6 @@
 import {
   EnvironmentId,
-  type OrchestrationV2ArchivedShellSnapshot,
+  type OrchestrationArchivedShellSnapshot,
   type ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -11,28 +11,28 @@ import {
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
 } from "./archivedThreads.ts";
-import { v2Project, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { fixtureProject, fixtureThreadShell } from "./orchestrationTestFixtures.ts";
 
 describe("archived delegated tasks follow their parent on another machine", () => {
   const parentEnvironmentId = EnvironmentId.make("env-parent");
   const taskEnvironmentId = EnvironmentId.make("env-task");
   const parentId = ThreadId.make("thread-parent");
   const page = (
-    threads: OrchestrationV2ArchivedShellSnapshot["threads"],
-  ): OrchestrationV2ArchivedShellSnapshot => ({
+    threads: OrchestrationArchivedShellSnapshot["threads"],
+  ): OrchestrationArchivedShellSnapshot => ({
     schemaVersion: 1,
     snapshotSequence: 1,
-    projects: [v2Project],
+    projects: [fixtureProject],
     threads,
   });
   const taskPage = page([
     {
-      ...v2ThreadShell,
+      ...fixtureThreadShell,
       id: ThreadId.make("thread-task"),
       delegatedFrom: { environmentId: parentEnvironmentId, threadId: parentId, title: "p" },
     },
   ]);
-  const archivedTaggedParent = page([{ ...v2ThreadShell, id: parentId, tags: ["private"] }]);
+  const archivedTaggedParent = page([{ ...fixtureThreadShell, id: parentId, tags: ["private"] }]);
 
   it.each([
     { name: "archived tagged parent", parentPage: archivedTaggedParent, live: false, tasks: 0 },
@@ -53,7 +53,7 @@ describe("archived delegated tasks follow their parent on another machine", () =
           environmentId === taskEnvironmentId
             ? AsyncResult.success(taskPage)
             : parentPage === null || parentPage === undefined
-              ? AsyncResult.initial<OrchestrationV2ArchivedShellSnapshot, Error>(true)
+              ? AsyncResult.initial<OrchestrationArchivedShellSnapshot, Error>(true)
               : AsyncResult.success(parentPage),
         ),
       hiddenThreadTagsAtom: (environmentId) =>
@@ -87,13 +87,13 @@ it("drops a thread another client unarchived, keeping one with the same id on an
   const snapshotsAtom = createArchivedThreadSnapshotsAtomFamily<Error>({
     getSnapshotAtom: () =>
       Atom.make(
-        AsyncResult.success<OrchestrationV2ArchivedShellSnapshot>({
+        AsyncResult.success<OrchestrationArchivedShellSnapshot>({
           schemaVersion: 1,
           snapshotSequence: 1,
-          projects: [v2Project],
+          projects: [fixtureProject],
           threads: [
-            { ...v2ThreadShell, id: unarchivedId },
-            { ...v2ThreadShell, id: archivedId },
+            { ...fixtureThreadShell, id: unarchivedId },
+            { ...fixtureThreadShell, id: archivedId },
           ],
         }),
       ),

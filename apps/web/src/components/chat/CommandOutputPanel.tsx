@@ -34,7 +34,7 @@ export function CommandOutputPanel(props: {
   const { data, error } = useEnvironmentQuery<CommandOutputView, unknown>(
     props.source
       ? props.source(input)
-      : orchestrationEnvironment.v2.commandOutput({ environmentId: props.environmentId, input }),
+      : orchestrationEnvironment.commandOutput({ environmentId: props.environmentId, input }),
   );
   const scrollRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);

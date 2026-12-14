@@ -1,6 +1,6 @@
 import * as NodeOS from "node:os";
 
-import { CODEX_THREAD_CONFIG } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import { CODEX_THREAD_CONFIG } from "../src/orchestration/Adapters/CodexAdapter.ts";
 import {
   revertCodexThread,
   revertCodexThreadAfterTurn,
@@ -56,7 +56,7 @@ import {
   COMMAND_OUTPUT_STREAMING_PROMPT,
   TURN_INTERRUPT_PROMPT,
   WEB_SEARCH_PROMPT,
-} from "../src/orchestration-v2/testkit/fixtures/shared.ts";
+} from "../src/orchestration/testkit/fixtures/shared.ts";
 import { codexReplayRecordingOutputRecords } from "./codexReplayRecordingRecords.ts";
 import { makeReplayRecorderDeferredRegistry } from "./replayRecorderDeferredRegistry.ts";
 
@@ -189,7 +189,7 @@ function readArgValues(name: string): ReadonlyArray<string> {
 
 function defaultTranscriptUrl(scenario: ReplayScenario): URL {
   return new URL(
-    `../src/orchestration-v2/testkit/fixtures/${scenario.name}/codex_transcript.ndjson`,
+    `../src/orchestration/testkit/fixtures/${scenario.name}/codex_transcript.ndjson`,
     import.meta.url,
   );
 }

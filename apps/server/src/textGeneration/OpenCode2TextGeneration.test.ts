@@ -11,7 +11,7 @@ import { TestClock } from "effect/testing";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import * as OpenCode2AdapterTestkit from "../orchestration-v2/Adapters/OpenCode2Adapter.testkit.ts";
+import * as OpenCode2AdapterTestkit from "../orchestration/Adapters/OpenCode2Adapter.testkit.ts";
 import * as OpenCode2Server from "@t3tools/provider-opencode/server/v2/OpenCode2Server";
 import * as OpenCode2TextGeneration from "@t3tools/provider-opencode/server/v2/textGeneration";
 import { OPENCODE2_TITLE_GENERATION } from "./OpenCode2TextGeneration.fixture.ts";

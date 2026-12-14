@@ -3,7 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as ThreadViewers from "../orchestration/ThreadViewers.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -28,14 +28,14 @@ import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
-} from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
-import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
-import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import { ThreadIssueService } from "../orchestration-v2/ThreadIssueService.ts";
-import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
-import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
-import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
-import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
+} from "../orchestration/Adapters/ClaudeAdapter.ts";
+import { Orchestrator } from "../orchestration/Orchestrator.ts";
+import { ProviderAdapterRegistry } from "../orchestration/ProviderAdapterRegistry.ts";
+import { ThreadIssueService } from "../orchestration/ThreadIssueService.ts";
+import { ThreadLaunchService } from "../orchestration/ThreadLaunchService.ts";
+import { ThreadImportService } from "../orchestration/ThreadImportService.ts";
+import { ThreadManagementService } from "../orchestration/ThreadManagementService.ts";
+import { ThreadSearch } from "../orchestration/ThreadSearch.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -81,7 +81,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(McpProviderSessions)({}),
   ThreadViewers.layer,
-  Layer.mock(OrchestratorV2)({}),
+  Layer.mock(Orchestrator)({}),
   Layer.mock(PeerForwarding)({}),
   Layer.mock(PeerLinkRequests)({}),
   Layer.mock(PeerLinks)({}),
@@ -92,7 +92,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ProjectCloneTracker)({}),
   Layer.mock(ProjectService)({}),
   Layer.mock(ProjectSetupScriptRunner)({}),
-  Layer.mock(ProviderAdapterRegistryV2)({}),
+  Layer.mock(ProviderAdapterRegistry)({}),
   Layer.mock(ProviderRegistry)({}),
   Layer.mock(PullRequestReviewGuideService)({}),
   Layer.mock(PullRequestService)({}),

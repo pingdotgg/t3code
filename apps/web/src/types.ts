@@ -4,16 +4,16 @@ import type {
   ChatImageAttachment as ContractChatImageAttachment,
   ChatUnknownAttachment as ContractChatUnknownAttachment,
   MessageId,
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2PlanArtifact,
-  OrchestrationV2UserMessageInputIntent,
+  OrchestrationActor,
+  OrchestrationCreationSource,
+  OrchestrationPlanArtifact,
+  OrchestrationUserMessageInputIntent,
   PlanId,
   ProjectScript as ContractProjectScript,
   ProviderInteractionMode,
   RunId,
   RuntimeMode,
-  OrchestrationV2LinkedSender,
+  OrchestrationLinkedSender,
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -80,22 +80,22 @@ export interface ChatMessage {
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
-  readonly createdBy?: OrchestrationV2Actor;
-  readonly creationSource?: OrchestrationV2CreationSource;
+  readonly createdBy?: OrchestrationActor;
+  readonly creationSource?: OrchestrationCreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
-  readonly linkedSender?: OrchestrationV2LinkedSender;
-  readonly idleCompaction?: import("@t3tools/contracts").OrchestrationV2IdleCompaction;
+  readonly linkedSender?: OrchestrationLinkedSender;
+  readonly idleCompaction?: import("@t3tools/contracts").OrchestrationIdleCompaction;
   readonly createdAt: string;
   readonly updatedAt: string;
-  readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
+  readonly inputIntent?: OrchestrationUserMessageInputIntent | undefined;
 }
 
 export interface ProposedPlan {
   readonly id: PlanId;
   readonly runId: RunId | null;
   readonly planMarkdown: string;
-  readonly status: OrchestrationV2PlanArtifact["status"];
+  readonly status: OrchestrationPlanArtifact["status"];
   readonly createdAt: string;
   readonly updatedAt: string;
 }

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
+import type { OrchestrationThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
 import { isRepositoryCheckpointScope } from "@t3tools/client-runtime/state/thread-repositories";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { Atom } from "effect/reactivity";
@@ -15,8 +15,8 @@ const EMPTY_RETENTION = Atom.make(undefined);
 export function FileMetadataThreadProvider(props: {
   threadRef: ScopedThreadRef | null;
   cwd: string | undefined;
-  checkpoints: OrchestrationV2ThreadProjection["checkpoints"] | undefined;
-  checkpointScopes: OrchestrationV2ThreadProjection["checkpointScopes"] | undefined;
+  checkpoints: OrchestrationThreadProjection["checkpoints"] | undefined;
+  checkpointScopes: OrchestrationThreadProjection["checkpointScopes"] | undefined;
   children?: ReactNode;
 }) {
   const { threadRef, cwd, checkpoints, checkpointScopes, children } = props;
@@ -28,7 +28,7 @@ export function FileMetadataThreadProvider(props: {
     environmentId: ScopedThreadRef["environmentId"];
     threadId: ScopedThreadRef["threadId"];
     cwd: string;
-    checkpoints: OrchestrationV2ThreadProjection["checkpoints"];
+    checkpoints: OrchestrationThreadProjection["checkpoints"];
   } | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates the server file metadata cache for files whose checkpoints changed
@@ -54,7 +54,7 @@ export function FileMetadataThreadProvider(props: {
       ),
     );
     const paths = new Set<string>();
-    const add = (checkpoint: OrchestrationV2ThreadProjection["checkpoints"][number]) => {
+    const add = (checkpoint: OrchestrationThreadProjection["checkpoints"][number]) => {
       const root = repositoryCwdByScope.get(checkpoint.scopeId) ?? cwd;
       for (const file of checkpoint.files) paths.add(resolveWorkspaceFilePath(file.path, root));
     };

@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
-  type OrchestrationV2RuntimeRequest,
+  type OrchestrationRuntimeRequest,
   type ProviderApprovalDecision,
   type ProviderDriverKind,
   ProviderTurnId,
@@ -52,13 +52,13 @@ export interface InterruptibleFixture extends ContractFixture {
 
 export interface RuntimeRequestFixture extends ContractFixture {
   /** Response to send when the pending runtime request arrives. Defaults to `{ decision: "accept" }`. */
-  readonly responseFor?: (request: OrchestrationV2RuntimeRequest) => {
+  readonly responseFor?: (request: OrchestrationRuntimeRequest) => {
     readonly decision?: ProviderApprovalDecision;
     readonly feedback?: string;
     readonly answers?: ProviderUserInputAnswers;
   };
   /** Optional assertion run after the turn settles to verify the provider received the exact response. */
-  readonly assertResponse?: (request: OrchestrationV2RuntimeRequest) => Effect.Effect<void>;
+  readonly assertResponse?: (request: OrchestrationRuntimeRequest) => Effect.Effect<void>;
 }
 
 export interface CrashFixture extends ContractFixture {

@@ -4,7 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationThreadProjection,
   type Project,
   ProjectId,
   ProviderInstanceId,
@@ -26,8 +26,8 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import {
   OrchestratorDispatchError,
   OrchestratorProjectionError,
-} from "../orchestration-v2/Orchestrator.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+} from "../orchestration/Orchestrator.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -57,14 +57,14 @@ const makeScope = (
 });
 
 interface ThreadFixture {
-  readonly linkOrigin?: OrchestrationV2ThreadProjection["thread"]["linkOrigin"];
+  readonly linkOrigin?: OrchestrationThreadProjection["thread"]["linkOrigin"];
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
   readonly archivedAt?: string | null;
   readonly deletedAt?: string | null;
 }
 
-const makeProjection = (overrides: ThreadFixture = {}): OrchestrationV2ThreadProjection =>
+const makeProjection = (overrides: ThreadFixture = {}): OrchestrationThreadProjection =>
   ({
     thread: {
       id: threadId,
@@ -78,7 +78,7 @@ const makeProjection = (overrides: ThreadFixture = {}): OrchestrationV2ThreadPro
       deletedAt: null,
       ...overrides,
     },
-  }) as OrchestrationV2ThreadProjection;
+  }) as OrchestrationThreadProjection;
 
 const project: Project = {
   id: projectId,

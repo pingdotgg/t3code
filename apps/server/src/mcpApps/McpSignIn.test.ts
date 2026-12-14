@@ -17,9 +17,9 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProviderSessionManager from "../orchestration/ProviderSessionManager.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSignIn from "./McpSignIn.ts";
 
@@ -102,7 +102,7 @@ const harness = (options: {
       }),
     ),
     Layer.provide(
-      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      Layer.mock(ProjectionStore.ProjectionStore)({
         getThreadShell: () =>
           Effect.succeed({ projectId: null, toolOverrides: undefined } as never),
         getThreadRecords: () =>
@@ -120,7 +120,7 @@ const harness = (options: {
       }),
     ),
     Layer.provide(
-      Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+      Layer.mock(ProviderSessionManager.ProviderSessionManager)({
         get: () =>
           Effect.succeedSome({
             mcpSignIn: {
@@ -351,7 +351,7 @@ const toolsHarness = (
       }),
     ),
     Layer.provide(
-      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      Layer.mock(ProjectionStore.ProjectionStore)({
         getThreadShell: () =>
           Effect.succeed({ projectId: null, toolOverrides: undefined } as never),
         getThreadRecords: () =>
@@ -369,7 +369,7 @@ const toolsHarness = (
       }),
     ),
     Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
-    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManager)({})),
   );
   return { calls, signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)) };
 };

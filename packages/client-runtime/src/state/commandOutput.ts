@@ -1,4 +1,4 @@
-import type { OrchestrationV2CommandOutputFrame } from "@t3tools/contracts";
+import type { OrchestrationCommandOutputFrame } from "@t3tools/contracts";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
@@ -24,7 +24,7 @@ export const EMPTY_COMMAND_OUTPUT: CommandOutputView = {
  */
 export function applyCommandOutputFrame(
   view: CommandOutputView,
-  frame: OrchestrationV2CommandOutputFrame,
+  frame: OrchestrationCommandOutputFrame,
 ): CommandOutputView {
   const base = frame.kind === "replace" ? EMPTY_TERMINAL_OUTPUT : view.output;
   return {

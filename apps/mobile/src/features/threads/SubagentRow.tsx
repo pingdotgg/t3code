@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationSubagent } from "@t3tools/contracts";
 import { msg, T, useMessages, Var } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
@@ -20,7 +20,7 @@ import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 
 type SubagentRowSubagent = Pick<
-  OrchestrationV2Subagent,
+  OrchestrationSubagent,
   | "threadId"
   | "childThreadId"
   | "model"
@@ -33,7 +33,7 @@ type SubagentRowSubagent = Pick<
   | "result"
   | "remoteChild"
 > & {
-  readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
+  readonly driver?: OrchestrationSubagent["driver"] | undefined;
 };
 
 export function SubagentRow(props: {

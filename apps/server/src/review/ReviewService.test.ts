@@ -7,7 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ProjectId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -51,11 +51,11 @@ function layer(input: {
       ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
     ),
     Layer.provide(
-      Layer.mock(ProjectStore.ProjectStoreV2)({
+      Layer.mock(ProjectStore.ProjectStore)({
         listShells: () =>
           projectRoots === "unavailable"
             ? Effect.fail(
-                new ProjectStore.ProjectStoreV2Error({ operation: "list", cause: "offline" }),
+                new ProjectStore.ProjectStoreError({ operation: "list", cause: "offline" }),
               )
             : Effect.succeed(
                 projectRoots.map((workspaceRoot, index) => ({

@@ -72,8 +72,8 @@ import type {
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -663,8 +663,8 @@ function makeManager(input?: {
   };
   seed?: Effect.Effect<
     void,
-    ProjectionStore.ProjectionStoreV2Error | ProjectStore.ProjectStoreV2Error,
-    ProjectionStore.ProjectionStoreV2 | ProjectStore.ProjectStoreV2
+    ProjectionStore.ProjectionStoreError | ProjectStore.ProjectStoreError,
+    ProjectionStore.ProjectionStore | ProjectStore.ProjectStore
   >;
 }) {
   const { service: fakeProvider, calls: providerCalls } = createFakeSourceControlProvider(
@@ -3112,7 +3112,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           },
         },
         seed: Effect.gen(function* () {
-          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const store = yield* ProjectionStore.ProjectionStore;
           const completedRun = run(1, "completed");
           const abandonedRun = run(2, "rolled_back");
           yield* store.apply({
@@ -3265,7 +3265,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       readonly status?: "rolled_back";
     }>;
   }) {
-    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const store = yield* ProjectionStore.ProjectionStore;
     const { threadId } = input;
     const createdAt = DateTime.makeUnsafe("2026-09-27T00:00:00.000Z");
     const modelSelection = input.runs[0]!.modelSelection;
@@ -3369,11 +3369,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   const createPrPrompt = Effect.fnUntraced(function* (
     seed: (
       worktreePath: string,
-    ) => Effect.Effect<
-      void,
-      ProjectionStore.ProjectionStoreV2Error,
-      ProjectionStore.ProjectionStoreV2
-    >,
+    ) => Effect.Effect<void, ProjectionStore.ProjectionStoreError, ProjectionStore.ProjectionStore>,
     threadId: ThreadId,
   ) {
     const repoDir = yield* makeTempDir("t3code-git-manager-");

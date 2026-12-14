@@ -1,17 +1,17 @@
 import type {
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
+  OrchestrationConversationMessage,
+  OrchestrationProjectedTurnItem,
+  OrchestrationSubagent,
+  OrchestrationThreadHistoryPage,
+  OrchestrationThreadProjection,
+  OrchestrationTurnItem,
 } from "@t3tools/contracts";
-import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
+import { isOrchestrationTurnItemVisible } from "@t3tools/shared/orchestrationTimeline";
 import * as DateTime from "effect/DateTime";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
-export type ThreadHistoryRow = OrchestrationV2ProjectedTurnItem & {
+export type ThreadHistoryRow = OrchestrationProjectedTurnItem & {
   /** The disclosure still owns its loaded rows after the last page clears the cursor. */
   readonly workAnchorId?: string;
 };
@@ -40,7 +40,7 @@ export type ThreadHistoryMeta = {
 };
 
 export function oldestHistorySeam(
-  items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  items: ReadonlyArray<OrchestrationProjectedTurnItem>,
 ): ThreadHistoryGapSeam | undefined {
   const first = items.find((row) => row.item.type !== "run_interrupt_request");
   return first && { seamItemId: first.sourceItemId, ordinal: first.item.ordinal };
@@ -72,24 +72,24 @@ export function clearActiveHistoryLoading(
   return { ...history, loading: false };
 }
 
-function projectedItemKey(row: OrchestrationV2ProjectedTurnItem): string {
+function projectedItemKey(row: OrchestrationProjectedTurnItem): string {
   return `${row.sourceThreadId}:${row.sourceItemId}`;
 }
 
 function renumberVisible(
-  rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-): OrchestrationV2ProjectedTurnItem[] {
+  rows: ReadonlyArray<OrchestrationProjectedTurnItem>,
+): OrchestrationProjectedTurnItem[] {
   return rows.map((row, position) => (row.position === position ? row : { ...row, position }));
 }
 
 // A page that can land between rows the timeline holds goes where its ordinals say.
 function placeByOrdinal(
-  current: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-  page: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-): OrchestrationV2ProjectedTurnItem[] {
+  current: ReadonlyArray<OrchestrationProjectedTurnItem>,
+  page: ReadonlyArray<OrchestrationProjectedTurnItem>,
+): OrchestrationProjectedTurnItem[] {
   const held = new Set(current.map(projectedItemKey));
   const fresh = page.filter((row) => !held.has(projectedItemKey(row)));
-  const merged: OrchestrationV2ProjectedTurnItem[] = [];
+  const merged: OrchestrationProjectedTurnItem[] = [];
   let next = 0;
   for (const row of current) {
     while (next < fresh.length && fresh[next]!.item.ordinal < row.item.ordinal)
@@ -104,13 +104,13 @@ function placeByOrdinal(
 // visible row are older than the page start and new page rows sit just
 // before the next row both lists share.
 function interleavePage(
-  current: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-  page: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  current: ReadonlyArray<OrchestrationProjectedTurnItem>,
+  page: ReadonlyArray<OrchestrationProjectedTurnItem>,
   pageKeys: ReadonlySet<string>,
-): OrchestrationV2ProjectedTurnItem[] {
+): OrchestrationProjectedTurnItem[] {
   const currentIndex = new Map(current.map((row, index) => [projectedItemKey(row), index]));
-  const merged: OrchestrationV2ProjectedTurnItem[] = [];
-  let pending: OrchestrationV2ProjectedTurnItem[] = [];
+  const merged: OrchestrationProjectedTurnItem[] = [];
+  let pending: OrchestrationProjectedTurnItem[] = [];
   let next = 0;
   const emitCurrentThrough = (end: number) => {
     for (; next < end; next += 1) {
@@ -134,7 +134,7 @@ function interleavePage(
 }
 
 export function deferredWorkRequiresDeferredTurnPage(
-  deferred: NonNullable<OrchestrationV2TurnItem["deferredWork"]>,
+  deferred: NonNullable<OrchestrationTurnItem["deferredWork"]>,
 ): boolean {
   if (deferred.deferredTurn === true) return true;
   // Checkpoint-only folds set `dt: true` on the cursor without setting `deferredTurn: true`.
@@ -154,8 +154,8 @@ export function deferredWorkRequiresDeferredTurnPage(
 }
 
 export function mergeOlderHistoryIntoProjection(
-  projection: OrchestrationV2ThreadProjection,
-  olderItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  projection: OrchestrationThreadProjection,
+  olderItems: ReadonlyArray<OrchestrationProjectedTurnItem>,
   work?: {
     readonly anchorId: string;
     readonly nextCursor: string | null;
@@ -163,7 +163,7 @@ export function mergeOlderHistoryIntoProjection(
   },
   /** The page may sit between rows already held, as one beside a gap does. */
   detached = false,
-): OrchestrationV2ThreadProjection {
+): OrchestrationThreadProjection {
   if (olderItems.length === 0 && work === undefined) {
     return projection;
   }
@@ -224,7 +224,7 @@ export function mergeOlderHistoryIntoProjection(
           (currentItem.type !== "run_interrupt_request" &&
             currentItem.type !== "approval_request" &&
             currentItem.type !== "user_input_request") ||
-          !isOrchestrationV2TurnItemVisible({
+          !isOrchestrationTurnItemVisible({
             item: currentItem,
             runs: projection.runs,
             attempts: projection.attempts,
@@ -247,7 +247,7 @@ export function mergeOlderHistoryIntoProjection(
       turnItemById.set(String(row.sourceItemId), row.item);
   }
   if (page.length === 0 && work === undefined) return projection;
-  let visible: OrchestrationV2ProjectedTurnItem[];
+  let visible: OrchestrationProjectedTurnItem[];
   if (work && anchor && deferred) {
     let end = start + 1;
     while (end < projection.visibleTurnItems.length) {
@@ -301,9 +301,9 @@ export function mergeOlderHistoryIntoProjection(
 
 /** Adds the records of older subagents; a record already held is newer and stays. */
 export function mergeOlderSubagentsIntoProjection(
-  projection: OrchestrationV2ThreadProjection,
-  olderSubagents: ReadonlyArray<OrchestrationV2Subagent> | undefined,
-): OrchestrationV2ThreadProjection {
+  projection: OrchestrationThreadProjection,
+  olderSubagents: ReadonlyArray<OrchestrationSubagent> | undefined,
+): OrchestrationThreadProjection {
   const held = new Set(projection.subagents.map((agent) => agent.id));
   const added = olderSubagents?.filter((agent) => !held.has(agent.id)) ?? [];
   if (added.length === 0) return projection;
@@ -311,8 +311,8 @@ export function mergeOlderSubagentsIntoProjection(
 }
 
 function messageFromHistoryTurnItem(
-  item: OrchestrationV2TurnItem,
-): OrchestrationV2ConversationMessage | null {
+  item: OrchestrationTurnItem,
+): OrchestrationConversationMessage | null {
   if (item.type === "user_message") {
     if (item.textOmitted === true) return null;
     return {
@@ -358,16 +358,16 @@ function messageFromHistoryTurnItem(
 
 /** Restores pruned local messages from paged turn items; held records stay. */
 export function mergeRestoredHistoryMessagesIntoProjection(
-  projection: OrchestrationV2ThreadProjection,
-  olderItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-): OrchestrationV2ThreadProjection {
+  projection: OrchestrationThreadProjection,
+  olderItems: ReadonlyArray<OrchestrationProjectedTurnItem>,
+): OrchestrationThreadProjection {
   if (olderItems.length === 0) return projection;
   const rolledBackRuns = new Set(
     projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
   const existingIds = new Set<string>(projection.messages.map((message) => message.id));
   const restored: Array<{
-    readonly message: OrchestrationV2ConversationMessage;
+    readonly message: OrchestrationConversationMessage;
     readonly ordinal: number;
   }> = [];
   for (const row of olderItems) {
@@ -390,7 +390,7 @@ export function mergeRestoredHistoryMessagesIntoProjection(
   });
 
   const ordinalByMessageId = new Map<string, number>();
-  const recordOrdinal = (item: OrchestrationV2TurnItem) => {
+  const recordOrdinal = (item: OrchestrationTurnItem) => {
     if (item.type !== "user_message" && item.type !== "assistant_message") return;
     if (item.runId !== null && rolledBackRuns.has(item.runId)) return;
     const previous = ordinalByMessageId.get(item.messageId);
@@ -420,13 +420,13 @@ export function mergeRestoredHistoryMessagesIntoProjection(
       unstartedUserMessageIds.add(run.userMessageId);
     }
   }
-  const isUnstartedMessage = (message: OrchestrationV2ConversationMessage): boolean =>
+  const isUnstartedMessage = (message: OrchestrationConversationMessage): boolean =>
     unstartedUserMessageIds.has(message.id) ||
     (message.runId !== null && unstartedRunIds.has(message.runId));
 
   const shouldFlushBefore = (
-    candidate: { readonly message: OrchestrationV2ConversationMessage; readonly ordinal: number },
-    existing: OrchestrationV2ConversationMessage,
+    candidate: { readonly message: OrchestrationConversationMessage; readonly ordinal: number },
+    existing: OrchestrationConversationMessage,
     existingOrdinal: number | undefined,
   ): boolean => {
     if (existingOrdinal !== undefined) {
@@ -461,7 +461,7 @@ export function mergeRestoredHistoryMessagesIntoProjection(
     return true;
   };
 
-  const merged: OrchestrationV2ConversationMessage[] = [];
+  const merged: OrchestrationConversationMessage[] = [];
   let next = 0;
   for (const existing of projection.messages) {
     const existingOrdinal = ordinalByMessageId.get(existing.id);
@@ -481,15 +481,15 @@ export function mergeRestoredHistoryMessagesIntoProjection(
 
 /** Adds deferred/older messages in turn-item ordinal order; a record already held stays. */
 export function mergeOlderMessagesIntoProjection(
-  projection: OrchestrationV2ThreadProjection,
-  olderMessages: ReadonlyArray<OrchestrationV2ConversationMessage> | undefined,
-): OrchestrationV2ThreadProjection {
+  projection: OrchestrationThreadProjection,
+  olderMessages: ReadonlyArray<OrchestrationConversationMessage> | undefined,
+): OrchestrationThreadProjection {
   if (olderMessages === undefined || olderMessages.length === 0) return projection;
   const rolledBackRuns = new Set(
     projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
   const held = new Set(projection.messages.map((message) => message.id));
-  const added: OrchestrationV2ConversationMessage[] = [];
+  const added: OrchestrationConversationMessage[] = [];
   for (const message of olderMessages) {
     if (held.has(message.id)) continue;
     if (message.runId !== null && rolledBackRuns.has(message.runId)) continue;
@@ -527,12 +527,12 @@ export function mergeOlderMessagesIntoProjection(
       unstartedUserMessageIds.add(run.userMessageId);
     }
   }
-  const isUnstartedMessage = (message: OrchestrationV2ConversationMessage): boolean =>
+  const isUnstartedMessage = (message: OrchestrationConversationMessage): boolean =>
     unstartedUserMessageIds.has(message.id) ||
     (message.runId !== null && unstartedRunIds.has(message.runId));
-  const withoutOrdinal: OrchestrationV2ConversationMessage[] = [];
+  const withoutOrdinal: OrchestrationConversationMessage[] = [];
   const withOrdinal: Array<{
-    readonly message: OrchestrationV2ConversationMessage;
+    readonly message: OrchestrationConversationMessage;
     readonly ordinal: number;
   }> = [];
   for (const message of added) {
@@ -549,8 +549,8 @@ export function mergeOlderMessagesIntoProjection(
     return left.message.id < right.message.id ? -1 : left.message.id > right.message.id ? 1 : 0;
   });
   const shouldFlushBefore = (
-    candidate: { readonly message: OrchestrationV2ConversationMessage; readonly ordinal: number },
-    existing: OrchestrationV2ConversationMessage,
+    candidate: { readonly message: OrchestrationConversationMessage; readonly ordinal: number },
+    existing: OrchestrationConversationMessage,
     existingOrdinal: number | undefined,
   ): boolean => {
     if (existingOrdinal !== undefined) {
@@ -584,7 +584,7 @@ export function mergeOlderMessagesIntoProjection(
       DateTime.toEpochMillis(existing.createdAt)
     );
   };
-  const merged: OrchestrationV2ConversationMessage[] = [...withoutOrdinal];
+  const merged: OrchestrationConversationMessage[] = [...withoutOrdinal];
   let next = 0;
   for (const existing of projection.messages) {
     const existingOrdinal = ordinalByMessageId.get(existing.id);
@@ -605,7 +605,7 @@ export function mergeOlderMessagesIntoProjection(
 export function applyHistoryPageMeta(
   current: ThreadHistoryMeta,
   page: {
-    readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+    readonly items: ReadonlyArray<OrchestrationProjectedTurnItem>;
     readonly nextCursor: string | null;
     readonly hasMoreHistory: boolean;
   },
@@ -631,9 +631,9 @@ export function applyHistoryPageMeta(
  */
 export function applyHistoryRangeMeta(
   current: ThreadHistoryMeta,
-  visible: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  visible: ReadonlyArray<OrchestrationProjectedTurnItem>,
   page: {
-    readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+    readonly items: ReadonlyArray<OrchestrationProjectedTurnItem>;
     readonly nextCursor: string | null;
     readonly hasMoreHistory: boolean;
     readonly detached?: true | undefined;
@@ -663,7 +663,7 @@ export function applyHistoryRangeMeta(
     ...(current.gaps ?? []).map((gap) => ({ ...gap, top: false })),
   ];
   for (const { top, cursor, seamItemId, ordinal, afterOrdinal } of stretches) {
-    const inside = (row: OrchestrationV2ProjectedTurnItem) =>
+    const inside = (row: OrchestrationProjectedTurnItem) =>
       row.item.ordinal > afterOrdinal && row.item.ordinal < ordinal;
     const firstCovered = range.find(inside);
     const lastCovered = range.findLast(inside);
@@ -755,7 +755,7 @@ export function shouldShowLoadEarlierControl(history: ThreadHistoryMeta): boolea
 
 // Steers join a running turn; every other user message opens one. The timeline shows every
 // notification as a response boundary, whether it opened its run or arrived mid-run.
-function startsTurn(item: OrchestrationV2TurnItem): boolean {
+function startsTurn(item: OrchestrationTurnItem): boolean {
   return (
     item.type === "notification" ||
     (item.type === "user_message" &&
@@ -788,7 +788,7 @@ export const EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET: EarlierHistoryContinuati
  */
 export function nextEarlierHistoryContinuationBudget(
   page: Pick<
-    OrchestrationV2ThreadHistoryPage,
+    OrchestrationThreadHistoryPage,
     "items" | "hasMoreHistory" | "detached" | "hasEarlierUserMessage"
   >,
   budget: EarlierHistoryContinuationBudget,

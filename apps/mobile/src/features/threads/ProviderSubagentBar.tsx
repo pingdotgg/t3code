@@ -2,7 +2,7 @@ import {
   formatProviderSubagentStatus,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { isOrchestrationV2WorkActive, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { isOrchestrationWorkActive, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -27,7 +27,7 @@ export function ProviderSubagentBar(props: {
   const messages = useMessages();
   const [inspecting, setInspecting] = useState(false);
   const { status } = props;
-  const live = status !== null && isOrchestrationV2WorkActive(status.status);
+  const live = status !== null && isOrchestrationWorkActive(status.status);
   const nowMs = useVisibleSecondClock(live);
   const visibleStatus = formatProviderSubagentStatus(status, nowMs, messages);
   const statusLabel = live

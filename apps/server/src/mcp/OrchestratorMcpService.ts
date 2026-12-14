@@ -9,13 +9,13 @@ import {
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   TurnItemId,
-  type OrchestrationV2ForceStopThreadResult,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  type OrchestrationV2TurnItem,
+  type OrchestrationForceStopThreadResult,
+  type OrchestrationRun,
+  type OrchestrationSubagent,
+  type OrchestrationThreadProjection,
+  type OrchestrationThreadShell,
+  type OrchestrationThreadLaunchWorkspaceStrategy,
+  type OrchestrationTurnItem,
   OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
@@ -65,7 +65,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   ThreadId,
-  isOrchestrationV2WorkActive,
+  isOrchestrationWorkActive,
   latestProviderTurnForAttempt,
   orchestratorMcpThreadReadOnly,
   resolveProjectProviderInstanceEnabled,
@@ -73,8 +73,8 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationPendingBackgroundWork";
+import { runRanAfter } from "@t3tools/shared/orchestrationThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -96,7 +96,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -105,27 +105,24 @@ import {
   delegatedTaskReportRuns,
   monitorUpdateRunIds,
 } from "@t3tools/provider-core/server/subagentProjection";
-import {
-  DispatchModeLimit,
-  type DispatchModeRefusal,
-} from "../orchestration-v2/DispatchModeLimit.ts";
+import { DispatchModeLimit, type DispatchModeRefusal } from "../orchestration/DispatchModeLimit.ts";
 import type {
   ProjectionRecordField,
   ProjectionRecordFilter,
-} from "../orchestration-v2/ProjectionStore.ts";
+} from "../orchestration/ProjectionStore.ts";
 import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
   runOutcome,
-} from "../orchestration-v2/RestartBackgroundNote.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
+} from "../orchestration/RestartBackgroundNote.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
+import { placeholderThreadTitle } from "../orchestration/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadLaunchService from "../orchestration/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
-import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
+import { isSnoozed } from "../orchestration/ThreadSettlementService.ts";
+import { userFacingDispatchErrorMessage } from "../orchestration/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -275,7 +272,7 @@ export interface OrchestratorMcpServiceShape {
   readonly forceStopThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadForceStopInput,
-  ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestratorMcpFailure>;
+  ) => Effect.Effect<OrchestrationForceStopThreadResult, OrchestratorMcpFailure>;
 }
 
 export class OrchestratorMcpService extends Context.Service<
@@ -633,7 +630,7 @@ export const validateModelOptions = (
 };
 
 function taskStatusForRun(
-  run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork"> | undefined,
+  run: Pick<OrchestrationRun, "status" | "restartCancelledBackgroundWork"> | undefined,
 ): OrchestratorMcpDelegateTaskResult["status"] {
   switch (run === undefined ? undefined : runOutcome(run)) {
     case "queued":
@@ -659,9 +656,9 @@ function taskStatusForRun(
 }
 
 function delegatedTaskRun(
-  childProjection: Pick<OrchestrationV2ThreadProjection, "runs" | "contextTransfers">,
-  task: OrchestrationV2Subagent,
-): OrchestrationV2Run | undefined {
+  childProjection: Pick<OrchestrationThreadProjection, "runs" | "contextTransfers">,
+  task: OrchestrationSubagent,
+): OrchestrationRun | undefined {
   const taskRun = childProjection.runs.find((run) => run.delegatedTaskId === task.id);
   if (taskRun !== undefined) return taskRun;
   const spawnTransfer = childProjection.contextTransfers.find(
@@ -679,8 +676,8 @@ function delegatedTaskRun(
 }
 
 function hasPendingChildRuns(
-  childProjection: Pick<OrchestrationV2ThreadProjection, "runs">,
-  delegatedRun: OrchestrationV2Run | undefined,
+  childProjection: Pick<OrchestrationThreadProjection, "runs">,
+  delegatedRun: OrchestrationRun | undefined,
 ): boolean {
   return childProjection.runs.some(
     (run) =>
@@ -712,9 +709,9 @@ function endsTaskWait(result: OrchestratorMcpDelegateTaskResult): boolean {
 const isApprovalRequestKind = Schema.is(ProviderRequestKind);
 
 function pendingTaskApproval(
-  child: Pick<OrchestrationV2ThreadProjection, "runs" | "nodes" | "runtimeRequests">,
+  child: Pick<OrchestrationThreadProjection, "runs" | "nodes" | "runtimeRequests">,
   taskId: NodeId,
-  originalRun: OrchestrationV2Run | undefined,
+  originalRun: OrchestrationRun | undefined,
 ) {
   const taskRunIds = new Set(
     child.runs
@@ -750,7 +747,7 @@ function pendingTaskApproval(
 
 /** Every task `directAppOwnedChildTasks` can return, so callers load only those. */
 function directChildTaskIds(
-  target: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  target: Pick<OrchestrationThreadProjection, "thread" | "runs">,
   returnedRunIds: ReadonlySet<RunId | null>,
 ): ReadonlyArray<NodeId> {
   const ids = new Set<NodeId>();
@@ -764,10 +761,10 @@ function directChildTaskIds(
 }
 
 function directAppOwnedChildTasks(
-  parent: Pick<OrchestrationV2ThreadProjection, "thread" | "subagents">,
-  target: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  parent: Pick<OrchestrationThreadProjection, "thread" | "subagents">,
+  target: Pick<OrchestrationThreadProjection, "thread" | "runs">,
   returnedRunIds: ReadonlySet<RunId | null>,
-): ReadonlyArray<OrchestrationV2Subagent> {
+): ReadonlyArray<OrchestrationSubagent> {
   if (
     target.thread.lineage.parentThreadId !== parent.thread.id ||
     target.thread.lineage.relationshipToParent !== "subagent"
@@ -798,8 +795,8 @@ function directAppOwnedChildTasks(
 // The child's transfers include the results it sent, so the parent's transfers are never read.
 function taskResultTransfer(
   parentThreadId: ThreadId,
-  child: Pick<OrchestrationV2ThreadProjection, "runs" | "contextTransfers">,
-  task: OrchestrationV2Subagent,
+  child: Pick<OrchestrationThreadProjection, "runs" | "contextTransfers">,
+  task: OrchestrationSubagent,
 ) {
   const originalRun = delegatedTaskRun(child, task);
   const resultRunIds = new Set(
@@ -825,9 +822,9 @@ function taskResultTransfer(
 function pageIncludesTerminalTaskResult(input: {
   readonly parentThreadId: ThreadId;
   readonly items: ReadonlyArray<OrchestratorMcpThreadTimelineItem>;
-  readonly task: OrchestrationV2Subagent;
+  readonly task: OrchestrationSubagent;
   readonly target: Pick<
-    OrchestrationV2ThreadProjection,
+    OrchestrationThreadProjection,
     "thread" | "runs" | "contextTransfers" | "messages" | "turnItems" | "providerTurns"
   >;
 }): boolean {
@@ -865,10 +862,10 @@ function pageIncludesTerminalTaskResult(input: {
 }
 
 function latestTerminalResultRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs">,
-  delegatedRun: OrchestrationV2Run | undefined,
-  awaitingContinuationRun: OrchestrationV2Run | undefined,
-): OrchestrationV2Run | undefined {
+  projection: Pick<OrchestrationThreadProjection, "messages" | "runs">,
+  delegatedRun: OrchestrationRun | undefined,
+  awaitingContinuationRun: OrchestrationRun | undefined,
+): OrchestrationRun | undefined {
   const monitorRunIds = monitorUpdateRunIds(projection.messages, projection.runs);
   // A restart-cut run, and each cut run before it in the chain, has no outcome while a
   // continuation is pending, live, or ran to a result.
@@ -898,13 +895,13 @@ function latestTerminalResultRun(
         run.status !== "rolled_back" &&
         (run.id === delegatedRun?.id || run.startedAt !== null),
     )
-    .reduce<OrchestrationV2Run | undefined>(
+    .reduce<OrchestrationRun | undefined>(
       (latest, run) => (latest === undefined || runRanAfter(run, latest) ? run : latest),
       undefined,
     );
 }
 
-function canExposeTaskRunResult(run: OrchestrationV2Run | undefined): run is OrchestrationV2Run {
+function canExposeTaskRunResult(run: OrchestrationRun | undefined): run is OrchestrationRun {
   return (
     run !== undefined && run.status !== "rolled_back" && isTerminalTaskStatus(taskStatusForRun(run))
   );
@@ -1011,7 +1008,7 @@ function threadTitle(input: {
 }
 
 function threadSettlement(
-  thread: Pick<OrchestrationV2ThreadShell, "settledOverride" | "settledAt">,
+  thread: Pick<OrchestrationThreadShell, "settledOverride" | "settledAt">,
 ): Pick<OrchestratorMcpThreadListItem, "settled" | "settledAt"> {
   const settled = thread.settledOverride === "settled";
   return {
@@ -1034,7 +1031,7 @@ function threadSnooze(
 
 // Provider-internal links (parentTaskId, providerInstanceId) stay out of agent results.
 function threadBackgroundWork(
-  thread: Pick<OrchestrationV2ThreadShell, "blockedOnThreadWait" | "pendingBackgroundTasks">,
+  thread: Pick<OrchestrationThreadShell, "blockedOnThreadWait" | "pendingBackgroundTasks">,
 ): Required<Pick<OrchestratorMcpThreadListItem, "blockedOnThreadWait" | "pendingBackgroundTasks">> {
   return {
     blockedOnThreadWait: thread.blockedOnThreadWait === true,
@@ -1051,7 +1048,7 @@ function threadBackgroundWork(
 }
 
 function threadPullRequests(
-  links: OrchestrationV2ThreadShell["pullRequests"],
+  links: OrchestrationThreadShell["pullRequests"],
   includeLinks = true,
 ): Pick<
   OrchestratorMcpThreadListItem,
@@ -1086,7 +1083,7 @@ function threadPullRequests(
 }
 
 // Awaited background work keeps a thread live after its turn ends, as auto-settle and the sidebar treat it.
-function threadStatus(shell: OrchestrationV2ThreadShell): OrchestratorMcpThreadListItem["status"] {
+function threadStatus(shell: OrchestrationThreadShell): OrchestratorMcpThreadListItem["status"] {
   if (shell.activityRunStatus != null) return shell.activityRunStatus;
   if (shell.status === "failed") return shell.status;
   return backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? [])
@@ -1104,7 +1101,7 @@ const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<OrchestratorMcpThreadListItem["st
 
 function listItemFromShell(
   scope: McpInvocationScope,
-  shell: OrchestrationV2ThreadShell,
+  shell: OrchestrationThreadShell,
   nowMs: number,
 ): OrchestratorMcpThreadListItem {
   return {
@@ -1139,8 +1136,8 @@ function listItemFromShell(
 }
 
 function detailActiveRunId(
-  shell: OrchestrationV2ThreadShell,
-  projection: Pick<OrchestrationV2ThreadProjection, "runs">,
+  shell: OrchestrationThreadShell,
+  projection: Pick<OrchestrationThreadProjection, "runs">,
 ): RunId | null {
   if (shell.activeRunId !== null) return shell.activeRunId;
   if (shell.activityRunStatus !== "waiting") return null;
@@ -1153,7 +1150,7 @@ function detailActiveRunId(
 }
 
 function threadDetailPullRequests(
-  links: OrchestrationV2ThreadShell["pullRequests"],
+  links: OrchestrationThreadShell["pullRequests"],
   firstPage: boolean,
 ): Pick<OrchestratorMcpThreadDetail, "pullRequests" | "pullRequestCount" | "openPullRequestCount"> {
   const summary = threadPullRequests(links, firstPage);
@@ -1167,12 +1164,12 @@ function threadDetailPullRequests(
 function threadDetail(
   scope: McpInvocationScope,
   projection: Pick<
-    OrchestrationV2ThreadProjection,
+    OrchestrationThreadProjection,
     "thread" | "runs" | "runtimeRequests" | "providerTurns"
   >,
   runCount: number,
   itemCount: number,
-  shell: OrchestrationV2ThreadShell,
+  shell: OrchestrationThreadShell,
   nowMs: number,
   firstPage: boolean,
 ): OrchestratorMcpThreadDetail {
@@ -1238,8 +1235,8 @@ function threadDetail(
 }
 
 function runExecutedModel(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
-  run: Pick<OrchestrationV2Run, "activeAttemptId"> | undefined,
+  projection: Pick<OrchestrationThreadProjection, "providerTurns">,
+  run: Pick<OrchestrationRun, "activeAttemptId"> | undefined,
 ): string | null {
   return run === undefined
     ? null
@@ -1247,8 +1244,8 @@ function runExecutedModel(
 }
 
 function threadRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
-  run: OrchestrationV2Run,
+  projection: Pick<OrchestrationThreadProjection, "providerTurns">,
+  run: OrchestrationRun,
 ): OrchestratorMcpThreadRun {
   const executedModel = runExecutedModel(projection, run);
   return {
@@ -1285,7 +1282,7 @@ function withoutWebhookSigningSecret(toolInput: unknown): unknown {
   return { ...input, schedule: { ...schedule, signature: { ...signature, secret: WITHHELD } } };
 }
 
-function turnItemText(item: OrchestrationV2TurnItem): string | null {
+function turnItemText(item: OrchestrationTurnItem): string | null {
   switch (item.type) {
     case "notification":
       return [item.summary, item.detail].filter((part) => part !== undefined).join("\n");
@@ -1406,10 +1403,10 @@ function textPageStart(text: string | null, offset: number): number {
 }
 
 function timelineItem(input: {
-  readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
+  readonly row: OrchestrationThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
   readonly textOffset?: number;
-  readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
+  readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationThreadProjection["messages"]>;
 }): OrchestratorMcpThreadTimelineItem {
   const itemText = turnItemText(input.row.item);
   const text = itemText === null ? null : withoutWebhookUrlToken(itemText);
@@ -1524,7 +1521,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
-  const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+  const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistry;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
@@ -1636,7 +1633,7 @@ const make = Effect.gen(function* () {
   });
 
   const resolveProjectTarget = (
-    parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined,
+    parent: Pick<OrchestrationThreadProjection, "thread"> | undefined,
     projectId: ProjectId | undefined,
     missingMessage = "Pass projectId: this MCP client is not running inside a T3 thread.",
   ) =>
@@ -1672,7 +1669,7 @@ const make = Effect.gen(function* () {
   >(scope: McpInvocationScope, threadId: ThreadId, callerFields: ReadonlyArray<K>) {
     const caller = yield* loadCaller(scope, callerFields);
     // Only the thread row: the caller's own record holds just its active runs.
-    const target: Pick<OrchestrationV2ThreadProjection, "thread"> =
+    const target: Pick<OrchestrationThreadProjection, "thread"> =
       caller.parent !== undefined && threadId === caller.parent.thread.id
         ? caller.parent
         : yield* loadTargetThread(scope, threadId);
@@ -1682,8 +1679,8 @@ const make = Effect.gen(function* () {
   /** Cross-thread writes require a live caller run; stale session credentials cannot authorize them. */
   const assertLiveCallerForOtherThread = (
     scope: McpInvocationScope,
-    parent: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined,
-    target: Pick<OrchestrationV2ThreadProjection, "thread">,
+    parent: Pick<OrchestrationThreadProjection, "thread" | "runs"> | undefined,
+    target: Pick<OrchestrationThreadProjection, "thread">,
   ) =>
     parent === undefined || target.thread.id === parent.thread.id
       ? Effect.void
@@ -1691,7 +1688,7 @@ const make = Effect.gen(function* () {
 
   const assertLiveCallerForOtherProject = (
     scope: McpInvocationScope,
-    parent: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined,
+    parent: Pick<OrchestrationThreadProjection, "thread" | "runs"> | undefined,
     projectId: ProjectId,
   ) =>
     parent === undefined || projectId === parent.thread.projectId
@@ -1700,7 +1697,7 @@ const make = Effect.gen(function* () {
 
   const assertLiveCaller = (
     scope: McpInvocationScope,
-    parent: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+    parent: Pick<OrchestrationThreadProjection, "thread" | "runs">,
   ) => {
     const notActive = failure(
       "parent_not_active",
@@ -1811,7 +1808,7 @@ const make = Effect.gen(function* () {
   const loadProviders = providerRegistry.getProviders;
 
   /** The folder the composer's model picker scans for this thread. */
-  const parentWorkspaceCwd = (parent: Pick<OrchestrationV2ThreadProjection, "thread">) =>
+  const parentWorkspaceCwd = (parent: Pick<OrchestrationThreadProjection, "thread">) =>
     parent.thread.worktreePath
       ? Effect.succeed(parent.thread.worktreePath)
       : projects.getById(parent.thread.projectId).pipe(
@@ -1835,7 +1832,7 @@ const make = Effect.gen(function* () {
 
   /** Background agents miss foreground-only health probes; re-probe once before refusing. */
   const assertTargetEnabledForProject = (
-    parent: Pick<OrchestrationV2ThreadProjection, "thread">,
+    parent: Pick<OrchestrationThreadProjection, "thread">,
     commandId: CommandId,
     target: ResolvedTarget,
   ) =>
@@ -1902,7 +1899,7 @@ const make = Effect.gen(function* () {
   });
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
-    readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
+    readonly parent: Pick<OrchestrationThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
@@ -2200,7 +2197,7 @@ const make = Effect.gen(function* () {
         ? terminalRun
         : undefined;
     const runsNeedingText = [summaryRun, latestSummaryRun].filter(
-      (run): run is OrchestrationV2Run => run !== undefined,
+      (run): run is OrchestrationRun => run !== undefined,
     );
     // Only the task's own result looks back for its report, and only among its own runs.
     const reportRuns =
@@ -2221,7 +2218,7 @@ const make = Effect.gen(function* () {
               turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
             })
             .pipe(Effect.mapError(threadManagementFailure));
-    const resultText = (run: OrchestrationV2Run) =>
+    const resultText = (run: OrchestrationRun) =>
       subagentResultForRun(
         {
           providerTurns: childControls.providerTurns,
@@ -2240,7 +2237,7 @@ const make = Effect.gen(function* () {
         transfer.sourceThreadId === task.childThreadId &&
         transfer.targetThreadId === scope.thread.threadId,
     );
-    const resultTransferForRun = (run: OrchestrationV2Run | undefined) =>
+    const resultTransferForRun = (run: OrchestrationRun | undefined) =>
       !canExposeTaskRunResult(run)
         ? null
         : (resultTransfers.find((transfer) => transfer.sourcePoint.runId === run.id) ??
@@ -2410,7 +2407,7 @@ const make = Effect.gen(function* () {
    */
   const readRemoteTask = Effect.fn("OrchestratorMcpService.readRemoteTask")(function* (
     scope: McpThreadInvocationScope,
-    task: OrchestrationV2Subagent,
+    task: OrchestrationSubagent,
     waitTimedOut: boolean,
     acknowledgeTerminal: boolean,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
@@ -2621,7 +2618,7 @@ const make = Effect.gen(function* () {
     function* (
       scope: McpInvocationScope,
       caller: {
-        readonly parent: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined;
+        readonly parent: Pick<OrchestrationThreadProjection, "thread" | "runs"> | undefined;
         readonly limits: {
           readonly runtimeMode: RuntimeMode;
           readonly interactionMode: ProviderInteractionMode;
@@ -3315,7 +3312,7 @@ const make = Effect.gen(function* () {
         parent.thread.interactionMode,
         input.interactionMode,
       );
-      let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+      let workspaceStrategy: OrchestrationThreadLaunchWorkspaceStrategy | undefined;
       if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
@@ -3621,7 +3618,7 @@ const make = Effect.gen(function* () {
       // A follow-up that lost its child run stays running on the parent, while its
       // status here comes from the child's last run. Stop on the parent cancels that task.
       const cancelOrphan = Effect.gen(function* () {
-        if (parentTask?.runId == null || !isOrchestrationV2WorkActive(parentTask.status))
+        if (parentTask?.runId == null || !isOrchestrationWorkActive(parentTask.status))
           return false;
         yield* threadManagement.dispatch({
           type: "subagent.stop",
@@ -3977,7 +3974,7 @@ const make = Effect.gen(function* () {
               );
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
-      let page: ReadonlyArray<OrchestrationV2ThreadShell>;
+      let page: ReadonlyArray<OrchestrationThreadShell>;
       let total: number;
       if (statuses === null && input.snoozed === undefined) {
         total = candidates.length;
@@ -4415,7 +4412,7 @@ export const layer: Layer.Layer<
   | ThreadLaunchService.ThreadLaunchService
   | GitVcsDriver.GitVcsDriver
   | ProviderRegistry.ProviderRegistry
-  | ProviderAdapterRegistry.ProviderAdapterRegistryV2
+  | ProviderAdapterRegistry.ProviderAdapterRegistry
   | ScheduledTaskService.ScheduledTaskService
   | ProjectService.ProjectService
   | SecretRequests.SecretRequests

@@ -39,7 +39,7 @@ import {
   type AgentFeedbackPreview,
   AuthProvidersManageScope,
   type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationProjectedTurnItem,
   type SecretProviderId,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
@@ -80,7 +80,7 @@ export const isAgentRequestActivityGroup = (entry: ActivityGroup) =>
 /** apps/mobile's SecretRequestCard, FeedbackRequestCard, HandoffRequestCard and LinkRequestCard. */
 export function AgentRequestCard(props: {
   readonly environmentId: EnvironmentId;
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: OrchestrationProjectedTurnItem;
 }) {
   const { projectedItem } = props;
   const content =
@@ -139,7 +139,7 @@ const answerOptions = { reportFailure: false, reportDefect: false } as const;
 
 function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: OrchestrationProjectedTurnItem;
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
@@ -361,7 +361,7 @@ const FEEDBACK_TITLE = msg("Feedback for the T3 team");
 
 function FeedbackRequestCard(props: {
   readonly environmentId: EnvironmentId;
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: OrchestrationProjectedTurnItem;
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;

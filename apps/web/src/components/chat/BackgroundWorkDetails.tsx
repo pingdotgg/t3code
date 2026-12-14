@@ -1,7 +1,7 @@
 import {
   type EnvironmentId,
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2RemoteTaskChild,
+  type OrchestrationPendingBackgroundTask,
+  type OrchestrationRemoteTaskChild,
   type ScopedThreadRef,
   type ThreadId,
   type TurnItemId,
@@ -9,7 +9,7 @@ import {
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationPendingBackgroundWork";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
@@ -32,7 +32,7 @@ import { ShellCommandBlock } from "./ShellCommandBlock";
 
 function RemoteSubagentOpenButton(props: {
   readonly parentRef: ScopedThreadRef;
-  readonly remoteChild: OrchestrationV2RemoteTaskChild;
+  readonly remoteChild: OrchestrationRemoteTaskChild;
   readonly title: string;
   readonly onOpened: () => void;
 }) {
@@ -59,7 +59,7 @@ function RemoteSubagentOpenButton(props: {
 export function BackgroundWorkDetails(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+  readonly tasks: ReadonlyArray<OrchestrationPendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
   readonly onOpenThread: (
     threadId: ThreadId,
@@ -131,7 +131,7 @@ export function BackgroundWorkDetails(props: {
     only && !only.addsToLine && only.outputItemId !== outputSeenFor ? only.outputItemId : undefined;
   const probe = useEnvironmentQuery<CommandOutputView, unknown>(
     only && probedItemId
-      ? orchestrationEnvironment.v2.commandOutput({
+      ? orchestrationEnvironment.commandOutput({
           environmentId: props.environmentId,
           input: {
             threadId: only.task.sourceThreadId ?? only.item?.threadId ?? props.threadId,

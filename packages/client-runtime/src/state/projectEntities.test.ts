@@ -5,7 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import { createEnvironmentProjectAtoms } from "./projectEntities.ts";
-import { v2Project, v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
+import { fixtureProject, fixtureShellSnapshot } from "./orchestrationTestFixtures.ts";
 
 const environmentId = EnvironmentId.make("local");
 const remoteEnvironmentId = EnvironmentId.make("remote");
@@ -13,11 +13,11 @@ const remoteEnvironmentId = EnvironmentId.make("remote");
 function makeHarness(withConfig = true) {
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make({
-      ...v2ShellSnapshot,
+      ...fixtureShellSnapshot,
       projects: [
-        { ...v2Project, title: "No project" },
+        { ...fixtureProject, title: "No project" },
         {
-          ...v2Project,
+          ...fixtureProject,
           title: "No project",
           id: ProjectId.make("ordinary"),
           workspaceRoot: "/repo",
@@ -61,7 +61,7 @@ describe("project scratch identity", () => {
       const initial = registry.get(projects.projectsAtom);
       const source = registry.get(snapshotAtom(environmentId));
       registry.set(configAtom(environmentId), {
-        scratchWorkspaceRoot: `${v2Project.workspaceRoot}/`,
+        scratchWorkspaceRoot: `${fixtureProject.workspaceRoot}/`,
       });
       const next = registry.get(projects.projectsAtom);
 
@@ -72,10 +72,10 @@ describe("project scratch identity", () => {
         expect(next[index]).toBe(initial[index]);
       }
       expect(registry.get(snapshotAtom(environmentId))).toBe(source);
-      expect(v2Project).not.toHaveProperty("isScratch");
+      expect(fixtureProject).not.toHaveProperty("isScratch");
 
       registry.set(configAtom(environmentId), {
-        scratchWorkspaceRoot: v2Project.workspaceRoot,
+        scratchWorkspaceRoot: fixtureProject.workspaceRoot,
         revision: 1,
       });
       expect(registry.get(projects.projectsAtom)).toBe(next);

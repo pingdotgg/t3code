@@ -1,26 +1,26 @@
 import {
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
+  ORCHESTRATION_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type OrchestrationRun,
+  type OrchestrationTurnItem,
 } from "@t3tools/contracts";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
 
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 
-export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): boolean {
+export function turnItemIsWorkspacePreparation(item: OrchestrationTurnItem): boolean {
   return (
     (item.type === "command_execution" && item.input === WORKSPACE_PREPARATION_INPUT) ||
     (item.status === "cancelled" &&
       (item.type === "run_interrupt_request" ||
         item.type === "run_interrupt_result" ||
         (item.type === "error" &&
-          item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE)))
+          item.failure.code === ORCHESTRATION_WORKSPACE_PREPARATION_FAILURE_CODE)))
   );
 }
 
 /** A reply the provider withdrew after a retry replaced it; it has nothing to show. */
-export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean {
+export function turnItemIsWithdrawnReply(item: OrchestrationTurnItem): boolean {
   return (
     item.type === "assistant_message" &&
     item.status === "cancelled" &&
@@ -31,11 +31,11 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
 
 export function workspacePreparationRetryRunIds(
   runs: ReadonlyArray<
-    Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation">
+    Pick<OrchestrationRun, "id" | "status" | "startedAt" | "workspacePreparation">
   >,
   items: ReadonlyArray<ThreadStructureTurnItem>,
-): ReadonlySet<OrchestrationV2Run["id"]> {
-  const stoppedRuns = new Map<OrchestrationV2Run["id"], "failed" | "interrupted">();
+): ReadonlySet<OrchestrationRun["id"]> {
+  const stoppedRuns = new Map<OrchestrationRun["id"], "failed" | "interrupted">();
   for (const run of runs) {
     if (run.workspacePreparation === undefined) continue;
     if (
@@ -47,7 +47,7 @@ export function workspacePreparationRetryRunIds(
       stoppedRuns.set(run.id, run.status);
     }
   }
-  const retryable = new Set<OrchestrationV2Run["id"]>();
+  const retryable = new Set<OrchestrationRun["id"]>();
   if (stoppedRuns.size === 0) return retryable;
   for (const item of items) {
     if (item.runId === null) continue;
@@ -56,7 +56,7 @@ export function workspacePreparationRetryRunIds(
       (runStatus === "failed" &&
         item.type === "error" &&
         item.status === "failed" &&
-        item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) ||
+        item.failure.code === ORCHESTRATION_WORKSPACE_PREPARATION_FAILURE_CODE) ||
       (runStatus === "interrupted" &&
         item.type === "command_execution" &&
         item.input === WORKSPACE_PREPARATION_INPUT &&

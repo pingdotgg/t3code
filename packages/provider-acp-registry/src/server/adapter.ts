@@ -456,7 +456,7 @@ export type AcpRegistryAdapterDriverEnv =
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | AcpRegistrySupport.AcpRegistryCatalog
-  | IdAllocator.IdAllocatorV2
+  | IdAllocator.IdAllocator
   | Path.Path
   | McpProviderSessions.McpProviderSessions
   | ProviderEventLoggers.ProviderEventLoggers

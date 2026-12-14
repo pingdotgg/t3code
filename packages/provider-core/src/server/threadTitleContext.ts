@@ -1,8 +1,8 @@
 import {
   type ChatAttachment,
   isCompactionCommandMessage,
-  type OrchestrationV2Actor,
-  type OrchestrationV2CreationSource,
+  type OrchestrationActor,
+  type OrchestrationCreationSource,
 } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
@@ -11,8 +11,8 @@ export type ThreadTitleMessage = {
   readonly role: "user" | "assistant" | "system" | "reasoning";
   readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
-  readonly createdBy?: OrchestrationV2Actor | undefined;
-  readonly creationSource?: OrchestrationV2CreationSource | undefined;
+  readonly createdBy?: OrchestrationActor | undefined;
+  readonly creationSource?: OrchestrationCreationSource | undefined;
 };
 
 const isAutomatedNotice = (message: ThreadTitleMessage) =>

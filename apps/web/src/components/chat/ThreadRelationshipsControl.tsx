@@ -33,10 +33,10 @@ import {
   isProviderNativeSubagentThread,
   NodeId,
   type EnvironmentId,
-  type OrchestrationV2DelegatedFrom,
-  type OrchestrationV2RemoteTaskChild,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationDelegatedFrom,
+  type OrchestrationRemoteTaskChild,
+  type OrchestrationSubagent,
+  type OrchestrationThreadShell,
   type ScopedThreadRef,
   type ServerProvider,
   type ThreadId,
@@ -169,8 +169,8 @@ function ThreadLineageRowList(props: {
   );
 }
 
-type RemoteSubagent = OrchestrationV2Subagent & {
-  readonly remoteChild: OrchestrationV2RemoteTaskChild;
+type RemoteSubagent = OrchestrationSubagent & {
+  readonly remoteChild: OrchestrationRemoteTaskChild;
 };
 
 /** A task delegated to a linked environment has no thread here, so it gets its own row kind. */
@@ -422,7 +422,7 @@ function RemoteSubagentRow(props: {
  * there when this client is connected to that environment.
  */
 function DelegatedFromRow(props: {
-  readonly delegatedFrom: OrchestrationV2DelegatedFrom;
+  readonly delegatedFrom: OrchestrationDelegatedFrom;
   readonly fallbackLabel: string | undefined;
   readonly anyInstanceBadge: boolean;
 }) {
@@ -634,7 +634,7 @@ export function ThreadRelationshipsPanel(props: {
   const workflowGroupsById = new Map(
     deriveWorkflowGroups(runtimeSubagents, m).map((group) => [group.workflow.id, group]),
   );
-  const shells: ReadonlyArray<OrchestrationV2ThreadShell> = [
+  const shells: ReadonlyArray<OrchestrationThreadShell> = [
     ...relationshipShells,
     ...(archivedShells ?? []),
   ];
@@ -866,7 +866,7 @@ export function ThreadRelationshipsPanel(props: {
 
   const stopSubagent = async (
     childThreadId: ThreadId,
-    agent: Pick<OrchestrationV2Subagent, "id" | "threadId">,
+    agent: Pick<OrchestrationSubagent, "id" | "threadId">,
   ) => {
     if (stoppingId !== null) return;
     setStoppingId(childThreadId);

@@ -4,7 +4,7 @@ import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/m
 import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
-  OrchestrationV2ThreadProjection,
+  OrchestrationThreadProjection,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -19,9 +19,9 @@ const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).p
 const EMPTY_THREAD_STRUCTURE_ATOM = Atom.make<EnvironmentThreadStructure | null>(null).pipe(
   Atom.withLabel("mobile-thread-structure:empty"),
 );
-const EMPTY_VISIBLE_TURN_ITEMS_ATOM = Atom.make<
-  OrchestrationV2ThreadProjection["visibleTurnItems"]
->(Object.freeze([])).pipe(Atom.withLabel("mobile-thread-visible-turn-items:empty"));
+const EMPTY_VISIBLE_TURN_ITEMS_ATOM = Atom.make<OrchestrationThreadProjection["visibleTurnItems"]>(
+  Object.freeze([]),
+).pipe(Atom.withLabel("mobile-thread-visible-turn-items:empty"));
 
 export interface ThreadDetailTarget {
   readonly environmentId: EnvironmentId | null;
@@ -66,7 +66,7 @@ export function useSelectedThreadProjection(): EnvironmentThread | null {
 
 function useThreadVisibleTurnItems(
   target: ThreadDetailTarget,
-): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+): OrchestrationThreadProjection["visibleTurnItems"] {
   return useAtomValue(
     target.environmentId === null || target.threadId === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
@@ -77,7 +77,7 @@ function useThreadVisibleTurnItems(
   );
 }
 
-export function useSelectedThreadVisibleTurnItems(): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+export function useSelectedThreadVisibleTurnItems(): OrchestrationThreadProjection["visibleTurnItems"] {
   const { selectedThreadDetailRef } = useThreadSelection();
   return useThreadVisibleTurnItems({
     environmentId: selectedThreadDetailRef?.environmentId ?? null,

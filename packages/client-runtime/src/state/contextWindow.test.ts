@@ -16,7 +16,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { compactBeforeSendTokens } from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
-import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { fixtureProjection } from "./orchestrationTestFixtures.ts";
 
 const claude = ProviderInstanceId.make("claudeAgent");
 const claudeWork = ProviderInstanceId.make("claude_work");
@@ -83,9 +83,9 @@ function sendInput(
           },
         ];
   const projection = {
-    ...v2Projection,
+    ...fixtureProjection,
     thread: {
-      ...v2Projection.thread,
+      ...fixtureProjection.thread,
       providerInstanceId: source,
       modelSelection: sourceSelection,
       activeProviderThreadId: ProviderThreadId.make("provider-thread-current"),

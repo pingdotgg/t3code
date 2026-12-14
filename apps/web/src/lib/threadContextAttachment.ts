@@ -1,4 +1,4 @@
-import type { EnvironmentId, OrchestrationV2ThreadTranscript } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationThreadTranscript } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -6,7 +6,7 @@ import * as DateTime from "effect/DateTime";
 
 export function threadContextAttachment(
   environmentId: EnvironmentId,
-  transcript: OrchestrationV2ThreadTranscript,
+  transcript: OrchestrationThreadTranscript,
 ): File {
   const updatedAt = DateTime.formatIso(transcript.updatedAt);
   const name = toKindScopedComposerContextId(

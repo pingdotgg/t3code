@@ -3,19 +3,19 @@ import { msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
   type AssetResource,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2TurnItem,
+  type OrchestrationCheckpoint,
+  type OrchestrationExecutionNode,
+  type OrchestrationPlanArtifact,
+  type OrchestrationProjectedTurnItem,
+  type OrchestrationRunAttempt,
+  type OrchestrationTurnItem,
   type RunId,
   type ToolActivitySurface,
   type ToolActivityIcon,
   type ToolActivitySource,
   type ThreadId,
   type TurnItemId,
-  type OrchestrationV2RunStatus,
+  type OrchestrationRunStatus,
 } from "@t3tools/contracts";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
@@ -90,18 +90,18 @@ export interface WorkLogEntry {
   readonly agentRole?: string;
   readonly toolData?: unknown;
   readonly requestKind?: string;
-  readonly itemType?: OrchestrationV2TurnItem["type"];
+  readonly itemType?: OrchestrationTurnItem["type"];
   readonly toolLifecycleStatus?: WorkLogToolLifecycleStatus;
-  readonly structuredPayload?: OrchestrationV2TurnItem;
-  readonly sourceItemType?: OrchestrationV2TurnItem["type"];
-  readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
+  readonly structuredPayload?: OrchestrationTurnItem;
+  readonly sourceItemType?: OrchestrationTurnItem["type"];
+  readonly projectedItem?: OrchestrationProjectedTurnItem;
 }
 
 export type PendingApproval = ThreadPendingApproval;
 export type PendingUserInput = ThreadPendingUserInput;
 
 export type TimelineAttempt = Pick<
-  OrchestrationV2RunAttempt,
+  OrchestrationRunAttempt,
   "id" | "runId" | "attemptOrdinal" | "rootNodeId" | "status" | "completedAt"
 >;
 
@@ -111,7 +111,7 @@ export type TimelineEntry = (
       readonly kind: "message";
       readonly createdAt: string;
       readonly message: ChatMessage;
-      readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
+      readonly projectedItem?: OrchestrationProjectedTurnItem;
     }
   | {
       readonly id: string;
@@ -153,7 +153,7 @@ export type TimelineEntry = (
       readonly id: string;
       readonly kind: "event";
       readonly createdAt: string;
-      readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+      readonly projectedItem: OrchestrationProjectedTurnItem;
     }
 ) & {
   readonly attempt?: TimelineAttempt;
@@ -240,9 +240,9 @@ export function derivePendingUserInputs(
   return [...inputs].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
-export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
+export type TaskListPlan = Extract<OrchestrationPlanArtifact, { readonly kind: "todo_list" }>;
 
-const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
+const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationRunStatus>([
   "preparing",
   "queued",
   "starting",
@@ -270,7 +270,7 @@ export function findLatestTaskList(projection: ThreadStructure | null): TaskList
     }
   }
   if (latest === null || latest.steps.length === 0) return null;
-  const isLive = (run: { readonly status: OrchestrationV2RunStatus }) =>
+  const isLive = (run: { readonly status: OrchestrationRunStatus }) =>
     TASK_LIST_LIVE_RUN_STATUSES.has(run.status);
   const reporterId = latest.reportedByRunId ?? latest.runId;
   const reporter = projection.runs.find((run) => run.id === reporterId);
@@ -284,7 +284,7 @@ export function findLatestTaskList(projection: ThreadStructure | null): TaskList
   };
 }
 
-const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"]["type"]>([
+const STANDALONE_ITEM_TYPES = new Set<OrchestrationProjectedTurnItem["item"]["type"]>([
   "fork",
   "handoff",
   "run_interrupt_request",
@@ -296,7 +296,7 @@ const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"
   "subagent",
 ]);
 
-const PERSISTENT_RESOURCE_V2_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
+const PERSISTENT_RESOURCE_ITEM_TYPES = new Set<OrchestrationTurnItem["type"]>([
   "fork",
   "thread_created",
   // Still answerable after a steer supersedes the attempt that asked.
@@ -308,16 +308,16 @@ const PERSISTENT_RESOURCE_V2_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"
 
 export function timelineEntryIsPersistentResourceCard(entry: TimelineEntry): boolean {
   return (
-    entry.kind === "event" && PERSISTENT_RESOURCE_V2_ITEM_TYPES.has(entry.projectedItem.item.type)
+    entry.kind === "event" && PERSISTENT_RESOURCE_ITEM_TYPES.has(entry.projectedItem.item.type)
   );
 }
 
-function projectedItemCreatedAt(row: OrchestrationV2ProjectedTurnItem): string {
+function projectedItemCreatedAt(row: OrchestrationProjectedTurnItem): string {
   return DateTime.formatIso(row.item.startedAt ?? row.item.updatedAt);
 }
 
 function projectedWorkEntryStatus(
-  item: OrchestrationV2TurnItem,
+  item: OrchestrationTurnItem,
 ): NonNullable<WorkLogEntry["toolLifecycleStatus"]> {
   switch (item.status) {
     case "pending":
@@ -336,7 +336,7 @@ function projectedWorkEntryStatus(
   }
 }
 
-function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["tone"] {
+function projectedWorkEntryTone(item: OrchestrationTurnItem): WorkLogEntry["tone"] {
   if (item.type === "error") return "info";
   if (item.type === "reasoning") return "thinking";
   switch (item.type) {
@@ -356,7 +356,7 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
 }
 
 function providerErrorPresentation(
-  item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
+  item: Extract<OrchestrationTurnItem, { readonly type: "error" }>,
   resolve: MessageResolver = m,
 ): { readonly label: string; readonly detail: string } {
   if (item.retry === undefined) {
@@ -422,7 +422,7 @@ function providerErrorPresentation(
 }
 
 function projectedWorkEntry(
-  row: OrchestrationV2ProjectedTurnItem,
+  row: OrchestrationProjectedTurnItem,
   resolve: MessageResolver,
 ): WorkLogEntry {
   const { item } = row;
@@ -597,13 +597,13 @@ function projectedWorkEntry(
 
 /** Preserve visibleTurnItems' committed order; interleave client messages by timestamp. */
 export interface TimelineEntriesInput {
-  readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  readonly visibleTurnItems: ReadonlyArray<OrchestrationProjectedTurnItem>;
   readonly optimisticMessages: ReadonlyArray<ChatMessage>;
   readonly anchoredMessages?: ReadonlyArray<ChatMessage>;
   readonly attachmentUrlById?: ReadonlyMap<string, string>;
-  readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
-  readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
-  readonly plans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
+  readonly attempts?: ReadonlyArray<OrchestrationRunAttempt>;
+  readonly nodes?: ReadonlyArray<OrchestrationExecutionNode>;
+  readonly plans?: ReadonlyArray<OrchestrationPlanArtifact>;
   readonly resolve?: MessageResolver;
 }
 
@@ -623,10 +623,10 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   const nodeById = new Map((input.nodes ?? []).map((node) => [node.id, node] as const));
   const planById = new Map((input.plans ?? []).map((plan) => [plan.id, plan] as const));
 
-  const resolveAttempt = (item: OrchestrationV2TurnItem): TimelineAttempt | undefined => {
+  const resolveAttempt = (item: OrchestrationTurnItem): TimelineAttempt | undefined => {
     if (item.nodeId === null || item.runId === null) return undefined;
-    let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
-    const visited = new Set<OrchestrationV2ExecutionNode["id"]>();
+    let nodeId: OrchestrationExecutionNode["id"] | null = item.nodeId;
+    const visited = new Set<OrchestrationExecutionNode["id"]>();
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);
@@ -641,7 +641,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   };
 
   // An answer that started a later run stays a normal message at that run's position.
-  const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationV2TurnItem["runId"]>(
+  const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationTurnItem["runId"]>(
     input.visibleTurnItems.flatMap(({ item }) =>
       item.type === "user_input_request" && item.questionAnswer
         ? [[`async-answer:${item.questionAnswer.requestId}`, item.runId] as const]
@@ -785,7 +785,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
-    if (STANDALONE_V2_ITEM_TYPES.has(item.type)) {
+    if (STANDALONE_ITEM_TYPES.has(item.type)) {
       entries.push({
         id: item.id,
         kind: "event",
@@ -955,7 +955,7 @@ export function isStreamingMessageTextUpdate(previous: ChatMessage, next: ChatMe
   return shallow(previousMetadata, nextMetadata);
 }
 
-function streamedTextMetadata(item: OrchestrationV2TurnItem) {
+function streamedTextMetadata(item: OrchestrationTurnItem) {
   if (item.type === "proposed_plan" && item.streaming) {
     const { markdown: _markdown, updatedAt: _updatedAt, ...metadata } = item;
     return metadata;
@@ -968,8 +968,8 @@ function streamedTextMetadata(item: OrchestrationV2TurnItem) {
 }
 
 export function isStreamingTurnItemTextUpdate(
-  previous: OrchestrationV2ProjectedTurnItem,
-  next: OrchestrationV2ProjectedTurnItem,
+  previous: OrchestrationProjectedTurnItem,
+  next: OrchestrationProjectedTurnItem,
 ): boolean {
   const { item: previousItem, ...previousSource } = previous;
   const { item: nextItem, ...nextSource } = next;
@@ -994,8 +994,8 @@ export function isStreamingTurnItemTextUpdate(
  */
 function canRederiveInPlace(
   input: TimelineEntriesInput,
-  previousItem: OrchestrationV2ProjectedTurnItem,
-  item: OrchestrationV2ProjectedTurnItem,
+  previousItem: OrchestrationProjectedTurnItem,
+  item: OrchestrationProjectedTurnItem,
 ): boolean {
   return (
     item.item.id === previousItem.item.id &&
@@ -1061,11 +1061,8 @@ function reuseTimelineEntries(
       )
   )
     return null;
-  const replacements = new Map<
-    OrchestrationV2ProjectedTurnItem,
-    OrchestrationV2ProjectedTurnItem
-  >();
-  const changedItems: OrchestrationV2ProjectedTurnItem[] = [];
+  const replacements = new Map<OrchestrationProjectedTurnItem, OrchestrationProjectedTurnItem>();
+  const changedItems: OrchestrationProjectedTurnItem[] = [];
   for (let index = 0; index < before.visibleTurnItems.length; index += 1) {
     const previousItem = before.visibleTurnItems[index]!;
     const item = input.visibleTurnItems[index]!;
@@ -1230,7 +1227,7 @@ export function deriveRevertTurnCountByUserMessageId(input: {
 
 // A missing or failed snapshot (no git, a side chat, a capture error) still pins a
 // conversation position; only restoring files needs a ready one.
-function isRewindableCheckpoint(checkpoint: Pick<OrchestrationV2Checkpoint, "status">) {
+function isRewindableCheckpoint(checkpoint: Pick<OrchestrationCheckpoint, "status">) {
   return checkpoint.status !== "stale";
 }
 

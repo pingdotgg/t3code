@@ -18,17 +18,17 @@ import {
   PI_REPLAY_ANY,
   PI_RPC_REPLAY_PROTOCOL,
   PiOrchestratorReplayHarness,
-} from "../src/orchestration-v2/Adapters/PiAdapter.testkit.ts";
-import * as PiAdapterTestkit from "../src/orchestration-v2/Adapters/PiAdapter.testkit.ts";
+} from "../src/orchestration/Adapters/PiAdapter.testkit.ts";
+import * as PiAdapterTestkit from "../src/orchestration/Adapters/PiAdapter.testkit.ts";
 import { PI_PROVIDER } from "@t3tools/provider-pi/server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
-import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
-import { materializeFixtureInput } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
+import { provideDeterministicTestRuntime } from "../src/orchestration/testkit/DeterministicRuntime.ts";
+import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration/testkit/fixtures/index.ts";
+import { materializeFixtureInput } from "../src/orchestration/testkit/fixtures/shared.ts";
 import {
   enabledInstanceSettings,
-  runOrchestratorV2ProviderReplayScenario,
-} from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+  runOrchestratorProviderReplayScenario,
+} from "../src/orchestration/testkit/ProviderReplayHarness.ts";
 import {
   checkpointWorkspace,
   makeCheckpointWorkspace,
@@ -242,7 +242,7 @@ const record = Effect.gen(function* () {
   yield* Effect.gen(function* () {
     yield* followWallClock.pipe(Effect.forkScoped);
     const materialized = yield* materializeInput;
-    yield* runOrchestratorV2ProviderReplayScenario(
+    yield* runOrchestratorProviderReplayScenario(
       {
         name: `${fixture.name}/pi:record`,
         transcript: placeholder,
@@ -290,7 +290,7 @@ const record = Effect.gen(function* () {
   yield* Effect.gen(function* () {
     const replayWorkspace = yield* checkpointWorkspace(fixture.name, fixtureInput.workspaceFiles);
     const materialized = yield* materializeInput;
-    const replayResult = yield* runOrchestratorV2ProviderReplayScenario(
+    const replayResult = yield* runOrchestratorProviderReplayScenario(
       {
         name: `${fixture.name}/pi:verify`,
         transcript: yield* PiOrchestratorReplayHarness.decodeTranscript(transcript),

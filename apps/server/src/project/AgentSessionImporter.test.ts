@@ -10,9 +10,9 @@ import {
   RunId,
   ThreadId,
   type ApplicationStoredEvent,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderThread,
+  type OrchestrationAppThread,
+  type OrchestrationDomainEvent,
+  type OrchestrationProviderThread,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
@@ -28,21 +28,21 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as EventStore from "../orchestration-v2/EventStore.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import * as EventStore from "../orchestration/EventStore.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProjectionMaintenance from "../orchestration/ProjectionMaintenance.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
+import * as ThreadCommandExecutor from "../orchestration/ThreadCommandExecutor.ts";
 import {
   CLAUDE_MODEL_SELECTION,
   CODEX_MODEL_SELECTION,
-} from "../orchestration-v2/testkit/fixtures/shared.ts";
+} from "../orchestration/testkit/fixtures/shared.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
+import * as ImportedHistory from "../orchestration/importedHistory.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -115,13 +115,13 @@ const seedOwner = Effect.fn(function* (
   source: ReturnType<typeof candidate>,
   lifecycle: "active" | "archived" | "deleted" = "active",
 ) {
-  const sink = yield* EventSink.EventSinkV2;
-  const ids = yield* IdAllocator.IdAllocatorV2;
+  const sink = yield* EventSink.EventSink;
+  const ids = yield* IdAllocator.IdAllocator;
   const { providerInstanceId, providerSessionId, provider } = source.source;
   const nativeThreadId = nativeId(source);
   const threadId = ThreadId.make(`owner:${providerInstanceId}:${providerSessionId}`);
   const driver = ProviderDriverKind.make(provider);
-  const providerThread: OrchestrationV2ProviderThread = {
+  const providerThread: OrchestrationProviderThread = {
     id: ids.derive.providerThread({ driver, nativeThreadId }),
     driver,
     providerInstanceId,
@@ -138,7 +138,7 @@ const seedOwner = Effect.fn(function* (
     createdAt: now,
     updatedAt: now,
   };
-  const thread: OrchestrationV2AppThread = {
+  const thread: OrchestrationAppThread = {
     createdBy: "user",
     creationSource: "web",
     id: threadId,
@@ -185,7 +185,7 @@ const seedOwner = Effect.fn(function* (
 const makeImporter = Effect.fn(function* (
   candidates: ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>,
   beforeTransaction: Effect.Effect<void> = Effect.void,
-  getAdapter?: ProviderAdapterRegistry.ProviderAdapterRegistryV2Shape["get"],
+  getAdapter?: ProviderAdapterRegistry.ProviderAdapterRegistryShape["get"],
   threadCommands?: ThreadCommandExecutor.ThreadCommandExecutor["Service"],
   settings: Layer.Layer<
     ServerSettings.ServerSettingsService,
@@ -197,8 +197,8 @@ const makeImporter = Effect.fn(function* (
   },
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const events = yield* EventStore.EventStoreV2;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const events = yield* EventStore.EventStore;
+  const projections = yield* ProjectionStore.ProjectionStore;
   const published: Array<ApplicationStoredEvent> = [];
   const withTransaction: typeof sql.withTransaction = (effect) =>
     beforeTransaction.pipe(Effect.andThen(sql.withTransaction(effect)));
@@ -210,8 +210,8 @@ const makeImporter = Effect.fn(function* (
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(SqlClient.SqlClient, importSql),
-        Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
-        Layer.succeed(EventStore.EventStoreV2, {
+        Layer.succeed(ProjectionStore.ProjectionStore, projections),
+        Layer.succeed(EventStore.EventStore, {
           ...events,
           publishCommitted: (batch) =>
             events.publishCommitted(batch).pipe(
@@ -231,10 +231,10 @@ const makeImporter = Effect.fn(function* (
         Layer.mergeAll(
           sinkLayer,
           settings,
-          Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
+          Layer.succeed(IdAllocator.IdAllocator, yield* IdAllocator.IdAllocator),
           Layer.succeed(
-            ProjectionMaintenance.ProjectionMaintenanceV2,
-            yield* ProjectionMaintenance.ProjectionMaintenanceV2,
+            ProjectionMaintenance.ProjectionMaintenance,
+            yield* ProjectionMaintenance.ProjectionMaintenance,
           ),
           Layer.succeed(
             ProviderSessionRuntime.ProviderSessionRuntimeRepository,
@@ -258,7 +258,7 @@ const makeImporter = Effect.fn(function* (
                 deletedAt: null,
               }),
           }),
-          Layer.mock(Orchestrator.OrchestratorV2)({
+          Layer.mock(Orchestrator.Orchestrator)({
             getThreadRecords: (threadId, fields) =>
               projections
                 .getThreadRecords(threadId, fields)
@@ -268,7 +268,7 @@ const makeImporter = Effect.fn(function* (
                   ),
                 ),
           }),
-          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)(
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistry)(
             getAdapter === undefined ? {} : { get: getAdapter },
           ),
           Layer.succeed(
@@ -291,8 +291,8 @@ it.effect(
   "ignores owned sessions, including archived and deleted threads, but imports other instances and unowned sessions",
   () =>
     Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const events = yield* EventStore.EventStoreV2;
+      const projections = yield* ProjectionStore.ProjectionStore;
+      const events = yield* EventStore.EventStore;
       const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
       const active = candidate(CODEX_MODEL_SELECTION, "active");
       const archived = candidate(
@@ -395,8 +395,8 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const events = yield* EventStore.EventStoreV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const events = yield* EventStore.EventStore;
+      const projections = yield* ProjectionStore.ProjectionStore;
       const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
       const source = candidate(CODEX_MODEL_SELECTION, "retry");
       const threadId = importId(source);
@@ -436,7 +436,7 @@ it.effect(
 
 it.effect("counts only new threads when re-importing cached and recovered transcripts", () =>
   Effect.gen(function* () {
-    const events = yield* EventStore.EventStoreV2;
+    const events = yield* EventStore.EventStore;
     const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
     const cached = candidate(
       CLAUDE_MODEL_SELECTION,
@@ -479,7 +479,7 @@ it.effect("counts only new threads when re-importing cached and recovered transc
 
 it.effect("re-import brings a continued transcript into an import thread with no runs", () =>
   Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStore;
     const first = candidate(
       CLAUDE_MODEL_SELECTION,
       "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
@@ -512,8 +512,8 @@ it.effect("re-import brings a continued transcript into an import thread with no
 
 it.effect("re-import brings back a deleted import thread with its continued transcript", () =>
   Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStore;
+    const sink = yield* EventSink.EventSink;
     const first = candidate(
       CLAUDE_MODEL_SELECTION,
       "8b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
@@ -560,8 +560,8 @@ it.effect("re-import brings back a deleted import thread with its continued tran
 
 it.effect("re-import leaves an import thread that has runs at its stored messages", () =>
   Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStore;
+    const sink = yield* EventSink.EventSink;
     const first = candidate(CODEX_MODEL_SELECTION, "continued-in-t3");
     const threadId = importId(first);
     yield* (yield* makeImporter([first])).run;
@@ -644,7 +644,7 @@ it.effect(
   "copies native session history into the imported thread once, retrying a failed read",
   () =>
     Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const projections = yield* ProjectionStore.ProjectionStore;
       const source = candidate(CODEX_MODEL_SELECTION, "native-history");
       const threadId = yield* seedOwner(source);
       const resolved: Array<ProviderInstanceId> = [];
@@ -753,7 +753,7 @@ it.effect(
 
 it.effect("releases the ACP import lock when a native session never answers", () =>
   Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStore;
     const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
     const threadId = yield* seedOwner(candidate(CODEX_MODEL_SELECTION, "native-history-hang"));
     const opened = yield* Deferred.make<void>();
@@ -833,10 +833,10 @@ it.effect("releases the ACP import lock when a native session never answers", ()
  */
 const importDuringCommand = Effect.fn(function* (
   name: string,
-  command: (thread: OrchestrationV2AppThread) => ReadonlyArray<OrchestrationV2DomainEvent>,
+  command: (thread: OrchestrationAppThread) => ReadonlyArray<OrchestrationDomainEvent>,
 ) {
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const sink = yield* EventSink.EventSinkV2;
+  const projections = yield* ProjectionStore.ProjectionStore;
+  const sink = yield* EventSink.EventSink;
   const threadId = yield* seedOwner(candidate(CODEX_MODEL_SELECTION, name));
   const lock = yield* ThreadCommandExecutor.make;
   const loaded = yield* Deferred.make<void>();
@@ -939,7 +939,7 @@ it.effect("skips the native history when a run starts while it loads", () =>
 
 it.effect("imports under a policy ceiling in the project's default, kept under the ceiling", () =>
   Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStore;
     const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
     const source = candidate(CODEX_MODEL_SELECTION, "ceiling");
     const threadId = importId(source);

@@ -32,8 +32,8 @@ import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
-import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as Orchestrator from "../../../orchestration/Orchestrator.ts";
+import * as ThreadManagementService from "../../../orchestration/ThreadManagementService.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
@@ -50,7 +50,7 @@ import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequest
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
-  Orchestrator.OrchestratorV2,
+  Orchestrator.Orchestrator,
   ProjectService.ProjectService,
 ];
 

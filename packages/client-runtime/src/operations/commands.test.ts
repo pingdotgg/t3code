@@ -6,7 +6,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_WS_METHODS,
   ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
@@ -15,10 +15,10 @@ import {
   ThreadId,
   TurnItemId,
   WS_METHODS,
-  type OrchestrationV2Command,
-  type OrchestrationV2GetThreadProjectionInput,
-  type OrchestrationV2ThreadLaunchInput,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationCommand,
+  type OrchestrationGetThreadProjectionInput,
+  type OrchestrationThreadLaunchInput,
+  type OrchestrationThreadProjection,
   type ProjectMutation,
 } from "@t3tools/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -45,7 +45,11 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { isLostTransportCause } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
+import {
+  fixtureNow,
+  fixtureProjection,
+  fixtureThreadId,
+} from "../state/orchestrationTestFixtures.ts";
 import {
   forkSideChat,
   interruptThreadTurn,
@@ -77,34 +81,34 @@ const CONNECTED_STATE: SupervisorConnectionState = {
 };
 
 const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(function* (input: {
-  readonly commands: OrchestrationV2Command[];
+  readonly commands: OrchestrationCommand[];
   readonly projects: ProjectMutation[];
-  readonly launches?: OrchestrationV2ThreadLaunchInput[];
-  readonly projection?: OrchestrationV2ThreadProjection;
+  readonly launches?: OrchestrationThreadLaunchInput[];
+  readonly projection?: OrchestrationThreadProjection;
   readonly projectionRequests?: ThreadId[];
-  readonly projectionInputs?: OrchestrationV2GetThreadProjectionInput[];
+  readonly projectionInputs?: OrchestrationGetThreadProjectionInput[];
   readonly advertiseThreadStop?: boolean;
 }) {
   const client = {
-    [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+    [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: OrchestrationCommand) =>
       Effect.sync(() => {
         input.commands.push(command);
         return { sequence: input.commands.length };
       }),
-    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (
-      requestInput: OrchestrationV2GetThreadProjectionInput,
+    [ORCHESTRATION_WS_METHODS.getThreadProjection]: (
+      requestInput: OrchestrationGetThreadProjectionInput,
     ) =>
       Effect.sync(() => {
         input.projectionRequests?.push(requestInput.threadId);
         input.projectionInputs?.push(requestInput);
-        return input.projection ?? v2Projection;
+        return input.projection ?? fixtureProjection;
       }),
-    [ORCHESTRATION_V2_WS_METHODS.launchThread]: (launchInput: OrchestrationV2ThreadLaunchInput) =>
+    [ORCHESTRATION_WS_METHODS.launchThread]: (launchInput: OrchestrationThreadLaunchInput) =>
       Effect.sync(() => {
         input.launches?.push(launchInput);
         return {
-          threadId: launchInput.threadId ?? v2ThreadId,
-          projection: input.projection ?? v2Projection,
+          threadId: launchInput.threadId ?? fixtureThreadId,
+          projection: input.projection ?? fixtureProjection,
           resumed: false,
         };
       }),
@@ -154,10 +158,10 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
 });
 
-describe("V2 environment commands", () => {
+describe("Environment commands", () => {
   it.effect("distinguishes sending a selected queued message from resuming queue order", () =>
     Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
+      const commands: OrchestrationCommand[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
       const threadId = ThreadId.make("thread-1");
       yield* resumeThreadQueue({
@@ -182,12 +186,12 @@ describe("V2 environment commands", () => {
       const scopeId = CheckpointScopeId.make("checkpoint-scope-root");
       const repositoryScopeId = CheckpointScopeId.make("checkpoint-scope-repository");
       const checkpointId = CheckpointId.make("checkpoint-thread-start");
-      const projection: OrchestrationV2ThreadProjection = {
-        ...v2Projection,
+      const projection: OrchestrationThreadProjection = {
+        ...fixtureProjection,
         checkpoints: [
           {
             id: checkpointId,
-            threadId: v2ThreadId,
+            threadId: fixtureThreadId,
             scopeId,
             runId: null,
             nodeId: NodeId.make("node-run-1"),
@@ -197,12 +201,12 @@ describe("V2 environment commands", () => {
             ref: CheckpointRef.make("refs/t3/thread-start"),
             status: "ready",
             files: [],
-            capturedAt: v2Now,
+            capturedAt: fixtureNow,
           },
           // A tracked repository's first baseline, recorded after the thread's own.
           {
             id: CheckpointId.make("checkpoint-repository-start"),
-            threadId: v2ThreadId,
+            threadId: fixtureThreadId,
             scopeId: repositoryScopeId,
             runId: null,
             nodeId: NodeId.make("node-run-1"),
@@ -212,13 +216,13 @@ describe("V2 environment commands", () => {
             ref: CheckpointRef.make("refs/t3/repository-start"),
             status: "ready",
             files: [],
-            capturedAt: v2Now,
+            capturedAt: fixtureNow,
           },
         ],
         checkpointScopes: [
           {
             id: repositoryScopeId,
-            threadId: v2ThreadId,
+            threadId: fixtureThreadId,
             runId: null,
             nodeId: NodeId.make("node-run-1"),
             parentScopeId: scopeId,
@@ -229,16 +233,16 @@ describe("V2 environment commands", () => {
             cwd: "/workspace/api",
             label: "api",
             repositoryPath: "/workspace/api",
-            createdAt: v2Now,
+            createdAt: fixtureNow,
           },
         ],
       };
-      const commands: OrchestrationV2Command[] = [];
+      const commands: OrchestrationCommand[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
 
       yield* revertThreadCheckpoint({
         commandId: CommandId.make("rollback-thread-start"),
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         turnCount: 0,
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
@@ -246,7 +250,7 @@ describe("V2 environment commands", () => {
         {
           type: "checkpoint.rollback",
           commandId: "rollback-thread-start",
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           scopeId,
           checkpointId,
         },
@@ -256,12 +260,12 @@ describe("V2 environment commands", () => {
 
   it.effect("preserves an existing worktree and branch during first-message launch", () =>
     Effect.gen(function* () {
-      const launches: OrchestrationV2ThreadLaunchInput[] = [];
+      const launches: OrchestrationThreadLaunchInput[] = [];
       const supervisor = yield* makeSupervisor({ commands: [], projects: [], launches });
 
       yield* startThreadTurn({
         commandId: CommandId.make("launch-existing-worktree"),
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         message: {
           messageId: MessageId.make("message-existing-worktree"),
           role: "user",
@@ -275,7 +279,7 @@ describe("V2 environment commands", () => {
           createThread: {
             projectId: ProjectId.make("project-1"),
             title: "Thread",
-            modelSelection: v2Projection.thread.modelSelection,
+            modelSelection: fixtureProjection.thread.modelSelection,
             runtimeMode: "full-access",
             interactionMode: "default",
             branch: "feature",
@@ -287,7 +291,7 @@ describe("V2 environment commands", () => {
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
       expect(launches[0]).toMatchObject({
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         title: "Continue here",
         generateTitle: true,
         // A group draft's thread starts in its group.
@@ -303,7 +307,7 @@ describe("V2 environment commands", () => {
 
   it.effect("sends title seed and delivery intent without fetching the full projection", () =>
     Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
+      const commands: OrchestrationCommand[] = [];
       const projectionRequests: ThreadId[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [], projectionRequests });
 
@@ -316,7 +320,7 @@ describe("V2 environment commands", () => {
       ] as const) {
         yield* startThreadTurn({
           commandId: CommandId.make(`command-${mode}`),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           message: {
             messageId: MessageId.make(`message-${mode}`),
             role: "user",
@@ -344,13 +348,13 @@ describe("V2 environment commands", () => {
     "sends fallback text only on empty manual continuations for servers without native resume",
     () =>
       Effect.gen(function* () {
-        const commands: OrchestrationV2Command[] = [];
+        const commands: OrchestrationCommand[] = [];
         const supervisor = yield* makeSupervisor({ commands, projects: [] });
         const resumedRunId = RunId.make("run-interrupted");
 
         yield* startThreadTurn({
           commandId: CommandId.make("command-resume-empty"),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           manualContinuationOfRunId: resumedRunId,
           message: {
             messageId: MessageId.make("message-resume-empty"),
@@ -365,7 +369,7 @@ describe("V2 environment commands", () => {
 
         yield* startThreadTurn({
           commandId: CommandId.make("command-resume-text"),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           manualContinuationOfRunId: resumedRunId,
           message: {
             messageId: MessageId.make("message-resume-text"),
@@ -380,7 +384,7 @@ describe("V2 environment commands", () => {
 
         yield* startThreadTurn({
           commandId: CommandId.make("command-start-empty"),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           message: {
             messageId: MessageId.make("message-start-empty"),
             role: "user",
@@ -396,7 +400,7 @@ describe("V2 environment commands", () => {
           expect.objectContaining({
             type: "message.dispatch",
             commandId: "command-resume-empty",
-            threadId: v2ThreadId,
+            threadId: fixtureThreadId,
             manualContinuationOfRunId: resumedRunId,
             text: "Continue where you left off.",
             dispatchMode: { type: "start_immediately" },
@@ -404,7 +408,7 @@ describe("V2 environment commands", () => {
           expect.objectContaining({
             type: "message.dispatch",
             commandId: "command-resume-text",
-            threadId: v2ThreadId,
+            threadId: fixtureThreadId,
             manualContinuationOfRunId: resumedRunId,
             text: "Keep going",
             dispatchMode: { type: "start_immediately" },
@@ -412,7 +416,7 @@ describe("V2 environment commands", () => {
           expect.objectContaining({
             type: "message.dispatch",
             commandId: "command-start-empty",
-            threadId: v2ThreadId,
+            threadId: fixtureThreadId,
             text: "",
             dispatchMode: { type: "start_immediately" },
           }),
@@ -435,13 +439,13 @@ describe("V2 environment commands", () => {
     ["session close", Effect.failCause(Cause.interrupt())],
   ] as const)("retries a message dispatch lost to a %s with the same command id", ([, loss]) =>
     Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
+      const commands: OrchestrationCommand[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
       const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
       const firstAttemptLost = yield* Deferred.make<void>();
       const lostClient = {
         ...healthySession.client,
-        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+        [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: OrchestrationCommand) =>
           Effect.gen(function* () {
             commands.push(command);
             yield* SubscriptionRef.set(supervisor.session, Option.none());
@@ -456,7 +460,7 @@ describe("V2 environment commands", () => {
 
       const sendFiber = yield* startThreadTurn({
         commandId: CommandId.make("command-lost-ack"),
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         message: {
           messageId: MessageId.make("message-lost-ack"),
           role: "user",
@@ -483,12 +487,12 @@ describe("V2 environment commands", () => {
 
   it.effect("stops resending a message whose dispatch keeps losing the socket", () =>
     Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
+      const commands: OrchestrationCommand[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
       const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
       const dyingClient: WsRpcProtocolClient = {
         ...healthySession.client,
-        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+        [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: OrchestrationCommand) =>
           Effect.gen(function* () {
             commands.push(command);
             yield* SubscriptionRef.set(
@@ -510,7 +514,7 @@ describe("V2 environment commands", () => {
 
       const exit = yield* startThreadTurn({
         commandId: CommandId.make("command-socket-killer"),
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         message: {
           messageId: MessageId.make("message-socket-killer"),
           role: "user",
@@ -538,12 +542,12 @@ describe("V2 environment commands", () => {
 
   it.effect("fails a message dispatch the host never answers on a live socket", () =>
     Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
+      const commands: OrchestrationCommand[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
       const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
       const silentClient = {
         ...healthySession.client,
-        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+        [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: OrchestrationCommand) =>
           Effect.sync(() => commands.push(command)).pipe(Effect.andThen(Effect.never)),
       } as unknown as WsRpcProtocolClient;
       yield* SubscriptionRef.set(
@@ -553,7 +557,7 @@ describe("V2 environment commands", () => {
 
       const sendFiber = yield* startThreadTurn({
         commandId: CommandId.make("command-unanswered"),
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
         message: {
           messageId: MessageId.make("message-unanswered"),
           role: "user",
@@ -577,12 +581,12 @@ describe("V2 environment commands", () => {
 
   it.effect("holds a lost message through reconnect backoff until disconnect", () =>
     Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
+      const commands: OrchestrationCommand[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
       const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
       const lostClient = {
         ...healthySession.client,
-        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+        [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: OrchestrationCommand) =>
           Effect.gen(function* () {
             commands.push(command);
             yield* SubscriptionRef.set(supervisor.session, Option.none());
@@ -602,7 +606,7 @@ describe("V2 environment commands", () => {
           );
           return yield* startThreadTurn({
             commandId: CommandId.make(`command-host-gone-${resendAfterSocketLoss}`),
-            threadId: v2ThreadId,
+            threadId: fixtureThreadId,
             message: {
               messageId: MessageId.make(`message-host-gone-${resendAfterSocketLoss}`),
               role: "user",
@@ -641,11 +645,11 @@ describe("V2 environment commands", () => {
   const turnSends = [
     {
       name: "new thread's first message",
-      method: ORCHESTRATION_V2_WS_METHODS.launchThread,
+      method: ORCHESTRATION_WS_METHODS.launchThread,
       send: (commandId: CommandId) =>
         startThreadTurn({
           commandId,
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           message: {
             messageId: MessageId.make(commandId),
             role: "user",
@@ -658,7 +662,7 @@ describe("V2 environment commands", () => {
             createThread: {
               projectId: ProjectId.make("project-1"),
               title: "Thread",
-              modelSelection: v2Projection.thread.modelSelection,
+              modelSelection: fixtureProjection.thread.modelSelection,
               runtimeMode: "full-access",
               interactionMode: "default",
               branch: null,
@@ -670,27 +674,27 @@ describe("V2 environment commands", () => {
     },
     {
       name: "queued message sent now",
-      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      method: ORCHESTRATION_WS_METHODS.dispatchCommand,
       send: (commandId: CommandId) =>
-        resumeThreadQueue({ commandId, threadId: v2ThreadId, runId: RunId.make("queued") }),
+        resumeThreadQueue({ commandId, threadId: fixtureThreadId, runId: RunId.make("queued") }),
     },
     {
       name: "side chat fork",
-      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      method: ORCHESTRATION_WS_METHODS.dispatchCommand,
       send: (commandId: CommandId) =>
         forkSideChat({
           commandId,
-          sourceThreadId: v2ThreadId,
+          sourceThreadId: fixtureThreadId,
           targetThreadId: ThreadId.make("side-chat"),
         }),
     },
     {
       name: "queued message steered",
-      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      method: ORCHESTRATION_WS_METHODS.dispatchCommand,
       send: (commandId: CommandId) =>
         promoteQueuedRun({
           commandId,
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           queuedRunId: RunId.make("queued"),
           targetRunId: RunId.make("running"),
         }),
@@ -786,10 +790,10 @@ describe("V2 environment commands", () => {
         conflicting: false,
         wakes: 0,
       };
-      const projection: OrchestrationV2ThreadProjection = {
-        ...v2Projection,
+      const projection: OrchestrationThreadProjection = {
+        ...fixtureProjection,
         thread: {
-          ...v2Projection.thread,
+          ...fixtureProjection.thread,
           pullRequests: [
             { ...link, number: 7, watch },
             { ...link, number: 8 },
@@ -797,10 +801,10 @@ describe("V2 environment commands", () => {
           ],
         },
       };
-      const commands: OrchestrationV2Command[] = [];
+      const commands: OrchestrationCommand[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
 
-      yield* interruptThreadTurn({ threadId: v2ThreadId }).pipe(
+      yield* interruptThreadTurn({ threadId: fixtureThreadId }).pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       );
 
@@ -808,7 +812,7 @@ describe("V2 environment commands", () => {
         {
           type: "thread.pull-request.watch",
           commandId: expect.any(String),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           host: "github.com",
           repository: "pingdotgg/t3code",
           number: 7,
@@ -823,22 +827,22 @@ describe("V2 environment commands", () => {
     (status) =>
       Effect.gen(function* () {
         const waitingRunId = RunId.make("run-waiting");
-        const projection: OrchestrationV2ThreadProjection = {
-          ...v2Projection,
+        const projection: OrchestrationThreadProjection = {
+          ...fixtureProjection,
           runs: [
             {
               id: waitingRunId,
-              threadId: v2ThreadId,
+              threadId: fixtureThreadId,
               ordinal: 1,
-              providerInstanceId: v2Projection.thread.providerInstanceId,
-              modelSelection: v2Projection.thread.modelSelection,
+              providerInstanceId: fixtureProjection.thread.providerInstanceId,
+              modelSelection: fixtureProjection.thread.modelSelection,
               providerThreadId: null,
               userMessageId: MessageId.make("message-waiting"),
               rootNodeId: null,
               activeAttemptId: null,
               status,
-              requestedAt: v2Now,
-              startedAt: v2Now,
+              requestedAt: fixtureNow,
+              startedAt: fixtureNow,
               completedAt: null,
               checkpointId: null,
               contextHandoffId: null,
@@ -847,7 +851,7 @@ describe("V2 environment commands", () => {
           turnItems: [
             {
               id: TurnItemId.make("background-command"),
-              threadId: v2ThreadId,
+              threadId: fixtureThreadId,
               runId: waitingRunId,
               nodeId: null,
               providerThreadId: null,
@@ -857,18 +861,18 @@ describe("V2 environment commands", () => {
               ordinal: 1,
               status: "running",
               title: null,
-              startedAt: v2Now,
+              startedAt: fixtureNow,
               completedAt: null,
-              updatedAt: v2Now,
+              updatedAt: fixtureNow,
               type: "command_execution",
               input: "vp run dev",
             },
           ],
         };
-        const commands: OrchestrationV2Command[] = [];
+        const commands: OrchestrationCommand[] = [];
         const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
 
-        const result = yield* interruptThreadTurn({ threadId: v2ThreadId }).pipe(
+        const result = yield* interruptThreadTurn({ threadId: fixtureThreadId }).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         );
 
@@ -880,7 +884,7 @@ describe("V2 environment commands", () => {
                 {
                   type: "run.interrupt",
                   commandId: expect.any(String),
-                  threadId: v2ThreadId,
+                  threadId: fixtureThreadId,
                   runId: waitingRunId,
                   holdQueue: true,
                 },
@@ -895,16 +899,16 @@ describe("V2 environment commands", () => {
       Effect.gen(function* () {
         const subagentId = NodeId.make("native-subagent");
         const runId = RunId.make("settled-owner-run");
-        const commands: OrchestrationV2Command[] = [];
+        const commands: OrchestrationCommand[] = [];
         const supervisor = yield* makeSupervisor({
           commands,
           projects: [],
           projection: {
-            ...v2Projection,
+            ...fixtureProjection,
             subagents: [
               {
                 id: subagentId,
-                threadId: v2ThreadId,
+                threadId: fixtureThreadId,
                 runId,
                 parentNodeId: NodeId.make("owner-node"),
                 origin: "provider_native",
@@ -919,23 +923,23 @@ describe("V2 environment commands", () => {
                 model: null,
                 result: null,
                 status: "running",
-                startedAt: v2Now,
+                startedAt: fixtureNow,
                 completedAt: null,
-                updatedAt: v2Now,
+                updatedAt: fixtureNow,
               },
             ],
           },
         });
         yield* interruptThreadTurn({
           commandId: CommandId.make("native-stop"),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           subagentId,
         }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
         expect(commands).toEqual([
           {
             type: "subagent.stop",
             commandId: "native-stop",
-            threadId: v2ThreadId,
+            threadId: fixtureThreadId,
             runId,
             subagentId,
           },
@@ -950,17 +954,17 @@ describe("V2 environment commands", () => {
         const subagentId = NodeId.make("app-owned-subagent");
         const runId = RunId.make("parent-run");
         const childThreadId = ThreadId.make("app-owned-child-thread");
-        const commands: OrchestrationV2Command[] = [];
+        const commands: OrchestrationCommand[] = [];
         const supervisor = yield* makeSupervisor({
           commands,
           projects: [],
           advertiseThreadStop: true,
           projection: {
-            ...v2Projection,
+            ...fixtureProjection,
             subagents: [
               {
                 id: subagentId,
-                threadId: v2ThreadId,
+                threadId: fixtureThreadId,
                 runId,
                 parentNodeId: NodeId.make("owner-node"),
                 origin: "app_owned",
@@ -975,16 +979,16 @@ describe("V2 environment commands", () => {
                 model: null,
                 result: null,
                 status: "running",
-                startedAt: v2Now,
+                startedAt: fixtureNow,
                 completedAt: null,
-                updatedAt: v2Now,
+                updatedAt: fixtureNow,
               },
             ],
           },
         });
         yield* interruptThreadTurn({
           commandId: CommandId.make("lineage-stop"),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           subagentId,
           // A parent run must not be interrupted on the child thread.
           runId,
@@ -993,7 +997,7 @@ describe("V2 environment commands", () => {
           {
             type: "subagent.stop",
             commandId: expect.any(String),
-            threadId: v2ThreadId,
+            threadId: fixtureThreadId,
             runId,
             subagentId,
           },
@@ -1004,7 +1008,7 @@ describe("V2 environment commands", () => {
 
   it.effect("stops a thread without relying on background work in the history window", () =>
     Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
+      const commands: OrchestrationCommand[] = [];
       const projectionRequests: ThreadId[] = [];
       const supervisor = yield* makeSupervisor({
         commands,
@@ -1015,7 +1019,7 @@ describe("V2 environment commands", () => {
 
       const result = yield* interruptThreadTurn({
         commandId: CommandId.make("stop-outside-history-window"),
-        threadId: v2ThreadId,
+        threadId: fixtureThreadId,
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
       expect(result).toEqual({ sequence: 1 });
@@ -1024,7 +1028,7 @@ describe("V2 environment commands", () => {
         {
           type: "thread.stop",
           commandId: "stop-outside-history-window",
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
         },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
@@ -1038,13 +1042,13 @@ describe("V2 environment commands", () => {
         const subagentId = NodeId.make("subagent-targeted");
         const scopeId = CheckpointScopeId.make("scope-targeted");
         const checkpointId = CheckpointId.make("checkpoint-targeted");
-        const projection: OrchestrationV2ThreadProjection = {
-          ...v2Projection,
+        const projection: OrchestrationThreadProjection = {
+          ...fixtureProjection,
           providerSessions: [
             {
               id: sessionId,
               driver: ProviderDriverKind.make("codex"),
-              providerInstanceId: v2Projection.thread.providerInstanceId,
+              providerInstanceId: fixtureProjection.thread.providerInstanceId,
               status: "ready",
               cwd: "/workspace/project",
               model: "gpt-5.4",
@@ -1140,15 +1144,15 @@ describe("V2 environment commands", () => {
                 runtimePolicy: { enforcement: "client-boundary" },
               },
               extensionStatuses: [],
-              createdAt: v2Now,
-              updatedAt: v2Now,
+              createdAt: fixtureNow,
+              updatedAt: fixtureNow,
               lastError: null,
             },
           ],
           subagents: [
             {
               id: subagentId,
-              threadId: v2ThreadId,
+              threadId: fixtureThreadId,
               runId: RunId.make("subagent-run"),
               parentNodeId: NodeId.make("owner-node"),
               origin: "provider_native",
@@ -1163,15 +1167,15 @@ describe("V2 environment commands", () => {
               model: null,
               result: null,
               status: "running",
-              startedAt: v2Now,
+              startedAt: fixtureNow,
               completedAt: null,
-              updatedAt: v2Now,
+              updatedAt: fixtureNow,
             },
           ],
           checkpoints: [
             {
               id: checkpointId,
-              threadId: v2ThreadId,
+              threadId: fixtureThreadId,
               scopeId,
               runId: null,
               nodeId: NodeId.make("node-run-1"),
@@ -1181,13 +1185,13 @@ describe("V2 environment commands", () => {
               ref: CheckpointRef.make("refs/t3/start"),
               status: "ready",
               files: [],
-              capturedAt: v2Now,
+              capturedAt: fixtureNow,
             },
           ],
         };
-        const commands: OrchestrationV2Command[] = [];
-        const launches: OrchestrationV2ThreadLaunchInput[] = [];
-        const projectionInputs: OrchestrationV2GetThreadProjectionInput[] = [];
+        const commands: OrchestrationCommand[] = [];
+        const launches: OrchestrationThreadLaunchInput[] = [];
+        const projectionInputs: OrchestrationGetThreadProjectionInput[] = [];
         const supervisor = yield* makeSupervisor({
           commands,
           projects: [],
@@ -1198,42 +1202,42 @@ describe("V2 environment commands", () => {
 
         yield* stopThreadSession({
           commandId: CommandId.make("stop-session"),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
         }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
         yield* interruptThreadTurn({
           commandId: CommandId.make("stop-subagent"),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           subagentId,
         }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
         yield* interruptThreadTurn({
           commandId: CommandId.make("stop-legacy"),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
         }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
         yield* revertThreadCheckpoint({
           commandId: CommandId.make("revert-ordinal"),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           turnCount: 0,
         }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
         yield* startThreadTurn({
           commandId: CommandId.make("launch-worktree-cached"),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           message: {
             messageId: MessageId.make("msg-cached"),
             role: "user",
             text: "Start in worktree",
             attachments: [],
           },
-          modelSelection: v2Projection.thread.modelSelection,
+          modelSelection: fixtureProjection.thread.modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
           bootstrap: {
             existingThread: {
-              projectId: v2Projection.thread.projectId,
-              title: v2Projection.thread.title,
+              projectId: fixtureProjection.thread.projectId,
+              title: fixtureProjection.thread.title,
             },
             prepareWorktree: {
               projectCwd: "/workspace/project",
@@ -1244,7 +1248,7 @@ describe("V2 environment commands", () => {
 
         yield* startThreadTurn({
           commandId: CommandId.make("launch-worktree-fallback"),
-          threadId: v2ThreadId,
+          threadId: fixtureThreadId,
           message: {
             messageId: MessageId.make("msg-fallback"),
             role: "user",
@@ -1269,7 +1273,7 @@ describe("V2 environment commands", () => {
             { fields: ["checkpoints", "checkpointScopes"], omitCheckpointFiles: true },
             { fields: [] },
           ].map((options) => ({
-            threadId: v2ThreadId,
+            threadId: fixtureThreadId,
             acceptPrunedOffWindowMessages: true,
             ...options,
           })),

@@ -1,7 +1,7 @@
 import type {
   ModelSelection,
-  OrchestrationV2TurnItemStatus,
-  OrchestrationV2ThreadShell,
+  OrchestrationTurnItemStatus,
+  OrchestrationThreadShell,
   OrchestrationProjectShell,
   ServerProvider,
 } from "@t3tools/contracts";
@@ -14,7 +14,7 @@ import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function subagentGroupSummary(
-  members: ReadonlyArray<{ readonly status: OrchestrationV2TurnItemStatus }>,
+  members: ReadonlyArray<{ readonly status: OrchestrationTurnItemStatus }>,
   resolve: M = mFallback,
 ) {
   const active = members.some(
@@ -54,7 +54,7 @@ const SUBAGENT_STATUS_COUNTS = {
 };
 
 export function summarizeSubagentStatuses(
-  statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>,
+  statuses: ReadonlyArray<OrchestrationTurnItemStatus>,
   resolve: M = mFallback,
 ): string {
   const counts = { working: 0, done: 0, failed: 0, stopped: 0, idle: 0 };
@@ -86,11 +86,11 @@ export function resolveSubagentMetadata(
     readonly modelSelection?: Pick<ModelSelection, "model"> | undefined;
     readonly provider?: Pick<ServerProvider, "driver" | "models"> | null | undefined;
     readonly parentThread?:
-      | Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath">
+      | Pick<OrchestrationThreadShell, "projectId" | "worktreePath">
       | null
       | undefined;
     readonly childThread?:
-      | Pick<OrchestrationV2ThreadShell, "branch" | "worktreePath">
+      | Pick<OrchestrationThreadShell, "branch" | "worktreePath">
       | null
       | undefined;
     readonly parentProject?: Pick<OrchestrationProjectShell, "workspaceRoot"> | null | undefined;
@@ -153,7 +153,7 @@ export function resolveSubagentMetadata(
 }
 
 export function subagentDetailPreview(input: {
-  readonly status: OrchestrationV2TurnItemStatus;
+  readonly status: OrchestrationTurnItemStatus;
   readonly result?: string | null | undefined;
   readonly progress?: string | null | undefined;
 }): string | null {
@@ -230,7 +230,7 @@ export function subagentCardDetail(detail: string | null | undefined): string | 
 
 /** The one-line preview of a subagent's progress or result, as plain text. */
 export function subagentCardPreview(input: {
-  readonly status: OrchestrationV2TurnItemStatus;
+  readonly status: OrchestrationTurnItemStatus;
   readonly result?: string | null | undefined;
   readonly progress?: string | null | undefined;
 }): string | null {

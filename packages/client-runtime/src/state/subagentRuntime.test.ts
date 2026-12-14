@@ -3,8 +3,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2SubagentWorkflow,
+  type OrchestrationSubagent,
+  type OrchestrationSubagentWorkflow,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -29,7 +29,7 @@ function subagent(overrides: Partial<ProjectedSubagent> = {}): ProjectedSubagent
     title: "probe",
     prompt: "export const meta = …",
     model: "claude-opus-5[1m]",
-    status: "running" satisfies OrchestrationV2Subagent["status"],
+    status: "running" satisfies OrchestrationSubagent["status"],
     result: null,
     startedAt: at("2026-08-01T10:00:00.000Z"),
     completedAt: null,
@@ -39,8 +39,8 @@ function subagent(overrides: Partial<ProjectedSubagent> = {}): ProjectedSubagent
 }
 
 const member = (
-  overrides: Partial<OrchestrationV2SubagentWorkflow["agents"][number]> = {},
-): OrchestrationV2SubagentWorkflow["agents"][number] => ({
+  overrides: Partial<OrchestrationSubagentWorkflow["agents"][number]> = {},
+): OrchestrationSubagentWorkflow["agents"][number] => ({
   index: 1,
   label: "alpha:one",
   state: "running",
@@ -197,7 +197,7 @@ describe("resolveWorkflowOpening", () => {
     },
     creationSource: "provider" as const,
   };
-  const coordinator = (workflow?: OrchestrationV2SubagentWorkflow) => ({
+  const coordinator = (workflow?: OrchestrationSubagentWorkflow) => ({
     ...subagent({
       title: "Run the alpha workflow",
       childThreadId: "child",

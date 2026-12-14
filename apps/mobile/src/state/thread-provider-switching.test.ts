@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationThreadProjection } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
@@ -23,7 +23,7 @@ function projectionWithSession(supportsProviderSwitchingViaHandoff: boolean) {
         capabilities: { sessions: { supportsProviderSwitchingViaHandoff } },
       },
     ],
-  } as unknown as OrchestrationV2ThreadProjection;
+  } as unknown as OrchestrationThreadProjection;
 }
 
 describe("threadAllowsProviderSwitch", () => {

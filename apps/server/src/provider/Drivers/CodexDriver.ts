@@ -29,7 +29,7 @@ import {
   codexViewedIdlePolicy,
   createCodexAdapter,
   type CodexAdapterDriverEnv,
-} from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+} from "../../orchestration/Adapters/CodexAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {

@@ -5,7 +5,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationThreadProjection,
 } from "@t3tools/contracts";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
@@ -77,12 +77,12 @@ function questionProjection(threadId: ThreadId, requestIds = ["first", "second"]
       requestId: RuntimeRequestId.make(id),
       questions: prompt.questions,
     })),
-  } satisfies OrchestrationV2ThreadProjection;
+  } satisfies OrchestrationThreadProjection;
 }
 
 interface ProbeProps {
   environmentId: EnvironmentId;
-  projection: OrchestrationV2ThreadProjection;
+  projection: OrchestrationThreadProjection;
   loading?: boolean;
   draftTarget?: DraftId;
 }

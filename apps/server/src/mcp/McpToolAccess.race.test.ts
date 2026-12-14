@@ -16,15 +16,15 @@ import * as Schema from "effect/Schema";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { DispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { DispatchModeLimit } from "../orchestration/DispatchModeLimit.ts";
+import { CodexProviderCapabilities } from "../orchestration/Adapters/CodexAdapter.ts";
+import * as CommandReceiptStore from "../orchestration/CommandReceiptStore.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration/ProviderAdapterRegistry.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../orchestration/testkit/ProviderReplayHarness.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -94,7 +94,7 @@ const decodeOutcome = Schema.decodeUnknownEffect(
 
 const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
   Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const orchestrator = yield* Orchestrator.Orchestrator;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const raised = yield* Ref.make(false);
     const handlers = McpToolAccess.toLayer(RenameToolkit, {
@@ -153,7 +153,7 @@ const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
 
 const createSupervisedThread = (threadId: ThreadId) =>
   Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const orchestrator = yield* Orchestrator.Orchestrator;
     yield* orchestrator.dispatch({
       type: "thread.create",
       commandId: CommandId.make(`create:${threadId}`),
@@ -173,7 +173,7 @@ const createSupervisedThread = (threadId: ThreadId) =>
 it.layer(layerOrchestrator)("writesThreads against a mode raise", (it) => {
   it.effect("refuses the write when the user raises the thread after the check", () =>
     Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const projections = yield* ProjectionStore.ProjectionStore;
       const threadId = ThreadId.make("thread:race-raised");
       yield* createSupervisedThread(threadId);
       const outcome = yield* renameRacingTheUser(threadId, true);

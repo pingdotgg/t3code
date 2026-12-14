@@ -8,8 +8,8 @@ import {
   PullRequestLinkedThreadsResult,
   PullRequestOperationError,
   threadIssueKeyOf,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
+  type OrchestrationAppThread,
+  type OrchestrationDomainEvent,
   type ThreadId,
   type ThreadPullRequestKey,
 } from "@t3tools/contracts";
@@ -81,7 +81,7 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
 );
 
 // Mirrors the rows and filters of `listLinkedPullRequestThreads` and `listLinkedIssueThreads`.
-function linkedKeys(thread: OrchestrationV2AppThread): ReadonlyArray<string> {
+function linkedKeys(thread: OrchestrationAppThread): ReadonlyArray<string> {
   if (thread.deletedAt !== null || thread.lineage.sideChat === true) return [];
   return [
     ...visibleThreadPullRequests(thread.pullRequests ?? []).map(threadPullRequestKeyOf),
@@ -90,7 +90,7 @@ function linkedKeys(thread: OrchestrationV2AppThread): ReadonlyArray<string> {
 }
 
 function linkedThreadsView(
-  thread: OrchestrationV2AppThread,
+  thread: OrchestrationAppThread,
   keys: ReadonlyArray<string>,
 ): string | null {
   if (keys.length === 0) return null;
@@ -122,7 +122,7 @@ export function makeLinkedThreadsChangeDetector() {
     activeAt.set(threadId, millis);
     return true;
   };
-  return (event: OrchestrationV2DomainEvent): "changed" | "reordered" | null => {
+  return (event: OrchestrationDomainEvent): "changed" | "reordered" | null => {
     // The projection stamps every non-thread event as the thread's activity. A thread not seen
     // since startup may be linked already, since history is not replayed.
     if (!event.type.startsWith("thread.")) {

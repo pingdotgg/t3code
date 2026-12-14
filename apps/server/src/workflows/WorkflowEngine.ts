@@ -37,7 +37,7 @@ import {
   workflowQuestionKey,
 } from "@t3tools/contracts";
 
-import { checkOutput, rejectionText } from "../orchestration-v2/runOutput.ts";
+import { checkOutput, rejectionText } from "../orchestration/runOutput.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   currentFixedTimeSlot,

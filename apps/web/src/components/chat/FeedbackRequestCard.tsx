@@ -17,7 +17,7 @@ import {
 import type {
   AgentFeedbackPreview,
   EnvironmentId,
-  OrchestrationV2ProjectedTurnItem,
+  OrchestrationProjectedTurnItem,
 } from "@t3tools/contracts";
 import { CheckIcon, ChevronDownIcon, LockIcon, MessageSquareIcon, MinusIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
@@ -35,7 +35,7 @@ const TITLE = msg("Feedback for the T3 team");
 export function FeedbackRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: FeedbackRequestItem;
-  readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly visibility: OrchestrationProjectedTurnItem["visibility"];
 }) {
   const m = useMessages();
   const { item } = props;

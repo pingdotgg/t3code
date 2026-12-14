@@ -4,8 +4,8 @@ import {
   ThreadId,
   TurnItemId,
   type McpAppRequestError,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2TurnItem,
+  type OrchestrationProviderThread,
+  type OrchestrationTurnItem,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -13,10 +13,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderSessionManager from "../orchestration/ProviderSessionManager.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 import * as McpAppRequests from "./McpAppRequests.ts";
 
@@ -34,7 +34,7 @@ const deepParent = (id: ThreadId): ThreadId | null => {
   return depth === 1 ? threadId : deepForkId(depth - 1);
 };
 
-const appItem = (output: unknown): OrchestrationV2TurnItem => ({
+const appItem = (output: unknown): OrchestrationTurnItem => ({
   id: itemId,
   threadId,
   runId: null,
@@ -65,7 +65,7 @@ const app = {
 const storedContext = new Map<string, string>();
 
 function makeLayer(input: {
-  readonly item: OrchestrationV2TurnItem | null;
+  readonly item: OrchestrationTurnItem | null;
   readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps;
   readonly live?: boolean;
 }) {
@@ -80,7 +80,7 @@ function makeLayer(input: {
               else storedContext.set(key, entry.text);
             }),
         }),
-        Layer.mock(Orchestrator.OrchestratorV2)({
+        Layer.mock(Orchestrator.Orchestrator)({
           getTurnItem: () => Effect.succeed(input.item),
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -103,11 +103,11 @@ function makeLayer(input: {
                       : { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
               },
               providerThreads: [
-                { id: providerThreadId, providerSessionId } as OrchestrationV2ProviderThread,
+                { id: providerThreadId, providerSessionId } as OrchestrationProviderThread,
               ],
             } as never),
         }),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+        Layer.mock(ProviderSessionManager.ProviderSessionManager)({
           get: () =>
             Effect.succeed(
               input.live === false

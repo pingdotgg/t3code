@@ -7,7 +7,7 @@ import type {
   SendOptions,
   SteerAckOutcome,
 } from "@cursor/sdk";
-import type { OrchestrationV2ProviderSession, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationProviderSession, ThreadId } from "@t3tools/contracts";
 
 import type {
   CursorAgentSdkOpenInput,
@@ -74,7 +74,7 @@ export type CursorWorkerRequest =
       readonly storeCwd?: string;
       readonly options: AgentOptions;
       readonly threadId: ThreadId;
-      readonly providerSessionId: OrchestrationV2ProviderSession["id"];
+      readonly providerSessionId: OrchestrationProviderSession["id"];
     }
   | {
       readonly id: number;
@@ -192,7 +192,7 @@ export type CursorWorkerMessage =
     }
   | {
       readonly type: "protocolLog";
-      readonly providerSessionId: OrchestrationV2ProviderSession["id"];
+      readonly providerSessionId: OrchestrationProviderSession["id"];
       readonly sessionId?: number;
       readonly event: CursorAgentSdkProtocolLogEvent;
     }

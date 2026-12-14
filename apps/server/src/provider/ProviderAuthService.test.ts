@@ -6,8 +6,8 @@ import {
   ProviderSetupError,
   ProviderThreadId,
   ThreadId,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationProviderSession,
+  type OrchestrationThreadShell,
   type ProviderAuthState,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -19,8 +19,8 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProviderSessionManager from "../orchestration/ProviderSessionManager.ts";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderAuthService from "./ProviderAuthService.ts";
@@ -78,9 +78,9 @@ const nowUtc = DateTime.makeUnsafe(now);
 function makeThread(
   thread: string,
   input: { readonly providerInstanceId?: ProviderInstanceId; readonly active?: boolean } = {},
-): OrchestrationV2ThreadShell {
+): OrchestrationThreadShell {
   const shell: Pick<
-    OrchestrationV2ThreadShell,
+    OrchestrationThreadShell,
     "id" | "providerInstanceId" | "activeProviderThreadId"
   > = {
     id: ThreadId.make(thread),
@@ -88,14 +88,14 @@ function makeThread(
     activeProviderThreadId:
       input.active === false ? null : ProviderThreadId.make(`${thread}:native`),
   };
-  return shell as unknown as OrchestrationV2ThreadShell;
+  return shell as unknown as OrchestrationThreadShell;
 }
 
 function makeSession(
   session: string,
-  status: OrchestrationV2ProviderSession["status"] = "ready",
+  status: OrchestrationProviderSession["status"] = "ready",
   providerInstanceId = instanceId,
-): OrchestrationV2ProviderSession {
+): OrchestrationProviderSession {
   return {
     id: ProviderSessionId.make(session),
     driver: driverKind,
@@ -110,7 +110,7 @@ function makeSession(
   };
 }
 
-function sessionThreads(list: ReadonlyArray<OrchestrationV2ProviderSession>) {
+function sessionThreads(list: ReadonlyArray<OrchestrationProviderSession>) {
   return {
     threads: list.map((session) => makeThread(session.id)),
     sessions: new Map(list.map((session) => [ThreadId.make(session.id), [session]])),
@@ -120,8 +120,8 @@ function sessionThreads(list: ReadonlyArray<OrchestrationV2ProviderSession>) {
 const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* (
   input: {
     enabled?: boolean;
-    threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
-    sessions?: ReadonlyMap<ThreadId, ReadonlyArray<OrchestrationV2ProviderSession>>;
+    threads?: ReadonlyArray<OrchestrationThreadShell>;
+    sessions?: ReadonlyMap<ThreadId, ReadonlyArray<OrchestrationProviderSession>>;
     shellError?: boolean;
     stopError?: boolean;
     logoutError?: ProviderSetupError;
@@ -249,7 +249,7 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
           listInstances: Effect.succeed(instances),
           subscribeChanges: PubSub.subscribe(registryChanges),
         }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        Layer.mock(ProjectionStore.ProjectionStore)({
           getRecoveryThreadIds: () =>
             Effect.gen(function* () {
               assert.isTrue(gateClosed);
@@ -273,7 +273,7 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
               } as never;
             }),
         }),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+        Layer.mock(ProviderSessionManager.ProviderSessionManager)({
           release: ({ providerSessionId, reason }) =>
             Effect.gen(function* () {
               assert.isTrue(gateClosed);
@@ -371,8 +371,8 @@ const makeSubscriptionHarness = Effect.fn("ProviderAuthService.test.makeSubscrip
                 return instance;
               }),
           }),
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+          Layer.mock(ProjectionStore.ProjectionStore)({}),
+          Layer.mock(ProviderSessionManager.ProviderSessionManager)({}),
         ),
       ),
     );

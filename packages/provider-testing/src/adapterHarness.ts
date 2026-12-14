@@ -5,12 +5,12 @@ import {
   MessageId,
   type ModelSelection,
   NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
+  type OrchestrationAppThread,
+  type OrchestrationProviderThread,
+  type OrchestrationProviderTurn,
+  type OrchestrationRuntimeRequest,
+  type OrchestrationSubagent,
+  type OrchestrationTurnItem,
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
@@ -117,8 +117,8 @@ export const appThread = (input: {
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
   readonly worktreePath?: string | null;
-  readonly activeProviderThreadId?: OrchestrationV2AppThread["activeProviderThreadId"];
-}): OrchestrationV2AppThread => ({
+  readonly activeProviderThreadId?: OrchestrationAppThread["activeProviderThreadId"];
+}): OrchestrationAppThread => ({
   id: input.threadId,
   createdBy: "user",
   creationSource: "web",
@@ -223,12 +223,12 @@ export interface TurnHandle {
   readonly messageId: MessageId;
   readonly runOrdinal: number;
   readonly providerTurnOrdinal: number;
-  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly providerThread: OrchestrationProviderThread;
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   /** Resolves the adapter's `ProviderTurnId` once emitted on `provider_turn.updated` or `turn.terminal`. */
   readonly providerTurnId: Effect.Effect<ProviderTurnId | undefined>;
   /** Waits until the adapter emits `provider_turn.updated` for this turn attempt. */
-  readonly awaitStarted: () => Effect.Effect<OrchestrationV2ProviderTurn, AdapterHarnessWaitError>;
+  readonly awaitStarted: () => Effect.Effect<OrchestrationProviderTurn, AdapterHarnessWaitError>;
   readonly awaitTerminal: () => Effect.Effect<TurnTerminalEvent, AdapterHarnessWaitError>;
   readonly interrupt: (options?: {
     readonly providerTurnId?: ProviderTurnId;
@@ -244,8 +244,8 @@ export interface TurnHandle {
     },
   ) => Effect.Effect<MessageId, ProviderAdapter.ProviderAdapterError | AdapterHarnessWaitError>;
   readonly awaitRequest: (
-    predicate?: (request: OrchestrationV2RuntimeRequest) => boolean,
-  ) => Effect.Effect<OrchestrationV2RuntimeRequest, AdapterHarnessWaitError>;
+    predicate?: (request: OrchestrationRuntimeRequest) => boolean,
+  ) => Effect.Effect<OrchestrationRuntimeRequest, AdapterHarnessWaitError>;
   readonly respond: (
     response: ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput,
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
@@ -253,8 +253,8 @@ export interface TurnHandle {
 
 export interface ThreadHandle {
   readonly threadId: ThreadId;
-  readonly currentProviderThread: () => OrchestrationV2ProviderThread;
-  readonly appThread: OrchestrationV2AppThread;
+  readonly currentProviderThread: () => OrchestrationProviderThread;
+  readonly appThread: OrchestrationAppThread;
   readonly startTurn: (
     text: string,
     options?: StartTurnOptions,
@@ -272,10 +272,10 @@ export interface ThreadHandle {
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly importedNativeSession?: boolean;
     readonly restartContinuationRunId?: RunId;
-  }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>;
+  }) => Effect.Effect<OrchestrationProviderThread, ProviderAdapter.ProviderAdapterError>;
   readonly rollback: (
     target?: ProviderAdapter.ProviderAdapterRollbackTarget,
-    providerThreadTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>,
+    providerThreadTurns?: ReadonlyArray<OrchestrationProviderTurn>,
   ) => Effect.Effect<
     ProviderAdapter.ProviderAdapterThreadSnapshot,
     ProviderAdapter.ProviderAdapterError
@@ -283,10 +283,10 @@ export interface ThreadHandle {
   readonly fork: (options?: {
     readonly targetThreadId?: ThreadId;
     readonly providerTurnId?: ProviderTurnId;
-    readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
+    readonly sourceProviderTurns?: ReadonlyArray<OrchestrationProviderTurn>;
     readonly modelSelection?: ModelSelection;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
-  }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>;
+  }) => Effect.Effect<OrchestrationProviderThread, ProviderAdapter.ProviderAdapterError>;
   readonly applyModel: (
     model: string | ModelSelection,
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
@@ -313,7 +313,7 @@ export interface AdapterHarness {
     readonly title?: string;
     readonly modelSelection?: ModelSelection;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
-    readonly existingProviderThread?: OrchestrationV2ProviderThread;
+    readonly existingProviderThread?: OrchestrationProviderThread;
     readonly forceNewNativeThread?: boolean;
   }) => Effect.Effect<ThreadHandle, ProviderAdapter.ProviderAdapterError>;
   readonly events: () => ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
@@ -323,11 +323,11 @@ export interface AdapterHarness {
   readonly assistantText: (turn?: Pick<TurnHandle, "runId" | "threadId">) => string;
   readonly turnItems: (
     turn?: Pick<TurnHandle, "runId" | "threadId">,
-  ) => ReadonlyArray<OrchestrationV2TurnItem>;
-  readonly requests: () => ReadonlyArray<OrchestrationV2RuntimeRequest>;
-  readonly subagents: () => ReadonlyArray<OrchestrationV2Subagent>;
+  ) => ReadonlyArray<OrchestrationTurnItem>;
+  readonly requests: () => ReadonlyArray<OrchestrationRuntimeRequest>;
+  readonly subagents: () => ReadonlyArray<OrchestrationSubagent>;
   readonly terminals: () => ReadonlyArray<TurnTerminalEvent>;
-  readonly providerTurns: () => ReadonlyArray<OrchestrationV2ProviderTurn>;
+  readonly providerTurns: () => ReadonlyArray<OrchestrationProviderTurn>;
   readonly awaitEvent: <
     A extends ProviderAdapter.ProviderAdapterEvent = ProviderAdapter.ProviderAdapterEvent,
   >(
@@ -352,8 +352,8 @@ export interface AdapterHarness {
     turn: Pick<TurnHandle, "runOrdinal" | "providerThread">,
   ) => Effect.Effect<TurnTerminalEvent, AdapterHarnessWaitError>;
   readonly awaitRequest: (
-    predicate?: (request: OrchestrationV2RuntimeRequest) => boolean,
-  ) => Effect.Effect<OrchestrationV2RuntimeRequest, AdapterHarnessWaitError>;
+    predicate?: (request: OrchestrationRuntimeRequest) => boolean,
+  ) => Effect.Effect<OrchestrationRuntimeRequest, AdapterHarnessWaitError>;
   readonly awaitStreamExit: () => Effect.Effect<
     Exit.Exit<void, ProviderAdapter.ProviderAdapterError>
   >;
@@ -465,11 +465,11 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
       );
     });
 
-  const latestProviderThreadById = new Map<string, OrchestrationV2ProviderThread>();
-  const latestTurnItemsById = new Map<string, OrchestrationV2TurnItem>();
-  const latestRequestsById = new Map<string, OrchestrationV2RuntimeRequest>();
-  const latestSubagentsById = new Map<string, OrchestrationV2Subagent>();
-  const latestProviderTurnsById = new Map<string, OrchestrationV2ProviderTurn>();
+  const latestProviderThreadById = new Map<string, OrchestrationProviderThread>();
+  const latestTurnItemsById = new Map<string, OrchestrationTurnItem>();
+  const latestRequestsById = new Map<string, OrchestrationRuntimeRequest>();
+  const latestSubagentsById = new Map<string, OrchestrationSubagent>();
+  const latestProviderTurnsById = new Map<string, OrchestrationProviderTurn>();
   const respondedRequestIds = new Set<string>();
   let derivedSyncedCount = 0;
 
@@ -596,10 +596,10 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
 
   const awaitRequest = (
     predicate: (
-      request: OrchestrationV2RuntimeRequest,
+      request: OrchestrationRuntimeRequest,
       eventThreadId: ThreadId | undefined,
     ) => boolean = () => true,
-  ): Effect.Effect<OrchestrationV2RuntimeRequest, AdapterHarnessWaitError> =>
+  ): Effect.Effect<OrchestrationRuntimeRequest, AdapterHarnessWaitError> =>
     awaitEvent(
       (
         event,
@@ -671,7 +671,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
 
       let currentProviderThread = initialProviderThread;
       let appliedProviderThreadEventIndex = recorded.length - 1;
-      const setAuthoritativeProviderThread = (next: OrchestrationV2ProviderThread) => {
+      const setAuthoritativeProviderThread = (next: OrchestrationProviderThread) => {
         currentProviderThread = next;
         appliedProviderThreadEventIndex = recorded.length - 1;
       };
@@ -797,7 +797,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         const resolveTurnId = Effect.sync(findTurnIdSync);
 
         const awaitStarted = (): Effect.Effect<
-          OrchestrationV2ProviderTurn,
+          OrchestrationProviderTurn,
           AdapterHarnessWaitError
         > =>
           awaitEvent(

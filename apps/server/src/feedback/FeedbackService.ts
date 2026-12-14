@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ToolFailures from "../mcp/ToolFailures.ts";
-import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
+import * as Threads from "../orchestration/ThreadManagementService.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";

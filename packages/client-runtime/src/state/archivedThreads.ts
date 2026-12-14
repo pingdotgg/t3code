@@ -1,6 +1,6 @@
 import {
   EnvironmentId,
-  type OrchestrationV2ArchivedShellSnapshot,
+  type OrchestrationArchivedShellSnapshot,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -14,7 +14,7 @@ import { hiddenThreadKeys, type TagFilteredEnvironment } from "./threadTagFilter
 
 export interface ArchivedSnapshotEntry {
   readonly environmentId: EnvironmentId;
-  readonly snapshot: OrchestrationV2ArchivedShellSnapshot;
+  readonly snapshot: OrchestrationArchivedShellSnapshot;
 }
 
 export interface ArchivedThreadSnapshotsState {
@@ -47,7 +47,7 @@ function parseArchivedThreadsEnvironmentKey(key: string): ReadonlyArray<Environm
 export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
   readonly getSnapshotAtom: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ArchivedShellSnapshot, E>>;
+  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationArchivedShellSnapshot, E>>;
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;

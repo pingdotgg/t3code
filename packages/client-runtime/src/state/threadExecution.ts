@@ -5,26 +5,26 @@ import {
   latestUnheldRun,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
-} from "@t3tools/shared/orchestrationV2ThreadError";
+} from "@t3tools/shared/orchestrationThreadError";
 import {
-  isOrchestrationV2WorkActive,
+  isOrchestrationWorkActive,
   isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
   PROVIDER_DISPLAY_NAMES,
   type ModelSelection,
   type ProviderDriverKind,
   type ProviderInstanceId,
-  type OrchestrationV2NotificationSource,
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2ProviderGoal,
-  type OrchestrationV2ProviderSession,
+  type OrchestrationNotificationSource,
+  type OrchestrationPendingBackgroundTask,
+  type OrchestrationProviderGoal,
+  type OrchestrationProviderSession,
   type ProviderOptionDescriptor,
   type ServerProvider,
   type ServerProviderModel,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2LimitRecovery,
-  type OrchestrationV2ThreadProjection,
-  orchestrationV2RunWorkStartedAt,
+  type OrchestrationExecutionNode,
+  type OrchestrationLimitRecovery,
+  type OrchestrationThreadProjection,
+  orchestrationRunWorkStartedAt,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -32,7 +32,7 @@ import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
   isPullRequestWatchTask,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@t3tools/shared/orchestrationPendingBackgroundWork";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
@@ -41,7 +41,7 @@ import {
   resolveSelectableModel,
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
@@ -78,12 +78,11 @@ export function pendingProviderStartup(
   return phase !== undefined || sessionNeedsLaunch(session) ? { phase } : null;
 }
 
-function sessionNeedsLaunch(session: Pick<OrchestrationV2ProviderSession, "status"> | undefined) {
+function sessionNeedsLaunch(session: Pick<OrchestrationProviderSession, "status"> | undefined) {
   return session === undefined || !LIVE_PROVIDER_SESSION_STATUSES.has(session.status);
 }
 
-const EMPTY_EXTENSION_STATUSES: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]> =
-  [];
+const EMPTY_EXTENSION_STATUSES: NonNullable<OrchestrationProviderSession["extensionStatuses"]> = [];
 
 /** Only the selected provider's current session can supply transient extension status. */
 export function deriveProviderExtensionStatuses(
@@ -97,7 +96,7 @@ export function deriveProviderExtensionStatuses(
         >;
         readonly providerSessions: ReadonlyArray<
           Pick<
-            OrchestrationV2ProviderSession,
+            OrchestrationProviderSession,
             "id" | "providerInstanceId" | "status" | "extensionStatuses"
           >
         >;
@@ -123,9 +122,9 @@ export function deriveProviderExtensionStatuses(
 
 function latestMatchingRun(
   projection: ThreadStructure,
-  predicate: (run: OrchestrationV2ThreadProjection["runs"][number]) => boolean,
-): OrchestrationV2ThreadProjection["runs"][number] | null {
-  return projection.runs.reduce<OrchestrationV2ThreadProjection["runs"][number] | null>(
+  predicate: (run: OrchestrationThreadProjection["runs"][number]) => boolean,
+): OrchestrationThreadProjection["runs"][number] | null {
+  return projection.runs.reduce<OrchestrationThreadProjection["runs"][number] | null>(
     (latest, candidate) =>
       predicate(candidate) && (latest === null || candidate.ordinal > latest.ordinal)
         ? candidate
@@ -188,7 +187,7 @@ export function presentProviderStarting(input: {
 // A session shared by several threads names the one thread its phase describes.
 function startupPhaseFor(
   projection: ThreadStructure,
-  session: OrchestrationV2ProviderSession | undefined,
+  session: OrchestrationProviderSession | undefined,
 ) {
   return session?.startupPhaseThreadId === undefined ||
     session.startupPhaseThreadId === projection.thread.id
@@ -197,8 +196,8 @@ function startupPhaseFor(
 }
 
 function providerStarting(
-  run: OrchestrationV2ThreadProjection["runs"][number],
-  session: OrchestrationV2ProviderSession | undefined,
+  run: OrchestrationThreadProjection["runs"][number],
+  session: OrchestrationProviderSession | undefined,
   phase: string | undefined,
   providers: ProviderDrivers | undefined,
 ) {
@@ -220,7 +219,7 @@ function runHasProviderOutput(projection: ThreadStructure, runId: RunId) {
 
 function summarizeThreadRun(
   projection: ThreadStructure,
-  run: OrchestrationV2ThreadProjection["runs"][number],
+  run: OrchestrationThreadProjection["runs"][number],
   providers?: ProviderDrivers,
 ): ThreadRunSummary {
   const turnStatus = ACTIVITY_RUN_STATUSES.has(run.status)
@@ -259,7 +258,7 @@ function summarizeThreadRun(
 
 function presentedUsageLimitRun(
   projection: ThreadStructure,
-): OrchestrationV2ThreadProjection["runs"][number] | null {
+): OrchestrationThreadProjection["runs"][number] | null {
   const providerSession = projection.providerSessions.findLast(
     (session) => session.providerInstanceId === projection.thread.providerInstanceId,
   );
@@ -272,7 +271,7 @@ function presentedUsageLimitRun(
 
 function presentedLatestRun(
   projection: ThreadStructure,
-): OrchestrationV2ThreadProjection["runs"][number] | null {
+): OrchestrationThreadProjection["runs"][number] | null {
   return presentedUsageLimitRun(projection) ?? latestUnheldRun(projection.runs);
 }
 
@@ -297,11 +296,11 @@ export function deriveThreadActivityRun(
  */
 export function deriveRunlessWorkStartedAt(projection: ThreadStructure): string | null {
   const status = deriveProviderSubagentStatus(projection);
-  return status !== null && isOrchestrationV2WorkActive(status.status) ? status.startedAt : null;
+  return status !== null && isOrchestrationWorkActive(status.status) ? status.startedAt : null;
 }
 
 export interface ProviderSubagentStatus {
-  readonly status: OrchestrationV2ExecutionNode["status"];
+  readonly status: OrchestrationExecutionNode["status"];
   readonly startedAt: string | null;
   readonly completedAt: string | null;
 }
@@ -412,7 +411,7 @@ export function readSelectedEffortValue(
   );
 }
 
-const SUBAGENT_STATUS_LABELS: Record<OrchestrationV2ExecutionNode["status"], string> = {
+const SUBAGENT_STATUS_LABELS: Record<OrchestrationExecutionNode["status"], string> = {
   idle: msg("Idle"),
   pending: msg("Working"),
   running: msg("Working"),
@@ -431,7 +430,7 @@ export function formatProviderSubagentStatus(
 ): string {
   if (status === null) return resolve(msg("Starting"));
   const label = resolve(SUBAGENT_STATUS_LABELS[status.status]);
-  const live = isOrchestrationV2WorkActive(status.status);
+  const live = isOrchestrationWorkActive(status.status);
   if (!live && status.status !== "completed") return label;
   const start = status.startedAt === null ? Number.NaN : Date.parse(status.startedAt);
   const end = live
@@ -502,7 +501,7 @@ export function canResumeThread(
 }
 
 export function deriveThreadRuntime(
-  projection: ThreadStructure & Pick<OrchestrationV2ThreadProjection, "updatedAt">,
+  projection: ThreadStructure & Pick<OrchestrationThreadProjection, "updatedAt">,
 ): ThreadRuntimeSummary | null {
   const runtime = deriveThreadStructureRuntime(projection);
   return runtime === null
@@ -550,7 +549,7 @@ export function deriveThreadStructureRuntime(
     activityStartedAt:
       liveActivityRun === null
         ? null
-        : DateTime.formatIso(orchestrationV2RunWorkStartedAt(liveActivityRun)),
+        : DateTime.formatIso(orchestrationRunWorkStartedAt(liveActivityRun)),
     providerInstanceId: projection.thread.providerInstanceId,
     providerName: providerSession?.driver ?? null,
     ...threadErrorSummary(failureItem?.failure ?? null, sessionError),
@@ -657,7 +656,7 @@ export function deriveUsageLimitNoticeRows(
 }
 
 export function withoutUsageLimitNoticeRows<
-  Row extends OrchestrationV2ThreadProjection["visibleTurnItems"][number],
+  Row extends OrchestrationThreadProjection["visibleTurnItems"][number],
 >(rows: ReadonlyArray<Row>, notice: UsageLimitNoticeRows | null): ReadonlyArray<Row> {
   if (notice === null) return rows;
   const hidden = ({ item }: Row) =>
@@ -672,7 +671,7 @@ export function withoutUsageLimitNoticeRows<
 export function limitRecoveryOwnsSnooze(input: {
   readonly runId: RunId | null | undefined;
   readonly resetAt: string | null | undefined;
-  readonly recovery: OrchestrationV2LimitRecovery | null | undefined;
+  readonly recovery: OrchestrationLimitRecovery | null | undefined;
   readonly snoozedUntil: string | null | undefined;
 }): boolean {
   const { runId, resetAt, recovery, snoozedUntil } = input;
@@ -710,7 +709,7 @@ export function threadRuntimeHasInterruptibleRun(
   );
 }
 
-type BackgroundWorkKind = OrchestrationV2PendingBackgroundTask["kind"];
+type BackgroundWorkKind = OrchestrationPendingBackgroundTask["kind"];
 
 const BACKGROUND_WORK_KINDS: Record<
   BackgroundWorkKind,
@@ -882,7 +881,7 @@ export interface BackgroundWorkStopRequest {
 export function isBackgroundWorkStopPending(
   request: BackgroundWorkStopRequest | null,
   threadKey: string,
-  tasks: ReadonlyArray<Pick<OrchestrationV2PendingBackgroundTask, "taskId">>,
+  tasks: ReadonlyArray<Pick<OrchestrationPendingBackgroundTask, "taskId">>,
   retryExpired: boolean,
 ): boolean {
   if (request === null || request.threadKey !== threadKey || retryExpired) return false;
@@ -890,7 +889,7 @@ export function isBackgroundWorkStopPending(
 }
 
 export function presentPendingBackgroundWork(
-  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  tasks: ReadonlyArray<OrchestrationPendingBackgroundTask>,
   resolve: M = mFallback,
 ): PendingBackgroundWorkPresentation | null {
   if (tasks.length === 0) return null;
@@ -971,7 +970,7 @@ export interface ProviderGoalPresentation {
  * resume. Resume would stop unrelated work, so it waits for the thread to go idle.
  */
 export function providerGoalControls(input: {
-  readonly goal: OrchestrationV2ProviderGoal;
+  readonly goal: OrchestrationProviderGoal;
   /** The thread's provider driver; unset until its provider is known. */
   readonly driver: ProviderDriverKind | null | undefined;
   readonly busy: boolean;
@@ -989,7 +988,7 @@ export function providerGoalControls(input: {
   };
 }
 
-const PROVIDER_GOAL_TITLES: Record<OrchestrationV2ProviderGoal["status"], string> = {
+const PROVIDER_GOAL_TITLES: Record<OrchestrationProviderGoal["status"], string> = {
   active: msg("Pursuing goal"),
   paused: msg("Goal paused"),
   blocked: msg("Goal blocked"),
@@ -1006,7 +1005,7 @@ function formatGoalTokens(tokens: number): string {
 }
 
 export function presentProviderGoal(
-  goal: OrchestrationV2ProviderGoal,
+  goal: OrchestrationProviderGoal,
   working: boolean,
   resolve: M = mFallback,
 ): ProviderGoalPresentation {
@@ -1047,7 +1046,7 @@ export function presentProviderGoal(
 }
 
 export function notificationChildThreadId(
-  source: OrchestrationV2NotificationSource,
+  source: OrchestrationNotificationSource,
 ): ThreadId | undefined {
   switch (source.kind) {
     case "subagent":

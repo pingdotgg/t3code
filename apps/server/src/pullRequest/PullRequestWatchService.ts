@@ -1,7 +1,7 @@
 import {
   CommandId,
   ThreadId,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadShell,
   type PullRequestChecksState,
   type PullRequestUnavailableError,
   type PullRequestWatchUntil,
@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import {
   resolveTarget,
@@ -85,7 +85,7 @@ export class PullRequestWatchService extends Context.Service<
 >()("t3/pullRequest/PullRequestWatchService") {}
 
 const make = Effect.gen(function* () {
-  const engine = yield* Orchestrator.OrchestratorV2;
+  const engine = yield* Orchestrator.Orchestrator;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const random = yield* SecureRandom.SecureRandom;
   // Calls are ordered as they arrive. A start must not register its watch after a later stop
@@ -149,7 +149,7 @@ const make = Effect.gen(function* () {
     const key = before ?? target;
     const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(key)}`;
     if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
-    const watchedLink = (shell: OrchestrationV2ThreadShell) =>
+    const watchedLink = (shell: OrchestrationThreadShell) =>
       threadPullRequestsOf(shell).find(
         (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, key),
       );

@@ -5,7 +5,7 @@ import {
   MessageId,
   MUSE_DEFAULT_MODEL,
   NodeId,
-  type OrchestrationV2ProviderThread,
+  type OrchestrationProviderThread,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -199,7 +199,7 @@ describe("MuseAdapter", () => {
   it.effect("retries a missing native session with a cleared ref on the same healthy host", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
-      const allocated: OrchestrationV2ProviderThread = {
+      const allocated: OrchestrationProviderThread = {
         id: ProviderThreadId.make("preallocated-muse-thread"),
         driver: MUSE_DRIVER,
         providerInstanceId: INSTANCE_ID,

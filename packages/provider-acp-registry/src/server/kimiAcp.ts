@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
+import type { OrchestrationProviderFailure } from "@t3tools/contracts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -32,9 +32,9 @@ type KimiTurnEnded = typeof KimiTurnEnded.Type;
 class KimiTurnNotEnded extends Schema.TaggedError<KimiTurnNotEnded>()("KimiTurnNotEnded", {}) {}
 
 const noOutcome = (_result: EffectAcpSchema.PromptResponse) =>
-  Effect.succeed<OrchestrationV2ProviderFailure | undefined>(undefined);
+  Effect.succeed<OrchestrationProviderFailure | undefined>(undefined);
 
-function turnFailure(ended: KimiTurnEnded): OrchestrationV2ProviderFailure | undefined {
+function turnFailure(ended: KimiTurnEnded): OrchestrationProviderFailure | undefined {
   if (ended.reason !== "failed") return undefined;
   const code = ended.error?.code;
   return makeProviderFailure({

@@ -11,8 +11,8 @@ import {
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendResult,
   type OrchestratorMcpThreadTimelineItem,
-  type OrchestrationV2RemoteTaskChild,
-  type OrchestrationV2Subagent,
+  type OrchestrationRemoteTaskChild,
+  type OrchestrationSubagent,
   type ProjectId,
   type ProviderInstanceId,
   ProviderDriverKind,
@@ -42,9 +42,9 @@ import {
   taskPrompt,
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
-import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { followUpOwnerRun } from "../orchestration/CommandPolicy.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -119,7 +119,7 @@ export class RemoteDelegation extends Context.Service<
      */
     readonly cancel: (
       scope: ThreadScope,
-      task: OrchestrationV2Subagent,
+      task: OrchestrationSubagent,
       input: {
         readonly reason?: string | undefined;
         readonly clientRequestId?: string | undefined;
@@ -131,7 +131,7 @@ export class RemoteDelegation extends Context.Service<
      */
     readonly runStatus: (
       scope: ThreadScope,
-      task: OrchestrationV2Subagent,
+      task: OrchestrationSubagent,
     ) => Effect.Effect<OrchestratorMcpThreadRun["status"] | null>;
     /**
      * Follows every open remote task until it ends, including after a
@@ -162,7 +162,7 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projections = yield* ProjectionStore.ProjectionStore;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
@@ -400,7 +400,7 @@ const make = Effect.gen(function* () {
       const commandId = CommandId.make(
         `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
       );
-      const remoteChild: OrchestrationV2RemoteTaskChild = {
+      const remoteChild: OrchestrationRemoteTaskChild = {
         environmentId: target.environmentId,
         threadId: launched.threadId,
         label: link?.label ?? target.environmentId,
@@ -480,7 +480,7 @@ const make = Effect.gen(function* () {
       const parent = yield* threads
         .getThreadRecords(parentThreadId, ["runs", "subagents"])
         .pipe(Effect.orElseSucceed(() => undefined));
-      const isThere = (task: OrchestrationV2Subagent) =>
+      const isThere = (task: OrchestrationSubagent) =>
         task.remoteChild?.environmentId === environmentId &&
         task.remoteChild.threadId === sent.threadId;
       const finished = parent?.subagents.find((task) => isThere(task) && task.result !== null);
@@ -600,7 +600,7 @@ const make = Effect.gen(function* () {
    */
   const followScope = (
     parent: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
-    remote: OrchestrationV2RemoteTaskChild,
+    remote: OrchestrationRemoteTaskChild,
   ): ThreadScope => ({
     environmentId: hereId,
     requestNamespace: `remote-task:${parent.threadId}`,
@@ -621,7 +621,7 @@ const make = Effect.gen(function* () {
    */
   const stopThere = (
     scope: ThreadScope,
-    remote: OrchestrationV2RemoteTaskChild,
+    remote: OrchestrationRemoteTaskChild,
     key: string,
     reason?: string,
   ) =>
@@ -642,7 +642,7 @@ const make = Effect.gen(function* () {
    */
   const stopTaskThere = (
     scope: ThreadScope,
-    remote: OrchestrationV2RemoteTaskChild,
+    remote: OrchestrationRemoteTaskChild,
     key: string,
     reason?: string,
   ) => {
@@ -684,7 +684,7 @@ const make = Effect.gen(function* () {
    */
   const lastReply = Effect.fn("RemoteDelegation.lastReply")(function* (
     scope: ThreadScope,
-    remote: OrchestrationV2RemoteTaskChild,
+    remote: OrchestrationRemoteTaskChild,
     runId: RunId | null,
     failed = false,
     probeSuccess = true,
@@ -1130,7 +1130,7 @@ const make = Effect.gen(function* () {
   );
 
   const runStatus = Effect.fn("RemoteDelegation.runStatus")(
-    function* (scope: ThreadScope, task: OrchestrationV2Subagent) {
+    function* (scope: ThreadScope, task: OrchestrationSubagent) {
       const remote = task.remoteChild;
       if (remote?.runId === undefined) return null;
       const read = yield* forwarding.readThread(

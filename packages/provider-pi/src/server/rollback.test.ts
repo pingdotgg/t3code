@@ -5,7 +5,7 @@ import {
   ProviderSessionId,
   ProviderTurnId,
   ThreadId,
-  type OrchestrationV2ProviderTurn,
+  type OrchestrationProviderTurn,
 } from "@t3tools/contracts";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Deferred from "effect/Deferred";
@@ -91,7 +91,7 @@ it.effect.each([
     const thread = yield* harness.ensureThread();
     const providerThread = thread.currentProviderThread();
     const turns = (repeated ? [1, 2, 3, 4] : [1, 2, 3]).map(
-      (ordinal): OrchestrationV2ProviderTurn => ({
+      (ordinal): OrchestrationProviderTurn => ({
         id: ProviderTurnId.make(`turn-${ordinal}`),
         providerThreadId: providerThread.id,
         nodeId: NodeId.make(`node-${ordinal}`),

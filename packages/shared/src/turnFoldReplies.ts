@@ -1,13 +1,13 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { looksLikeInterimNarration } from "./orchestrationV2Timeline.ts";
+import type { OrchestrationTurnItem } from "@t3tools/contracts";
+import { looksLikeInterimNarration } from "./orchestrationTimeline.ts";
 
 type AssistantMessagePhase = Extract<
-  OrchestrationV2TurnItem,
+  OrchestrationTurnItem,
   { readonly type: "assistant_message" }
 >["phase"];
 
 type AssistantMessageDelivery = Extract<
-  OrchestrationV2TurnItem,
+  OrchestrationTurnItem,
   { readonly type: "assistant_message" }
 >["delivery"];
 
@@ -62,7 +62,7 @@ function isThinReply(text: string): boolean {
   );
 }
 
-const INTERACTIVE_REQUEST_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+const INTERACTIVE_REQUEST_TYPES: ReadonlySet<OrchestrationTurnItem["type"]> = new Set([
   "user_input_request",
   "approval_request",
   "secret_request",
@@ -74,7 +74,7 @@ const INTERACTIVE_REQUEST_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = 
 /** How a non-reply turn item counts between two replies. Anything unlisted is work. */
 export function turnItemFoldReplyEntry(
   item:
-    | (Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null | undefined })
+    | (Pick<OrchestrationTurnItem, "type"> & { readonly toolName?: string | null | undefined })
     | undefined,
 ): TurnFoldReplyEntry {
   if (item?.type === "reasoning") return { kind: "reasoning" };

@@ -1,4 +1,4 @@
-import { type OrchestrationV2UserInputQuestion, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { type OrchestrationUserInputQuestion, TrimmedNonEmptyString } from "@t3tools/contracts";
 import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -31,7 +31,7 @@ export const extractDroidElicitationForm: NonNullable<
 > = (request) => {
   if (request.mode !== "form" || !isDroidForm(request.requestedSchema)) return undefined;
   const { properties, required } = request.requestedSchema;
-  const questions: Array<OrchestrationV2UserInputQuestion> = [];
+  const questions: Array<OrchestrationUserInputQuestion> = [];
   for (const [id, field] of Object.entries(properties)) {
     if (!/^question_[1-9]\d*$/.test(id)) continue;
     if (!isDroidQuestion(field) || !isDroidCompanion(properties[`${id}_other`])) return undefined;

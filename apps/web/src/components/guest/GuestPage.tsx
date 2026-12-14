@@ -8,8 +8,8 @@ import {
   type GuestRedeemRequest,
   type GuestShareView,
   type GuestThreadModel,
-  OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadProjection,
+  OrchestrationThreadHistoryPage,
+  type OrchestrationThreadProjection,
   type ThreadGuestMessage,
   type ThreadGuestMessageStatus,
 } from "@t3tools/contracts";
@@ -132,14 +132,14 @@ function takeGuestEntry(): GuestEntry {
 
 const decodeErrorBody = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.String }));
 const decodeHistoryPage = Schema.decodeUnknownOption(
-  Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
+  Schema.toCodecJson(OrchestrationThreadHistoryPage),
 );
 
 /** Resolves to the page, or to a message the guest can read. */
 async function fetchGuestHistoryPage(
   shareId: string,
   cursor: string,
-): Promise<OrchestrationV2ThreadHistoryPage | string> {
+): Promise<OrchestrationThreadHistoryPage | string> {
   const failed = m(msg("Could not load earlier turns. Try again."));
   try {
     const response = await fetch(
@@ -444,7 +444,7 @@ function GuestThread({
   historyControls,
 }: {
   readonly view: GuestShareView;
-  readonly projection: OrchestrationV2ThreadProjection;
+  readonly projection: OrchestrationThreadProjection;
   readonly awaitingRowIds: GuestStreamState["awaitingRowIds"];
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
 }) {

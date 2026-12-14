@@ -1,7 +1,7 @@
 import type {
   EnvironmentId,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ThreadShell,
+  OrchestrationShellSnapshot,
+  OrchestrationThreadShell,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -18,14 +18,14 @@ import {
 
 interface PendingThreadUpdate {
   readonly threadId: ThreadId;
-  readonly apply: (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
+  readonly apply: (thread: OrchestrationThreadShell) => OrchestrationThreadShell;
   sequence?: number;
 }
 
 export function createOptimisticThreadLifecycle(
   sourceSnapshotAtom: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+  ) => Atom.Atom<OrchestrationShellSnapshot | null>,
   commandHistoryAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
@@ -73,11 +73,11 @@ export function createOptimisticThreadLifecycle(
       E
     >,
     apply: (
-      thread: OrchestrationV2ThreadShell,
+      thread: OrchestrationThreadShell,
       input: Input,
       now: DateTime.Utc,
       accepted: boolean,
-    ) => OrchestrationV2ThreadShell,
+    ) => OrchestrationThreadShell,
   ): AtomCommand<
     { readonly environmentId: EnvironmentId; readonly input: Input },
     ShellCommandReceipt["value"],

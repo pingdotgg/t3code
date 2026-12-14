@@ -27,7 +27,7 @@ import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { readThreadTurnItems } from "../../state/entities";
-import { useV2ItemSupport } from "../../state/v2ItemSupport";
+import { useItemSupport } from "../../state/itemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -156,7 +156,7 @@ function AssistantForkButton({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const [busy, setBusy] = useState(false);
-  const support = useV2ItemSupport({
+  const support = useItemSupport({
     environmentId: ctx.activeThreadEnvironmentId,
     sourceThreadId: projectedItem.sourceThreadId,
     sourceItemId: projectedItem.sourceItemId,

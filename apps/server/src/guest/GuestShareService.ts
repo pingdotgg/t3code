@@ -11,12 +11,12 @@ import {
   type GuestRedeemRequest,
   type GuestStreamEvent,
   type GuestSubmitRequest,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2CommandOutputFrame,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2GetTurnItemResult,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2TurnItem,
+  type OrchestrationAppThread,
+  type OrchestrationCommandOutputFrame,
+  type OrchestrationDomainEvent,
+  type OrchestrationGetTurnItemResult,
+  type OrchestrationThreadHistoryPage,
+  type OrchestrationTurnItem,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -46,17 +46,17 @@ import {
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
-import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
-import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import { buildBoundedThreadProjection } from "../orchestration-v2/threadHistoryPaging.ts";
-import { coalesceThreadLiveStream } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
-import { boundedSnapshotResponseFields } from "../orchestration-v2/ThreadStream.ts";
+import * as CommandOutputHub from "../orchestration/CommandOutputHub.ts";
+import { GUEST_FAILURE } from "../orchestration/GuestShareDecider.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import { buildBoundedThreadProjection } from "../orchestration/threadHistoryPaging.ts";
+import { coalesceThreadLiveStream } from "../orchestration/ThreadLiveEventCoalescer.ts";
+import { boundedSnapshotResponseFields } from "../orchestration/ThreadStream.ts";
 import {
   projectThreadProjectionForWire,
   projectTurnItemForDetail,
   threadStreamEventItem,
-} from "../orchestration-v2/WireProjection.ts";
+} from "../orchestration/WireProjection.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -180,17 +180,17 @@ export class GuestShareService extends Context.Service<
     readonly item: (
       session: string,
       itemId: string,
-    ) => Effect.Effect<OrchestrationV2GetTurnItemResult, GuestShareAccessError>;
+    ) => Effect.Effect<OrchestrationGetTurnItemResult, GuestShareAccessError>;
     /** Older turns of the shared thread, as the owner's client pages them. */
     readonly history: (
       session: string,
       cursor: string,
-    ) => Effect.Effect<OrchestrationV2ThreadHistoryPage, GuestShareAccessError>;
+    ) => Effect.Effect<OrchestrationThreadHistoryPage, GuestShareAccessError>;
     /** A command's output frames, as the owner's expanded row gets them, until the link ends. */
     readonly commandOutput: (
       session: string,
       itemId: string,
-    ) => Effect.Effect<Stream.Stream<OrchestrationV2CommandOutputFrame>, GuestShareAccessError>;
+    ) => Effect.Effect<Stream.Stream<OrchestrationCommandOutputFrame>, GuestShareAccessError>;
     /** A file in the shared thread or one of the share's messages, never a dismissed one's. */
     readonly attachment: (
       session: string,
@@ -214,7 +214,7 @@ interface SentReply {
 }
 
 /** The thread record an event carries, for the share and the view. */
-const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread | null => {
+const threadOf = (event: OrchestrationDomainEvent): OrchestrationAppThread | null => {
   switch (event.type) {
     case "thread.guest-share-updated":
     case "thread.metadata-updated":
@@ -227,17 +227,17 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
 };
 
 /** A guest sees that a file changed, never the text of the change, whatever its status. */
-const withoutFileText = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+const withoutFileText = (item: OrchestrationTurnItem): OrchestrationTurnItem => {
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
   return shown;
 };
-const rowWithoutFileText = <Row extends { readonly item: OrchestrationV2TurnItem }>(
+const rowWithoutFileText = <Row extends { readonly item: OrchestrationTurnItem }>(
   row: Row,
 ): Row => ({ ...row, item: withoutFileText(row.item) });
 
 const make = Effect.gen(function* () {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const orchestrator = yield* Orchestrator.Orchestrator;
   const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -309,7 +309,7 @@ const make = Effect.gen(function* () {
   );
 
   const dispatchGuestCommand = (
-    command: Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
+    command: Parameters<Orchestrator.Orchestrator["Service"]["dispatch"]>[0],
   ) =>
     orchestrator.dispatch(command).pipe(
       Effect.mapError(
@@ -498,7 +498,7 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const endsShareFor = (shareId: GuestShareId) => (event: OrchestrationV2DomainEvent) => {
+  const endsShareFor = (shareId: GuestShareId) => (event: OrchestrationDomainEvent) => {
     if (event.type === "thread.archived" || event.type === "thread.deleted") return true;
     const updated = threadOf(event);
     return updated !== null && updated.guestShare?.id !== shareId;
@@ -531,7 +531,7 @@ const make = Effect.gen(function* () {
     }
     return record;
   };
-  const rememberSent = (shareId: GuestShareId, items: Iterable<OrchestrationV2TurnItem>) => {
+  const rememberSent = (shareId: GuestShareId, items: Iterable<OrchestrationTurnItem>) => {
     for (const item of items) {
       if (item.type !== "assistant_message") continue;
       const key = `${item.threadId}\u0000${item.id}`;
@@ -574,7 +574,7 @@ const make = Effect.gen(function* () {
     }
     // Read once; a provider configured mid-share shows after the guest reconnects.
     const providers = yield* providerRegistry.getProviders;
-    const viewOf = (current: OrchestrationV2AppThread) =>
+    const viewOf = (current: OrchestrationAppThread) =>
       guestShareView(current, guestThreadModel(current.modelSelection, providers));
     const initialView = viewOf(snapshot.projection.thread);
     if (initialView === null) return yield* inactive;

@@ -2,7 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { pipe } from "effect/Function";
 import type {
   AssistantCitation,
-  OrchestrationV2ThreadShell,
+  OrchestrationThreadShell,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -87,7 +87,7 @@ export function withoutAssistantCitationHash(href: string) {
   return hasAssistantCitationHash(href) ? href.slice(0, href.indexOf("#")) : href;
 }
 
-type SourceThread = Pick<OrchestrationV2ThreadShell, "lineage"> | null;
+type SourceThread = Pick<OrchestrationThreadShell, "lineage"> | null;
 
 function sideChatParentId(sourceThread: SourceThread) {
   return sourceThread?.lineage.sideChat ? sourceThread.lineage.parentThreadId : null;

@@ -18,10 +18,10 @@ import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 import { runMigrations } from "./Migrations.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
-import * as EventStore from "../orchestration-v2/EventStore.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
+import * as EventStore from "../orchestration/EventStore.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import * as LegacyV1ThreadImporter from "../orchestration/legacy/LegacyV1ThreadImporter.ts";
 
 it.effect(
   "snapshots V1, imports transcripts lazily, and preserves both databases across switches",
@@ -62,7 +62,7 @@ it.effect(
         const sql = yield* SqlClient.SqlClient;
         const legacy = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
         yield* legacy.reconcileShells;
-        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const projections = yield* ProjectionStore.ProjectionStore;
         const shell = yield* projections.getThreadProjection(threadId);
         assert.equal(shell.thread.id, threadId);
         assert.deepEqual(

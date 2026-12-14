@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
-import { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
+import { OrchestrationProviderTurnTokenUsage } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { formatContextWindowCompactionMessage } from "../components/chat/compaction.logic";
 import * as DateTime from "effect/DateTime";
@@ -13,7 +13,7 @@ import {
   shouldOfferResumeCompaction,
 } from "@t3tools/client-runtime/state/context-window";
 
-const decodeTokenUsage = Schema.decodeSync(OrchestrationV2ProviderTurnTokenUsage);
+const decodeTokenUsage = Schema.decodeSync(OrchestrationProviderTurnTokenUsage);
 
 const compactionEntry = (providerThreadId: string | null) =>
   ({
@@ -39,7 +39,7 @@ const compactionEntry = (providerThreadId: string | null) =>
     },
   }) satisfies { item: ThreadStructureTurnItem };
 
-describe("V2 context window presentation", () => {
+describe("Context window presentation", () => {
   it("prefers a completed compaction over usage reported before it", () => {
     const usageBeforeCompaction = decodeTokenUsage({
       usedTokens: 985_000,

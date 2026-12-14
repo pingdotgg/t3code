@@ -1,6 +1,6 @@
 import {
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationThreadProjection,
+  type OrchestrationThreadShell,
   ProjectId,
   type ProviderInteractionMode,
   ProviderInstanceId,
@@ -12,7 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 
@@ -23,7 +23,7 @@ export const liveThreadShell = (
     readonly interactionMode?: ProviderInteractionMode;
     readonly activeRunId?: RunId | null;
   } = {},
-): OrchestrationV2ThreadShell => {
+): OrchestrationThreadShell => {
   const providerInstanceId = ProviderInstanceId.make("codex");
   return {
     id,
@@ -64,8 +64,8 @@ export const liveThreadsLayer = Layer.mock(ThreadManagement.ThreadManagementServ
 });
 
 export const idleThreadProjection = (
-  shell: OrchestrationV2ThreadShell,
-): OrchestrationV2ThreadProjection => {
+  shell: OrchestrationThreadShell,
+): OrchestrationThreadProjection => {
   const {
     status: _status,
     activeRunId: _activeRunId,

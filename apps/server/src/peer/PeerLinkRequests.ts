@@ -9,8 +9,8 @@ import {
   type EnvironmentId,
   MessageId,
   type NodeId,
-  type OrchestrationV2Notification,
-  type OrchestrationV2TurnItem,
+  type OrchestrationNotification,
+  type OrchestrationTurnItem,
   type OrchestratorMcpEnvironmentLinkInput,
   type OrchestratorMcpEnvironmentLinkResult,
   OrchestratorMcpFailure,
@@ -31,10 +31,10 @@ import * as Option from "effect/Option";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
-type LinkRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "link_request" }>;
+type LinkRequestItem = Extract<OrchestrationTurnItem, { readonly type: "link_request" }>;
 
 /** The request as it was asked, which every update of its card repeats. */
 type LinkRequestAsk = Pick<
@@ -46,7 +46,7 @@ type LinkRequestAsk = Pick<
 type LinkRequestWake = {
   readonly messageId: MessageId;
   readonly text: string;
-  readonly notification: OrchestrationV2Notification;
+  readonly notification: OrchestrationNotification;
 };
 
 /** What a card update may change. */

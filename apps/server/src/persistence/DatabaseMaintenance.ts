@@ -20,8 +20,8 @@ import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
-import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
-import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
+import * as ProjectionMaintenance from "../orchestration/ProjectionMaintenance.ts";
+import { rebuildMessageSearch } from "../orchestration/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
 export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingError>()(
@@ -371,7 +371,7 @@ const make = Effect.gen(function* () {
           }
         }
         const rewrite = Effect.gen(function* () {
-          const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+          const maintenance = yield* ProjectionMaintenance.ProjectionMaintenance;
           yield* onStep("prune-events");
           const summary = yield* maintenance.pruneEventStore();
           yield* onStep("vacuum");

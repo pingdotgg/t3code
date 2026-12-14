@@ -1,7 +1,7 @@
 import type {
   EnvironmentId,
   OrchestrationProjectShell,
-  OrchestrationV2ShellSnapshot,
+  OrchestrationShellSnapshot,
   ProjectId,
   ScopedProjectRef,
   ServerConfig,
@@ -21,7 +21,7 @@ export function createEnvironmentProjectAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
+  ) => Atom.Atom<OrchestrationShellSnapshot | null>;
   readonly serverConfigValueAtom?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<Pick<ServerConfig, "scratchWorkspaceRoot"> | null>;

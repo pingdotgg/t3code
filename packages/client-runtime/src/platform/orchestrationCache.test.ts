@@ -9,7 +9,7 @@ import {
   StoredOrchestrationShellSnapshot,
   decodeOrDiscardOrchestrationCache,
 } from "./orchestrationCache.ts";
-import { v2ShellSnapshot } from "../state/orchestrationV2TestFixtures.ts";
+import { fixtureShellSnapshot } from "../state/orchestrationTestFixtures.ts";
 
 const environmentId = EnvironmentId.make("environment-cache-test");
 const encodeStoredShellSnapshot = Schema.encodeSync(StoredOrchestrationShellSnapshot);
@@ -29,7 +29,7 @@ describe("orchestration cache envelopes", () => {
       const encodedShell = encodeStoredShellSnapshot({
         schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
         environmentId,
-        snapshot: v2ShellSnapshot,
+        snapshot: fixtureShellSnapshot,
       });
       const decoded = Effect.try({
         try: () => decodeStoredShellSnapshotSync({ ...encodedShell, schemaVersion: 1 }),

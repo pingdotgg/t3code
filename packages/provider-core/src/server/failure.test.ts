@@ -265,7 +265,7 @@ it("keeps only trusted Google account verification URLs on provider failures", (
 
 it.effect("keys terminal failure items by provider turn across retries and fallback paths", () =>
   Effect.gen(function* () {
-    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const idAllocator = yield* IdAllocator.IdAllocator;
     const driver = ProviderDriverKind.make("codex");
     const runId = RunId.make("run:provider-failure-id");
     const base = {

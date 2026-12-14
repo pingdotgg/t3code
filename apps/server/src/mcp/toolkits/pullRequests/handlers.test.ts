@@ -3,7 +3,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2ServerCommand as OrchestrationCommand,
+  type OrchestrationServerCommand as OrchestrationCommand,
   PullRequestOperationError,
   type OrchestrationProjectShell,
   type PullRequestActionInput,
@@ -32,11 +32,11 @@ import { McpSchema, type Tool } from "effect/ai";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 
 import * as GitManager from "../../../git/GitManager.ts";
-import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as Orchestrator from "../../../orchestration/Orchestrator.ts";
 import {
   type PullRequestTestThread,
-  v2PullRequestThread,
-} from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
+  toPullRequestThreadShell,
+} from "../../../orchestration/testkit/pullRequestFixtures.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
@@ -173,7 +173,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
-  const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
+  const dispatch: Orchestrator.OrchestratorShape["dispatch"] = (command) =>
     Effect.gen(function* () {
       const rejection = options.reject?.(command) ?? null;
       if (rejection !== null)
@@ -209,9 +209,9 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
           ),
         ),
     }),
-    Layer.mock(Orchestrator.OrchestratorV2)({
+    Layer.mock(Orchestrator.Orchestrator)({
       getThreadShell: (id) =>
-        Effect.succeed(id === thread?.id ? v2PullRequestThread(thread) : null),
+        Effect.succeed(id === thread?.id ? toPullRequestThreadShell(thread) : null),
       dispatch,
     }),
     Layer.mock(PullRequestService.PullRequestService)({

@@ -15,8 +15,8 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
+  type OrchestrationProviderThread,
+  type OrchestrationProviderTurn,
   type ProviderOptionSelection,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -168,7 +168,7 @@ const pTurn = (
   id: string,
   ordinal: number,
   nativeId: string | null,
-): OrchestrationV2ProviderTurn => ({
+): OrchestrationProviderTurn => ({
   id: ProviderTurnId.make(id),
   providerThreadId: ProviderThreadId.make("provider-thread:opencode-test"),
   nodeId: NodeId.make(`node:${id}`),
@@ -2333,8 +2333,8 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       const original = h.sessions.get(h.sourceId)!;
       h.sessions.set(h.sourceId, [...original, nUser("later", "more work")]);
       const forkFrom = (
-        pt: OrchestrationV2ProviderThread,
-        pts: ReadonlyArray<OrchestrationV2ProviderTurn>,
+        pt: OrchestrationProviderThread,
+        pts: ReadonlyArray<OrchestrationProviderTurn>,
         id: ProviderTurnId,
         target: string,
       ) =>
@@ -2781,7 +2781,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             write: (e) => Effect.sync(() => void records.push(e)),
             close: () => Effect.void,
           },
-          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          idAllocator: yield* IdAllocator.IdAllocator,
           providerInstanceId: ProviderInstanceId.make("opencode-test"),
           providerSessionId: ProviderSessionId.make("provider-session-opencode-test"),
           threadId: ThreadId.make("thread-opencode-test"),
@@ -2820,7 +2820,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           },
         });
         const now = yield* DateTime.now;
-        const placeholder: OrchestrationV2ProviderThread = {
+        const placeholder: OrchestrationProviderThread = {
           id: ProviderThreadId.make("thread:provider:opencode:native-thread:pending:run:adopt:1"),
           driver: OPENCODE_PROVIDER,
           providerInstanceId: c.modelSelection.instanceId,

@@ -1,4 +1,4 @@
-import { type OrchestrationV2Command, WS_METHODS } from "@t3tools/contracts";
+import { type OrchestrationCommand, WS_METHODS } from "@t3tools/contracts";
 
 export interface FeatureUsage {
   readonly feature: string;
@@ -18,8 +18,8 @@ const use = (feature: string, variant?: string): FeatureUsage =>
  * guest's message is also a feature. Record at command dispatch so retries do not count twice.
  */
 const COMMAND_FEATURES: {
-  readonly [Type in OrchestrationV2Command["type"]]?: (
-    command: Extract<OrchestrationV2Command, { readonly type: Type }>,
+  readonly [Type in OrchestrationCommand["type"]]?: (
+    command: Extract<OrchestrationCommand, { readonly type: Type }>,
   ) => FeatureUsage | undefined;
 } = {
   "message.dispatch": (command) =>
@@ -76,10 +76,10 @@ const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsag
 };
 
 /** The feature a dispatched command uses, or undefined when it is not a tracked feature. */
-export function commandFeatureUsage(command: OrchestrationV2Command): FeatureUsage | undefined {
+export function commandFeatureUsage(command: OrchestrationCommand): FeatureUsage | undefined {
   // TypeScript cannot pair a union's tag with its own entry, so widen once here.
   const mapping = COMMAND_FEATURES[command.type] as
-    | ((command: OrchestrationV2Command) => FeatureUsage | undefined)
+    | ((command: OrchestrationCommand) => FeatureUsage | undefined)
     | undefined;
   return mapping?.(command);
 }

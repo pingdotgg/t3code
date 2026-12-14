@@ -1,9 +1,9 @@
-import type { ModelSelection, OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
+import type { ModelSelection, OrchestrationProviderCapabilities } from "@t3tools/contracts";
 
 export interface ProviderSelectionTransitionInput {
   readonly current: ModelSelection;
   readonly target: ModelSelection;
-  readonly sessionCapabilities: OrchestrationV2ProviderCapabilities;
+  readonly sessionCapabilities: OrchestrationProviderCapabilities;
 }
 
 export type ProviderSelectionTransitionPlan =

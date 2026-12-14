@@ -8,10 +8,10 @@ import {
   isProviderSendTurnSupportedImageMimeType,
   type GuestMessageId,
   type GuestShareView,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2TurnItem,
+  type OrchestrationProjectedTurnItem,
+  type OrchestrationThreadProjection,
+  type OrchestrationThreadHistoryPage,
+  type OrchestrationTurnItem,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
@@ -43,7 +43,7 @@ export const initialGuestStreamState: GuestStreamState = {
   awaitingRowIds: new Set(),
 };
 
-const guestMessageIdOf = (item: OrchestrationV2TurnItem) =>
+const guestMessageIdOf = (item: OrchestrationTurnItem) =>
   item.type === "user_message" ? item.context?.guest?.guestMessageId : undefined;
 
 function withPendingFrom(
@@ -58,7 +58,7 @@ function withPendingFrom(
 /** A snapshot keeps each queued run's message, so a page opened while one waits learns of it. */
 function withQueuedFrom(
   awaiting: ReadonlySet<GuestMessageId>,
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationThreadProjection,
 ): ReadonlySet<GuestMessageId> {
   const queuedRunIds = new Set(
     projection.runs.filter((run) => run.status === "queued").map((run) => run.id),
@@ -77,7 +77,7 @@ function withQueuedFrom(
 
 function withoutPlaced(
   awaiting: ReadonlySet<GuestMessageId>,
-  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  items: ReadonlyArray<OrchestrationTurnItem>,
 ): ReadonlySet<GuestMessageId> {
   const placed = items.flatMap((item) => {
     const id = guestMessageIdOf(item);
@@ -101,7 +101,7 @@ export const parseGuestStreamEvent = (data: string): GuestStreamEvent | null =>
 export type GuestHistoryPageLoaded = {
   readonly type: "history-page";
   readonly cursor: string;
-  readonly page: OrchestrationV2ThreadHistoryPage;
+  readonly page: OrchestrationThreadHistoryPage;
 };
 
 /**
@@ -167,7 +167,7 @@ export function applyGuestStreamEvent(
  */
 export function unplacedGuestMessages(
   messages: ReadonlyArray<ThreadGuestMessage>,
-  items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  items: ReadonlyArray<OrchestrationProjectedTurnItem>,
   awaitingRowIds: ReadonlySet<GuestMessageId>,
 ): ReadonlyArray<ThreadGuestMessage> {
   const placed = new Set(items.flatMap((row) => guestMessageIdOf(row.item) ?? []));
@@ -242,9 +242,9 @@ export function guestFilesProblem(
  * identity while the rows do, because the timeline rebuilds its entries when it changes.
  */
 export function createGuestAttachmentUrls(shareId: string) {
-  let previousItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> | null = null;
+  let previousItems: ReadonlyArray<OrchestrationProjectedTurnItem> | null = null;
   let previous: ReadonlyMap<string, string> = new Map();
-  return (items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>): ReadonlyMap<string, string> => {
+  return (items: ReadonlyArray<OrchestrationProjectedTurnItem>): ReadonlyMap<string, string> => {
     if (items === previousItems) return previous;
     previousItems = items;
     previous = new Map(

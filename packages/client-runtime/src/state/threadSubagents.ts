@@ -1,12 +1,12 @@
 import * as DateTime from "effect/DateTime";
 import {
-  isOrchestrationV2WorkActive,
+  isOrchestrationWorkActive,
   type EnvironmentId,
   type NodeId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItemStatus,
+  type OrchestrationSubagent,
+  type OrchestrationThreadProjection,
+  type OrchestrationThreadShell,
+  type OrchestrationTurnItemStatus,
   type ThreadId,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
@@ -25,8 +25,8 @@ import { resolveActiveThreadRun } from "./threadWorkflows.ts";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-type Projection = OrchestrationV2ThreadProjection;
-type Subagent = OrchestrationV2Subagent;
+type Projection = OrchestrationThreadProjection;
+type Subagent = OrchestrationSubagent;
 type RunId = Projection["runs"][number]["id"];
 
 export interface ThreadTurnSubagents {
@@ -251,29 +251,29 @@ const VALID_SUBAGENT_STATUSES = new Set<string>([
 
 export function normalizeSubagentStatus(
   status: string | null | undefined,
-): OrchestrationV2TurnItemStatus {
+): OrchestrationTurnItemStatus {
   if (status === "preparing" || status === "starting" || status === "queued") return "pending";
   if (status === "in_progress") return "running";
   if (status === "blocked") return "waiting";
   if (status === "error") return "failed";
   if (status === "rolled_back") return "interrupted";
   return status !== null && status !== undefined && VALID_SUBAGENT_STATUSES.has(status)
-    ? (status as OrchestrationV2TurnItemStatus)
+    ? (status as OrchestrationTurnItemStatus)
     : "idle";
 }
 
 function shellSubagentStatus(
-  shell: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">,
-): OrchestrationV2TurnItemStatus {
+  shell: Pick<OrchestrationThreadShell, "activityRunStatus" | "status">,
+): OrchestrationTurnItemStatus {
   return normalizeSubagentStatus(
     shell.activityRunStatus ?? (shell.status === "queued" ? "pending" : shell.status),
   );
 }
 
 export function isSubagentShellActive(
-  shell: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">,
+  shell: Pick<OrchestrationThreadShell, "activityRunStatus" | "status">,
 ): boolean {
-  return isOrchestrationV2WorkActive(shellSubagentStatus(shell));
+  return isOrchestrationWorkActive(shellSubagentStatus(shell));
 }
 
 function dateTimeMillis(value: DateTime.Utc | null | undefined): number {
@@ -294,7 +294,7 @@ export function resolveShellReconciledSubagentTiming(
   agentRefMs: number,
   childShell: SubagentShellTimingSource,
 ): {
-  readonly status: OrchestrationV2TurnItemStatus;
+  readonly status: OrchestrationTurnItemStatus;
   readonly startedAt: DateTime.Utc | null;
   readonly completedAt: DateTime.Utc | null;
   readonly updatedAt: DateTime.Utc | null;
@@ -346,8 +346,8 @@ export function reconcileProjectedSubagentWithShell(
   };
 }
 
-function remoteSubagentRank(status: OrchestrationV2TurnItemStatus): number {
-  if (!isOrchestrationV2WorkActive(status)) return 0;
+function remoteSubagentRank(status: OrchestrationTurnItemStatus): number {
+  if (!isOrchestrationWorkActive(status)) return 0;
   return status === "pending" ? 1 : 2;
 }
 
@@ -378,7 +378,7 @@ export type OverviewSubagentStopTarget =
 export function resolveOverviewSubagentStopTarget(input: {
   readonly subagent: Subagent | null;
   readonly childThreadId: ThreadId | null;
-  readonly childShell: Pick<OrchestrationV2ThreadShell, "lineage" | "creationSource"> | null;
+  readonly childShell: Pick<OrchestrationThreadShell, "lineage" | "creationSource"> | null;
   readonly active: boolean;
 }): OverviewSubagentStopTarget | null {
   if (input.subagent !== null) {
@@ -404,10 +404,10 @@ export interface ThreadSubagentOverviewRow {
   readonly childThreadId: ThreadId | null;
   readonly subagent: Subagent | null;
   readonly rawSubagent: Subagent | null;
-  readonly childShell: OrchestrationV2ThreadShell | null;
+  readonly childShell: OrchestrationThreadShell | null;
   readonly workflowGroup: SubagentWorkflowGroup | null;
   readonly stopTarget: OverviewSubagentStopTarget | null;
-  readonly status: OrchestrationV2TurnItemStatus;
+  readonly status: OrchestrationTurnItemStatus;
   readonly active: boolean;
   readonly subtreeActive: boolean;
   readonly childCount: number;
@@ -423,7 +423,7 @@ export interface ThreadSubagentsOverview {
     ThreadId,
     ReadonlyArray<ThreadSubagentOverviewRow>
   >;
-  readonly statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>;
+  readonly statuses: ReadonlyArray<OrchestrationTurnItemStatus>;
   readonly totalCount: number;
   readonly liveCount: number;
   readonly settledCount: number;
@@ -492,14 +492,14 @@ export function partitionProjectionSubagents(
 
 /** Excludes child shells whose ancestor is only referenced by rolled-back runs. */
 export function filterNonRolledBackSubagentShells(
-  shells: ReadonlyArray<OrchestrationV2ThreadShell>,
+  shells: ReadonlyArray<OrchestrationThreadShell>,
   rolledBackOnlyChildThreadIds: ReadonlySet<ThreadId>,
-): ReadonlyArray<OrchestrationV2ThreadShell> {
+): ReadonlyArray<OrchestrationThreadShell> {
   if (rolledBackOnlyChildThreadIds.size === 0 || shells.length === 0) return shells;
   const byId = new Map(shells.map((shell) => [shell.id, shell]));
   return shells.filter((shell) => {
     const seen = new Set<ThreadId>();
-    let current: OrchestrationV2ThreadShell | undefined = shell;
+    let current: OrchestrationThreadShell | undefined = shell;
     while (current !== undefined && !seen.has(current.id)) {
       if (rolledBackOnlyChildThreadIds.has(current.id)) return false;
       seen.add(current.id);
@@ -514,7 +514,7 @@ export function filterNonRolledBackSubagentShells(
 export function hasAnyThreadSubagents(input: {
   readonly currentThreadId: ThreadId;
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
-  readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly shells: ReadonlyArray<OrchestrationThreadShell>;
 }): boolean {
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
   if (eligible.length > 0) return true;
@@ -536,7 +536,7 @@ export function hasAnyThreadSubagents(input: {
 export function deriveThreadSubagentsOverview(input: {
   readonly currentThreadId: ThreadId;
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
-  readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly shells: ReadonlyArray<OrchestrationThreadShell>;
   readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
   readonly resolve?: M;
@@ -545,8 +545,8 @@ export function deriveThreadSubagentsOverview(input: {
   const isHidden = (threadId: ThreadId) => input.isThreadHidden?.(threadId) === true;
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
 
-  const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
-  const childSubagentsByParentId = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
+  const shellsById = new Map<ThreadId, OrchestrationThreadShell>();
+  const childSubagentsByParentId = new Map<ThreadId, OrchestrationThreadShell[]>();
   for (const shell of input.shells) {
     if (shellsById.has(shell.id)) continue;
     shellsById.set(shell.id, shell);
@@ -641,7 +641,7 @@ export function deriveThreadSubagentsOverview(input: {
         : childShell !== null
           ? shellSubagentStatus(childShell)
           : "idle";
-    const active = isOrchestrationV2WorkActive(status);
+    const active = isOrchestrationWorkActive(status);
     const startedAt =
       reconciled !== null
         ? reconciled.startedAt
@@ -787,8 +787,8 @@ export function deriveThreadSubagentsOverview(input: {
 
   const activeWorkflowMemberStatus = (
     group: SubagentWorkflowGroup,
-  ): OrchestrationV2TurnItemStatus | null => {
-    let best: OrchestrationV2TurnItemStatus | null = null;
+  ): OrchestrationTurnItemStatus | null => {
+    let best: OrchestrationTurnItemStatus | null = null;
     for (const member of workflowMembers(group)) {
       if (member.childThreadId === null) continue;
       const shell = shellsById.get(member.childThreadId as ThreadId);
@@ -819,7 +819,7 @@ export function deriveThreadSubagentsOverview(input: {
   rootNodes.sort(compareOverviewNodes);
   const rows = flattenOverviewNodes(rootNodes);
 
-  const statuses: OrchestrationV2TurnItemStatus[] = [];
+  const statuses: OrchestrationTurnItemStatus[] = [];
   let totalCount = 0;
   let liveCount = 0;
   let settledCount = 0;

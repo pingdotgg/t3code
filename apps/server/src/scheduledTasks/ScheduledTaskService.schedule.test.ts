@@ -2,8 +2,8 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
+  type OrchestrationConversationMessage,
+  type OrchestrationRun,
   MessageId,
   RunId,
   ScheduledTaskUpsertInput,
@@ -17,8 +17,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadLaunchService from "../orchestration/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -36,10 +36,10 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       id: RunId.make("run:busy"),
       status: "running",
       userMessageId: MessageId.make("message:busy"),
-    } as OrchestrationV2Run;
+    } as OrchestrationRun;
     const thread = yield* Ref.make<{
-      readonly runs: ReadonlyArray<OrchestrationV2Run>;
-      readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+      readonly runs: ReadonlyArray<OrchestrationRun>;
+      readonly messages: ReadonlyArray<OrchestrationConversationMessage>;
       readonly providerThreads: ReadonlyArray<never>;
     }>({ runs: [activeRun], messages: [], providerThreads: [] });
     const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
@@ -71,7 +71,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
               id: RunId.make(`run:${input.messageId}`),
               status: "queued",
               userMessageId: input.messageId,
-            } as OrchestrationV2Run;
+            } as OrchestrationRun;
             const message = {
               id: input.messageId,
               threadId: input.threadId,
@@ -81,7 +81,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
               ...(input.scheduledTaskId === undefined
                 ? {}
                 : { scheduledTaskId: input.scheduledTaskId }),
-            } as OrchestrationV2ConversationMessage;
+            } as OrchestrationConversationMessage;
             return [
               {
                 delivery: "queued",
@@ -193,7 +193,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       yield* Ref.update(thread, (current) => ({
         ...current,
         runs: current.runs.map((run) =>
-          run.status === "queued" ? ({ ...run, status: "running" } as OrchestrationV2Run) : run,
+          run.status === "queued" ? ({ ...run, status: "running" } as OrchestrationRun) : run,
         ),
       }));
       yield* TestClock.adjust("61 seconds");
@@ -402,7 +402,7 @@ it.effect(
         id: RunId.make("run:previous"),
         status: "completed",
         userMessageId: MessageId.make("message:previous"),
-      } as OrchestrationV2Run;
+      } as OrchestrationRun;
       const records = {
         thread: { activeProviderThreadId: "provider-thread:previous" },
         runs: [previousRun],

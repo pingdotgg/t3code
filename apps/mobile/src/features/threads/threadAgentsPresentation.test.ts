@@ -3,7 +3,7 @@ import {
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import { type OrchestrationV2SubagentWorkflow } from "@t3tools/contracts";
+import { type OrchestrationSubagentWorkflow } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { resolveSubagentRowPresentation, workflowRail } from "./threadAgentsPresentation";
@@ -31,7 +31,7 @@ describe("resolveSubagentRowPresentation", () => {
   });
 });
 
-type WorkflowAgent = OrchestrationV2SubagentWorkflow["agents"][number];
+type WorkflowAgent = OrchestrationSubagentWorkflow["agents"][number];
 
 const workflowRailOf = (
   agents: ReadonlyArray<WorkflowAgent>,
