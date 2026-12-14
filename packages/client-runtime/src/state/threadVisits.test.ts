@@ -5,7 +5,11 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { VisitThreadInput } from "../operations/commands.ts";
-import { createThreadVisitTracker, VISIT_DISPATCH_THROTTLE_MS } from "./threadVisits.ts";
+import {
+  createThreadVisitTracker,
+  VISIT_DISPATCH_THROTTLE_MS,
+  VISIT_RETRY_THROTTLE_MS,
+} from "./threadVisits.ts";
 
 const environmentId = EnvironmentId.make("env-visits");
 
@@ -187,4 +191,158 @@ it("retries rejected opens only once per connection generation", async () => {
   t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
   await vi.advanceTimersByTimeAsync(3 * VISIT_DISPATCH_THROTTLE_MS);
   expect(t.attempts).toHaveLength(2);
+});
+it("coalesces streaming updates to at least 60s while clearing unseen completions immediately", () => {
+  expect(VISIT_DISPATCH_THROTTLE_MS).toBeGreaterThanOrEqual(60_000);
+  using t = setup("thread-coalesce-60s", {
+    updatedAt: at(1),
+    lastVisitedAt: at(0),
+    latestRun: null,
+  });
+  t.mount();
+  expect(t.visits).toHaveLength(1);
+
+  for (const seconds of [10, 20, 30, 40, 50]) {
+    vi.advanceTimersByTime(10_000);
+    t.update({ updatedAt: at(seconds) });
+  }
+  expect(t.visits).toHaveLength(1);
+
+  vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS - 50_000);
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(50) }]);
+
+  // An unseen completion still clears immediately right after a throttled visit.
+  vi.advanceTimersByTime(2_000);
+  t.update({ updatedAt: at(52), latestRun: { completedAt: at(52) } });
+  expect(t.visits.slice(2)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(52) }]);
+});
+
+it("retries a failed non-open visit after the 10s retry cooldown without waiting for the 60s streaming throttle", async () => {
+  using t = setup("thread-retry-non-open-bypass", {
+    updatedAt: at(10),
+    lastVisitedAt: at(0),
+    latestRun: null,
+  });
+  t.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+
+  // Fail a non-open streaming visit once the initial throttle window elapses.
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  t.setOnline(false);
+  t.update({ updatedAt: at(20) });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.attempts).toHaveLength(2);
+  expect(t.visits).toHaveLength(1);
+
+  // Reconnect 2s later: must hold until the 10s retry cooldown, then dispatch without waiting 60s.
+  await vi.advanceTimersByTimeAsync(2_000);
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_RETRY_THROTTLE_MS - 2_001);
+  expect(t.visits).toHaveLength(1);
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
+
+  // A subsequent failure that reconnects after the 10s cooldown (still <60s) retries immediately.
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  t.setOnline(false);
+  t.update({ updatedAt: at(30) });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.visits).toHaveLength(2);
+
+  await vi.advanceTimersByTimeAsync(VISIT_RETRY_THROTTLE_MS + 5_000);
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.visits.slice(2)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(30) }]);
+
+  // Healthy streaming updates after recovery still wait the full 60s streaming throttle.
+  await vi.advanceTimersByTimeAsync(VISIT_RETRY_THROTTLE_MS);
+  t.update({ updatedAt: at(40) });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.visits).toHaveLength(3);
+
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS - VISIT_RETRY_THROTTLE_MS);
+  expect(t.visits.slice(3)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(40) }]);
+});
+
+it("bypasses throttling for unvisited wakes even when wokeAt equals updatedAt, and re-throttles once visited", () => {
+  // Repro: new question wakes a snoozed thread with wokeAt === updatedAt; leaving after 20s must still clear Woke.
+  {
+    using t = setup("thread-wake-equal-updated", {
+      updatedAt: at(10),
+      lastVisitedAt: at(10),
+      latestRun: null,
+    });
+    const unmount = t.mount();
+    expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+
+    vi.advanceTimersByTime(5_000);
+    t.update({ updatedAt: at(15), wokeAt: at(15) });
+    vi.advanceTimersByTime(20_000);
+    unmount();
+
+    expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15) }]);
+  }
+
+  // Subsequent streaming updates after the wake is visited must remain throttled to 60s.
+  {
+    using t = setup("thread-wake-rethrottle", {
+      updatedAt: at(10),
+      lastVisitedAt: at(10),
+      latestRun: null,
+    });
+    t.mount();
+    vi.advanceTimersByTime(5_000);
+    t.update({ updatedAt: at(15), wokeAt: at(15) });
+    expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15) }]);
+
+    // Streaming before the wake visit's echo stays throttled.
+    t.update({ updatedAt: at(16), wokeAt: at(15) });
+    expect(t.visits).toHaveLength(2);
+
+    t.update({ lastVisitedAt: at(15) });
+    vi.advanceTimersByTime(10_000);
+    t.update({ updatedAt: at(25), wokeAt: at(15) });
+    expect(t.visits).toHaveLength(2);
+
+    vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS - 10_000);
+    expect(t.visits.slice(2)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(25) }]);
+  }
+
+  // Edge cases: null lastVisitedAt and wokeAt < updatedAt both bypass throttling; scheduled wake > updatedAt advances to wokeAt.
+  {
+    using t = setup("thread-wake-null-visited", {
+      updatedAt: at(10),
+      lastVisitedAt: null,
+      latestRun: null,
+    });
+    t.mount();
+    vi.advanceTimersByTime(5_000);
+    t.update({ updatedAt: at(15), wokeAt: at(15) });
+    expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15) }]);
+
+    vi.advanceTimersByTime(5_000);
+    t.update({ updatedAt: at(20), wokeAt: at(18), lastVisitedAt: at(15) });
+    expect(t.visits.slice(2)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
+
+    vi.advanceTimersByTime(5_000);
+    t.update({ updatedAt: at(20), wokeAt: at(25), lastVisitedAt: at(20) });
+    expect(t.visits.slice(3)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(25) }]);
+  }
+
+  // Legacy servers (lastVisitedAt === undefined) still record local visits with max(updatedAt, wokeAt).
+  {
+    using t = setup("thread-wake-local", {
+      updatedAt: at(10),
+      latestRun: null,
+    });
+    t.mount();
+    t.update({ updatedAt: at(15), wokeAt: at(15) });
+    t.update({ updatedAt: at(15), wokeAt: at(20) });
+    expect(t.visits).toEqual([]);
+    expect(t.localVisits).toEqual([at(10), at(15), at(20)]);
+  }
 });

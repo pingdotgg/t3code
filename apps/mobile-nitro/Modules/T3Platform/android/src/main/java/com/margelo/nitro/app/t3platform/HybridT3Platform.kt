@@ -164,12 +164,20 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
 
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
+    writeCacheData(path) { it.writeText(contents, Charsets.UTF_8) }
+
+  override fun writeCacheFileBytes(path: String, contents: ArrayBuffer): Promise<Unit> {
+    val bytes = contents.toByteArray()
+    return writeCacheData(path) { it.writeBytes(bytes) }
+  }
+
+  private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
     Promise.async {
       val file = cacheFile(path)
       file.parentFile?.mkdirs()
       val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
       try {
-        temp.writeText(contents, Charsets.UTF_8)
+        write(temp)
         if (!temp.renameTo(file)) {
           temp.copyTo(file, overwrite = true)
           temp.delete()
@@ -185,6 +193,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       val file = cacheFile(path)
       if (file.exists()) file.deleteRecursively()
     }
+
+  override fun readCacheFileSync(path: String): String? =
+    runCatching { cacheFile(path).takeIf(File::isFile)?.readText(Charsets.UTF_8) }.getOrNull()
 
   override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
     Promise.async {
@@ -490,6 +501,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun setWidgetSnapshot(kind: String, json: String, expiryTimestampsMs: DoubleArray) {
     T3AndroidWidgetStore.setWidgetSnapshot(AndroidHost.context, kind, json, expiryTimestampsMs)
   }
+
+  override fun hasInstalledWidget(kind: String): Promise<Boolean> =
+    Promise.async { T3AndroidWidgetStore.hasInstalledWidget(AndroidHost.context, kind) }
 
   override fun areLiveActivitiesEnabled(): Boolean =
     NotificationManagerCompat.from(AndroidHost.context).areNotificationsEnabled()

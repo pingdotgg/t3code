@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Uses nanosecond stat timestamps (mtimeNs/ctimeNs) for reliable snapshot caching.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Uses nanosecond stat timestamps (mtimeNs/ctimeNs) for reliable snapshot caching.
 import * as NodeFSP from "node:fs/promises";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
@@ -102,6 +102,7 @@ export interface OpenCodeUsageReadResult {
 }
 
 interface CachedRow {
+  readonly id: unknown;
   readonly updated: unknown;
   readonly size: unknown;
   readonly created: unknown;
@@ -483,13 +484,13 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         onNone: () => "none",
         onSome: (stat) => `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
       });
-    // A replaced or restored database can repeat rowids and change markers, so every key includes
-    // the main file; WAL commits leave it alone until a checkpoint.
+    // Size and times of the main file change at every WAL checkpoint, so only the snapshot keys on
+    // them; rows key on the file's identity and match their message id, as VACUUM renumbers rowids.
     const identity = Option.match(main!, {
       onNone: () => "none",
-      onSome: (stat) => `${stat.dev}:${stat.ino}:${stat.birthtimeNs}/${stamp(main!)}`,
+      onSome: (stat) => `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`,
     });
-    const fullStamp = `${identity}/${stamp(wal!)}`;
+    const fullStamp = `${identity}/${stamp(main!)}/${stamp(wal!)}`;
     const cachedSnapshot = dbSnapshotCache.get(file.path);
     if (
       cachedSnapshot !== undefined &&
@@ -586,7 +587,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         const lineage =
           table === "session_message" && forks.size > 0 && columns.has("seq") ? "seq" : "NULL";
         // Without time_updated an in-place edit can keep the length, so any database write counts.
-        const version = updated === "NULL" ? `${identity}/${stamp(wal!)}` : identity;
+        const version = updated === "NULL" ? fullStamp : identity;
         // OpenCode 2 records a compaction request's spend on its compaction message.
         const predicates =
           table === "session_message" ? ["type IN ('assistant', 'compaction')"] : [];
@@ -595,12 +596,13 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         // bodies; octet_length comes from the record header.
         const listed = (yield* sql.unsafe<{
           readonly row_id: number;
+          readonly id: unknown;
           readonly updated: unknown;
           readonly size: unknown;
           readonly created: unknown;
           readonly seq: unknown;
         }>(
-          `SELECT rowid AS row_id, ${updated} AS updated, octet_length(data) AS size,
+          `SELECT rowid AS row_id, id, ${updated} AS updated, octet_length(data) AS size,
              ${timestamp} AS created, ${lineage} AS seq
            FROM ${table}
            ${predicates.length ? `WHERE ${predicates.join(" AND ")}` : ""}`,
@@ -614,7 +616,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         const misses: typeof listed = [];
         for (const row of listed) {
           const hit = reusable?.get(row.row_id);
-          if (hit && hit.updated === row.updated && hit.size === row.size)
+          if (hit && hit.updated === row.updated && hit.size === row.size && hit.id === row.id)
             cached.set(row.row_id, hit);
           else misses.push(row);
         }
@@ -659,6 +661,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
           // Rows the SQL filter dropped are cached as empty so they are not read again either.
           for (const row of page) {
             cached.set(row.row_id, {
+              id: row.id,
               updated: row.updated,
               size: row.size,
               created: row.created,
