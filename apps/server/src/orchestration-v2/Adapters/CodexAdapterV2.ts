@@ -4073,6 +4073,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               updated.set(input.nativeThreadId, subagent);
               return updated;
             });
+            // Startup can arrive before Codex identifies the thread as a child.
+            startingMcpServers.delete(input.nativeThreadId);
+            mcpStartupFailures.delete(input.nativeThreadId);
             yield* emitProviderEvent({
               type: "app_thread.created",
               driver: CODEX_PROVIDER,
@@ -5797,6 +5800,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         yield* client.handleServerNotification("mcpServer/startupStatus/updated", (payload) =>
           Effect.gen(function* () {
             if (payload.threadId == null) return;
+            if ((yield* Ref.get(subagentThreads)).has(payload.threadId)) return;
             const starting = startingMcpServers.get(payload.threadId) ?? new Set<string>();
             if (payload.status === "starting") starting.add(payload.name);
             else starting.delete(payload.name);
