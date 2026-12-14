@@ -725,6 +725,9 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "In Arbeit",
+  "e383e5fef833243b": "Gruppe umbenennen",
+  "016a8894ec3445da": "Gruppierung aufheben",
+  "0d3c18666db35887": ["Gruppenaktionen für ", ["name"]],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -779,6 +782,11 @@
   "14d96e3d6fdce978": "Nie",
   "3c857a9759c68dc6": "Wird neu erzeugt…",
   "a63790d180d14271": "Titel neu erzeugen",
+  "e94e473de6830d10": "Gruppe",
+  "f5abe37d221769d7": "Neue Gruppe…",
+  "78b96e6088c4cb45": "Aus Gruppe entfernen",
+  "f5deed8066f7edd5": "In Gruppe verschieben",
+  "56b266bf0bdd0a1c": "Zu Gruppe hinzufügen",
   "37217296b2d03faf": "In ein Projekt verschieben…",
   "be9c6f9e4e9bd781": "In Projekt umwandeln",
   "ab1555e69ea98628": "Neuer Thread auf Branch",
@@ -818,6 +826,24 @@
       }
     ]
   ],
+  "a65290b28738cfdc": "Gruppe konnte nicht aktualisiert werden",
+  "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht aktualisiert werden"],
+        "other": [["count"], " Threads konnten nicht aktualisiert werden"]
+      }
+    ]
+  ],
+  "69b4919df47f81df": "Prüfe die Verbindung und versuche es erneut.",
+  "c2cb29128044e0d2": "Neue Gruppe",
+  "2cec26b48868bb17": "Erstellen",
+  "792ceb7d959184e5": "Umbenennen",
+  "24f4b84c739c460f": ["Gruppierung von ", ["name"], " aufheben?"],
+  "3399ff8d8652ca56": "Die Threads bleiben in ihren aktuellen Listen.",
   "a2412ead2d9184c9": "Thread konnte nicht archiviert werden",
   "aaf8d3347f250eb2": "Thread konnte nicht gelöscht werden",
   "909243eceb30cb0f": "Thread konnte nicht erledigt werden",
@@ -826,7 +852,6 @@
   "88bfd515a4849e8f": "Der Thread konnte nicht gelöscht werden.",
   "aee4f63ebd0a7bc5": "Der Thread konnte nicht erledigt werden.",
   "57e709214d46e57b": "Der Erledigt-Status des Threads konnte nicht aufgehoben werden.",
-  "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",
   "00fd39155f15d018": "Der Server dieser Umgebung unterstützt das Erledigen noch nicht. Aktualisiere den Server, um „Erledigen“ zu nutzen.",
   "1bc98082547bea7b": "Dieser Thread arbeitet gerade. Unterbrich ihn zuerst und versuch es dann erneut.",
   "d1d4186f433d5161": "Zurückstellen konnte nicht wiederhergestellt werden",
@@ -871,7 +896,6 @@
   "576d1af7592d38b6": "Der Server dieser Umgebung unterstützt das Neugenerieren von Titeln noch nicht. Aktualisiere den Server, um Thread-Titel neu zu generieren.",
   "c5f3c59f030f5efb": "Der Thread-Titel konnte nicht neu generiert werden.",
   "8b6b79702f5776bd": "Thread umbenennen",
-  "792ceb7d959184e5": "Umbenennen",
   "7bbe0419bcc804fa": "Thread konnte nicht umbenannt werden",
   "b96257e741d2d341": "Der Thread-Titel darf nicht leer sein.",
   "b6131c15e4f95d82": "Der Thread konnte nicht umbenannt werden.",
@@ -2645,7 +2669,8 @@
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
-  "45fa5f7cada5d246": "Wähle im Web oder auf dem Desktop in der Seitenleiste „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (ggf. unter „Organisieren“). Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
+  "9f93cd2411723c4a": "Halte einen Thread gedrückt. Wähle „Mehr“ → „Zu Gruppe hinzufügen“ oder bei gruppierten Threads „Mehr“ → „Gruppe“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
+  "3842b7c563d94e76": "Halte einen Thread gedrückt. Wähle unter „Mehr“ (ggf. „Organisieren“) „Zu Gruppe hinzufügen“ oder „In Gruppe verschieben“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
@@ -3738,7 +3763,6 @@
   "6d38a02add68cecc": "Dadurch wird der laufende Prozess gestoppt und sein Verlauf gelöscht.",
   "423bf0fb5c489b8d": "Bestätigen",
   "52b7ac343f4aa5c7": "Terminal konnte nicht geschlossen werden",
-  "69b4919df47f81df": "Prüfe die Verbindung und versuche es erneut.",
   "97196ff1a8153a06": "Sichtbare Ausgabe anhängen",
   "133051b985374ef8": ["A- ", ["size"], " pt"],
   "b0eddf61344bdb0f": ["A+ ", ["size"], " pt"],
@@ -5307,6 +5331,7 @@
   "8e204ff0a93b163a": "Nicht im Chat, sondern in einer privaten Datei, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a5d0450a81e31cfa": "Geheimnis einfügen",
+  "280f5129804c69ed": [["label"], " (optional)"],
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],
@@ -8468,6 +8493,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Aus dem Cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "f5655e9e3559a718": "Arbeitet",
   "8f87dd57633cf866": "Genehmigung nötig",
@@ -12937,8 +12963,6 @@
   "1c86fec6cd534e04": [["item"], " nach hinten verschieben"],
   "7a9aecbb0df4bf6b": [["item"], " nach ", ["line"], " verschieben"],
   "2c1b72057929c0eb": [["item"], " entfernen"],
-  "9f93cd2411723c4a": "Halte einen Thread gedrückt. Wähle „Mehr“ → „Zu Gruppe hinzufügen“ oder bei gruppierten Threads „Mehr“ → „Gruppe“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
-  "3842b7c563d94e76": "Halte einen Thread gedrückt. Wähle unter „Mehr“ (ggf. „Organisieren“) „Zu Gruppe hinzufügen“ oder „In Gruppe verschieben“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "c8c52fccfab3ed12": "Inaktive Tage",
   "bd1801b4c1402c9f": "Standards für automatisches Erledigen unterscheiden sich",
   "a39859173ceced06": "Laufende und überwachende Threads im Bereich „In Arbeit“ bündeln. Sie rücken in der Liste wieder nach oben, sobald sie dich brauchen. Solange das aktiv ist, werden aktive Threads nach Zeit sortiert und können nicht verschoben werden.",
@@ -13701,8 +13725,6 @@
   "0b27c2ea7684e0ce": [["project"], ", fehlgeschlagen"],
   "14f5d6a341385b4b": [["project"], ", fertig"],
   "330909a8f9f827e3": [["project"], ", arbeitet"],
-  "e383e5fef833243b": "Gruppe umbenennen",
-  "016a8894ec3445da": "Gruppierung aufheben",
   "47cd1f3aafc890ef": [
     [
       "count",
@@ -13725,7 +13747,6 @@
   ],
   "3e9a8eef15d24479": "Zeigt die Threads der Gruppe.",
   "5de57696f3ecc2e5": "Blendet die Threads der Gruppe aus.",
-  "0d3c18666db35887": ["Gruppenaktionen für ", ["name"]],
   "2901319785f41e37": [["title"], " verwerfen"],
   "6ca37631ec036fbf": "Öffnet den Entwurf im Eingabefeld für neue Aufgaben. Nach links wischen zum Verwerfen.",
   "2e185af8a72e4ed3": "Wird gesendet, sobald die Umgebung wieder verbunden ist. Öffnet die Aufgabe zum Bearbeiten. Nach links wischen zum Löschen.",
@@ -13742,11 +13763,6 @@
     ]
   ],
   "44cce1ae2a0c6181": "Threads anordnen…",
-  "e94e473de6830d10": "Gruppe",
-  "f5abe37d221769d7": "Neue Gruppe…",
-  "78b96e6088c4cb45": "Aus Gruppe entfernen",
-  "f5deed8066f7edd5": "In Gruppe verschieben",
-  "56b266bf0bdd0a1c": "Zu Gruppe hinzufügen",
   "76381aba1fa60acd": "Versuch erneut, diesen Thread zu kopieren.",
   "3f2c947ba5cd21d9": "Öffnet den Thread. Nach links wischen zum Archivieren.",
   "efa198520bc8e843": "Öffnet den Thread. Nach links wischen für Archivieren und Zurückstellen.",
@@ -13807,23 +13823,8 @@
   "c090d9a671e29ce6": "Verbinde diese Umgebung erneut, um die Unterhaltung zu laden.",
   "b93a0fc300745519": "Nachrichten konnten nicht synchronisiert werden",
   "df4264a13829e7f0": "Nachrichten werden geladen…",
-  "a65290b28738cfdc": "Gruppe konnte nicht aktualisiert werden",
-  "fd27cb192580730f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread konnte nicht aktualisiert werden"],
-        "other": [["count"], " Threads konnten nicht aktualisiert werden"]
-      }
-    ]
-  ],
-  "c2cb29128044e0d2": "Neue Gruppe",
   "1055bdbfa8f7525f": "Threads einer Gruppe stehen zusammen, auch über Projekte und Rechner hinweg.",
   "1d712cbfb1c36bc6": "Gruppenname",
-  "2cec26b48868bb17": "Erstellen",
-  "24f4b84c739c460f": ["Gruppierung von ", ["name"], " aufheben?"],
-  "3399ff8d8652ca56": "Die Threads bleiben in ihren aktuellen Listen.",
   "ed12ae36a17a12b7": [
     [
       "count",

@@ -463,6 +463,7 @@
   "8e204ff0a93b163a": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
   "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
   "a5d0450a81e31cfa": "Paste the secret",
+  "280f5129804c69ed": [["label"], " (optional)"],
   "5b9acf8a434c232e": "Saved securely and kept private",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],
@@ -3548,6 +3549,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Cached",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -6817,6 +6819,16 @@
   "9576ed9e37ba8a78": "Clear settings search",
   "78425857a793eaa2": "No settings found",
   "df39fd80b3b9e7e7": "Settings search results",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP server needs attention"],
+        "other": [["count"], " MCP servers need attention"]
+      }
+    ]
+  ],
   "adbdee050abfd4d8": "Device defaults restored.",
   "b51b954619df3afe": ["Reconnect ", ["label"], " to change its settings."],
   "473ea76fac6331f3": "Settings breadcrumb",
@@ -14847,6 +14859,8 @@
   "e63d54d19bfab6c5": ["Removed ", ["server"]],
   "50c4ca8304c74866": ["Couldn't remove ", ["server"]],
   "c5f83d20a9dc96d6": "MCP servers apply to the whole environment. Select All projects to change them.",
+  "7acaee18e3a7470e": [["provider"], " needs a sign-in"],
+  "30a9a76e5bc07697": ["Failed to start in ", ["provider"]],
   "8459848bb2b3b3ec": "Checking your MCP servers…",
   "01d3bf21b276a7dc": "Couldn't check your MCP servers",
   "ab2634e4754978dc": "No MCP servers",

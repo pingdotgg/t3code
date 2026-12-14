@@ -24,6 +24,7 @@ import {
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
+import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
@@ -675,7 +676,7 @@ function stripPositions(node: ElementContent) {
  */
 function recoverIndentedCode(
   item: Element,
-  list: Root | Element,
+  loose: () => boolean,
   walk: Walk,
   inLink: boolean,
   inCode: boolean,
@@ -713,7 +714,7 @@ function recoverIndentedCode(
   blocks.forEach(stripPositions);
   let at = item.children.indexOf(code);
   let remove = 1;
-  if (!isLooseList(list, walk.source)) {
+  if (!loose()) {
     // A tight item shows its text bare, as remark-rehype unwraps its paragraphs.
     blocks = blocks.flatMap((block, index) => [
       ...(index > 0 ? [{ type: "text", value: "\n" } as Text] : []),
@@ -806,6 +807,8 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
 }
 
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
+  let loose: boolean | undefined;
+  const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
   const children = node.children as ElementContent[];
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
@@ -887,8 +890,20 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     } else if (tagName === "ol" && walk.options.extensions.userMessage) {
       keepListNumbers(child, walk.source);
     } else if (tagName === "li") {
+      // A block directive can become a paragraph during transform, making a tight list loose.
+      if (
+        loose !== undefined &&
+        child.children.some(
+          (part) => isElementNode(part) && part.properties.dataDirective !== undefined,
+        )
+      ) {
+        loose = undefined;
+      }
       const firstBlock = child.children.find(isElementNode);
-      if (isElement(firstBlock, "pre") && recoverIndentedCode(child, node, walk, inLink, inCode)) {
+      if (
+        isElement(firstBlock, "pre") &&
+        recoverIndentedCode(child, listIsLoose, walk, inLink, inCode)
+      ) {
         continue;
       }
       // Tight items put the checkbox directly in `<li>`, loose ones inside its first `<p>`.
@@ -1750,3 +1765,10 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
   visit(parse(probe, { windowsPaths: true }));
   return definitions;
 }
+
+// Copy and paste ask Words where a bare URL ends: a trailing "?" stays outside, but "?q" joins it.
+setBareLinkMeasure((text) => {
+  const [paragraph] = markdownTree(text, { singleTilde: false }).children;
+  const link = paragraph?.type === "element" ? paragraph.children[0] : undefined;
+  return link?.type === "element" && link.tagName === "a" ? link.position?.end.offset : undefined;
+});

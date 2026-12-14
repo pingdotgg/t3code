@@ -710,6 +710,9 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "En curso",
+  "e383e5fef833243b": "Cambiar nombre del grupo",
+  "016a8894ec3445da": "Desagrupar hilos",
+  "0d3c18666db35887": ["Acciones del grupo ", ["name"]],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -764,6 +767,11 @@
   "14d96e3d6fdce978": "Nunca",
   "3c857a9759c68dc6": "Regenerando…",
   "a63790d180d14271": "Regenerar título",
+  "e94e473de6830d10": "Grupo",
+  "f5abe37d221769d7": "Nuevo grupo…",
+  "78b96e6088c4cb45": "Quitar del grupo",
+  "f5deed8066f7edd5": "Mover al grupo",
+  "56b266bf0bdd0a1c": "Añadir al grupo",
   "37217296b2d03faf": "Mover a un proyecto…",
   "be9c6f9e4e9bd781": "Convertir en proyecto",
   "ab1555e69ea98628": "Nuevo hilo en la rama",
@@ -803,6 +811,24 @@
       }
     ]
   ],
+  "a65290b28738cfdc": "No se pudo actualizar el grupo",
+  "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo no se pudo actualizar"],
+        "other": [["count"], " hilos no se pudieron actualizar"]
+      }
+    ]
+  ],
+  "69b4919df47f81df": "Comprueba la conexión e inténtalo de nuevo.",
+  "c2cb29128044e0d2": "Nuevo grupo",
+  "2cec26b48868bb17": "Crear",
+  "792ceb7d959184e5": "Renombrar",
+  "24f4b84c739c460f": ["¿Desagrupar ", ["name"], "?"],
+  "3399ff8d8652ca56": "Los hilos se quedan en sus listas actuales.",
   "a2412ead2d9184c9": "No se pudo archivar el hilo",
   "aaf8d3347f250eb2": "No se pudo eliminar el hilo",
   "909243eceb30cb0f": "No se pudo resolver el hilo",
@@ -811,7 +837,6 @@
   "88bfd515a4849e8f": "No se pudo eliminar el hilo.",
   "aee4f63ebd0a7bc5": "No se pudo resolver el hilo.",
   "57e709214d46e57b": "No se pudo quitar el hilo de resueltos.",
-  "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",
   "00fd39155f15d018": "El servidor de este entorno aún no permite resolver hilos. Actualiza el servidor para usar Resolver.",
   "1bc98082547bea7b": "Este hilo está trabajando. Interrúmpelo primero y vuelve a intentarlo.",
   "d1d4186f433d5161": "No se pudo restaurar el pospuesto",
@@ -856,7 +881,6 @@
   "576d1af7592d38b6": "El servidor de este entorno aún no admite regenerar títulos. Actualiza el servidor para regenerar los títulos de los hilos.",
   "c5f3c59f030f5efb": "No se pudo regenerar el título del hilo.",
   "8b6b79702f5776bd": "Cambiar nombre del hilo",
-  "792ceb7d959184e5": "Renombrar",
   "7bbe0419bcc804fa": "No se pudo renombrar el hilo",
   "b96257e741d2d341": "El título del hilo no puede estar vacío.",
   "b6131c15e4f95d82": "No se pudo renombrar el hilo.",
@@ -2675,7 +2699,8 @@
   "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "2f50aa20dc2b1bf0": "Grupos de hilos",
-  "45fa5f7cada5d246": "En la barra lateral de la web o la app de escritorio, elige «Añadir a un grupo…» o «Mover a un grupo…» (en «Organizar» si aparece). Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
+  "9f93cd2411723c4a": "Mantén pulsado un hilo. Elige «Más» → «Añadir al grupo» o, si ya está agrupado, «Más» → «Grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
+  "3842b7c563d94e76": "Mantén pulsado un hilo. En «Más» y luego «Organizar» si aparece, elige «Añadir al grupo» o «Mover al grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "bfe8496c33b2169d": "Compactación en segundo plano",
@@ -3763,7 +3788,6 @@
   "6d38a02add68cecc": "Esto detiene el proceso en ejecución y borra su historial.",
   "423bf0fb5c489b8d": "Confirmar",
   "52b7ac343f4aa5c7": "No se pudo cerrar la terminal",
-  "69b4919df47f81df": "Comprueba la conexión e inténtalo de nuevo.",
   "97196ff1a8153a06": "Adjuntar la salida visible",
   "133051b985374ef8": ["A- ", ["size"], " pt"],
   "b0eddf61344bdb0f": ["A+ ", ["size"], " pt"],
@@ -5325,6 +5349,7 @@
   "8e204ff0a93b163a": "Fuera del chat, en un archivo privado que los comandos de este agente pueden leer durante 24 horas",
   "a378af4be3c2c500": "Fuera del chat, en archivos privados que los comandos de este agente pueden leer durante 24 horas",
   "a5d0450a81e31cfa": "Pega el secreto",
+  "280f5129804c69ed": [["label"], " (opcional)"],
   "5b9acf8a434c232e": "Guardado de forma segura y privada",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
@@ -8454,6 +8479,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "En caché",
   "37c2334897cd002b": ["Fase ", ["number"]],
   "f5655e9e3559a718": "Trabajando",
   "8f87dd57633cf866": "Necesita aprobación",
@@ -12917,8 +12943,6 @@
   "1c86fec6cd534e04": ["Mover ", ["item"], " después"],
   "7a9aecbb0df4bf6b": ["Mover ", ["item"], " a ", ["line"]],
   "2c1b72057929c0eb": ["Quitar ", ["item"]],
-  "9f93cd2411723c4a": "Mantén pulsado un hilo. Elige «Más» → «Añadir al grupo» o, si ya está agrupado, «Más» → «Grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
-  "3842b7c563d94e76": "Mantén pulsado un hilo. En «Más» y luego «Organizar» si aparece, elige «Añadir al grupo» o «Mover al grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "c8c52fccfab3ed12": "Días de inactividad",
   "bd1801b4c1402c9f": "Los valores predeterminados de resolución automática difieren",
   "a39859173ceced06": "Agrupa los hilos activos y en seguimiento en la sección En curso. Vuelven arriba de la lista cuando te necesitan. Mientras esté activado, los hilos activos se ordenan por tiempo y no se pueden mover.",
@@ -13658,8 +13682,6 @@
   "0b27c2ea7684e0ce": [["project"], ", con errores"],
   "14f5d6a341385b4b": [["project"], ", terminado"],
   "330909a8f9f827e3": [["project"], ", en curso"],
-  "e383e5fef833243b": "Cambiar nombre del grupo",
-  "016a8894ec3445da": "Desagrupar hilos",
   "47cd1f3aafc890ef": [
     [
       "count",
@@ -13682,7 +13704,6 @@
   ],
   "3e9a8eef15d24479": "Muestra los hilos del grupo.",
   "5de57696f3ecc2e5": "Oculta los hilos del grupo.",
-  "0d3c18666db35887": ["Acciones del grupo ", ["name"]],
   "2901319785f41e37": ["Descartar ", ["title"]],
   "6ca37631ec036fbf": "Abre el borrador en el cuadro de mensaje de la tarea nueva. Desliza a la izquierda para descartarlo.",
   "2e185af8a72e4ed3": "Se envía cuando el entorno se vuelve a conectar. Abre la tarea para editarla. Desliza a la izquierda para eliminarla.",
@@ -13699,11 +13720,6 @@
     ]
   ],
   "44cce1ae2a0c6181": "Organizar hilos…",
-  "e94e473de6830d10": "Grupo",
-  "f5abe37d221769d7": "Nuevo grupo…",
-  "78b96e6088c4cb45": "Quitar del grupo",
-  "f5deed8066f7edd5": "Mover al grupo",
-  "56b266bf0bdd0a1c": "Añadir al grupo",
   "76381aba1fa60acd": "Prueba a copiar este hilo de nuevo.",
   "3f2c947ba5cd21d9": "Abre el hilo. Desliza a la izquierda para archivarlo.",
   "efa198520bc8e843": "Abre el hilo. Desliza a la izquierda para archivar o posponer.",
@@ -13764,23 +13780,8 @@
   "c090d9a671e29ce6": "Vuelve a conectar este entorno para cargar la conversación.",
   "b93a0fc300745519": "No se pudieron sincronizar los mensajes",
   "df4264a13829e7f0": "Cargando mensajes…",
-  "a65290b28738cfdc": "No se pudo actualizar el grupo",
-  "fd27cb192580730f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " hilo no se pudo actualizar"],
-        "other": [["count"], " hilos no se pudieron actualizar"]
-      }
-    ]
-  ],
-  "c2cb29128044e0d2": "Nuevo grupo",
   "1055bdbfa8f7525f": "Los hilos de un grupo aparecen juntos, también entre proyectos y máquinas.",
   "1d712cbfb1c36bc6": "Nombre del grupo",
-  "2cec26b48868bb17": "Crear",
-  "24f4b84c739c460f": ["¿Desagrupar ", ["name"], "?"],
-  "3399ff8d8652ca56": "Los hilos se quedan en sus listas actuales.",
   "ed12ae36a17a12b7": [
     [
       "count",

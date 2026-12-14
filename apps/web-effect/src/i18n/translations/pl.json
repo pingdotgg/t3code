@@ -510,6 +510,7 @@
   "8e204ff0a93b163a": "Przechowywane poza czatem, w prywatnym pliku, który polecenia tego agenta mogą odczytać przez 24 godziny",
   "a378af4be3c2c500": "Przechowywane poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
   "a5d0450a81e31cfa": "Wklej sekret",
+  "280f5129804c69ed": [["label"], " (opcjonalnie)"],
   "5b9acf8a434c232e": "Zapisane bezpiecznie i zachowane w prywatności",
   "383ec0d25615ca90": ["Użyj odwołania 1Password, na przykład ", ["example"], "."],
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
@@ -4297,6 +4298,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Z pamięci podręcznej",
   "37c2334897cd002b": ["Faza ", ["number"]],
   "9549028c19657d3b": "Przepływ pracy",
   "8d8b53f61fcb4f53": [
@@ -7690,6 +7692,18 @@
   "9576ed9e37ba8a78": "Wyczyść wyszukiwanie ustawień",
   "78425857a793eaa2": "Nie znaleziono ustawień",
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serwer MCP wymaga uwagi"],
+        "other": ["Serwery MCP wymagające uwagi (", ["count"], ")"],
+        "few": [["count"], " serwery MCP wymagają uwagi"],
+        "many": [["count"], " serwerów MCP wymaga uwagi"]
+      }
+    ]
+  ],
   "adbdee050abfd4d8": "Przywrócono ustawienia domyślne urządzenia.",
   "b51b954619df3afe": ["Połącz ponownie ", ["label"], " aby zmienić jego ustawienia."],
   "473ea76fac6331f3": "Ścieżka ustawień",
@@ -16404,6 +16418,8 @@
   "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
   "c5f83d20a9dc96d6": "Serwery MCP dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "7acaee18e3a7470e": ["Wymagane logowanie w ", ["provider"]],
+  "30a9a76e5bc07697": ["Nie udało się uruchomić w ", ["provider"]],
   "8459848bb2b3b3ec": "Sprawdzanie serwerów MCP…",
   "01d3bf21b276a7dc": "Nie udało się sprawdzić serwerów MCP",
   "ab2634e4754978dc": "Brak serwerów MCP",

@@ -517,6 +517,7 @@
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a5d0450a81e31cfa": "Collez le secret",
+  "280f5129804c69ed": [["label"], " (facultatif)"],
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
@@ -3681,6 +3682,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "En cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -7033,6 +7035,16 @@
   "9576ed9e37ba8a78": "Effacer la recherche dans les paramètres",
   "78425857a793eaa2": "Aucun paramètre trouvé",
   "df39fd80b3b9e7e7": "Résultats de la recherche dans les paramètres",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serveur MCP requiert votre attention"],
+        "other": [["count"], " serveurs MCP requièrent votre attention"]
+      }
+    ]
+  ],
   "adbdee050abfd4d8": "Paramètres par défaut de l’appareil restaurés.",
   "b51b954619df3afe": ["Reconnectez ", ["label"], " pour modifier ses paramètres."],
   "473ea76fac6331f3": "Fil d’Ariane des paramètres",
@@ -15363,6 +15375,8 @@
   "e63d54d19bfab6c5": [["server"], " retiré"],
   "50c4ca8304c74866": ["Impossible de retirer ", ["server"]],
   "c5f83d20a9dc96d6": "Les serveurs MCP s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
+  "7acaee18e3a7470e": ["Connexion requise pour ", ["provider"]],
+  "30a9a76e5bc07697": ["Échec du démarrage dans ", ["provider"]],
   "8459848bb2b3b3ec": "Vérification de vos serveurs MCP…",
   "01d3bf21b276a7dc": "Impossible de vérifier vos serveurs MCP",
   "ab2634e4754978dc": "Aucun serveur MCP",

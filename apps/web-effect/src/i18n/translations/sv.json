@@ -507,6 +507,7 @@
   "8e204ff0a93b163a": "Hålls utanför chatten, i en privat fil som den här agentens kommandon kan läsa i 24 timmar",
   "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
   "a5d0450a81e31cfa": "Klistra in hemligheten",
+  "280f5129804c69ed": [["label"], " (valfritt)"],
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],
@@ -3623,6 +3624,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Cachad",
   "37c2334897cd002b": ["Fas ", ["number"]],
   "9549028c19657d3b": "Arbetsflöde",
   "8d8b53f61fcb4f53": [
@@ -6928,6 +6930,16 @@
   "9576ed9e37ba8a78": "Rensa sökningen i inställningar",
   "78425857a793eaa2": "Inga inställningar hittades",
   "df39fd80b3b9e7e7": "Sökresultat i inställningar",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-server kräver åtgärd"],
+        "other": [["count"], " MCP-servrar kräver åtgärd"]
+      }
+    ]
+  ],
   "adbdee050abfd4d8": "Enhetens standardvärden har återställts.",
   "b51b954619df3afe": ["Återanslut ", ["label"], " för att ändra dess inställningar."],
   "473ea76fac6331f3": "Sökväg i inställningar",
@@ -15158,6 +15170,8 @@
   "e63d54d19bfab6c5": [["server"], " togs bort"],
   "50c4ca8304c74866": ["Det gick inte att ta bort ", ["server"]],
   "c5f83d20a9dc96d6": "MCP-servrar gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "7acaee18e3a7470e": ["Inloggning krävs för ", ["provider"]],
+  "30a9a76e5bc07697": ["Kunde inte starta i ", ["provider"]],
   "8459848bb2b3b3ec": "Kontrollerar dina MCP-servrar …",
   "01d3bf21b276a7dc": "Kunde inte kontrollera dina MCP-servrar",
   "ab2634e4754978dc": "Inga MCP-servrar",

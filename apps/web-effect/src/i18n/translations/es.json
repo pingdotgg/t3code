@@ -512,6 +512,7 @@
   "8e204ff0a93b163a": "Fuera del chat, en un archivo privado que los comandos de este agente pueden leer durante 24 horas",
   "a378af4be3c2c500": "Fuera del chat, en archivos privados que los comandos de este agente pueden leer durante 24 horas",
   "a5d0450a81e31cfa": "Pega el secreto",
+  "280f5129804c69ed": [["label"], " (opcional)"],
   "5b9acf8a434c232e": "Guardado de forma segura y privada",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
@@ -3652,6 +3653,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "En caché",
   "37c2334897cd002b": ["Fase ", ["number"]],
   "9549028c19657d3b": "Flujo de trabajo",
   "8d8b53f61fcb4f53": [
@@ -6983,6 +6985,16 @@
   "9576ed9e37ba8a78": "Borrar búsqueda de ajustes",
   "78425857a793eaa2": "No se encontraron ajustes",
   "df39fd80b3b9e7e7": "Resultados de búsqueda de ajustes",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " servidor MCP requiere atención"],
+        "other": [["count"], " servidores MCP requieren atención"]
+      }
+    ]
+  ],
   "adbdee050abfd4d8": "Se restauraron los valores predeterminados del dispositivo.",
   "b51b954619df3afe": ["Vuelve a conectar ", ["label"], " para cambiar sus ajustes."],
   "473ea76fac6331f3": "Ruta de navegación de ajustes",
@@ -15293,6 +15305,8 @@
   "e63d54d19bfab6c5": [["server"], " quitado"],
   "50c4ca8304c74866": ["No se pudo quitar ", ["server"]],
   "c5f83d20a9dc96d6": "Los servidores MCP se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
+  "7acaee18e3a7470e": [["provider"], " requiere iniciar sesión"],
+  "30a9a76e5bc07697": ["No se pudo iniciar en ", ["provider"]],
   "8459848bb2b3b3ec": "Comprobando tus servidores MCP…",
   "01d3bf21b276a7dc": "No se pudieron comprobar tus servidores MCP",
   "ab2634e4754978dc": "No hay servidores MCP",
