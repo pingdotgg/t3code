@@ -1234,7 +1234,10 @@ it.effect("stops new reads only for shared rate limits and leaves manual actions
     assert.strictEqual(listCalls, 2);
     assert.strictEqual(actionCalls, 1);
     assert.lengthOf(first.errors, 1);
-    assert.lengthOf(paused.errors, 1);
+    assert.deepStrictEqual(
+      paused.errors.map((error) => error.message),
+      ["Reads of acme/web are paused due to a rate limit. Retry at 1970-01-01T00:00:30.000Z."],
+    );
   }),
 );
 
