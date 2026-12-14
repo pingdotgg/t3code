@@ -284,8 +284,14 @@ port.onmessage=function(event){
   checkDocument(check);
   if(!confirmed){stop();return;}
   if("alive" in data)post({alive:data.alive});
-  else window.dispatchEvent(new MessageEvent("message",{data:data.message,origin:data.origin,source:host}));
+  else relay(data);
 };
+// Firefox rejects a cross-origin WindowProxy as MessageEventInit.source, so set it on the event.
+function relay(data){
+  var event=new MessageEvent("message",{data:data.message,origin:data.origin});
+  Object.defineProperty(event,"source",{value:host});
+  window.dispatchEvent(event);
+}
 host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
 })();</script>`;
   // Preserve captured CSP ahead of executable code, including this bootstrap.
