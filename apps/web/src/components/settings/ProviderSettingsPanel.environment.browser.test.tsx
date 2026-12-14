@@ -1610,4 +1610,58 @@ describe("EnvironmentProviderSettings provider ordering", () => {
     ].map((element) => element.getAttribute("aria-label"));
     expect(reorderedLabels).toEqual(["Select Claude", "Select Codex", "Select Work"]);
   });
+
+  it("keeps the reorder hint unclipped inside the provider card at 800px viewport height", async () => {
+    await setup();
+    await page.viewport(1280, 800);
+    await act(async () =>
+      appAtomRegistry.set(state.config, {
+        environment: {
+          capabilities: { providerInstanceDeletion: true, providerInstanceOrder: true },
+        },
+      }),
+    );
+    const ids = Array.from({ length: 12 }, (_, index) =>
+      ProviderInstanceId.make(`custom-${index}`),
+    );
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: Object.fromEntries(
+        ids.map((id, index) => [
+          id,
+          {
+            driver: ProviderDriverKind.make("codex"),
+            displayName: `Provider ${index}`,
+            enabled: true,
+          },
+        ]),
+      ),
+    };
+    await setProviders(
+      ids.map((id) => ({
+        instanceId: id,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: "0.100.0",
+        status: "ready" as const,
+        auth: { status: "authenticated" as const },
+        checkedAt: "2026-03-17T19:12:28.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      })),
+    );
+
+    await using _screen = await render(panel({ targetInstanceId: ids[0]! }));
+    const hint = page.getByText("Long-press and drag to reorder providers.");
+    await expect.element(hint).toBeVisible();
+
+    const hintEl = hint.element();
+    const cardEl = hintEl.closest(".overflow-hidden");
+    expect(cardEl).not.toBeNull();
+    const hintRect = hintEl.getBoundingClientRect();
+    const cardRect = cardEl!.getBoundingClientRect();
+    expect(hintRect.bottom).toBeLessThanOrEqual(cardRect.bottom + 0.5);
+  });
 });

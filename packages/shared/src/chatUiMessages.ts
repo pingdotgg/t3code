@@ -419,7 +419,7 @@ export const chatUiMessages: Readonly<Record<string, string>> = {
     "排队消息第 {position} 条，共 {total} 条，尚未发送",
   "Queued message is no longer queued": "排队消息已不在队列中",
   "Ready to update to {version}": "可以更新到 {version}",
-  "Recommended for {language}. ": "推荐用于{language}。 ",
+  "Recommended for {language}. ": "推荐用于{language}。",
   "Reconnect this machine to update": "请重新连接此设备后再更新",
   "Reconnect to the environment and try again.": "请重新连接环境后重试。",
   "Reconnecting to the environment. Try again once it is connected.":

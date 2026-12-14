@@ -75,6 +75,16 @@ function buildUnavailableModelOptionDescriptors(
   );
 }
 
+const SERVICE_TIER_OPTION_LABEL = msg({ context: "model option name" })`Service Tier`;
+
+function resolveTraitOptionLabel(
+  descriptor: Pick<ProviderOptionDescriptor, "id" | "label">,
+  resolve: MessageResolver,
+): string {
+  if (descriptor.label === "Service Tier") return resolve(SERVICE_TIER_OPTION_LABEL);
+  return getProviderOptionDisplayLabel(descriptor, resolve);
+}
+
 function getSelectedTraits(
   provider: ProviderDriverKind,
   models: ReadonlyArray<ServerProviderModel>,
@@ -103,7 +113,7 @@ function getSelectedTraits(
   const descriptors: ReadonlyArray<ProviderOptionDescriptor> = sourceDescriptors.map(
     (descriptor) => ({
       ...descriptor,
-      label: getProviderOptionDisplayLabel(descriptor, resolve),
+      label: resolveTraitOptionLabel(descriptor, resolve),
     }),
   );
   const selectDescriptors = descriptors.filter(

@@ -355,9 +355,25 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
 }
 
 function AssistantStatusBadge({ status }: { status: string }) {
+  const t = useUiTranslation();
+  const gt = useGT();
+  const label =
+    status === "interrupted"
+      ? gt({ context: "subagent status" })`interrupted`
+      : status === "failed"
+        ? t("Failed")
+        : status === "cancelled"
+          ? t("Cancelled")
+          : status === "running"
+            ? t("Running")
+            : status === "pending"
+              ? t("Pending")
+              : status === "stopped"
+                ? t("Stopped")
+                : status;
   return (
     <span className="rounded-full border border-border/70 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-      {status}
+      {label}
     </span>
   );
 }
