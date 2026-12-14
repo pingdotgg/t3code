@@ -312,6 +312,12 @@ const antigravityUserConfigFiles = [
   ["config", "mcp_config.json"],
 ] as const;
 
+const isSymlink = (fs: FileSystem.FileSystem, filePath: string) =>
+  fs.readLink(filePath).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+
 /** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
@@ -320,15 +326,16 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
 }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const userGemini = path.join(input.userHome, ".gemini");
-  const links = antigravityUserSkillDirectories(path, input.profileDirectory);
+  const profileDirectory = path.resolve(input.profileDirectory);
+  const userGemini = path.resolve(input.userHome, ".gemini");
+  const links = antigravityUserSkillDirectories(path, profileDirectory);
   const targets = antigravityUserSkillDirectories(path, userGemini);
   const directoryType = input.platform === "win32" ? "junction" : "dir";
   for (const [link, target, type] of [
     [links[0], targets[0], directoryType],
     [links[1], targets[1], directoryType],
     [
-      path.join(input.profileDirectory, "config", "rules"),
+      path.join(profileDirectory, "config", "rules"),
       path.join(userGemini, "config", "rules"),
       directoryType,
     ],
@@ -338,24 +345,27 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
       : antigravityUserConfigFiles.map(
           (segments) =>
             [
-              path.join(input.profileDirectory, ...segments),
+              path.join(profileDirectory, ...segments),
               path.join(userGemini, ...segments),
               "file",
             ] as const,
         )),
   ] as const) {
     yield* Effect.gen(function* () {
+      const parentDir = path.dirname(link);
+      if (parentDir !== profileDirectory && (yield* isSymlink(fs, parentDir))) return;
       // The harness creates these folders itself, and mkdir fails on a dangling link.
       if (!(yield* fs.exists(target))) {
-        const linked = yield* fs.readLink(link).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
+        if (yield* fs.exists(link)) return;
+        const existing = yield* fs.readLink(link).pipe(
+          Effect.map((value): string | undefined => path.resolve(parentDir, value)),
+          Effect.orElseSucceed((): string | undefined => undefined),
         );
-        if (linked) yield* fs.remove(link);
+        if (existing === target) yield* fs.remove(link);
         return;
       }
       const existing = yield* fs.readLink(link).pipe(
-        Effect.map((value): string | undefined => path.resolve(path.dirname(link), value)),
+        Effect.map((value): string | undefined => path.resolve(parentDir, value)),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
         // An empty folder or file is the harness's placeholder from a launch without the link
         // (the CLI writes a 0-byte mcp_config.json). rmdir refuses a non-empty folder.
@@ -377,7 +387,7 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
       if (existing !== undefined) {
         yield* fs.remove(link);
       }
-      yield* fs.makeDirectory(path.dirname(link), { recursive: true });
+      yield* fs.makeDirectory(parentDir, { recursive: true });
       yield* Effect.tryPromise({
         try: () => NodeFSP.symlink(target, link, type),
         catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
@@ -406,7 +416,9 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const manifestPath = path.join(input.profileDirectory, ".t3-rule-copies.json");
+    const profileDirectory = path.resolve(input.profileDirectory);
+    const userGemini = path.resolve(input.userHome, ".gemini");
+    const manifestPath = path.join(profileDirectory, ".t3-rule-copies.json");
     const readOptional = (file: string) =>
       fs.readFileString(file).pipe(Effect.orElseSucceed((): string | undefined => undefined));
     const manifestText = yield* readOptional(manifestPath);
@@ -415,9 +427,17 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
     };
     for (const segments of antigravityUserConfigFiles) {
       const key = segments.join("/");
-      const link = path.join(input.profileDirectory, ...segments);
-      const target = path.join(input.userHome, ".gemini", ...segments);
+      const link = path.join(profileDirectory, ...segments);
+      const parentDir = path.dirname(link);
+      const target = path.join(userGemini, ...segments);
       yield* Effect.gen(function* () {
+        if (
+          (parentDir !== profileDirectory && (yield* isSymlink(fs, parentDir))) ||
+          (yield* isSymlink(fs, link))
+        ) {
+          delete copies[key];
+          return;
+        }
         const current = yield* readOptional(link);
         if (current !== undefined && current !== "" && current !== copies[key]) {
           delete copies[key];
@@ -429,7 +449,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           delete copies[key];
           return;
         }
-        yield* fs.makeDirectory(path.dirname(link), { recursive: true });
+        yield* fs.makeDirectory(parentDir, { recursive: true });
         yield* fs.writeFileString(link, source);
         copies[key] = source;
       }).pipe(

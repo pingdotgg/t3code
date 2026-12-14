@@ -517,6 +517,127 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
   );
 
+  it.effect.skipIf(!symlinksSupported || HostProcess.Platform.defaultValue() === "win32")(
+    "keeps custom profile symlinks and skips user-symlinked config directories",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const dotfilesSkillsJson = path.join(temporaryDirectory, "dotfiles", "skills.json");
+        const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
+        const profileAgents = path.join(profileDirectory, "AGENTS.md");
+        const profileGemini = path.join(profileDirectory, "GEMINI.md");
+        const relativeSkillsTarget = path.relative(
+          path.dirname(profileSkillsJson),
+          dotfilesSkillsJson,
+        );
+        const missingCustomTarget = path.join(temporaryDirectory, "dotfiles", "missing.md");
+        const missingHomeGemini = path.join(userHome, ".gemini", "GEMINI.md");
+
+        const externalTargetDir = path.join(temporaryDirectory, "external");
+        const externalNestedDir = path.join(externalTargetDir, "nested");
+        const externalMcpConfig = path.join(externalTargetDir, "mcp_config.json");
+        const homeGeminiAlias = path.join(userHome, ".gemini", "config", "alias");
+        const profileMcpConfig = path.join(profileDirectory, "config", "mcp_config.json");
+        const aliasedMcpTarget = `${homeGeminiAlias}/../mcp_config.json`;
+
+        yield* fs.makeDirectory(path.dirname(dotfilesSkillsJson), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(profileSkillsJson), { recursive: true });
+        yield* fs.makeDirectory(externalNestedDir, { recursive: true });
+        yield* fs.makeDirectory(path.dirname(homeGeminiAlias), { recursive: true });
+        yield* fs.writeFileString(
+          dotfilesSkillsJson,
+          JSON.stringify({ entries: [{ path: "/tmp/shared-skills" }] }),
+        );
+        yield* fs.writeFileString(externalMcpConfig, "{}");
+        yield* fs.symlink(externalNestedDir, homeGeminiAlias);
+        yield* fs.symlink(relativeSkillsTarget, profileSkillsJson);
+        yield* fs.symlink(missingCustomTarget, profileAgents);
+        yield* fs.symlink(missingHomeGemini, profileGemini);
+        yield* fs.symlink(aliasedMcpTarget, profileMcpConfig);
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, platform: "linux" });
+        expect(yield* fs.readLink(profileSkillsJson)).toBe(relativeSkillsTarget);
+        expect(yield* fs.readLink(profileAgents)).toBe(missingCustomTarget);
+        expect(yield* fs.readLink(profileMcpConfig)).toBe(aliasedMcpTarget);
+        expect(
+          yield* fs.readLink(profileGemini).pipe(
+            Effect.as(true),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+          ),
+        ).toBe(false);
+
+        const externalConfigDir = path.join(temporaryDirectory, "xdg-agy", "config");
+        const externalSkillsJson = path.join(externalConfigDir, "skills.json");
+        const symlinkedProfile = path.join(temporaryDirectory, "profile-linked-config");
+        const relativeExternalTarget = path.relative(externalConfigDir, dotfilesSkillsJson);
+        yield* fs.makeDirectory(externalConfigDir, { recursive: true });
+        yield* fs.makeDirectory(symlinkedProfile, { recursive: true });
+        yield* fs.symlink(relativeExternalTarget, externalSkillsJson);
+        yield* fs.symlink(externalConfigDir, path.join(symlinkedProfile, "config"));
+        yield* fs.makeDirectory(path.join(userHome, ".gemini", "config"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(userHome, ".gemini", "config", "mcp_config.json"),
+          "{}",
+        );
+
+        yield* prepareAntigravityProfile({
+          profileDirectory: symlinkedProfile,
+          userHome,
+          platform: "linux",
+        });
+        expect(yield* fs.readLink(externalSkillsJson)).toBe(relativeExternalTarget);
+        expect(yield* fs.exists(path.join(externalConfigDir, "mcp_config.json"))).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "skips custom symlinks and user-symlinked config directories when copying rules on Windows",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const dotfilesSkillsJson = path.join(temporaryDirectory, "dotfiles", "skills.json");
+        const externalConfigDir = path.join(temporaryDirectory, "xdg-agy", "config");
+        const externalSkillsJson = path.join(externalConfigDir, "skills.json");
+        const symlinkedProfile = path.join(temporaryDirectory, "profile-linked-config");
+        const relativeExternalTarget = path.relative(externalConfigDir, dotfilesSkillsJson);
+        const missingCustomTarget = path.join(temporaryDirectory, "dotfiles", "missing.md");
+        const winCustomAgents = path.join(symlinkedProfile, "AGENTS.md");
+
+        yield* fs.makeDirectory(path.dirname(dotfilesSkillsJson), { recursive: true });
+        yield* fs.writeFileString(
+          dotfilesSkillsJson,
+          JSON.stringify({ entries: [{ path: "/tmp/shared-skills" }] }),
+        );
+        yield* fs.makeDirectory(externalConfigDir, { recursive: true });
+        yield* fs.makeDirectory(symlinkedProfile, { recursive: true });
+        yield* fs.symlink(relativeExternalTarget, externalSkillsJson);
+        yield* fs.symlink(externalConfigDir, path.join(symlinkedProfile, "config"));
+        yield* fs.makeDirectory(path.join(userHome, ".gemini", "config"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(userHome, ".gemini", "config", "mcp_config.json"),
+          "{}",
+        );
+        yield* fs.symlink(missingCustomTarget, winCustomAgents);
+        yield* fs.writeFileString(path.join(userHome, ".gemini", "AGENTS.md"), "global agents");
+
+        yield* prepareAntigravityProfile({
+          profileDirectory: symlinkedProfile,
+          userHome,
+          platform: "win32",
+        });
+        expect(yield* fs.readLink(externalSkillsJson)).toBe(relativeExternalTarget);
+        expect(yield* fs.exists(path.join(externalConfigDir, "mcp_config.json"))).toBe(false);
+        expect(yield* fs.readLink(winCustomAgents)).toBe(missingCustomTarget);
+      }),
+  );
+
   it.effect("copies the user's global rule files on Windows and keeps the profile's own", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
