@@ -2641,6 +2641,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           tStep(3, "PLANNER_RESPONSE", "Third."),
         ]);
         yield* profile.writeMembers("worker-1", "mentions");
+        // If the offer is cancelled now, the parked worker still needs a turn for its reply.
+        yield* agy.offers[2]!.onRunEndedWithoutStarting!();
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.take(agy.offered);
+        assert.isTrue(Option.isSome(yield* agy.offers[3]!.dispatchIfCurrent!(Effect.void)));
         const quick = yield* agy.thread.startTurn("quick", agy.continuation);
         yield* TestClock.adjust("3 seconds");
         assert.equal((yield* quick.awaitTerminal()).status, "completed");
@@ -2662,7 +2667,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           (e) => e.sessionScoped === true && e.subagent.status === "idle" && !e.subagent.parked,
         );
         assert.equal(killed.subagent.childThreadId, parked?.childThreadId);
-        assert.lengthOf(agy.offers, 3);
+        assert.lengthOf(agy.offers, 4);
       }).pipe(Effect.provide(layerSession)),
   );
 

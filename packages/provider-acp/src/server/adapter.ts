@@ -6521,7 +6521,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               continue;
             }
             if (subagent.task.status === "idle" && atWork.has(taskId)) {
-              subagent.wakeTranscript = undefined;
               yield* stopSubagentTranscriptFollower(subagent);
               if (!(yield* isTurnActive)) return;
               if (
@@ -6530,6 +6529,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 continue;
               }
+              subagent.wakeTranscript = undefined;
               idleOutlivingSubagents.get(subagent.rootSessionId)?.delete(taskId);
               if (subagent.task.runId !== context.input.runId) {
                 subagent.task = {
@@ -6620,7 +6620,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   childSessionIds,
                   parkedChildrenOnly: true,
                 });
-                if (reported.atWork.length === 0 && reported.ended.length === 0) continue;
+                // A cancelled offer can leave a reply pending after its worker has parked again.
+                const pendingReply = (taskId: string) =>
+                  candidates.get(taskId)?.subagent.wakeTranscript === "pending";
+                if (
+                  reported.atWork.length === 0 &&
+                  reported.ended.length === 0 &&
+                  !reported.parked.some(pendingReply)
+                ) {
+                  continue;
+                }
                 yield* runtimeCallbackPermit.withPermit(
                   Effect.gen(function* () {
                     if (
@@ -6654,6 +6663,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         yield* setSubagentParked(subagent, false, true);
                       } else if (reported.atWork.includes(taskId)) {
                         subagent.wakeTranscript = "pending";
+                        sawWake = true;
+                      } else if (pendingReply(taskId) && reported.parked.includes(taskId)) {
                         sawWake = true;
                       }
                     }
