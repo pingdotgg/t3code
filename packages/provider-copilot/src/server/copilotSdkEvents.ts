@@ -416,7 +416,10 @@ const decodeUserMessageEventMeta = Schema.decodeUnknownOption(
   Schema.Struct({ [COPILOT_META_KEY]: Schema.Struct({ eventId: Schema.String }) }),
 );
 
-/** The SDK's exclusive boundary must keep messages injected into the retained turn. */
+/**
+ * The SDK's exclusive boundary must keep messages sent into the retained turn. T3 Code only
+ * sends while a turn runs when it steers, and Copilot records that message as queued.
+ */
 export function copilotSdkForkBoundary(
   history: ReadonlyArray<SessionEvent>,
   turnEventId: string,
@@ -430,6 +433,7 @@ export function copilotSdkForkBoundary(
         event.type === "user.message" &&
         event.agentId === undefined &&
         event.data?.delivery !== "steering" &&
+        event.data?.delivery !== "queued" &&
         event.data?.isAutopilotContinuation !== true &&
         event.data?.parentAgentTaskId === undefined,
     )?.id;

@@ -17,6 +17,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as AcpSchema from "effect-acp/compat";
@@ -193,6 +194,8 @@ export const copilotSdkMcpAppControls = (
 interface ActivePrompt {
   readonly done: Deferred.Deferred<AcpSchema.PromptResponse, AcpErrors.AcpError>;
   readonly messageId: Deferred.Deferred<string | undefined>;
+  /** Steers run as their own Copilot requests but belong to this turn. */
+  readonly steerIds: Set<string>;
   started: boolean;
   steered: boolean;
   userCancelled: boolean;
@@ -251,6 +254,9 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   let permissionMode: "assisted" | "manual" =
     options.runtimePolicy?.runtimeMode === "auto" ? "assisted" : "manual";
   let activePrompt: ActivePrompt | undefined;
+  let cancelCount = 0;
+  // A native command can switch the CLI to allow-all; nothing is sent until it is switched back.
+  const permissionLock = yield* Semaphore.make(1);
   // True while the main agent works. Interrupting after it finished loses the queued message.
   let mainAgentBusy = false;
   let unsubscribe: (() => void) | undefined;
@@ -424,11 +430,13 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       ((!prompt.started && !prompt.userCancelled) || event.data.mode === "autopilot")
     )
       return;
-    if (event.type === "session.autopilot_stopped" && event.data.requestId !== messageId) return;
+    const ours = (id: string | undefined) =>
+      id !== undefined && (id === messageId || prompt.steerIds.has(id));
+    if (event.type === "session.autopilot_stopped" && !ours(event.data.requestId)) return;
     if (
       event.type === "session.error" &&
       event.data.originatingMessageId &&
-      event.data.originatingMessageId !== messageId
+      !ours(event.data.originatingMessageId)
     )
       return;
     if (event.type === "session.autopilot_stopped" && event.data.reason === "error") {
@@ -652,14 +660,15 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     mode: "manual" | "assisted",
   ) {
     const result = yield* boundedRpc("permissions/setMode", () => active.setPermissionMode(mode));
-    // Managed policy can refuse Assisted. Manual still routes the request to the user.
+    // Managed policy can refuse Assisted. Manual still routes the request to the user, and
+    // the thread's own mode is kept so it does not gain Manual's read-only shortcut.
     if (result.mode !== "manual" && (!result.success || result.mode !== mode)) {
       return yield* requestError(
         "permissions/setMode",
         "Copilot could not restore the thread's permission mode.",
       );
     }
-    permissionMode = result.mode;
+    permissionMode = mode;
   });
 
   const ensurePermissionMode = Effect.fnUntraced(function* (active: CopilotSdkSession) {
@@ -906,12 +915,19 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
         data: image.data,
         mimeType: image.mimeType,
       }));
-      const messageId = yield* sdk("copilot/steer", () =>
-        active.send({
-          prompt: input.text,
-          ...(attachments.length === 0 ? {} : { attachments }),
-        }),
+      const messageId = yield* permissionLock.withPermits(1)(
+        ensurePermissionMode(active).pipe(
+          Effect.andThen(
+            sdk("copilot/steer", () =>
+              active.send({
+                prompt: input.text,
+                ...(attachments.length === 0 ? {} : { attachments }),
+              }),
+            ),
+          ),
+        ),
       );
+      activePrompt?.steerIds.add(messageId);
       // Only an interrupt that lands on a working main agent flushes the queue.
       if (mainAgentBusy) {
         const target = activePrompt;
@@ -1029,6 +1045,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     promptOptions?: { readonly dispatched?: Deferred.Deferred<void> },
   ) {
     const active = yield* requireSession;
+    const cancelsAtStart = cancelCount;
     // A previous command may have changed permissions even if it or the restore failed.
     yield* ensurePermissionMode(active);
     const message = copilotSdkPrompt(payload.prompt);
@@ -1041,11 +1058,16 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       ((slash?.name === "skills" && slash.input?.toLowerCase() === "reload") ||
         (slash?.name === "reload-skills" && slash.input === undefined));
     if (slash !== undefined && (reload || command !== undefined)) {
-      const result = yield* reload
-        ? reloadSkills(active)
-        : sdk("session/prompt", () => active.invokeCommand(slash.name, slash.input));
       // A native command can switch the CLI to allow-all independently of the thread.
-      yield* ensurePermissionMode(active);
+      const result = yield* permissionLock.withPermits(1)(
+        Effect.gen(function* () {
+          const result = yield* reload
+            ? reloadSkills(active)
+            : sdk("session/prompt", () => active.invokeCommand(slash.name, slash.input));
+          yield* ensurePermissionMode(active);
+          return result;
+        }),
+      );
       if (result.kind !== "agent-prompt") {
         if (result.kind === "set-model") yield* setConfigOption("model", result.model);
         const text = copilotCommandResultText(result);
@@ -1064,9 +1086,17 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     }
     const done = yield* Deferred.make<AcpSchema.PromptResponse, AcpErrors.AcpError>();
     const messageId = yield* Deferred.make<string | undefined>();
+    // Stop can arrive while the checks above are pending, before there is a prompt to mark.
+    if (cancelCount !== cancelsAtStart) {
+      if (promptOptions?.dispatched !== undefined) {
+        yield* Deferred.succeed(promptOptions.dispatched, undefined);
+      }
+      return { stopReason: "cancelled" } satisfies AcpSchema.PromptResponse;
+    }
     const current: ActivePrompt = {
       done,
       messageId,
+      steerIds: new Set(),
       started: false,
       steered: false,
       userCancelled: false,
@@ -1183,6 +1213,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     cancel: requireSession.pipe(
       Effect.tap(() =>
         Effect.sync(() => {
+          cancelCount += 1;
           if (activePrompt !== undefined) {
             activePrompt.userCancelled = true;
             activePrompt.steered = false;

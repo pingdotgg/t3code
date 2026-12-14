@@ -58,6 +58,7 @@ function makeFakes() {
   let currentContextTier: string | undefined;
   let currentMode: SdkMode = "interactive";
   let lockedPermissions: "manual" | "allow-all" | undefined;
+  let permissionGate: { entered: () => void; released: Promise<void> } | undefined;
   let currentSessionId = "session-1";
   const makeSession = (sessionId: string): CopilotSdkSession => ({
     sessionId,
@@ -116,7 +117,11 @@ function makeFakes() {
       currentMode = mode;
       calls.push(`mode:${mode}`);
     },
-    permissionMode: async () => lockedPermissions ?? sessionConfig?.permissions?.mode ?? "manual",
+    permissionMode: async () => {
+      permissionGate?.entered();
+      await permissionGate?.released;
+      return lockedPermissions ?? sessionConfig?.permissions?.mode ?? "manual";
+    },
     setPermissionMode: async (mode) =>
       lockedPermissions === undefined
         ? { mode, success: true }
@@ -213,6 +218,12 @@ function makeFakes() {
     },
     lockPermissions: (mode: "manual" | "allow-all") => {
       lockedPermissions = mode;
+    },
+    holdPermissionChecks: () => {
+      const entered = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      permissionGate = { entered: entered.resolve, released: released.promise };
+      return { entered: entered.promise, release: released.resolve };
     },
     setSourceHistory: (events: ReadonlyArray<SessionEvent>) => {
       sourceHistory = events;
@@ -423,8 +434,16 @@ it.effect("keeps Assisted review on resume, rejects prototype modes, and clears 
     const fallback = yield* runtime.setConfigOption("permission_mode", "assisted");
     assert.strictEqual(
       fallback.configOptions.find((option) => option.id === "permission_mode")?.currentValue,
-      "manual",
+      "assisted",
     );
+    // Refused Assisted must not gain Manual's read-only shortcut: the request still asks.
+    const decision = yield* Effect.promise(async () =>
+      fakes.sessionConfig().permissions!.onRequest!(
+        { kind: "shell", toolCallId: "t1", readOnly: true } as PermissionRequest,
+        { sessionId: "session-2" },
+      ),
+    );
+    assert.deepEqual(decision, { kind: "reject" });
     yield* runtime.setConfigOption("permission_mode", "manual");
     yield* runtime.loadSession("session-3");
     assert.strictEqual(fakes.sessionConfig().permissions?.mode, "manual");
@@ -684,6 +703,58 @@ it.effect("sends without interrupting once the main agent has finished", () =>
     assert.deepEqual(fakes.calls, ["send:go", "send:change course"]);
     fakes.emit(event("session.idle"));
     yield* Fiber.join(prompt);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("holds a steer back while the CLI is in allow-all", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    fakes.lockPermissions("allow-all");
+
+    const failure = yield* runtime.copilotSdk.steer({ text: "change course" }).pipe(Effect.flip);
+
+    assert.include(failure.message, "could not restore");
+    assert.deepEqual(fakes.calls, ["send:go"]);
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("does not send a prompt stopped during its permission check", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    const gate = fakes.holdPermissionChecks();
+    const prompt = yield* runtime
+      .prompt({ prompt: [{ type: "text", text: "go" }] })
+      .pipe(Effect.forkChild);
+    yield* Effect.promise(() => gate.entered);
+
+    yield* runtime.cancel;
+    gate.release();
+
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "cancelled");
+    assert.deepEqual(fakes.calls, ["abort"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("fails the turn when a steer's own request fails", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    yield* runtime.copilotSdk.steer({ text: "change course" });
+
+    fakes.emit(
+      event("session.error", { originatingMessageId: "message:change course", message: "boom" }),
+    );
+
+    assert.include((yield* Fiber.join(prompt).pipe(Effect.flip)).message, "boom");
   }).pipe(Effect.scoped),
 );
 

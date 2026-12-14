@@ -217,10 +217,11 @@ it("forks a turn at the next user message, or at the head after the last turn", 
     { id: "u1", type: "user.message" },
     { id: "a1", type: "assistant.message" },
     { ...event("user.message", { delivery: "steering" }), id: "steer" },
+    { ...event("user.message", { delivery: "queued" }), id: "t3-steer" },
     { id: "child", type: "user.message", agentId: "child" },
     { ...event("user.message", { isAutopilotContinuation: true }), id: "continue" },
     { id: "final", type: "assistant.message" },
-    { ...event("user.message", { delivery: "queued" }), id: "u2" },
+    { ...event("user.message", { delivery: "idle" }), id: "u2" },
     { id: "a2", type: "assistant.message" },
   ] as ReadonlyArray<SessionEvent>;
   assert.strictEqual(copilotSdkForkBoundary(history, "u1"), "u2");
