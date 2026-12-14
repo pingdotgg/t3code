@@ -690,7 +690,9 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  // Only enabled instances, and only those the user allowed; the rest are never read.
+  // Only allowed instances are read, and only enabled ones are asked about. Transcripts already on
+  // disk stay counted after their instance is turned off, so switching accounts keeps past spend;
+  // other readers may use the instance's sign-in, so they need it turned on.
   const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
     settings: ServerSettingsValue,
@@ -708,12 +710,11 @@ export const make = Effect.gen(function* () {
     }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
-      entries.filter(
-        ([, instance]) =>
-          resolveProviderInstanceEnabled(instance) &&
-          (access === "allowed"
-            ? instance.usageAccess === "allowed"
-            : instance.usageAccess === undefined),
+      entries.filter(([, instance]) =>
+        access === "allowed"
+          ? instance.usageAccess === "allowed" &&
+            (driver.usage?.kind === "transcripts" || resolveProviderInstanceEnabled(instance))
+          : resolveProviderInstanceEnabled(instance) && instance.usageAccess === undefined,
       ),
       Effect.fnUntraced(function* ([id, instance]) {
         const instanceConfig: ProviderUsageInstance<Config> = {
@@ -794,10 +795,7 @@ export const make = Effect.gen(function* () {
     // The retired ACP driver still has transcripts on disk. Honor existing usage grants.
     const grokDirectories = yield* Effect.forEach(
       Object.values(settings.providerInstances).filter(
-        (instance) =>
-          instance.driver === "grok" &&
-          instance.usageAccess === "allowed" &&
-          grokInstanceEnabled(instance),
+        (instance) => instance.driver === "grok" && instance.usageAccess === "allowed",
       ),
       (instance) =>
         Effect.gen(function* () {

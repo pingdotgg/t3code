@@ -208,7 +208,7 @@ const makeWithCursor = (read: CursorAccountReader.CursorAccountReader["Service"]
     };
   });
 
-// Usage reads only enabled instances the user allowed; most cases test reading, so they grant both.
+// Usage reads only instances the user allowed; most cases test reading, so they grant access.
 const grantUsageAccess = (
   settings: Parameters<typeof ServerSettings.layerTest>[0],
 ): Parameters<typeof ServerSettings.layerTest>[0] =>
@@ -1557,7 +1557,7 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect("reads enabled accounts once across shared and aliased homes", () =>
+  it.effect("reads allowed accounts once across shared and aliased homes", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       const codexHome = NodePath.join(home, "codex-account");
@@ -1652,9 +1652,9 @@ describe("UsageService", () => {
         ),
       );
       const summary = yield* service.readSummary(WINDOW);
-      // claude-work is disabled, so its 7 tokens are neither read nor offered for access.
-      assert.strictEqual(totalOutputTokens(summary), 52);
-      assert.isFalse(
+      // claude-work is turned off but allowed, so its 7 tokens still count.
+      assert.strictEqual(totalOutputTokens(summary), 59);
+      assert.isTrue(
         summary.sources.some(
           (source) => source.fingerprint.resolvedHomePath === NodePath.join(claudeHome, "projects"),
         ),
@@ -1675,10 +1675,10 @@ describe("UsageService", () => {
       assert.deepStrictEqual(removed.buckets, summary.buckets);
 
       const sources = summary.sources.filter((source) => source.status === "ok");
-      assert.strictEqual(sources.length, 3);
+      assert.strictEqual(sources.length, 4);
       assert.strictEqual(
         sources.reduce((sum, source) => sum + source.scannedFiles, 0),
-        3,
+        4,
       );
       assert.strictEqual(
         sources.filter((source) => source.fingerprint.provider === "codex").length,
