@@ -22,6 +22,12 @@ export const VoiceLiveCommand = Schema.Union([
 export type VoiceLiveCommand = typeof VoiceLiveCommand.Type;
 
 export const VoiceLiveEvent = Schema.Union([
+  /** A first start is downloading the voice model; sent until it is ready. */
+  Schema.Struct({
+    type: Schema.Literal("preparing"),
+    downloaded: Schema.Number,
+    total: Schema.Number,
+  }),
   Schema.Struct({ type: Schema.Literal("ready") }),
   /** Text of the spoken reply, as it streams. */
   Schema.Struct({ type: Schema.Literal("say"), delta: Schema.String }),

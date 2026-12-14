@@ -243,7 +243,7 @@ function LiveVoiceRow() {
     <SettingsRow
       {...searchableSetting("live-voice")}
       devicePreference
-      description={gt`Talk with a private voice model that hands real work to the chat's agent. It runs on the machine hosting the chat, and the first start downloads about 2.5 GB.`}
+      description={gt`Talk with a private voice model that hands real work to the chat's agent. It runs on the machine hosting the chat, and the first start downloads about 1.3 GB.`}
       control={
         <Switch
           checked={settings.localLiveVoiceEnabled}

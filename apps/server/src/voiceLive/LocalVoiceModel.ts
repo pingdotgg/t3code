@@ -18,7 +18,22 @@ import * as NetService from "@t3tools/shared/Net";
 import * as ServerConfig from "../config.ts";
 import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
 
-const MODEL = "LiquidAI/LFM3-Audio-2B-GGUF:Q4_K_M";
+const MODEL_REPOSITORY = {
+  id: "LiquidAI/LFM3-Audio-2B-GGUF",
+  revision: "16545e15b5d3a32fb419bc7a35a5874eff7ff830",
+};
+const MODEL = {
+  ...MODEL_REPOSITORY,
+  filename: "LFM3-Audio-2B-Q4_K_M.gguf",
+  size: 1099626016,
+  sha256: "9a773289bd321ed879cd3a76545f6aca506e403851a45fb315420aee45625be2",
+};
+const AUDIO_PROJECTOR = {
+  ...MODEL_REPOSITORY,
+  filename: "mmproj-LFM3-Audio-2B-Q4_0.gguf",
+  size: 179553536,
+  sha256: "d869f00a6b761c437d7c6dd1aeb46c394625fd4458df90d7585f1a070775d595",
+};
 const HOST = "127.0.0.1";
 const LLAMA_CPP_BUILD = "b13269";
 
@@ -54,6 +69,8 @@ const LLAMA_BUILDS: Partial<Record<string, LlamaBuild>> = {
   },
 };
 
+export type VoiceLiveDownload = { readonly downloaded: number; readonly total: number };
+
 export class LocalVoiceModelError extends Schema.TaggedError<LocalVoiceModelError>()(
   "LocalVoiceModelError",
   { message: Schema.String },
@@ -65,6 +82,8 @@ export class LocalVoiceModel extends Context.Service<
   {
     /** The model's realtime WebSocket URL, held for the calling scope. */
     readonly acquire: Effect.Effect<string, LocalVoiceModelError, Scope.Scope>;
+    /** Bytes received of what a first start still has to download, while it downloads. */
+    readonly progress: Effect.Effect<VoiceLiveDownload | undefined>;
   }
 >()("t3/voiceLive/LocalVoiceModel") {}
 
@@ -134,66 +153,101 @@ const make = Effect.gen(function* () {
     );
   });
 
+  let progress: VoiceLiveDownload | undefined;
+
   const install = Effect.gen(function* () {
     if (!archive) return yield* fail(`Live voice is not available on ${platform}-${architecture}.`);
-    if (yield* fs.exists(completeMarker).pipe(Effect.orElseSucceed(() => false))) return;
-    const archivePath = yield* store
-      .download(archive)
-      .pipe(
-        Effect.mapError(() =>
-          fail(
-            "Live voice could not download its voice engine. Check your connection and try again.",
+    const engineReady = yield* fs.exists(completeMarker).pipe(Effect.orElseSucceed(() => false));
+    const pending = new Map<SpeechModelStore.ModelFile, number>();
+    for (const file of [...(engineReady ? [] : [archive]), MODEL, AUDIO_PROJECTOR])
+      if (!(yield* store.isReady(file))) pending.set(file, file.size);
+    const total = [...pending.values()].reduce((sum, size) => sum + size, 0);
+    let done = 0;
+    if (total > 0) progress = { downloaded: 0, total };
+    const fetch = Effect.fn("LocalVoiceModel.fetch")(function* (file: SpeechModelStore.ModelFile) {
+      const filePath = yield* store
+        .download(file, {
+          onProgress: (received) => {
+            if (pending.has(file)) progress = { downloaded: done + received, total };
+          },
+        })
+        .pipe(
+          Effect.mapError(() =>
+            fail(
+              "Live voice could not download its voice model. Check your connection and try again.",
+            ),
           ),
-        ),
+        );
+      done += pending.get(file) ?? 0;
+      return filePath;
+    });
+    if (!engineReady) {
+      yield* unpack(yield* fetch(archive)).pipe(
+        Effect.mapError(() => fail("Live voice could not unpack its voice engine. Try again.")),
       );
-    yield* unpack(archivePath).pipe(
-      Effect.mapError(() => fail("Live voice could not unpack its voice engine. Try again.")),
-    );
-    yield* store.remove(archive).pipe(Effect.ignore);
-  });
-
-  const serve = Effect.gen(function* () {
-    const port = yield* net.reserveLoopbackPort(HOST);
-    const child = yield* spawner.spawn(
-      ChildProcess.make(
-        binaryPath,
-        ["serve", "-hf", MODEL, "--host", HOST, "--port", String(port)],
-        {
-          detached: false,
-          shell: false,
-          stdin: "ignore",
-          stdout: "pipe",
-          stderr: "pipe",
-        },
-      ),
-    );
-    // Nobody reads the server's logs, but an unread pipe would eventually block it.
-    yield* Stream.merge(child.stdout, child.stderr).pipe(Stream.runDrain, Effect.forkScoped);
-    yield* Effect.logInfo("local voice model starting", { pid: Number(child.pid), port });
-    const healthy = http
-      .get(`http://${HOST}:${port}/health`)
-      .pipe(
-        Effect.flatMap((response) =>
-          response.status === 200 ? Effect.void : Effect.fail("not ready"),
-        ),
-      );
-    // A first run downloads about 2.4 GB of model before the server answers.
-    yield* healthy.pipe(
-      Effect.retry(Schedule.spaced("500 millis")),
-      Effect.raceFirst(
-        child.exitCode.pipe(
-          Effect.flatMap((code) =>
-            Effect.fail(`the voice model stopped with code ${Number(code)}`),
-          ),
-        ),
-      ),
-      Effect.timeoutOrElse({
-        duration: "15 minutes",
-        orElse: () => Effect.fail("the voice model did not start in time"),
-      }),
-    );
-    return `ws://${HOST}:${port}/v1/realtime`;
+      yield* store.remove(archive).pipe(Effect.ignore);
+    }
+    return { model: yield* fetch(MODEL), audioProjector: yield* fetch(AUDIO_PROJECTOR) };
   }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        progress = undefined;
+      }),
+    ),
+  );
+
+  const serve = Effect.fn("LocalVoiceModel.serve")(
+    function* (files: { readonly model: string; readonly audioProjector: string }) {
+      const port = yield* net.reserveLoopbackPort(HOST);
+      const child = yield* spawner.spawn(
+        ChildProcess.make(
+          binaryPath,
+          [
+            "serve",
+            "--model",
+            files.model,
+            "--mmproj",
+            files.audioProjector,
+            "--host",
+            HOST,
+            "--port",
+            String(port),
+          ],
+          {
+            detached: false,
+            shell: false,
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        ),
+      );
+      // Nobody reads the server's logs, but an unread pipe would eventually block it.
+      yield* Stream.merge(child.stdout, child.stderr).pipe(Stream.runDrain, Effect.forkScoped);
+      yield* Effect.logInfo("local voice model starting", { pid: Number(child.pid), port });
+      const healthy = http
+        .get(`http://${HOST}:${port}/health`)
+        .pipe(
+          Effect.flatMap((response) =>
+            response.status === 200 ? Effect.void : Effect.fail("not ready"),
+          ),
+        );
+      yield* healthy.pipe(
+        Effect.retry(Schedule.spaced("500 millis")),
+        Effect.raceFirst(
+          child.exitCode.pipe(
+            Effect.flatMap((code) =>
+              Effect.fail(`the voice model stopped with code ${Number(code)}`),
+            ),
+          ),
+        ),
+        Effect.timeoutOrElse({
+          duration: "2 minutes",
+          orElse: () => Effect.fail("the voice model did not start in time"),
+        }),
+      );
+      return `ws://${HOST}:${port}/v1/realtime`;
+    },
     Effect.mapError((cause) =>
       fail(`Live voice could not start: ${typeof cause === "string" ? cause : cause.message}.`),
     ),
@@ -201,10 +255,13 @@ const make = Effect.gen(function* () {
 
   // RcRef runs one acquisition at a time, so concurrent sessions never install twice.
   const server = yield* RcRef.make({
-    acquire: Effect.andThen(install, serve),
+    acquire: Effect.flatMap(install, serve),
     idleTimeToLive: "2 minutes",
   });
-  return LocalVoiceModel.of({ acquire: RcRef.get(server) });
+  return LocalVoiceModel.of({
+    acquire: RcRef.get(server),
+    progress: Effect.sync(() => progress),
+  });
 });
 
 export const layer = Layer.effect(LocalVoiceModel, make);

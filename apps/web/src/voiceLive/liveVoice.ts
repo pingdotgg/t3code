@@ -32,6 +32,8 @@ export type LiveVoiceSnapshot = {
   readonly caption: string;
   readonly task: string | null;
   readonly error: string | null;
+  /** Bytes received while a first start downloads the voice model. */
+  readonly download: { readonly downloaded: number; readonly total: number } | null;
 };
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(VoiceLiveEvent));
@@ -50,8 +52,13 @@ function rms(frame: Float32Array): number {
   return Math.sqrt(sum / frame.length);
 }
 
+// The same scale as dictation's meter, so a normal voice sits around the middle.
+const meterLevel = (frame: Float32Array) => Math.min(1, rms(frame) * 4);
+
 class LiveVoiceSession {
   private readonly listeners: () => void;
+  private readonly onLevel: (level: number) => void;
+  private readonly levelTimers = new Set<ReturnType<typeof setTimeout>>();
   private socket: WebSocket | null = null;
   private stream: MediaStream | null = null;
   private input: AudioContext | null = null;
@@ -68,9 +75,17 @@ class LiveVoiceSession {
   private stopped = false;
   snapshot: LiveVoiceSnapshot;
 
-  constructor(threadId: ThreadId, onChange: () => void) {
+  constructor(threadId: ThreadId, onChange: () => void, onLevel: (level: number) => void) {
     this.listeners = onChange;
-    this.snapshot = { threadId, phase: "connecting", caption: "", task: null, error: null };
+    this.onLevel = onLevel;
+    this.snapshot = {
+      threadId,
+      phase: "connecting",
+      caption: "",
+      task: null,
+      error: null,
+      download: null,
+    };
   }
 
   async start(prepared: PreparedConnection): Promise<void> {
@@ -87,6 +102,8 @@ class LiveVoiceSession {
       const capture = new AudioWorkletNode(this.input, "t3-pcm-capture", { channelCount: 1 });
       capture.port.onmessage = ({ data }: MessageEvent<Float32Array | number | "stopped">) => {
         if (data instanceof Float32Array) this.handleFrame(data);
+        // While a reply plays, the orb follows the reply instead.
+        else if (typeof data === "number" && this.sources.size === 0) this.onLevel(data);
       };
       this.input.createMediaStreamSource(this.stream).connect(capture);
       // The processor emits silence, keeping the graph running without playing the microphone.
@@ -146,8 +163,12 @@ class LiveVoiceSession {
       return this.fail(m(msg("Live voice sent an invalid response.")));
     }
     switch (event.type) {
+      case "preparing":
+        this.snapshot = { ...this.snapshot, download: { ...event } };
+        break;
       case "ready":
         this.ready = true;
+        this.snapshot = { ...this.snapshot, download: null };
         break;
       case "say":
         if (!this.replyOpen) {
@@ -212,11 +233,22 @@ class LiveVoiceSession {
     const startAt = Math.max(output.currentTime, this.playUntil);
     source.start(startAt);
     this.playUntil = startAt + buffer.duration;
+    const level = meterLevel(pcm);
+    const timer = setTimeout(
+      () => {
+        this.levelTimers.delete(timer);
+        this.onLevel(level);
+      },
+      (startAt - output.currentTime) * 1000,
+    );
+    this.levelTimers.add(timer);
     const wasSilent = this.sources.size === 0;
     this.sources.add(source);
     source.addEventListener("ended", () => {
       this.sources.delete(source);
-      if (this.sources.size === 0) this.publish();
+      if (this.sources.size > 0) return;
+      this.onLevel(0);
+      this.publish();
     });
     if (wasSilent) this.publish();
   }
@@ -224,7 +256,10 @@ class LiveVoiceSession {
   private stopPlayback(): void {
     for (const source of this.sources) source.stop();
     this.sources.clear();
+    for (const timer of this.levelTimers) clearTimeout(timer);
+    this.levelTimers.clear();
     this.playUntil = 0;
+    this.onLevel(0);
   }
 
   private fail(message: string): void {
@@ -262,6 +297,8 @@ function createLiveVoiceController() {
   let session: LiveVoiceSession | null = null;
   let snapshot: LiveVoiceSnapshot | null = null;
   const listeners = new Set<() => void>();
+  // Voice levels arrive 20 times a second, so they skip React and go straight to the orb.
+  const levelListeners = new Set<(level: number) => void>();
   const notify = () => {
     snapshot = session?.snapshot ?? null;
     for (const listener of listeners) listener();
@@ -277,11 +314,24 @@ function createLiveVoiceController() {
       return () => listeners.delete(listener);
     },
     getSnapshot: () => snapshot,
+    subscribeLevel: (listener: (level: number) => void) => {
+      levelListeners.add(listener);
+      return () => {
+        levelListeners.delete(listener);
+      };
+    },
     start: (prepared: PreparedConnection, threadId: ThreadId) => {
       stop();
-      const next = new LiveVoiceSession(threadId, () => {
-        if (session === next) notify();
-      });
+      const next = new LiveVoiceSession(
+        threadId,
+        () => {
+          if (session === next) notify();
+        },
+        (level) => {
+          if (session !== next) return;
+          for (const listener of levelListeners) listener(level);
+        },
+      );
       session = next;
       notify();
       void next.start(prepared);

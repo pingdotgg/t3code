@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -82,7 +83,14 @@ const runVoiceLiveSocket = Effect.fn("voiceLive.runSocket")(function* (client: S
   const threadId: ThreadId = start.threadId;
   const { thread } = yield* threads.getThreadRecords(threadId, []);
 
+  const reportProgress = model.progress.pipe(
+    Effect.flatMap((download) =>
+      download ? sendClient({ type: "preparing", ...download }) : Effect.void,
+    ),
+    Effect.repeat(Schedule.spaced("500 millis")),
+  );
   const modelUrl = yield* model.acquire.pipe(
+    Effect.raceFirst(Effect.andThen(reportProgress, Effect.never)),
     Effect.tapError((error) => sendClient({ type: "error", message: error.message })),
   );
   const openModel = Socket.makeWebSocket(modelUrl, { openTimeout: "10 seconds" }).pipe(
