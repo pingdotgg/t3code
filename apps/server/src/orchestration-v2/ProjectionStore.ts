@@ -120,7 +120,11 @@ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
-import { HistoryBlockError, makeHistoryBlockReader, readHistoryBlock } from "../persistence/HistoryBlocks.ts";
+import {
+  HistoryBlockError,
+  makeHistoryBlockReader,
+  readHistoryBlock,
+} from "../persistence/HistoryBlocks.ts";
 import * as HistoryNodes from "../persistence/HistoryNodes.ts";
 import * as HistoryItems from "../persistence/HistoryItems.ts";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
@@ -7013,7 +7017,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }
         }
         const invalid = yield* sql`
-          SELECT 1 FROM history_blocks WHERE family = 'nodes' AND block_id < 1
+          SELECT 1 FROM history_blocks WHERE family IN ('nodes', 'items') AND block_id < 1
+          UNION ALL
+          SELECT 1 FROM history_items i LEFT JOIN history_blocks b USING(block_id)
+          WHERE b.family IS NOT 'items'
           UNION ALL
           SELECT 1 FROM history_node_groups g LEFT JOIN history_blocks b USING(block_id)
           WHERE b.family IS NOT 'nodes'
@@ -7040,6 +7047,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
           }
           itemBlock = next.block_id;
+          yield* Effect.yieldNow;
         }
         let after = 0;
         for (;;) {

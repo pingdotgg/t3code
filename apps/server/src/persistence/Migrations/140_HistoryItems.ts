@@ -26,6 +26,16 @@ export default Effect.gen(function* () {
   yield* sql`CREATE INDEX history_items_run ON history_items(run_id, ordinal)`;
   yield* sql`CREATE INDEX history_items_node ON history_items(node_id) WHERE node_id IS NOT NULL`;
 
+  // A foreign key validates the block ID, but a cascade must never retire another family's keys.
+  yield* sql`
+    CREATE TRIGGER history_block_delete_family BEFORE DELETE ON history_blocks
+    WHEN (old.family <> 'items' AND EXISTS (SELECT 1 FROM history_items WHERE block_id = old.block_id))
+      OR (old.family <> 'nodes' AND EXISTS (SELECT 1 FROM history_node_groups WHERE block_id = old.block_id))
+    BEGIN
+      SELECT RAISE(ABORT, 'history block has lookups from another family');
+    END
+  `;
+
   // Position counts and offsets must stay on covering indexes in both tables.
   yield* sql`
     CREATE VIEW timeline_keys AS

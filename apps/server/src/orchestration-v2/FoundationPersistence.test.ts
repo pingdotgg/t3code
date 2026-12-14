@@ -520,7 +520,6 @@ it.effect(
               contextHandoffId: null,
             },
           },
-
           first,
           app,
           last,
@@ -554,8 +553,7 @@ it.effect(
         payload: { ...first.payload, output: "late" },
       };
       const expected = before.item;
-      assert.isTrue(expected?.type === "command_execution");
-      if (expected?.type !== "command_execution") return;
+      if (expected?.type !== "command_execution") assert.fail("Missing command");
       assert.isFalse(
         (yield* sink.writeIfTurnItemUnchanged({ expected: change.payload, events: [change] }))
           .committed,
@@ -580,6 +578,11 @@ it.effect(
       );
       assert.deepEqual(yield* store.getTurnItem(key), expected);
       assert.equal((yield* pack).packedRows, 2);
+      yield* sql`INSERT INTO history_node_groups (block_id, root_node_id)
+        SELECT block_id, ${rootNodeId} FROM history_blocks`;
+      yield* sql`DELETE FROM history_blocks`.pipe(Effect.flip);
+      assert.lengthOf(yield* sql`SELECT * FROM history_items`, 2);
+      yield* sql`DELETE FROM history_node_groups`;
       yield* sql`UPDATE history_blocks SET checksum = zeroblob(32)`;
       yield* store.getTurnItem(key).pipe(Effect.flip);
       yield* sink.write({ events: [{ ...change, id: EventId.make("corrupt") }] }).pipe(Effect.flip);
