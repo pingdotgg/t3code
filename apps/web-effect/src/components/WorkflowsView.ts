@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import {
   Command,
   Component,
@@ -2734,6 +2735,7 @@ const WorkflowsViewBase = Html.component({
                     .value(reason)
                     .disabled(locked)
                     .attr("aria-label", m(msg`Reason for ${{ title: view.title }}`))
+                    .attr("dir", textDirection(reason) ?? "auto")
                     .attr("placeholder", m(msg("Reason (r). Goes with whichever answer you pick.")))
                     .on("input", ({ value }) =>
                       WorkflowsMessage.UpdatedReason({ key: current.key, value }),

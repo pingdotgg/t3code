@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
 import * as Clock from "effect/Clock";
 import * as Schedule from "effect/Schedule";
@@ -799,6 +800,7 @@ export const WorkflowRunFeed = Html.component({
                     onUpdate: (value) => WorkflowRunFeedMessage.UpdatedReason({ key, value }),
                   })
                     .attr("aria-label", m(msg`Reason for ${{ title: view.title }}`))
+                    .attr("dir", textDirection(reason) ?? "auto")
                     .attr(
                       "placeholder",
                       m(msg("Why, in a sentence. It goes with whichever answer you pick.")),
@@ -1329,7 +1331,9 @@ export const WorkflowRunFeed = Html.component({
                   .class("text-muted-foreground underline")
                   .children(m(msg`Part of ${{ title: parent.title }}`)),
             h.div.class("flex items-center gap-2").children(
-              h.h2.class("min-w-0 flex-1 text-base font-semibold break-words").children(run.title),
+              h.h2
+                .class("min-w-0 flex-1 text-base font-semibold break-words")
+                .children(h.bdi.attr("dir", textDirection(run.title)).children(run.title)),
               WorkflowStateWord(h, node, m),
               ended
                 ? null
