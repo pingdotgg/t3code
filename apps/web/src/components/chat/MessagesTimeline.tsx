@@ -23,7 +23,7 @@ import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
-import { WorkLogBlock } from "./WorkLog";
+import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
@@ -63,6 +63,7 @@ import {
   useId,
   useRef,
   useState,
+  type ComponentRef,
   type ReactNode,
   type SyntheticEvent,
 } from "react";
@@ -955,8 +956,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           ...(alwaysRenderKeys.length === 0 ? {} : { keys: alwaysRenderKeys }),
         };
   const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
-  const [minimapCurrentIndex, setMinimapCurrentIndex] = useState<number | null>(null);
-  const [minimapAtEnd, setMinimapAtEnd] = useState(false);
+  const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
       onAnchorReady(anchorMessageId, info.anchorIndex);
@@ -1039,11 +1039,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       visibleEnd: currentRange.end,
       rowIndices: minimapRowIndices,
     });
-    setMinimapCurrentIndex((current) =>
-      current === nextCurrentIndex ? current : nextCurrentIndex,
-    );
+    minimapRef.current?.setCurrentIndex(nextCurrentIndex);
     // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
-    setMinimapAtEnd(
+    minimapRef.current?.setAtEnd(
       viewport !== undefined &&
         viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1,
     );
@@ -1841,6 +1839,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
             citationThreadRef ? (
               <AssistantSelectionToolbar
+                isWorking={isWorking}
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}
                 {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
@@ -1894,11 +1893,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListFooterComponent={timelineListFooter}
             />
             <TimelineMinimap
+              ref={minimapRef}
               items={minimapItems}
               hasPersistentGutter={minimapHasPersistentGutter}
               hitStrip={minimapHitStrip}
-              currentIndex={minimapCurrentIndex}
-              atEnd={minimapAtEnd}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}
               onSelect={(item) => {
@@ -2092,6 +2090,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                     row.message.role === "assistant" &&
                     !row.showAssistantMeta) ||
                   row.kind === "worktree-setup" ||
+                  row.kind === "context-compaction" ||
                   row.kind === "event" ||
                   row.kind === "attempt-fold" ||
                   row.kind === "html-render" ||
@@ -2191,58 +2190,68 @@ function ContextCompactionTimelineRow({
         ? gt`${{ title: row.title }} ${{ before: row.tokenCounts.before }} → ${{ after: row.tokenCounts.after }} tokens`
         : row.title
       : row.label;
+  const Icon = row.failed ? CircleAlertIcon : Minimize2Icon;
   const content = (
-    <span className="flex min-w-0 items-center gap-1.5">
-      {row.failed ? (
-        <CircleAlertIcon aria-hidden="true" className="size-3 shrink-0" />
-      ) : (
-        <Minimize2Icon aria-hidden="true" className="size-3" />
-      )}
+    <>
       {row.tokenCounts ? (
         <>
           {row.title ? (
             <T>
               <Var>{row.title}</Var> <Var>{row.tokenCounts.before}</Var>
-              <ArrowRightIcon aria-hidden="true" className="size-3" />
+              <ArrowRightIcon aria-hidden="true" className="mx-1 inline size-3" />
               <Var>{row.tokenCounts.after}</Var> tokens
             </T>
           ) : (
             <T>
               Context compacted <Var>{row.tokenCounts.before}</Var>
-              <ArrowRightIcon aria-hidden="true" className="size-3" />
+              <ArrowRightIcon aria-hidden="true" className="mx-1 inline size-3" />
               <Var>{row.tokenCounts.after}</Var> tokens
             </T>
           )}
         </>
-      ) : row.failure ? (
-        <span className="shrink-0 whitespace-nowrap">{label}</span>
       ) : (
         label
       )}
       {row.failure ? (
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- separator before server-authored failure text
-        <span className="min-w-0 opacity-80">&middot; {row.failure}</span>
+        <span className="opacity-80">
+          {" · "}
+          <span className="select-text!">{row.failure}</span>
+        </span>
       ) : null}
-    </span>
+    </>
+  );
+  const renderRow = (highlighted: boolean) => (
+    <WorkLogRow
+      icon={
+        <Icon
+          aria-hidden
+          className={cn(
+            "block size-4 shrink-0 stroke-2",
+            row.failed ? "text-destructive" : highlighted ? "text-foreground" : "text-icon-muted",
+          )}
+        />
+      }
+      label={
+        <span className={cn(row.failed && "text-destructive", highlighted && "text-foreground")}>
+          {content}
+        </span>
+      }
+      wrapLabel
+    />
   );
   return (
     <div
       role="separator"
       aria-label={row.failure ? `${label}: ${row.failure}` : label}
-      className={cn(
-        "mx-auto flex w-full max-w-(--chat-content-max-width) items-center gap-3 py-1 text-xs",
-        row.failed ? "text-destructive" : "text-muted-foreground",
-      )}
+      className="py-1"
     >
-      <span className={cn("h-px flex-1", row.failed ? "bg-destructive/30" : "bg-border/70")} />
-      <span
+      <div
         ref={row.active ? observeVisibleAnimation : undefined}
-        className="relative min-w-0 overflow-hidden"
+        className="relative w-fit max-w-full overflow-hidden"
       >
-        {content}
-        {row.active ? <ActivityShimmerOverlay>{content}</ActivityShimmerOverlay> : null}
-      </span>
-      <span className={cn("h-px flex-1", row.failed ? "bg-destructive/30" : "bg-border/70")} />
+        {renderRow(false)}
+        {row.active ? <ActivityShimmerOverlay>{renderRow(true)}</ActivityShimmerOverlay> : null}
+      </div>
     </div>
   );
 }

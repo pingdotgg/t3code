@@ -492,6 +492,10 @@
       "types": "./src/placement.ts",
       "import": "./src/placement.ts"
     },
+    "./usageLimitLedger": {
+      "types": "./src/usageLimitLedger.ts",
+      "import": "./src/usageLimitLedger.ts"
+    },
     "./usageLimits": {
       "types": "./src/usageLimits.ts",
       "import": "./src/usageLimits.ts"
