@@ -339,7 +339,7 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
         switch row.page {
         case .machine(let env):
             if localCopy(env) { break }
-            cell.accessoryView = machineSwitch(name: machineName(env), enabled: enabled(env.id)) { [weak self] in
+            cell.accessoryView = machineControls(name: machineName(env), isOn: enabled(env.id)) { [weak self] in
                 self?.setEnabled(env.id, $0)
             }
             if env.id == workspace?.environment.id { cell.accessibilityTraits.insert(.selected) }
@@ -349,10 +349,7 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
             content.directionalLayoutMargins.bottom = 16
         default: break
         }
-        cell.contentConfiguration = content
-        cell.contentView.accessibilityElementsHidden = true
-        cell.accessibilityLabel = row.title
-        cell.accessibilityValue = row.detail
+        cell.setAccountContent(content)
         return cell
     }
 
@@ -607,15 +604,49 @@ private final class RoutesViewController: SettingsList {
     }
 }
 
+extension UITableViewCell {
+    func setAccountContent(_ content: UIListContentConfiguration) {
+        contentConfiguration = content
+        accessibilityLabel = content.text
+        accessibilityValue = content.secondaryText
+        // A row with a switch can also expose the system symbol's spoken name.
+        for case let icon as UIImageView in contentView.subviews {
+            icon.isAccessibilityElement = false
+            icon.accessibilityElementsHidden = true
+        }
+    }
+}
+
 @MainActor
-func machineSwitch(name: String, enabled: Bool, change: @escaping (Bool) -> Void) -> UISwitch {
+func machineControls(name: String, isOn: Bool, enabled: Bool = true, reconnect: UIAction? = nil,
+                     change: @escaping (Bool) -> Void) -> UIStackView {
+    // UIKit reports a lone accessory switch's value in place of the connection status.
+    let controls = UIStackView()
+    controls.alignment = .center
+    controls.spacing = 8
+    if let reconnect {
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(systemName: "arrow.clockwise")
+        let button = UIButton(configuration: config)
+        button.addAction(reconnect, for: .touchUpInside)
+        button.accessibilityLabel = String(localized: "Reconnect \(name)")
+        button.isEnabled = enabled
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        controls.addArrangedSubview(button)
+    }
     let toggle = RowSwitch()
-    toggle.isOn = enabled
+    toggle.isOn = isOn
+    toggle.isEnabled = enabled
     toggle.accessibilityLabel = String(localized: "Enable \(name)")
     toggle.addAction(UIAction { action in
         if let toggle = action.sender as? UISwitch { change(toggle.isOn) }
     }, for: .valueChanged)
-    return toggle
+    controls.addArrangedSubview(toggle)
+    var size = controls.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+    size.height = max(size.height, 44)
+    controls.frame.size = size
+    return controls
 }
 
 final class PairViewController: UIViewController, UITextFieldDelegate {

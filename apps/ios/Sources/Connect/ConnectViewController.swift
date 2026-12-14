@@ -489,10 +489,7 @@ final class ConnectViewController: UITableViewController {
             cell.accessoryType = .none
             cell.accessoryView = machineControl(environment, content: &content)
         }
-        cell.contentConfiguration = content
-        cell.contentView.accessibilityElementsHidden = true
-        cell.accessibilityLabel = content.text
-        cell.accessibilityValue = content.secondaryText
+        cell.setAccountContent(content)
         return cell
     }
 
@@ -648,25 +645,11 @@ final class ConnectViewController: UITableViewController {
         } else {
             content.secondaryText = address
         }
-        let toggle = machineSwitch(name: name, enabled: saved != nil && accounts.enabled(id)) { [weak self] enabled in
+        return machineControls(name: name, isOn: saved != nil && accounts.enabled(id), enabled: operation == nil,
+                               reconnect: saved == nil ? nil : retry) { [weak self] enabled in
             guard let self, operation == nil else { return }
             if saved != nil { accounts.setEnabled(id, enabled) }
             else if enabled { connect(id) }
         }
-        toggle.isEnabled = operation == nil
-        guard saved != nil else { return toggle }
-        var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: "arrow.clockwise")
-        let reconnect = UIButton(configuration: config)
-        reconnect.addAction(retry, for: .touchUpInside)
-        reconnect.accessibilityLabel = String(localized: "Reconnect \(name)")
-        reconnect.isEnabled = operation == nil
-        reconnect.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        reconnect.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        let controls = UIStackView(arrangedSubviews: [reconnect, toggle])
-        controls.alignment = .center
-        controls.spacing = 8
-        controls.frame.size = controls.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        return controls
     }
 }
