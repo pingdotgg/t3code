@@ -12,13 +12,13 @@ const authority = Effect.gen(function* () {
   const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "Project memory");
   const threads = yield* ThreadManagement.ThreadManagementService;
   const shell = yield* threads.getThreadShell(thread.threadId).pipe(
-    Effect.mapError(
-      () =>
-        new OrchestratorMcpFailure({
-          code: "thread_not_found",
-          message: "The calling thread was not found.",
-        }),
+    Effect.tapError((cause) =>
+      Effect.logWarning("Could not resolve the memory caller.", {
+        threadId: thread.threadId,
+        cause,
+      }),
     ),
+    Effect.orElseSucceed(() => null),
   );
   if (shell === null || shell.deletedAt !== null) {
     return yield* new OrchestratorMcpFailure({

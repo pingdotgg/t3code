@@ -167,6 +167,16 @@ interface ActionReplyPatch {
 
 // Module-wide so readers built by separate factories, such as linked summaries, are patched too.
 const actionReplyPatches = new WeakMap<object, ActionReplyPatch>();
+// Readers that take a detail answer's merge verdict, applied when any client reads detail.
+const detailObservers = new WeakMap<
+  object,
+  (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    reference: PullRequestRef,
+    detail: PullRequestSummary,
+  ) => void
+>();
 
 /** What a write in flight will change, shown by every reader until the host answers. */
 export interface PullRequestPendingEdit {
@@ -236,6 +246,14 @@ function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unk
   );
 }
 
+function clearDisabledAutoMerge<
+  T extends Pick<PullRequestSummary, "autoMergeEnabled" | "autoMergeMethod" | "mergeQueue">,
+>(value: T) {
+  if (value.autoMergeEnabled !== false) return value;
+  const { autoMergeMethod: _disarmed, mergeQueue: _dequeued, ...rest } = value;
+  return rest;
+}
+
 function withEdit<T extends object>(
   value: T,
   edit: PullRequestPendingEdit,
@@ -249,8 +267,11 @@ function withEdit<T extends object>(
     changed.length === 0
       ? held
       : { ...held, ...Object.fromEntries(changed.map((field) => [field, edit[field]])) };
-  if (edit.autoMergeEnabled === false && next.autoMergeMethod !== undefined) {
-    const { autoMergeMethod: _disarmed, ...withoutAutoMerge } = next;
+  if (
+    edit.autoMergeEnabled === false &&
+    (next.autoMergeMethod !== undefined || next.mergeQueue !== undefined)
+  ) {
+    const { autoMergeMethod: _disarmed, mergeQueue: _dequeued, ...withoutAutoMerge } = next;
     next = withoutAutoMerge;
   }
   return next as T;
@@ -592,6 +613,52 @@ export function patchPullRequestListEntries<Entry extends PullRequestListEntry>(
     : entries;
 }
 
+/**
+ * Whether a row should take a detail read's merge verdict: hosts calculate it lazily, so a list
+ * read can say unknown while a later detail read of the same open pull request knows.
+ */
+export function acceptsObservedMergeability(
+  entry: PullRequestListEntry,
+  observed: Pick<
+    PullRequestSummary,
+    "state" | "mergeability" | "headBranch" | "baseBranch" | "updatedAt" | "observedAt"
+  >,
+): boolean {
+  if (
+    entry.state !== "open" ||
+    observed.state !== "open" ||
+    observed.mergeability === undefined ||
+    observed.mergeability === "unknown" ||
+    observed.mergeability === entry.mergeability ||
+    observed.headBranch !== entry.headBranch ||
+    observed.baseBranch !== entry.baseBranch
+  )
+    return false;
+  // Without server timestamps the observation is the later arrival.
+  const order = comparePullRequestSummaries(entry, observed);
+  return order > 0 || (order === 0 && entry.observedAt === undefined);
+}
+
+/** Listing rows with a detail read's newer merge verdict; the same array when none change. */
+export function withObservedPullRequestMergeability<Entry extends PullRequestListEntry>(
+  entries: ReadonlyArray<Entry>,
+  reference: PullRequestRef,
+  observed: PullRequestSummary,
+): ReadonlyArray<Entry> {
+  let changed = false;
+  const next = entries.map((entry) => {
+    if (
+      !samePullRequest(entry, reference) ||
+      observed.mergeability === undefined ||
+      !acceptsObservedMergeability(entry, observed)
+    )
+      return entry;
+    changed = true;
+    return { ...entry, mergeability: observed.mergeability };
+  });
+  return changed ? next : entries;
+}
+
 function editPullRequestListEntries<Entry extends PullRequestListEntry>(
   input: PullRequestListInput,
   entries: ReadonlyArray<Entry>,
@@ -678,6 +745,8 @@ function actionPatchedQuery<Input, A, E>(
       reply: PullRequestSummary,
       pending: ReadonlyArray<PullRequestPendingEdit>,
     ) => A | "refresh";
+    /** Applies a server detail answer of a pull request this reader concerns. */
+    readonly observeDetail?: (value: A, reference: PullRequestRef, detail: PullRequestSummary) => A;
     /** Fields the reply lacks also changed, so the patched value shows while a read fetches them. */
     readonly rereads?: (value: A, reply: PullRequestSummary) => boolean;
     /** Re-read when the host's reply did not carry the pull request. */
@@ -713,6 +782,21 @@ function actionPatchedQuery<Input, A, E>(
             options.idleTtlMs,
           );
     if (actionReplyPatches.has(atom)) return reader;
+    const observeDetail = options.observeDetail;
+    if (observeDetail !== undefined) {
+      detailObservers.set(atom, (registry, environmentId, reference, detail) => {
+        if (environmentId !== target.environmentId || !options.concerns(target.input, reference))
+          return;
+        const shown = loadedValue<A>(registry, atom);
+        if (Option.isNone(shown)) return;
+        const next = observeDetail(shown.value, reference, detail);
+        if (next !== shown.value)
+          registry.update(
+            atom,
+            AsyncResult.map(() => next),
+          );
+      });
+    }
     const pendingRead = (registry: AtomRegistry.AtomRegistry) => {
       const result = Option.getOrUndefined(
         registry.getNodes().get(query)?.valueOption() ?? Option.none(),
@@ -1439,14 +1523,14 @@ export function createLinkedPullRequestSummaryAtomFamily<R, E>(
       patch: (_input, value, _reference, reply) =>
         isStalePullRequestReply(value, reply)
           ? value
-          : {
+          : clearDisabledAutoMerge({
               ...value,
               ...reply,
               projectId: value.projectId,
               repository: value.repository,
               number: value.number,
               ...(value.observedAt === undefined ? {} : { observedAt: value.observedAt }),
-            },
+            }),
       edit: (_input, value, edits) =>
         edits.reduce(
           (current, edit) =>
@@ -1558,7 +1642,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       if (config?.environment.capabilities.linkedThreadRefreshes === true) {
         return [signal, get(linkedThreadSignals(environmentId))];
       }
-      // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
       const handle = setTimeout(() => get.refreshSelf(), 10_000);
       get.addFinalizer(() => clearTimeout(handle));
       return (legacyPollTick += 1);
@@ -1609,6 +1693,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               value,
               version: (previous?.version ?? 0) + 1,
             }));
+            for (const node of registry.getNodes().keys()) {
+              if (typeof node !== "string")
+                detailObservers.get(node)?.(registry, target.environmentId, target.input, value);
+            }
           }).pipe(Effect.andThen(() => onAnswer.detail?.(target, value, registry) ?? Effect.void)),
       }),
       {
@@ -1643,11 +1731,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               "closedAt",
               "autoMergeEnabled",
               "autoMergeMethod",
+              "mergeQueue",
             ]),
           };
-          if (reply.autoMergeEnabled !== false) return patched;
-          const { autoMergeMethod: _disarmed, ...withoutAutoMerge } = patched;
-          return withoutAutoMerge;
+          return clearDisabledAutoMerge(patched);
         },
         edit: (_input, value, edits) =>
           edits.reduce(
@@ -1977,6 +2064,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
             input.host.toLowerCase() === reference.host.toLowerCase()),
         refreshedByServer: (input) => input.cursors === undefined,
         patch: patchListWithReply,
+        observeDetail: (value, reference, detail) => {
+          const entries = withObservedPullRequestMergeability(value.entries, reference, detail);
+          return entries === value.entries ? value : { ...value, entries };
+        },
         edit: (input, value, edits, pending) => {
           const entries = editPullRequestListEntries(input, value.entries, edits, pending);
           return entries === value.entries ? value : { ...value, entries };

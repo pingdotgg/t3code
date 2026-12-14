@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the stdio bridge reads a Node stream, as from process.stdin.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the stdio bridge reads a Node stream, as from process.stdin.
 import * as NodeStream from "node:stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";

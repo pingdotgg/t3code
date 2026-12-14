@@ -8,10 +8,9 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as MemoryService from "../../../memory/MemoryService.ts";
 import * as Sqlite from "../../../persistence/Sqlite.ts";
-import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import { liveThreadShell, threadsLayer } from "../../McpToolAccess.testkit.ts";
 
 const threadA = ThreadId.make("memory-thread-a");
 const threadB = ThreadId.make("memory-thread-b");
@@ -63,17 +62,14 @@ const layer = it.layer(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(MemoryService.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
     Layer.provide(
-      Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadShell: (id) =>
-          Effect.succeed(
-            id === ThreadId.make("missing")
-              ? null
-              : {
-                  ...liveThreadShell(id, id === ThreadId.make("idle") ? { activeRunId: null } : {}),
-                  projectId: id === threadB ? projectB : projectA,
-                },
-          ),
-      }),
+      threadsLayer((id) =>
+        id === ThreadId.make("missing")
+          ? null
+          : {
+              ...liveThreadShell(id, id === ThreadId.make("idle") ? { activeRunId: null } : {}),
+              projectId: id === threadB ? projectB : projectA,
+            },
+      ),
     ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   ),

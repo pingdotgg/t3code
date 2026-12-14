@@ -49,13 +49,13 @@ lint() {
     vp run --filter t3 generate --check &&
     vp run --filter @t3tools/issue-tracker-linear generate --check &&
     vp run i18n:check &&
-    vp check
+    vpr check
 }
 
 build() {
-  vpr typecheck &&
-    vp run build:desktop &&
+  vp run build:desktop &&
     node apps/desktop/scripts/verify-preload-bundle.mjs &&
+    node apps/web/scripts/verify-eager-chunks.ts &&
     node apps/server/scripts/cli.ts build-exe &&
     apps/server/dist-exe/t3 --version &&
     xvfb-run -a node scripts/smoke-desktop-app.ts \
@@ -65,10 +65,9 @@ build() {
 
 test_packages() {
   python3 -B .github/scripts/stage-preview-bundle.test.py &&
-    node --test .github/scripts/check-nightly-release.test.cjs \
-      .github/scripts/vercel-deployment-output.test.cjs \
-      .github/scripts/mobile-preview-comment.test.cjs .github/scripts/mobile-ios-preview-record.test.cjs \
-      .github/scripts/test-delta.test.cjs .github/scripts/workflow-credentials.test.cjs &&
+    node --test .github/scripts/asc-next-build-number.test.mjs .github/scripts/check-nightly-release.test.cjs \
+      .github/scripts/thread-transfer-report.test.cjs .github/scripts/vercel-deployment-output.test.cjs \
+      .github/scripts/workflow-credentials.test.cjs &&
     vp run --parallel --concurrency-limit 4 \
       --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test
 }
