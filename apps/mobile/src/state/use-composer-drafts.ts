@@ -2045,11 +2045,20 @@ export function undoComposerDraftMergeState(
         ? existing.text.slice(0, existing.text.length - insertedText.length)
         : existing.text;
   const snapshotShareIds = new Set(snapshot.importedShareIds ?? []);
+  const mergedShareIds = new Set(merged.importedShareIds ?? []);
+  const migratedLegacyShareIds = new Set(
+    (snapshot.importedShareIds ?? []).filter((id) => !mergedShareIds.has(id)),
+  );
   const insertedShareIds = new Set(
     (merged.importedShareIds ?? []).filter((id) => !snapshotShareIds.has(id)),
   );
   const { importedShareIds: existingShareIds, ...existingWithoutShareIds } = existing;
-  const importedShareIds = existingShareIds?.filter((id) => !insertedShareIds.has(id));
+  const importedShareIds = existingShareIds?.flatMap((id) => {
+    if (!insertedShareIds.has(id)) return [id];
+    const separator = id.indexOf(":");
+    const legacy = separator > 0 ? id.slice(0, separator) : null;
+    return legacy !== null && migratedLegacyShareIds.has(legacy) ? [legacy] : [];
+  });
   const draft = {
     ...existingWithoutShareIds,
     text,
