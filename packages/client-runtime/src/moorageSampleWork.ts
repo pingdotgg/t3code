@@ -19,6 +19,7 @@ export type {
   SpecLine,
   WorkEvent,
   WorkRecord,
+  WorkTask,
 } from "./moorageSampleRecords.ts";
 
 export interface SampleDetail {
@@ -93,6 +94,7 @@ const STATE_LABEL: Record<WorkRow["state"], string> = {
 
 const OPEN_STATES: ReadonlySet<WorkRow["state"]> = new Set(["proposed", "accepted", "in_progress"]);
 
+/** Not built yet. What is merged or released is past this, and still open until a person marks it Done. */
 export const isOpenWork = (row: WorkRow) => OPEN_STATES.has(row.state);
 
 function item(
@@ -139,7 +141,8 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
     "m",
     2,
     {
-      purpose: "Friends see a trip without making an account, and old links stop by themselves.",
+      purpose:
+        "You send friends a link to your trip. They need no account, and the link stops by itself after a week.",
       problem:
         "Sharing a trip today means sending screenshots, which are out of date an hour later.",
       requirements: [
@@ -149,9 +152,9 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
         "The owner can choose how long a link works.",
       ],
       acceptance: [
-        "Given a trip, When its owner chooses Share, Then a link is copied and the trip says it is shared.",
-        "Given a link made eight days ago, When somebody opens it, Then it says that the link doesn't work.",
-        "Given a link the owner switched off, When somebody opens it, Then it shows nothing of the trip.",
+        "Share copies a link to the trip.",
+        "A link older than a week doesn’t open.",
+        "A link you switch off shows nothing.",
       ],
     },
   ),

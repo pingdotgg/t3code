@@ -1,55 +1,65 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { CircleDotIcon, FlagIcon, SquareKanbanIcon } from "lucide-react";
-import { lazy, Suspense, useContext, useState } from "react";
+import { FlagIcon, SquareKanbanIcon } from "lucide-react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 
 import { Dialog, DialogPopup } from "~/components/ui/dialog";
-import { useSidebarMobile } from "~/components/ui/sidebar";
+import { ScrollArea } from "~/components/ui/scroll-area";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
-import { cn } from "~/lib/utils";
 import { goalAddress, type GoalView } from "../goals/goal";
 import { productScope } from "../products/data";
-import { STATE_DOT, type WorkRowView } from "../products/model";
+import type { WorkRowView } from "../products/model";
 import { findScope, lastScopeSlug, useProducts, useProject } from "../products/store";
-import { ItemListContext, useWorkListChoice, WORK_LIST_FILTERS, workListOf } from "./itemList";
+import { KIND_ICON } from "../shared/look";
+import { WorkFilterSelect } from "../shared/workFilter";
+import { WorkItemRow } from "../shared/WorkItemRow";
+import { useWorkListChoice, workListOf } from "./itemList";
 import { MilestoneView } from "./MilestoneView";
 import { readOpenMode, setOpenMode, useOpenMode, type OpenMode } from "./openMode";
+import { openOnPage } from "./pageItem";
 import { moorageSurface, type MoorageSurface } from "./surface";
 import { findItem, itemKey, itemName } from "./workItem";
 
 // It shares parts with T3 Code's pull request panel, which the app loads only when one opens.
-const WorkItemView = lazy(() =>
+export const WorkItemView = lazy(() =>
   trackRequiredChunkLoad(() =>
     import("./WorkItemView").then((module) => ({ default: module.WorkItemView })),
   ),
 );
 
 export function MoorageSurfaceIcon({ surface }: { readonly surface: MoorageSurface }) {
-  if (surface.view === "milestone") return <FlagIcon className="size-3 shrink-0" />;
-  return surface.view === "work-item" ? (
-    <CircleDotIcon className="size-3 shrink-0" />
-  ) : (
-    <SquareKanbanIcon className="size-3 shrink-0" />
-  );
+  const row = findItem(useProducts(), surface.view === "work-item" ? surface.key : "");
+  const Icon =
+    surface.view === "milestone" ? FlagIcon : row ? KIND_ICON[row.kind] : SquareKanbanIcon;
+  return <Icon className="size-3 shrink-0" />;
 }
 
-const itemSurface = (row: WorkRowView) => moorageSurface("work-item", itemKey(row), itemName(row));
-
-/** Opens an item in the remembered size. With `replacedId` it takes that tab's place. */
-export function openWorkItemBeside(
-  threadRef: ScopedThreadRef,
-  row: WorkRowView,
-  replacedId?: string,
-) {
+/**
+ * Opens an item beside what shows it, in the place of the one that is open: on a page through its
+ * address, in a thread as the panel's one item tab.
+ */
+export function openWorkItemBeside(threadRef: ScopedThreadRef, row: WorkRowView) {
+  if (openOnPage(threadRef, row)) return;
   const store = useRightPanelStore.getState();
-  store.openMoorage(threadRef, itemSurface(row), replacedId);
-  // "Full" is T3 Code's maximized panel.
-  if (replacedId === undefined) store.setMaximized(threadRef, readOpenMode() === "full");
+  const open = selectThreadRightPanelState(store.byThreadKey, threadRef).surfaces.find(
+    (surface) => surface.kind === "moorage" && surface.view === "work-item",
+  );
+  store.openMoorage(threadRef, moorageSurface("work-item", itemKey(row), itemName(row)), open?.id);
+  // "Full size" is T3 Code's maximized panel.
+  if (open === undefined) store.setMaximized(threadRef, readOpenMode() === "full");
 }
 
-function Gone({ children }: { readonly children: string }) {
+export function Gone({ children }: { readonly children: string }) {
   return <p className="p-4 text-sm text-muted-foreground">{children}</p>;
 }
 
@@ -65,67 +75,51 @@ function WorkListSurface({
 }) {
   const products = useProducts();
   const [choice, setChoice] = useWorkListChoice(threadRef, slug);
-  const { project, rows } = workListOf(products, choice);
+  const { project, all, rows } = workListOf(products, choice);
   if (!project) return <Gone>No projects yet. Add one under Settings, Products.</Gone>;
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background text-sm">
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1">
-        <select
-          className="h-7 rounded-md border bg-background px-1.5 text-xs"
-          aria-label="Project"
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      <div className="grid shrink-0 grid-cols-2 gap-2 border-b p-2">
+        <Select
           value={project.slug}
-          onChange={(event) => setChoice({ slug: event.target.value })}
+          onValueChange={(next) => (next === null ? undefined : setChoice({ slug: next }))}
         >
-          {products
-            .flatMap((product) => product.projects)
-            .map((entry) => (
-              <option key={entry.slug} value={entry.slug}>
-                {entry.product} / {entry.name}
-              </option>
-            ))}
-        </select>
-        {WORK_LIST_FILTERS.map(({ key, label }) => (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={choice.filter === key}
-            onClick={() => setChoice({ filter: key })}
-            className={cn(
-              "rounded-md px-1.5 py-1 text-xs text-muted-foreground",
-              choice.filter === key && "bg-accent text-foreground",
-            )}
-          >
-            {label}
-          </button>
-        ))}
+          <SelectTrigger size="sm" aria-label="Project" className="min-w-0">
+            <SelectValue>{project.name}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup alignItemWithTrigger={false}>
+            {products
+              .flatMap((product) => product.projects)
+              .map((entry) => (
+                <SelectItem key={entry.slug} value={entry.slug} hideIndicator>
+                  {entry.name}
+                </SelectItem>
+              ))}
+          </SelectPopup>
+        </Select>
+        <WorkFilterSelect
+          rows={all}
+          value={choice.filter}
+          onChange={(filter) => setChoice({ filter })}
+        />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {rows.slice(0, 200).map((row) => (
-          <button
-            key={row.number}
-            type="button"
-            aria-current={selected === itemKey(row) ? "true" : undefined}
-            onClick={() => openWorkItemBeside(threadRef, row)}
-            className={cn(
-              "flex h-9 w-full items-center gap-2 border-b px-3 text-left hover:bg-accent/40",
-              selected === itemKey(row) && "bg-accent/70 hover:bg-accent/70",
-            )}
-          >
-            <span className={cn("size-2 shrink-0 rounded-full", STATE_DOT[row.state])} />
-            <span className="flex min-w-0 flex-1 items-baseline gap-2">
-              <span className="w-8 shrink-0 text-xs tabular-nums text-muted-foreground">
-                {row.number}
-              </span>
-              <span className="min-w-0 flex-1 truncate">{row.title}</span>
-            </span>
-          </button>
-        ))}
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="flex flex-col gap-0.5 p-2">
+          {rows.map((row) => (
+            <WorkItemRow
+              key={itemKey(row)}
+              row={row}
+              selected={selected === itemKey(row)}
+              onOpen={(next) => openWorkItemBeside(threadRef, next)}
+            />
+          ))}
+        </div>
         {rows.length === 0 ? (
-          <p className="px-4 py-6 text-center text-muted-foreground">
+          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
             Nothing matches this filter.
           </p>
         ) : null}
-      </div>
+      </ScrollArea>
     </div>
   );
 }
@@ -143,7 +137,19 @@ function useThreadWorkList(threadRef: ScopedThreadRef) {
   return slug === null ? null : { slug, rows: workListOf(products, choice).rows };
 }
 
-export function WorkItemSurface({
+/** Where a Goal opens: under the scope in use when that shows it, else under its Product. */
+export function goalPage(goal: GoalView) {
+  const here = findScope(lastScopeSlug());
+  const shown = here && (here.product === null || here.product.slug === goal.product.slug);
+  return {
+    to: "/products/$projectSlug",
+    params: { projectSlug: shown ? here.slug : productScope(goal.product) },
+    search: { view: "goals", goal: goalAddress(goal) },
+  } as const;
+}
+
+/** An item in a thread's right panel. */
+function WorkItemSurface({
   surface,
   threadRef,
 }: {
@@ -151,61 +157,43 @@ export function WorkItemSurface({
   readonly threadRef: ScopedThreadRef;
 }) {
   const navigate = useNavigate();
-  const pageList = useContext(ItemListContext);
   const threadList = useThreadWorkList(threadRef);
   const row = findItem(useProducts(), surface.key);
   const remembered = useOpenMode();
   const maximized = useRightPanelStore(
     (store) => selectThreadRightPanelState(store.byThreadKey, threadRef).maximized === true,
   );
-  // A phone gives an item the whole screen whatever the choice, so it offers none.
-  const { isMobile } = useSidebarMobile();
+  // Below this a panel, a window and the full size come to the same, so there is no choice.
+  const narrow = useMediaQuery("max-lg");
   if (!row) return <Gone>This item is gone.</Gone>;
 
-  const modal = remembered === "modal" && !isMobile;
+  const modal = remembered === "modal" && !narrow;
   const store = () => useRightPanelStore.getState();
   const onMode = (next: OpenMode) => {
     setOpenMode(next);
     store().setMaximized(threadRef, next === "full");
   };
-  const move = (next: WorkRowView) => openWorkItemBeside(threadRef, next, surface.id);
-  const openGoal = (goal: GoalView) => {
-    // On a list page the item would stay over the Goal.
-    if (pageList !== null && (modal || maximized || isMobile)) close();
-    const here = findScope(lastScopeSlug());
-    const shown = here && (here.product === null || here.product.slug === goal.product.slug);
-    void navigate({
-      to: "/products/$projectSlug",
-      params: { projectSlug: shown ? here.slug : productScope(goal.product) },
-      search: { view: "goals", goal: goalAddress(goal) },
-    });
-  };
+  const open = (next: WorkRowView) => openWorkItemBeside(threadRef, next);
   const close = () => {
     store().closeSurface(threadRef, surface.id);
     if (maximized) store().setMaximized(threadRef, false);
-    if (!modal) return;
-    // The next tab can be an item too, and closing one modal must not open another.
-    const { surfaces } = selectThreadRightPanelState(store().byThreadKey, threadRef);
-    const rest = surfaces.find((entry) => entry.kind !== "moorage" || entry.view !== "work-item");
-    if (rest) store().activateSurface(threadRef, rest.id);
-    else store().close(threadRef);
   };
   const view = (
     <Suspense>
       <WorkItemView
         row={row}
-        list={pageList ?? threadList?.rows ?? []}
-        mode={isMobile ? null : modal ? "modal" : maximized ? "full" : "panel"}
+        list={threadList?.rows ?? []}
+        mode={narrow ? null : modal ? "modal" : maximized ? "full" : "panel"}
         onMode={onMode}
-        onMove={move}
-        onOpen={modal ? move : (next) => openWorkItemBeside(threadRef, next)}
+        onMove={open}
+        onOpen={open}
         onOpenMilestone={(milestone) =>
           store().openMoorage(
             threadRef,
             moorageSurface("milestone", `${row.project.slug}:${milestone.key}`, milestone.title),
           )
         }
-        onOpenGoal={openGoal}
+        onOpenGoal={(goal) => void navigate(goalPage(goal))}
         onClose={close}
       />
     </Suspense>
@@ -213,19 +201,36 @@ export function WorkItemSurface({
   if (!modal) return view;
   return (
     <>
-      {pageList === null && threadList !== null ? (
+      {threadList !== null ? (
         <WorkListSurface slug={threadList.slug} threadRef={threadRef} selected={surface.key} />
       ) : null}
-      <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
-        <DialogPopup
-          aria-label={itemName(row)}
-          showCloseButton={false}
-          className="h-[85vh] max-w-5xl"
-        >
-          {view}
-        </DialogPopup>
-      </Dialog>
+      <ItemWindow row={row} onClose={close}>
+        {view}
+      </ItemWindow>
     </>
+  );
+}
+
+/** An item in a window over the page. */
+export function ItemWindow({
+  row,
+  onClose,
+  children,
+}: {
+  readonly row: WorkRowView;
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogPopup
+        aria-label={itemName(row)}
+        showCloseButton={false}
+        className="h-[85vh] max-w-5xl"
+      >
+        {children}
+      </DialogPopup>
+    </Dialog>
   );
 }
 

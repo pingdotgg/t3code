@@ -1,15 +1,16 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { Navigate, useNavigate } from "@tanstack/react-router";
+import { Navigate, useNavigate, useRouter } from "@tanstack/react-router";
 import { BoxesIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { PageEmptyState } from "~/components/PageEmptyState";
 import { Button } from "~/components/ui/button";
-import { SidebarInset, useSidebarMobile } from "~/components/ui/sidebar";
+import { SidebarInset } from "~/components/ui/sidebar";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { cn } from "~/lib/utils";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { goalAddress, goalRows, goalsOf } from "../goals/goal";
@@ -18,15 +19,18 @@ import { GoalsMain } from "../pages/GoalsPage";
 import { MilestonesMain, MilestonesSidebar } from "../pages/MilestonesPage";
 import { PageTopBar } from "../pages/PageTopBar";
 import { StartDialog, type Pending } from "../pages/StartDialog";
-import { filterWork, WorkMain, WorkSidebar, type WorkFilter } from "../pages/WorkPage";
-import { ItemListContext } from "../panel/itemList";
+import { WorkMain, WorkSidebar } from "../pages/WorkPage";
 import { milestoneRows } from "../panel/MilestoneView";
-import { openWorkItemBeside } from "../panel/MoorageSurfaceContent";
-import { ProductsRightPanel, projectPanelRef, useProductsPanel } from "../panel/ProjectPanel";
+import { goalPage } from "../panel/MoorageSurfaceContent";
+import { pagePanelRef, registerPageOpener } from "../panel/pageItem";
+import { PageItemPanel, useItemPlace } from "../panel/PageItemPanel";
+import { itemKey } from "../panel/workItem";
+import { filterWork, type WorkFilter } from "../shared/workFilter";
 import { PageSidebar } from "../sidebar/PageSidebar";
 import { ALL_SCOPE, type WorkScope } from "./data";
 import { setFirstStart } from "./firstStart";
 import { workOf, type WorkRowView } from "./model";
+import type { ProjectSearch } from "./projectSearch";
 import { checkoutsOf, chooseScope, defaultCheckout } from "./scope";
 import { lastScopeSlug, useProducts, useScope } from "./store";
 
@@ -53,37 +57,64 @@ export function ProductsPage() {
   return <Navigate to="/products/$projectSlug" params={{ projectSlug: slug }} replace />;
 }
 
-type View = "work" | "goals" | "milestones";
-
 export function ProjectPage({
   projectSlug,
-  view,
-  chosen,
+  address,
 }: {
   readonly projectSlug: string;
-  readonly view: View;
-  /** The Goal or Milestone the address names. */
-  readonly chosen: string | null;
+  readonly address: ProjectSearch;
 }) {
   const scope = useScope(projectSlug);
   // The address of a Project that was removed, such as one in the browser's history.
   if (!scope)
     return <Navigate to="/products/$projectSlug" params={{ projectSlug: ALL_SCOPE }} replace />;
-  return <ProjectPageFor key={projectSlug} scope={scope} view={view} chosen={chosen} />;
+  return <ProjectPageFor key={projectSlug} scope={scope} address={address} />;
+}
+
+/** The page's open item. The address holds it, so a link, Back and a reload all find it. */
+function useOpenItem(slug: string, address: ProjectSearch) {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const go = (item: string | undefined, how: { replace: boolean; depth: number | undefined }) =>
+    void navigate({
+      to: "/products/$projectSlug",
+      params: { projectSlug: slug },
+      search: { ...address, item },
+      replace: how.replace,
+      state: how.depth === undefined ? {} : { moorageItemDepth: how.depth },
+    });
+  const depth = () => router.state.location.state.moorageItemDepth;
+  const isOpen = address.item !== undefined;
+  return {
+    /** From the list. It takes the place of the open item, so Back goes to the list. */
+    choose: (row: WorkRowView) =>
+      go(itemKey(row), { replace: isOpen, depth: isOpen ? depth() : 1 }),
+    /** From within an item, where Back returns to that item. */
+    follow: (row: WorkRowView) => {
+      const steps = depth();
+      go(itemKey(row), { replace: false, depth: steps === undefined ? undefined : steps + 1 });
+    },
+    close: () => {
+      const steps = depth();
+      // Opened from this page: going back keeps a later Back from opening it again.
+      if (steps !== undefined) router.history.go(-steps);
+      else go(undefined, { replace: true, depth: undefined });
+    },
+  };
 }
 
 function ProjectPageFor({
   scope,
-  view,
-  chosen,
+  address,
 }: {
   readonly scope: WorkScope;
-  readonly view: View;
-  readonly chosen: string | null;
+  readonly address: ProjectSearch;
 }) {
   const { project, projects, slug } = scope;
+  const view = address.view ?? "work";
+  const filter: WorkFilter = address.filter ?? "open";
+  const openKey = address.item ?? null;
   const navigate = useNavigate();
-  const [filter, setFilter] = useState<WorkFilter>("all");
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -92,18 +123,22 @@ function ProjectPageFor({
   const local = defaultCheckout(checkouts, primaryEnvironmentId);
   const { rows, allRows, milestones } = workOf(projects);
   const { handleNewThread } = useHandleNewThread();
-  const panelRef = projectPanelRef(slug);
-  const panel = useProductsPanel(panelRef);
-  const openKey = panel.surface?.view === "work-item" ? panel.surface.key : null;
+  const panelRef = pagePanelRef(slug);
+  const place = useItemPlace(openKey);
+  const item = useOpenItem(slug, address);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- this page's address names the Project, so a link, Back and Forward bring back its scope
   useEffect(() => {
     chooseScope(slug);
   }, [slug]);
-  const shown = filterWork(rows, filter, query);
-  const milestone = milestones.find((entry) => entry.key === chosen) ?? milestones[0] ?? null;
+  const chooseItem = useEffectEvent((row: WorkRowView) => item.choose(row));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lists that open items through the panel's ref, such as a Milestone's, reach this page's address from outside React
+  useEffect(() => registerPageOpener((row) => chooseItem(row)), []);
+  const shown = filterWork(allRows, filter, query);
+  const milestone =
+    milestones.find((entry) => entry.key === address.milestone) ?? milestones[0] ?? null;
   const goals = goalsOf(useProducts(), scope);
   const goal =
-    goals.find((entry) => goalAddress(entry) === chosen) ??
+    goals.find((entry) => goalAddress(entry) === address.goal) ??
     goals.find((entry) => !entry.goal.retired) ??
     null;
   /** What the arrows of an open item walk: the list beside it. */
@@ -120,17 +155,25 @@ function ProjectPageFor({
         : [],
   }[view]();
 
-  // On a phone an opened item covers the page, so choosing something else has to uncover it.
-  const { isMobile } = useSidebarMobile();
-  const uncover = () => {
-    if (isMobile) useRightPanelStore.getState().closeAllSurfaces(panelRef);
-  };
-  const open = (row: WorkRowView) => openWorkItemBeside(panelRef, row);
-  const choose = (
-    search: { view: "goals"; goal: string } | { view: "milestones"; milestone: string },
-  ) => {
-    uncover();
-    void navigate({ to: "/products/$projectSlug", params: { projectSlug: slug }, search });
+  // Another Goal or Milestone is another place, so the open item doesn't come along.
+  const show = (search: ProjectSearch, projectSlug = slug) =>
+    void navigate({ to: "/products/$projectSlug", params: { projectSlug }, search });
+  const choices = {
+    rows: allRows,
+    filter,
+    query,
+    onQuery: setQuery,
+    onFilter: (next: WorkFilter) =>
+      void navigate({
+        to: "/products/$projectSlug",
+        params: { projectSlug: slug },
+        search: {
+          filter: next === "open" ? undefined : next,
+          // An item over the list would hide what was just chosen.
+          item: place?.covers ? undefined : address.item,
+        },
+        replace: true,
+      }),
   };
 
   const newThread = () => {
@@ -143,62 +186,68 @@ function ProjectPageFor({
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <PageSidebar>
         {view === "work" ? (
-          <WorkSidebar
-            rows={rows}
-            filter={filter}
-            query={query}
-            onFilter={(next) => {
-              uncover();
-              setFilter(next);
-            }}
-            onQuery={setQuery}
-          />
+          <WorkSidebar {...choices} />
         ) : view === "goals" ? (
           <GoalsSidebar
             goals={goals}
             chosen={goal}
             byProduct={scope.product === null}
-            onChoose={(address) => choose({ view: "goals", goal: address })}
+            onChoose={(chosen) => show({ view: "goals", goal: chosen })}
           />
         ) : (
           <MilestonesSidebar
             scope={scope}
             milestones={milestones}
             chosen={milestone}
-            onChoose={(key) => choose({ view: "milestones", milestone: key })}
+            onChoose={(key) => show({ view: "milestones", milestone: key })}
           />
         )}
       </PageSidebar>
-      <PageTopBar scope={scope} view={view} onLeave={uncover} onNewThread={newThread} />
+      <PageTopBar scope={scope} view={view} onLeave={() => undefined} onNewThread={newThread} />
 
       <div className="relative flex min-h-0 flex-1">
-        {panel.maximized ? null : (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {projects.length === 0 ? (
-              <NoProjects />
-            ) : view === "work" ? (
-              <WorkMain
-                rows={rows}
-                shown={shown}
-                selected={openKey}
-                showProject={project === null}
-                onOpen={open}
-              />
-            ) : view === "goals" ? (
-              <GoalsMain goal={goal} scope={scope} selected={openKey} onOpen={open} />
-            ) : (
-              <MilestonesMain
-                milestone={milestone}
-                panelRef={panelRef}
-                selected={openKey}
-                onRun={(entry) => setPending({ kind: "milestone", milestone: entry })}
-              />
-            )}
-          </div>
-        )}
-        <ItemListContext value={listed}>
-          <ProductsRightPanel panelRef={panelRef} />
-        </ItemListContext>
+        {/* Kept behind an item that covers it, so it comes back where it was left. */}
+        <div
+          {...workspaceAreaProps("products", 1, "List")}
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col outline-none",
+            place?.covers && "invisible absolute inset-0",
+          )}
+        >
+          {projects.length === 0 ? (
+            <NoProjects />
+          ) : view === "work" ? (
+            <WorkMain {...choices} shown={shown} selected={openKey} onOpen={item.choose} />
+          ) : view === "goals" ? (
+            <GoalsMain goal={goal} scope={scope} selected={openKey} onOpen={item.choose} />
+          ) : (
+            <MilestonesMain
+              milestone={milestone}
+              panelRef={panelRef}
+              selected={openKey}
+              onRun={(entry) => setPending({ kind: "milestone", milestone: entry })}
+            />
+          )}
+        </div>
+        {openKey !== null && place !== null ? (
+          <PageItemPanel
+            openKey={openKey}
+            place={place}
+            list={listed}
+            onMove={item.choose}
+            onOpen={item.follow}
+            onOpenMilestone={(entry) =>
+              show(
+                { view: "milestones", milestone: entry.key },
+                projects.some((owner) => owner.slug === entry.project.slug)
+                  ? slug
+                  : entry.project.slug,
+              )
+            }
+            onOpenGoal={(entry) => void navigate(goalPage(entry))}
+            onClose={item.close}
+          />
+        ) : null}
       </div>
 
       <StartDialog

@@ -15,26 +15,16 @@ export interface WorkRowView extends WorkRow {
 
 /** The Work of these Projects together; with one Project, just its own. */
 export function workOf(projects: ReadonlyArray<ProjectEntry>) {
-  // Every item, finished ones too, for Milestones.
+  // Every item, finished ones too.
   const allRows: ReadonlyArray<WorkRowView> = projects
     .flatMap((project) => project.items.map((row) => ({ ...row, project })))
     .toSorted((left, right) => left.hoursAgo - right.hoursAgo);
   const milestones: ReadonlyArray<MilestoneView> = projects.flatMap((project) =>
     project.milestones.map((milestone) => ({ ...milestone, project })),
   );
+  // Those still to build, which is what a run or a Start can take.
   return { rows: allRows.filter(isOpenWork), allRows, milestones };
 }
-
-export const STATE_DOT: Record<WorkRow["state"], string> = {
-  proposed: "bg-muted-foreground/50",
-  accepted: "bg-info",
-  in_progress: "bg-warning",
-  landed: "bg-success",
-  on_dev: "bg-success",
-  released: "bg-success",
-  done: "bg-success",
-  rejected: "bg-muted-foreground/50",
-};
 
 export function stateVariant(state: WorkRow["state"]) {
   switch (state) {
