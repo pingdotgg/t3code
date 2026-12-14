@@ -117,6 +117,8 @@
   "38e12614234123c2": "Det kan redan ha startat. Din redigering finns kvar i inmatningsfältet.",
   "49413c094f376c9d": "Den här miljön kunde inte rapportera användning.",
   "048e5d07e2ae001e": "Ditt transkriberingsval har ändrats.",
+  "5f8686e67048d25e": "Anslutningen bröts. Försök igen när du har återanslutit.",
+  "a101a837108976a4": "Anslutningen bröts. Din inspelning är sparad; försök igen när du har återanslutit.",
   "a10ccb794f8ad2a5": "Installera en transkriberingsmodell för den här miljön under Inställningar → Röst och försök sedan igen.",
   "8d43a9845a4ebde2": ["Väntar på att ", ["environment"], " godkänner den här enheten"],
   "710b4429b8e77959": "Du är offline",

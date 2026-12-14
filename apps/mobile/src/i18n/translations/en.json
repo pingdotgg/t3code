@@ -113,6 +113,8 @@
   "38e12614234123c2": "It may have already started. Your edit is still in the composer.",
   "49413c094f376c9d": "This environment could not report usage.",
   "048e5d07e2ae001e": "Your transcription choice changed.",
+  "5f8686e67048d25e": "Connection lost. Try again once reconnected.",
+  "a101a837108976a4": "Connection lost. Your recording is saved; retry once reconnected.",
   "a10ccb794f8ad2a5": "Install a transcription model for this environment in Settings → Voice, then try again.",
   "8d43a9845a4ebde2": ["Waiting for ", ["environment"], " to approve this device"],
   "710b4429b8e77959": "You are offline",
