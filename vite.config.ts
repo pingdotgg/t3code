@@ -527,7 +527,6 @@ export default defineConfig({
         files: [
           "**/*.{test,spec,story,testkit}.{ts,tsx}",
           "**/{test,tests,testkit,testing,fixtures}/**",
-          "apps/server/benchmarks/**",
           "packages/provider-testing/**",
         ],
         rules: { "t3code/prefer-effect-fn": "off" },
@@ -536,7 +535,6 @@ export default defineConfig({
         files: [
           "**/*.{test,spec,testkit}.{ts,tsx}",
           "**/{test,tests,testkit,testing,fixtures}/**",
-          "apps/server/benchmarks/**",
           "packages/provider-testing/**",
         ],
         rules: { "effecttsgo/effect-fn-opportunity": "off" },
