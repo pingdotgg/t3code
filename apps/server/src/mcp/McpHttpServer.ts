@@ -1922,8 +1922,9 @@ const layerDeferredListing = McpServer.visibility(
 const layerBotToolFence = McpServer.visibility(
   Effect.gen(function* () {
     const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
+    const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
     // Untraced: it runs once per tool on every list request.
-    return Effect.fnUntraced(function* ({ method, target }: McpServer.MiddlewareOptions) {
+    return Effect.fnUntraced(function* ({ method, target, payload }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list" && method !== "tools/call") return true;
       if (Option.isNone(bots)) return target !== BOT_ROUTINES_TOOL;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
@@ -1934,10 +1935,53 @@ const layerBotToolFence = McpServer.visibility(
       if (bot === null) return false;
       // A bot's own routines tool means nothing outside a bot's thread.
       if (bot === undefined) return target !== BOT_ROUTINES_TOOL;
-      return (
-        target !== McpToolExposure.TOOL_CALL &&
-        botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, target))
-      );
+      if (
+        target === McpToolExposure.TOOL_CALL ||
+        !botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, target))
+      )
+        return false;
+      // Links and project names are private to the person who paired this device.
+      // Validate again on each call. A provider session can span different askers.
+      if (
+        target === "t3_environment_links" ||
+        target === "t3_project_list" ||
+        (target === "orchestrator_capabilities" &&
+          Predicate.hasProperty(payload, "arguments") &&
+          Predicate.hasProperty(payload.arguments, "environmentId"))
+      ) {
+        const caller = Option.getOrUndefined(scope)?.thread;
+        if (
+          !bot.enabled ||
+          bot.kind !== "personal" ||
+          !caller ||
+          caller.subagent ||
+          Option.isNone(threads)
+        )
+          return false;
+        // Providers may cache discovery before the first run exists. Calls still require
+        // a verified owner message for the current run.
+        if (method === "tools/list") return true;
+        const shell = yield* threads.value
+          .getThreadShell(threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (
+          !shell?.activeRunId ||
+          shell.lineage.relationshipToParent === "subagent" ||
+          shell.providerInstanceId !== caller.providerInstanceId
+        )
+          return false;
+        const runId = shell.activeRunId;
+        const records = yield* threads.value
+          .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
+          .pipe(Effect.orElseSucceed(() => null));
+        const run = records?.runs.find((entry) => entry.id === runId);
+        if (!run) return false;
+        const asker = yield* bots.value
+          .askerForMessage(threadId, run.userMessageId)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        return BotThreads.canRunUnfenced(bot.kind, asker);
+      }
+      return true;
     });
   }),
   { global: true },

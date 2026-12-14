@@ -477,6 +477,11 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             launches[0]!.initialMessage?.text ?? "",
             "introduce yourself warmly as Helper",
           );
+          const greeting = launches[0]!.initialMessage?.text ?? "";
+          assert.include(greeting, "Truly Free (Truly Free Home)");
+          assert.include(greeting, "current verified name");
+          assert.include(greeting, "Skip setup questions");
+          assert.include(greeting, "Never ask for credentials");
           const agents = yield* bots.brainFileRead({ botId: bot.id, path: "AGENTS.md" as never });
           assert.include(agents.content, "Answer briefly.");
           yield* bots.upsert({ ...brainInput, id: bot.id, instructions: "Be kind." });

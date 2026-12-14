@@ -81,9 +81,12 @@ it.effect("gives a bot its own seeded brain folder under the bots project", () =
       );
       const agents = yield* fileSystem.readFileString(path.join(brain.brainPath, "AGENTS.md"));
       assert.isTrue(agents.startsWith("# Café Helper!\n"));
-      assert.include(agents, "You are Café Helper!, a team bot in T3 Code.");
+      assert.include(agents, "You are Café Helper!, a team bot in TruCode.");
       assert.include(agents, "## Mission & Initial Context\n\nTriage the team's support inbox.\n");
       assert.include(agents, "## First-Time Onboarding");
+      assert.include(agents, "Truly Free (Truly Free Home)");
+      assert.include(agents, "Preserve the original mission");
+      assert.notInclude(agents, "privateForOwner");
       assert.include(agents, "introduce yourself as Café Helper!");
       const unbriefed = yield* fileSystem.readFileString(
         path.join(
@@ -94,7 +97,7 @@ it.effect("gives a bot its own seeded brain folder under the bots project", () =
           "AGENTS.md",
         ),
       );
-      assert.include(unbriefed, "You are Scout, a personal bot in T3 Code.");
+      assert.include(unbriefed, "You are Scout, a personal bot in TruCode.");
       assert.include(unbriefed, "Your owner has not written standing instructions yet");
     }),
   ),
@@ -278,3 +281,18 @@ it.effect("prunes expired scratch files but keeps its README and fresh files", (
     }),
   ),
 );
+
+it("describes only enabled ways to automate and delegate work", () => {
+  const all = BotWorkspace.operatingGuide(() => true, "personal");
+  assert.include(all, "bot_routines");
+  assert.include(all, "delegate_task");
+  assert.include(all, "privateForOwner=true");
+  assert.include(all, "Never transfer credentials");
+  const team = BotWorkspace.operatingGuide(() => true, "team");
+  assert.notInclude(team, "t3_environment_links");
+  const limited = BotWorkspace.operatingGuide(() => false, "personal");
+  assert.include(limited, "Truly Free");
+  assert.notInclude(limited, "delegate_task");
+  assert.notInclude(limited, "bot_routines");
+  assert.notInclude(limited, "t3_project_list");
+});

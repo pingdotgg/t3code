@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
+import { privateEnvironment } from "../../../peer/privateBotEnvironment.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -263,7 +264,18 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const forwarding = yield* PeerForwarding.PeerForwarding;
-      return yield* forwarding.links(scope);
+      const listed = yield* forwarding.links(scope);
+      if (!scope.capabilities.has("bot")) return listed;
+      const privateId = yield* privateEnvironment;
+      return {
+        ...listed,
+        links: listed.links.map((link) => ({
+          ...link,
+          privateForOwner: privateId === link.environmentId,
+        })),
+        notListed:
+          "If the owner's private machine is missing, have them connect it in TruCode. Use other links only when the owner explicitly selects them. Never ask for a pairing code or credentials in chat.",
+      };
     }),
   ),
   // A link lets every agent here reach the other environment, so it is an

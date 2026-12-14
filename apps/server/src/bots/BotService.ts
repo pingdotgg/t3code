@@ -670,7 +670,7 @@ const make = Effect.gen(function* () {
       conversationKey: "onboarding",
       wakeId: "onboarding",
       asker: BotThreads.T3_OWNER_ASKER,
-      text: `You were just created by your owner. Review your AGENTS.md and standing instructions, introduce yourself warmly as ${saved.name}, acknowledge what you were set up to help with, and ask a few focused questions to learn their workflow and preferences so you can update your AGENTS.md and MEMORY.md. ${BotWorkspace.SETUP_QUESTIONS}`,
+      text: BotWorkspace.onboardingMessage(saved.name),
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("bot onboarding wake skipped", { botId: id, cause }),

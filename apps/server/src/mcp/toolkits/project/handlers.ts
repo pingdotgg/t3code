@@ -19,6 +19,9 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as ServerConfig from "../../../config.ts";
+import { botsFolderRoot } from "../../../bots/BotWorkspace.ts";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -211,6 +214,49 @@ const launchCommandId = Effect.fn("mcp.launchCommandId")(function* (
   const bytes = new TextEncoder().encode(JSON.stringify([namespace, key]));
   const digest = yield* crypto.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable));
   return CommandId.make(`mcp:launch:${Hex.encode(digest)}`);
+});
+
+// A bot only needs project identities to route work. Keep scripts, tracked
+// folders and other projects' model defaults out of its prompt on either host.
+const botProjectPage = Effect.fnUntraced(function* (
+  page: Tool.Success<typeof ProjectToolkit.tools.t3_project_list>,
+  remote: boolean,
+) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (!scope.capabilities.has("bot")) return page;
+  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const path = yield* Effect.serviceOption(Path.Path);
+  const root =
+    !remote && Option.isSome(config) && Option.isSome(path)
+      ? botsFolderRoot(config.value.baseDir, path.value)
+      : undefined;
+  return {
+    ...page,
+    projects: page.projects
+      .filter((project) => {
+        if (project.archivedAt || project.deletedAt) return false;
+        if (root && Option.isSome(path)) {
+          const relative = path.value.relative(root, project.workspaceRoot);
+          return (
+            path.value.isAbsolute(relative) ||
+            relative === ".." ||
+            relative.startsWith(".." + path.value.sep)
+          );
+        }
+        // Remote projects use that server's path syntax. Do not surface its built-in brain root.
+        return !/(^|[\\/])(?:\.trucode|\.t3)[\\/]bots(?:[\\/]|$)/iu.test(project.workspaceRoot);
+      })
+      .map(({ id, title, workspaceRoot, createdAt, updatedAt, deletedAt }) => ({
+        id,
+        title,
+        workspaceRoot,
+        createdAt,
+        updatedAt,
+        deletedAt,
+        scripts: [],
+        defaultModelSelection: null,
+      })),
+  };
 });
 
 const access = Effect.gen(function* () {
@@ -824,15 +870,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     // A moved thread carries the link that moved it, like a launch.
     "stamped",
   ),
-  t3_project_list: McpToolAccess.reads((input) =>
-    Effect.gen(function* () {
-      const projects = yield* access;
-      // Identities are resolved: linked environments find this side's project by repository.
-      const page = yield* projects
-        .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
-        .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
-    }),
+  t3_project_list: McpToolAccess.afterForwarding(
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const projects = yield* access;
+        // Identities are resolved: linked environments find this side's project by repository.
+        const page = yield* projects
+          .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
+          .pipe(Effect.mapError(unavailable));
+        return yield* botProjectPage(
+          { ...page, projects: page.projects.map(yield* withSavedProjectSettings) },
+          false,
+        );
+      }),
+    ),
+    (_input, _environmentId, page) => botProjectPage(page, true),
   ),
   t3_project_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

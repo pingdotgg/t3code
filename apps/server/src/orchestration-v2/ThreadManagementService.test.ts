@@ -176,6 +176,44 @@ it.effect(
   },
 );
 
+it.effect("a bot helper respects the destination project's provider restriction", () => {
+  const projectId = ProjectId.make("project:destination");
+  const instanceId = ProviderInstanceId.make("codex_work");
+  const dispatched: Array<string> = [];
+  const layerTest = layerDispatchChokepointTest(
+    ServerSettings.layerTest({
+      providerInstances: { [instanceId]: { driver: "codex", enabled: true } },
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
+      },
+    }),
+  )(dispatched);
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const error = yield* Effect.flip(
+      threads.dispatch({
+        type: "delegated_task.project.request",
+        projectId,
+        commandId: CommandId.make("command:project-helper"),
+        parentThreadId: ThreadId.make("thread:bot"),
+        parentRunId: RunId.make("run:owner"),
+        parentNodeId: NodeId.make("node:owner"),
+        modelSelection: { instanceId, model: "test" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        task: "Review the change.",
+        createdBy: "agent",
+        creationSource: "mcp",
+      }),
+    );
+    expect(error).toBeInstanceOf(
+      ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
+    );
+    expect(error).toMatchObject({ projectId, instanceId });
+    expect(dispatched).toEqual([]);
+  }).pipe(Effect.provide(layerTest));
+});
+
 it.effect(
   "a replay of an already-accepted command id dispatches despite the instance now being disabled",
   () => {

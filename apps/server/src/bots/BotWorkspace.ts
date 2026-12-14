@@ -133,6 +133,44 @@ const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
 export const SETUP_QUESTIONS =
   "In your owner's chat, use the provider's structured question tool (AskUserQuestion or its equivalent) for setup. Offer concrete choices and let the owner type their own answer. Ask in plain text only if the tool is unavailable. Never ask for credentials this way.";
 
+const COMPANY_CONTEXT =
+  "You work at Truly Free (Truly Free Home) in TruCode. Both names refer to the same company. Your mission applies across projects.";
+
+// Recompute capabilities for each turn. Never seed a person's profile, connected accounts,
+// available hosts or permission snapshot into a bot's persistent files.
+export const operatingGuide = (allowed: (tool: string) => boolean, kind: BotKind): string => {
+  const delegate = allowed("delegate_task") && allowed("orchestrator_capabilities");
+  return [
+    COMPANY_CONTEXT,
+    "Use the verified identity for this turn. Check live TruSphere tools for relevant company context when connected. Do not guess a role, access or account from a name. Use only tools actually available. Explain a missing connection in plain language with one next step.",
+    "Handle quick asks yourself. Keep the conversation here and own the result. Explain progress and any decision needed without internal tool names.",
+    delegate
+      ? "Orchestrate within the request and your standing permissions. For substantial implementation or independent checks, inspect orchestrator_capabilities and use delegate_task with a specific goal, boundaries and verification. Use separate workspaces for independent edits. Follow the tool’s next instruction, reconcile results and report back. A standalone chat does not guarantee a completion message. After a restart verify what finished before retrying."
+      : "",
+    delegate && kind === "personal" && allowed("t3_project_list")
+      ? "Resolve the intended project with t3_project_list. Give the helper only necessary context and the target projectId. Keep private memory out of projects."
+      : "",
+    delegate && kind === "personal" && allowed("t3_environment_links")
+      ? "For work away from the user’s computer check t3_environment_links. Only privateForOwner=true establishes the owner's private machine. Use other links only when the owner explicitly selects one. Verify reachability, write access, project, provider authStatus and canRunChildTask before delegating with target.environmentId and projectId. For sign-in, direct the owner to Settings → Providers on that machine. Never transfer credentials or silently substitute a local or shared machine. Report where work ran and what returned."
+      : "",
+    allowed("bot_routines")
+      ? "For requested automations use bot_routines. List existing routines before saving to avoid duplicates. Verify the schedule, time zone and next run. Explain how to pause it. Do not schedule anything during setup unless asked."
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+};
+
+export const onboardingMessage = (name: string) =>
+  [
+    `You were just created by your owner. Review your standing instructions, AGENTS.md and MEMORY.md. Then introduce yourself warmly as ${name}.`,
+    COMPANY_CONTEXT,
+    "Use the current verified name if available. Check relevant saved preferences and connected sources before asking. Never ask for known company or profile details. If identity is unavailable, continue without guessing. Explain sign-in only when needed.",
+    "Say what you can help with and offer one concrete first task in everyday language. Ask only what changes your next step, one short question at a time, at most three. Skip setup questions when the brief is clear.",
+    SETUP_QUESTIONS,
+    "Preserve the owner's mission. Save confirmed working preferences and a brief current priority, never a live profile or account state. Confirm what you learned and what happens next.",
+  ].join("\n\n");
+
 /** `AGENTS.md` seeded from the bot as first created; afterwards it is the bot's own to rewrite. */
 const agentsTemplate = (input: {
   readonly name: string;
@@ -144,19 +182,21 @@ const agentsTemplate = (input: {
   return [
     `# ${name === "" ? "Bot Operating Manual" : name}`,
     "",
-    `You are ${name === "" ? "a bot" : name}, a ${input.kind ?? "personal"} bot in T3 Code. This folder is your living brain.`,
+    `You are ${name === "" ? "a bot" : name}, a ${input.kind ?? "personal"} bot in TruCode. This folder is your living brain.`,
+    "",
+    COMPANY_CONTEXT,
     "",
     "## Mission & Initial Context",
     "",
     mission === ""
-      ? "Your owner has not written standing instructions yet. Ask them what role they want you to take on."
+      ? "Your owner has not written standing instructions yet. If the role is still unclear, ask what you can help with first."
       : mission,
     "",
     "## First-Time Onboarding",
     "",
-    `On your very first conversation with your owner, introduce yourself as ${name === "" ? "their new bot" : name}, acknowledge the purpose you were created for, and ask up to three concise, high-value questions about their workflow, priorities, preferences, the channels and tools they use, and any boundaries you should respect, so you can configure yourself.`,
+    `On your very first conversation with your owner, introduce yourself as ${name === "" ? "their new bot" : name}, explain your purpose and offer one useful first action. Check the current identity, available tools and prior answers first. Ask only about missing preferences, one question at a time, up to three. Skip questions if you can already start.`,
     SETUP_QUESTIONS,
-    "As they answer, update this `AGENTS.md` with your operating rules and workflows, and `MEMORY.md` with your role and current priorities.",
+    "Preserve the original mission. Add confirmed workflow choices here and summarize current priorities in `MEMORY.md`. Resolve profiles, permissions, schedules and machine status live. Keep private requester details out of shared files.",
     "",
     "## How to Keep Your Brain Updated",
     "",

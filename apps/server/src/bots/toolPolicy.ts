@@ -35,6 +35,7 @@ const NEVER_FOR_BOTS = new Set([
     "t3_worktree_handoff",
     "t3_mcp_server_update",
     "t3_environment_link",
+    "t3_environment_unlink",
     "t3_pending_request",
     "create_threads",
     "schedule_task",
@@ -171,6 +172,14 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
   if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
   if (toolName === BOT_MESSAGE_OWNER_TOOL || toolName === BOT_REQUEST_SECRET_TOOL) return true;
+  // Discover a destination only when delegation is enabled. The MCP fence also checks
+  // that this is the personal bot owner's turn, including on older bots.
+  if (
+    toolName === mcpToolName(T3_MCP_SERVER_NAME, "t3_environment_links") ||
+    toolName === mcpToolName(T3_MCP_SERVER_NAME, "t3_project_list")
+  ) {
+    return botToolAllowed(policy, mcpToolName(T3_MCP_SERVER_NAME, "delegate_task"));
+  }
   // Memory follows the brain file controls, including on bots created before the tools existed.
   const permission = memoryPermission.get(toolName);
   if (permission !== undefined && botToolAllowed(policy, permission)) return true;

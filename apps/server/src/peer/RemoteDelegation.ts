@@ -51,6 +51,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
+import { privateBotBinding } from "./privateBotEnvironment.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
@@ -233,26 +234,49 @@ const make = Effect.gen(function* () {
     scope: ThreadScope,
     environmentId: EnvironmentId,
     requested: {
-      readonly driverKind: ProviderDriverKind;
+      readonly driverKind: ProviderDriverKind | undefined;
       readonly providerInstanceId: ProviderInstanceId | undefined;
       readonly inheritedInstanceId: ProviderInstanceId;
     },
   ) {
     const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {});
-    if (requested.providerInstanceId !== undefined) {
-      const named = providers.find(
-        (provider) => provider.providerInstanceId === requested.providerInstanceId,
-      );
-      if (named !== undefined && named.driverKind !== requested.driverKind) {
+    const isBot = scope.capabilities.has("bot");
+    const requireAuth = isBot && (yield* privateBotBinding)?.environmentId === environmentId;
+    const needsSignIn = (provider: (typeof providers)[number]) =>
+      isBot &&
+      (provider.authStatus === "unauthenticated" ||
+        (requireAuth && provider.authStatus !== "authenticated"));
+    const signIn =
+      "Sign in to the provider on the linked machine and try again. Never copy credentials from here.";
+    if (requested.providerInstanceId !== undefined || requested.driverKind === undefined) {
+      const instanceId = requested.providerInstanceId ?? requested.inheritedInstanceId;
+      const named = providers.find((provider) => provider.providerInstanceId === instanceId);
+      if (
+        named !== undefined &&
+        requested.driverKind !== undefined &&
+        named.driverKind !== requested.driverKind
+      ) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: `Provider instance ${named.providerInstanceId} there uses driver ${named.driverKind}, not ${requested.driverKind}.`,
         });
       }
-      return requested.providerInstanceId;
+      if (isBot && (!named?.canRunChildTask || needsSignIn(named))) {
+        return yield* new OrchestratorMcpFailure({
+          code: "provider_unavailable",
+          message:
+            named && needsSignIn(named)
+              ? signIn
+              : "The selected provider cannot run on the linked machine. Check orchestrator_capabilities there.",
+        });
+      }
+      return instanceId;
     }
     const candidates = providers.filter(
-      (provider) => provider.driverKind === requested.driverKind && provider.canRunChildTask,
+      (provider) =>
+        provider.driverKind === requested.driverKind &&
+        provider.canRunChildTask &&
+        !needsSignIn(provider),
     );
     const chosen =
       candidates.find(
@@ -261,7 +285,11 @@ const make = Effect.gen(function* () {
     if (chosen === undefined) {
       return yield* new OrchestratorMcpFailure({
         code: "provider_unavailable",
-        message: `No instance of driver ${requested.driverKind} there can run a child task. orchestrator_capabilities with this environmentId lists its providers.`,
+        message: providers.some(
+          (provider) => provider.driverKind === requested.driverKind && needsSignIn(provider),
+        )
+          ? signIn
+          : `No instance of driver ${requested.driverKind} there can run a child task. orchestrator_capabilities with this environmentId lists its providers.`,
       });
     }
     return chosen.providerInstanceId;
@@ -307,7 +335,7 @@ const make = Effect.gen(function* () {
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
       const instanceId =
-        target.driverKind === undefined
+        target.driverKind === undefined && !scope.capabilities.has("bot")
           ? (target.providerInstanceId ?? inherited.instanceId)
           : yield* resolveRemoteInstance(scope, target.environmentId, {
               driverKind: target.driverKind,

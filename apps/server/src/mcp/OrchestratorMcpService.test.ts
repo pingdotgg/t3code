@@ -1815,6 +1815,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             capabilities.providers.map((provider) => [provider.providerInstanceId, provider]),
           );
           for (const provider of providers) {
+            assert.equal(byId.get(provider.instanceId)?.authStatus, provider.auth.status);
             assert.deepEqual(
               byId.get(provider.instanceId)?.models.map((model) => model.id),
               provider.models.map((model) => model.slug),
@@ -2471,6 +2472,25 @@ describe("OrchestratorMcpService provider resolution", () => {
   );
 
   it.effect.each([
+    {
+      name: "the owner's personal bot can target a local project",
+      native: true,
+      asker: "owner",
+      project: true,
+    },
+    {
+      name: "another asker cannot target a local project",
+      native: true,
+      asker: "slack",
+      project: true,
+    },
+    {
+      name: "a team bot cannot target a local project",
+      native: true,
+      asker: "owner",
+      project: true,
+      team: true,
+    },
     { name: "a Claude-like helper runs as the bot's own thread", native: true, asker: "owner" },
     { name: "the owner may use an unfenced provider", native: false, asker: "owner" },
     {
@@ -2483,11 +2503,11 @@ describe("OrchestratorMcpService provider resolution", () => {
     { name: "a bot's helper may not delegate again", native: true, asker: "owner", nested: true },
   ] as const)("bot delegate_task: $name", ({ native, asker, ...rest }) =>
     Effect.gen(function* () {
+      const project = "project" in rest && rest.project;
+      const otherProjectId = ProjectId.make("project:other");
       const nested = "nested" in rest && rest.nested;
       const team = "team" in rest && rest.team;
-      const dispatched = yield* Ref.make<
-        ReadonlyArray<{ readonly runtimeMode?: string; readonly commandId?: CommandId }>
-      >([]);
+      const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
       const task = {
         id: taskId,
         threadId: parentThreadId,
@@ -2534,15 +2554,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
           assertProviderInstanceEnabled: () => Effect.void,
           dispatch: (command) =>
-            Ref.update(dispatched, (commands) => [
-              ...commands,
-              {
-                ...("runtimeMode" in command && typeof command.runtimeMode === "string"
-                  ? { runtimeMode: command.runtimeMode }
-                  : {}),
-                ...("commandId" in command ? { commandId: command.commandId } : {}),
-              },
-            ]).pipe(
+            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
               Effect.andThen(Effect.sync(() => void (delegated = true))),
               Effect.as({
                 sequence: 1,
@@ -2563,6 +2575,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 ? {
                     botId: BotId.make("bot-helper"),
                     name: "Helper",
+                    brainPath: "/bots/helper",
                     kind: team ? ("team" as const) : ("personal" as const),
                     enabled: true,
                     toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
@@ -2598,7 +2611,12 @@ describe("OrchestratorMcpService provider resolution", () => {
               } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
           }),
         ),
-        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: (id) =>
+            id === otherProjectId
+              ? Effect.succeedSome({ id, title: "Code", workspaceRoot: "/work/code" } as Project)
+              : Effect.succeedNone,
+        }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -2613,6 +2631,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             task: "Summarize the diff.",
             mode: "async",
             clientRequestId: "bot-delegate-1",
+            ...(project ? { target: { projectId: otherProjectId } } : {}),
           })
           .pipe(Effect.result);
         const commands = yield* Ref.get(dispatched);
@@ -2620,7 +2639,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           SELECT thread_id, channel FROM bot_conversation
         `;
         const turns = yield* sql<{ readonly message_id: string }>`SELECT message_id FROM bot_turn`;
-        if (nested || (!native && (team || asker !== "owner"))) {
+        if (nested || ((!native || project) && (team || asker !== "owner"))) {
           assert.isTrue(Result.isFailure(result));
           if (Result.isFailure(result)) assert.equal(result.failure.code, "capability_denied");
           assert.lengthOf(commands, 0);
@@ -2630,7 +2649,13 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.isTrue(Result.isSuccess(result));
         assert.lengthOf(commands, 1);
         // The parent here is full-access; a bot's helper never runs above approval-required.
-        assert.equal(commands[0]?.runtimeMode, "approval-required");
+        assert.deepInclude(commands[0], {
+          type: project ? "delegated_task.project.request" : "delegated_task.request",
+          ...(project ? { projectId: otherProjectId } : {}),
+          completionWake: "always",
+          parentThreadId,
+          runtimeMode: "approval-required",
+        });
         const commandId = commands[0]?.commandId;
         assert.isDefined(commandId);
         const child = IdAllocator.derive.delegatedTaskThread({ commandId: commandId! });

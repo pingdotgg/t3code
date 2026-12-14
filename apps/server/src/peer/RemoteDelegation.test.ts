@@ -59,6 +59,8 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -244,8 +246,8 @@ const boxProjects: ReadonlyArray<Project> = [
   },
 ];
 
-const serveBox = (thread: BoxThread) => {
-  return servePeer(box, boxToolkitLayer(thread));
+const serveBox = (thread: BoxThread, provider?: ServerProvider) => {
+  return servePeer(box, boxToolkitLayer(thread, provider));
 };
 
 const boxRunId = RunId.make("run:box");
@@ -254,7 +256,7 @@ const boxQueuedRunId = RunId.make("run:box-queued");
 const boxWakeRunId = RunId.make("run:box-wake");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
-const boxToolkitLayer = (thread: BoxThread) => {
+const boxToolkitLayer = (thread: BoxThread, provider: ServerProvider = boxClaude) => {
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -698,7 +700,8 @@ const boxToolkitLayer = (thread: BoxThread) => {
     ),
     Layer.provide(
       Layer.mock(ProviderRegistry.ProviderRegistry)({
-        getProviders: Effect.succeed([boxClaude]),
+        getProviders: Effect.succeed([provider]),
+        refreshInstance: () => Effect.succeed([provider]),
       }),
     ),
     Layer.provide(
@@ -1335,6 +1338,75 @@ it.effect.each(["no active parent run"] as const)(
           state: "acknowledged",
           observedByRunId: parentRunId,
         });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
+  ["unauthenticated", "instance", "owner-1"],
+  ["unauthenticated", "driver", "owner-1"],
+  ["unknown", "driver", "owner-1"],
+  ["authenticated", "driver", "owner-2"],
+] as const)(
+  "private bot machine checks %s via %s for %s before dispatch",
+  ([status, selection, personId]) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread, { ...boxClaude, auth: { status } });
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const result = yield* a
+          .call(
+            "delegate_task",
+            {
+              task: "Use the owner's own subscription.",
+              target: {
+                environmentId: box.environmentId,
+                ...(selection === "instance"
+                  ? { providerInstanceId: boxClaude.instanceId }
+                  : { driverKind: boxClaude.driver }),
+                model: boxClaude.models[0]!.slug,
+              },
+            },
+            { ...parentScope, capabilities: new Set(["bot", "orchestration"]) },
+          )
+          .pipe(
+            Effect.provide(
+              Layer.merge(
+                ManagedPolicy.layerTest({
+                  schemaVersion: 1,
+                  organization: "Acme",
+                  privateBotEnvironment: {
+                    environmentId: box.environmentId,
+                    ownerPersonId: "owner-1",
+                  },
+                }),
+                Layer.mock(TeamRelay.TeamRelay)({
+                  call: () =>
+                    Effect.succeed({
+                      personId,
+                      email: "owner@example.com",
+                      displayName: "Owner",
+                      orgRole: "member",
+                    }),
+                }),
+              ),
+            ),
+          );
+        expect(result.isError).toBe(true);
+        expect(JSON.stringify(result.content)).toContain(
+          personId === "owner-1"
+            ? "Sign in to the provider on the linked machine"
+            : "Unable to verify the owner",
+        );
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+        expect(yield* Ref.get(thread.message)).toBeNull();
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

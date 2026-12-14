@@ -3,6 +3,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  BotId,
   EnvironmentId,
   managedPolicyDeniedMessage,
   type OrchestrationV2Run,
@@ -24,6 +25,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import * as ServerConfig from "../config.ts";
 import type { ProjectionTimelinePageOptions } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -303,7 +307,12 @@ const mcpClient = McpSchema.McpServerClient.of({
  */
 const makeLaptop = Effect.gen(function* () {
   const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+  const config = yield* ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-peer-forwarding-laptop-",
+  }).pipe(Layer.provide(NodeServices.layer), Layer.build);
+  const baseDir = Context.get(config, ServerConfig.ServerConfig).baseDir;
   const layerHere = Layer.mergeAll(
+    McpHttpServer.layerToolSearch,
     McpHttpServer.layerOrchestratorToolkit,
     McpHttpServer.layerProjectRegistration,
     McpHttpServer.layerThreadToolkit,
@@ -317,11 +326,7 @@ const makeLaptop = Effect.gen(function* () {
     ),
     Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
     Layer.provide(Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({})),
-    Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-laptop-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-    ),
+    Layer.provide(Layer.succeedContext(config)),
     Layer.provide(NodeServices.layer),
     Layer.provide(PeerForwarding.layer),
     Layer.provide(Layer.succeedContext(linking)),
@@ -343,6 +348,10 @@ const makeLaptop = Effect.gen(function* () {
                     : { runtimeMode: "full-access" },
                 ),
           ),
+        getThreadRecords: () =>
+          Effect.succeed({
+            runs: [{ id: RunId.make("run:mcp-test"), userMessageId: "message:owner" }],
+          } as never),
         getProjectThreadRecords: ({ threadId }) =>
           Effect.succeed({
             thread: liveThreadShell(threadId, { runtimeMode: "full-access" }),
@@ -351,10 +360,53 @@ const makeLaptop = Effect.gen(function* () {
     ),
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(BotThreads.BotThreads)({
+          forThread: (id) =>
+            Effect.succeed(
+              id.startsWith("thread:bot-")
+                ? {
+                    botId: BotId.make("bot-helper"),
+                    name: "Helper",
+                    brainPath: "/bots/helper",
+                    kind: id === "thread:bot-team" ? ("team" as const) : ("personal" as const),
+                    enabled: true,
+                    toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
+                    instructions: "",
+                    rulesRev: 0,
+                    runtimeMode: "approval-required" as const,
+                  }
+                : undefined,
+            ),
+          askerForMessage: (id) =>
+            Effect.succeed(
+              id === "thread:bot-guest"
+                ? { channel: "slack", id: "guest", displayName: "Guest" }
+                : BotThreads.T3_OWNER_ASKER,
+            ),
+        }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
         Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(ProjectService.ProjectService)({
+          listPage: () =>
+            Effect.succeed({
+              projects: ["code", "bots/helper"].map((title) => ({
+                id: ProjectId.make("project:" + title),
+                title,
+                workspaceRoot: baseDir + "/" + title,
+                repositoryIdentity: null,
+                defaultModelSelection: {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  model: "internal-default",
+                },
+                scripts: [],
+                createdAt: "2026-10-01T00:00:00.000Z",
+                updatedAt: "2026-10-01T00:00:00.000Z",
+                deletedAt: null,
+              })),
+              nextCursor: null,
+            }),
+        }),
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
         ServerSettings.layerTest(),
@@ -420,6 +472,78 @@ const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
+
+it.effect("a writable link is private only for its assigned and currently signed-in owner", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+      const list = a.call(
+        "thread:bot-owner",
+        "t3_environment_links",
+        {},
+        new Set(["bot", "orchestration"]),
+      );
+      expect((yield* list).structuredContent).toMatchObject({
+        links: [{ privateForOwner: false }],
+      });
+      const projects = yield* a.call(
+        "thread:bot-owner",
+        "t3_project_list",
+        {},
+        new Set(["bot", "orchestration"]),
+      );
+      expect(projects.structuredContent).toMatchObject({
+        projects: [{ title: "code", scripts: [], defaultModelSelection: null }],
+      });
+      for (const caller of ["thread:bot-guest", "thread:bot-team"]) {
+        for (const [name, args] of [
+          ["t3_environment_links", {}],
+          ["t3_project_list", {}],
+          ["orchestrator_capabilities", { environmentId: box.environmentId }],
+        ] as const) {
+          const denied = yield* a
+            .call(caller, name, args, new Set(["bot", "orchestration"]))
+            .pipe(Effect.result);
+          expect(denied._tag === "Failure" || denied.success.isError).toBe(true);
+        }
+      }
+      const current = yield* Ref.make("owner-1");
+      const configured = list.pipe(
+        Effect.provide(
+          Layer.merge(
+            ManagedPolicy.layerTest({
+              schemaVersion: 1,
+              organization: "Acme",
+              privateBotEnvironment: { environmentId: box.environmentId, ownerPersonId: "owner-1" },
+            }),
+            Layer.mock(TeamRelay.TeamRelay)({
+              call: () =>
+                Ref.get(current).pipe(
+                  Effect.map((personId) => ({
+                    personId,
+                    email: "owner@example.com",
+                    displayName: "Owner",
+                    orgRole: "member",
+                  })),
+                ),
+            }),
+          ),
+        ),
+      );
+      const verified = yield* configured;
+      expect(verified.structuredContent).toMatchObject({ links: [{ privateForOwner: true }] });
+      expect(JSON.stringify(verified.structuredContent)).not.toContain("owner-1");
+      yield* Ref.set(current, "owner-2");
+      expect((yield* configured).structuredContent).toMatchObject({
+        links: [{ privateForOwner: false }],
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(

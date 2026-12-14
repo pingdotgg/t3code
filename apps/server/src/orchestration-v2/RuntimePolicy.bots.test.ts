@@ -17,6 +17,7 @@ import * as Path from "effect/Path";
 
 import * as BotThreads from "../bots/BotThreads.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { AntigravityProviderCapabilitiesV2 } from "./Adapters/AntigravityAdapterV2.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -35,7 +36,12 @@ const botThreadId = ThreadId.make("thread:bot");
 const plainThreadId = ThreadId.make("thread:plain");
 
 const thread = (id: ThreadId) =>
-  ({ id, runtimeMode: "full-access", interactionMode: "default" }) as OrchestrationV2AppThread;
+  ({
+    id,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+  }) as OrchestrationV2AppThread;
 
 /** A bot made since `ownerGateway` existed stores the default. */
 const toolPolicy = {
@@ -134,7 +140,7 @@ it.effect("runs a bot's turn asking before writes, with its policy and instructi
     assert.strictEqual(policy.runtimeMode, "approval-required");
     assert.deepStrictEqual(policy.bot?.toolPolicy, toolPolicy);
     const instructions = policy.bot?.instructions ?? "";
-    assert.include(instructions, "You are Virginia, a personal bot running in T3 Code");
+    assert.include(instructions, "You are Virginia, a personal bot running in TruCode");
     assert.include(instructions, "t3_bot_skill_propose");
     assert.include(
       instructions,
@@ -145,6 +151,89 @@ it.effect("runs a bot's turn asking before writes, with its policy and instructi
     assert.isTrue(instructions.endsWith("## Your standing instructions\n\nAnswer briefly."));
     assert.notInclude(instructions, "## Your brain workspace");
   }).pipe(Effect.provide(layer())),
+);
+
+it.effect(
+  "resolves the signed-in owner for each local turn without carrying their identity into another asker's prompt",
+  () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const relay = Layer.mock(TeamRelay.TeamRelay)({
+        call: (method) =>
+          Effect.sync(() => {
+            assert.strictEqual(method, "teamrelay.whoami");
+            calls++;
+            return {
+              personId: "private-id",
+              email: "owner@example.test",
+              orgRole: "member",
+              displayName: calls === 1 ? "Ari\nLee" : "Sam Lee",
+            };
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const first = (yield* resolve(botThreadId, codex)).bot!.instructions;
+        assert.include(first, "Ari Lee");
+        assert.notInclude(first, "owner@example.test");
+        assert.notInclude(first, "private-id");
+        assert.notInclude(first, "Ari\nLee");
+        const second = (yield* resolve(botThreadId)).bot!.instructions;
+        assert.include(second, "Sam Lee");
+        assert.notInclude(second, "Ari Lee");
+        const visitor = (yield* resolve(botThreadId, claude, "other")).bot!.instructions;
+        assert.include(visitor, "Visitor");
+        assert.notInclude(visitor, "Sam Lee");
+        assert.strictEqual(calls, 2);
+      }).pipe(Effect.provide(layer().pipe(Layer.provide(relay))));
+    }),
+);
+
+it.effect(
+  "does not guess an owner from the stored gateway profile on a failed identity lookup",
+  () =>
+    Effect.gen(function* () {
+      const policy = yield* resolve(botThreadId, codex);
+      assert.include(policy.bot!.instructions, "could not verify");
+      assert.notInclude(policy.bot!.instructions, "old@example.test");
+    }).pipe(
+      Effect.provide(
+        layer(true, false, {
+          gatewayManaged: true,
+          gateway: { ...gateway, ownerEmail: "old@example.test" },
+        }).pipe(
+          Layer.provide(
+            Layer.mock(TeamRelay.TeamRelay)({
+              call: () => Effect.succeed({ displayName: "Unverified" }),
+            }),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.effect("keeps tool and memory fences without onboarding a helper as the parent bot", () =>
+  Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const helper = yield* policy.resolve({
+      thread: {
+        ...thread(botThreadId),
+        lineage: {
+          parentThreadId: plainThreadId,
+          rootThreadId: plainThreadId,
+          relationshipToParent: "subagent",
+        },
+      },
+      modelSelection: { instanceId: claude, model: "model" },
+      messageId: MessageId.make("other"),
+    });
+    assert.strictEqual(helper.bot?.brainPath, "/parent-brain");
+    assert.deepStrictEqual(helper.bot?.toolPolicy, { ...toolPolicy, mcpServers: ["ops"] });
+    assert.include(helper.bot!.instructions, "delegated helper");
+    assert.include(helper.bot!.instructions, "BOT_HARD_NO");
+    assert.notInclude(helper.bot!.instructions, "Virginia");
+    assert.notInclude(helper.bot!.instructions, "/parent-brain");
+    assert.notInclude(helper.bot!.instructions, "Answer briefly.");
+  }).pipe(Effect.provide(layer(true, true, { brainPath: "/parent-brain" }))),
 );
 
 it.effect("runs a bot's turn in the bot's own mode, still through the base policy", () =>
@@ -158,7 +247,7 @@ it.effect("runs a bot's turn in the bot's own mode, still through the base polic
 it.effect("tells a bot with blank instructions who it is, and about routines it may manage", () =>
   Effect.gen(function* () {
     const instructions = (yield* resolve(botThreadId)).bot?.instructions ?? "";
-    assert.include(instructions, "You are a team bot running in T3 Code");
+    assert.include(instructions, "You are a team bot running in TruCode");
     assert.include(instructions, "bot_routines");
     assert.include(instructions, "t3_bot_list, t3_bot_create, t3_bot_message");
     assert.notInclude(instructions, "## Your standing instructions");
@@ -218,7 +307,7 @@ it.effect(
         (yield* resolve(botThreadId).pipe(Effect.provide(layer(true, false, { brainPath })))).bot
           ?.instructions ?? "";
       const order = [
-        "## You are a T3 Code bot",
+        "## You are a TruCode bot",
         "## Your brain workspace",
         "## Your standing instructions",
         "## Your operating manual (AGENTS.md)",

@@ -26,6 +26,7 @@ import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { privateBotBinding, privateEnvironment } from "./privateBotEnvironment.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
@@ -278,7 +279,24 @@ const make = Effect.gen(function* () {
       : newest === undefined
         ? forwardTool(params)
         : readNewestOrRetry(forwardTool, newest, params);
-    return Effect.andThen(requireEnabled, forwarded);
+    if (!scope.capabilities.has("bot")) return Effect.andThen(requireEnabled, forwarded);
+    return Effect.gen(function* () {
+      yield* requireEnabled;
+      // Recheck at dispatch, including after provider and project discovery.
+      // A different sign-in cannot use a stale listing to send work to this machine.
+      const binding = yield* privateBotBinding;
+      if (
+        binding?.environmentId === environmentId &&
+        (yield* privateEnvironment) !== environmentId
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Unable to verify the owner of this private machine. Check your TruSphere sign-in in TruCode.",
+        });
+      }
+      return yield* forwarded;
+    });
   };
 
   /**

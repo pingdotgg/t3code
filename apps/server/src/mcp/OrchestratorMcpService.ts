@@ -1531,6 +1531,7 @@ const make = Effect.gen(function* () {
       .forThread(input.parent.thread.id)
       .pipe(Effect.mapError(botFenceFailure));
     if (bot === undefined) return undefined;
+    if (!bot.enabled) return yield* failure("capability_denied", "This bot is disabled.");
     if (input.parent.thread.lineage.relationshipToParent === "subagent") {
       return yield* failure(
         "capability_denied",
@@ -1550,7 +1551,13 @@ const make = Effect.gen(function* () {
     if (!native && !BotThreads.canRunUnfenced(bot.kind, asker)) {
       return yield* failure("capability_denied", BotThreads.UNFENCED_BOT_REFUSAL);
     }
-    return { botId: bot.botId, asker, runtimeMode: bot.runtimeMode };
+    return {
+      botId: bot.botId,
+      asker,
+      runtimeMode: bot.runtimeMode,
+      brainPath: bot.brainPath,
+      gateway: bot.gateway,
+    };
   });
 
   const recordBotFence = Effect.fn("OrchestratorMcpService.recordBotFence")(function* (input: {
@@ -3192,6 +3199,7 @@ const make = Effect.gen(function* () {
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
+            authStatus: provider.auth.status,
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],
@@ -3216,16 +3224,6 @@ const make = Effect.gen(function* () {
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (
-        environmentId === undefined &&
-        input.target?.projectId !== undefined &&
-        input.target.projectId !== parent.thread.projectId
-      ) {
-        return yield* failure(
-          "invalid_request",
-          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
-        );
-      }
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
         (yield* backgroundSubagentRun(scope, parent.thread.id));
@@ -3255,6 +3253,52 @@ const make = Effect.gen(function* () {
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, false, true);
       }
+      // A personal bot starts in its own brain project. Resolve an explicit destination
+      // only after verifying the original asker, even when the helper runs fenced.
+      const projectId = input.target?.projectId ?? parent.thread.projectId;
+      const crossProject = projectId !== parent.thread.projectId;
+      if (crossProject && scope.thread.subagent) {
+        return yield* failure("capability_denied", "A helper cannot delegate to another project.");
+      }
+      const ownerBot = crossProject
+        ? yield* botDelegation({
+            parent,
+            userMessageId: parentRun.userMessageId,
+            targetInstanceId: null,
+          })
+        : undefined;
+      if (crossProject && ownerBot?.brainPath === undefined) {
+        return yield* failure(
+          "invalid_request",
+          "Only a personal bot working for its owner can delegate into another local project.",
+        );
+      }
+      if (ownerBot?.gateway !== undefined) {
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+        );
+        if (
+          Object.hasOwn(
+            settings.projectSettingsOverrides[projectId]?.mcpServers ?? {},
+            ownerBot.gateway.name,
+          )
+        ) {
+          return yield* failure(
+            "capability_denied",
+            "This project's MCP server conflicts with the bot gateway.",
+          );
+        }
+      }
+      const destination = crossProject ? yield* requireProject(projectId) : undefined;
+      const workspace =
+        destination === undefined
+          ? parent.thread
+          : {
+              ...parent.thread,
+              projectId,
+              branch: null,
+              worktreePath: null,
+            };
       const providers = yield* loadProviders;
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({
@@ -3264,18 +3308,20 @@ const make = Effect.gen(function* () {
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const target = yield* resolveTargetRechecking({
-        parent,
+        parent: { thread: workspace },
         target: input.target,
         providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        cwd: destination?.workspaceRoot ?? (yield* parentWorkspaceCwd(parent)),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
-      const bot = yield* botDelegation({
-        parent,
-        userMessageId: parentRun.userMessageId,
-        targetInstanceId: target.modelSelection.instanceId,
-      });
+      const bot =
+        ownerBot ??
+        (yield* botDelegation({
+          parent,
+          userMessageId: parentRun.userMessageId,
+          targetInstanceId: target.modelSelection.instanceId,
+        }));
       // A bot's helper inherits the bot's own runtimeMode rather than the parent thread's stored mode.
       const runtimeMode = yield* resolveRuntimeMode(
         bot === undefined ? parent.thread.runtimeMode : bot.runtimeMode,
@@ -3290,12 +3336,12 @@ const make = Effect.gen(function* () {
       if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
-        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
+        (yield* threadLaunch.isNonGitProject(projectId))
       ) {
         const repositories = yield* threadLaunch
           .childWorktreeRepositories({
-            projectId: parent.thread.projectId,
-            parentWorktreePath: parent.thread.worktreePath,
+            projectId,
+            parentWorktreePath: workspace.worktreePath,
           })
           .pipe(
             Effect.mapError((error) =>
@@ -3309,14 +3355,14 @@ const make = Effect.gen(function* () {
         // parent's branch where it has it, and `HEAD` leaves it on its default branch.
         workspaceStrategy = {
           type: "worktree",
-          baseRef: parent.thread.branch ?? "HEAD",
+          baseRef: workspace.branch ?? "HEAD",
           ...(repositories === undefined ? {} : { repositories }),
         };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
-        const project = yield* requireProject(parent.thread.projectId);
+        const project = destination ?? (yield* requireProject(projectId));
         const base = yield* gitDriver
           .resolveCommit({
-            cwd: parent.thread.worktreePath ?? project.workspaceRoot,
+            cwd: workspace.worktreePath ?? project.workspaceRoot,
             revision: "HEAD",
           })
           .pipe(
@@ -3327,7 +3373,7 @@ const make = Effect.gen(function* () {
         // Launch preparation creates the worktree from the project root, so a
         // parent checkout in another repository (such as a Git folder inside
         // Scratch) would hand it a commit it cannot find.
-        if (parent.thread.worktreePath !== null) {
+        if (workspace.worktreePath !== null) {
           yield* gitDriver
             .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
             .pipe(
@@ -3341,7 +3387,7 @@ const make = Effect.gen(function* () {
         }
         // Other repositories in the project can only match a branch name, so name the
         // parent's branch when it still points at the parent's commit.
-        const branch = parent.thread.branch;
+        const branch = workspace.branch;
         const branchAtBase =
           branch !== null &&
           (yield* gitDriver
@@ -3370,7 +3416,9 @@ const make = Effect.gen(function* () {
           // receipt-replay exemption, so no separate assert runs here.
           const result = yield* threadManagement
             .dispatch({
-              type: "delegated_task.request",
+              ...(crossProject
+                ? { type: "delegated_task.project.request" as const, projectId }
+                : { type: "delegated_task.request" as const }),
               createdBy: "agent",
               creationSource: "mcp",
               commandId,

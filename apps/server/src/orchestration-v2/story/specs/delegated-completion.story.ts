@@ -1,9 +1,35 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
+
+  it.effect("delivers a project helper's result to the originating bot chat", () => {
+    const parent = Thread.ref("bot-owner");
+    const child = Thread.ref("project-helper");
+    const projectId = ProjectId.make("project:other");
+    return story(
+      Story.runningTurn(parent, "fix the app"),
+      Story.when(Thread.delegate(parent, "fix in the repo", { as: child, projectId })),
+      Story.turnStarts(child, /fix in the repo/),
+      Story.projection(child, (p) => {
+        assert.equal(p.thread.projectId, projectId);
+        assert.isNull(p.thread.worktreePath);
+        assert.isNull(p.thread.branch);
+      }),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "FIX_VERIFIED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /FIX_VERIFIED/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        assert.notEqual(p.thread.projectId, projectId);
+        assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+      }),
+    );
+  });
 
   it.effect(
     "wakes an idle parent when an async delegated child finishes and marks delivery delivered",

@@ -708,7 +708,11 @@ const layerBotsRuntime = BotRuntime.layerBots.pipe(
   Layer.provide(BotWorkspace.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
 );
 
+// Turn identity and sign-in share the relay that holds this environment's account binding.
+const layerTeamRelay = TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive));
+
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(layerTeamRelay),
   Layer.provide(layerBotThreads),
   // Read where present: turn start and session preparation give bot turns their gateway.
   Layer.provide(BotGateway.layerLive),
@@ -1016,6 +1020,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
+    Layer.provide(Layer.merge(ManagedPolicy.layer, layerTeamRelay)),
     Layer.provide(layerBotSkills),
     Layer.provide(BotThreads.layerWithProjections),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
@@ -1072,7 +1077,7 @@ const layerMakeRoutes = Layer.mergeAll(
           Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
           Layer.provide(TeamRelaySocket.layer),
           // Sign-in also binds this server for Kev through TruSphere.
-          Layer.provideMerge(TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive))),
+          Layer.provideMerge(layerTeamRelay),
         ),
       ),
     ),
