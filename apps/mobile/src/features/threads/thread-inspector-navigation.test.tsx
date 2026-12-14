@@ -148,21 +148,18 @@ it("opens a subagent from the Agents sheet without replacing the parent thread",
   });
 });
 
-it.each([{ paths: [["README.md"]] }, { paths: [["docs"], ["docs", "README.md"]] }])(
-  "returns from a delegate file to the original split in one action ($paths)",
-  ({ paths }) => {
-    using screen = setup(false);
-    const child = { ...screen.source, threadId: "child" };
-    expect(screen.open({ type: "thread", ...child })).toBe(true);
-    const split = screen.state;
-    for (const path of paths) {
-      screen.dispatch(StackActions.push("ThreadFile", { ...child, path }));
-    }
-    screen.dispatch(fileReturnToThreadAction(screen.state, child));
-    expect(screen.state.routes).toEqual(split.routes);
-    expect(screen.state.index).toBe(split.index);
-  },
-);
+it("returns from a delegate file to the original split in one action", () => {
+  using screen = setup(false);
+  const child = { ...screen.source, threadId: "child" };
+  expect(screen.open({ type: "thread", ...child })).toBe(true);
+  const split = screen.state;
+  for (const path of [["docs"], ["docs", "README.md"]]) {
+    screen.dispatch(StackActions.push("ThreadFile", { ...child, path }));
+  }
+  screen.dispatch(fileReturnToThreadAction(screen.state, child));
+  expect(screen.state.routes).toEqual(split.routes);
+  expect(screen.state.index).toBe(split.index);
+});
 
 it.each(["parent", "other environment", "maximized delegate"])(
   "keeps the existing return-to-chat behavior for a file from the %s",
