@@ -319,15 +319,25 @@ describe("Spec: Queue and Holds", () => {
     const t1 = Thread.ref("edit-hold");
     return story(
       Story.runningTurn(t1, "active"),
-      Story.when(Thread.queue(t1, "original"), Thread.holdQueued(t1, 0)),
+      Story.when(
+        Thread.queue(t1, "original"),
+        Thread.queue(t1, "behind"),
+        Thread.holdQueued(t1, 0),
+      ),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["completed", "queued"]),
+      Story.runs(t1, ["completed", "queued", "queued"]),
+
+      // A message moved ahead of the one being edited no longer waits for it.
+      Story.when(Thread.reorderQueued(t1, 1, 0)),
+      Story.turnStarts(t1, "behind"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "queued", "completed"]),
 
       Story.when(Thread.editQueued(t1, 0, { text: "edited" })),
       Story.turnStarts(t1, "edited"),
       Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.editHeld)),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["completed", "completed"]),
+      Story.runs(t1, ["completed", "completed", "completed"]),
     );
   });
 

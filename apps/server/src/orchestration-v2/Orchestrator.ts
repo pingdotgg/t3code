@@ -19045,6 +19045,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.type === "queued-run.edit-hold" && !command.held) ||
       command.type === "queued-run.edit" ||
       command.type === "queued-run.cancel" ||
+      // A steer moved ahead of a held one no longer waits for it.
+      command.type === "queued-run.reorder" ||
       // A deferred delivery already walks its target's steers in order.
       (command.type === "queued-message.promote-to-steer" &&
         !command.commandId.startsWith("command:deferred-steer:"))
@@ -19055,6 +19057,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
       // The queue may have reached a message while it was held for editing.
       (command.type === "queued-run.edit-hold" && !command.held) ||
+      // A message moved ahead of one held for editing can start.
+      command.type === "queued-run.reorder" ||
       command.type === "queued-run.edit" ||
       command.type === "queued-message.promote-to-steer" ||
       (command.type === "queued-run.cancel" &&
