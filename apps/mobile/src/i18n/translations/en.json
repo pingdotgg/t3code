@@ -13354,7 +13354,14 @@
   "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
   "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -13876,5 +13883,11 @@
   "a244ed9424fae977": "Reset swipe actions",
   "2e7e31ce49484ffa": ["Opens the thread. Swipe left for ", ["actions"], "."],
   "21b356f469c39669": "Unread",
-  "32f0cde520fa2f89": "Open automation"
+  "32f0cde520fa2f89": "Open automation",
+  "c3b0cbe2d8f3bd88": "Run once if missed",
+  "28802448438c2f76": "Run once if missed",
+  "08be609613f1be70": [
+    " ",
+    "Run once if missed catches up when the environment was off or asleep at that time."
+  ]
 }
