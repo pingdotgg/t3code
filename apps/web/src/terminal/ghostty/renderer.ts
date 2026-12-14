@@ -33,6 +33,7 @@ const UPPER_RIGHT: CellRect = [0.5, 0, 1, 0.5];
 const LOWER_LEFT: CellRect = [0, 0.5, 0.5, 1];
 const LOWER_RIGHT: CellRect = [0.5, 0.5, 1, 1];
 const eighths = [1, 2, 3, 4, 5, 6, 7] as const;
+const DEVICE_PIXEL_EPSILON = 1e-6;
 
 // prettier-ignore
 const POWERLINE_SHAPES: ReadonlyMap<string, PowerlineShape> = new Map<string, PowerlineShape>([
@@ -101,17 +102,22 @@ function drawPowerlineShape(
   if (shape.kind === "rects") {
     // Snap outward to whole device pixels so adjacent blocks overlap instead of leaving a seam.
     // Row edges are already device-pixel aligned, so a block never reaches into the row above,
-    // which a redraw of only its own row would leave behind.
+    // which a redraw of only its own row would leave behind. The epsilon absorbs the float error
+    // of the CSS-to-device round trip, which would otherwise push an aligned edge one pixel out.
     const { a: scaleX, d: scaleY } = context.getTransform();
+    const snapStart = (value: number, scale: number) =>
+      Math.floor(value * scale + DEVICE_PIXEL_EPSILON) / scale;
+    const snapEnd = (value: number, scale: number) =>
+      Math.ceil(value * scale - DEVICE_PIXEL_EPSILON) / scale;
     context.fillStyle = color;
     for (const [x0, y0, x1, y1] of shape.rects) {
-      const rectLeft = Math.floor((left + x0 * width) * scaleX) / scaleX;
-      const rectTop = Math.floor((top + y0 * height) * scaleY) / scaleY;
+      const rectLeft = snapStart(left + x0 * width, scaleX);
+      const rectTop = snapStart(top + y0 * height, scaleY);
       context.fillRect(
         rectLeft,
         rectTop,
-        Math.ceil((left + x1 * width) * scaleX) / scaleX - rectLeft,
-        Math.ceil((top + y1 * height) * scaleY) / scaleY - rectTop,
+        snapEnd(left + x1 * width, scaleX) - rectLeft,
+        snapEnd(top + y1 * height, scaleY) - rectTop,
       );
     }
     return;
