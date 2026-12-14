@@ -19,7 +19,9 @@ import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 
 import { tunnelsEnvironmentLoopback } from "../browser/browserTargetResolver";
 import { m } from "../i18n/messages";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentAtomList } from "./environmentAtomList";
+import { previewEnvironment } from "./preview";
 import { environmentSession } from "./session";
 
 const EMPTY_FORWARDS: ReadonlyArray<DesktopPortForward> = [];
@@ -125,6 +127,25 @@ const NO_LOCALITY = Atom.make<ForwardLocality>("unknown").pipe(
 /** Pass `null` for an environment the desktop doesn't tunnel to; that one never probes. */
 export function useForwardLocality(environmentId: EnvironmentId | null): ForwardLocality {
   return useAtomValue(environmentId === null ? NO_LOCALITY : localityAtom(environmentId));
+}
+
+/**
+ * Whether the environment runs on this machine, asked without the preview tunnel: its port scan
+ * requests a URL that only this machine's loopback serves. A container or a forwarded port
+ * scans its own loopback, so it never reaches it.
+ */
+export async function reachesThisMachineDirectly(environmentId: EnvironmentId): Promise<boolean> {
+  const bridge = previewBridge();
+  if (!bridge) return false;
+  const url = await bridge.openLoopbackBeacon();
+  const release = appAtomRegistry.mount(
+    previewEnvironment.discoveredServers({ environmentId, input: { configuredUrls: [url] } }),
+  );
+  try {
+    return await bridge.loopbackBeaconReached(url);
+  } finally {
+    release();
+  }
 }
 
 export const forwardLocalitiesAtom = environmentAtomList(

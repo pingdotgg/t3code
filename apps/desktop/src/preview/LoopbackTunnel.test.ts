@@ -9,6 +9,7 @@ import { expect, it } from "@effect/vitest";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -16,6 +17,7 @@ import * as Result from "effect/Result";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as LoopbackTunnel from "./LoopbackTunnel.ts";
@@ -612,4 +614,27 @@ it.effect.each([{ case: "the environment reports nothing on the probe port", ref
         expect(yield* refusesConnections(remotePort)).toBe(true);
       }
     }),
+);
+
+const requestLine = (url: string, path: string) =>
+  exchange(
+    Number(new URL(url).port),
+    new TextEncoder().encode(`GET ${path} HTTP/1.1\r\n\r\n`),
+  ).pipe(Effect.map((bytes) => new TextDecoder().decode(new Uint8Array(bytes))));
+
+it.effect("reports a loopback beacon reached only by a request for its own URL", () =>
+  Effect.gen(function* () {
+    const tunnel = yield* makeTunnel(null);
+    const url = yield* tunnel.openBeacon;
+    expect(yield* requestLine(url, "/other")).toMatch(/^HTTP\/1\.1 204 /);
+    expect(yield* requestLine(url, new URL(url).pathname)).toMatch(/^HTTP\/1\.1 204 /);
+    expect(yield* tunnel.beaconReached(url)).toBe(true);
+    expect(yield* refusesConnections(Number(new URL(url).port))).toBe(true);
+
+    const unreached = yield* tunnel.openBeacon;
+    yield* requestLine(unreached, "/other");
+    const answer = yield* tunnel.beaconReached(unreached).pipe(Effect.forkScoped);
+    yield* TestClock.adjust("8 seconds");
+    expect(yield* Fiber.join(answer)).toBe(false);
+  }),
 );
