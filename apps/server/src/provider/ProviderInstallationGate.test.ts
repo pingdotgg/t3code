@@ -69,6 +69,9 @@ it.effect("waits while another server on the machine updates the same installati
     yield* thisServer.setInstallationResolver((instanceId) =>
       Effect.succeed(instanceId === INSTANCE_ID ? NPM_GLOBAL : null),
     );
+    yield* thisServer.execute(INSTANCE_ID, Effect.void);
+    // Mid-install the CLI can resolve as not installed; the gate keeps its last installation.
+    yield* thisServer.setInstallationResolver(() => Effect.succeed(null));
     const installing = yield* Deferred.make<void>();
     const finishInstall = yield* Deferred.make<void>();
     const log: Array<string> = [];

@@ -531,7 +531,9 @@ export const layer = Layer.effect(
           Effect.flatMap((instance) =>
             instance ? instance.snapshot.resolveMaintenance() : Effect.succeed(null),
           ),
-          Effect.map((capabilities) => capabilities?.update?.lockKey ?? null),
+          Effect.map((capabilities) =>
+            capabilities ? ProviderInstallationGate.installingIdentity(capabilities) : null,
+          ),
         ),
       );
     }

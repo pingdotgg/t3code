@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { check, lock } from "proper-lockfile";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -52,6 +53,14 @@ export class ProviderInstallationGate extends Context.Service<
 >()("t3/provider/ProviderInstallationGate") {}
 
 const INSTALLING_STALE_MS = 60_000;
+
+/** One package in one package-manager location; npm and Homebrew lock keys span many packages. */
+export const installingIdentity = (
+  capabilities: Pick<ProviderMaintenanceCapabilities, "provider" | "packageName" | "update">,
+): string | null =>
+  capabilities.update
+    ? `${capabilities.update.lockKey}\0${capabilities.packageName ?? capabilities.provider}`
+    : null;
 
 export const fileInstallingMarker = (directory: string): InstallingMarker => {
   const file = (installation: string) =>
@@ -102,6 +111,8 @@ export const make = (marker: InstallingMarker) => {
       gates.set(instanceId, gate);
       return gate;
     });
+  // A CLI being replaced can briefly resolve as not installed, so an instance keeps its last one.
+  const knownInstallations = new Map<ProviderInstanceId, string>();
   let resolveInstallation = (_instanceId: ProviderInstanceId): Effect.Effect<string | null> =>
     Effect.succeed(null);
 
@@ -110,7 +121,9 @@ export const make = (marker: InstallingMarker) => {
     effect: Effect.Effect<A, E, R>,
   ) {
     // Waited for before taking a permit, so this server's own update can still drain its work.
-    const installation = yield* resolveInstallation(instanceId);
+    const resolved = yield* resolveInstallation(instanceId);
+    if (resolved !== null) knownInstallations.set(instanceId, resolved);
+    const installation = resolved ?? knownInstallations.get(instanceId) ?? null;
     if (installation !== null) {
       yield* marker.isInstalling(installation).pipe(
         Effect.repeat({
