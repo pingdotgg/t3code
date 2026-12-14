@@ -165,9 +165,10 @@ export function PullRequestRowAuthor({
 export function PullRequestRowBranches({ head, base }: { head: string; base: string }) {
   return (
     <span className="flex min-w-0 items-center gap-1 font-mono">
-      <MiddleTruncate value={head} />
-      <span className="shrink-0">→</span>
-      <MiddleTruncate value={base} className="max-w-[45%] shrink-0" />
+      {/* Cap-aligned so the mono branches sit on the sans author's baseline. */}
+      <MiddleTruncate value={head} variant="cap-aligned" />
+      <span className="shrink-0 [text-box:trim-both_cap_alphabetic]">→</span>
+      <MiddleTruncate value={base} variant="cap-aligned" className="max-w-[45%] shrink-0" />
     </span>
   );
 }
