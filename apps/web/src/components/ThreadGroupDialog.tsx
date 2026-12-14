@@ -1,22 +1,22 @@
+import { useAtomValue } from "@effect/atom-react";
 import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { listedThreadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  createListedThreadGroupsCache,
+  listedThreadGroups,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
-import {
-  readEnvironmentThreadGroupsEnabled,
-  readThreadShells,
-  useThreadShells,
-  useDelegatedUnderParent,
-} from "../state/entities";
-import { threadEnvironment } from "../state/threads";
+import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
+import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
@@ -112,20 +112,45 @@ export function useSetThreadGroups() {
   };
 }
 
+const EMPTY_THREAD_GROUPS_ATOM = Atom.make<ReadonlyArray<ThreadGroup>>(Object.freeze([]));
+const ZERO_MEMBER_COUNT_ATOM = Atom.make(0);
+
+const readListedThreadGroups = createListedThreadGroupsCache();
+const listedThreadGroupsAtom = Atom.make((get) =>
+  readListedThreadGroups(
+    filterVisibleThreadListThreads(get(environmentThreadShells.threadShellsAtom), {
+      delegatedUnderParent: get(environmentThreadShells.delegatedUnderParentAtom),
+    }),
+  ),
+);
+
+const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
+  Atom.make(
+    (get) =>
+      filterVisibleThreadListThreads(get(environmentThreadShells.threadShellsAtom), {
+        delegatedUnderParent: get(environmentThreadShells.delegatedUnderParentAtom),
+      }).filter((thread) => thread.group?.id === groupId).length,
+  ).pipe(Atom.setIdleTTL(5 * 60_000)),
+);
+
 function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
   const gt = useGT();
-  const shells = useThreadShells();
-  const all = filterVisibleThreadListThreads(shells, {
-    delegatedUnderParent: useDelegatedUnderParent(),
-  });
-  const groups = listedThreadGroups(all);
+  const groups = useAtomValue(
+    request.kind === "add" ? listedThreadGroupsAtom : EMPTY_THREAD_GROUPS_ATOM,
+  );
+  const memberCount = useAtomValue(
+    request.kind === "rename"
+      ? visibleGroupMemberCountAtom(request.group.id)
+      : ZERO_MEMBER_COUNT_ATOM,
+  );
   const [name, setName] = useState(request.kind === "rename" ? request.group.name : "");
   // The heading may miss the icon when a filter hides the member that holds it.
-  const [icon, setIcon] = useState<ThreadGroup["icon"] | null>(
+  const [icon, setIcon] = useState<ThreadGroup["icon"] | null>(() =>
     request.kind === "rename"
       ? (request.group.icon ??
-          shells.find((thread) => thread.group?.id === request.group.id && thread.group.icon)?.group
-            ?.icon)
+        readThreadShells().find(
+          (thread) => thread.group?.id === request.group.id && thread.group.icon,
+        )?.group?.icon)
       : undefined,
   );
   const [busy, setBusy] = useState(false);
@@ -143,7 +168,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     const targets =
       request.kind === "add"
         ? request.threads
-        : shells.filter((thread) => thread.group?.id === request.group.id);
+        : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
     await setGroups(targets.map((thread) => ({ thread, group: target })));
     close();
   };
@@ -201,7 +226,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                   fallbackName={request.group.name}
                   icon={icon}
                   onIconChange={setIcon}
-                  count={all.filter((thread) => thread.group?.id === request.group.id).length}
+                  count={memberCount}
                 />
               </Suspense>
             ) : removing ? null : (
