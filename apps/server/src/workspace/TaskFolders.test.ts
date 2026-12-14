@@ -1561,3 +1561,68 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       }),
     ),
 );
+
+it.live("drops only the repositories the project no longer has when a thread resumes", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, run, repository } = yield* fixture;
+      const project = yield* repository("phoenix");
+      const api = yield* repository("phoenix/api");
+      const recloned = yield* repository("phoenix/deps/heroicons");
+      const listed = yield* repository("phoenix/deps/listed");
+      const deleted = yield* repository("phoenix/deps/deleted");
+      state.workspaceRoot = project;
+      const { taskFolder } = yield* create("feature");
+      assert.lengthOf(taskFolder.repositories, 4);
+      const checkout = (name: string) => path.join(taskFolder.projectPath, "deps", name);
+      // `mix deps.get` puts its own clone where the worktree was, in a project that has since
+      // become one whose `deps` discovery skips.
+      for (const [source, name] of [
+        [recloned, "heroicons"],
+        [listed, "listed"],
+      ] as const) {
+        yield* fileSystem.remove(checkout(name), { recursive: true });
+        yield* run(taskFolder.projectPath, "clone", "-q", "--local", source, checkout(name));
+      }
+      yield* fileSystem.writeFileString(path.join(project, "mix.exs"), "");
+      yield* fileSystem.writeFileString(
+        path.join(project, "team.code-workspace"),
+        JSON.stringify({ folders: [{ path: "deps/listed" }] }),
+      );
+      // Its worktree stays behind, linked to a repository that is no longer there.
+      yield* fileSystem.remove(deleted, { recursive: true });
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const restore = Effect.suspend(() =>
+        taskFolders.find(taskFolder.root).pipe(
+          Effect.flatMap((current) =>
+            taskFolders.restore({
+              taskFolder: current!,
+              branch: "feature",
+              projectCommands: "permitted",
+              recreate: () => Effect.die("nothing can be recreated"),
+            }),
+          ),
+        ),
+      );
+      const recorded = taskFolders
+        .find(taskFolder.root)
+        .pipe(Effect.map((current) => current?.repositories.map((entry) => entry.repositoryPath)));
+
+      // The workspace file still lists it, so the project has it and the clone is refused.
+      assert.equal(
+        (yield* Effect.flip(restore)).message,
+        "The deps/listed folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
+      );
+      assert.deepEqual(yield* recorded, [api, listed]);
+
+      yield* fileSystem.writeFileString(
+        path.join(project, "t3.json"),
+        JSON.stringify({ ignoreRepositories: ["deps"] }),
+      );
+      yield* restore;
+      assert.deepEqual(yield* recorded, [api]);
+      assert.equal(yield* run(checkout("listed"), "rev-parse", "--git-dir"), ".git");
+      assert.isTrue(yield* fileSystem.exists(path.join(checkout("deleted"), "README.md")));
+    }),
+  ),
+);
