@@ -99,7 +99,10 @@ const CODEX_ACCESS_REQUIREMENT_REJECTION =
 const CODEX_PERMISSION_PROFILE_REJECTION =
   /managed requirements do not allow `(:?[A-Za-z][\w-]{0,63})`/u;
 
-const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
+const PROVIDER_FAILURE_REASONS: Record<
+  Exclude<ProviderAdapterFailureReason, "history_injection_failed">,
+  string
+> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
 };
@@ -116,6 +119,7 @@ function curatedCauseMessages(cause: unknown): {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
   let reason: string | undefined;
+  let historyInjectionFailed = false;
   const categoryMessage = () => {
     if (category === undefined) return undefined;
     return reason
@@ -228,12 +232,17 @@ function curatedCauseMessages(cause: unknown): {
           };
         case "ProviderAdapterProtocolError": {
           const typedReason = (cause as Record<string, unknown>).reason;
+          if (typedReason === "history_injection_failed") {
+            // Only use this stage-specific message when no nested failure gives better guidance.
+            historyInjectionFailed = true;
+            break;
+          }
           if (
             category !== undefined &&
             typeof typedReason === "string" &&
             Object.hasOwn(PROVIDER_FAILURE_REASONS, typedReason)
           ) {
-            reason ??= PROVIDER_FAILURE_REASONS[typedReason as ProviderAdapterFailureReason];
+            reason ??= PROVIDER_FAILURE_REASONS[typedReason as keyof typeof PROVIDER_FAILURE_REASONS];
           }
           break;
         }
@@ -247,7 +256,12 @@ function curatedCauseMessages(cause: unknown): {
       break;
     }
   }
-  return { known: undefined, category: categoryMessage() };
+  return {
+    known: historyInjectionFailed
+      ? "T3 could not confirm that conversation history reached the provider."
+      : undefined,
+    category: categoryMessage(),
+  };
 }
 
 // Only the structured status; stderr and the spawner cause can carry provider output.

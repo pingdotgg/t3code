@@ -27,6 +27,34 @@ import {
 import * as IdAllocator from "./IdAllocator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
+it("explains a failed history transfer without exposing provider output", () => {
+  const cause = new ProviderAdapter.ProviderAdapterProtocolError({
+    driver: "codex",
+    detail: "Failed to inject historical context",
+    reason: "history_injection_failed",
+    cause: Error("read-only database at /private/provider.db"),
+  });
+  const wrapped = { _tag: "ProviderAdapterTurnStartError", cause };
+  const expected = "T3 could not confirm that conversation history reached the provider.";
+
+  assert.equal(knownProviderFailureMessage(wrapped), expected);
+  assert.equal(makeProviderFailure({ cause: wrapped }).message, expected);
+});
+
+it("preserves specific provider guidance from a failed history transfer's cause", () => {
+  const guidance = "Codex app-server stopped responding. Check the provider process.";
+  const cause = new ProviderAdapter.ProviderAdapterProtocolError({
+    driver: "codex",
+    detail: "Failed to inject historical context",
+    reason: "history_injection_failed",
+    cause: { _tag: "CodexAppServerUnresponsiveError", message: guidance },
+  });
+  const wrapped = { _tag: "ProviderAdapterTurnStartError", cause };
+
+  assert.equal(knownProviderFailureMessage(wrapped), guidance);
+  assert.equal(makeProviderFailure({ cause: wrapped }).message, guidance);
+});
+
 it("redacts credentials and URL secrets from provider failures", () => {
   const failure = makeProviderFailure({
     message:

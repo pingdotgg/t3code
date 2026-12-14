@@ -1429,6 +1429,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
           assert.equal(injection._tag, "Failure");
           if (injection._tag === "Failure") {
             assert.equal(injection.failure._tag, "ProviderAdapterProtocolError");
+            assert.propertyVal(injection.failure, "reason", "history_injection_failed");
             assert.propertyVal(injection.failure.cause, "code", -32602);
             assert.notProperty(injection.failure, "payload");
           }

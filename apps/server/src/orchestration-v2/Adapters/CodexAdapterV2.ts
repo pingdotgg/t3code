@@ -9688,6 +9688,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CODEX_PROVIDER,
                   detail: "Failed to inject historical context",
+                  reason: "history_injection_failed",
                   cause,
                 }),
             ),
