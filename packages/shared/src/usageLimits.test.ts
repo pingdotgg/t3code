@@ -1525,7 +1525,7 @@ describe("provider-bound HTTP quota accounts", () => {
     });
   });
 
-  it("excludes an account promoted on one environment from a shared remote HTTP fallback source", () => {
+  it("keeps the freshest shared remote HTTP snapshot and merges same-login native and HTTP fallback rows across environments", () => {
     const copilot = provider({
       instanceId: ProviderInstanceId.make("acpRegistry_github_copilot"),
       driver: ProviderDriverKind.make("acpRegistry"),
@@ -1533,7 +1533,7 @@ describe("provider-bound HTTP quota accounts", () => {
       iconUrl: copilotIcon,
       usageLimits: undefined,
     });
-    const sharedSource = (at: string) => ({
+    const sharedSource = (at: string, usedPercent: number) => ({
       id: UsageLimitSourceId.make("gateway"),
       kind: "http" as const,
       label: "Gateway",
@@ -1545,16 +1545,16 @@ describe("provider-bound HTTP quota accounts", () => {
           id: "copilot-business",
           label: "Business",
           providerInstanceId: copilot.instanceId,
-          windows: [window],
+          windows: [{ ...window, usedPercent }],
         },
       ],
     });
-    const presentations = new Map([
+    const sharedPresentations = new Map([
       [
         EnvironmentId.make("env-a"),
         {
           entry: { target: { label: "Laptop" } },
-          serverConfig: { providers: [copilot], usageLimitSources: [sharedSource(checkedAt)] },
+          serverConfig: { providers: [copilot], usageLimitSources: [sharedSource(checkedAt, 40)] },
         },
       ],
       [
@@ -1563,12 +1563,67 @@ describe("provider-bound HTTP quota accounts", () => {
           entry: { target: { label: "Desktop" } },
           serverConfig: {
             providers: [],
-            usageLimitSources: [sharedSource("2026-09-03T11:30:00.000Z")],
+            usageLimitSources: [sharedSource("2026-09-03T11:30:00.000Z", 65)],
           },
         },
       ],
     ]);
-    expect(collectLimitAccounts(presentations)).toHaveLength(1);
-    expect(collectHttpQuotaSources(presentations)).toEqual([]);
+    const sharedAccounts = collectLimitAccounts(sharedPresentations);
+    expect(sharedAccounts).toHaveLength(1);
+    expect(sharedAccounts[0]?.limits.windows[0]?.usedPercent).toBe(65);
+    expect(collectHttpQuotaSources(sharedPresentations)).toEqual([]);
+
+    const cursorNative = provider({
+      instanceId: ProviderInstanceId.make("cursor"),
+      driver: ProviderDriverKind.make("cursor"),
+      auth: { status: "authenticated", email: "dev@example.com" },
+      usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 30 }] },
+    });
+    const cursorFallback = provider({
+      instanceId: ProviderInstanceId.make("cursor"),
+      driver: ProviderDriverKind.make("cursor"),
+      auth: { status: "authenticated", email: "dev@example.com" },
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+    });
+    const mergedAccounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          {
+            entry: { target: { label: "Laptop" } },
+            serverConfig: { providers: [cursorNative], usageLimitSources: [] },
+          },
+        ],
+        [
+          EnvironmentId.make("env-b"),
+          {
+            entry: { target: { label: "Desktop" } },
+            serverConfig: {
+              providers: [cursorFallback],
+              usageLimitSources: [
+                {
+                  id: UsageLimitSourceId.make("corp-usage"),
+                  kind: "http" as const,
+                  label: "Corporate Usage",
+                  checkedAt: "2026-09-03T11:30:00.000Z",
+                  accounts: [],
+                  quotaAccounts: [
+                    {
+                      id: "cursor-team",
+                      label: "Team",
+                      providerInstanceId: cursorFallback.instanceId,
+                      windows: [{ ...window, usedPercent: 55 }],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      ]),
+    );
+    expect(mergedAccounts).toHaveLength(1);
+    expect(mergedAccounts[0]?.environments).toHaveLength(2);
+    expect(mergedAccounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 });
