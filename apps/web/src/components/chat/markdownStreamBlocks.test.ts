@@ -45,6 +45,10 @@ describe("splitMarkdownBlocks", () => {
     "a ` b\nUse `<details>` x\n\nbody</details>",
     "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
     '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
+    "See [foo\n\nbar]: https://example.com\n\nnext",
+    "Hello\n\n1. item\n\nNext",
+    "# One\n\n## Two\n\n### Three\n\nParagraph",
+    "a\n\nb\n\n`<div>` ok\n\nc",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
