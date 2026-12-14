@@ -230,6 +230,7 @@ function ProviderAccount({
     );
   }
   function field(name: string, label: string, secret: boolean) {
+    const claudeCode = provider.driver === CLAUDE_DRIVER && name === "callback";
     return (
       <TextInput
         accessibilityLabel={label}
@@ -237,6 +238,9 @@ function ProviderAccount({
         placeholderTextColorClassName="accent-foreground-muted"
         placeholder={label}
         secureTextEntry={secret}
+        autoComplete={claudeCode ? "off" : undefined}
+        textContentType={claudeCode ? "none" : undefined}
+        importantForAutofill={claudeCode ? "no" : undefined}
         autoCapitalize="none"
         autoCorrect={false}
         editable={!disabled}
@@ -503,7 +507,9 @@ function ProviderAccount({
           ) : null}
           {showCallback ? (
             <>
-              {field("callback", gt`Final localhost URL`, false)}
+              {provider.driver === CLAUDE_DRIVER
+                ? field("callback", gt`Paste the code`, true)
+                : field("callback", gt`Final localhost URL`, false)}
               <SettingsActionRow
                 icon="arrow.right"
                 label={gt`Continue`}

@@ -28,7 +28,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { promptSecret, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
@@ -197,6 +197,16 @@ function ProviderAccount(props: {
       }),
     );
   };
+  const complete = (callbackUrl: string | undefined) => {
+    const flowId = state?.flowId;
+    if (!flowId || !callbackUrl?.trim()) return;
+    void run(() =>
+      runAtomCommand(appAtomRegistry, serverEnvironment.completeProviderAuth, {
+        environmentId,
+        input: { instanceId, flowId, callbackUrl },
+      }),
+    );
+  };
   const start = (methodId?: string) =>
     void run(() =>
       runAtomCommand(
@@ -325,7 +335,20 @@ function ProviderAccount(props: {
           />
         </>
       ) : null}
-      {showCallback ? (
+      {showCallback && provider.driver === CLAUDE_DRIVER ? (
+        <ActionRow
+          icon="key"
+          title={m(msg("Paste the code"))}
+          disabled={disabled}
+          onPress={() =>
+            void promptSecret({
+              title: name,
+              placeholder: m(msg("Paste the code")),
+              confirmText: m(msg("Continue")),
+            }).then(complete)
+          }
+        />
+      ) : showCallback ? (
         <>
           <FieldRow
             key={`${draftId}:callback`}
@@ -337,17 +360,7 @@ function ProviderAccount(props: {
             icon="arrow.right"
             title={m(msg("Continue"))}
             disabled={disabled || !fields.callback?.trim()}
-            onPress={() => {
-              const flowId = state?.flowId;
-              const callbackUrl = fields.callback;
-              if (!flowId || callbackUrl === undefined) return;
-              void run(() =>
-                runAtomCommand(appAtomRegistry, serverEnvironment.completeProviderAuth, {
-                  environmentId,
-                  input: { instanceId, flowId, callbackUrl },
-                }),
-              );
-            }}
+            onPress={() => complete(fields.callback)}
           />
         </>
       ) : null}
