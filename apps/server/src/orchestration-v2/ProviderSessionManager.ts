@@ -54,7 +54,7 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
-import * as ViewedImageSnapshot from "../assets/ViewedImageSnapshot.ts";
+import { snapshotViewedImage } from "../assets/ViewedImageSnapshot.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -558,7 +558,8 @@ export const layerWithOptions = (
       >(new Map());
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-      const viewedImageSnapshot = yield* ViewedImageSnapshot.ViewedImageSnapshot;
+      const snapshotScope = yield* Effect.scope;
+      const snapshotContext = yield* Effect.context<FileSystem.FileSystem>();
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
@@ -3397,10 +3398,21 @@ export const layerWithOptions = (
                     event.turnItem.viewedImagePath !== undefined &&
                     (yield* Ref.get(entry.eventSubscribers)).size > 0
                   ) {
-                    yield* viewedImageSnapshot.snapshot(
-                      event.turnItem.threadId,
-                      event.turnItem.viewedImagePath,
-                    );
+                    const threadId = event.turnItem.threadId;
+                    yield* snapshotViewedImage({
+                      threadId,
+                      viewedImagePath: event.turnItem.viewedImagePath,
+                      scope: snapshotScope,
+                      resolveWorkspaceRoot: Effect.gen(function* () {
+                        const thread = yield* projectionStore.findThread(threadId);
+                        if (thread === null) return undefined;
+                        if (thread.worktreePath !== null) return thread.worktreePath;
+                        if (Option.isNone(projectService)) return undefined;
+                        return Option.getOrUndefined(
+                          yield* projectService.value.getById(thread.projectId),
+                        )?.workspaceRoot;
+                      }).pipe(Effect.orElseSucceed(() => undefined)),
+                    }).pipe(Effect.provideContext(snapshotContext));
                   }
                   if (
                     event.type === "provider_thread.updated" &&

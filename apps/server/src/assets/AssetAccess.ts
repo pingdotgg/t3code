@@ -50,13 +50,9 @@ import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
+import { viewedImageSnapshotPath } from "./ViewedImageSnapshot.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
-import {
-  createDeterministicAttachmentId,
-  parseAttachmentFileExtension,
-  resolveAttachmentPathById,
-  toSafeThreadAttachmentSegment,
-} from "../attachmentStore.ts";
+import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -435,16 +431,13 @@ const readImageDimensionsFromHeader = (filePath: string) =>
     Effect.orElseSucceed((): ImageDimensions | null => null),
   );
 
-const expandMediaFilePath = Effect.fn("AssetAccess.expandMediaFilePath")(function* (
-  rawPath: string,
-) {
-  return expandHomePath(yield* toHostDrivePath(rawPath), yield* HostProcess.HomeDirectory);
-});
-
-const resolveGuardedCanonicalFile = Effect.fn("AssetAccess.resolveGuardedCanonicalFile")(
+const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
   function* (input: {
     readonly requestedPath: string;
+    readonly expectedCanonicalPath?: string;
     readonly workspaceRoot: string | undefined;
+    readonly resource: AssetResource;
+    readonly expiresAt: number;
   }) {
     const path = yield* Path.Path;
     // Resolving a network path makes Windows sign in to its host with the
@@ -457,74 +450,12 @@ const resolveGuardedCanonicalFile = Effect.fn("AssetAccess.resolveGuardedCanonic
       (input.workspaceRoot === undefined ||
         !isWithinRoot(path, requestedPath, path.resolve(input.workspaceRoot)))
     ) {
-      return null;
+      return yield* new AssetWorkspaceAssetNotFoundError({
+        resource: input.resource,
+        checkedPath: input.requestedPath,
+      });
     }
-    return yield* resolveCanonicalFile(requestedPath);
-  },
-);
-
-const VIEWED_IMAGES_SUBDIR = "viewed-images";
-
-export function viewedImageThreadDir(attachmentsDir: string, threadId: string): string | null {
-  const segment = toSafeThreadAttachmentSegment(threadId);
-  return segment === null ? null : `${attachmentsDir}/${VIEWED_IMAGES_SUBDIR}/${segment}`;
-}
-
-export function viewedImageSnapshotPath(input: {
-  readonly attachmentsDir: string;
-  readonly threadId: string;
-  readonly requestedPath: string;
-  readonly platform: string;
-  readonly path: Path.Path;
-}): string | null {
-  const dir = viewedImageThreadDir(input.attachmentsDir, input.threadId);
-  const resolved = input.path.resolve(input.requestedPath);
-  if (
-    dir === null ||
-    !hostPreviewMimeTypeFromExtension(input.path.extname(resolved))?.startsWith("image/")
-  ) {
-    return null;
-  }
-  const key = input.platform === "win32" ? resolved.toLowerCase() : resolved;
-  const fileId = createDeterministicAttachmentId(input.threadId, `viewed-image:${key}`);
-  return fileId === null ? null : input.path.join(dir, fileId, input.path.basename(resolved));
-}
-
-export const resolveCanonicalMediaFilePath = Effect.fn("AssetAccess.resolveCanonicalMediaFilePath")(
-  function* <E = never, R = never>(
-    rawPath: string,
-    resolveWorkspaceRoot: Effect.Effect<string | undefined, E, R>,
-  ) {
-    const path = yield* Path.Path;
-    let requestedPath = yield* expandMediaFilePath(rawPath);
-    const relative = !path.isAbsolute(requestedPath);
-    let workspaceRoot: string | undefined;
-    if (relative || isNetworkPath(requestedPath)) {
-      const root = (yield* resolveWorkspaceRoot)?.trim();
-      if (root) workspaceRoot = path.resolve(yield* expandMediaFilePath(root));
-    }
-    if (relative) {
-      if (!workspaceRoot) return null;
-      requestedPath = path.resolve(workspaceRoot, requestedPath);
-    }
-    const canonicalFile = yield* resolveGuardedCanonicalFile({ requestedPath, workspaceRoot });
-    return canonicalFile === null ? null : { requestedPath, canonicalFile };
-  },
-);
-
-const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
-  function* (input: {
-    readonly requestedPath: string;
-    readonly expectedCanonicalPath?: string;
-    readonly workspaceRoot: string | undefined;
-    readonly resource: AssetResource;
-    readonly expiresAt: number;
-  }) {
-    const path = yield* Path.Path;
-    const canonicalFile = yield* resolveGuardedCanonicalFile({
-      requestedPath: input.requestedPath,
-      workspaceRoot: input.workspaceRoot,
-    }).pipe(
+    const canonicalFile = yield* resolveCanonicalFile(requestedPath).pipe(
       Effect.mapError(
         (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
       ),
@@ -732,7 +663,10 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
   switch (input.resource._tag) {
     case "media-file": {
-      let requestedPath = yield* expandMediaFilePath(input.resource.path);
+      let requestedPath = expandHomePath(
+        yield* toHostDrivePath(input.resource.path),
+        yield* HostProcess.HomeDirectory,
+      );
       if (!path.isAbsolute(requestedPath)) {
         if (!input.workspaceRoot) {
           return yield* new AssetWorkspaceContextNotFoundError({ resource: input.resource });
