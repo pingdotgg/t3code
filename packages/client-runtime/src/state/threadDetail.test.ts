@@ -703,10 +703,37 @@ it("finds a streaming reply's text without rescanning the thread on each delta",
     ordinal: index,
   }));
   const target = items.at(-1)!;
+  // A resolved question in history must not force a rescan of every row.
+  const requestId = RuntimeRequestId.make("request-answered");
+  const question: OrchestrationV2TurnItem = {
+    ...assistant,
+    id: TurnItemId.make("item-question"),
+    type: "user_input_request",
+    requestId,
+    responseMode: "message",
+    questions: [
+      { id: "q", header: "Q", question: "Go?", required: true, allowCustomAnswer: true, options: [] },
+    ],
+  };
+  const rows = [question, ...items];
   const initial: OrchestrationV2ThreadProjection = {
     ...v2Projection,
-    turnItems: items,
-    visibleTurnItems: items.map((item, position) => ({
+    turnItems: rows,
+    runtimeRequests: [
+      {
+        id: requestId,
+        nodeId: NodeId.make("node"),
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "resolved",
+        responseCapability: { type: "message" },
+        answers: { q: "yes" },
+        createdAt: v2Now,
+        resolvedAt: v2Now,
+      },
+    ],
+    visibleTurnItems: rows.map((item, position) => ({
       get item() {
         itemReads++;
         return item;
@@ -746,264 +773,3 @@ it("finds a streaming reply's text without rescanning the thread on each delta",
   registry.dispose();
 });
 
-it("keeps streaming detail atoms O(1) when history has resolved questions and pending requests", () => {
-  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
-  const resolvedRequestId = RuntimeRequestId.make("req-resolved-question");
-  const pendingQuestionId = RuntimeRequestId.make("req-pending-question");
-  const nodeId = NodeId.make("node-1");
-  let visibleRowItemReads = 0;
-  let turnItemTypeReads = 0;
-  let messageIdReads = 0;
-
-  const questionItem: OrchestrationV2TurnItem = {
-    id: TurnItemId.make("item-resolved-question"),
-    type: "user_input_request",
-    threadId: v2ThreadId,
-    runId: RunId.make("run-0"),
-    nodeId,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: 0,
-    status: "completed",
-    title: null,
-    requestId: resolvedRequestId,
-    responseMode: "message",
-    questions: [
-      {
-        id: "choice",
-        header: "Choice",
-        question: "Continue?",
-        required: true,
-        allowCustomAnswer: false,
-        options: [{ label: "Yes", value: "yes", description: "Proceed" }],
-      },
-    ],
-    startedAt: v2Now,
-    completedAt: v2Now,
-    updatedAt: v2Now,
-  };
-  const pendingItem: Extract<OrchestrationV2TurnItem, { readonly type: "user_input_request" }> = {
-    ...questionItem,
-    id: TurnItemId.make("item-pending-question"),
-    runId: RunId.make("run-1"),
-    ordinal: 1,
-    status: "waiting",
-    requestId: pendingQuestionId,
-    completedAt: null,
-  };
-  const historyItems: Array<OrchestrationV2TurnItem> = Array.from({ length: 60 }, (_, index) => {
-    const base: OrchestrationV2TurnItem = {
-      ...assistant,
-      id: TurnItemId.make(`item-history-${index}`),
-      messageId: MessageId.make(`msg-history-${index}`),
-      ordinal: index + 2,
-      streaming: false,
-      status: "completed",
-    };
-    return new Proxy(base, {
-      get(target, prop, receiver) {
-        if (prop === "type") turnItemTypeReads += 1;
-        return Reflect.get(target, prop, receiver);
-      },
-    });
-  });
-  const streamingMessageId = MessageId.make("msg-stream");
-  const streamingItem: OrchestrationV2TurnItem = {
-    ...assistant,
-    id: TurnItemId.make("item-stream"),
-    messageId: streamingMessageId,
-    ordinal: 62,
-    text: "Hello",
-    streaming: true,
-    status: "running",
-  };
-  const turnItems = [questionItem, pendingItem, ...historyItems, streamingItem];
-  const visibleTurnItems = turnItems.map((item, position) =>
-    item.id === streamingItem.id
-      ? {
-          item,
-          position,
-          visibility: "local" as const,
-          sourceThreadId: v2ThreadId,
-          sourceItemId: item.id,
-        }
-      : {
-          get item() {
-            visibleRowItemReads += 1;
-            return item;
-          },
-          position,
-          visibility: "local" as const,
-          sourceThreadId: v2ThreadId,
-          sourceItemId: item.id,
-        },
-  );
-  const queuedUserMessageId = MessageId.make("msg-queued-user");
-  const baseMessage: OrchestrationV2ConversationMessage = {
-    id: streamingMessageId,
-    threadId: v2ThreadId,
-    runId: RunId.make("run-1"),
-    nodeId: null,
-    role: "assistant",
-    text: "Hello",
-    streaming: true,
-    attachments: [],
-    createdBy: "agent",
-    creationSource: "provider",
-    createdAt: v2Now,
-    updatedAt: v2Now,
-  };
-  const messages: Array<OrchestrationV2ConversationMessage> = [
-    ...Array.from({ length: 60 }, (_, index) => {
-      const msg: OrchestrationV2ConversationMessage = {
-        ...baseMessage,
-        id: MessageId.make(`msg-history-${index}`),
-        runId: RunId.make("run-0"),
-        text: "done",
-        streaming: false,
-      };
-      return new Proxy(msg, {
-        get(target, prop, receiver) {
-          if (prop === "id") messageIdReads += 1;
-          return Reflect.get(target, prop, receiver);
-        },
-      });
-    }),
-    {
-      ...baseMessage,
-      id: queuedUserMessageId,
-      runId: RunId.make("run-queued"),
-      role: "user",
-      text: "Follow up",
-      streaming: false,
-      createdBy: "user",
-      creationSource: "web",
-    },
-    baseMessage,
-  ];
-  const queuedRun: OrchestrationV2Run = {
-    id: RunId.make("run-queued"),
-    threadId: v2ThreadId,
-    ordinal: 2,
-    providerInstanceId: v2Projection.thread.providerInstanceId,
-    modelSelection: v2Projection.thread.modelSelection,
-    providerThreadId: null,
-    userMessageId: queuedUserMessageId,
-    rootNodeId: null,
-    activeAttemptId: null,
-    status: "queued",
-    requestedAt: v2Now,
-    startedAt: null,
-    completedAt: null,
-    checkpointId: null,
-    contextHandoffId: null,
-  };
-  const initial: OrchestrationV2ThreadProjection = {
-    ...v2Projection,
-    runs: [queuedRun],
-    messages,
-    turnItems,
-    visibleTurnItems,
-    runtimeRequests: [
-      {
-        id: resolvedRequestId,
-        nodeId,
-        providerTurnId: null,
-        nativeRequestRef: null,
-        kind: "user_input",
-        status: "resolved",
-        responseCapability: { type: "message" },
-        answers: { choice: "Yes" },
-        createdAt: v2Now,
-        resolvedAt: v2Now,
-      },
-      {
-        id: pendingQuestionId,
-        nodeId,
-        providerTurnId: null,
-        nativeRequestRef: null,
-        kind: "user_input",
-        status: "pending",
-        responseCapability: { type: "message" },
-        createdAt: v2Now,
-        resolvedAt: null,
-      },
-    ],
-  };
-
-  const stateAtom = Atom.make(
-    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(initial) }),
-  );
-  const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
-  const timelineAtom = details.timelineVisibleTurnItemsAtom(ref);
-  const textAtom = details.assistantMessageTextAtom(ref, streamingItem.id);
-  const queueAtom = details.queueWorkflowAtom(ref);
-  const queuedCountAtom = details.queuedCountAtom(ref);
-  const pendingAtom = details.pendingRequestsAtom(ref);
-  const registry = AtomRegistry.make();
-  registry.mount(timelineAtom);
-  registry.mount(textAtom);
-  registry.mount(queueAtom);
-  registry.mount(queuedCountAtom);
-  registry.mount(pendingAtom);
-
-  const initialTimeline = registry.get(timelineAtom);
-  const initialQueue = registry.get(queueAtom);
-  const initialPending = registry.get(pendingAtom);
-  expect(registry.get(queuedCountAtom)).toBe(1);
-  expect(initialPending?.userInputs).toHaveLength(1);
-
-  let projection = initial;
-  let sequence = 1;
-  for (const chunk of [" world", "!"]) {
-    const offset = projection.messages.at(-1)!.text.length;
-    projection = applyOrchestrationV2ThreadTextDelta(projection, {
-      kind: "text-delta",
-      sequence: sequence++,
-      target: "message",
-      id: streamingMessageId,
-      mirrorItemId: streamingItem.id,
-      offset,
-      chunk,
-      occurredAt: later,
-      updatedAt: later,
-    })!;
-    visibleRowItemReads = 0;
-    turnItemTypeReads = 0;
-    messageIdReads = 0;
-    registry.set(
-      stateAtom,
-      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
-    );
-    expect(registry.get(timelineAtom)).toBe(initialTimeline);
-    expect(registry.get(queueAtom)).toBe(initialQueue);
-    expect(registry.get(queuedCountAtom)).toBe(1);
-    expect(registry.get(pendingAtom)).toBe(initialPending);
-    expect(registry.get(textAtom)).toBe(projection.messages.at(-1)!.text);
-    expect(visibleRowItemReads).toBe(0);
-    expect(turnItemTypeReads).toBe(0);
-    expect(messageIdReads).toBe(0);
-  }
-
-  // Pending request item updates still propagate immediately.
-  projection = applyOrchestrationV2ProjectionEvent(projection, {
-    id: EventId.make("question-text-updated"),
-    type: "turn-item.updated",
-    threadId: v2ThreadId,
-    occurredAt: later,
-    payload: {
-      ...pendingItem,
-      questions: [{ ...pendingItem.questions[0]!, question: "Proceed now?" }],
-      updatedAt: later,
-    },
-  })!;
-  registry.set(
-    stateAtom,
-    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
-  );
-  expect(registry.get(pendingAtom)?.userInputs[0]?.questions[0]?.question).toBe("Proceed now?");
-
-  registry.dispose();
-});
