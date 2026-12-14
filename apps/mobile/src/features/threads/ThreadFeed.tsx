@@ -4288,6 +4288,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         : undefined;
     setOpenAnchorMessageId(lastUserMessage?.type === "message" ? lastUserMessage.message.id : null);
   }
+  // An explicit jump owns the opening; the feed must not return to the anchor after it lands.
+  if (props.jumpToMessageId && openAnchorMessageId) setOpenAnchorMessageId(null);
   const jumpToMessageId = props.jumpToMessageId ?? openAnchorMessageId ?? null;
   const jumpsToOpenAnchor = !props.jumpToMessageId && jumpToMessageId !== null;
   const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
