@@ -191,7 +191,9 @@ export default function ReadOnlySourcePreview(props: {
       onCopy={copySelection}
       onKeyDown={selectAllSource}
       onPointerDown={(event) => {
-        if (isEditableOrSearchTarget(event.nativeEvent)) return;
+        if (isElementOfAnyWindow(event.target) && event.target.closest("[data-search-panel]")) {
+          return;
+        }
         selection.press(event.button !== 0 || event.shiftKey);
       }}
       // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.
