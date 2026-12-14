@@ -23440,5 +23440,14 @@
   "da476a48df99476a": "extern chrome chromium edge brave arc firefox zen safari tillägg installera parkoppla",
   "46a7ecbf36b4e7db": "parkopplingslänk anslutna webbläsare återkalla",
   "de0acd7f0a0ee3fe": "Anslutningen till den här miljön är inte krypterad, så nedladdningen kan ändras på vägen. Ladda ner den i ett nätverk du litar på, eller nå miljön via HTTPS, till exempel med Tailscale Serve.",
-  "e6aa710856d09a59": "Ladda ner .zip-filen"
+  "e6aa710856d09a59": "Ladda ner .zip-filen",
+  "a32028fe2e57ff95": "Den här webbläsaren är parkopplad",
+  "8b3826e5d5885068": "Agenter kan nu öppna flikar här. Du kan stänga den här fliken.",
+  "06500ef658d1b949": "Det gick inte att parkoppla den här webbläsaren",
+  "f7ce5738131ce92c": "Parkopplar den här webbläsaren med T3 Code",
+  "e3069ead7cbc24bc": "T3 Code-tillägget i den här webbläsaren slutför parkopplingen.",
+  "cf209c1852b16fe3": "Händer inget? Installera T3 Code-tillägget i den här webbläsaren och öppna sedan länken igen från Inställningar → Webbläsare.",
+  "ee83d95b130dd382": "Det gick inte att öppna parkopplingslänken",
+  "4bdaa847094eb112": "Parkoppla en webbläsare",
+  "55ea513f5665ac78": "Öppnar en engångslänk i din standardwebbläsare. T3 Code-tillägget där parkopplar sig självt."
 }

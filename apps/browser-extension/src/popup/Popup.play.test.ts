@@ -59,6 +59,8 @@ const makeWorker = (
       ForgetAllowedOrigin: command("ForgetAllowedOrigin"),
       RemoveEnvironment: command("RemoveEnvironment"),
       SetBrowserName: command("SetBrowserName"),
+      AcceptPairingOffer: command("AcceptPairingOffer"),
+      DismissPairingOffer: command("DismissPairingOffer"),
       DecideOrigin: command("DecideOrigin"),
       FocusAgentTab: command("FocusAgentTab"),
       CloseAgentTab: command("CloseAgentTab"),
@@ -78,10 +80,12 @@ const withEnvironment = (snapshot: Snapshot, update: (environment: Environment) 
 
 it.effect("pasting a pairing link pairs the environment and shows it connected", () =>
   Effect.gen(function* () {
-    const worker = yield* makeWorker({ browserName: null, environments: [] }, (command, snapshot) =>
-      command._tag === "PairFromLink"
-        ? decodeSnapshot({ browserName: null, environments: [workLaptop()] })
-        : snapshot,
+    const worker = yield* makeWorker(
+      { browserName: null, pairingOffers: [], environments: [] },
+      (command, snapshot) =>
+        command._tag === "PairFromLink"
+          ? decodeSnapshot({ browserName: null, pairingOffers: [], environments: [workLaptop()] })
+          : snapshot,
     );
     yield* Effect.gen(function* () {
       const play = yield* HtmlPlay.make(Popup, {});
@@ -101,6 +105,7 @@ it.effect("lists the agent's tab and closes it through the service worker", () =
     const worker = yield* makeWorker(
       {
         browserName: null,
+        pairingOffers: [],
         environments: [
           workLaptop({
             tabs: [
@@ -139,6 +144,7 @@ it.effect("asks before the agent reaches a new site and sends the user's answer"
     const worker = yield* makeWorker(
       {
         browserName: null,
+        pairingOffers: [],
         environments: [
           workLaptop({
             pendingApprovals: [

@@ -23603,5 +23603,14 @@
   "da476a48df99476a": "externo chrome chromium edge brave arc firefox zen safari extensión instalar emparejar",
   "46a7ecbf36b4e7db": "enlace de emparejamiento navegadores conectados revocar",
   "de0acd7f0a0ee3fe": "La conexión con este entorno no está cifrada, así que la descarga podría modificarse por el camino. Descárgala en una red de confianza o accede al entorno por HTTPS, por ejemplo con Tailscale Serve.",
-  "e6aa710856d09a59": "Descargar el .zip"
+  "e6aa710856d09a59": "Descargar el .zip",
+  "a32028fe2e57ff95": "Este navegador está emparejado",
+  "8b3826e5d5885068": "Los agentes ya pueden abrir pestañas aquí. Puedes cerrar esta pestaña.",
+  "06500ef658d1b949": "No se pudo emparejar este navegador",
+  "f7ce5738131ce92c": "Emparejando este navegador con T3 Code",
+  "e3069ead7cbc24bc": "La extensión de T3 Code en este navegador está terminando el emparejamiento.",
+  "cf209c1852b16fe3": "¿No pasa nada? Instala la extensión de T3 Code en este navegador y vuelve a abrir el enlace desde Ajustes → Navegador.",
+  "ee83d95b130dd382": "No se pudo abrir el enlace de emparejamiento",
+  "4bdaa847094eb112": "Emparejar un navegador",
+  "55ea513f5665ac78": "Abre un enlace de un solo uso en tu navegador predeterminado. La extensión de T3 Code de ese navegador se empareja por sí sola."
 }

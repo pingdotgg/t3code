@@ -19,10 +19,11 @@ Then load it:
 
 ## Pair it with an environment
 
-Click the T3 Code icon in the browser's toolbar, then either:
+Pair it in any of these ways:
 
-- open T3 Code in that browser and choose **Pair with the T3 Code tab that is open**, or
-- choose **Copy pairing link** in **Settings → Browser** and paste the link into the popup. A link works once.
+- Open T3 Code in that browser on the computer T3 Code runs on, and the extension pairs on its own. **Pair a browser** in **Settings → Browser** opens a link that pairs your default browser the same way. For a T3 Code on another machine, the popup asks first.
+- Click the T3 Code icon in the browser's toolbar, open T3 Code in that browser, and choose **Pair with the T3 Code tab that is open**.
+- Choose **Copy pairing link** in **Settings → Browser**, click the T3 Code icon in the browser's toolbar, and paste the link into the popup. A link works once.
 
 A paired browser appears under **Connect your browser** with its name, browser, and system. Pairing lets the browser serve agent tabs and nothing else: it cannot read your threads or change settings.
 

@@ -199,7 +199,10 @@ const makeFakeBrowser = () => {
         readonly target: { readonly tabId: number };
         readonly args: ReadonlyArray<unknown>;
       }) => {
-        hud.push({ tabId: injection.target.tabId, command: injection.args[0] as HudCommand });
+        // The badge is the only injection that takes arguments; page probes are not drawn.
+        if (injection.args[0] !== undefined) {
+          hud.push({ tabId: injection.target.tabId, command: injection.args[0] as HudCommand });
+        }
         return Promise.resolve([]);
       },
     },

@@ -15,6 +15,7 @@ import { msg, part, plural, T, useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useIsClientHostEnvironment } from "~/state/clientHostEnvironment";
 import { authEnvironment } from "~/state/auth";
@@ -32,7 +33,9 @@ import {
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import { resolveBrowserExtensionPairingUrl } from "./pairingUrls";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -307,6 +310,55 @@ function PairingLinkButton({ environmentId }: { readonly environmentId: Environm
   );
 }
 
+/** Opens a pairing page in the system browser, where the extension takes the link on its own. */
+function PairBrowserButton({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const canPair = useCanPairExternalBrowser(environmentId);
+  const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
+  const [creating, setCreating] = useState(false);
+
+  const open = async () => {
+    setCreating(true);
+    const link = await createExternalBrowserPairingLink(
+      environmentId,
+      resolveBrowserExtensionPairingUrl,
+    );
+    setCreating(false);
+    if (link === null) {
+      toastManager.add({ type: "error", title: gt`Could not create a pairing link` });
+      return;
+    }
+    await openInSystemBrowser(link).catch((error: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not open the pairing link`,
+        ...(error instanceof Error ? { description: error.message } : {}),
+      });
+    });
+  };
+
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!canPair || creating}
+          onClick={() => void open()}
+        >
+          <T>Pair a browser</T>
+        </Button>
+      }
+      label={
+        <T>
+          Opens a one-time link in your default browser. The T3 Code extension there pairs on its
+          own.
+        </T>
+      }
+    />
+  );
+}
+
 function ConnectedBrowserRow({
   environmentId,
   host,
@@ -392,6 +444,7 @@ function ExternalBrowserEnvironment({
     >
       <div className="flex flex-wrap items-center gap-2 pt-3 pb-2">
         <ExternalBrowserInstallMenu environmentId={environmentId} />
+        <PairBrowserButton environmentId={environmentId} />
         <PairingLinkButton environmentId={environmentId} />
       </div>
       {hosts.length === 0 ? (

@@ -1,5 +1,7 @@
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Digest from "effect/crypto/Digest";
@@ -16,7 +18,7 @@ import * as PageEngineCdp from "./PageEngineCdp.ts";
 import * as PageEngineDom from "./PageEngineDom.ts";
 import { canServe, HOSTED_APP_ORIGIN } from "./PagePolicy.ts";
 import * as Pairing from "./Pairing.ts";
-import { type BrowserTab, call, WebExtension } from "./WebExtension.ts";
+import { type BrowserTab, call, listen, WebExtension } from "./WebExtension.ts";
 import * as WorkerState from "./WorkerState.ts";
 
 /** Wakes the worker to redial while an environment is paired and the browser has stopped it. */
@@ -39,6 +41,37 @@ async function readPairingLinkInPage(): Promise<string | null> {
   }
   return /[#&]token=/.test(location.hash) ? location.href : null;
 }
+
+/**
+ * Runs in every page that finishes loading, until it learns whether the page is a T3 Code app
+ * that offers to pair. Self-contained: the browser serializes it. Anything else answers at once.
+ */
+async function waitForPairingBridge(): Promise<boolean> {
+  if (document.querySelector('meta[name="t3code-app"]') === null) return false;
+  const ready = () => document.documentElement.dataset.t3BrowserHostBridge === "1";
+  if (ready()) return true;
+  return new Promise((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (!ready()) return;
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve(true);
+    });
+    // A signed-out page never offers; the next load asks again.
+    // oxlint-disable-next-line effecttsgo/global-timers -- runs in the page, which has no Effect runtime.
+    const timer = setTimeout(() => {
+      observer.disconnect();
+      resolve(false);
+    }, 30_000);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-t3-browser-host-bridge"],
+    });
+  });
+}
+
+/** The page T3 Code opens to pair a browser, whose hash carries the link and then the outcome. */
+const PAIR_BROWSER_PATH = "/pair-browser";
 
 const refuse = (message: string) => new PopupRequestError({ message });
 
@@ -63,12 +96,14 @@ const layerPopup = PopupRpcs.toLayer(
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.mapError((error) => refuse(error.message)),
       );
+      const origin = new URL(paired.httpBaseUrl).origin;
       yield* state.update((current) => ({
         ...current,
         environments: [
           ...current.environments.filter((known) => known.environmentId !== paired.environmentId),
           paired,
         ],
+        dismissedOrigins: current.dismissedOrigins.filter((dismissed) => dismissed !== origin),
       }));
       yield* connections.connect(paired.environmentId);
     });
@@ -84,13 +119,14 @@ const layerPopup = PopupRpcs.toLayer(
         ),
       }));
 
-    const pairFromActiveTab = Effect.fn("Background.pairFromActiveTab")(function* () {
-      const noLink = refuse(
-        "The open tab is not a T3 Code page that can pair. Paste a pairing link.",
-      );
-      const [tab] = yield* call("tabs.query", () =>
-        api.tabs.query({ active: true, lastFocusedWindow: true }),
-      ).pipe(Effect.mapError(() => noLink));
+    const noLink = refuse(
+      "The open tab is not a T3 Code page that can pair. Paste a pairing link.",
+    );
+
+    /** The pairing link a T3 Code page in `tab` offers for its own server. */
+    const readLinkFromTab = Effect.fn("Background.readLinkFromTab")(function* (
+      tab: BrowserTab | undefined,
+    ) {
       const tabId = tab?.id;
       if (tabId === undefined) return yield* noLink;
       const [frame] = yield* call("scripting.executeScript", () =>
@@ -115,8 +151,132 @@ const layerPopup = PopupRpcs.toLayer(
       if (target.tab !== HOSTED_APP_ORIGIN && target.tab !== target.environment) {
         return yield* noLink;
       }
-      yield* pair(link);
+      return link;
     });
+
+    const pairFromActiveTab = Effect.fn("Background.pairFromActiveTab")(function* () {
+      const [tab] = yield* call("tabs.query", () =>
+        api.tabs.query({ active: true, lastFocusedWindow: true }),
+      ).pipe(Effect.mapError(() => noLink));
+      yield* pair(yield* readLinkFromTab(tab));
+    });
+
+    const clearOffer = (origin: string) =>
+      state.update((current) => ({
+        ...current,
+        pairingOffers: current.pairingOffers.filter((offer) => offer.origin !== origin),
+      }));
+
+    /** Pairs with the T3 Code an offer came from, by its link or by asking its tab again. */
+    const acceptOffer = Effect.fn("Background.acceptOffer")(function* (origin: string) {
+      const offer = (yield* state.get).pairingOffers.find((known) => known.origin === origin);
+      if (offer === undefined) return;
+      const link =
+        offer.link ??
+        (yield* call("tabs.get", () => api.tabs.get(offer.tabId)).pipe(
+          Effect.mapError(() => refuse("The T3 Code tab that offered to pair is closed.")),
+          Effect.flatMap(readLinkFromTab),
+        ));
+      yield* clearOffer(origin);
+      yield* pair(link);
+      if (offer.link !== null) yield* showPairResult(offer.tabId, origin, undefined);
+    });
+
+    /** Rewrites a `/pair-browser` tab's hash, which that page shows as the outcome. */
+    const showPairResult = (tabId: number, origin: string, error: string | undefined) =>
+      call("tabs.update", () =>
+        api.tabs.update(tabId, {
+          url: `${origin}${PAIR_BROWSER_PATH}#${error === undefined ? "paired" : `error=${encodeURIComponent(error)}`}`,
+        }),
+      ).pipe(Effect.ignore);
+
+    // A page or link on this machine pairs on its own: no website can stand up a server there.
+    // One from another machine could be any site claiming to be T3 Code, so the user is asked.
+    const pairOrOffer = Effect.fn("Background.pairOrOffer")(function* (
+      tab: BrowserTab & { readonly id: number },
+      origin: string,
+      link: string | null,
+    ) {
+      if (isLocalLoopbackHost(new URL(origin).hostname)) {
+        const result = yield* Effect.result(
+          Effect.flatMap(link === null ? readLinkFromTab(tab) : Effect.succeed(link), (resolved) =>
+            pair(resolved),
+          ),
+        );
+        if (link !== null) {
+          yield* showPairResult(
+            tab.id,
+            origin,
+            result._tag === "Success" ? undefined : result.failure.message,
+          );
+        }
+        return;
+      }
+      yield* state.update((current) =>
+        current.pairingOffers.some((offer) => offer.origin === origin)
+          ? current
+          : {
+              ...current,
+              pairingOffers: [...current.pairingOffers, { origin, tabId: tab.id, link }],
+            },
+      );
+    });
+
+    // Origins already asked for a link in this run, so a page that fails to pair is not asked
+    // for a new one on every load.
+    const attempted = new Set<string>();
+    const autoPair = Effect.fn("Background.autoPair")(function* (
+      tab: BrowserTab & { readonly id: number },
+      url: URL,
+    ) {
+      const { origin } = url;
+      const current = yield* state.get;
+      if (
+        current.environments.some(
+          (paired) => !paired.revoked && new URL(paired.httpBaseUrl).origin === origin,
+        ) ||
+        current.dismissedOrigins.includes(origin) ||
+        current.pairingOffers.some((offer) => offer.origin === origin)
+      ) {
+        return;
+      }
+      if (url.pathname === PAIR_BROWSER_PATH && /[#&]token=/.test(url.hash)) {
+        return yield* pairOrOffer(tab, origin, url.href);
+      }
+      if (attempted.has(origin)) return;
+      const [frame] = yield* call("scripting.executeScript", () =>
+        api.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: waitForPairingBridge,
+          args: [],
+        }),
+      );
+      if (frame?.result !== true) return;
+      attempted.add(origin);
+      yield* pairOrOffer(tab, origin, null);
+    });
+
+    const pageChecks = yield* FiberMap.make<number>();
+    yield* listen(api.tabs.onUpdated).pipe(
+      Stream.runForEach(([tabId, change, tab]) => {
+        if (change.status !== "complete" || tab.url === undefined) return Effect.void;
+        let url: URL;
+        try {
+          url = new URL(tab.url);
+        } catch {
+          return Effect.void;
+        }
+        if (url.protocol !== "http:" && url.protocol !== "https:") return Effect.void;
+        return FiberMap.run(
+          pageChecks,
+          tabId,
+          autoPair({ ...tab, id: tabId }, url).pipe(
+            Effect.catchCause((cause) => Effect.logDebug("automatic pairing skipped", { cause })),
+          ),
+        );
+      }),
+      Effect.forkScoped,
+    );
 
     return {
       Snapshot: () =>
@@ -139,6 +299,13 @@ const layerPopup = PopupRpcs.toLayer(
         ),
       PairFromLink: ({ link }) => pair(link),
       PairFromActiveTab: () => pairFromActiveTab(),
+      AcceptPairingOffer: ({ origin }) => acceptOffer(origin),
+      DismissPairingOffer: ({ origin }) =>
+        state.update((current) => ({
+          ...current,
+          pairingOffers: current.pairingOffers.filter((offer) => offer.origin !== origin),
+          dismissedOrigins: [...current.dismissedOrigins, origin],
+        })),
       SetEnvironmentEnabled: ({ environmentId, enabled }) =>
         patchEnvironment(environmentId, (paired) => ({ ...paired, enabled })).pipe(
           Effect.andThen(
@@ -172,8 +339,16 @@ const layerPopup = PopupRpcs.toLayer(
               const kept = <T extends { readonly environmentId: string }>(
                 entries: ReadonlyArray<T>,
               ) => entries.filter((entry) => entry.environmentId !== environmentId);
+              const removed = current.environments.find(
+                (paired) => paired.environmentId === environmentId,
+              );
               return {
-                browserName: current.browserName,
+                ...current,
+                // Its T3 Code tab would pair it again on its next load otherwise.
+                dismissedOrigins:
+                  removed === undefined
+                    ? current.dismissedOrigins
+                    : [...current.dismissedOrigins, new URL(removed.httpBaseUrl).origin],
                 environments: kept(current.environments),
                 tabs: kept(current.tabs),
                 approvals: kept(current.approvals),

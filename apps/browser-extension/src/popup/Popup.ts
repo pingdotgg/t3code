@@ -30,6 +30,8 @@ export const PopupMessage = UiSchema.TaggedEnum({
   UpdatedLink: { value: Schema.String },
   SubmittedLink: {},
   PressedPairWithTab: {},
+  PressedAcceptOffer: { origin: Schema.String },
+  PressedDismissOffer: { origin: Schema.String },
   PressedEnabled: { environmentId: EnvironmentId, enabled: Schema.Boolean },
   ToggledLocalNetwork: { environmentId: EnvironmentId, allowed: Schema.Boolean },
   PressedForgetOrigin: { environmentId: EnvironmentId, origin: Schema.String },
@@ -114,6 +116,30 @@ export class PairFromActiveTab extends Command.Service<PairFromActiveTab>()(
     Effect.map(
       Effect.service(PopupClient),
       (worker) => () => pairing(worker.PairFromActiveTab({})),
+    ),
+  );
+}
+
+export class AcceptPairingOffer extends Command.Service<AcceptPairingOffer>()(
+  "t3/Popup/AcceptPairingOffer",
+  { args: { origin: Schema.String }, success: PopupMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.service(PopupClient),
+      (worker) => (args) => pairing(worker.AcceptPairingOffer(args)),
+    ),
+  );
+}
+
+export class DismissPairingOffer extends Command.Service<DismissPairingOffer>()(
+  "t3/Popup/DismissPairingOffer",
+  { args: { origin: Schema.String }, success: Reply },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.service(PopupClient),
+      (worker) => (args) => quietly(worker.DismissPairingOffer(args)),
     ),
   );
 }
@@ -298,6 +324,34 @@ const requestView = (
         ),
     );
 };
+
+const offerView = (h: Html.H<PopupMessage>, origin: string, pairingNow: boolean) =>
+  h.li
+    .key(origin)
+    .class("request")
+    .children(
+      h.div
+        .class("request-head")
+        .children(
+          Icon(h, "site"),
+          h.div.children(
+            h.p.class("request-origin").children(origin),
+            h.p
+              .class("request-question")
+              .children("T3 Code here wants agents to use this browser. Pair only if it is yours."),
+          ),
+        ),
+      h.div.class("actions").children(
+        Button(h, {
+          variant: "primary",
+          onPress: Msg.PressedAcceptOffer({ origin }),
+          disabled: pairingNow,
+        }).children("Pair"),
+        Button(h, { variant: "ghost", onPress: Msg.PressedDismissOffer({ origin }) }).children(
+          "Not now",
+        ),
+      ),
+    );
 
 const tabState = (tab: PopupTab) => {
   if (tab.controller === "you") return "Waiting for you";
@@ -497,6 +551,8 @@ export const Popup = Html.component({
           : $.evolve({ error: null }).run(PairFromLink.make({ link }));
       },
       PressedPairWithTab: ($) => $.evolve({ error: null }).run(PairFromActiveTab.make()),
+      PressedAcceptOffer: ($, args) => $.evolve({ error: null }).run(AcceptPairingOffer.make(args)),
+      PressedDismissOffer: ($, args) => $.run(DismissPairingOffer.make(args)),
       PressedEnabled: ($, args) => $.run(SetEnvironmentEnabled.make(args)),
       ToggledLocalNetwork: ($, args) => $.run(SetLocalNetwork.make(args)),
       PressedForgetOrigin: ($, args) => $.run(ForgetAllowedOrigin.make(args)),
@@ -517,7 +573,10 @@ export const Popup = Html.component({
       FailedRequest: ($, { message }) => $.evolve({ error: message }),
     },
     view: (h, model) => {
-      const pairingNow = h.isRunning(PairFromLink) || h.isRunning(PairFromActiveTab);
+      const pairingNow =
+        h.isRunning(PairFromLink) ||
+        h.isRunning(PairFromActiveTab) ||
+        h.isRunning(AcceptPairingOffer);
       const snapshot = Option.getOrNull(AsyncResult.value(h.queries.snapshot));
       const environments = snapshot?.environments ?? [];
       const requests = environments.flatMap((environment) =>
@@ -533,6 +592,14 @@ export const Popup = Html.component({
         snapshot === null
           ? h.p.class("notice").attr("role", "status").children("Connecting to the extension…")
           : null,
+        snapshot === null || snapshot.pairingOffers.length === 0
+          ? null
+          : h.ul
+              .class("requests")
+              .attr("aria-label", "T3 Code asking to pair")
+              .children(
+                snapshot.pairingOffers.map(({ origin }) => offerView(h, origin, pairingNow)),
+              ),
         requests.length === 0
           ? null
           : h.ul
@@ -576,6 +643,8 @@ export const Popup = Html.component({
     Component.provide(LiveSnapshot.layer),
     Component.provide(PairFromLink.layer),
     Component.provide(PairFromActiveTab.layer),
+    Component.provide(AcceptPairingOffer.layer),
+    Component.provide(DismissPairingOffer.layer),
     Component.provide(SetEnvironmentEnabled.layer),
     Component.provide(SetLocalNetwork.layer),
     Component.provide(ForgetAllowedOrigin.layer),

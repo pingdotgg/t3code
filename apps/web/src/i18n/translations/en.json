@@ -23299,5 +23299,14 @@
   "da476a48df99476a": "external chrome chromium edge brave arc firefox zen safari extension install pair",
   "46a7ecbf36b4e7db": "pairing link connected browsers revoke",
   "de0acd7f0a0ee3fe": "The connection to this environment is not encrypted, so the download could be changed on the way. Download it on a network you trust, or reach the environment over HTTPS, for example with Tailscale Serve.",
-  "e6aa710856d09a59": "Download the .zip"
+  "e6aa710856d09a59": "Download the .zip",
+  "a32028fe2e57ff95": "This browser is paired",
+  "8b3826e5d5885068": "Agents can now open tabs here. You can close this tab.",
+  "06500ef658d1b949": "Could not pair this browser",
+  "f7ce5738131ce92c": "Pairing this browser with T3 Code",
+  "e3069ead7cbc24bc": "The T3 Code extension in this browser is finishing the pairing.",
+  "cf209c1852b16fe3": "Nothing happening? Install the T3 Code extension in this browser, then open the link again from Settings → Browser.",
+  "ee83d95b130dd382": "Could not open the pairing link",
+  "4bdaa847094eb112": "Pair a browser",
+  "55ea513f5665ac78": "Opens a one-time link in your default browser. The T3 Code extension there pairs on its own."
 }

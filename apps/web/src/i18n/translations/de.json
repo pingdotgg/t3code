@@ -23666,5 +23666,14 @@
   "da476a48df99476a": "extern chrome chromium edge brave arc firefox zen safari erweiterung installieren koppeln",
   "46a7ecbf36b4e7db": "kopplungslink verbundene browser widerrufen",
   "de0acd7f0a0ee3fe": "Die Verbindung zu dieser Umgebung ist nicht verschlüsselt, der Download könnte also unterwegs verändert werden. Lade ihn in einem Netzwerk herunter, dem du vertraust, oder erreiche die Umgebung über HTTPS, zum Beispiel mit Tailscale Serve.",
-  "e6aa710856d09a59": "Die .zip-Datei herunterladen"
+  "e6aa710856d09a59": "Die .zip-Datei herunterladen",
+  "a32028fe2e57ff95": "Dieser Browser ist gekoppelt",
+  "8b3826e5d5885068": "Agenten können jetzt hier Tabs öffnen. Du kannst diesen Tab schließen.",
+  "06500ef658d1b949": "Dieser Browser konnte nicht gekoppelt werden",
+  "f7ce5738131ce92c": "Dieser Browser wird mit T3 Code gekoppelt",
+  "e3069ead7cbc24bc": "Die T3 Code-Erweiterung in diesem Browser schließt die Kopplung ab.",
+  "cf209c1852b16fe3": "Passiert nichts? Installiere die T3 Code-Erweiterung in diesem Browser und öffne den Link dann erneut über Einstellungen → Browser.",
+  "ee83d95b130dd382": "Kopplungslink konnte nicht geöffnet werden",
+  "4bdaa847094eb112": "Browser koppeln",
+  "55ea513f5665ac78": "Öffnet einen einmaligen Link in deinem Standardbrowser. Die T3 Code-Erweiterung dort koppelt sich selbst."
 }

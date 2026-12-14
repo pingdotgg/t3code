@@ -77,8 +77,9 @@ export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
     if (location.pathname !== "/pair") hostedPairingPageOpened = false;
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
-    // not trigger pairing or an environment connection.
-    if (location.pathname === GUEST_PAGE_PATH) {
+    // not trigger pairing or an environment connection. The browser extension's pairing page
+    // carries a token for the extension alone, which the auth gate would redeem as a sign-in.
+    if (location.pathname === GUEST_PAGE_PATH || location.pathname === "/pair-browser") {
       return {
         authGateState: {
           status: "guest",

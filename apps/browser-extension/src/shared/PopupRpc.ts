@@ -56,6 +56,8 @@ export type PopupEnvironment = typeof PopupEnvironment.Type;
 export const PopupSnapshot = Schema.Struct({
   /** The name the user gave this browser; without one, T3 Code names it. */
   browserName: Schema.NullOr(Schema.String),
+  /** T3 Code on another machine, open in a tab, asking to pair. */
+  pairingOffers: Schema.Array(Schema.Struct({ origin: Schema.String })),
   environments: Schema.Array(PopupEnvironment),
 });
 export type PopupSnapshot = typeof PopupSnapshot.Type;
@@ -77,6 +79,11 @@ export const PopupRpcs = RpcGroup.make(
   }),
   /** Pairs with the T3 Code page in the window's active tab, which only a click in the popup may read. */
   Rpc.make("PairFromActiveTab", { payload: Schema.Struct({}), error: PopupRequestError }),
+  Rpc.make("AcceptPairingOffer", {
+    payload: Schema.Struct({ origin: Schema.String }),
+    error: PopupRequestError,
+  }),
+  Rpc.make("DismissPairingOffer", { payload: Schema.Struct({ origin: Schema.String }) }),
   Rpc.make("SetEnvironmentEnabled", {
     payload: Schema.Struct({ ...environmentTarget, enabled: Schema.Boolean }),
   }),

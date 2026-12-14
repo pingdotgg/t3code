@@ -23612,5 +23612,14 @@
   "da476a48df99476a": "externo chrome chromium edge brave arc firefox zen safari extensão instalar parear",
   "46a7ecbf36b4e7db": "link de pareamento navegadores conectados revogar",
   "de0acd7f0a0ee3fe": "A conexão com este ambiente não é criptografada, então o download pode ser alterado no caminho. Baixe-o em uma rede confiável ou acesse o ambiente por HTTPS, por exemplo com o Tailscale Serve.",
-  "e6aa710856d09a59": "Baixar o .zip"
+  "e6aa710856d09a59": "Baixar o .zip",
+  "a32028fe2e57ff95": "Este navegador está pareado",
+  "8b3826e5d5885068": "Os agentes já podem abrir abas aqui. Você pode fechar esta aba.",
+  "06500ef658d1b949": "Não foi possível parear este navegador",
+  "f7ce5738131ce92c": "Pareando este navegador com o T3 Code",
+  "e3069ead7cbc24bc": "A extensão do T3 Code neste navegador está concluindo o pareamento.",
+  "cf209c1852b16fe3": "Nada acontecendo? Instale a extensão do T3 Code neste navegador e abra o link de novo em Configurações → Navegador.",
+  "ee83d95b130dd382": "Não foi possível abrir o link de pareamento",
+  "4bdaa847094eb112": "Parear um navegador",
+  "55ea513f5665ac78": "Abre um link de uso único no seu navegador padrão. A extensão do T3 Code nele faz o pareamento sozinha."
 }

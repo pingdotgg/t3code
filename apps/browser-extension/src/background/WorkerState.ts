@@ -93,10 +93,21 @@ const Agents = Schema.Struct({
 });
 type Agents = typeof Agents.Type;
 
+export interface PairingOffer {
+  readonly origin: string;
+  readonly tabId: number;
+  /** The link the tab was opened with, or null to ask the page for one once the user accepts. */
+  readonly link: string | null;
+}
+
 export interface State extends Agents {
   readonly environments: ReadonlyArray<PairedEnvironment>;
   /** The name the user gave this browser, which agents know it by. */
   readonly browserName: string | null;
+  /** T3 Code pages on another machine that offered to pair, waiting for the user's answer. */
+  readonly pairingOffers: ReadonlyArray<PairingOffer>;
+  /** Origins the user said "not now" to, for this run of the browser. */
+  readonly dismissedOrigins: ReadonlyArray<string>;
   readonly connections: Readonly<Record<string, PopupConnection>>;
 }
 
@@ -113,6 +124,7 @@ export const toPopupSnapshot = (
   canHandOver: (environment: PairedEnvironment) => boolean = () => false,
 ): PopupSnapshot => ({
   browserName: state.browserName,
+  pairingOffers: state.pairingOffers.map(({ origin }) => ({ origin })),
   environments: state.environments.map((environment) => ({
     environmentId: environment.environmentId,
     label: environment.label,
@@ -210,6 +222,8 @@ export const layer = Layer.effect(
       ...restored,
       environments,
       browserName: browserName ?? null,
+      pairingOffers: [],
+      dismissedOrigins: [],
       connections: {},
     });
 

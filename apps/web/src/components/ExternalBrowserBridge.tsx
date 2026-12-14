@@ -42,6 +42,7 @@ export function useCanPairExternalBrowser(environmentId: EnvironmentId | null): 
 /** A one-time link that pairs a browser extension with the environment, to serve previews only. */
 export async function createExternalBrowserPairingLink(
   environmentId: EnvironmentId,
+  resolveUrl: (endpointUrl: string, credential: string) => string = resolveDesktopPairingUrl,
 ): Promise<string | null> {
   const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
   if (httpBaseUrl === undefined) return null;
@@ -54,9 +55,7 @@ export async function createExternalBrowserPairingLink(
     },
     { reportFailure: false },
   );
-  return result._tag === "Success"
-    ? resolveDesktopPairingUrl(httpBaseUrl, result.value.credential)
-    : null;
+  return result._tag === "Success" ? resolveUrl(httpBaseUrl, result.value.credential) : null;
 }
 
 /** Lets the extension pair with the open T3 Code tab in one click, without a pasted link. */
@@ -85,8 +84,12 @@ export function ExternalBrowserBridge() {
       },
     };
     window.__T3_BROWSER_HOST_BRIDGE__ = bridge;
+    // The extension waits for this attribute to pair without a click.
+    document.documentElement.dataset.t3BrowserHostBridge = "1";
     return () => {
-      if (window.__T3_BROWSER_HOST_BRIDGE__ === bridge) delete window.__T3_BROWSER_HOST_BRIDGE__;
+      if (window.__T3_BROWSER_HOST_BRIDGE__ !== bridge) return;
+      delete window.__T3_BROWSER_HOST_BRIDGE__;
+      delete document.documentElement.dataset.t3BrowserHostBridge;
     };
   }, [environmentId, canPair, reachable]);
 

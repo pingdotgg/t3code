@@ -25278,5 +25278,14 @@
   "da476a48df99476a": "zewnętrzna chrome chromium edge brave arc firefox zen safari rozszerzenie instalacja parowanie",
   "46a7ecbf36b4e7db": "link parowania połączone przeglądarki unieważnij",
   "de0acd7f0a0ee3fe": "Połączenie z tym środowiskiem nie jest szyfrowane, więc pobierany plik mógłby zostać zmieniony po drodze. Pobierz go w zaufanej sieci albo połącz się ze środowiskiem przez HTTPS, na przykład za pomocą Tailscale Serve.",
-  "e6aa710856d09a59": "Pobierz plik .zip"
+  "e6aa710856d09a59": "Pobierz plik .zip",
+  "a32028fe2e57ff95": "Ta przeglądarka jest sparowana",
+  "8b3826e5d5885068": "Agenci mogą teraz otwierać tu karty. Możesz zamknąć tę kartę.",
+  "06500ef658d1b949": "Nie udało się sparować tej przeglądarki",
+  "f7ce5738131ce92c": "Parowanie tej przeglądarki z T3 Code",
+  "e3069ead7cbc24bc": "Rozszerzenie T3 Code w tej przeglądarce kończy parowanie.",
+  "cf209c1852b16fe3": "Nic się nie dzieje? Zainstaluj rozszerzenie T3 Code w tej przeglądarce, a potem otwórz link ponownie z Ustawienia → Przeglądarka.",
+  "ee83d95b130dd382": "Nie udało się otworzyć linku parowania",
+  "4bdaa847094eb112": "Sparuj przeglądarkę",
+  "55ea513f5665ac78": "Otwiera jednorazowy link w domyślnej przeglądarce. Rozszerzenie T3 Code w niej paruje się samo."
 }
