@@ -1,4 +1,5 @@
-import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
+import * as ClientCapabilities from "@t3tools/client-runtime/platform/capabilities";
+import * as PlatformConnectionSource from "@t3tools/client-runtime/platform/source";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,

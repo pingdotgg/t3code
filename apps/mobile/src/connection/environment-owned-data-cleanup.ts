@@ -1,5 +1,5 @@
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
-import { Persistence } from "@t3tools/client-runtime/platform";
+import * as Persistence from "@t3tools/client-runtime/platform/persistence";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

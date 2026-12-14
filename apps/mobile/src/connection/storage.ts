@@ -8,9 +8,9 @@ import {
   setRoutesInCatalog,
   removeCatalogValue,
   replaceCatalogValue,
-  Persistence,
-  ThreadTriageOutboxStore,
-} from "@t3tools/client-runtime/platform";
+} from "@t3tools/client-runtime/platform/storage-document";
+import * as Persistence from "@t3tools/client-runtime/platform/persistence";
+import { ThreadTriageOutboxStore } from "@t3tools/client-runtime/platform/thread-triage-outbox-store";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import {
   ConnectionTransientError,
