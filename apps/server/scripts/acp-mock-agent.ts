@@ -416,12 +416,6 @@ const availableModes: ReadonlyArray<AcpCompat.SessionMode> = antigravityProfile
   ? [
       { id: "default", name: "Default" },
       { id: "auto_edit", name: "Auto edit" },
-      ...(process.env.T3_ACP_PLAN_AUTO === "1"
-        ? [
-            { id: "auto", name: "Auto" },
-            { id: "plan", name: "Plan" },
-          ]
-        : []),
       { id: "yolo", name: "YOLO" },
     ]
   : copilotModesProfile
