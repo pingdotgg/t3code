@@ -31,7 +31,7 @@ import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -56,10 +56,10 @@ const projectId = ProjectId.make("project-worktree-test");
 const workspaceRoot = "/repo/project";
 const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
 const claudeDriver = ProviderDriverKind.make("claudeAgent");
-const claudeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+const claudeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
   instanceId: claudeInstanceId,
   driver: claudeDriver,
-  getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("No provider process needed"),
 };

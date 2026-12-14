@@ -300,7 +300,7 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
   reads: McpToolAccess.reads(() => ran),
   reads_as_caller: McpToolAccess.readsAsCaller(() => ran),
   acts_as_caller: McpToolAccess.actsAsCaller(() => ran),
-  writes: McpToolAccess.writes(() => ran),
+  writes: McpToolAccess.writes(() => ran, { linkedCallers: { refused: "drive the probe" } }),
   writes_with_capability: McpToolAccess.writesWithCapability(() => ran),
   writes_threads: McpToolAccess.writesThreads(
     (input) => [input.threadId],
@@ -532,6 +532,19 @@ it.layer(probeServer())("local tool access", (it) => {
         expect(text).not.toContain("this caller's auto/default limit");
         expect(text).toMatch(/link[^.]*\bauto\b/i);
       }),
+  );
+
+  it.effect("a linked write refusal names the action its tool declared", () =>
+    McpServer.McpServer.pipe(
+      Effect.flatMap((server) => server.callTool({ name: "writes", arguments: {} })),
+      Effect.map(({ content }) =>
+        expect(content.map((part) => (part.type === "text" ? part.text : "")).join("")).toContain(
+          "it cannot drive the probe.",
+        ),
+      ),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, linkedClient),
+      Effect.provideService(McpSchema.McpServerClient, mcpClient),
+    ),
   );
 
   it.effect("runs two history reads at a time, so a burst leaves SQLite readers for the UI", () =>

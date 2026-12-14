@@ -36,7 +36,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -64,10 +64,10 @@ import * as SpawnGroup from "./spawnGroup.ts";
 const instanceId = ProviderInstanceId.make("codex");
 const projectId = ProjectId.make("project:link-origin");
 const boxEnvironmentId = EnvironmentId.make("environment:box");
-const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("No provider process needed for these commands"),
 };
@@ -525,6 +525,14 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       yield* setGroup(parent, moved);
       assert.equal(yield* launch(agent(true), "First worker", retry), first);
       assert.equal(yield* groupOf(first), null);
+      // An agent sets the icon, and a rename that leaves it out keeps it.
+      const icon = { kind: "lucide", name: "rocket", color: "violet" } as const;
+      yield* call(agent(true), "t3_thread_group", { action: "group", group: { ...moved, icon } });
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: moved.id, name: "Shipped" },
+      });
+      assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
 
       // An ungrouped parent joins a new group with its next launch. Earlier ones stay put.
       yield* setGroup(parent, null);
@@ -707,7 +715,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           status: "ready",
           cwd: "/repo",
           model: "gpt-5",
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
