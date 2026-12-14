@@ -39,6 +39,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 }));
 
 import { render } from "../../../test/render";
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -124,7 +125,10 @@ function RestoreBranchHarness(props: {
     runtimeMode: "full-access" as never,
     isWorking: false,
     runIsLive: false,
-    pendingBackgroundTasks: [{ taskId: "background-command", kind: "command" }] as never,
+    pendingBackgroundTasks: [
+      { taskId: "agent", kind: "subagent" },
+      { taskId: "monitor", kind: "monitor" },
+    ],
     turnItems: [],
     activePendingApproval: null as never,
     activePendingUserInput: null as never,
@@ -151,6 +155,7 @@ function RestoreBranchHarness(props: {
     <>
       {lifecycle.childInputNow?.description}
       {lifecycle.childInputNow?.actions}
+      {lifecycle.workNow?.title}
       {lifecycle.workNow?.actions}
       <button
         type="button"
@@ -246,6 +251,27 @@ it.each(["a", "b", "navigation"] as const)(
   },
 );
 
+it.each(["hideAll", "zen", "thinkingOnly"] as const)(
+  "omits the background work footer in %s",
+  async (toolCallVisibility) => {
+    setup();
+    const previous = getClientSettings();
+    using cleanup = new DisposableStack();
+    cleanup.defer(() => __setClientSettingsForTests(previous));
+    __setClientSettingsForTests({ ...previous, toolCallVisibility });
+    const thread = threadInput("thread:a", "main");
+    await using screen = await render(
+      <RestoreBranchHarness
+        thread={thread}
+        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+        refreshGitStatus={() => undefined}
+        focusComposer={() => undefined}
+      />,
+    );
+    await expect.element(screen.getByText(/Waiting on/)).not.toBeInTheDocument();
+  },
+);
+
 it.each(["Success", "Failure"] as const)(
   "keeps background stop requests per thread after %s",
   async (outcome) => {
@@ -264,6 +290,7 @@ it.each(["Success", "Failure"] as const)(
       />
     );
     await using screen = await render(harness(threadA));
+    await expect.element(screen.getByText(/Waiting on/)).toBeVisible();
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect.element(page.getByRole("button", { name: "Stopping..." })).toBeDisabled();
     await screen.rerender(harness(threadB));
