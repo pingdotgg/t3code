@@ -700,7 +700,8 @@ const TOP_STATUS_ICONS = {
 
 export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
-  return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
+  // Icons center on the line box; Inter's caps sit half a pixel above its middle.
+  return <Icon aria-hidden className={cn("shrink-0 -translate-y-[0.5px]", props.className)} />;
 }
 
 /** A thread's status as rows show it: label, icon and color. Null when there is nothing to show. */
@@ -1573,7 +1574,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <PendingSyncLabel />
   ) : topStatus ? (
     <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
-      <TopStatusIcon icon={topStatus.icon} className="size-4" />
+      <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
       {/* Not a live region: a collapsed sidebar is inert, so
             BackgroundThreadAnnouncer and the open thread's
             timeline speak status changes instead. */}

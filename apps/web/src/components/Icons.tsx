@@ -631,14 +631,16 @@ export const AlarmClockFilledIcon: Icon = (props) => {
           strokeLinejoin="round"
         />
       </mask>
-      <circle cx="12" cy="13" r="9" mask={`url(#${maskId})`} />
-      <path
-        d="M5 3 2 6m20 0-3-3"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
+      <g transform="translate(1.5 1.5) scale(0.875)">
+        <circle cx="12" cy="13" r="9" mask={`url(#${maskId})`} />
+        <path
+          d="M5 3 2 6m20 0-3-3"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </g>
     </svg>
   );
 };
