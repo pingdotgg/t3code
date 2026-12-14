@@ -885,6 +885,11 @@ export const ScheduledTaskListResult = Schema.Struct({
   ),
   /** The server's IANA zone for fixed-time schedules. Absent from older servers. */
   timeZone: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Since when a fleet pause has held this machine, so no scheduled task starts here; null while
+   * none does. Absent from older servers.
+   */
+  fleetPausedSince: Schema.optional(Schema.NullOr(IsoDateTime)),
 });
 export type ScheduledTaskListResult = typeof ScheduledTaskListResult.Type;
 

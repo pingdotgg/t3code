@@ -240,7 +240,7 @@ const handlers = {
                 new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
             ),
           );
-        return { pauseId: input.pauseId, held: input.held, enabledTasks: held.enabledTasks };
+        return { pauseId: input.pauseId, held: input.held, enabledTasks: held.startableTasks };
       }),
     { linkedCallers: "allowed" },
   ),

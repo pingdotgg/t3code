@@ -134,6 +134,15 @@ export function formatRunAtTime(value: Date): string {
   return value.toLocaleTimeString(getFormattingLocale(), { hour: "numeric", minute: "2-digit" });
 }
 
+/** A fleet pause holds the machine, so none of its tasks starts until an agent resumes it. */
+export function formatFleetPausedNotice(name: string, since: string): string {
+  const at = new Date(since);
+  return t(
+    "A fleet pause has held {name} since {date} at {time}. No task starts there, Run now included, until an agent resumes the pause.",
+    { name, date: formatRunAtDate(at), time: formatRunAtTime(at) },
+  );
+}
+
 export function describeSchedule(
   task: Pick<ScheduledTask, "schedule" | "nextRunAt">,
   timeZone?: string,

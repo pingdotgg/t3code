@@ -864,6 +864,42 @@ it.effect("logs but does not run deliveries to a disabled task, and refuses run 
   ),
 );
 
+it.effect(
+  "a delivery that arrives during a fleet pause stays pending and runs after the resume",
+  () =>
+    Effect.gen(function* () {
+      const workers = new Map<string, Effect.Effect<void>>();
+      yield* withService(
+        ({ service, launches, sql }) =>
+          Effect.gen(function* () {
+            const { task } = yield* service.upsert(
+              yield* webhookTaskInput(),
+              ScheduledTaskService.CHANGED_IN_APP,
+            );
+            yield* service.holdFleetPause({ pauseId: "pause-1", held: true });
+            const delivery = yield* service.triggerWebhook(requestFor(task));
+            yield* workers.get("webhook-coalescing")!;
+            const whileHeld = {
+              launches: yield* Queue.size(launches),
+              pending: yield* sql`SELECT state FROM scheduled_task_webhook_pending`,
+            };
+
+            yield* service.holdFleetPause({ pauseId: "pause-1", held: false });
+            yield* workers.get("webhook-coalescing")!;
+            const launched = yield* Queue.take(launches);
+
+            assert.equal(delivery._tag, "accepted");
+            assert.deepEqual(whileHeld, { launches: 0, pending: [{ state: "pending" }] });
+            assert.equal(
+              launched.commandId,
+              `scheduled-task:scheduled-task:hook:webhook:${delivery._tag === "accepted" ? delivery.deliveryId : ""}`,
+            );
+          }),
+        { workers },
+      );
+    }),
+);
+
 it.effect("a save carrying a stale token cannot undo a rotation", () =>
   withService(({ service }) =>
     Effect.gen(function* () {

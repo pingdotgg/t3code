@@ -27,6 +27,9 @@ import {
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useClientSettings } from "../../hooks/useSettings";
+import { useNowMinuteMs } from "../../hooks/useNowMinute";
+import { formatDayAwareTimestamp } from "../../timestampFormat";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsGroup } from "./SettingsGroup";
@@ -70,6 +73,22 @@ function FailingTaskPreset({
   );
 }
 
+/** A fleet pause holds the machine, so none of its tasks starts until an agent resumes it. */
+function FleetPausedRow({ name, since }: { readonly name: string; readonly since: string }) {
+  const nowMs = useNowMinuteMs();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  return (
+    <SettingsRow
+      title={t("Scheduled tasks paused on {name}", { name })}
+      description={t(
+        "A fleet pause has held this machine since {time}. No task starts here, Run now included, until an agent resumes the pause.",
+        { time: formatDayAwareTimestamp(since, timestampFormat, nowMs) },
+      )}
+      role="status"
+    />
+  );
+}
+
 function tasksForAttention(item: ScheduledTaskListItem) {
   return scheduledTaskListItemCopies(item).map(({ task }) => task);
 }
@@ -107,6 +126,7 @@ export function ScheduledTaskList({
       environment,
       connected: index >= 0,
       timeZone: data?.timeZone,
+      fleetPausedSince: data?.fleetPausedSince ?? null,
       tasks: data?.tasks.filter((task) =>
         matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
       ),
@@ -189,8 +209,25 @@ export function ScheduledTaskList({
     <ScheduledTasksTable items={items} label={label} timeZoneOf={timeZoneOf} actions={actions} />
   );
 
+  const fleetPaused = states.flatMap(({ environment, fleetPausedSince }) =>
+    fleetPausedSince !== null &&
+    scope.kind !== "unavailable" &&
+    scope.environmentIds.includes(environment.environmentId)
+      ? [
+          {
+            environmentId: environment.environmentId,
+            name: settingsScopeEnvironmentLabel(environment, environments),
+            since: fleetPausedSince,
+          },
+        ]
+      : [],
+  );
+
   return (
     <SettingsGroup>
+      {fleetPaused.map(({ environmentId: pausedId, name, since }) => (
+        <FleetPausedRow key={pausedId} name={name} since={since} />
+      ))}
       <FailingTaskPreset
         count={failingItems.length}
         pressed={failingOnly}
@@ -435,6 +472,9 @@ export function ScheduledTaskEnvironmentSection({
         <SettingsRow title={t("Loading scheduled tasks…")} role="status" />
       ) : (
         <>
+          {tasksQuery.data?.fleetPausedSince ? (
+            <FleetPausedRow name={environment.label} since={tasksQuery.data.fleetPausedSince} />
+          ) : null}
           {taskId && !linkedTask ? (
             <SettingsRow
               title={t("Task unavailable")}

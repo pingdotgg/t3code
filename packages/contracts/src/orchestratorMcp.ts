@@ -1772,10 +1772,10 @@ export type OrchestratorMcpClaimScheduledTaskOccurrenceResult =
 const FleetPauseId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80));
 
 /**
- * `t3_fleet_pause`: pauses every scheduled task on the named machines and keeps the pause until
- * each one confirms it, however long a machine is offline. `pause` lists the machines to pause
- * (this one included) and those left out on purpose; `resume` ends the pause and turns back on
- * what it turned off; `status` reads it.
+ * `t3_fleet_pause`: pauses every scheduled task on the named machines until each confirms it,
+ * however long one is offline. A paused machine starts nothing and its tasks stay as they are.
+ * `pause` names the machines to pause (this one included) and those left out; `resume` ends it,
+ * and due work then runs under the usual missed-run rules; `status` reads it.
  */
 export const OrchestratorMcpFleetPauseInput = Schema.Struct({
   action: Schema.Literals(["pause", "resume", "status"]),
@@ -1792,10 +1792,13 @@ export type OrchestratorMcpFleetPauseInput = typeof OrchestratorMcpFleetPauseInp
 export const OrchestratorMcpFleetPauseHost = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
-  /** `pending` until the machine's own scheduler was read back with no task on. */
+  /** `pending` until the machine's own scheduler answered that it holds the pause. */
   state: Schema.Literals(["pending", "verified", "exempt"]),
   verifiedAt: Schema.NullOr(IsoDateTime),
-  /** Tasks still on at the last read-back; null before one. */
+  /**
+   * Tasks that could start at the last answer, none while the machine holds the pause; null
+   * before one. Older machines counted the tasks still on, which their pause turned off.
+   */
   enabledTasks: Schema.NullOr(NonNegativeInt),
   checkedAt: Schema.NullOr(IsoDateTime),
   error: Schema.NullOr(Schema.String),
@@ -1828,7 +1831,7 @@ export type OrchestratorMcpFleetPausesResult = typeof OrchestratorMcpFleetPauses
 
 /**
  * For a linked machine: holds (or releases) one pause on this machine's own scheduler, and reads
- * the scheduler back. Repeating it changes nothing more.
+ * the scheduler back. Repeating it changes nothing more. While any pause holds, nothing starts.
  */
 export const OrchestratorMcpFleetPauseHoldInput = Schema.Struct({
   pauseId: FleetPauseId,
@@ -1839,7 +1842,7 @@ export type OrchestratorMcpFleetPauseHoldInput = typeof OrchestratorMcpFleetPaus
 export const OrchestratorMcpFleetPauseHoldResult = Schema.Struct({
   pauseId: FleetPauseId,
   held: Schema.Boolean,
-  /** Tasks on after the call: 0 for a held pause. */
+  /** Tasks that could start after the call: 0 while a pause holds. Named for older machines. */
   enabledTasks: NonNegativeInt,
 });
 export type OrchestratorMcpFleetPauseHoldResult = typeof OrchestratorMcpFleetPauseHoldResult.Type;

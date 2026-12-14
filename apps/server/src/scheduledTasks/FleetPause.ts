@@ -53,9 +53,9 @@ const failure = (message: string) =>
 
 /**
  * A pause of every scheduled task on a set of machines that outlives their connection. This
- * machine keeps what it asked for per machine, pushes it to each machine it can reach and counts
- * a machine as verified only when that machine's own scheduler, read back, has no task on. A
- * machine that was offline learns of it from its links when it returns, before it starts due tasks.
+ * machine pushes each machine's pause to it and counts it verified only when that machine's own
+ * scheduler answers that nothing can start there. A machine that was offline learns of it from
+ * its links when it returns, before it starts due tasks.
  */
 export class FleetPause extends Context.Service<
   FleetPause,
@@ -157,7 +157,7 @@ const make = Effect.gen(function* () {
   const holdOn = (environmentId: string, pauseId: string, held: boolean) =>
     environmentId === hereId
       ? tasks.holdFleetPause({ pauseId, held }).pipe(
-          Effect.map((answer) => ({ pauseId, held, enabledTasks: answer.enabledTasks })),
+          Effect.map((answer) => ({ pauseId, held, enabledTasks: answer.startableTasks })),
           Effect.mapError((error) => error.message),
         )
       : client
@@ -204,7 +204,7 @@ const make = Effect.gen(function* () {
       {
         ...(enabledTasks === 0 ? { verifiedAt: at } : {}),
         enabledTasks,
-        error: enabledTasks === 0 ? null : `${enabledTasks} scheduled tasks are still on.`,
+        error: enabledTasks === 0 ? null : `${enabledTasks} scheduled tasks can still start.`,
       },
       at,
     );

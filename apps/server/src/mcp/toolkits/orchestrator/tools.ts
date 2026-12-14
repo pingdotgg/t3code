@@ -308,7 +308,7 @@ const ClaimScheduledTaskOccurrenceTool = Tool.make("t3_claim_scheduled_task_occu
 
 const FleetPauseTool = Tool.make("t3_fleet_pause", {
   description:
-    "Pause every scheduled task on the named linked machines (this one too) and keep the pause until each machine confirms it, even if one is offline: it applies the pause when it returns, before it starts due tasks. `pause` takes `environmentIds` and the machines left running in `exemptEnvironmentIds`; `resume` ends it; `status` reports each machine as pending, verified or exempt. A machine is verified only when its own scheduler, read back, has no task on.",
+    "Pause every scheduled task on the named linked machines (this one too) and keep the pause until each machine confirms it, even if one is offline: it applies the pause when it returns, before it starts due tasks. `pause` takes `environmentIds` and the machines left running in `exemptEnvironmentIds`; `resume` ends it; `status` reports each machine as pending, verified or exempt. A machine is verified only when its own scheduler reports it holds the pause.",
   parameters: OrchestratorMcpFleetPauseInput,
   success: OrchestratorMcpFleetPauseResult,
   failure: OrchestratorMcpFailure,
@@ -337,7 +337,7 @@ const FleetPausesTool = Tool.make("t3_fleet_pauses", {
 
 const FleetPauseHoldTool = Tool.make("t3_fleet_pause_hold", {
   description:
-    "For a linked machine: hold or release one fleet pause on this machine's scheduler, and report how many tasks are still on.",
+    "For a linked machine: hold or release one fleet pause on this machine's scheduler, and report how many tasks can still start.",
   parameters: OrchestratorMcpFleetPauseHoldInput,
   success: OrchestratorMcpFleetPauseHoldResult,
   failure: OrchestratorMcpFailure,

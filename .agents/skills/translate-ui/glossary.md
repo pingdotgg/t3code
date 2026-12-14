@@ -55,6 +55,7 @@ message passes only when every word in it is listed here.
 | pin / unpin                               | закріпити / відкріпити                        |
 | star / unstar a message                   | позначити зірочкою / зняти зірочку            |
 | scheduled task                            | заплановане завдання                          |
+| fleet pause (no task starts on machines)  | призупинення парку комп’ютерів                |
 | tray / notification area (Windows)        | трей / область сповіщень                      |
 | skill                                     | навичка                                       |
 | usage / usage limits                      | використання / ліміти використання            |

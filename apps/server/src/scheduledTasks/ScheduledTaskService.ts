@@ -247,6 +247,15 @@ const revisionConflict = (taskId: ScheduledTaskId) =>
   });
 // Recorded in scheduled_task_upgrades once shares stored before origin keys have moved there.
 const ORIGIN_KEYED_SHARES_UPGRADE = "origin-keyed-shares";
+// The changer older releases recorded on the tasks a fleet pause turned off; the upgrade finds
+// them by it and restores them under it.
+const FLEET_PAUSE_CHANGER: ScheduledTaskChanger = {
+  kind: "mcp",
+  threadId: null,
+  client: "fleet pause",
+};
+const FLEET_PAUSE_RUN_NOW_REFUSAL =
+  "A fleet pause holds this machine's scheduled tasks. Resume the pause to run one.";
 const INTERRUPTED_BY_RESTART = "Run was interrupted by a server restart.";
 const MINUTE_MS = 60_000;
 const MAX_INTERVAL_BACKOFF_MS = 2 * 60 * MINUTE_MS;
@@ -765,22 +774,22 @@ export class ScheduledTaskService extends Context.Service<
       input: ScheduledTaskSetPlacementInput,
     ) => Effect.Effect<ScheduledTaskSetPlacementResult, ScheduledTaskError>;
     /**
-     * Pausing turns off the listed tasks that are on and in a group, and marks them; resuming
-     * turns back on only marked ones, leaving any that can no longer run off and saying why.
-     */
-    /**
-     * Holds or releases a fleet pause on this machine's own scheduler, for every task here, local-only
-     * ones included. Repeating a call changes nothing more. Returns the tasks still on afterwards.
+     * Holds or releases a fleet pause on this machine. While any pause holds it, nothing starts
+     * here, Run now included; the tasks themselves are left as they are, so a release only lets
+     * due work run again. Repeating a call changes nothing more. Returns how many tasks could start
+     * afterwards: none while a pause holds.
      */
     readonly holdFleetPause: (input: {
       readonly pauseId: string;
       readonly held: boolean;
-    }) => Effect.Effect<{ readonly enabledTasks: number }, ScheduledTaskError>;
-    /** The fleet pauses this machine holds, so a returning machine reports what it already applied. */
-    readonly heldFleetPauses: Effect.Effect<ReadonlyArray<string>, ScheduledTaskError>;
+    }) => Effect.Effect<{ readonly startableTasks: number }, ScheduledTaskError>;
     /** Stops starting due tasks until `releaseLaunches`, while a returning machine learns of pauses. */
     readonly holdLaunches: Effect.Effect<void>;
     readonly releaseLaunches: Effect.Effect<void>;
+    /**
+     * Pausing turns off the listed tasks that are on and in a group, and marks them; resuming
+     * turns back on only marked ones, leaving any that can no longer run off and saying why.
+     */
     readonly setGroupPaused: (
       input: ScheduledTaskSetGroupPausedInput,
       by: ScheduledTaskChanger,
@@ -1388,6 +1397,11 @@ export const layer = Layer.effect(
     const changesPubSub = yield* PubSub.sliding<void>(1);
     const dueTasks = DueHint.make();
     const launchesHeld = yield* Ref.make(false);
+    // When the oldest fleet pause holding this machine began; null while none does. It mirrors
+    // scheduled_task_fleet_holds, which only holdFleetPause writes, under fleetHoldLock.
+    const fleetHeldSince = yield* Ref.make<string | null>(null);
+    const fleetHoldLock = yield* Semaphore.make(1);
+    const isFleetHeld = Ref.get(fleetHeldSince).pipe(Effect.map((since) => since !== null));
     const pendingWebhooks = DueHint.make();
     // Every scheduled_tasks write that can change next_run_at, enabled or run state notifies.
     const notifyChanged = dueTasks.invalidate.pipe(
@@ -1516,21 +1530,12 @@ export const layer = Layer.effect(
         paused_with_group INTEGER NOT NULL DEFAULT 0
       )
     `;
-    // A fleet pause turns off every task on the machine. A hold row says it was applied, so a repeat
-    // never turns off what someone switched on since; a mark row says which tasks it turned off, at
-    // which update, so releasing it turns back on only those still untouched.
+    // One row per fleet pause holding this machine. While any is held nothing starts here. The
+    // tasks are not touched: their rows and shared revisions are what other machines run by.
     yield* sql`
       CREATE TABLE IF NOT EXISTS scheduled_task_fleet_holds (
         pause_id TEXT PRIMARY KEY,
         held_at TEXT NOT NULL
-      )
-    `;
-    yield* sql`
-      CREATE TABLE IF NOT EXISTS scheduled_task_fleet_marks (
-        task_id TEXT NOT NULL,
-        pause_id TEXT NOT NULL,
-        paused_updated_at TEXT NOT NULL,
-        PRIMARY KEY (task_id, pause_id)
       )
     `;
     // Stats read every task's runs in a time window, and history keeps 90 days of them.
@@ -2494,6 +2499,80 @@ export const layer = Layer.effect(
     );
     yield* moveSharesToOriginKeys;
 
+    const readFleetHeldSince = sql<{ readonly held_at: string | null }>`
+      SELECT MIN(held_at) AS held_at FROM scheduled_task_fleet_holds`.pipe(
+      Effect.map(([row]) => row?.held_at ?? null),
+    );
+
+    // Why a task may not be turned on. A one-time task is refused once its time passed before `now`.
+    const enableRefusal = (task: ScheduledTask, now: DateTime.DateTime): string | undefined => {
+      if (task.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
+        return webhookPolicyBlock;
+      }
+      const modeDenial =
+        task.threadId === null
+          ? managedRuntimeModeDenial(managedPolicy.summary, task.runtimeMode)
+          : undefined;
+      return modeDenial ?? passedOnceMessage({ enabled: true, schedule: task.schedule }, now);
+    };
+
+    // Older releases held a fleet pause by turning tasks off and marking them. Once nothing holds
+    // this machine, turn back on each marked task nobody has changed since, scheduled from when the
+    // pause began. Sooner, a shared task's new revision would start it on older machines still held.
+    const restoreFleetPausedTasks = Effect.gen(function* () {
+      const [marksTable] = yield* sql`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_task_fleet_marks'`;
+      if (marksTable === undefined) return;
+      const marks = yield* sql<{ readonly task_id: string; readonly paused_at: string }>`
+        SELECT task_id, MIN(paused_updated_at) AS paused_at FROM scheduled_task_fleet_marks
+        GROUP BY task_id`;
+      const restore: Array<{ readonly task: ScheduledTask; readonly pausedAt: DateTime.Utc }> = [];
+      for (const mark of marks) {
+        const task = yield* findTask(ScheduledTaskId.make(mark.task_id));
+        const changedBy = task?.changedBy;
+        if (
+          task == null ||
+          task.enabled ||
+          changedBy?.kind !== FLEET_PAUSE_CHANGER.kind ||
+          changedBy.client !== FLEET_PAUSE_CHANGER.client
+        ) {
+          continue;
+        }
+        const pausedAt = DateTime.make(mark.paused_at);
+        // Judged as at the pause start, so a one-time task that came due during the pause runs.
+        if (Option.isNone(pausedAt) || enableRefusal(task, pausedAt.value) !== undefined) continue;
+        restore.push({ task, pausedAt: pausedAt.value });
+      }
+      const now = yield* localNow;
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          for (const { task, pausedAt } of restore) {
+            const restored = yield* sql`
+              UPDATE scheduled_tasks
+              SET enabled = 1, next_run_at = ${nextRunAt({ ...task, enabled: true }, pausedAt)},
+                  updated_at = ${iso(now)}
+              WHERE task_id = ${task.id} AND enabled = 0 AND updated_at = ${task.updatedAt}
+              RETURNING task_id`;
+            // A new shared revision carries the task back on to the machines the pause exempted.
+            if (restored.length > 0) yield* recordChange(task.id, FLEET_PAUSE_CHANGER);
+          }
+          yield* sql`DROP TABLE scheduled_task_fleet_marks`;
+        }),
+      );
+    }).pipe(
+      Effect.withSpan("ScheduledTaskService.restoreFleetPausedTasks"),
+      // Not done is tried again at the next start or release; it never keeps a release from
+      // letting the machine go.
+      Effect.catchCause((cause) =>
+        Effect.logError("Could not restore the tasks an earlier fleet pause turned off", {
+          cause,
+        }),
+      ),
+    );
+    const heldAtStart = yield* readFleetHeldSince;
+    if (heldAtStart === null) yield* restoreFleetPausedTasks;
+    yield* Ref.set(fleetHeldSince, heldAtStart);
+
     const deleteLocalRows = (id: ScheduledTaskId) =>
       sql`DELETE FROM scheduled_task_webhook_deliveries WHERE task_id = ${id}`.pipe(
         Effect.andThen(sql`DELETE FROM scheduled_task_sidebar WHERE task_id = ${id}`),
@@ -3230,6 +3309,17 @@ export const layer = Layer.effect(
           return { task, threadId: null, dispatchFailed: false };
         }
         const active = previous.task;
+        // Every start waits out a fleet pause, so "verified" means nothing can start here. An
+        // automatic one stays due, and runs under the usual missed-run rules after the release.
+        const heldByFleetPause = Effect.gen(function* () {
+          if (!(yield* isFleetHeld)) return undefined;
+          if (trigger === "manual") {
+            return yield* taskError(FLEET_PAUSE_RUN_NOW_REFUSAL, { taskId: task.id });
+          }
+          return { task: active, threadId: null, dispatchFailed: false, held: true } as const;
+        });
+        const fleetHeld = yield* heldByFleetPause;
+        if (fleetHeld !== undefined) return fleetHeld;
         if (
           webhook !== undefined &&
           (yield* sql`SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ${webhook.deliveryId} AND state = 'completed'`.pipe(
@@ -3337,6 +3427,9 @@ export const layer = Layer.effect(
         const automaticTarget = trigger === "manual" ? undefined : yield* selectTarget;
         if (automaticTarget !== undefined && !(yield* tryAdmitStart))
           return yield* holdAutomaticStart;
+        // A pause can land while a prompt file or account is fetched.
+        const heldSinceCheck = yield* heldByFleetPause;
+        if (heldSinceCheck !== undefined) return heldSinceCheck;
         const scheduledFor =
           trigger === "scheduled" ? (fire?.scheduledFor ?? active.nextRunAt) : null;
         const started = {
@@ -4727,6 +4820,8 @@ export const layer = Layer.effect(
               timeoutSeconds: condition.timeout_seconds,
               cwd: project.workspaceRoot,
             });
+      // A pause that landed during the check leaves the occurrence due, judged afresh after it.
+      if (yield* isFleetHeld) return "stale" as const;
       if (check.outcome === "skip") {
         if (yield* recordNoWorkSkip(task, fire, condition, check, checkStartedAt)) {
           return "skipped" as const;
@@ -5451,6 +5546,8 @@ export const layer = Layer.effect(
           liveRunsElsewhere: SharedTaskPeerCheck.PeerCheckResult["liveRunsElsewhere"],
         ) {
           const fire = { scheduledFor: occurrence, catchUp: catchingUp, oneMachineSlot: slot };
+          // A held machine neither claims nor skips it, so a machine the pause left running may.
+          if (yield* isFleetHeld) return;
           // The limit counts the task's runs that still work on every machine.
           // With its sharing, so the skip lands on the slot every copy runs.
           if (yield* skippedAtLiveRunLimit(shared, fire, liveRunsElsewhere)) return;
@@ -5711,7 +5808,7 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
-        if (yield* Ref.get(launchesHeld)) return;
+        if ((yield* Ref.get(launchesHeld)) || (yield* isFleetHeld)) return;
         const now = yield* localNow;
         const nowMs = DateTime.toEpochMillis(now);
         if (yield* dueTasks.isIdle(nowMs)) return;
@@ -6059,6 +6156,7 @@ export const layer = Layer.effect(
         peerLinks: peerCheck.linkStatus,
         projectMachineOrders: readMachineOrders,
         timeZone: Effect.sync(() => DateTime.zoneToString(DateTime.zoneMakeLocal())),
+        fleetPausedSince: Ref.get(fleetHeldSince),
       }).pipe(Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })));
 
     // A one-minute check should read neither prompts nor run counts for unrelated tasks.
@@ -7173,18 +7271,6 @@ export const layer = Layer.effect(
       }
     });
 
-    // Why a task may not be turned on, whether by hand or by resuming its group.
-    const enableRefusal = (task: ScheduledTask, now: DateTime.DateTime): string | undefined => {
-      if (task.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
-        return webhookPolicyBlock;
-      }
-      const modeDenial =
-        task.threadId === null
-          ? managedRuntimeModeDenial(managedPolicy.summary, task.runtimeMode)
-          : undefined;
-      return modeDenial ?? passedOnceMessage({ enabled: true, schedule: task.schedule }, now);
-    };
-
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
     )(function* (input, by) {
@@ -7252,12 +7338,6 @@ export const layer = Layer.effect(
       };
     });
 
-    const FLEET_PAUSE_CHANGER: ScheduledTaskChanger = {
-      kind: "mcp",
-      threadId: null,
-      client: "fleet pause",
-    };
-
     const countEnabled = sql<{
       n: number;
     }>`SELECT COUNT(*) AS n FROM scheduled_tasks WHERE enabled = 1`.pipe(
@@ -7268,77 +7348,30 @@ export const layer = Layer.effect(
       "ScheduledTaskService.holdFleetPause",
     )(
       function* ({ pauseId, held }) {
-        const now = yield* localNow;
-        const [hold] = yield* sql<{ pause_id: string }>`
-        SELECT pause_id FROM scheduled_task_fleet_holds WHERE pause_id = ${pauseId}`;
-        const marked = held
-          ? []
-          : yield* sql<{ task_id: ScheduledTaskId; paused_updated_at: string }>`
-            SELECT task_id, paused_updated_at FROM scheduled_task_fleet_marks
-            WHERE pause_id = ${pauseId}`;
-        // Read before the write, which checks each task is still off and unedited.
-        const toResume: Array<{ readonly task: ScheduledTask; readonly updatedAt: string }> = [];
-        for (const mark of marked) {
-          const [row] = yield* getRows(mark.task_id);
-          if (row === undefined || row.enabled === 1 || row.updated_at !== mark.paused_updated_at) {
-            continue;
-          }
-          toResume.push({ task: yield* decodeRow(row), updatedAt: row.updated_at });
-        }
-        yield* sql
-          .withTransaction(
-            Effect.gen(function* () {
-              if (held) {
-                if (hold !== undefined) return;
-                yield* sql`INSERT INTO scheduled_task_fleet_holds (pause_id, held_at)
-                VALUES (${pauseId}, ${iso(now)})`;
-                const turnedOff = yield* sql<{ task_id: ScheduledTaskId }>`
-                UPDATE scheduled_tasks
-                SET enabled = 0, next_run_at = NULL, backoff_interval_ms = NULL, updated_at = ${iso(now)}
-                WHERE enabled = 1
-                RETURNING task_id`;
-                for (const { task_id } of turnedOff) {
-                  yield* sql`INSERT OR REPLACE INTO scheduled_task_fleet_marks
-                  (task_id, pause_id, paused_updated_at) VALUES (${task_id}, ${pauseId}, ${iso(now)})`;
-                  yield* recordChange(task_id, FLEET_PAUSE_CHANGER);
-                }
-                return;
-              }
-              for (const { task, updatedAt } of toResume) {
-                if (enableRefusal(task, now) !== undefined) continue;
-                yield* sql`
-                UPDATE scheduled_tasks
-                SET enabled = 1, next_run_at = ${nextRunAt({ ...task, enabled: true }, now)},
-                    updated_at = ${iso(now)}
-                WHERE task_id = ${task.id} AND enabled = 0 AND updated_at = ${updatedAt}`;
-                yield* recordChange(task.id, FLEET_PAUSE_CHANGER);
-              }
-              yield* sql`DELETE FROM scheduled_task_fleet_marks WHERE pause_id = ${pauseId}`;
-              yield* sql`DELETE FROM scheduled_task_fleet_holds WHERE pause_id = ${pauseId}`;
-            }),
-          )
-          .pipe(
-            Effect.mapError((cause) =>
-              isScheduledTaskError(cause)
-                ? cause
-                : taskError("Could not update the fleet pause.", { cause }),
-            ),
-          );
+        const heldSince = yield* fleetHoldLock.withPermits(1)(
+          Effect.gen(function* () {
+            const since = yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* held
+                  ? sql`INSERT INTO scheduled_task_fleet_holds (pause_id, held_at)
+                      VALUES (${pauseId}, ${iso(yield* localNow)}) ON CONFLICT (pause_id) DO NOTHING`
+                  : sql`DELETE FROM scheduled_task_fleet_holds WHERE pause_id = ${pauseId}`;
+                const since = yield* readFleetHeldSince;
+                if (since === null) yield* restoreFleetPausedTasks;
+                return since;
+              }),
+            );
+            yield* Ref.set(fleetHeldSince, since);
+            return since;
+          }),
+        );
+        // Wakes the scheduler and webhook dispatch, which skip their reads while nothing is due,
+        // and shows the pause in the task list.
+        yield* pendingWebhooks.invalidate;
         yield* notifyChanged;
-        return { enabledTasks: yield* countEnabled };
+        return { startableTasks: heldSince === null ? yield* countEnabled : 0 };
       },
-      Effect.mapError((cause) =>
-        isScheduledTaskError(cause)
-          ? cause
-          : taskError("Could not update the fleet pause.", { cause }),
-      ),
-    );
-
-    const heldFleetPauses: ScheduledTaskService["Service"]["heldFleetPauses"] = sql<{
-      pause_id: string;
-    }>`SELECT pause_id FROM scheduled_task_fleet_holds`.pipe(
-      Effect.map((rows) => rows.map((row) => row.pause_id)),
-      Effect.mapError((cause) => taskError("Could not read the fleet pauses.", { cause })),
+      Effect.mapError((cause) => taskError("Could not update the fleet pause.", { cause })),
     );
 
     const setGroupPaused: ScheduledTaskService["Service"]["setGroupPaused"] = Effect.fn(
@@ -8718,7 +8751,7 @@ export const layer = Layer.effect(
           claimAcquired = false;
           const permit = yield* webhookPermit(task.id);
           yield* Effect.gen(function* () {
-            if (yield* isUpdateDraining()) return;
+            if ((yield* isUpdateDraining()) || (yield* isFleetHeld)) return;
             const pending = yield* sql`SELECT 1 FROM scheduled_task_webhook_pending
               WHERE delivery_id = ${deliveryId} AND state IN ('pending', 'dispatching')`.pipe(
               NodeSqliteClient.readOnly,
@@ -8753,7 +8786,12 @@ export const layer = Layer.effect(
       attributes: routineSpan,
     })(function* () {
       const now = DateTime.toEpochMillis(yield* localNow);
-      if ((yield* isUpdateDraining()) || (yield* pendingWebhooks.isIdle(now))) return;
+      if (
+        (yield* isUpdateDraining()) ||
+        (yield* isFleetHeld) ||
+        (yield* pendingWebhooks.isIdle(now))
+      )
+        return;
       const readVersion = yield* pendingWebhooks.version;
       yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'dispatching' WHERE state = 'pending' AND due_at <= ${now}`;
       const tasks = yield* sql<{ task_id: ScheduledTaskId }>`
@@ -8974,7 +9012,6 @@ export const layer = Layer.effect(
       setPlacement,
       setGroupPaused,
       holdFleetPause,
-      heldFleetPauses,
       holdLaunches: Ref.set(launchesHeld, true),
       releaseLaunches: Ref.set(launchesHeld, false).pipe(Effect.andThen(notifyChanged)),
       setGroup,

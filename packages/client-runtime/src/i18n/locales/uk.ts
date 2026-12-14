@@ -2423,6 +2423,10 @@ const catalog: MessageCatalog = {
     "Значно вищий ліміт запитів GitHub API, ніж у персонального токена або входу через gh.",
   "A finished thread in a worktree settles once it has been idle this long and its work is on the default branch or it has no changes. Threads with unmerged work stay.":
     "Готовий потік у робочому дереві завершується, коли він простоює стільки часу, а його робота вже в основній гілці або змін немає. Потоки з нескинутою роботою залишаються.",
+  "A fleet pause has held {name} since {date} at {time}. No task starts there, Run now included, until an agent resumes the pause.":
+    "На {name} діє призупинення парку комп’ютерів з {date} о {time}. Жодне завдання там не запуститься, навіть через «Запустити зараз», доки агент не зніме призупинення.",
+  "A fleet pause has held this machine since {time}. No task starts here, Run now included, until an agent resumes the pause.":
+    "Тут діє призупинення парку комп’ютерів з {time}. Жодне завдання тут не запуститься, навіть через «Запустити зараз», доки агент не зніме призупинення.",
   "A folder for each machine. Grouped by project too, it holds its project folders.":
     "Папка для кожного комп’ютера. Якщо також згруповано за проєктом, вона містить папки проєктів.",
   "A folder for each project.": "Папка для кожного проєкту.",
@@ -14587,6 +14591,7 @@ const catalog: MessageCatalog = {
   "scheduled tasks model": "модель запланованих завдань",
   "Scheduled tasks model": "Модель запланованих завдань",
   "Scheduled tasks model not saved": "Модель запланованих завдань не збережено",
+  "Scheduled tasks paused on {name}": "Заплановані завдання призупинено на {name}",
   "Scheduled tasks, delegated tasks, the commands agents run and the emulators they open wait while this machine is short of memory. Chats you start always run.":
     "Заплановані й делеговані завдання, команди, які запускають агенти, та емулятори, які вони відкривають, чекають, поки цій машині бракує пам’яті. Чати, які ви запускаєте, працюють завжди.",
   "scheduled: {title}": "за розкладом: {title}",

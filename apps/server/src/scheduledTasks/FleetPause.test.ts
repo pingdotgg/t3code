@@ -54,7 +54,7 @@ const layerFleetPause = (world: World) =>
           }) as never,
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          holdFleetPause: () => Effect.succeed({ enabledTasks: 0 }),
+          holdFleetPause: () => Effect.succeed({ startableTasks: 0 }),
         }),
       ),
     ),
@@ -180,7 +180,7 @@ it.effect("applies the pauses a linked machine holds for it before launches are 
                 holdFleetPause: () =>
                   Effect.sync(() => {
                     order.push("hold");
-                    return { enabledTasks: 0 };
+                    return { startableTasks: 0 };
                   }),
                 releaseLaunches: Effect.sync(() => {
                   order.push("release");

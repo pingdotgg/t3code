@@ -129,12 +129,20 @@ vi.mock(import("../../state/use-atom-command"), () => ({
     }) as never,
 }));
 
-function seed(registry: AtomRegistry.AtomRegistry, id: EnvironmentId, tasks: ScheduledTask[]) {
+function seed(
+  registry: AtomRegistry.AtomRegistry,
+  id: EnvironmentId,
+  tasks: ScheduledTask[],
+  fleetPausedSince: string | null = null,
+) {
   lists.set(
     id,
     lists.get(id) ?? Atom.make<AsyncResult.AsyncResult<unknown>>(AsyncResult.initial()),
   );
-  registry.set(lists.get(id) as never, AsyncResult.success({ tasks, timeZone: "UTC" }));
+  registry.set(
+    lists.get(id) as never,
+    AsyncResult.success({ tasks, timeZone: "UTC", fleetPausedSince }),
+  );
 }
 
 function renderList(registry: AtomRegistry.AtomRegistry) {
@@ -187,6 +195,15 @@ describe("ScheduledTaskList", () => {
     await expect.poll(() => rows.nth(4).element().textContent).toContain("Paused one");
     expect(rows.nth(4).getByText("Paused", { exact: true }).elements()).toHaveLength(1);
     expect(rows.elements()).toHaveLength(5);
+  });
+
+  it("says which machine a fleet pause holds, and only that one", async () => {
+    using ctx = setup();
+    seed(ctx.registry, laptop, [task("daily", "Daily")], "2026-12-14T09:00:00.000Z");
+    seed(ctx.registry, desktop, [task("hourly", "Hourly")]);
+    await using screen = await renderList(ctx.registry);
+    await expect.element(screen.getByText("Scheduled tasks paused on Laptop")).toBeVisible();
+    expect(screen.getByText("Scheduled tasks paused on Desktop").elements()).toHaveLength(0);
   });
 
   it("lists a shared task once with a badge for each machine holding it", async () => {
