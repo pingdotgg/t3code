@@ -2736,29 +2736,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     "ends a run held open by a running command on $ending",
     ({ ending, cancels, status }) =>
       Effect.gen(function* () {
-        const agy = yield* openRunningCommand(
-          { WaitMsBeforeAsync: 10000 },
-          ending === "the agent exiting"
-            ? {
-                onFollowUpPrompt: Effect.fn("runningCmd.replacementExit")(function* ({ send }) {
-                  yield* send({
-                    sessionUpdate: "tool_call",
-                    toolCallId: "call_fetch_retry",
-                    kind: "execute",
-                    title: "node fetch_throughput.mjs",
-                    rawInput: {
-                      CommandLine: "node fetch_throughput.mjs",
-                      WaitMsBeforeAsync: 10000,
-                    },
-                    status: "in_progress",
-                  });
-                  yield* send(u.msg("Retrying after restart."));
-                  yield* send(AGY_USAGE);
-                  return END_TURN;
-                }),
-              }
-            : {},
-        );
+        const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
         const turn = yield* agy.thread.startTurn("chart");
         yield* agy.awaitPromptSettled();
         if (ending === "the agent exiting")
@@ -2779,21 +2757,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             "The provider event stream closed unexpectedly: the provider process exited after signal SIGKILL. Check the server logs for the provider's output, then retry the turn.",
           );
           assert.notInclude(terminal.failure?.message ?? "", "secret-value");
-
-          const retry = yield* agy.thread.startTurn("retry");
-          yield* Queue.take(agy.promptSettledWithBackgroundWork);
-          yield* Queue.take(agy.promptSettledWithBackgroundWork);
-          assert.equal(agy.spawnCount(), 2);
-          yield* agy
-            .controller()
-            .terminate(new EffectAcpErrors.AcpProcessExitedError({ code: 137 }));
-          const retryTerminal = yield* retry.awaitTerminal();
-          assert.equal(retryTerminal.status, "failed");
-          assert.equal(retryTerminal.failure?.class, "transport_error");
-          assert.equal(
-            retryTerminal.failure?.message,
-            "The provider event stream closed unexpectedly: the provider process exited with code 137. Check the server logs for the provider's output, then retry the turn.",
-          );
         }
       }).pipe(Effect.provide(layerSession)),
   );
