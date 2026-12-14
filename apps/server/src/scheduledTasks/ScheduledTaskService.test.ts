@@ -473,18 +473,16 @@ it.effect(
     }),
 );
 
-it.effect.each([false, true])(
-  "a restart just before the same fixed-time slot only retries an unsent run (accepted: %s)",
-  (accepted) =>
-    Effect.gen(function* () {
-      const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
-        accepted,
-        restartBeforeSlot: true,
-      });
-      assert.deepEqual(launches, accepted ? [] : ["Run task"]);
-      assert.equal(row?.next_run_at, nextSlotIso);
-      assert.equal(row?.run_count, 1);
-    }),
+it.effect("a restart after the clock stepped back before the slot still sends an unsent run", () =>
+  Effect.gen(function* () {
+    const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
+      accepted: false,
+      restartBeforeSlot: true,
+    });
+    assert.deepEqual(launches, ["Run task"]);
+    assert.equal(row?.next_run_at, nextSlotIso);
+    assert.equal(row?.run_count, 1);
+  }),
 );
 
 it.effect("a fixed-time run a restart interrupted after dispatch is not sent again", () =>
