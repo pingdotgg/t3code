@@ -1,4 +1,5 @@
 import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   TurnItemId,
   NodeId,
   MessageId,
@@ -248,6 +249,67 @@ describe("thread execution presentation", () => {
       lastErrorClass: null,
     });
     expect(deriveResumableRunId(providerError, deriveThreadRuntime(providerError))).toBeNull();
+  });
+
+  it("offers Resume after a mid-stream disconnect, but not for workspace preparation failures", () => {
+    const failed = {
+      ...run("stream-closed", 1, "failed"),
+      rootNodeId: NodeId.make("root"),
+      completedAt: now,
+    };
+    const errorItem = (failure: {
+      readonly class: "unknown" | "transport_error";
+      readonly code: string | null;
+    }) => ({
+      id: TurnItemId.make("stream-closed-error"),
+      threadId: v2Projection.thread.id,
+      runId: failed.id,
+      nodeId: failed.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "error" as const,
+      status: "failed" as const,
+      title: "Provider error",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      failure: {
+        ...failure,
+        message:
+          "The provider event stream closed unexpectedly. Retry the turn; if it keeps failing, check the provider and server logs.",
+        retryable: null,
+      },
+    });
+    const streamClosed = {
+      ...v2Projection,
+      runs: [failed],
+      turnItems: [errorItem({ class: "unknown", code: null })],
+    };
+    expect(deriveResumableRunId(streamClosed, deriveThreadRuntime(streamClosed))).toBe(failed.id);
+
+    const transportError = {
+      ...v2Projection,
+      runs: [failed],
+      turnItems: [errorItem({ class: "transport_error", code: null })],
+    };
+    expect(deriveResumableRunId(transportError, deriveThreadRuntime(transportError))).toBe(
+      failed.id,
+    );
+
+    const workspacePrep = {
+      ...v2Projection,
+      runs: [failed],
+      turnItems: [
+        errorItem({
+          class: "unknown",
+          code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+        }),
+      ],
+    };
+    expect(deriveResumableRunId(workspacePrep, deriveThreadRuntime(workspacePrep))).toBeNull();
   });
 
   it("keeps live activity attached to an executing run when a newer run is queued", () => {
