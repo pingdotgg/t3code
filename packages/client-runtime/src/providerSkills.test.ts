@@ -111,6 +111,13 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
     // Mid-message the command is not a candidate, so the skill stays.
     expect(dedupeSlashMenuItems([skillItem], [skillItem])).toEqual([skillItem]);
   });
+
+  it("keeps case-distinct native commands", () => {
+    const upper = { type: "provider-slash-command", command: { name: "Build" } };
+    const lower = { type: "provider-slash-command", command: { name: "build" } };
+
+    expect(dedupeSlashMenuItems([upper, lower])).toEqual([upper, lower]);
+  });
 });
 
 describe("workspace provider snapshots", () => {

@@ -92,13 +92,14 @@ export function dedupeSlashMenuItems<
 >(items: ReadonlyArray<T>, candidates: ReadonlyArray<T> = items): T[] {
   const commandName = (item: T) =>
     item.type === "provider-slash-command" && typeof item.command === "object"
-      ? item.command.name.trim().toLowerCase()
+      ? item.command.name
       : undefined;
   const commands = new Map<string, T>();
   for (const item of candidates) {
-    const name = commandName(item);
-    if (name !== undefined && !commands.has(name)) commands.set(name, item);
+    const key = commandName(item)?.trim().toLowerCase();
+    if (key !== undefined && !commands.has(key)) commands.set(key, item);
   }
+  // Exact names: providers such as OpenCode advertise case-distinct commands and run them by exact name.
   const shown = new Set<string>();
   const result: T[] = [];
   for (const item of items) {
