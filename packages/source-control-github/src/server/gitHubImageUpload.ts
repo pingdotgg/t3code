@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { gitHubMediaUrl } from "../shared/gitHubMedia.ts";
-import type { GitHubApiError } from "./GitHubRequestPolicy.ts";
+import { rateLimitReset, type GitHubApiError } from "./GitHubRequestPolicy.ts";
 import type * as GitHubRest from "./GitHubRest.ts";
 
 const decodeRepository = Schema.decodeUnknownOption(
@@ -34,9 +34,6 @@ const writeAccess = "Use a GitHub.com credential with write access to the target
 
 function requestHint(error: GitHubApiError) {
   switch (error._tag) {
-    case "GitHubApiRateLimitError":
-    case "SourceControlRateLimitPausedError":
-      return "GitHub rate limited the request. Wait and try again.";
     case "GitHubApiRequestError":
       return "Check the server's connection to GitHub.com and retry.";
     case "GitHubApiResponseError":
@@ -55,10 +52,29 @@ export class GitHubImageUploadError extends Schema.TaggedError<GitHubImageUpload
   "GitHubImageUploadError",
   {
     hint: Schema.String,
+    reason: Schema.optionalKey(Schema.Literal("rate-limited")),
+    retryAt: Schema.optionalKey(Schema.Finite),
     uploaded: Schema.optionalKey(Schema.Array(Schema.String)),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
+  static fromRequest(cause: GitHubApiError, uploaded?: readonly string[]) {
+    const progress = uploaded === undefined ? {} : { uploaded };
+    if (
+      cause._tag === "GitHubApiRateLimitError" ||
+      cause._tag === "SourceControlRateLimitPausedError"
+    ) {
+      return new GitHubImageUploadError({
+        ...progress,
+        cause,
+        reason: "rate-limited",
+        ...(cause.retryAt === undefined ? {} : { retryAt: cause.retryAt }),
+        hint: `GitHub rate limited the request. Requests resume ${rateLimitReset(cause.retryAt)}.`,
+      });
+    }
+    return new GitHubImageUploadError({ ...progress, cause, hint: requestHint(cause) });
+  }
+
   override get message(): string {
     if (!this.uploaded) return `Could not verify the GitHub upload target. ${this.hint}`;
     const completed = this.uploaded.length ? ` Already uploaded: ${this.uploaded.join(" ")}` : "";
@@ -86,9 +102,7 @@ export const uploadPullRequestImages = Effect.fn("GitHubRest.uploadPullRequestIm
       path: `repos/${repository}`,
       redirect: "manual",
     })
-    .pipe(
-      Effect.mapError((cause) => new GitHubImageUploadError({ hint: requestHint(cause), cause })),
-    );
+    .pipe(Effect.mapError((cause) => GitHubImageUploadError.fromRequest(cause)));
   const target = decodeRepository(response.body);
   if (
     response.truncated ||
@@ -111,11 +125,7 @@ export const uploadPullRequestImages = Effect.fn("GitHubRest.uploadPullRequestIm
         body: bytes,
         timeout: "2 minutes",
       })
-      .pipe(
-        Effect.mapError(
-          (cause) => new GitHubImageUploadError({ hint: requestHint(cause), uploaded, cause }),
-        ),
-      );
+      .pipe(Effect.mapError((cause) => GitHubImageUploadError.fromRequest(cause, uploaded)));
     const url = attachmentUrl(answer);
     if (url === null) {
       return yield* new GitHubImageUploadError({

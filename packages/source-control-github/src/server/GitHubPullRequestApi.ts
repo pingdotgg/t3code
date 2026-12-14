@@ -370,6 +370,8 @@ export function gitHubProviderFailure(
   error: GitHubPullRequestApiError,
 ): PullRequestProviderFailure {
   switch (error._tag) {
+    case "GitHubImageUploadError":
+      return { reason: error.reason ?? "failed", retryAt: error.retryAt };
     case "GitHubImageWriteError":
       return error.failure;
     case "GitHubCliMissingError":

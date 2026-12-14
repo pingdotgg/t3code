@@ -395,13 +395,6 @@ const repositoryUnreadable = (locator: GitHubRepositoryLocator) =>
   `GitHub could not find the repository ${locator.owner}/${locator.name} on ${locator.host}, or the credential cannot see it.`;
 const isGitHubApiNotFoundError = Schema.is(GitHubRequestPolicy.GitHubApiNotFoundError);
 
-function rateLimitReset(retryAt: number | undefined): string {
-  return Option.match(Option.flatMap(Option.fromNullishOr(retryAt), DateTime.make), {
-    onNone: () => "when the limit resets",
-    onSome: (reset) => `at ${DateTime.formatIso(reset).slice(0, 19).replace("T", " ")} UTC`,
-  });
-}
-
 function fromGitHubApiError(
   error: GitHubRequestPolicy.GitHubApiError,
   notFound = PULL_REQUEST_NOT_FOUND,
@@ -426,7 +419,7 @@ function fromGitHubApiError(
     case "GitHubApiRateLimitError":
     case "SourceControlRateLimitPausedError":
       return failure(
-        `GitHub API rate limit exceeded. Requests resume ${rateLimitReset(error.retryAt)}.`,
+        `GitHub API rate limit exceeded. Requests resume ${GitHubRequestPolicy.rateLimitReset(error.retryAt)}.`,
         error,
         "rate-limited",
       );
@@ -1239,7 +1232,15 @@ export const make = Effect.gen(function* () {
                 repository: locator.owner + "/" + locator.name,
                 body,
                 attachments: input.attachments,
-              }).pipe(Effect.mapError((cause) => failure(cause.message, cause)));
+              }).pipe(
+                Effect.mapError((cause) =>
+                  failure(
+                    cause.message,
+                    cause,
+                    cause._tag === "GitHubImageUploadError" ? cause.reason : undefined,
+                  ),
+                ),
+              );
         yield* rest(
           {
             host: locator.host,

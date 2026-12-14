@@ -3,6 +3,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -172,6 +173,13 @@ function rateLimitAttributes(
   const resource = headers["x-ratelimit-resource"];
   if (resource !== undefined) attributes["github.ratelimit.resource"] = resource;
   return attributes;
+}
+
+export function rateLimitReset(retryAt: number | undefined): string {
+  return Option.match(Option.flatMap(Option.fromNullishOr(retryAt), DateTime.make), {
+    onNone: () => "when the limit resets",
+    onSome: (reset) => `at ${DateTime.formatIso(reset).slice(0, 19).replace("T", " ")} UTC`,
+  });
 }
 
 function retryAtFrom(
