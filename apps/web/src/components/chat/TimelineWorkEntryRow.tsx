@@ -399,7 +399,7 @@ export function ViewedImagesTimelineRow({
 }
 
 function questionTextDirection(text: string) {
-  return markdownProseDirection(text) ?? leadingDigitDirection(text);
+  return leadingDigitDirection(text) ?? markdownProseDirection(text);
 }
 
 function WorkEntryLogRow(props: WorkEntryRowProps) {

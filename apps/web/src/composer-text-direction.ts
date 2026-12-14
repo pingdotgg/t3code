@@ -33,7 +33,7 @@ function blockDirection(block: ProseMirrorNode): TextDirection | null {
   let direction = blockDirections.get(block);
   if (direction === undefined) {
     const text = proseText(block);
-    direction = textDirection(text) ?? leadingDigitDirection(text) ?? null;
+    direction = leadingDigitDirection(text) ?? textDirection(text) ?? null;
     blockDirections.set(block, direction);
   }
   return direction;
