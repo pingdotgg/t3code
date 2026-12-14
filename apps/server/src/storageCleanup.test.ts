@@ -8500,3 +8500,183 @@ it.live(
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
 );
+
+it.live("deduplicates protected SQL rows and skips tracing on resolveCommonDir cache hits", () => {
+  // Install the tracer before constructing the worker to observe spans inside the sweep fiber.
+  const spans: Tracer.NativeSpan[] = [];
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      spans.push(span);
+      return span;
+    },
+  });
+  return runCleanupTest(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const fixture = yield* cleanupFixture(
+        {
+          ...disabledCleanup,
+          worktreeAfterDays: null,
+          worktreeOnDelete: true,
+        },
+        {},
+        sql,
+      );
+      const { fs, repo, command, service } = fixture;
+      const worktreesDir = yield* fs.realPath(fixture.config.worktreesDir);
+      const projectId = ProjectId.make("project-1");
+      yield* sql`
+          INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+          VALUES (${projectId}, 'Project', ${repo}, '[]', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z')
+        `;
+      const commonDir = `${repo}/.git`;
+
+      yield* command(repo, ["branch", "protected-live-branch", "main"]);
+      yield* command(repo, ["branch", "protected-revision-branch", "main"]);
+      yield* command(repo, ["branch", "protected-prep-branch", "main"]);
+      yield* command(repo, ["branch", "deleted-stale-branch-a", "main"]);
+      yield* command(repo, ["branch", "deleted-stale-branch-b", "main"]);
+
+      const liveRevisionId = WorkspaceRevisionId.make("rev-live-shared");
+      const baseWorkspace = workspaceFixture();
+      const liveWorkspace = {
+        ...baseWorkspace,
+        id: liveRevisionId,
+        projectId,
+        resources: [
+          {
+            ...baseWorkspace.resources[0]!,
+            checkoutRoot: `${worktreesDir}/live-wt-shared`,
+            ownership: "managed" as const,
+            identity: {
+              ...baseWorkspace.resources[0]!.identity,
+              checkoutRoot: `${worktreesDir}/live-wt-shared`,
+              gitDir: `${commonDir}/worktrees/live-wt-shared`,
+              commonDir,
+            },
+          },
+        ],
+        bindings: [
+          {
+            ...baseWorkspace.bindings[0]!,
+            sourcePathAtBind: repo,
+            executionPath: `${worktreesDir}/live-wt-shared`,
+            launchBranch: "protected-live-branch",
+          },
+        ],
+      };
+
+      const liveThreads: OrchestrationV2ThreadShell[] = [];
+      for (let index = 0; index < 5; index += 1) {
+        const liveThread = shell({
+          id: ThreadId.make(`live-thread-${index}`),
+          projectId,
+          branch: "protected-live-branch",
+          worktreePath: `${worktreesDir}/live-wt-${index}`,
+          workspace: liveWorkspace,
+        });
+        liveThreads.push(liveThread);
+        yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, deleted_at, payload_json
+            ) VALUES (
+              ${liveThread.id}, ${projectId}, ${liveThread.title}, 'codex', 'full-access', 'default',
+              '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', NULL,
+              ${JSON.stringify(liveThread)}
+            )
+          `;
+      }
+
+      const revisionPayload = JSON.stringify({
+        id: liveRevisionId,
+        resources: [
+          {
+            id: baseWorkspace.resources[0]!.id,
+            checkoutRoot: `${worktreesDir}/live-wt-shared`,
+            identity: { commonDir },
+          },
+        ],
+        bindings: [
+          {
+            resourceId: baseWorkspace.bindings[0]!.resourceId,
+            launchBranch: "protected-revision-branch",
+          },
+          {
+            resourceId: baseWorkspace.bindings[0]!.resourceId,
+            launchBranch: null,
+          },
+        ],
+      });
+      for (let index = 0; index < 4; index += 1) {
+        yield* sql`
+            INSERT INTO orchestration_v2_projection_workspace_revisions (revision_id, payload_json)
+            VALUES (${`rev-row-${index}`}, ${revisionPayload})
+          `;
+      }
+      yield* sql`
+          INSERT INTO workspace_preparations (thread_id, payload_json)
+          VALUES (
+            ${liveThreads[0]!.id},
+            ${JSON.stringify({
+              resources: [
+                { source: { identity: { commonDir } }, branch: "protected-prep-branch" },
+                { source: { identity: { commonDir } }, branch: "protected-prep-branch" },
+                { source: { identity: { commonDir } }, branch: null },
+              ],
+            })}
+          )
+        `;
+
+      const deletedBranches = [
+        "deleted-stale-branch-a",
+        "deleted-stale-branch-b",
+        "protected-live-branch",
+        "protected-revision-branch",
+        "protected-prep-branch",
+      ];
+      for (const [index, branch] of deletedBranches.entries()) {
+        const deletedThread = shell({
+          id: ThreadId.make(`deleted-thread-${index}`),
+          projectId,
+          branch,
+          worktreePath: `${worktreesDir}/deleted-wt-${index}`,
+          deletedAt: at(-DAY_MS),
+        });
+        yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, deleted_at, payload_json
+            ) VALUES (
+              ${deletedThread.id}, ${projectId}, ${deletedThread.title}, 'codex', 'full-access', 'default',
+              '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z',
+              ${JSON.stringify(deletedThread)}
+            )
+          `;
+      }
+
+      fixture.setThreads(liveThreads);
+      const report = yield* service.runNow;
+
+      expect(report.counts.failed).toBe(0);
+      const refExists = (refName: string) =>
+        command(repo, ["show-ref", "--verify", refName]).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+      expect(yield* refExists("refs/heads/protected-live-branch")).toBe(true);
+      expect(yield* refExists("refs/heads/protected-revision-branch")).toBe(true);
+      expect(yield* refExists("refs/heads/protected-prep-branch")).toBe(true);
+      expect(yield* refExists("refs/heads/deleted-stale-branch-a")).toBe(false);
+      expect(yield* refExists("refs/heads/deleted-stale-branch-b")).toBe(false);
+
+      const resolveSpans = spans.filter(
+        (span) => span.name === "StorageCleanup.resolveDeletedBranchRepository",
+      );
+      expect(spans.some((span) => span.name === "StorageCleanup.sweep")).toBe(true);
+      expect(resolveSpans.length).toBeGreaterThan(0);
+      expect(resolveSpans.length).toBeLessThanOrEqual(2);
+    }).pipe(Effect.withTracer(tracer), Effect.provide(Sqlite.layerMemory)),
+  );
+});

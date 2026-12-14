@@ -4512,12 +4512,8 @@ const make = Effect.gen(function* () {
           fs.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory))),
       );
       const commonDirCache = new Map<string, string | null>();
-      const resolveCommonDir = Effect.fn("StorageCleanup.resolveDeletedBranchRepository")(
-        function* (cwd: string) {
-          if (isWslSharePath(cwd)) return null;
-          const resolved = path.resolve(cwd);
-          const cached = commonDirCache.get(resolved);
-          if (cached !== undefined) return cached;
+      const resolveCommonDirUncached = Effect.fn("StorageCleanup.resolveDeletedBranchRepository")(
+        function* (resolved: string) {
           if (!(yield* fs.exists(resolved).pipe(Effect.orElseSucceed(() => false)))) {
             commonDirCache.set(resolved, null);
             return null;
@@ -4541,6 +4537,14 @@ const make = Effect.gen(function* () {
           return real;
         },
       );
+      // Skip span creation on cache hits so tight loops in loadProtectedBranches only trace actual lookups.
+      const resolveCommonDir = Effect.fnUntraced(function* (cwd: string) {
+        if (isWslSharePath(cwd)) return null;
+        const resolved = path.resolve(cwd);
+        const cached = commonDirCache.get(resolved);
+        if (cached !== undefined) return cached;
+        return yield* resolveCommonDirUncached(resolved);
+      });
       const isThreadDeletionPending = Effect.fn("StorageCleanup.isThreadDeletionPending")(
         function* (threadId: ThreadId) {
           if (pendingSettleScripts.has(threadId)) return true;
@@ -4763,7 +4767,7 @@ const make = Effect.gen(function* () {
             commonDir: string | null;
             branch: string | null;
           }>`
-            SELECT json_extract(r.value, '$.identity.commonDir') AS "commonDir",
+            SELECT DISTINCT json_extract(r.value, '$.identity.commonDir') AS "commonDir",
               json_extract(b.value, '$.launchBranch') AS branch
             FROM orchestration_v2_projection_workspace_revisions w,
               json_each(w.payload_json, '$.resources') r
@@ -4774,6 +4778,8 @@ const make = Effect.gen(function* () {
               FROM orchestration_v2_projection_threads t
               WHERE t.deleted_at IS NULL
             )
+              AND json_extract(r.value, '$.identity.commonDir') IS NOT NULL
+              AND json_extract(b.value, '$.launchBranch') IS NOT NULL
           `.pipe(NodeSqliteClient.readOnly);
           for (const row of liveRevisionBranches) {
             if (row.commonDir && row.branch) {
@@ -4784,13 +4790,15 @@ const make = Effect.gen(function* () {
             commonDir: string | null;
             branch: string | null;
           }>`
-            SELECT json_extract(r.value, '$.source.identity.commonDir') AS "commonDir",
+            SELECT DISTINCT json_extract(r.value, '$.source.identity.commonDir') AS "commonDir",
               json_extract(r.value, '$.branch') AS branch
             FROM workspace_preparations w, json_each(w.payload_json, '$.resources') r
             WHERE EXISTS (
               SELECT 1 FROM orchestration_v2_projection_threads t
               WHERE t.thread_id = w.thread_id AND t.deleted_at IS NULL
             )
+              AND json_extract(r.value, '$.source.identity.commonDir') IS NOT NULL
+              AND json_extract(r.value, '$.branch') IS NOT NULL
           `.pipe(NodeSqliteClient.readOnly);
           for (const row of livePrepBranches) {
             if (row.commonDir && row.branch) {
