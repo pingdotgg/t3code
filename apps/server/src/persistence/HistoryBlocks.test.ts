@@ -9,8 +9,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import {
   HistoryBlockError,
   type HistoryBlockHandler,
+  type HistoryGroup,
   type HistoryRow,
   MAX_HISTORY_BLOCK_BYTES,
+  MAX_HISTORY_BLOCK_ROWS,
   historyRowBytes,
   makeHistoryBlockReader,
   prepareHistoryBlock,
@@ -21,7 +23,7 @@ import {
 import { recoverHistoryDatabase, verifyHistoryBlocks } from "./HistoryRecovery.ts";
 import historySchema from "./Migrations/138_HistoryBlocks.ts";
 
-const group = { family: "items", threadId: "thread", runId: "run" } as const;
+const group: HistoryGroup = { family: "items", threadId: "thread", runId: "run" };
 
 const restore: HistoryBlockHandler = Effect.fnUntraced(function* (sql, block) {
   for (const row of block.rows) {
@@ -53,10 +55,10 @@ const ordinary = Effect.gen(function* () {
 
 it.effect("round trips SQLite scalar types and rolls a late restore back with the caller", () =>
   Effect.gen(function* () {
-    const { sql, id } = yield* setup;
+    const { sql, id } = yield* setup.pipe(Effect.provideService(SqlClient.SafeIntegers, true));
+    const read = makeHistoryBlockReader(sql);
     const attempt = sql.withTransaction(
       Effect.gen(function* () {
-        const read = makeHistoryBlockReader(sql);
         const first = yield* read("items", id);
         assert.strictEqual(yield* read("items", id), first);
         assert.deepStrictEqual(first.rows, rows);
@@ -66,16 +68,16 @@ it.effect("round trips SQLite scalar types and rolls a late restore back with th
         );
         yield* restoreHistoryBlock(sql, "items", id, restore);
         assert.deepStrictEqual(yield* ordinary, rows);
-        return yield* new HistoryBlockError({ reason: "integrity" });
+        return yield* Effect.fail("late write failed");
       }),
     );
-    assert.equal((yield* Effect.flip(attempt))._tag, "HistoryBlockError");
+    assert.equal(yield* Effect.flip(attempt), "late write failed");
     assert.deepStrictEqual(yield* ordinary, []);
     assert.deepStrictEqual((yield* readHistoryBlock(sql, "items", id)).rows, rows);
     yield* sql.withTransaction(restoreHistoryBlock(sql, "items", id, restore));
     assert.deepStrictEqual(yield* ordinary, rows);
     assert.equal(
-      (yield* Effect.flip(readHistoryBlock(sql, "items", id)))._tag,
+      (yield* Effect.flip(sql.withTransaction(read("items", id))))._tag,
       "HistoryBlockError",
     );
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -87,6 +89,8 @@ it.effect("rejects oversized, damaged and unsupported blocks before restoring or
     const row = ["x".repeat(MAX_HISTORY_BLOCK_BYTES - historyRowBytes([""]))];
     assert.equal((yield* prepareHistoryBlock(group, [row])).rawBytes, MAX_HISTORY_BLOCK_BYTES);
     assert.equal((yield* Effect.flip(prepareHistoryBlock(group, [row, [null]]))).reason, "limit");
+    const tooMany = Array.from({ length: MAX_HISTORY_BLOCK_ROWS + 1 }, () => [null]);
+    assert.equal((yield* Effect.flip(prepareHistoryBlock(group, tooMany))).reason, "limit");
     const prepared = yield* prepareHistoryBlock(group, rows);
     assert.equal(
       (yield* Effect.flip(publishHistoryBlock(sql, prepared)))._tag,

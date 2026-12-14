@@ -5,7 +5,7 @@ import * as NodeZlib from "node:zlib";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 export const MAX_HISTORY_BLOCK_BYTES = 256 * 1024;
@@ -188,16 +188,17 @@ export const prepareHistoryBlock = Effect.fn("HistoryBlocks.prepare")(function* 
         key !== null &&
         (Buffer.byteLength(key) > MAX_KEY_BYTES || key.includes("\0") || !key.isWellFormed()),
     )
-  )
+  ) {
     return yield* new HistoryBlockError({ reason: "limit" });
+  }
 
   let rawBytes = 0;
   for (const row of rows) {
-    if (
-      row.length < 1 ||
-      row.length > MAX_COLUMNS ||
-      (rawBytes += historyRowBytes(row)) > MAX_HISTORY_BLOCK_BYTES
-    ) {
+    if (row.length < 1 || row.length > MAX_COLUMNS) {
+      return yield* new HistoryBlockError({ reason: "limit" });
+    }
+    rawBytes += historyRowBytes(row);
+    if (rawBytes > MAX_HISTORY_BLOCK_BYTES) {
       return yield* new HistoryBlockError({ reason: "limit" });
     }
   }
@@ -208,8 +209,9 @@ export const prepareHistoryBlock = Effect.fn("HistoryBlocks.prepare")(function* 
         params: { [NodeZlib.constants.ZSTD_c_compressionLevel]: 3 },
       });
       const encoded = { ...group, rawBytes, rowCount: rows.length, payload };
-      if (!rowsEqual(rows, decodeRows(encoded)))
+      if (!rowsEqual(rows, decodeRows(encoded))) {
         throw new HistoryBlockError({ reason: "integrity" });
+      }
       return { ...encoded, checksum: checksum(encoded), rows };
     },
     catch: codecError,
@@ -223,30 +225,52 @@ export const readHistoryBlock = Effect.fn("HistoryBlocks.read")(function* (
   family: HistoryFamily,
   blockId: number,
 ): Effect.fn.Return<HistoryBlock, SqlError.SqlError | HistoryBlockError> {
+  if (!Number.isSafeInteger(blockId) || blockId < 1) {
+    return yield* new HistoryBlockError({ reason: "identity" });
+  }
   // Reject damaged lengths in SQLite before copying a potentially huge blob into JS.
-  const [row] = yield* sql<Encoded & { readonly checksum: Uint8Array }>`
+  const [row] = yield* sql<Encoded & { readonly checksum: Uint8Array; readonly supported: number }>`
     SELECT family, thread_id AS threadId, run_id AS runId, raw_bytes AS rawBytes,
-           row_count AS rowCount, checksum, payload
+           row_count AS rowCount, checksum, payload, version = ${VERSION} AND codec = ${CODEC} AS supported
     FROM history_blocks
-    WHERE block_id = ${blockId} AND family = ${family} AND version = ${VERSION} AND codec = ${CODEC}
+    WHERE block_id = ${blockId} AND family = ${family}
       AND row_count BETWEEN 1 AND ${MAX_HISTORY_BLOCK_ROWS}
       AND raw_bytes BETWEEN 1 AND ${MAX_HISTORY_BLOCK_BYTES}
       AND compressed_bytes BETWEEN 1 AND ${MAX_COMPRESSED_BYTES}
       AND length(payload) = compressed_bytes AND length(checksum) = 32
-      AND length(CAST(thread_id AS BLOB)) <= ${MAX_KEY_BYTES}
-      AND (run_id IS NULL OR length(CAST(run_id AS BLOB)) <= ${MAX_KEY_BYTES})
-  `;
+      AND octet_length(thread_id) <= ${MAX_KEY_BYTES}
+      AND (run_id IS NULL OR octet_length(run_id) <= ${MAX_KEY_BYTES})
+  `.pipe(Effect.provideService(SqlClient.SafeIntegers, false));
   if (!row) return yield* new HistoryBlockError({ reason: "identity" });
-  if (!checksum(row).equals(row.checksum))
+  if (!row.supported) return yield* new HistoryBlockError({ reason: "format" });
+  if (!checksum(row).equals(row.checksum)) {
     return yield* new HistoryBlockError({ reason: "checksum" });
+  }
   const rows = yield* Effect.try({ try: () => decodeRows(row), catch: codecError });
   return { blockId, family, threadId: row.threadId, runId: row.runId, rows };
 });
 
-/** Create one reader inside the transaction that selects a bounded page of lookup rows. */
+const requireTransaction = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const transaction = yield* Effect.serviceOption(sql.transactionService);
+  if (Option.isNone(transaction)) {
+    return yield* new HistoryBlockError({ reason: "transaction" });
+  }
+  return transaction.value;
+});
+
+/** Share decodes for one bounded page. Never reuse them across read snapshots. */
 export function makeHistoryBlockReader(sql: SqlClient.SqlClient) {
-  const cache = new Map<number, ReturnType<typeof readHistoryBlock>>();
+  const pages = new WeakMap<
+    SqlClient.TransactionConnection.Service,
+    Map<number, ReturnType<typeof readHistoryBlock>>
+  >();
   return Effect.fnUntraced(function* (family: HistoryFamily, blockId: number) {
+    const transaction = yield* requireTransaction(sql);
+    let cache = pages.get(transaction);
+    if (!cache) {
+      cache = new Map();
+      pages.set(transaction, cache);
+    }
     let read = cache.get(blockId);
     if (!read) {
       read = yield* Effect.cached(readHistoryBlock(sql, family, blockId));
@@ -257,12 +281,6 @@ export function makeHistoryBlockReader(sql: SqlClient.SqlClient) {
     return block;
   });
 }
-
-const requireTransaction = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
-  if (Option.isNone(yield* Effect.serviceOption(sql.transactionService))) {
-    return yield* new HistoryBlockError({ reason: "transaction" });
-  }
-});
 
 /** The caller rechecks eligibility and bytes, publishes lookups and retires ordinary rows in this transaction. */
 export const publishHistoryBlock = Effect.fn("HistoryBlocks.publish")(function* (
@@ -276,7 +294,7 @@ export const publishHistoryBlock = Effect.fn("HistoryBlocks.publish")(function* 
     VALUES (${block.family}, ${block.threadId}, ${block.runId}, ${VERSION}, ${CODEC},
             ${block.rowCount}, ${block.rawBytes}, ${block.payload.length}, ${block.checksum}, ${block.payload})
     RETURNING block_id
-  `;
+  `.pipe(Effect.provideService(SqlClient.SafeIntegers, false));
   if (!inserted) return yield* new HistoryBlockError({ reason: "identity" });
   const stored = yield* readHistoryBlock(sql, block.family, inserted.block_id);
   if (
@@ -289,16 +307,6 @@ export const publishHistoryBlock = Effect.fn("HistoryBlocks.publish")(function* 
   return inserted.block_id;
 });
 
-export const removeHistoryBlock = Effect.fn("HistoryBlocks.remove")(function* (
-  sql: SqlClient.SqlClient,
-  blockId: number,
-) {
-  yield* requireTransaction(sql);
-  const deleted =
-    yield* sql`DELETE FROM history_blocks WHERE block_id = ${blockId} RETURNING block_id`;
-  if (deleted.length !== 1) return yield* new HistoryBlockError({ reason: "identity" });
-});
-
 export const restoreHistoryBlock = Effect.fn("HistoryBlocks.restore")(function* (
   sql: SqlClient.SqlClient,
   family: HistoryFamily,
@@ -308,5 +316,7 @@ export const restoreHistoryBlock = Effect.fn("HistoryBlocks.restore")(function* 
   yield* requireTransaction(sql);
   const block = yield* readHistoryBlock(sql, family, blockId);
   yield* restore(sql, block);
-  yield* removeHistoryBlock(sql, blockId);
+  const deleted =
+    yield* sql`DELETE FROM history_blocks WHERE block_id = ${blockId} RETURNING block_id`;
+  if (deleted.length !== 1) return yield* new HistoryBlockError({ reason: "identity" });
 });
