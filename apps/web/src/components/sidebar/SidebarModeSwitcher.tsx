@@ -131,10 +131,10 @@ function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean }) {
         data-switcher-badge="messaging"
         aria-label={gt`${{ count: totalUnread }} unread messages`}
         className={cn(
-          "-ml-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-2xs font-semibold leading-none tabular-nums",
+          "pointer-events-none absolute -top-2 -right-0.5 z-10 inline-flex h-3.5 min-w-3.5 shrink-0 items-center justify-center rounded-full px-1 text-3xs leading-none font-semibold tabular-nums shadow-xs @min-[280px]:static @min-[280px]:h-4 @min-[280px]:min-w-4 @min-[280px]:text-2xs @min-[280px]:shadow-none",
           hasUrgent
             ? "bg-primary text-primary-foreground"
-            : "bg-sidebar-foreground/10 text-sidebar-foreground",
+            : "border border-sidebar-border bg-sidebar-row-selected text-sidebar-foreground @min-[280px]:border-transparent @min-[280px]:bg-sidebar-foreground/10",
         )}
       >
         {capped}
@@ -146,7 +146,7 @@ function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean }) {
       <span
         data-switcher-badge="messaging"
         aria-label={gt`Messaging has new activity`}
-        className="size-1.5 shrink-0 rounded-full bg-primary"
+        className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 shrink-0 rounded-full bg-primary @min-[280px]:static"
       />
     );
   }
@@ -255,17 +255,21 @@ export function SidebarModeSwitcher({
   const showBotsBar = openWorkspaceSections.has("bots") && mode !== "bots";
 
   return (
-    <div data-sidebar-zone="switcher" className="flex h-8 shrink-0 items-center">
+    <div
+      data-sidebar-zone="switcher"
+      className="@container flex h-8 shrink-0 items-center px-(--sidebar-row-content-inset)"
+    >
       {/* Fixed order for every focus, so positions match Mod+Alt+1/2/3. */}
       <ToggleGroup
         aria-label={gt`Workspace section`}
         className="w-full"
+        size="segmented-sm"
         value={[mode]}
         onValueChange={handleValueChange}
       >
         <Toggle
           value="code"
-          className="flex-none"
+          className="min-w-0 flex-1"
           onMouseDown={preserveMainFocus}
           aria-description={showCodeBar ? openInWorkspaceLabel : undefined}
           data-open-in-workspace={openWorkspaceSections.has("code") ? "true" : undefined}
@@ -295,7 +299,7 @@ export function SidebarModeSwitcher({
         </Toggle>
         <Toggle
           value="bots"
-          className="flex-none"
+          className="min-w-0 flex-1"
           onMouseDown={preserveMainFocus}
           aria-description={showBotsBar ? openInWorkspaceLabel : undefined}
           data-open-in-workspace={openWorkspaceSections.has("bots") ? "true" : undefined}
