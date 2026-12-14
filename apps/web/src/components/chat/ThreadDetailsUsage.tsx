@@ -119,7 +119,7 @@ export function ThreadDetailsUsage({
     // Claude also reports model-specific windows as weekly.
     const weekly = limits.find(
       ({ reading }) =>
-        reading.weeklyMembers &&
+        reading.window.kind === "weekly" &&
         (group[0].driver !== "claudeAgent" || reading.window.id === "seven_day"),
     );
     return { key, group, limits, weekly };
@@ -191,6 +191,11 @@ export function ThreadDetailsUsage({
                 ) : null}
                 <span className="flex min-w-0 items-baseline gap-1.5">
                   <span className="truncate">{label}</span>
+                  {weekly ? (
+                    <span className="truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:hidden">
+                      {weekly.reading.window.label}
+                    </span>
+                  ) : null}
                   {accountLabel ? (
                     <span className="truncate text-xs font-normal text-muted-foreground">
                       {accountLabel}
@@ -209,22 +214,11 @@ export function ThreadDetailsUsage({
                     </span>
                   ) : null}
                 </span>
-                <span
-                  className={cn(
-                    "flex shrink-0 items-center gap-2",
-                    weekly ? "-ms-1.5 grow" : "ms-auto",
-                  )}
-                >
+                <span className="ms-auto flex shrink-0 items-center gap-2">
                   <span className="flex items-center gap-3 text-xs tabular-nums group-aria-expanded/limits:hidden">
                     {summary.map(({ key, reading: { window, displayed, tone } }) => (
                       <span key={key} className={limitValueColor(tone)}>
-                        {weekly ? (
-                          <span className="font-normal text-muted-foreground">
-                            · {window.label} ·{" "}
-                          </span>
-                        ) : (
-                          <span className="sr-only">{window.label} </span>
-                        )}
+                        {!weekly && <span className="sr-only">{window.label} </span>}
                         {displayed}%
                       </span>
                     ))}
@@ -243,13 +237,13 @@ export function ThreadDetailsUsage({
                     aria-hidden
                     className={cn(
                       THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-                      "ms-auto -rotate-90 transition-transform group-aria-expanded/limits:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/limits:rotate-90",
+                      "-rotate-90 transition-transform group-aria-expanded/limits:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/limits:rotate-90",
                     )}
                   />
                 </span>
               </CollapsibleTrigger>
               <CollapsiblePanel>
-                <div className="mx-1 flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
+                <div className="mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5">
                   {limits.flatMap(({ key, reading }) => {
                     const { weeklyMembers } = reading;
                     const props = { anchor: limitsRef, now, showUsed, accountLabel };
