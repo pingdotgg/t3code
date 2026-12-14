@@ -3856,10 +3856,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? ([row, ""] as const)
           : ([row.slice(0, separator), row.slice(separator + 1)] as const);
       });
-      // `git remote` enumerates configured `remote.<name>.*` subsections in UTF-8 byte order.
+      // `git remote` lists `remote.<name>.*` subsections in byte order, skipping names Git
+      // rejects for starting with "/".
       const remoteNameSet = new Set<string>();
       for (const [key] of configRows) {
-        if (!key.startsWith("remote.")) continue;
+        if (!key.startsWith("remote.") || key.startsWith("remote./")) continue;
         const lastDot = key.lastIndexOf(".");
         if (lastDot > "remote.".length) {
           remoteNameSet.add(key.slice("remote.".length, lastDot));
