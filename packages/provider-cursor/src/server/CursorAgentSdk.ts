@@ -574,6 +574,9 @@ function listenForBackgroundShells(
   backgroundShellListeners.set(agentId, listener);
 }
 
+const localCwd = (options: AgentOptions): string | undefined =>
+  typeof options.local?.cwd === "string" ? options.local.cwd : options.local?.cwd?.[0];
+
 const LOCAL_MODEL_CATALOG_ENV = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
 
 /**
@@ -582,9 +585,6 @@ const LOCAL_MODEL_CATALOG_ENV = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
  * instance, so every request that creates an agent here reports its API key: the shortcut turns
  * off for good once a second key shows up, and a catalog the user set themselves is never touched.
  */
-const localCwd = (options: AgentOptions): string | undefined =>
-  typeof options.local?.cwd === "string" ? options.local.cwd : options.local?.cwd?.[0];
-
 export function makeLocalModelCatalogEnvSync() {
   let managed = false;
   let catalogApiKey: string | undefined;
