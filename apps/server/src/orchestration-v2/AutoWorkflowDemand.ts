@@ -91,7 +91,7 @@ export const readAcceptedQuotaWorkflows = Effect.fn("AutoWorkflowDemand.readAcce
     role?: DelegatedTaskRole | undefined;
     environmentId?: EnvironmentId | undefined;
   };
-  const plans: (QuotaWorkflow & {
+  const plans: (Omit<QuotaWorkflow, "members"> & {
     parentThreadId: ThreadId;
     members: ReadonlyMap<string, Member>;
   })[] = [];

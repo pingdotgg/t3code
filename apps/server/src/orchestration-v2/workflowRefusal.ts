@@ -8,6 +8,7 @@ import {
   type ProviderWorkflowParticipation,
   type ProviderWorkflowRounds,
   type ProviderWorkflowTarget,
+  type WorkflowDependent,
   type WorkflowTargetMismatch,
   waivableWorkflowParticipants,
   workflowDependents,
@@ -98,6 +99,13 @@ export function endedWorkflowParticipants(
 export function bounded(items: readonly string[]) {
   const more = items.length > LISTED ? `, and ${items.length - LISTED} more` : "";
   return items.slice(0, LISTED).join(", ") + more;
+}
+
+/** Why a participant may not take some drivers: accepted peers whose targets need it elsewhere. */
+export function dependentsText(participantId: string, dependents: readonly WorkflowDependent[]) {
+  return dependents.length === 0
+    ? ""
+    : ` It also needs a driver other than those of the accepted participants whose target names "${participantId}" in differentDriverFrom: ${bounded(dependents.map((d) => `${d.participant} (${d.driver})`))}.`;
 }
 
 function rosterText(roster: readonly WorkflowRosterEntry[]) {

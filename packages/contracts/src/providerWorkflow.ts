@@ -250,6 +250,13 @@ export interface AcceptedWorkflowRoute {
   readonly environmentId?: EnvironmentId | undefined;
 }
 
+export interface WorkflowDependent {
+  readonly participant: string;
+  readonly driver: ProviderDriverKind;
+  /** The accepted route is unknown, so any of its targets may name the participant. */
+  readonly unknown: boolean;
+}
+
 /**
  * The accepted participants whose route needs a driver other than `participantId`'s: each one that
  * took a target naming it while the reference was waived. Without a known route, any target may.
@@ -259,7 +266,7 @@ export function workflowDependents(
   participantId: string,
   accepted: ReadonlyMap<string, AcceptedWorkflowRoute>,
   waivable: ReadonlySet<string>,
-) {
+): WorkflowDependent[] {
   const drivers = new Map([...accepted].map(([id, route]) => [id, route.driver]));
   return rounds.flatMap((round) =>
     round.participants.flatMap((participant) => {
@@ -292,13 +299,17 @@ export const LinkedWorkflowSeat = Schema.Struct({
 });
 export type LinkedWorkflowSeat = typeof LinkedWorkflowSeat.Type;
 
+/**
+ * The seat a linked destination routes, and the accepted participants it must stay independent of.
+ * Their drivers are among the seat's excluded drivers, so a destination of any version avoids them.
+ */
 export function linkedWorkflowSeat(
   rounds: ProviderWorkflowRounds,
   participantId: string,
   accepted: ReadonlyMap<string, AcceptedWorkflowRoute>,
   environmentId: EnvironmentId,
   ended: Iterable<string> = [],
-): LinkedWorkflowSeat | undefined {
+): { readonly seat: LinkedWorkflowSeat; readonly dependents: WorkflowDependent[] } | undefined {
   const round = rounds.find((r) => r.participants.some((p) => p.id === participantId));
   const declared = round?.participants.find((p) => p.id === participantId);
   if (!round || !declared || accepted.has(participantId)) return undefined;
@@ -326,13 +337,14 @@ export function linkedWorkflowSeat(
   const depends = new Set(choices?.flatMap((c) => c.differentDriverFrom ?? []));
   const [first, ...later] = choices ?? [];
   const diversity = used.size + pending - 1 < (round.minimumDistinctDrivers ?? 0) ? [...used] : [];
-  const independence = workflowDependents(rounds, participantId, accepted, waivable).map(
-    (dependent) => dependent.driver,
-  );
+  const dependents = workflowDependents(rounds, participantId, accepted, waivable);
   return {
-    participant: { ...participant, ...(first ? { targets: [first, ...later] } : {}) },
-    assignments: [...assignments].filter(([id]) => depends.has(id)),
-    excludedDrivers: [...new Set([...diversity, ...independence])],
+    seat: {
+      participant: { ...participant, ...(first ? { targets: [first, ...later] } : {}) },
+      assignments: [...assignments].filter(([id]) => depends.has(id)),
+      excludedDrivers: [...new Set([...diversity, ...dependents.map((d) => d.driver)])],
+    },
+    dependents,
   };
 }
 

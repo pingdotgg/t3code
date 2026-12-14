@@ -600,6 +600,11 @@ it.effect(
         kind: "selected",
         decision: { driver: c, role: "design", selection: { model: "alternative" } },
       });
+      // Without the peer's route, any of its targets may name the author, so only the original driver is safe.
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_remove(payload_json,'$.modelSelection') WHERE subagent_id='peer'`;
+      expect((yield* select({ ...retry, accepts: (p) => p.driver !== b })).kind).toBe(
+        "unavailable",
+      );
       yield* sql`UPDATE orchestration_v2_projection_subagents SET status='completed' WHERE subagent_id=${source}`;
       expect((yield* select(retry)).kind).toBe("unavailable");
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -653,7 +658,15 @@ it.effect(
 
       expect(waitingAuditor.kind).toBe("unavailable");
       expect(critic).toMatchObject({ kind: "selected", decision: { driver: a } });
-      expect(scoutOnCriticsDriver.kind).toBe("unavailable");
+      expect(scoutOnCriticsDriver).toMatchObject({
+        kind: "unavailable",
+        workflowRefusal: {
+          reason: "no_route",
+          message: expect.stringContaining(
+            `accepted participants whose target names "scout" in differentDriverFrom: critic (a)`,
+          ),
+        },
+      });
       expect(scout).toMatchObject({
         kind: "selected",
         decision: { driver: expect.not.stringMatching(/^a$/) },

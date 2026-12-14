@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
+import { EnvironmentId } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
   bindWorkflowParticipant,
+  linkedWorkflowSeat,
   ProviderWorkflowRounds,
   waivableWorkflowParticipants,
   workflowDependents,
@@ -88,5 +90,34 @@ describe("workflowDependents", () => {
     expect(workflowDependents(rounds, "scout", seated(second), waivable)).toEqual([
       { participant: "critic", driver: second, unknown: true },
     ]);
+  });
+});
+
+describe("linkedWorkflowSeat", () => {
+  const box = EnvironmentId.make("box");
+  const criticOn = (driver: ProviderDriverKind) => new Map([["critic", { driver, selection }]]);
+
+  it("keeps a late joiner off the driver of a participant that must stay independent of it", () => {
+    const linked = linkedWorkflowSeat(rounds, "scout", criticOn(first), box);
+
+    expect(linked?.dependents).toEqual([{ participant: "critic", driver: first, unknown: false }]);
+    expect(linked?.seat.excludedDrivers).toEqual([first]);
+  });
+
+  it("excludes nothing when the accepted participant's target does not name the joiner", () => {
+    const linked = linkedWorkflowSeat(rounds, "scout", criticOn(second), box);
+
+    expect(linked?.dependents).toEqual([]);
+    expect(linked?.seat.excludedDrivers).toEqual([]);
+  });
+
+  it("offers a participant whose reference ended an unrestricted choice", () => {
+    const waiting = linkedWorkflowSeat(rounds, "auditor", new Map(), box);
+    const released = linkedWorkflowSeat(rounds, "auditor", new Map(), box, ["builder"]);
+
+    expect(waiting?.seat.participant.targets).toEqual([
+      { differentDriverFrom: ["builder"], anyCompatible: true },
+    ]);
+    expect(released?.seat.participant.targets).toEqual([{ anyCompatible: true }]);
   });
 });

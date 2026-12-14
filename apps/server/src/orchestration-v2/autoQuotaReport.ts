@@ -87,7 +87,7 @@ function dispatchEvidence(sample: Sample, attempts: readonly Attempt[]) {
   return { kind: "unknown" as const };
 }
 
-interface Participant {
+export interface Participant {
   readonly owner: string;
   readonly task: string;
   readonly run: string;
@@ -105,7 +105,7 @@ const decodeSelection = Schema.decodeUnknownOption(Schema.fromJsonString(ModelSe
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeRounds = Schema.decodeUnknownOption(Schema.fromJsonString(ProviderWorkflowRounds));
 
-function completedRounds(rounds: ProviderWorkflowRounds, tasks: readonly Participant[]) {
+export function completedRounds(rounds: ProviderWorkflowRounds, tasks: readonly Participant[]) {
   const completed = Map.groupBy(
     tasks
       .filter((t) => t.status === "completed")

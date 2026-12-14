@@ -10673,7 +10673,9 @@ describe("OrchestratorMcpService provider resolution", () => {
                 : childProjection,
             ),
           dispatch: (command) =>
-            command.type === "delegated_task.request" && command.task.endsWith("Round 4.")
+            command.type === "delegated_task.request" &&
+            command.review !== undefined &&
+            command.task.endsWith("Round 4.")
               ? Effect.fail(
                   new Orchestrator.OrchestratorReviewRoundLimitError({
                     commandId: command.commandId,

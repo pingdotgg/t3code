@@ -70,6 +70,7 @@ import {
 
 import { readAcceptedQuotaWorkflows, type WorkflowAssignmentRetry } from "./AutoWorkflowDemand.ts";
 import {
+  dependentsText,
   workflowDeclarationMissing,
   workflowParticipantRefusal,
   workflowRefusal,
@@ -161,6 +162,7 @@ const acceptedDemand = Effect.fn("AutoQuota.acceptedDemand")(function* (
     projectId: source?.projectId ?? projectId,
     rounds,
     assignments,
+    ...(source ? { members: source.members } : {}),
     ...(source?.ended ? { ended: source.ended } : {}),
   };
   if (plan.projectId === projectId) {
@@ -187,6 +189,7 @@ const acceptedDemand = Effect.fn("AutoQuota.acceptedDemand")(function* (
     plan,
     seat,
     waivable,
+    dependent,
     allowedDriver,
     claim: { declarationTaskId: id, participant: seat.id },
   };
@@ -924,7 +927,7 @@ const chooseRoute = Effect.fn("AutoQuota.chooseRoute")(function* (
         claim && seat && eligibleAccounts.every((account) => account.routes.length === 0)
           ? workflowRefusal(
               "no_route",
-              `Auto found no eligible route for workflow participant "${seat.id}", which permits: ${workflowTargetsText(seat, assigned ?? new Map())}.`,
+              `Auto found no eligible route for workflow participant "${seat.id}", which permits: ${workflowTargetsText(seat, assigned ?? new Map())}.${dependentsText(seat.id, demand.dependent ?? [])}`,
             )
           : undefined,
       ...(limitedDriver !== null && limitedAccounts.length > 0

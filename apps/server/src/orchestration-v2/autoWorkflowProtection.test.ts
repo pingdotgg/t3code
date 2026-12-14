@@ -204,4 +204,71 @@ describe("workflow allowance", () => {
         ?.prospectiveContributionsLost,
     ).toBe(0);
   });
+
+  it("seats a participant whose differentDriverFrom names a participant that was skipped", () => {
+    const a = route("alpha", 5);
+    const workflow = makeWorkflow([
+      {
+        id: "check",
+        participants: [
+          {
+            id: "scout",
+            maySkip: true,
+            targets: [{ driverKind: ProviderDriverKind.make("beta") }],
+          },
+          { id: "critic", targets: [{ driverKind: a.driver, differentDriverFrom: ["scout"] }] },
+        ],
+      },
+    ]);
+
+    const pressure = autoWorkflowPressure([a], [a], [workflow]);
+
+    expect(pressure.get(a)?.acceptedContributionsLost).toBe(1);
+  });
+
+  it("keeps a late joiner off the driver of an accepted participant that must stay independent of it", () => {
+    const a = route("alpha", 5);
+    const workflow: QuotaWorkflow = {
+      ...makeWorkflow([
+        {
+          id: "check",
+          participants: [
+            { id: "scout", maySkip: true, targets: [{ driverKind: a.driver }] },
+            { id: "critic", targets: [{ differentDriverFrom: ["scout"] }] },
+          ],
+        },
+      ]),
+      assignments: new Map([["critic", a.driver]]),
+      members: new Map([["critic", { driver: a.driver, selection: a.selection }]]),
+    };
+
+    const pressure = autoWorkflowPressure([a], [a], [workflow]);
+
+    expect(pressure.get(a)).toMatchObject({
+      acceptedContributionsLost: 0,
+      prospectiveContributionsLost: 0,
+    });
+    expect(pressure.get(a)?.protectedTurns?.get("weekly")).toBe(0);
+  });
+
+  it("keeps a seat off the driver an earlier seat of the same plan took with a target naming it", () => {
+    const a = route("alpha", 10);
+    const workflow = makeWorkflow([
+      {
+        id: "check",
+        participants: [
+          { id: "critic", targets: [{ differentDriverFrom: ["scout"] }] },
+          { id: "scout", maySkip: true, targets: [{ driverKind: a.driver }] },
+        ],
+      },
+    ]);
+
+    const pressure = autoWorkflowPressure([a], [a], [workflow]);
+
+    expect(pressure.get(a)).toMatchObject({
+      acceptedContributionsLost: 0,
+      prospectiveContributionsLost: 0,
+    });
+    expect(pressure.get(a)?.protectedTurns?.get("weekly")).toBe(1);
+  });
 });

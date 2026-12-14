@@ -3,9 +3,11 @@ import type { DelegatedTaskRole } from "@t3tools/contracts/delegatedTaskRole";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
+  type AcceptedWorkflowRoute,
   bindWorkflowParticipant,
   type ProviderWorkflowRounds,
   waivableWorkflowParticipants,
+  workflowDependents,
   workflowTargetRank,
 } from "@t3tools/contracts/providerWorkflow";
 
@@ -15,6 +17,8 @@ export interface QuotaWorkflow {
   readonly rounds: ProviderWorkflowRounds;
   /** Live or completed assignments have already started. Their outstanding charge is accounted for by the meter. */
   readonly assignments: ReadonlyMap<string, ProviderDriverKind>;
+  /** The routes accepted participants took, where known. */
+  readonly members?: ReadonlyMap<string, AcceptedWorkflowRoute>;
   /** Participants whose task failed, was cancelled, or was interrupted. */
   readonly ended?: ReadonlySet<string>;
 }
@@ -86,6 +90,22 @@ function solve(
 ) {
   const remaining = new Map(original);
   const waivers = new Map(rounds.map((work) => [work.workflow, workflowWaivers(work.workflow)]));
+  // Only a seat some target names can have a dependent, and a seat credited in this branch has its route here.
+  const named = new Map(
+    rounds.map((work) => [
+      work.workflow,
+      new Set(
+        work.workflow.rounds.flatMap((round) =>
+          round.participants.flatMap(
+            (p) => p.targets?.flatMap((t) => t.differentDriverFrom ?? []) ?? [],
+          ),
+        ),
+      ),
+    ]),
+  );
+  const credited = new Map(
+    rounds.map((work) => [work.workflow, new Map<string, AcceptedWorkflowRoute>()]),
+  );
   let best: Score | null = null;
   const minimumDebit = new Map<string, number>();
   let completed = true;
@@ -188,8 +208,26 @@ function solve(
     }
     // Seats are visited in declaration order, so a reference this branch skipped is waived here.
     const bound = bindWorkflowParticipant(seat, assigned, waivers.get(work.workflow)!);
-    const credit = (driver: ProviderDriverKind, targetRank: number) => {
-      assigned.set(seat.id, driver);
+    const taken = credited.get(work.workflow)!;
+    // A participant that took a target naming this seat while the reference was waived needs a different driver.
+    const independentOf = named.get(work.workflow)!.has(seat.id)
+      ? new Set(
+          workflowDependents(
+            work.workflow.rounds,
+            seat.id,
+            new Map(
+              [...assigned].map(([id, driver]) => [
+                id,
+                taken.get(id) ?? work.workflow.members?.get(id) ?? { driver },
+              ]),
+            ),
+            waivers.get(work.workflow)!,
+          ).map((dependent) => dependent.driver),
+        )
+      : undefined;
+    const credit = (route: WorkflowChargeRoute, targetRank: number) => {
+      assigned.set(seat.id, route.driver);
+      taken.set(seat.id, route);
       visit(roundIndex, seatIndex + 1, assigned, score, {
         required: inRound.required + Number(!seat.maySkip),
         optional: inRound.optional + Number(!!seat.maySkip),
@@ -197,6 +235,7 @@ function solve(
         fallbackRank: inRound.fallbackRank + targetRank,
       });
       assigned.delete(seat.id);
+      taken.delete(seat.id);
     };
     if (
       prepaid &&
@@ -211,8 +250,12 @@ function solve(
         assigned,
         route.environmentId,
       );
-      if (route.projectId === work.workflow.projectId && rank !== null) {
-        credit(route.driver, rank);
+      if (
+        route.projectId === work.workflow.projectId &&
+        rank !== null &&
+        !independentOf?.has(route.driver)
+      ) {
+        credit(route, rank);
         return;
       }
     }
@@ -234,7 +277,7 @@ function solve(
         assigned,
         route.environmentId,
       );
-      if (rank === null) continue;
+      if (rank === null || independentOf?.has(route.driver)) continue;
       const meters = route.meters!;
       // Identical charges and driver have the same future consequences for this seat.
       const key = JSON.stringify([
@@ -253,7 +296,7 @@ function solve(
       )
         continue;
       spend(route, -1);
-      credit(route.driver, rank);
+      credit(route, rank);
       spend(route, 1);
       if (!completed) return;
     }

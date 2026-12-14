@@ -5,6 +5,7 @@ import {
   workflowParticipant,
   workflowTargetOptionsMatch,
   type LinkedWorkflowSeat,
+  type WorkflowDependent,
 } from "@t3tools/contracts/providerWorkflow";
 import {
   CommandId,
@@ -725,6 +726,7 @@ const make = Effect.gen(function* () {
           assignments: [],
           excludedDrivers: [],
         };
+        let dependents: readonly WorkflowDependent[] = [];
         const membership = input.workflowParticipation;
         if (membership) {
           const members = membership.declaredBy
@@ -774,9 +776,13 @@ const make = Effect.gen(function* () {
                 roster,
               ).message,
             });
+          dependents = permitted.dependents;
           seat = input.role
-            ? { ...permitted, participant: { ...permitted.participant, role: input.role } }
-            : permitted;
+            ? {
+                ...permitted.seat,
+                participant: { ...permitted.seat.participant, role: input.role },
+              }
+            : permitted.seat;
         }
         const preview = yield* forwarding.call(
           scope,
@@ -825,19 +831,25 @@ const make = Effect.gen(function* () {
           { driver: observed.driver, selection: preview.modelSelection },
           new Map(seat.assignments),
         );
-        const refused = seat.excludedDrivers.includes(observed.driver)
+        const dependent = dependents.find((peer) => peer.driver === observed.driver);
+        const refused = dependent
           ? WorkflowRefusal.workflowRefusal(
-              "diversity",
-              `${offered}, but workflow participant "${seat.participant.id}" needs a driver other than ${WorkflowRefusal.bounded(seat.excludedDrivers)}, to reach its round's provider diversity or to stay independent of a participant already accepted.`,
+              "independence",
+              `${offered}, but workflow participant "${dependent.participant}" was accepted on ${dependent.driver} with a target that needs a driver other than "${seat.participant.id}"'s.`,
             ).message
-          : misses !== undefined
+          : seat.excludedDrivers.includes(observed.driver)
             ? WorkflowRefusal.workflowRefusal(
-                "target_mismatch",
-                `${offered}, outside workflow participant "${seat.participant.id}"'s permitted choices. Targets: ${misses}.`,
+                "diversity",
+                `${offered}, but workflow participant "${seat.participant.id}" needs a driver other than ${WorkflowRefusal.bounded(seat.excludedDrivers)} to reach its round's provider diversity.`,
               ).message
-            : !workflowTargetOptionsMatch(target.options ?? [], preview.modelSelection.options)
-              ? `${offered}, without the requested target.options.`
-              : undefined;
+            : misses !== undefined
+              ? WorkflowRefusal.workflowRefusal(
+                  "target_mismatch",
+                  `${offered}, outside workflow participant "${seat.participant.id}"'s permitted choices. Targets: ${misses}.`,
+                ).message
+              : !workflowTargetOptionsMatch(target.options ?? [], preview.modelSelection.options)
+                ? `${offered}, without the requested target.options.`
+                : undefined;
         if (refused !== undefined)
           return yield* new OrchestratorMcpFailure({
             code: "provider_unavailable",
