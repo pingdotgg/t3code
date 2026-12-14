@@ -522,6 +522,8 @@ const occurrences = (text: string, find: string) => {
   return count;
 };
 
+const blockCues = new WeakMap<ReadAloudBlock, ReadAloudCue[]>();
+
 /** The block and word at a spoken range, or null when the range has no markdown source. */
 export function readAloudPosition(
   speech: ReadAloudSpeech,
@@ -551,12 +553,23 @@ export function readAloudPosition(
   };
   // The block's outermost words with shown text, past any formula at either end. A mark the reply
   // sets apart at the end, as in "prêt ?", is in many blocks; the word before it finds this one.
-  const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
-  const cues = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)]
-    .map((word) =>
-      cue(block.spokenStart + word.index, block.spokenStart + word.index + word[0].length),
-    )
-    .filter((entry) => entry !== undefined);
+  let cues = blockCues.get(block);
+  if (!cues) {
+    const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
+    const words = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)];
+    cues = [];
+    for (const step of [1, -1]) {
+      for (let i = step === 1 ? 0 : words.length - 1; words[i]; i += step) {
+        const word = words[i]!;
+        const start = block.spokenStart + word.index;
+        const edge = cue(start, start + word[0].length);
+        if (!edge) continue;
+        cues.push(edge);
+        break;
+      }
+    }
+    blockCues.set(block, cues);
+  }
   const wordSources = speech.sources
     .slice(spokenStart, spokenEnd)
     .filter((source) => source !== ADDED);
