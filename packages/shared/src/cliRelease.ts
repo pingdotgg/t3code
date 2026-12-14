@@ -104,6 +104,12 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
   return cliReleaseChannelOf(version) === "nightly" ? "nightly" : "latest";
 }
 
+export function desktopDownloadPage(channel: "latest" | "nightly"): string {
+  return channel === "nightly"
+    ? "https://t3.codes/download?channel=nightly"
+    : "https://t3.codes/download";
+}
+
 /**
  * The update feed file a desktop app on this platform reads, which an update mirror publishes at
  * its root beside the release's CLI archives.
