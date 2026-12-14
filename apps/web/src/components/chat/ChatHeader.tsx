@@ -290,14 +290,14 @@ export const ChatHeader = memo(function ChatHeader({
     <div
       ref={breadcrumbContainerRef}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        "@container/top-bar flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        rightPanelOpen ? "pr-10" : "pr-24 max-sm:pr-28",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
       <WorkspaceBreadcrumb
         ariaLabel={gt`Thread breadcrumb`}
-        className="flex-1 overflow-clip [overflow-clip-margin:2px]"
+        className="flex-1 overflow-clip [overflow-clip-margin:6px]"
       >
         <ThreadScopeCrumbs project={activeProject}>
           {activeProject ? (
@@ -372,7 +372,7 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+        <WorkspaceBreadcrumbItem current className="min-w-24 flex-1">
           {renamingTitle !== null ? (
             <input
               autoFocus
