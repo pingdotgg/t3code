@@ -384,6 +384,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("colors borders interface")],
   },
   {
+    id: "setting-surface-style",
+    title: msg("Surface style"),
+    to: "/settings/appearance",
+    searchTerms: [msg("surface style standard glass studio borderless flat cards elevation")],
+  },
+  {
     // Prefixed because the slider control already owns the `glass-opacity` id.
     id: "setting-glass-opacity",
     title: msg("Glass opacity"),
@@ -403,6 +409,16 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Chat width"),
     to: "/settings/appearance",
     searchTerms: [msg("wide full width column layout messages composer monitor")],
+  },
+  {
+    id: "chat-ascii-background",
+    title: msg("Chat background"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg(
+        "wallpaper image photo picture background blur prism matrix horizon aura cobalt nebula ripple halftone ascii custom opacity",
+      ),
+    ],
   },
   {
     id: "html-preview-width",

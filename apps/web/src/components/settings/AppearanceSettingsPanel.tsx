@@ -8,6 +8,7 @@ import {
   type HtmlPreviewWidth,
   type EffortDisplay,
   type EnvironmentIdentificationMode,
+  type SurfaceStyle,
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
   MAX_PANEL_ANIMATION_DURATION_MS,
@@ -38,6 +39,7 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
+import { ChatAsciiBackgroundRow } from "./ChatAsciiBackgroundRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
@@ -88,6 +90,12 @@ const HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, string | Msg> = {
   full: CHAT_WIDTH_LABELS.full,
 };
 
+const SURFACE_STYLE_LABELS: Record<SurfaceStyle, string | Msg> = {
+  glass: msg({ context: "surface style, translucent frosted surfaces" })`Glass`,
+  standard: msg({ context: "surface style, solid bordered cards" })`Standard`,
+  studio: msg({ context: "surface style, borderless tonal surfaces" })`Studio`,
+};
+
 const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   label: msg({ context: "show effort as a word" })`Word`,
   bars: msg({ context: "show effort as bars" })`Bars`,
@@ -134,8 +142,10 @@ export function AppearanceSettingsPanel() {
     : environmentStageVariant
       ? gt`Choose how Dev and Nightly environments are identified.`
       : gt`Show Dev or Nightly artwork in the sidebar header.`;
+  const effectiveGlassOpacity =
+    settings.surfaceStyle === "glass" ? settings.glassOpacity : MAX_GLASS_OPACITY;
   const glassOpacityRatio =
-    (settings.glassOpacity - MIN_GLASS_OPACITY) / (MAX_GLASS_OPACITY - MIN_GLASS_OPACITY);
+    (effectiveGlassOpacity - MIN_GLASS_OPACITY) / (MAX_GLASS_OPACITY - MIN_GLASS_OPACITY);
   const glassOpacitySliderStyle = {
     "--settings-slider-progress": `${glassOpacityRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - glassOpacityRatio}rem`,
@@ -225,9 +235,51 @@ export function AppearanceSettingsPanel() {
         />
 
         <SettingsRow
-          {...searchableSetting("setting-glass-opacity")}
-          description={gt`Higher values make menus, dialogs, and the composer more solid.`}
+          {...searchableSetting("setting-surface-style")}
+          description={gt`Choose between frosted glass, solid bordered cards, or borderless tonal layers.`}
           resetAction={
+            settings.surfaceStyle !== DEFAULT_UNIFIED_SETTINGS.surfaceStyle ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset surface style to default`}
+                onClick={() =>
+                  updateSettings({ surfaceStyle: DEFAULT_UNIFIED_SETTINGS.surfaceStyle })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-40">
+              <Select
+                value={settings.surfaceStyle}
+                onValueChange={(value) => {
+                  if (value === "glass" || value === "standard" || value === "studio") {
+                    updateSettings({ surfaceStyle: value });
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Surface style`}>
+                  <SelectValue>{m(SURFACE_STYLE_LABELS[settings.surfaceStyle])}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="glass">{gt`Glass (default)`}</SelectItem>
+                  <SelectItem value="standard">{m(SURFACE_STYLE_LABELS.standard)}</SelectItem>
+                  <SelectItem value="studio">{m(SURFACE_STYLE_LABELS.studio)}</SelectItem>
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("setting-glass-opacity")}
+          aria-disabled={settings.surfaceStyle !== "glass" ? true : undefined}
+          description={
+            settings.surfaceStyle === "glass"
+              ? gt`Higher values make menus, dialogs, and the composer more solid.`
+              : gt`Available when Surface style is set to Glass.`
+          }
+          resetAction={
+            settings.surfaceStyle === "glass" &&
             settings.glassOpacity !== DEFAULT_UNIFIED_SETTINGS.glassOpacity ? (
               <SettingResetButton
                 ariaLabel={gt`Reset glass opacity to default`}
@@ -243,11 +295,12 @@ export function AppearanceSettingsPanel() {
                 className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
                 htmlFor="glass-opacity"
               >
-                {settings.glassOpacity}%
+                {settings.surfaceStyle === "glass" ? `${settings.glassOpacity}%` : "100%"}
               </output>
               <input
                 aria-label={gt`Glass opacity`}
                 className="settings-slider min-w-0 flex-1"
+                disabled={settings.surfaceStyle !== "glass"}
                 id="glass-opacity"
                 max={MAX_GLASS_OPACITY}
                 min={MIN_GLASS_OPACITY}
@@ -264,7 +317,9 @@ export function AppearanceSettingsPanel() {
                 step={5}
                 style={glassOpacitySliderStyle}
                 type="range"
-                value={settings.glassOpacity}
+                value={
+                  settings.surfaceStyle === "glass" ? settings.glassOpacity : MAX_GLASS_OPACITY
+                }
               />
             </div>
           }
@@ -302,6 +357,7 @@ export function AppearanceSettingsPanel() {
             </div>
           }
         />
+        <ChatAsciiBackgroundRow />
         <SettingsRow
           {...searchableSetting("html-preview-width")}
           description={gt`Let HTML previews in a chat grow wider than its messages, which stay centered.`}

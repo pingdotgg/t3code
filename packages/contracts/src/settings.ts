@@ -153,6 +153,10 @@ export const DEFAULT_SNOOZE_PRESETS: ReadonlyArray<SnoozePresetSetting> = [
   { kind: "at", day: "monday", time: "09:00" },
 ];
 
+export const SurfaceStyle = Schema.Literals(["glass", "standard", "studio"]);
+export type SurfaceStyle = typeof SurfaceStyle.Type;
+const DEFAULT_SURFACE_STYLE: SurfaceStyle = "glass";
+
 export const MIN_GLASS_OPACITY = 40;
 export const MAX_GLASS_OPACITY = 100;
 export const GlassOpacity = Schema.Int.check(
@@ -369,6 +373,71 @@ export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
 export type ChatWidth = typeof ChatWidth.Type;
 
+export const CHAT_ASCII_MATRIX_PATTERNS = ["ripple", "aurora", "topo", "custom"] as const;
+export type ChatAsciiMatrixPattern = (typeof CHAT_ASCII_MATRIX_PATTERNS)[number];
+export const CHAT_ASCII_PATTERNS = [...CHAT_ASCII_MATRIX_PATTERNS, "image"] as const;
+export const ChatAsciiPattern = Schema.Literals(CHAT_ASCII_PATTERNS);
+export type ChatAsciiPattern = typeof ChatAsciiPattern.Type;
+
+const LegacyChatAsciiPattern = Schema.Literals(["stars", "waves", "code"]).pipe(
+  Schema.decodeTo(
+    ChatAsciiPattern,
+    SchemaTransformation.transform({
+      decode: (legacy): ChatAsciiPattern =>
+        legacy === "stars" ? "ripple" : legacy === "waves" ? "aurora" : "topo",
+      encode: (pattern) =>
+        pattern === "ripple" ? "stars" : pattern === "aurora" ? "waves" : "code",
+    }),
+  ),
+);
+const ChatAsciiPatternSetting = Schema.Union([ChatAsciiPattern, LegacyChatAsciiPattern]);
+
+export const MAX_CHAT_ASCII_TEXT_LENGTH = 24;
+export const MIN_CHAT_ASCII_OPACITY = 5;
+export const MAX_CHAT_ASCII_OPACITY = 45;
+const DEFAULT_CHAT_ASCII_OPACITY = 25;
+const MAX_CHAT_WALLPAPER_ID_LENGTH = 64;
+export const MIN_CHAT_WALLPAPER_OPACITY = 10;
+export const MAX_CHAT_WALLPAPER_OPACITY = 100;
+export const DEFAULT_CHAT_WALLPAPER_OPACITY = 35;
+export const MIN_CHAT_WALLPAPER_BLUR = 0;
+export const MAX_CHAT_WALLPAPER_BLUR = 24;
+const DEFAULT_CHAT_WALLPAPER_BLUR = 0;
+const chatAsciiBackgroundFields = {
+  opacity: Schema.Int.check(
+    Schema.isBetween({ minimum: MIN_CHAT_ASCII_OPACITY, maximum: MAX_CHAT_ASCII_OPACITY }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_ASCII_OPACITY))),
+  enabled: Schema.Boolean,
+  text: Schema.String.check(Schema.isMaxLength(MAX_CHAT_ASCII_TEXT_LENGTH)),
+  wallpaperId: Schema.String.check(Schema.isMaxLength(MAX_CHAT_WALLPAPER_ID_LENGTH)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  wallpaperOpacity: Schema.Int.check(
+    Schema.isBetween({ minimum: MIN_CHAT_WALLPAPER_OPACITY, maximum: MAX_CHAT_WALLPAPER_OPACITY }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_WALLPAPER_OPACITY))),
+  wallpaperBlur: Schema.Int.check(
+    Schema.isBetween({ minimum: MIN_CHAT_WALLPAPER_BLUR, maximum: MAX_CHAT_WALLPAPER_BLUR }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_WALLPAPER_BLUR))),
+};
+export const ChatAsciiBackground = Schema.Struct({
+  ...chatAsciiBackgroundFields,
+  pattern: ChatAsciiPattern,
+});
+export type ChatAsciiBackground = typeof ChatAsciiBackground.Type;
+const ChatAsciiBackgroundSetting = Schema.Struct({
+  ...chatAsciiBackgroundFields,
+  pattern: ChatAsciiPatternSetting,
+});
+export const DEFAULT_CHAT_ASCII_BACKGROUND: ChatAsciiBackground = {
+  enabled: false,
+  pattern: "ripple",
+  opacity: DEFAULT_CHAT_ASCII_OPACITY,
+  text: "",
+  wallpaperId: "",
+  wallpaperOpacity: DEFAULT_CHAT_WALLPAPER_OPACITY,
+  wallpaperBlur: DEFAULT_CHAT_WALLPAPER_BLUR,
+};
+
 /** How wide inline HTML previews grow: "chat" keeps them in the chat column. */
 export const HtmlPreviewWidth = Schema.Literals(["chat", "wide", "full"]);
 export type HtmlPreviewWidth = typeof HtmlPreviewWidth.Type;
@@ -439,6 +508,9 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefault(Effect.succeed("comfortable" as const))),
+  chatAsciiBackground: ChatAsciiBackgroundSetting.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_ASCII_BACKGROUND)),
+  ),
   htmlPreviewWidth: HtmlPreviewWidth.pipe(
     Schema.withDecodingDefault(Effect.succeed("chat" as const)),
   ),
@@ -508,6 +580,9 @@ export const ClientSettingsSchema = Schema.Struct({
   diffLayout: DiffLayout.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_DIFF_LAYOUT))),
   environmentIdentificationMode: EnvironmentIdentificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE)),
+  ),
+  surfaceStyle: SurfaceStyle.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SURFACE_STYLE)),
   ),
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
@@ -2450,6 +2525,7 @@ export const ClientSettingsPatch = Schema.Struct({
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),
+  chatAsciiBackground: Schema.optionalKey(ChatAsciiBackground),
   htmlPreviewWidth: Schema.optionalKey(HtmlPreviewWidth),
   effortDisplay: Schema.optionalKey(EffortDisplay),
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
@@ -2477,6 +2553,7 @@ export const ClientSettingsPatch = Schema.Struct({
   diffIgnoreWhitespace: Schema.optionalKey(Schema.Boolean),
   diffLayout: Schema.optionalKey(DiffLayout),
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
+  surfaceStyle: Schema.optionalKey(SurfaceStyle),
   glassOpacity: Schema.optionalKey(GlassOpacity),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   githubStarPromptDismissed: Schema.optionalKey(Schema.Boolean),

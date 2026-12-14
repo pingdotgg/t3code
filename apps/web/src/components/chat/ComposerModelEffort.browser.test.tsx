@@ -12,7 +12,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
+import { ComposerEffortSection, describeComposerEffort } from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -76,13 +76,13 @@ function traitsInput(
   };
 }
 
-function Column() {
+function EffortSection() {
   const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
   const traits = traitsInput(options, (next) => setOptions(next ?? []));
   return (
     <>
       <div data-model-picker-effort>
-        <ComposerEffortColumn traits={traits} />
+        <ComposerEffortSection traits={traits} />
       </div>
       <p role="status">{describeComposerEffort(traits, "bars", "sm").suffix}</p>
     </>
@@ -90,19 +90,22 @@ function Column() {
 }
 
 it("draws an agent's reasoning as bars and keeps its mode out of the levels", async () => {
-  await using screen = await render(<Column />, { router: false }); // no routes involved
+  await using screen = await render(<EffortSection />, { router: false }); // no routes involved
   const status = screen.getByRole("status");
   expect(status.element().querySelector("[data-composer-effort-glyph]")).not.toBeNull();
   await expect.element(status).toHaveTextContent("");
 
-  const levels = screen.getByRole("radiogroup", { name: "Thinking" });
-  await expect.element(levels.getByRole("radio")).toHaveLength(3);
-  await expect.element(screen.getByRole("radio", { name: "Plan" })).not.toBeInTheDocument();
-
-  // Up and Down walk from the levels through the option rows without opening their menus.
+  const slider = screen.getByRole("slider", { name: "Thinking" });
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
   await userEvent.tab();
-  await expect.element(screen.getByRole("radio", { name: "Medium" })).toHaveFocus();
-  await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+  await expect.element(slider).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+
+  await userEvent.tab();
+  await userEvent.keyboard("{ArrowDown}");
   const speed = screen.getByRole("button", { name: "Speed: Standard" });
   await expect.element(speed).toHaveFocus();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();

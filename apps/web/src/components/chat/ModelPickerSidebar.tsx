@@ -47,7 +47,7 @@ function describeUnavailableInstance(
 const PICKER_TOOLTIP_SIDE = "left" as const;
 const PICKER_TOOLTIP_SIDE_OFFSET = 8;
 const RAIL_BUTTON_CLASS_NAME =
-  "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none";
+  "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-lg text-muted-foreground transition-[background-color,color,transform,box-shadow] duration-150 hover:bg-foreground/[0.07] hover:text-foreground active:scale-95 focus-visible:bg-foreground/[0.07] focus-visible:text-foreground focus-visible:outline-none aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-xs aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-track";
 
 const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   entry: ProviderInstanceEntry;
@@ -73,11 +73,20 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
       ? (props.getDisabledInstanceTooltip?.(props.entry) ?? props.entry.displayName)
       : props.entry.displayName;
 
+  const statusTone =
+    !showInstanceBadge && !isContextDisabled && props.entry.enabled
+      ? props.entry.status === "warning"
+        ? "warning"
+        : props.entry.status === "error"
+          ? "error"
+          : null
+      : null;
+
   const button = (
     <Toolbar.Button
       className={cn(
         RAIL_BUTTON_CLASS_NAME,
-        isDisabled && "opacity-50 cursor-not-allowed hover:bg-transparent",
+        isDisabled && "opacity-50 cursor-not-allowed hover:bg-transparent active:scale-100",
       )}
       data-provider-accent-color={props.entry.accentColor}
       onClick={() => !isDisabled && props.onSelectInstance(props.entry.instanceId)}
@@ -112,11 +121,20 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
           props.hovered && !isDisabled
             ? "var(--muted)"
             : props.selected
-              ? "var(--background)"
+              ? "var(--card)"
               : "color-mix(in oklab, var(--muted) 30%, transparent)"
         }
         {...(props.entry.accentColor ? { badgeClassName: "h-3 min-w-3 px-0.5 text-5xs" } : {})}
       />
+      {statusTone ? (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute right-1 bottom-1 z-40 size-1.5 rounded-full ring-2 ring-popover",
+            statusTone === "warning" ? "bg-warning" : "bg-destructive",
+          )}
+        />
+      ) : null}
     </Toolbar.Button>
   );
 
@@ -144,6 +162,8 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   onFocusSearch: () => void;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   showFavorites?: boolean;
+  /** Softens the active indicator while global search spans all providers. */
+  dimIndicator?: boolean;
   disabledInstanceIds?: ReadonlySet<ProviderInstanceId>;
   selectableUnavailableInstanceIds?: ReadonlySet<ProviderInstanceId>;
   getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;
@@ -178,7 +198,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
 
   return (
     <Toolbar.Root
-      className="flex w-11 shrink-0 flex-col overflow-hidden bg-muted/30"
+      className="flex w-11.5 shrink-0 flex-col overflow-hidden bg-foreground/[0.03]"
       data-model-picker-sidebar="true"
       aria-label={m(msg("Providers"))}
       orientation="vertical"
@@ -192,11 +212,14 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
       }}
     >
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div ref={sidebarContentRef} className="relative flex min-h-full flex-col gap-1 p-1">
+        <div ref={sidebarContentRef} className="relative flex min-h-full flex-col gap-1 p-1.5">
           {selectedIndicatorTop !== null ? (
             <div
               data-model-picker-selected-indicator="true"
-              className="pointer-events-none absolute right-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out"
+              className={cn(
+                "pointer-events-none absolute right-0.5 z-10 h-5 w-0.5 rounded-full bg-primary transition-[top,opacity] duration-200 ease-out",
+                props.dimIndicator && "opacity-25",
+              )}
               style={{ top: selectedIndicatorTop }}
             />
           ) : null}
@@ -213,7 +236,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                         aria-label={m(msg("Favorites"))}
                         aria-pressed={props.selectedInstanceId === "favorites"}
                       >
-                        <StarIcon className="size-5 fill-current shrink-0" aria-hidden />
+                        <StarIcon className="size-4.5 fill-current shrink-0" aria-hidden />
                       </Toolbar.Button>
                     }
                   />
@@ -226,7 +249,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                   </TooltipPopup>
                 </Tooltip>
               </div>
-              <div className="border-b border-border/70" aria-hidden="true" />
+              <div className="mx-1 my-0.5 border-b border-track" aria-hidden="true" />
             </>
           ) : null}
 
@@ -248,20 +271,17 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
         </div>
       </div>
       {props.onAddProvider ? (
-        <div className="shrink-0 p-1 pt-0">
+        <div className="shrink-0 p-1.5 pt-0">
           <Tooltip>
             <TooltipTrigger
               render={
                 <Toolbar.Button
-                  className={cn(
-                    RAIL_BUTTON_CLASS_NAME,
-                    "text-muted-foreground hover:text-foreground focus-visible:text-foreground",
-                  )}
+                  className={RAIL_BUTTON_CLASS_NAME}
                   onClick={props.onAddProvider}
                   type="button"
                   aria-label={m(msg("Add provider"))}
                 >
-                  <PlusIcon className="size-5 shrink-0" aria-hidden />
+                  <PlusIcon className="size-4.5 shrink-0" aria-hidden />
                 </Toolbar.Button>
               }
             />

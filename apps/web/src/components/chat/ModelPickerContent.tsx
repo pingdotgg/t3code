@@ -174,10 +174,10 @@ function adjacentModelPickerProvider(input: {
 
 const EMPTY_MODEL_JUMP_LABELS = new Map<string, string>();
 const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
-// Rendered heights in `--spacing` units. Chrome is the search box and list padding, plus a 1px border.
+// Rendered heights in `--spacing` units. Chrome is the search box, scope bar, and list padding, plus a 1px border.
 const ROW_UNITS = 8;
 const ROW_SEPARATOR_UNITS = 0.5;
-const LIST_CHROME_UNITS = 15.5;
+const LIST_CHROME_UNITS = 21;
 
 function ModelListSeparator() {
   return <div className="h-0.5" />;
@@ -207,11 +207,13 @@ function ModelPickerProviderNotices({
   setupEntries,
   updateRequiredNotices,
   emptyLabel,
+  emptyHint,
   onRequestClose,
   onOpenProviderSetup,
 }: {
   setupEntries: ReadonlyArray<ProviderInstanceEntry>;
   emptyLabel: string;
+  emptyHint?: string | undefined;
   updateRequiredNotices: ReadonlyArray<{
     instanceId: ProviderInstanceId;
     notice: string;
@@ -226,7 +228,7 @@ function ModelPickerProviderNotices({
   return (
     <>
       {setupEntries.length > 0 ? (
-        <div className="max-h-44 shrink-0 overflow-y-auto border-t border-border/70 p-2">
+        <div className="max-h-44 shrink-0 overflow-y-auto border-t border-track p-2">
           {setupEntries.map((entry) => (
             <div key={entry.instanceId} className="px-1 py-1.5 text-xs leading-snug">
               <p className="line-clamp-3 text-muted-foreground">
@@ -247,12 +249,17 @@ function ModelPickerProviderNotices({
           ))}
         </div>
       ) : (
-        <ComboboxEmpty className="empty:h-0">{emptyLabel}</ComboboxEmpty>
+        <ComboboxEmpty className="empty:h-0">
+          <div className="flex flex-col items-center gap-1 px-2 py-5">
+            <span className="text-sm font-medium text-foreground">{emptyLabel}</span>
+            {emptyHint ? <span className="text-xs text-muted-foreground">{emptyHint}</span> : null}
+          </div>
+        </ComboboxEmpty>
       )}
       {updateRequiredNotices.map(({ instanceId, notice, canUpdateInSettings }) => (
         <p
           key={instanceId}
-          className="shrink-0 border-t border-border/70 px-3 py-2 text-xs leading-snug text-muted-foreground"
+          className="shrink-0 border-t border-track px-3 py-2 text-xs leading-snug text-muted-foreground"
         >
           {notice}
           {canUpdateInSettings ? (
@@ -364,11 +371,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
-  /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
-  docked?: boolean;
-  /** Right at the end of the search text moves into the popup's effort column. */
+  /** When set, Right at the end of search moves to the effort controls below the list. */
   onFocusEffort?: () => void;
-  /** Closes the list column, inside the popup's fixed height. */
+  /** Shown below the scrolling model rows, within the fixed list height. */
   listFooter?: ReactNode;
   onAddProvider?: () => void;
 }) {
@@ -499,6 +504,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const handleSelectInstance = (instanceId: ProviderInstanceId | "favorites") => {
     setSelectedInstanceId(instanceId);
+    setSearchQuery("");
     // Focusing the search on touch raises the on-screen keyboard on every provider tap.
     if (window.matchMedia("(pointer: coarse)").matches) return;
     window.requestAnimationFrame(() => {
@@ -697,7 +703,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     return [...available, ...disabled];
   })();
-  const showSidebar = !isSearching && sidebarInstanceEntries.length > 0;
+  const showSidebar = sidebarInstanceEntries.length > 0;
+  const showRowProviderIcon = isSearching || selectedInstanceId === "favorites";
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
 
   const filteredModels = (() => {
@@ -898,7 +905,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     modelJumpLabelByKey,
     activeModelKey,
     selectedModelKeySet,
+    showRowProviderIcon,
   };
+  const scopeHeading = isSearching
+    ? gt`Search results`
+    : selectedInstanceId === "favorites"
+      ? gt`Favorites`
+      : (selectedEntry?.displayName ?? "");
+  const scopeModelCount = filteredModels.length;
 
   const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
     if (
@@ -963,15 +977,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+          "relative flex flex-row overflow-hidden",
+          props.onFocusEffort ? "min-h-0 w-full" : "max-h-86.5 w-screen max-w-104",
         )}
-        // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
-          props.docked
-            ? undefined
-            : isSearching
-              ? { height: searchHeight }
+          isSearching
+            ? { height: searchHeight }
+            : props.onFocusEffort
+              ? {
+                  height: `calc(var(--spacing) * ${Math.min(76, Math.max(40, tallestTabUnits + LIST_CHROME_UNITS))} + 1px)`,
+                }
               : {
                   minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
                 }
@@ -985,6 +1000,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             onFocusSearch={focusSearchInput}
             instanceEntries={sidebarInstanceEntries}
             showFavorites
+            dimIndicator={isSearching}
             {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
             {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
             {...(lockedDisabledInstanceIds
@@ -1045,14 +1061,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         >
           <div
             className={cn(
-              "flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40",
-              showSidebar && "border-l border-border/70",
+              "flex min-h-0 flex-1 flex-col overflow-hidden",
+              showSidebar && "border-l border-track",
             )}
           >
             <ComboboxSearchInput
               ref={searchInputRef}
               placeholder={gt`Search models...`}
               value={searchQuery}
+              clearLabel={gt`Clear search`}
+              onClear={() => {
+                setSearchQuery("");
+                focusSearchInput();
+              }}
               onChange={(e) => {
                 if (!isSearching) setSearchHeight(pickerContentRef.current?.offsetHeight ?? 0);
                 setSearchQuery(e.target.value);
@@ -1102,7 +1123,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 ) {
                   e.preventDefault();
                   e.stopPropagation();
-                  // The column shows the selected model's effort, so a highlighted model is picked
+                  // The section shows the selected model's effort, so a highlighted model is picked
                   // first; the owning popup then moves focus to that model's levels.
                   const highlighted = highlightedModelKeyRef.current
                     ? parseModelPickerModelKey(highlightedModelKeyRef.current)
@@ -1141,6 +1162,23 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onTouchStart={(e) => e.stopPropagation()}
             />
 
+            {scopeHeading ? (
+              <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-1.5 pb-0.5 text-2xs font-medium text-muted-foreground">
+                <span className="min-w-0 truncate">{scopeHeading}</span>
+                {scopeModelCount > 0 ? (
+                  <span className="shrink-0 tabular-nums">
+                    {gt`${plural(
+                      { count: scopeModelCount },
+                      {
+                        one: part`${{ count: scopeModelCount }} model`,
+                        other: part`${{ count: scopeModelCount }} models`,
+                      },
+                    )}`}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
             <ModelPickerList
               listRef={modelListRef}
               itemKeys={filteredItemKeys}
@@ -1155,10 +1193,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       aria-expanded={legacySection.isExpanded}
                       className="group w-full cursor-pointer"
                     >
-                      <span className="text-sm leading-snug text-muted-foreground group-hover:text-foreground group-data-highlighted:text-foreground">
+                      <ChevronRightIcon
+                        aria-hidden="true"
+                        className={cn(
+                          "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:text-foreground group-data-highlighted:text-foreground",
+                          legacySection.isExpanded && "rotate-90",
+                        )}
+                      />
+                      <span className="text-xs font-medium leading-snug text-muted-foreground group-hover:text-foreground group-data-highlighted:text-foreground">
                         {legacySection.isExpanded
                           ? gt({ context: "collapses the list of older models" })`Show less`
-                          : gt({ context: "expands the list of older models" })`Show more`}
+                          : gt({
+                              context: "expands the list of older models",
+                            })`Show more (${{ count: legacySection.legacyModels.length }})`}
                       </span>
                     </ComboboxItem>
                   );
@@ -1233,6 +1280,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         ? selectedModelKeySet.has(modelKey)
                         : modelKey === activeModelKey
                     }
+                    showProviderIcon={showRowProviderIcon}
                     favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
                     showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
                     showNewBadge={model.badge === "new"}
@@ -1253,6 +1301,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   : workspaceModelsScanning
                     ? gt`Searching project models...`
                     : gt`No models found`
+              }
+              emptyHint={
+                selectedInstanceId === "favorites" && !isSearching
+                  ? gt`Click the star on any model to pin it here.`
+                  : undefined
               }
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}

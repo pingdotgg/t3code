@@ -1,11 +1,15 @@
-import { useLocation } from "@tanstack/react-router";
-import { T } from "gt-react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { T, useMessages } from "gt-react";
+import { CalendarClockIcon } from "~/lib/appIcons";
 
-import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import {
+  useHiddenNavigationEntries,
+  WEB_NAVIGATION_ENTRY_LABELS,
+} from "../../hooks/useHiddenNavigationEntries";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { SidebarWorkflowsMenuItem } from "./SidebarWorkflowsEntry";
 
@@ -27,15 +31,21 @@ export function SidebarWorkspaceNav({
   const [hiddenEntries] = useHiddenNavigationEntries();
   const workflowEnvironmentIds = useWorkflowEnvironmentIds();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const m = useMessages();
 
   const showPullRequests = pullRequestsSupported && !hiddenEntries.includes("pullRequests");
   const showIssues = issuesSupported && !hiddenEntries.includes("issues");
   const showWorkflows = workflowEnvironmentIds.length > 0;
+  const showAutomations = !hiddenEntries.includes("automations");
 
-  if (!showPullRequests && !showIssues && !showWorkflows) return null;
+  if (!showPullRequests && !showIssues && !showWorkflows && !showAutomations) return null;
 
   const isPullRequestsActive = pathname === "/pull-requests";
   const isIssuesActive = pathname === "/issues";
+  const isAutomationsActive = pathname === "/settings/scheduled-tasks";
+  const automationsLabel = m(WEB_NAVIGATION_ENTRY_LABELS.automations);
 
   return (
     <div className="border-b border-sidebar-border/60 pb-2">
@@ -89,6 +99,22 @@ export function SidebarWorkspaceNav({
           </SidebarMenuItem>
         ) : null}
         {showWorkflows ? <SidebarWorkflowsMenuItem /> : null}
+        {showAutomations ? (
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              isActive={isAutomationsActive}
+              aria-current={isAutomationsActive ? "page" : undefined}
+              tooltip={{ children: automationsLabel }}
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+                void navigate({ to: "/settings/scheduled-tasks" });
+              }}
+            >
+              <CalendarClockIcon aria-hidden />
+              <span className="min-w-0 flex-1 truncate">{automationsLabel}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        ) : null}
       </SidebarMenu>
     </div>
   );

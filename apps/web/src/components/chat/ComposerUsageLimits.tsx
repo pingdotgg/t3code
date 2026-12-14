@@ -24,7 +24,13 @@ import {
 } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
-import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, GaugeIcon } from "~/lib/appIcons";
+import {
+  ArrowUpRightIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  GaugeIcon,
+} from "~/lib/appIcons";
 import { useLayoutEffect, useState } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
@@ -163,7 +169,13 @@ function PopoverWindowRow({
 }) {
   const gt = useGT();
   const presentation = resolveWindowBarPresentation(remaining, timeLeft, pace);
-  const clampedRemaining = Math.max(0, Math.min(100, remaining));
+  const value = Math.max(0, Math.min(100, remaining));
+  const [change, setChange] = useState({ from: value, to: value });
+  if (change.to !== value) {
+    setChange({ from: change.to, to: value });
+  }
+  const delta = value - change.from;
+  const fillTransform = `translateX(${value - 100}%)`;
 
   return (
     <Tooltip>
@@ -172,67 +184,99 @@ function PopoverWindowRow({
           <div
             tabIndex={0}
             aria-label={tooltipTitle}
-            className="flex min-w-0 cursor-default flex-col gap-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="group/quota flex min-w-0 cursor-default flex-col gap-1.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           />
         }
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <span className="min-w-0 truncate text-xs font-medium text-foreground">{label}</span>
             <PaceBadge badge={presentation.paceBadge} />
           </div>
-          <span className="shrink-0 whitespace-nowrap tabular-nums">
-            <span className={cn("text-xs font-semibold", toneTextClass(presentation.tone))}>
-              {`${remaining}%`}
+          {resetDuration ? (
+            <span className="flex max-w-[36%] items-center gap-1 text-3xs text-muted-foreground tabular-nums">
+              <ClockIcon aria-hidden className="size-2.5 shrink-0" />
+              <span className="truncate">{resetDuration}</span>
             </span>
-            <span className="ms-1 text-3xs text-muted-foreground">
+          ) : null}
+          <span className="flex shrink-0 items-baseline gap-1 whitespace-nowrap tabular-nums">
+            <span
+              key={value}
+              className={cn(
+                "relative min-w-[4ch] overflow-hidden text-end text-xs font-semibold",
+                toneTextClass(presentation.tone),
+                delta > 0 ? "[--quota-shift:65%]" : "[--quota-shift:-65%]",
+              )}
+            >
+              {delta !== 0 ? (
+                <span
+                  aria-hidden
+                  className="absolute end-0 opacity-0 select-none motion-safe:animate-quota-number-out"
+                >
+                  {`${change.from}%`}
+                </span>
+              ) : null}
+              <span className={cn("block", delta !== 0 && "motion-safe:animate-quota-number-in")}>
+                {`${value}%`}
+              </span>
+            </span>
+            <span className="text-3xs text-muted-foreground">
               {gt({ context: "compact remaining quota suffix next to percentage" })`left`}
             </span>
           </span>
         </div>
-        <div className="flex items-center gap-2.5">
-          <div className="relative flex h-3 flex-1 items-center">
-            <div className="relative h-[5px] w-full overflow-hidden rounded-full bg-foreground/12">
-              {clampedRemaining > 0 ? (
+        <div aria-hidden className="relative flex h-3 items-center">
+          <div className="relative h-[8px] w-full overflow-hidden rounded-full bg-foreground/10 inset-shadow-sm">
+            <div
+              className={cn(
+                "absolute inset-0 rounded-full bg-quota-deficit motion-safe:transition-[transform,opacity] motion-safe:duration-200 motion-safe:ease-out",
+                presentation.deficitRange ? "opacity-100" : "opacity-0",
+                presentation.deficitRange?.tone === "error" ? "text-error/50" : "text-warning/50",
+              )}
+              style={{ transform: `translateX(${(timeLeft ?? 0) - 100}%)` }}
+            />
+            <div
+              className={cn(
+                "absolute inset-0 rounded-full bg-foreground/35 motion-reduce:hidden",
+                delta < 0 ? "transition-transform delay-100 duration-200 ease-out" : "opacity-0",
+              )}
+              style={{ transform: fillTransform }}
+            />
+            <div
+              className={cn(
+                "absolute inset-0 overflow-hidden rounded-full bg-linear-to-b from-white/15 via-transparent to-black/10 inset-shadow-control-highlight motion-safe:transition-[transform,background-color] motion-safe:ease-out",
+                delta > 0 ? "motion-safe:duration-270" : "motion-safe:duration-205",
+                presentation.tone === "error" && "bg-error",
+                presentation.tone === "warning" && "bg-warning",
+              )}
+              style={{
+                transform: fillTransform,
+                backgroundColor: presentation.tone === "default" ? fillColor : undefined,
+              }}
+            >
+              {delta > 0 ? (
                 <div
-                  className={cn(
-                    "relative z-2 h-full rounded-full transition-[width] duration-200 ease-out motion-reduce:transition-none",
-                    presentation.tone === "error" && "bg-error",
-                    presentation.tone === "warning" && "bg-warning",
-                  )}
-                  style={{
-                    width: `${clampedRemaining}%`,
-                    ...(presentation.tone === "default" ? { backgroundColor: fillColor } : {}),
-                  }}
-                />
-              ) : null}
-              {presentation.deficitRange ? (
-                <div
-                  aria-hidden
-                  className="absolute inset-y-0 z-1 rounded-e-full"
-                  style={{
-                    left: `${presentation.deficitRange.leftPercent}%`,
-                    width: `${presentation.deficitRange.widthPercent}%`,
-                    backgroundImage:
-                      presentation.deficitRange.tone === "error"
-                        ? "repeating-linear-gradient(-45deg, color-mix(in srgb, var(--error) 38%, transparent) 0 3px, color-mix(in srgb, var(--error) 14%, transparent) 3px 6px)"
-                        : "repeating-linear-gradient(-45deg, color-mix(in srgb, var(--warning) 36%, transparent) 0 3px, color-mix(in srgb, var(--warning) 14%, transparent) 3px 6px)",
-                  }}
+                  key={value}
+                  className="absolute inset-y-0 right-0 max-w-8 origin-right rounded-e-full bg-linear-to-r from-transparent via-info/30 to-white opacity-0 motion-safe:animate-quota-refill"
+                  style={{ width: `${delta}%` }}
                 />
               ) : null}
             </div>
-            {timeLeft !== null ? (
-              <span
-                aria-hidden
-                className="absolute inset-y-0.5 z-3 w-0.5 -translate-x-1/2 rounded-full bg-foreground/85 ring-1 ring-popover"
-                style={{ left: `clamp(2px, ${timeLeft}%, calc(100% - 2px))` }}
-              />
-            ) : null}
+            <div className="absolute inset-0 opacity-15 group-hover/quota:opacity-45 group-focus-visible/quota:opacity-45 motion-safe:transition-opacity">
+              {[25, 50, 75].map((position) => (
+                <span
+                  key={position}
+                  className="absolute inset-y-0 w-px bg-popover"
+                  style={{ left: `${position}%` }}
+                />
+              ))}
+            </div>
           </div>
-          {resetDuration ? (
-            <span className="min-w-12 shrink-0 text-right text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
-              {resetDuration}
-            </span>
+          {timeLeft !== null ? (
+            <span
+              className="absolute h-[14px] w-[2px] -translate-x-1/2 rounded-full bg-foreground ring-1 ring-popover group-hover/quota:scale-y-120 group-focus-visible/quota:scale-y-120 motion-safe:transition-[left,scale] motion-safe:duration-200 motion-safe:ease-out"
+              style={{ left: `clamp(2px, ${timeLeft}%, calc(100% - 2px))` }}
+            />
           ) : null}
         </div>
       </TooltipTrigger>
@@ -371,8 +415,8 @@ function AccountSummaryRow({
           <span className="truncate font-medium text-foreground/90">{summary.label}</span>
         )}
         {summary.plan ? (
-          <span className="shrink-0 rounded bg-foreground/6 px-1 py-0.5 text-3xs font-medium text-muted-foreground">
-            {summary.plan}
+          <span className="max-w-[60%] shrink-0 truncate rounded bg-foreground/6 px-1 py-0.5 text-3xs font-medium text-muted-foreground">
+            {summary.plan.replace(/^ChatGPT (.+) Subscription$/i, "$1")}
           </span>
         ) : null}
       </span>
@@ -382,8 +426,12 @@ function AccountSummaryRow({
         ) : (
           summary.shortMetrics.map((metric) => (
             <span key={metric.key} className="inline-flex items-center gap-1">
-              <span className="text-muted-foreground">{metric.shortLabel}</span>
-              <span className={cn("font-semibold", toneTextClass(metric.tone))}>
+              <span className="max-w-[5ch] truncate text-muted-foreground">
+                {metric.shortLabel}
+              </span>
+              <span
+                className={cn("min-w-[4ch] text-end font-semibold", toneTextClass(metric.tone))}
+              >
                 {`${metric.remainingPercent}%`}
               </span>
             </span>
@@ -647,7 +695,7 @@ export function ComposerUsageLimitsPopover({
                     </span>
                   )}
                   {headerPlan ? (
-                    <span className="shrink-0 rounded bg-foreground/6 px-1.5 py-0.5 text-3xs font-medium whitespace-nowrap text-muted-foreground">
+                    <span className="max-w-[65%] shrink-0 truncate rounded bg-foreground/6 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground">
                       {headerPlan}
                     </span>
                   ) : null}
@@ -714,7 +762,7 @@ export function ComposerUsageLimitsPopover({
                   ) : (
                     activeAccount.limits.windows.map((window) => (
                       <InstanceWindowRow
-                        key={window.id}
+                        key={`${activeAccount.id}:${window.id}`}
                         window={window}
                         fillColor={
                           normalizeProviderAccentColor(activeAccount.accentColor) ??

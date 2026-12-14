@@ -24,7 +24,7 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 
 Configure whether `Enter` sends or requires `mod+Enter` in **Settings → Chat → Send shortcut** (`Shift+Enter` always inserts a newline).
 
-In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right` to return to search or move into effort levels, and `Up`/`Down`/`Enter` to select.
+In the model picker, use `Shift+Tab` from search to reach the provider list. `Left` also works when search is empty. Use `Right` to return to search, and press it again at the end of the search text to focus the effort slider below the models. Use the arrow keys to adjust effort, `Home` or `End` to jump to either end, and `Tab` to reach other options.
 
 ## Copy pull request and thread references
 

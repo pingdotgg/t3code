@@ -42,11 +42,15 @@ function setup() {
   return thread;
 }
 
-it("shows a failed decision and clears the error when the user retries", async () => {
+it("shows a failed decision, clears the error when retried, and renders an in-place receipt on success", async () => {
   const thread = setup();
   await using screen = await render(<ChildThreadApprovals threadRef={thread} />);
+  await expect
+    .element(screen.getByRole("button", { name: "Always allow this session", exact: true }))
+    .toBeVisible();
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Approved");
 });

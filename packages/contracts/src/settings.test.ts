@@ -183,6 +183,52 @@ describe("ClientSettings quit confirmation", () => {
   });
 });
 
+describe("ClientSettings chat ASCII background", () => {
+  it.each([
+    ["stars", "ripple"],
+    ["waves", "aurora"],
+    ["code", "topo"],
+  ] as const)("migrates legacy pattern %s to %s", (legacyPattern, nextPattern) => {
+    const settings = decodeClientSettings({
+      chatAsciiBackground: { enabled: true, pattern: legacyPattern, opacity: 25, text: "" },
+    });
+
+    expect(settings.chatAsciiBackground.pattern).toBe(nextPattern);
+    expect(settings.chatAsciiBackground.wallpaperId).toBe("");
+    expect(settings.chatAsciiBackground.wallpaperOpacity).toBe(35);
+    expect(settings.chatAsciiBackground.wallpaperBlur).toBe(0);
+    expect(encodeClientSettings(settings).chatAsciiBackground?.pattern).toBe(nextPattern);
+  });
+
+  it("round-trips custom image wallpaper fields", () => {
+    const settings = decodeClientSettings({
+      chatAsciiBackground: {
+        enabled: true,
+        pattern: "image",
+        opacity: 25,
+        text: "",
+        wallpaperId: "wallpaper-abc-123",
+        wallpaperOpacity: 65,
+        wallpaperBlur: 8,
+      },
+    });
+
+    expect(settings.chatAsciiBackground.pattern).toBe("image");
+    expect(settings.chatAsciiBackground.wallpaperId).toBe("wallpaper-abc-123");
+    expect(settings.chatAsciiBackground.wallpaperOpacity).toBe(65);
+    expect(settings.chatAsciiBackground.wallpaperBlur).toBe(8);
+    expect(encodeClientSettings(settings).chatAsciiBackground).toEqual({
+      enabled: true,
+      pattern: "image",
+      opacity: 25,
+      text: "",
+      wallpaperId: "wallpaper-abc-123",
+      wallpaperOpacity: 65,
+      wallpaperBlur: 8,
+    });
+  });
+});
+
 describe("provider enabled defaults", () => {
   it("resolves instance enabled state with explicit false winning", () => {
     const cursor = ProviderDriverKind.make("cursor");

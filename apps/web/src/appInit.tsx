@@ -99,12 +99,21 @@ function startClientAppearance(): void {
     if (previous?.appearanceContrast !== settings.appearanceContrast) {
       applyAppearanceContrast(root, settings.appearanceContrast);
     }
-    if (previous?.glassOpacity !== settings.glassOpacity) {
-      root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
-      if (settings.glassOpacity === 100) {
+    if (
+      previous?.surfaceStyle !== settings.surfaceStyle ||
+      previous?.glassOpacity !== settings.glassOpacity
+    ) {
+      root.dataset.surfaceStyle = settings.surfaceStyle;
+      if (settings.surfaceStyle !== "glass") {
+        root.style.setProperty("--glass-opacity", "100%");
         root.style.setProperty("--glass-blur", "0px");
       } else {
-        root.style.removeProperty("--glass-blur");
+        root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
+        if (settings.glassOpacity === 100) {
+          root.style.setProperty("--glass-blur", "0px");
+        } else {
+          root.style.removeProperty("--glass-blur");
+        }
       }
     }
     if (
