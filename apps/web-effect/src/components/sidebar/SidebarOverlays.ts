@@ -790,7 +790,10 @@ export function ThreadPreviewCard(
                                 "class",
                                 "size-3 shrink-0 stroke-muted-foreground",
                               ),
-                              h.div.class(PREVIEW_TEXT).children(options.environmentLabel),
+                              h.div
+                                .class(PREVIEW_TEXT)
+                                .attr("dir", textDirection(options.environmentLabel))
+                                .children(options.environmentLabel),
                             ),
                         SidebarPreviewCheckout(h, {
                           key: `preview-checkout:${threadKey(thread.ref)}`,
@@ -1019,6 +1022,7 @@ export function ThreadGroupDialog(
                     })
                       .attr("autofocus", "")
                       .attr("aria-label", m(msg("Group name")))
+                      .attr("dir", "auto")
                       .attr("placeholder", m(msg("Group name")))
                       .attr("maxlength", "80"),
                 joinable.length > 0 &&

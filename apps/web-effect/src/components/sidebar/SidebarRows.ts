@@ -973,7 +973,7 @@ function EnvironmentItem<Msg>(h: Html.H<Msg>, label: string, flex: string) {
     .class("flex items-center gap-1.5 text-xs text-secondary-label", flex)
     .children(
       LucideIcon(h, Laptop, { size: 14 }).attr("class", "size-3.5 shrink-0 text-icon-muted"),
-      h.span.class("min-w-0 truncate").children(label),
+      h.span.class("min-w-0 truncate").attr("dir", textDirection(label)).children(label),
     );
 }
 
@@ -1134,6 +1134,7 @@ function rowItem<Msg>(
       return look.projectName
         ? h.span
             .class("truncate text-xs font-normal text-secondary-label", flex)
+            .attr("dir", textDirection(look.projectName))
             .children(look.projectName)
         : null;
     case "environment":

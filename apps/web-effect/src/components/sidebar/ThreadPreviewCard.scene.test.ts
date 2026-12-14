@@ -40,7 +40,11 @@ const thread = sidebarThreadOf({
   lastError: null,
 });
 
-const host = (card: { readonly title: string; readonly projectLabel: string }) =>
+const host = (card: {
+  readonly title: string;
+  readonly projectLabel: string;
+  readonly environmentLabel?: string;
+}) =>
   Html.component({
     name: "PreviewCardHost",
     model: Schema.Null,
@@ -53,7 +57,7 @@ const host = (card: { readonly title: string; readonly projectLabel: string }) =
         thread: { ...thread, title: card.title },
         project: undefined,
         projectLabel: card.projectLabel,
-        environmentLabel: "Build box",
+        environmentLabel: card.environmentLabel ?? "Build box",
         machineKind: "mac-mini",
         brand: null,
         modelLabel: "GPT 6",
@@ -92,8 +96,19 @@ it.effect(
         .expect(Locator.text("مشروع React الجديد"))
         .toHaveAttribute("dir", "rtl")
         .expect(Locator.text("Build box"))
-        .toHaveAttribute("dir", false);
+        .toHaveAttribute("dir", "ltr");
     }),
+);
+
+it.effect("the hover card lays a right-to-left machine name out right to left, as apps/web", () =>
+  Effect.gen(function* () {
+    const machineName = "حاسوب المكتب الرئيسي في الطابق الثاني";
+    const s = yield* HtmlScene.make(
+      host({ title: thread.title, projectLabel: "codething-mvp", environmentLabel: machineName }),
+      {},
+    );
+    s.expect(Locator.text(machineName)).toHaveAttribute("dir", "rtl");
+  }),
 );
 
 const status = (isRepo: boolean): VcsStatusResult => ({
