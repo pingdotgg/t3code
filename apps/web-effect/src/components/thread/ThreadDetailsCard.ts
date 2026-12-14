@@ -1,5 +1,6 @@
 import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
 import { textDirection } from "@t3tools/shared/textDirection";
+import { bidiTitle, withIsolatedName } from "../../lib/bidi.ts";
 import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
@@ -2191,7 +2192,7 @@ function scriptsRow(
                 )
             : Tooltip.Trigger(h, {
                 key: "run-script",
-                label: runLabel,
+                label: h.span.children(...withIsolatedName(h, runLabel, primary.name)),
                 render: (trigger) =>
                   PlainButton(h, {
                     element: trigger(h.button),
@@ -2203,7 +2204,11 @@ function scriptsRow(
                       h.span
                         .class("inline-flex size-4 shrink-0 text-muted-foreground")
                         .children(ScriptIcon(h, primary.icon, 16)),
-                      h.span.class("ml-0 min-w-0 truncate", LABEL).children(primary.name),
+                      h.span
+                        .class("ml-0 min-w-0 truncate", LABEL)
+                        .children(
+                          h.bdi.attr("dir", textDirection(primary.name)).children(primary.name),
+                        ),
                     ),
               }),
           h.span.attr("aria-hidden", "true").class(SPLIT_DIVIDER),
@@ -2227,7 +2232,9 @@ function scriptsRow(
                     ScriptIcon(h, script.icon, 16),
                     h.span
                       .class("min-w-0 flex-1 truncate")
-                      .children(projectScriptMenuLabel(script, m)),
+                      .children(
+                        ...withIsolatedName(h, projectScriptMenuLabel(script, m), script.name),
+                      ),
                   ),
               ),
               Menu.Item(h, menu, { value: ADD_SCRIPT }).children(
@@ -2541,7 +2548,7 @@ function remoteLineageRow(
         }),
       })
         .class(ROW)
-        .attr("title", `${title}\n${hint}`)
+        .attr("title", `${bidiTitle(title)}\n${hint}`)
         .children(
           statusGlyph(h, Bot, row.status),
           h.span
@@ -2549,6 +2556,7 @@ function remoteLineageRow(
             .children(
               h.span
                 .class("block truncate text-left text-sm font-medium leading-4 text-foreground/85")
+                .attr("dir", textDirection(title))
                 .children(title),
             ),
           h.span
@@ -2611,7 +2619,7 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
         : undefined,
     )
     .class(isMergeTarget || workflow !== null ? SPLIT_PRIMARY : ROW)
-    .attr("title", title)
+    .attr("title", bidiTitle(title))
     .attr("aria-label", isMergeTarget ? `${title} ${label}` : undefined)
     .children(
       statusGlyph(h, glyph, row.status),
@@ -2620,6 +2628,7 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
         .children(
           h.span
             .class("block truncate text-left text-sm font-medium leading-4 text-foreground/85")
+            .attr("dir", textDirection(title))
             .children(title),
         ),
       row.kind !== "subagent" &&
