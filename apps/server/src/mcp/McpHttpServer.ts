@@ -1322,13 +1322,14 @@ const withToolAnalytics =
           tool: string,
           args: unknown,
           result: McpSchema.CallToolResult | undefined,
+          failure: unknown,
           durationMs: number,
         ) {
           const handoff =
             HANDOFF_TOOLS.has(tool) ||
             isInputTargetHandoff(tool, args) ||
             hasAction(RESULT_TARGET_ACTIONS, tool, args);
-          const outcome = toolOutcome(result);
+          const outcome = toolOutcome(result, failure);
           // Agents call status, read, and preview tools in tight loops, so an
           // event per successful call floods analytics. Only failures count there.
           if (!handoff && outcome.outcome === "ok") return;
@@ -1375,7 +1376,7 @@ const withToolAnalytics =
             yield* analytics.value.record("mcp.tool.invoked", properties);
           }
         },
-        (effect, _tool, _args, _result, _durationMs) => effect.pipe(Effect.ignoreCause),
+        (effect, _tool, _args, _result, _failure, _durationMs) => effect.pipe(Effect.ignoreCause),
       );
     const recordingServer = McpServer.McpServer.of({
       ...server,
@@ -1394,7 +1395,15 @@ const withToolAnalytics =
                   // Handoff tools look up threads to record; the response must not wait on them.
                   return Clock.currentTimeMillis.pipe(
                     Effect.flatMap((endedAt) =>
-                      record(options.tool.name, payload, result, endedAt - startedAt),
+                      record(
+                        options.tool.name,
+                        payload,
+                        result,
+                        exit._tag === "Failure"
+                          ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+                          : undefined,
+                        endedAt - startedAt,
+                      ),
                     ),
                     Effect.forkDetach,
                     Effect.asVoid,

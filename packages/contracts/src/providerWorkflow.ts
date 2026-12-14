@@ -130,6 +130,44 @@ export function workflowTargetOptionsMatch(
   });
 }
 
+export type ProviderWorkflowTarget = NonNullable<ProviderWorkflowParticipant["targets"]>[number];
+
+/** The first field of a participant target that a route fails, named as the target names it. */
+export type WorkflowTargetMismatch =
+  | "driverKind"
+  | "environmentId"
+  | "providerInstanceId"
+  | "model"
+  | "options"
+  | "differentDriverFrom";
+
+export function workflowTargetMismatch(
+  target: ProviderWorkflowTarget,
+  driver: ProviderDriverKind | undefined,
+  selection: ModelSelection,
+  acceptedDrivers: ReadonlyMap<string, ProviderDriverKind>,
+  remoteEnvironmentId?: EnvironmentId,
+): WorkflowTargetMismatch | undefined {
+  if (target.driverKind !== undefined && target.driverKind !== driver) return "driverKind";
+  // A target that names an instance without an environment names a local one.
+  if (
+    (target.environmentId !== undefined || target.providerInstanceId !== undefined) &&
+    target.environmentId !== remoteEnvironmentId
+  )
+    return "environmentId";
+  if (target.providerInstanceId !== undefined && target.providerInstanceId !== selection.instanceId)
+    return "providerInstanceId";
+  if (target.model !== undefined && target.model !== selection.model) return "model";
+  if (!workflowTargetOptionsMatch(target.options ?? [], selection.options)) return "options";
+  if (
+    !(target.differentDriverFrom ?? []).every(
+      (id) => driver !== undefined && acceptedDrivers.has(id) && acceptedDrivers.get(id) !== driver,
+    )
+  )
+    return "differentDriverFrom";
+  return undefined;
+}
+
 export function workflowTargetRank(
   participant: ProviderWorkflowParticipant,
   driver: ProviderDriverKind | undefined,
@@ -139,17 +177,8 @@ export function workflowTargetRank(
 ): number | null {
   const rank = (participant.targets ?? [{}]).findIndex(
     (target) =>
-      (target.driverKind === undefined || target.driverKind === driver) &&
-      ((target.environmentId === undefined && target.providerInstanceId === undefined) ||
-        target.environmentId === remoteEnvironmentId) &&
-      (target.providerInstanceId === undefined ||
-        target.providerInstanceId === selection.instanceId) &&
-      (target.model === undefined || target.model === selection.model) &&
-      workflowTargetOptionsMatch(target.options ?? [], selection.options) &&
-      (target.differentDriverFrom ?? []).every(
-        (id) =>
-          driver !== undefined && acceptedDrivers.has(id) && acceptedDrivers.get(id) !== driver,
-      ),
+      workflowTargetMismatch(target, driver, selection, acceptedDrivers, remoteEnvironmentId) ===
+      undefined,
   );
   return rank >= 0 ? rank : null;
 }

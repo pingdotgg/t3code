@@ -28,7 +28,7 @@ import { ProviderMcp } from "../provider/ProviderMcp.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import { autoQuotaCapacities } from "./autoQuotaCapacity.ts";
-import { describeAutoRouteExclusions } from "./AutoQuotaRouting.ts";
+import { acceptedLinkedSeat, describeAutoRouteExclusions } from "./AutoQuotaRouting.ts";
 import {
   chooseQuotaDestination,
   excludesQuotaVendor,
@@ -602,6 +602,84 @@ it.effect(
       });
       yield* sql`UPDATE orchestration_v2_projection_subagents SET status='completed' WHERE subagent_id=${source}`;
       expect((yield* select(retry)).kind).toBe("unavailable");
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "names the workflow refusal instead of blaming funding when a participant is refused",
+  () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+      VALUES ('thread','local','test','a','full-access','default','today','today','{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+      VALUES ('a-1','thread',1,'a','running','today','{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,run_id,parent_node_id,provider,driver,origin,status,updated_at,completion_delivery_state,payload_json)
+      VALUES (${source},'thread','a-1','a-1','a','a','app_owned','waiting','today','pending',
+      ${JSON.stringify({ workflowParticipation: { participant: "first", rounds } })})`;
+      const join = (participant: string) =>
+        chooseQuotaDestination(context, "delegated", {
+          role: "review",
+          workflow: { declaredBy: source, participant },
+        });
+
+      const taken = yield* join("first");
+      const unknown = yield* join("third");
+      const inactive = yield* chooseQuotaDestination(context, "delegated", {
+        workflow: { declaredBy: NodeId.make("finished"), participant: "second" },
+      });
+
+      expect(taken).toMatchObject({
+        kind: "unavailable",
+        workflowRefusal: {
+          reason: "participant_taken",
+          message: expect.stringContaining(`Active roster: first=${source} (waiting, a)`),
+        },
+      });
+      expect(unknown).toMatchObject({
+        kind: "unavailable",
+        workflowRefusal: {
+          reason: "participant_unknown",
+          message: expect.stringContaining("Declared participants: first, second"),
+        },
+      });
+      expect(inactive).toMatchObject({
+        kind: "unavailable",
+        workflowRefusal: { reason: "declaration_inactive" },
+      });
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "blames no route on a workflow participant unless the task joins a declared workflow",
+  () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const unroutable = { ...context, executableInstanceIds: new Set<ProviderInstanceId>() };
+      const solo = [
+        { id: "solo", participants: [{ id: "writer", targets: [{ driverKind: a }] }] },
+      ] as const;
+
+      const bound = yield* chooseQuotaDestination(unroutable, "delegated", {
+        linkedSeat: acceptedLinkedSeat(
+          { driver: a, proof: "0123456789abcdef" },
+          { instanceId: ProviderInstanceId.make("a"), model: "main" },
+        ),
+      });
+      const participant = yield* chooseQuotaDestination(unroutable, "delegated", {
+        declarationTaskId: NodeId.make("solo-declaration"),
+        workflow: { participant: "writer", rounds: solo },
+      });
+
+      expect(bound.kind === "unavailable" ? bound.workflowRefusal : bound.kind).toBeUndefined();
+      expect(participant).toMatchObject({
+        kind: "unavailable",
+        workflowRefusal: {
+          reason: "no_route",
+          message: expect.stringContaining(`workflow participant "writer"`),
+        },
+      });
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 

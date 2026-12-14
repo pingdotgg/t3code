@@ -537,6 +537,74 @@ it.effect("persists a verified winner even when another account has no funding p
   }).pipe(Effect.provide(fixtureLayer)),
 );
 
+it.effect("a refused workflow participant is named instead of a funding shortfall", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const projectId = ProjectId.make(sample.projectId);
+    const provider = {
+      instanceId: ProviderInstanceId.make("funded"),
+      driver: proposed.driver,
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      checkedAt: proposed.decidedAt,
+      auth: { status: "authenticated" as const, fundingScope: "workspace" as const },
+      models: [{ slug: "main", name: "main", isCustom: false, capabilities: null }],
+      skills: [],
+      slashCommands: [],
+    };
+    const routing = AutoQuotaRouting.layer.pipe(
+      Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+      Layer.provide(Layer.mock(ProviderInstanceRegistry)({ listInstances: Effect.succeed([]) })),
+      Layer.provide(
+        Layer.mock(AccountRouting.AccountRouting)({
+          quotaCandidateContext: () =>
+            Effect.succeed({
+              projectId,
+              nowMs: atMs,
+              providers: [provider],
+              selections: [{ instanceId: provider.instanceId, model: "main" }],
+              executableInstanceIds: new Set([provider.instanceId]),
+              workspaceFundingByModel: new Map<
+                ProviderInstanceId,
+                ReadonlyMap<string, ServerProviderFunding>
+              >([[provider.instanceId, new Map([["main", "included"]])]]),
+              catalogEvidence: "unknown" as const,
+              mcpSignInsNeeded: new Map(),
+              recordedLimits: new Map(),
+              settings: {
+                ...DEFAULT_SERVER_SETTINGS,
+                providerInstances: {
+                  [provider.instanceId]: { driver: provider.driver, enabled: true },
+                },
+              },
+            }),
+        }),
+      ),
+    );
+
+    const refused = yield* Effect.gen(function* () {
+      const routes = yield* AutoQuotaRouting.AutoQuotaRouting;
+      return yield* routes.select({
+        requestId: CommandId.make("finished-workflow"),
+        projectId,
+        cwd: "/workspace",
+        workClass: "delegated",
+        workflow: { declaredBy: NodeId.make("finished"), participant: "critic" },
+        accepts: () => true,
+      });
+    }).pipe(Effect.provide(routing), Effect.flip);
+
+    expect(refused).toMatchObject({
+      _tag: "QuotaRouteUnavailable",
+      message: expect.stringMatching(
+        /^Workflow refusal \[declaration_inactive\]: Workflow declaration "finished" is not active/,
+      ),
+    });
+  }).pipe(Effect.provide(fixtureLayer)),
+);
+
 it.effect("dates a request from before its delayed workspace lookup", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(atMs);

@@ -16,6 +16,7 @@ import {
 import {
   ProviderWorkflowRounds,
   workflowParticipant,
+  workflowTargetMismatch,
   workflowTargetRank,
 } from "./providerWorkflow.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -104,6 +105,31 @@ describe("orchestrator MCP contracts", () => {
     });
     expect(result.search).toBe("neon");
     expect(result.providers[0]?.models[0]?.options?.[0]?.role).toBe("reasoning");
+  });
+
+  it("names the first field of a workflow target that a route fails", () => {
+    const selection = {
+      instanceId: ProviderInstanceId.make("local-account"),
+      model: "large",
+      options: [{ id: "depth", value: "deep" }],
+    };
+    const first = ProviderDriverKind.make("custom-a");
+    const second = ProviderDriverKind.make("custom-b");
+    const prior = new Map([["architect", first]]);
+    const miss = (target: Parameters<typeof workflowTargetMismatch>[0], driver = first) =>
+      workflowTargetMismatch(target, driver, selection, prior);
+    expect(miss({ driverKind: second })).toBe("driverKind");
+    expect(miss({ environmentId: EnvironmentId.make("peer") })).toBe("environmentId");
+    expect(miss({ providerInstanceId: ProviderInstanceId.make("other") })).toBe(
+      "providerInstanceId",
+    );
+    expect(miss({ model: "small" })).toBe("model");
+    expect(miss({ options: [{ id: "depth", value: "shallow" }] })).toBe("options");
+    expect(miss({ differentDriverFrom: ["architect"] })).toBe("differentDriverFrom");
+    expect(miss({ differentDriverFrom: ["unaccepted"] }, second)).toBe("differentDriverFrom");
+    expect(
+      miss({ driverKind: second, differentDriverFrom: ["architect"] }, second),
+    ).toBeUndefined();
   });
 
   it("keeps declared provider, effort, fallback and round requirements independent from the coordinator", () => {

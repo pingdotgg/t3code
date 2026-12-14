@@ -321,7 +321,10 @@ export const layer = Layer.effect(
               ? {}
               : { routingConstraints: input.routingConstraints }),
           };
-        const recovery = chosen.recovery;
+        const { recovery, workflowRefusal } = chosen;
+        // A refused participant has no route on any account, so funding and exclusions would mislead.
+        if (workflowRefusal && workflowRefusal.reason !== "no_route")
+          return yield* new QuotaRouteUnavailable({ message: workflowRefusal.message });
         const message =
           recovery.kind === "measured" || recovery.kind === "estimated"
             ? `Auto has no eligible route now. The earliest ${recovery.kind} recovery is ${DateTime.formatIso(DateTime.makeUnsafe(recovery.atMs))}.`
@@ -329,7 +332,10 @@ export const layer = Layer.effect(
               ? "Auto has no eligible route now. Every eligible provider is currently usage-limited and the next available time is unknown."
               : "Auto has no eligible provider with verified funding for this workspace. The next available time is unknown.";
         return yield* new QuotaRouteUnavailable({
-          message: message + describeAutoRouteExclusions(chosen.exclusions),
+          message:
+            message +
+            (workflowRefusal ? ` ${workflowRefusal.message}` : "") +
+            describeAutoRouteExclusions(chosen.exclusions),
           exclusions: chosen.exclusions,
         });
       }),

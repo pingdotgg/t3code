@@ -102,6 +102,17 @@ it("records the binding the saved scheduled task resolved to, and none for failu
   ).toEqual({});
 });
 
+it("tells refused tool arguments apart from handler exceptions", () => {
+  expect(toolOutcome(undefined, { _tag: "InvalidParams", message: "Invalid argument" })).toEqual({
+    outcome: "error",
+    errorCode: "invalid_params",
+  });
+  expect(toolOutcome(undefined, new Error("boom"))).toEqual({
+    outcome: "error",
+    errorCode: "exception",
+  });
+});
+
 it("reports only identifier-shaped failure codes and known delivery values", () => {
   expect(toolOutcome({ isError: true, structuredContent: { code: "thread_not_found" } })).toEqual({
     outcome: "error",

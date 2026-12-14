@@ -3338,6 +3338,88 @@ it.effect("a driver the box has no instance of is refused with the box's instanc
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a named route there that breaks its workflow says which target it fails", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const a = yield* makeLaptop(yield* SqlitePersistence.layerMemory.pipe(Layer.build), offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const result = yield* a.call("delegate_task", {
+        task: "Investigate on the box.",
+        target: { environmentId: box.environmentId, driverKind: driver, model: "gpt-5.4" },
+        workflowParticipation: {
+          participant: "investigator",
+          rounds: [
+            {
+              id: "research",
+              participants: [{ id: "investigator", targets: [{ driverKind: "claudeAgent" }] }],
+            },
+          ],
+        },
+      });
+
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toMatch(
+        /Workflow refusal \[target_mismatch\]: The selected provider, model, or options are outside the participant's permitted choices\. Workflow participant \\*"investigator\\*" targets: #1 driverKind claudeAgent fails driverKind \(chose codex\)\./,
+      );
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("linked Auto names a participant's targets when none can run there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      let previews = 0;
+      const b = yield* serveBox(thread, boxProjects, {
+        previewQuotaRoute: () => Effect.sync(() => ++previews).pipe(Effect.andThen(Effect.never)),
+      });
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const a = yield* makeLaptop(yield* SqlitePersistence.layerMemory.pipe(Layer.build), offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a, ProjectId.make("project:laptop"), {
+        ...modelSelection,
+        quotaAwareAuto: true,
+      });
+
+      const result = yield* a.call("delegate_task", {
+        task: "Investigate here only.",
+        target: { environmentId: box.environmentId },
+        workflowParticipation: {
+          participant: "investigator",
+          rounds: [
+            {
+              id: "research",
+              participants: [
+                {
+                  id: "investigator",
+                  targets: [{ providerInstanceId: "codex_here", model: "gpt-5.4" }],
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toMatch(
+        /target_required[\s\S]*Workflow refusal \[no_route\]: Workflow participant \\*"investigator\\*" has no permitted route on the linked destination environment-box\. Its targets: #1 providerInstanceId codex_here; model gpt-5\.4\. Active roster: none\./,
+      );
+      expect(previews).toBe(0);
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 const parentCommit = "0123456789abcdef0123456789abcdef01234567";
 
 /** A project there of another repository, which cannot fetch this thread's commit. */

@@ -208,6 +208,7 @@ import {
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as WorkflowRefusal from "../orchestration-v2/workflowRefusal.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -4954,6 +4955,38 @@ const make = Effect.gen(function* () {
         let reviewedCheckout: OrchestrationV2ReviewSubject | undefined;
         const isRetryOfAcceptedDelegation =
           original !== undefined || (yield* threadManagement.hasReceipt(commandId));
+        if (input.role === undefined && input.workflowParticipation) {
+          const declaration =
+            input.workflowParticipation.rounds ??
+            parent.subagents.find((task) => task.id === declaredBy)?.workflowParticipation?.rounds;
+          const role =
+            original?.workflowRole ??
+            (declaration &&
+              workflowParticipant(declaration, input.workflowParticipation.participant)?.role);
+          if (role !== undefined) input = { ...input, role };
+        }
+        const membership = input.workflowParticipation;
+        // Refused before probes, placement, routing or forwarding, which all act before the commit's own check.
+        if (membership && !isRetryOfAcceptedDelegation) {
+          const members =
+            membership.declaredBy === undefined
+              ? []
+              : (yield* threadManagement
+                  .getThreadRecords(scope.thread.threadId, ["subagents"], {
+                    workflowDeclarationId: membership.declaredBy,
+                  })
+                  .pipe(Effect.mapError(threadManagementFailure))).subagents;
+          const refusal = WorkflowRefusal.workflowParticipantRefusal({
+            membership,
+            rounds:
+              membership.rounds ??
+              members.find((task) => task.id === membership.declaredBy)?.workflowParticipation
+                ?.rounds,
+            roster: WorkflowRefusal.acceptedWorkflowRoster(members),
+            role: input.role ?? "general",
+          });
+          if (refusal) return yield* failure("invalid_request", refusal.message);
+        }
         const worktreeProjectId = input.target?.projectId ?? parent.thread.projectId;
         const pinnedProject =
           worktreeCommit !== undefined && !isRetryOfAcceptedDelegation && !isRemoteTarget
@@ -5113,16 +5146,6 @@ const make = Effect.gen(function* () {
               deltaNote = reviewDeltaNote(previous.decision, previous.reviewed, checkout.head);
             }
           }
-        }
-        if (input.role === undefined && input.workflowParticipation) {
-          const declaration =
-            input.workflowParticipation.rounds ??
-            parent.subagents.find((task) => task.id === declaredBy)?.workflowParticipation?.rounds;
-          const role =
-            original?.workflowRole ??
-            (declaration &&
-              workflowParticipant(declaration, input.workflowParticipation.participant)?.role);
-          if (role !== undefined) input = { ...input, role };
         }
         const delegateToEnvironment = (environmentId: EnvironmentId) =>
           remoteDelegation

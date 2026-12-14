@@ -4,7 +4,6 @@ import {
   linkedWorkflowSeat,
   workflowParticipant,
   workflowTargetOptionsMatch,
-  workflowTargetRank,
   type LinkedWorkflowSeat,
 } from "@t3tools/contracts/providerWorkflow";
 import {
@@ -84,6 +83,8 @@ import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
+import * as WorkflowRefusal from "../orchestration-v2/workflowRefusal.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -744,45 +745,33 @@ const make = Effect.gen(function* () {
           const rounds =
             membership.rounds ??
             members.find((m) => m.id === membership.declaredBy)?.workflowParticipation?.rounds;
-          if (membership.declaredBy !== undefined && !rounds)
-            return yield* new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: `Workflow declaration "${membership.declaredBy}" does not exist in this parent thread. Create the declaring task with rounds first and pass its returned taskId as declaredBy.`,
-            });
-          if (!rounds || !workflowParticipant(rounds, membership.participant)) {
-            const declaredParticipants = (rounds ?? [])
-              .flatMap((candidate) => candidate.participants.map((p) => p.id))
-              .slice(0, 16);
-            const known =
-              declaredParticipants.length > 0
-                ? ` Declared participants: ${declaredParticipants.join(", ")}.`
-                : "";
-            return yield* new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: `Workflow participant "${membership.participant}" does not exist in the declared rounds.${known}`,
-            });
-          }
-          const assigned = new Map(
-            members.flatMap((m) =>
-              m.workflowParticipation && !["failed", "cancelled", "interrupted"].includes(m.status)
-                ? [[m.workflowParticipation.participant, m.driver] as const]
-                : [],
-            ),
-          );
-          const permitted = linkedWorkflowSeat(
+          const roster = WorkflowRefusal.acceptedWorkflowRoster(members);
+          const refusal = WorkflowRefusal.workflowParticipantRefusal({
+            membership,
             rounds,
+            roster,
+            role: input.role ?? "general",
+          });
+          if (refusal)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: refusal.message,
+            });
+          const assigned = new Map(roster.map((entry) => [entry.participant, entry.driver]));
+          const permitted = linkedWorkflowSeat(
+            rounds!,
             membership.participant,
             assigned,
             target.environmentId,
           );
-          if (
-            !permitted ||
-            (input.role && permitted.participant.role && input.role !== permitted.participant.role)
-          )
+          if (!permitted)
             return yield* new OrchestratorMcpFailure({
               code: "target_required",
-              message:
-                "This workflow participant has no permitted route on the linked destination.",
+              message: WorkflowRefusal.workflowRefusal(
+                "no_route",
+                `Workflow participant "${membership.participant}" has no permitted route on the linked destination ${target.environmentId}. Its targets: ${WorkflowRefusal.workflowTargetsText(workflowParticipant(rounds!, membership.participant)!, assigned)}.`,
+                roster,
+              ).message,
             });
           seat = input.role
             ? { ...permitted, participant: { ...permitted.participant, role: input.role } }
@@ -821,15 +810,7 @@ const make = Effect.gen(function* () {
           preview.threadId !== remoteThreadId ||
           preview.runId !== null ||
           preview.status !== null ||
-          preview.modelSelection.quotaAwareAuto ||
-          seat.excludedDrivers.includes(observed.driver) ||
-          workflowTargetRank(
-            seat.participant,
-            observed.driver,
-            preview.modelSelection,
-            new Map(seat.assignments),
-          ) === null ||
-          !workflowTargetOptionsMatch(target.options ?? [], preview.modelSelection.options)
+          preview.modelSelection.quotaAwareAuto
         ) {
           return yield* new OrchestratorMcpFailure({
             code: "provider_unavailable",
@@ -837,6 +818,30 @@ const make = Effect.gen(function* () {
               "The linked destination could not verify a permitted quota-aware Auto profile before launch.",
           });
         }
+        const offered = `The linked destination offered ${observed.driver} ${preview.modelSelection.instanceId}/${preview.modelSelection.model}`;
+        const misses = WorkflowRefusal.workflowChoiceMisses(
+          seat.participant,
+          { driver: observed.driver, selection: preview.modelSelection },
+          new Map(seat.assignments),
+        );
+        const refused = seat.excludedDrivers.includes(observed.driver)
+          ? WorkflowRefusal.workflowRefusal(
+              "diversity",
+              `${offered}, but its workflow round needs a driver other than ${WorkflowRefusal.bounded(seat.excludedDrivers)} to reach its required provider diversity.`,
+            ).message
+          : misses !== undefined
+            ? WorkflowRefusal.workflowRefusal(
+                "target_mismatch",
+                `${offered}, outside workflow participant "${seat.participant.id}"'s permitted choices. Targets: ${misses}.`,
+              ).message
+            : !workflowTargetOptionsMatch(target.options ?? [], preview.modelSelection.options)
+              ? `${offered}, without the requested target.options.`
+              : undefined;
+        if (refused !== undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "provider_unavailable",
+            message: refused,
+          });
         binding = observed;
         driver = observed.driver;
         modelSelection = preview.modelSelection;
@@ -881,8 +886,7 @@ const make = Effect.gen(function* () {
           Effect.catch((cause) =>
             cause._tag === "OrchestratorReviewRoundLimitError"
               ? Effect.fail(reviewRoundLimitFailure(cause))
-              : // The cause goes to the log; the caller learns only that recording failed.
-                Effect.logWarning("remote-delegation.record-failed", {
+              : Effect.logWarning("remote-delegation.record-failed", {
                   parentThreadId: scope.thread.threadId,
                   cause,
                 }).pipe(
@@ -890,7 +894,12 @@ const make = Effect.gen(function* () {
                     Effect.fail(
                       new OrchestratorMcpFailure({
                         code: "orchestration_error",
-                        message: "Unable to record the delegated task.",
+                        message: [
+                          "Unable to record the delegated task.",
+                          userFacingDispatchErrorMessage(cause),
+                        ]
+                          .filter((part) => part !== undefined)
+                          .join(" "),
                       }),
                     ),
                   ),

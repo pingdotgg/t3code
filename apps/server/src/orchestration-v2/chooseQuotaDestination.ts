@@ -67,6 +67,12 @@ import {
 
 import { readAcceptedQuotaWorkflows, type WorkflowAssignmentRetry } from "./AutoWorkflowDemand.ts";
 import {
+  workflowDeclarationMissing,
+  workflowParticipantRefusal,
+  workflowRefusal,
+  workflowTargetsText,
+} from "./workflowRefusal.ts";
+import {
   autoWorkflowPressure,
   prospectiveProviderExchange,
   type QuotaWorkflow,
@@ -119,11 +125,27 @@ const acceptedDemand = Effect.fn("AutoQuota.acceptedDemand")(function* (
       return null;
   } else if (
     source &&
-    (member ||
-      (options.requesterThreadId && source.parentThreadId !== options.requesterThreadId) ||
+    ((options.requesterThreadId && source.parentThreadId !== options.requesterThreadId) ||
       (source.projectId !== projectId && !options.requesterThreadId))
-  )
-    return null;
+  ) {
+    return { refusal: workflowDeclarationMissing(id) };
+  } else {
+    const rounds = source?.rounds ?? (workflow.declaredBy ? undefined : workflow.rounds);
+    const roster = [...(source?.members ?? [])].map(([participant, accepted]) => ({
+      participant,
+      taskId: accepted.taskId,
+      status: accepted.status,
+      driver: accepted.driver,
+    }));
+    // Auto reads only active workflows, so here a finished declaration looks the same as a missing one.
+    const refusal = rounds
+      ? workflowParticipantRefusal({ membership: workflow, rounds, roster, role: options.role })
+      : workflowRefusal(
+          "declaration_inactive",
+          `Workflow declaration "${id}" is not active in this parent thread: none of its tasks is running or awaiting delivery, its declaring run was stopped, or it does not exist. Auto routes only participants of active workflows, so name a target for this participant, or declare a new workflow with rounds.`,
+        );
+    if (refusal) return { refusal };
+  }
   const rounds = source?.rounds ?? (!workflow.declaredBy && !retry ? workflow.rounds : undefined);
   const round = rounds?.find((r) => r.participants.some((p) => p.id === workflow.participant));
   const seat = round?.participants.find((p) => p.id === workflow.participant);
@@ -190,7 +212,7 @@ export const quotaWorkflowSeats = Effect.fn("AutoQuota.workflowSeats")(function*
   options: DestinationOptions,
 ) {
   const demand = yield* acceptedDemand(projectId, options);
-  if (!demand) return [];
+  if (!demand || "refusal" in demand) return [];
   const local = demand.plans.flatMap((plan) =>
     plan.rounds.flatMap((round) =>
       round.participants.filter((member) => !plan.assignments.has(member.id)),
@@ -602,12 +624,13 @@ const chooseRoute = Effect.fn("AutoQuota.chooseRoute")(function* (
   options: DestinationOptions,
 ) {
   const demand = yield* acceptedDemand(context.projectId, options);
-  if (!demand)
+  if (!demand || "refusal" in demand)
     return {
       kind: "unavailable" as const,
       recovery: { kind: "unknown" as const, selection: null },
       limited: undefined,
       exclusions: routeExclusions(context, undefined, options.requiredOptions, undefined),
+      workflowRefusal: demand?.refusal,
     };
   const { plans, plan, claim } = demand;
   const role =
@@ -908,6 +931,13 @@ const chooseRoute = Effect.fn("AutoQuota.chooseRoute")(function* (
       kind: "unavailable" as const,
       recovery,
       exclusions,
+      workflowRefusal:
+        claim && seat && eligibleAccounts.every((account) => account.routes.length === 0)
+          ? workflowRefusal(
+              "no_route",
+              `Auto found no eligible route for workflow participant "${seat.id}", which permits: ${workflowTargetsText(seat, assigned ?? new Map())}.`,
+            )
+          : undefined,
       ...(limitedDriver !== null && limitedAccounts.length > 0
         ? { limited: { driver: limitedDriver, accounts: limitedAccounts } }
         : {}),

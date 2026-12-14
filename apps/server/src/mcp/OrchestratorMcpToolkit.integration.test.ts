@@ -915,6 +915,34 @@ describe("orchestrator MCP toolkit", () => {
           clientRequestId: "review-on-same-driver",
         });
         expect(wrongReviewer.isError).toBe(true);
+        expect(wrongReviewer.content).toEqual([
+          expect.objectContaining({
+            text: expect.stringMatching(
+              new RegExp(
+                `Workflow refusal \\[target_mismatch\\][\\s\\S]*fails differentDriverFrom[\\s\\S]*Active roster: investigator=${delegatedStart.taskId}`,
+              ),
+            ),
+          }),
+        ]);
+        const sequenceBeforeTaken = yield* orchestrator.getThreadEventSequence(parentThreadId);
+        const takenParticipant = yield* invoke("delegate_task", {
+          task: "Investigate again",
+          target: { providerInstanceId: codexInstanceId, model: codexModel },
+          workflowParticipation: { declaredBy: delegatedStart.taskId, participant: "investigator" },
+          clientRequestId: "rejoin-taken-participant",
+        });
+        expect(takenParticipant.content).toEqual([
+          expect.objectContaining({
+            text: expect.stringMatching(
+              new RegExp(
+                `invalid_request[\\s\\S]*Workflow refusal \\[participant_taken\\][\\s\\S]*accepted as task ${delegatedStart.taskId}`,
+              ),
+            ),
+          }),
+        ]);
+        expect(yield* orchestrator.getThreadEventSequence(parentThreadId)).toBe(
+          sequenceBeforeTaken,
+        );
         const missingDeclaration = yield* invoke("delegate_task", {
           task: "Join nonexistent workflow",
           role: "review",

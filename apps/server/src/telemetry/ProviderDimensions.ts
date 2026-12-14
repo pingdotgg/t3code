@@ -1,6 +1,7 @@
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import * as Predicate from "effect/Predicate";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
 
@@ -202,8 +203,14 @@ export function toolOutcome(
   result:
     | { readonly isError?: boolean | undefined; readonly structuredContent?: unknown }
     | undefined,
+  failure?: unknown,
 ) {
-  if (result === undefined) return { outcome: "error", errorCode: "exception" };
+  // The MCP layer refuses arguments that fail a tool's schema before its handler runs.
+  if (result === undefined)
+    return {
+      outcome: "error",
+      errorCode: Predicate.isTagged(failure, "InvalidParams") ? "invalid_params" : "exception",
+    };
   const content = asFields(result.structuredContent);
   // T3 tool failures are declared errors whose structured content carries a
   // closed `code`; the MCP layer does not always set isError for them.
