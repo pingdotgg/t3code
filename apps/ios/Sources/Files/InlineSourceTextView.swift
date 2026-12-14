@@ -26,6 +26,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     weak var searchBar: ToolFindBar?
     weak var columns: TextColumns?
     private var lineStarts: [Int] = []
+    private var plannedLines = 0..<0
     var hasLineNumbers: Bool { !lineStarts.isEmpty }
     // Short source lines can fill several screens below the default character limit.
     override var usesReadingWindow: Bool {
@@ -87,6 +88,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
 
     override var isEditable: Bool {
         didSet {
+            if isEditable { plannedLines = 0..<0 }
             // Estimated line heights can put the insertion point offscreen after a fold.
             layoutManager.allowsNonContiguousLayout = !isEditable
         }
@@ -402,17 +404,43 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
         setNeedsLayout()
     }
 
-    // Measure through a swipe on either side so new glyphs don't move the
-    // target during a tap or hold up the first scroll after a jump.
+    private var linesPerPage: Int { max(1, Int(ceil(bounds.height / numberFont.lineHeight))) }
+
     private func measurePage(at offset: Int) {
         guard layoutManager.allowsNonContiguousLayout else { return }
-        let page = max(1, Int(ceil(bounds.height / numberFont.lineHeight)))
-        let margin = page * 6
         let index = firstLine(after: offset) - 1
-        let first = lineStarts[max(0, index - margin)]
-        let after = index + margin + 1
-        let end = after < lineStarts.count ? lineStarts[after] : textStorage.length
-        layoutManager.ensureLayout(forCharacterRange: NSRange(first..<end))
+        let margin = linesPerPage * 5
+        plannedLines = max(0, index - margin)..<min(lineStarts.count, index + margin + 1)
+        measure(plannedLines)
+    }
+
+    private func measure(_ lines: Range<Int>, prefetch: Bool = false) {
+        guard !lines.isEmpty else { return }
+        let first = lineStarts[lines.lowerBound]
+        let last = lines.upperBound < lineStarts.count ? lineStarts[lines.upperBound] : textStorage.length
+        guard !prefetch || last - first <= 16_384 else { return }
+        layoutManager.ensureLayout(forCharacterRange: NSRange(first..<last))
+    }
+
+    // A new height estimate makes UIKit redraw the visible text. Extend layout
+    // a few pages at a time, after the current layout pass has finished.
+    private func prepareForScroll(_ visible: Range<Int>) {
+        guard !isEditable, !visible.isEmpty, visible.count < lineStarts.count, window != nil else { return }
+        let page = min(linesPerPage, 32)
+        guard max(0, visible.lowerBound - page) < plannedLines.lowerBound ||
+              min(lineStarts.count, visible.upperBound + page) > plannedLines.upperBound else { return }
+        let previous = plannedLines
+        let next = max(0, visible.lowerBound - page * 4)..<min(lineStarts.count, visible.upperBound + page * 4)
+        plannedLines = next
+        Task { [weak self] in
+            guard let self, window != nil, !isEditable, plannedLines == next else { return }
+            if next.lowerBound < previous.lowerBound {
+                measure(next.lowerBound..<visible.lowerBound, prefetch: true)
+            }
+            if next.upperBound > previous.upperBound {
+                measure(visible.upperBound..<next.upperBound, prefetch: true)
+            }
+        }
     }
 
     private func showAnchor(at offset: Int, distance: CGFloat) {
@@ -541,6 +569,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
 
     @objc private func sourceChanged() {
         guard textStorage.editedMask.contains(.editedCharacters) else { return }
+        plannedLines = 0..<0
         highlight = nil
         reading = nil
         match = nil
@@ -572,6 +601,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     }
 
     func showLines(_ starts: [Int]?, font: UIFont) {
+        plannedLines = 0..<0
         if let starts { lineStarts = starts }
         numberFont = .monospacedDigitSystemFont(ofSize: max(11, font.pointSize - 2), weight: .regular)
         updateGutterWidth()
@@ -587,6 +617,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     // The coding keys can shorten the editor after UIKit scrolls to the caret.
     private func keepPosition() {
         let resized = lastSize != bounds.size
+        if lastSize.width != bounds.width { plannedLines = 0..<0 }
         if lastSize.width > 0, lastSize.width != bounds.width, hasLineNumbers,
            followedSelection != nil || followsMatch || reading != nil {
             measurePage(at: reading?.anchor ?? selectedRange.location)
@@ -729,7 +760,9 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
                 cover.isUserInteractionEnabled = false
                 cover.backgroundColor = .appBackground
                 cover.layer.zPosition = 1
-                addSubview(cover)
+                // Layer snapshots also use the view order when drawing the gutter.
+                if let label = labels.first { insertSubview(cover, belowSubview: label) }
+                else { addSubview(cover) }
                 gutterCover = cover
             }
             gutterCover?.frame = CGRect(x: left, y: bounds.minY, width: gutterWidth, height: bounds.height)
@@ -742,7 +775,9 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
         }
         guard !lineStarts.isEmpty, bounds.height > 0, bounds.width > 0 else { return }
         // Only number the first fragment of a wrapped line.
-        for i in visibleLines {
+        let visible = visibleLines
+        prepareForScroll(visible)
+        for i in visible {
             guard let rect = lineNumberRect(at: lineStarts[i]) else { break }
             guard rect.height > 0, rect.minY <= bounds.maxY else { break }
             guard rect.maxY >= bounds.minY else { continue }
