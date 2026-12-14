@@ -110,8 +110,8 @@ Moorage Next keeps its own data beside T3 Code's, in the same state folder (`use
   folders, so a record never points there. A file goes only when the bin is emptied and nothing else
   uses it.
 
-Back up both together, with the server stopped. The backup an
-update makes and the dev seed (`vp run migrate-dev-db`) copy only `statev2.sqlite`. If `moorage.sqlite` is lost, the files in
+Back up both together, with the server stopped. The backup an update makes and the dev seed
+(`vp run migrate-dev-db`) copy only `statev2.sqlite`. If `moorage.sqlite` is lost, the files in
 `moorage/artifacts` stay but nothing names them.
 
 An older release that finds steps it does not know leaves the storage alone: the server runs, the
