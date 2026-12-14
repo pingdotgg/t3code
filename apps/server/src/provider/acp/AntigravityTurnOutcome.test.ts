@@ -910,7 +910,10 @@ describe("AntigravitySessionLogWatcher prompt steps", () => {
       yield* TestClock.setTime(CREATED_AT * 1_000);
       const later = yield* markPrompt(profileDirectory, sessionId);
       append(sessionId, PLANNER_RESPONSE, DONE, reply("All done."));
-      assert.isTrue(yield* later.answered);
+      assert.isTrue(
+        yield* later.answered,
+        "an earlier prompt's out-of-range schedule holds nothing",
+      );
 
       const own = yield* markPrompt(profileDirectory, sessionId);
       append(sessionId, SCHEDULE, TIMER_RUNNING, scheduleStep(CREATED_AT, { DurationSeconds: 0 }));

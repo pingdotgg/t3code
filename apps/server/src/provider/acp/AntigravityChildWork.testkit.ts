@@ -216,5 +216,5 @@ export const detachedProfile = Effect.fn("detachedProfile")(function* () {
         }),
       ),
     );
-  return { profile, settle, write, message, child, report, ask, transcript, list, atWork };
+  return { profile, settle, write, child, report, ask, transcript, list, atWork };
 });
