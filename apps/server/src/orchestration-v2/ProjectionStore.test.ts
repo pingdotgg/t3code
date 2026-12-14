@@ -13,6 +13,7 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadShellSnapshot,
@@ -50,7 +51,7 @@ import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
@@ -2722,7 +2723,7 @@ it.effect("stopping a settled thread's idle provider session keeps its updatedAt
       status: "ready" as const,
       cwd: "/workspace",
       model: modelSelection.model,
-      capabilities: CodexProviderCapabilitiesV2,
+      capabilities: CodexProviderCapabilities,
       createdAt,
       updatedAt: createdAt,
       lastError: null,
@@ -3549,6 +3550,23 @@ it.effect("a new settlement of a worktree thread queues its settle script in the
     assert.deepEqual(yield* queued(), [
       { threadId: "thread:settle-script:worktree", settledAt: DateTime.formatIso(at(2)) },
     ]);
+
+    // Moving the settled thread drops its script with the move, so a restart cannot run it there.
+    const move = (worktreePath: string) =>
+      Effect.gen(function* () {
+        const thread = yield* store.getThread(ThreadId.make("thread:settle-script:worktree"));
+        yield* store.apply({
+          id: EventId.make(`event:settle-script:worktree:moved:${worktreePath}`),
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: { ...thread, worktreePath },
+        });
+      });
+    yield* move("/worktrees/a");
+    assert.lengthOf(yield* queued(), 1);
+    yield* move("/worktrees/x");
+    assert.deepEqual(yield* queued(), []);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -4690,27 +4708,30 @@ it.effect("a fork reads older local history without indexing its parent", () =>
 
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
   // regression: #25157 streamed payloads are not re-parsed to read their indexed timestamps
-  it.effect("indexes streamed payload timestamps without parsing the payload JSON", () =>
+  it.effect.each([8, 128])("indexes late IDs on %i KiB streams without parsing JSON", (size) =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
-      const threadId = yield* addRolledBackRecoveryCandidate("streamed-payload-parse");
-      const runId = RunId.make("run:streamed-payload-parse:rolled-back");
+      const key = `streamed-payload-${size}`;
+      const threadId = yield* addRolledBackRecoveryCandidate(key);
+      const runId = RunId.make(`run:${key}:rolled-back`);
       const createdAt = DateTime.makeUnsafe("2026-01-02T03:04:05.006Z");
       const updatedAt = DateTime.makeUnsafe("2026-01-02T03:04:06.007Z");
-      const text = "x".repeat(128 * 1024);
-      const messageId = MessageId.make("message:streamed-payload-parse");
-      const itemId = TurnItemId.make("item:streamed-payload-parse");
+      const text = "x".repeat(size * 1024);
+      const messageId = MessageId.make(`message:${key}`);
+      const itemId = TurnItemId.make(`item:${key}`);
+      const nodeId = NodeId.make(`node:${key}`);
+      const providerTurnId = ProviderTurnId.make(`provider-turn:${key}`);
 
       const parsedPayloads = yield* Effect.acquireUseRelease(
         Effect.sync(() => vi.spyOn(JSON, "parse")),
         (parse) =>
           Effect.gen(function* () {
-            yield* store.apply({
-              id: EventId.make("event:streamed-payload-parse:message"),
+            const message = {
+              id: EventId.make(`event:${key}:message`),
               type: "message.updated",
               threadId,
-              occurredAt: updatedAt,
+              occurredAt: createdAt,
               payload: {
                 createdBy: "agent",
                 creationSource: "server",
@@ -4723,15 +4744,22 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                 attachments: [],
                 streaming: true,
                 createdAt,
-                updatedAt,
+                updatedAt: createdAt,
               },
-            });
+            } satisfies OrchestrationV2DomainEvent;
+            yield* store.apply(message);
             yield* store.apply({
-              id: EventId.make("event:streamed-payload-parse:item"),
+              ...message,
+              id: EventId.make(`event:${key}:node`),
+              occurredAt: updatedAt,
+              payload: { ...message.payload, nodeId, updatedAt },
+            });
+            const item = {
+              id: EventId.make(`event:${key}:item`),
               type: "turn-item.updated",
               threadId,
               runId,
-              occurredAt: updatedAt,
+              occurredAt: createdAt,
               payload: {
                 id: itemId,
                 threadId,
@@ -4750,8 +4778,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                 streaming: true,
                 startedAt: createdAt,
                 completedAt: null,
-                updatedAt,
+                updatedAt: createdAt,
               },
+            } satisfies OrchestrationV2DomainEvent;
+            yield* store.apply(item);
+            yield* store.apply({
+              ...item,
+              id: EventId.make(`event:${key}:provider-turn`),
+              occurredAt: updatedAt,
+              payload: { ...item.payload, providerTurnId, updatedAt },
             });
             return parse.mock.calls
               .filter(([json]) => typeof json === "string" && json.includes(text))
@@ -4763,17 +4798,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.deepStrictEqual(parsedPayloads, []);
       assert.deepStrictEqual(
         yield* sql`
-          SELECT created_at, updated_at FROM orchestration_v2_projection_messages
+          SELECT created_at, updated_at, node_id FROM orchestration_v2_projection_messages
           WHERE message_id = ${messageId}
         `,
-        [{ created_at: DateTime.formatIso(createdAt), updated_at: DateTime.formatIso(updatedAt) }],
+        [
+          {
+            created_at: DateTime.formatIso(createdAt),
+            updated_at: DateTime.formatIso(updatedAt),
+            node_id: nodeId,
+          },
+        ],
       );
       assert.deepStrictEqual(
         yield* sql`
-          SELECT updated_at FROM orchestration_v2_projection_turn_items
+          SELECT updated_at, provider_turn_id FROM orchestration_v2_projection_turn_items
           WHERE turn_item_id = ${itemId}
         `,
-        [{ updated_at: DateTime.formatIso(updatedAt) }],
+        [{ updated_at: DateTime.formatIso(updatedAt), provider_turn_id: providerTurnId }],
       );
     }),
   );
@@ -7981,7 +8022,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             status: "running",
             cwd: "/workspace",
             model: modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -10069,7 +10110,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         status: "ready" as const,
         cwd: "/workspace",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -10188,7 +10229,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         status: "error" as const,
         cwd: "/workspace",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: "provider process exited",

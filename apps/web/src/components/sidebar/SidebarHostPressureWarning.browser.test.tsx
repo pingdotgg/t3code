@@ -48,7 +48,7 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
 });
 vi.mock("../../state/entities", () => ({
   useServerConfigs: () => state.configs,
-  useThreadShell: () => state.shell,
+  useQuietThreadShell: () => state.shell,
 }));
 vi.mock("../../state/threadHandoff", async () => {
   const { Atom } = await import("effect/reactivity");

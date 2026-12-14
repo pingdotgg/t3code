@@ -21,11 +21,11 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
-  type AcpAdapterV2SubagentUpdate,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
+  type AcpAdapterSubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
@@ -59,32 +59,32 @@ const KIRO_COMPACT_METHOD = "_kiro/session/compact";
 const KIRO_STEER_METHOD = "_session/steer";
 const KIRO_FALLBACK_DEFAULT_MODEL = "auto";
 
-const KiroProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
+const KiroProviderCapabilities = {
+  ...AcpProviderCapabilities,
   sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
+    ...AcpProviderCapabilities.sessions,
     supportsModelSwitchInSession: true,
   },
   // Kiro 2.27 and later fork at a turn's prompt (`_meta.kiro.messageId`); see kiroForkFromTurn.
   threads: {
-    ...AcpProviderCapabilitiesV2.threads,
+    ...AcpProviderCapabilities.threads,
     canForkThread: true,
     canForkFromTurn: true,
   },
   // `_session/steer` waits for the running tool, then Kiro reads the message at its next step.
   turns: {
-    ...AcpProviderCapabilitiesV2.turns,
+    ...AcpProviderCapabilities.turns,
     supportsActiveSteering: true,
     activeSteeringInterruptsTools: false,
     // `_session/steer` takes a string, so a message with images restarts the turn.
     activeSteeringAcceptsAttachments: false,
   },
   tools: {
-    ...AcpProviderCapabilitiesV2.tools,
+    ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
   },
   subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
+    ...AcpProviderCapabilities.subagents,
     supportsSubagents: true,
     emitsSubagentLifecycle: true,
   },
@@ -194,12 +194,12 @@ const kiroForkFromTurn = {
   forkMeta: (messageId: string) => ({ kiro: { messageId } }),
 };
 
-export interface KiroAdapterV2Options {
-  readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
+export interface KiroAdapterOptions {
+  readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
   readonly settings: KiroSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
-  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   /**
    * Kiro's id for "Kiro default" (the provider snapshot's `--list-models`
    * default). Absent, it is `auto`.
@@ -207,14 +207,14 @@ export interface KiroAdapterV2Options {
   readonly defaultModel?: Effect.Effect<string>;
   /** Replaces the `kiro-cli` launch (replay tests). Kiro's session setup still applies. */
   readonly makeRuntime?: (
-    input: AcpAdapterV2RuntimeInput,
+    input: AcpAdapterRuntimeInput,
   ) => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError,
     ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
   >;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
-  readonly testHooks?: Parameters<typeof makeAcpAdapterV2>[0]["testHooks"];
+  readonly testHooks?: Parameters<typeof makeAcpAdapter>[0]["testHooks"];
 }
 
 /** Kiro's `model` option once it advertises one. */
@@ -226,7 +226,7 @@ const findKiroModelOption = (configOptions: ReadonlyArray<EffectAcpSchema.Sessio
  * Kiro's own default. The write goes to `model` even before Kiro advertises it,
  * and for unlisted ids: Kiro fails the next prompt on a model it can't use.
  */
-const applyKiroModel = Effect.fn("KiroAdapterV2.applyKiroModel")(function* (
+const applyKiroModel = Effect.fn("KiroAdapter.applyKiroModel")(function* (
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
   modelSelection: ModelSelection,
   defaultModel: Effect.Effect<string>,
@@ -263,7 +263,7 @@ const KIRO_MODEL_ADVERT_BOUND = "2 seconds";
  * model change. Levels the model doesn't offer are not sent. A rejected write
  * or no advert within the bound keeps Kiro's level rather than failing the turn.
  */
-const applyKiroEffort = Effect.fn("KiroAdapterV2.applyKiroEffort")(function* (
+const applyKiroEffort = Effect.fn("KiroAdapter.applyKiroEffort")(function* (
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
   modelSelection: ModelSelection,
   appliedModel: string | undefined,
@@ -308,7 +308,7 @@ const applyKiroEffort = Effect.fn("KiroAdapterV2.applyKiroEffort")(function* (
  * before the model write, because switching applies the agent's own model. An
  * agent the session doesn't list is skipped: Kiro would accept it and not switch.
  */
-const applyKiroAgent = Effect.fn("KiroAdapterV2.applyKiroAgent")(function* (
+const applyKiroAgent = Effect.fn("KiroAdapter.applyKiroAgent")(function* (
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
   modelSelection: ModelSelection,
 ) {
@@ -329,7 +329,7 @@ const applyKiroAgent = Effect.fn("KiroAdapterV2.applyKiroAgent")(function* (
 });
 
 const applyKiroModelSelection =
-  (defaultModel: Effect.Effect<string>): NonNullable<AcpAdapterV2Flavor["applyModelSelection"]> =>
+  (defaultModel: Effect.Effect<string>): NonNullable<AcpAdapterFlavor["applyModelSelection"]> =>
   ({ runtime, modelSelection }) =>
     applyKiroAgent(runtime, modelSelection).pipe(
       Effect.flatMap((agentSwitched) =>
@@ -504,7 +504,7 @@ function normalizeKiroSessionUpdate(
 }
 
 /** The `invoke_sub_agent` call; it completes with the sub-agent's final response. */
-function extractKiroSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2SubagentUpdate | undefined {
+function extractKiroSubagentUpdate(tool: AcpToolCallState): AcpAdapterSubagentUpdate | undefined {
   const subtask = decodeKiroAgentSubtask(tool.data.meta);
   if (Option.isNone(subtask) || subtask.value.kiro.kind !== "agent-subtask") return undefined;
   const input = decodeKiroSubagentInput(tool.data.rawInput);
@@ -535,10 +535,10 @@ function kiroPromptFailure(cause: unknown) {
   });
 }
 
-function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Flavor {
+function makeKiroAcpAdapterFlavor(options: KiroAdapterOptions): AcpAdapterFlavor {
   const makeRuntime =
     options.makeRuntime ??
-    ((input: AcpAdapterV2RuntimeInput) => {
+    ((input: AcpAdapterRuntimeInput) => {
       const { runtimePolicy: _runtimePolicy, processEnvironment, ...runtimeInput } = input;
       return makeKiroAcpRuntime({
         ...runtimeInput,
@@ -550,7 +550,7 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Fl
   return {
     driver: KIRO_PROVIDER,
     runtimeHarness: "Kiro",
-    capabilities: KiroProviderCapabilitiesV2,
+    capabilities: KiroProviderCapabilities,
     deferMcpTools: "proxy",
     // Kiro V3 loads the user's hooks only when the client opts in. `v2` makes
     // Kiro run them itself; `enabled` alone hands them to the client as
@@ -590,10 +590,10 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Fl
   };
 }
 
-export const makeKiroAdapterV2 = Effect.fn("makeKiroAdapterV2")(function* (
-  options: KiroAdapterV2Options,
+export const makeKiroAdapter = Effect.fn("makeKiroAdapter")(function* (
+  options: KiroAdapterOptions,
 ) {
-  return yield* makeAcpAdapterV2({
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeKiroAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
@@ -602,7 +602,7 @@ export const makeKiroAdapterV2 = Effect.fn("makeKiroAdapterV2")(function* (
   });
 });
 
-export type KiroAdapterV2DriverEnv =
+export type KiroAdapterDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -613,16 +613,16 @@ export type KiroAdapterV2DriverEnv =
   | ProviderHost.ProviderHost;
 
 /** `defaultModel` reads Kiro's id for "Kiro default" from the provider snapshot. */
-export const makeKiroAdapterV2Driver = (
+export const makeKiroAdapterDriver = (
   defaultModel: Effect.Effect<string>,
-): ProviderAdapterDriver<KiroSettings, KiroAdapterV2DriverEnv> => ({
-  create: Effect.fn("KiroAdapterV2Driver.create")(
+): ProviderAdapterDriver<KiroSettings, KiroAdapterDriverEnv> => ({
+  create: Effect.fn("KiroAdapterDriver.create")(
     function* (input: ProviderAdapterDriverCreateInput<KiroSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-      return yield* makeKiroAdapterV2({
+      return yield* makeKiroAdapter({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
