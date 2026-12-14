@@ -481,7 +481,12 @@ it.layer(
       const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-cache-" });
       const assetPath = path.join(staticDir, "app.js");
       yield* fs.writeFileString(assetPath, 'export const build = "first";');
+      yield* fs.writeFileString(path.join(staticDir, "favicon.ico"), "ico");
       const request = yield* makeStaticRequest(staticDir);
+
+      const favicon = yield* request("/favicon.ico");
+      expect(favicon.status).toBe(200);
+      expect(favicon.headers["content-type"]).toBe("image/x-icon");
 
       const initial = yield* request("/app.js");
       expect(initial.status).toBe(200);
