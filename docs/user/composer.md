@@ -93,7 +93,9 @@ After a turn completes, the empty composer shows a predicted next message (tab c
 
 ## Edit an earlier prompt
 
-On web and desktop, select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:
+On web and desktop, select **Edit from here** under a sent message. From the empty composer in an idle thread, press **Esc twice** to search the editable prompts currently loaded in the timeline. Use the arrow keys to select a prompt and Enter to open the same confirmation, or Esc to cancel. Load earlier history if the prompt is missing. This shortcut follows the default Esc binding for Stop. A running turn still takes priority.
+
+Confirming rewinds the conversation to before the selected message and returns it to the composer.
 
 - **Revert and keep changes**: Rewinds the conversation only.
 - **Revert files too**: Restores workspace files to the checkpoint before that message (including your own edits). Only available for worktree threads when no other thread or active session shares that directory.

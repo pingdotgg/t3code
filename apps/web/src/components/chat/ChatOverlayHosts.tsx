@@ -8,6 +8,8 @@ import type {
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
+import { RewindPicker } from "./RewindPicker";
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -100,6 +102,42 @@ export function PullRequestThreadDialogHost(props: {
         if (!open && isCurrent()) closeThreadOverlay(pullRequestThreadDialogAtom);
       }}
       onPrepared={(input) => (isCurrent() ? props.onPrepared(input) : undefined)}
+    />
+  );
+}
+
+const rewindPickerAtom = makeThreadOverlayAtom<true>("rewind-picker");
+
+export function openRewindPicker(threadKey: string) {
+  appAtomRegistry.set(rewindPickerAtom, { threadKey, value: true });
+}
+
+export function RewindPickerHost({
+  threadKey,
+  rows,
+  disabled,
+  onSelect,
+}: {
+  readonly threadKey: string;
+  readonly rows: ReadonlyArray<MessagesTimelineRow>;
+  readonly disabled: boolean;
+  readonly onSelect: (turnCount: number, messageId: MessageId) => void;
+}) {
+  const open = useThreadOverlay(rewindPickerAtom, threadKey);
+  if (!open) return null;
+  const close = () => {
+    if (appAtomRegistry.get(rewindPickerAtom)?.threadKey === threadKey)
+      closeThreadOverlay(rewindPickerAtom);
+  };
+  return (
+    <RewindPicker
+      rows={rows}
+      disabled={disabled}
+      onClose={close}
+      onSelect={(count, id) => {
+        close();
+        onSelect(count, id);
+      }}
     />
   );
 }

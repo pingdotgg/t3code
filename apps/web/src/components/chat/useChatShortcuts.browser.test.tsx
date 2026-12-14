@@ -82,6 +82,7 @@ function Chat(props: {
   finds?: string[];
   toggles?: string[];
   stops?: string[];
+  rewinds?: string[];
   findCloses?: string[];
   scriptKeybindings?: ResolvedKeybindingsConfig;
   scriptsRan?: string[];
@@ -91,6 +92,9 @@ function Chat(props: {
 }) {
   useChatShortcuts({
     enabled: !props.disabled,
+    rewindPicker: props.rewinds
+      ? { threadKey: "main", open: () => props.rewinds?.push("open") }
+      : undefined,
     keybindings: [
       ...stopBindings,
       ctrl("f", "chat.find"),
@@ -130,7 +134,7 @@ function Chat(props: {
     commands: {
       "chat.find": () => void props.finds?.push("main"),
       "thread.copyReference": () => void props.copied?.push("main"),
-      "thread.stop": () => void props.stops?.push("main"),
+      "thread.stop": () => (props.rewinds ? false : void props.stops?.push("main")),
       "thread.steerQueuedMessage": () => void props.queued?.push("main steer"),
       "thread.editQueuedMessage": () => void props.queued?.push("main edit"),
     },
@@ -495,6 +499,37 @@ it("runs bare Escape stop only after inner Escape dismissals decline it", async 
   await composer.fill("draft");
   await userEvent.keyboard("{Escape}");
   expect(stops).toEqual(["main", "main"]);
+});
+
+it("opens a rewind chooser only on two deliberate idle composer escapes", async () => {
+  const rewinds: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat rewinds={rewinds} composerKeys={[]} />
+      <textarea aria-label="Composer" />
+    </>,
+    options,
+  );
+  const composer = screen.getByLabelText("Composer");
+  await composer.click();
+  const press = (repeat = false) =>
+    composer
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, repeat }),
+      );
+  press();
+  press(true);
+  expect(rewinds).toHaveLength(0);
+  await composer.fill("unfinished");
+  press();
+  press();
+  expect(rewinds).toHaveLength(0);
+  await composer.fill("");
+  press();
+  expect(rewinds).toHaveLength(0);
+  press();
+  expect(rewinds).toEqual(["open"]);
 });
 
 it("ignores threadFindActive on a disabled shortcut host when checking bare Escape stop", async () => {

@@ -38,7 +38,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { observeResize } from "~/lib/observeResize";
-import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
+import { RevertConfirmHost, openRevertConfirm, openRewindPicker } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
@@ -337,6 +337,14 @@ it("opens Edit on the first destination prompt and only offers a conversation re
       />
     </RegistryContext>,
   );
+  await act(async () => openRewindPicker(props.routeThreadKey));
+  const picker = page.getByRole("dialog", { name: "Edit from here" });
+  await expect.element(picker).toBeVisible();
+  await expect.element(picker.getByText("failed", { exact: true })).not.toBeInTheDocument();
+  await picker.getByText("destination", { exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "Revert files too" })).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(onConfirm).not.toHaveBeenCalled();
   const edits = screen.getByRole("button", { name: "Edit from here" });
   await expect.element(edits.nth(1)).toBeEnabled();
   await edits.first().click();

@@ -115,6 +115,7 @@ interface ChatShortcutsInput {
     readonly modelPickerOpen: boolean;
   };
   readonly threadFindActive: boolean;
+  readonly rewindPicker?: { readonly threadKey: string; readonly open: () => void } | undefined;
   /** Takes type-to-focus keys and the composer and branch toolbar chords. */
   readonly composerRef: ComposerHandleRef;
   readonly branchToolbarRef: { readonly current: BranchToolbarHandle | null };
@@ -135,6 +136,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const composerElement = embedded ? (input.composerElement ?? null) : null;
   // Resolve the binding during capture, but let inner Escape handlers dismiss first.
   const pendingStops = useRef(new WeakSet<KeyboardEvent>());
+  const firstEscape = useRef<{ threadKey: string; target: EventTarget | null; at: number } | null>(
+    null,
+  );
   const deferEscapeStop = (event: KeyboardEvent, owner: Document) => {
     if (event.key !== "Escape") return false;
     if (
@@ -150,6 +154,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     return true;
   };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.repeat || !input.rewindPicker) firstEscape.current = null;
     if (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]")) {
       return;
     }
@@ -239,6 +244,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     event.stopPropagation();
   });
   const handleEscape = useEffectEvent((event: KeyboardEvent) => {
+    const first = firstEscape.current;
+    firstEscape.current = null;
     if (
       event.key !== "Escape" ||
       (!embedded && !input.enabled) ||
@@ -262,7 +269,35 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (!pendingStops.current.delete(event) || owner.querySelector(ESCAPE_LAYER)) return;
     const run = input.commands["thread.stop"];
     const terminalFocusOwner = getTerminalFocusOwner(owner);
-    if (!run || run({ event, terminalFocusOwner }) === false) return;
+    if (!run) return;
+    if (run({ event, terminalFocusOwner }) === false) {
+      // Only a declined bare Stop in the same idle composer can open the picker.
+      const picker = input.rewindPicker;
+      if (!picker || event.repeat || terminalFocusOwner !== null) return;
+      const context = input.getShortcutContext(event.target);
+      if (
+        !context.composerFocus ||
+        !context.composerEmpty ||
+        context.turnRunning ||
+        context.previewFocus
+      )
+        return;
+      if (
+        first === null ||
+        first.threadKey !== picker.threadKey ||
+        first.target !== event.target ||
+        event.timeStamp < first.at ||
+        event.timeStamp - first.at > 500
+      ) {
+        firstEscape.current = {
+          threadKey: picker.threadKey,
+          target: event.target,
+          at: event.timeStamp,
+        };
+        return;
+      }
+      picker.open();
+    }
     popupOwners.delete(owner);
     event.preventDefault();
     event.stopPropagation();

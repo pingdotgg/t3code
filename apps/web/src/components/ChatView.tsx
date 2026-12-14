@@ -352,6 +352,7 @@ import {
   BranchRestoreConfirmHost,
   DeviceSetupDialogHost,
   openBranchRestoreConfirm,
+  openRewindPicker,
   PullRequestThreadDialogHost,
   RevertConfirmHost,
 } from "./chat/ChatOverlayHosts";
@@ -3282,6 +3283,17 @@ export default function ChatView(props: ChatViewProps) {
     scriptKeybindings,
     getShortcutContext,
     threadFindActive: isThreadFindActive,
+    rewindPicker:
+      isServerThread &&
+      !embedded &&
+      !isRevertingCheckpoint &&
+      !canInterruptRunningThread &&
+      !isSendBusy &&
+      !activeEnvironmentUnavailable &&
+      supportsConversationRollback &&
+      displayedTimelineKey === routeThreadKey
+        ? { threadKey: routeThreadKey, open: () => openRewindPicker(routeThreadKey) }
+        : undefined,
     composerRef,
     branchToolbarRef,
     closeThreadFind: () => {

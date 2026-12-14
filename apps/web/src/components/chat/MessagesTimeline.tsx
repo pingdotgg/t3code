@@ -26,6 +26,7 @@ import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
+import { RewindPickerHost } from "./ChatOverlayHosts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
 import {
   type AssistantCitation,
@@ -1853,6 +1854,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   return (
     <TooltipProvider>
       {activityAnnouncer}
+      <RewindPickerHost
+        threadKey={routeThreadKey}
+        rows={rows}
+        disabled={isWorking || isRevertingCheckpoint || !supportsConversationRollback}
+        onSelect={onRevertToTurnCount}
+      />
       <MarkdownFindContext value={findActive}>
         <TimelineRowActivityCtx value={activityState}>
           <TooltipScrollDismissArea
