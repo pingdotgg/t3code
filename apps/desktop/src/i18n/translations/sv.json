@@ -122,12 +122,15 @@
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Du har den senaste versionen!",
   "bdf7756e04fa63cd": ["mncode ", ["version"], " är den senaste tillgängliga versionen."],
+  "c38ec1ad5100c82e": "Manuell uppdatering krävs",
+  "d6a948706b1c875d": ["mncode ", ["version"], " är tillgänglig."],
+  "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
+  "9836bb67559ddebc": "Öppna nedladdningssidan",
+  "e821adbeb7085e2f": "Senare",
   "bc180ba81f137d59": "Uppdatering tillgänglig",
   "2779bd1e3d79bb56": "En ny version av mncode är tillgänglig.",
-  "d6a948706b1c875d": ["mncode ", ["version"], " är tillgänglig."],
   "47a3b3eb1482e0e0": ["Du kör mncode ", ["version"], "."],
   "716c7a6c7bba40ad": "Ladda ned",
-  "e821adbeb7085e2f": "Senare",
   "6b1b0f96f8c91702": "Uppdateringen laddas ner",
   "113f9e867e5c4ff6": "En ny version av mncode laddas redan ner.",
   "b683d071ed087cf0": ["mncode ", ["version"], " laddas redan ner."],
@@ -218,8 +221,5 @@
   "699e785bd8e7ccee": "Kopiera e-postadress",
   "7b82ecc522028dbb": "Kopiera bild",
   "a99041bf11de0677": "Skrivbordskonfiguration",
-  "4188ef53a7b02ef1": "Bilder",
-  "c38ec1ad5100c82e": "Manuell uppdatering krävs",
-  "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
-  "9836bb67559ddebc": "Öppna nedladdningssidan"
+  "4188ef53a7b02ef1": "Bilder"
 }

@@ -328,7 +328,7 @@ export class ExternalLauncherNoDesktopSessionError extends Schema.TaggedError<Ex
   },
 ) {
   override get message(): string {
-    return "File Explorer cannot open because the T3 Code server runs outside the Windows desktop session";
+    return "File Explorer cannot open because the mncode server runs outside the Windows desktop session";
   }
 }
 

@@ -4179,7 +4179,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 group={folder.group}
                                 collapsed={folder.collapsed}
                                 hiddenThreads={folder.hiddenThreads}
-                                onDragProject={manualProjectOrder ? setDraggedProjectKey : undefined}
+                                onDragProject={
+                                  manualProjectOrder ? setDraggedProjectKey : undefined
+                                }
                                 draggedProject={draggedProject}
                                 onDropProject={dropProject}
                                 onToggle={toggleProjectFolder}

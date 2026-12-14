@@ -122,12 +122,15 @@
   "e0b83984bb26f730": "Estable",
   "401d077e95c45668": "¡Estás al día!",
   "bdf7756e04fa63cd": ["mncode ", ["version"], " es la versión más reciente disponible."],
+  "c38ec1ad5100c82e": "Se requiere una actualización manual",
+  "d6a948706b1c875d": ["mncode ", ["version"], " está disponible."],
+  "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
+  "9836bb67559ddebc": "Abrir descargas",
+  "e821adbeb7085e2f": "Más tarde",
   "bc180ba81f137d59": "Actualización disponible",
   "2779bd1e3d79bb56": "Hay una nueva versión de mncode disponible.",
-  "d6a948706b1c875d": ["mncode ", ["version"], " está disponible."],
   "47a3b3eb1482e0e0": ["Estás usando mncode ", ["version"], "."],
   "716c7a6c7bba40ad": "Descargar",
-  "e821adbeb7085e2f": "Más tarde",
   "6b1b0f96f8c91702": "Descargando actualización",
   "113f9e867e5c4ff6": "Ya se está descargando una nueva versión de mncode.",
   "b683d071ed087cf0": ["Ya se está descargando mncode ", ["version"], "."],
@@ -218,8 +221,5 @@
   "699e785bd8e7ccee": "Copiar dirección de correo",
   "7b82ecc522028dbb": "Copiar imagen",
   "a99041bf11de0677": "Configuración de escritorio",
-  "4188ef53a7b02ef1": "Imágenes",
-  "c38ec1ad5100c82e": "Se requiere una actualización manual",
-  "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
-  "9836bb67559ddebc": "Abrir descargas"
+  "4188ef53a7b02ef1": "Imágenes"
 }

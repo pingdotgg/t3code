@@ -270,7 +270,8 @@ describe("Antigravity usage limits", () => {
           `[ ! -e "$HOME/.gemini" ] || exit 7`,
           `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
         ].join("\n");
-        const mac = yield* (yield* probeWith({ script, signedIn: false, platform: "darwin" })).probe;
+        const mac = yield* (yield* probeWith({ script, signedIn: false, platform: "darwin" }))
+          .probe;
         expect(mac.unavailable).toBeUndefined();
         expect(mac.windows).toHaveLength(3);
         // A signed-out instance must not show the account another instance left in the keychain.

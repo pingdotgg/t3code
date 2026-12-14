@@ -3063,7 +3063,9 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
             },
           }),
         },
-      } as unknown as ReturnType<OpenCodeRuntime.OpenCodeRuntime["Service"]["createOpenCodeSdkClient"]>;
+      } as unknown as ReturnType<
+        OpenCodeRuntime.OpenCodeRuntime["Service"]["createOpenCodeSdkClient"]
+      >;
       const runtime = {
         connectToOpenCodeServer: (input: { readonly loadsProjectConfig?: boolean }) =>
           Effect.sync(() => {
