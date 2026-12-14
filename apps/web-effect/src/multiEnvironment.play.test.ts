@@ -646,3 +646,19 @@ it.effect("a right-to-left machine name reads in order in the Run on picker, as 
       .toHaveAttribute("dir", "rtl");
   }).pipe(Effect.provide(hebrewMachine)),
 );
+
+it.effect(
+  "a right-to-left machine name reads in order in the Sharing & access picker, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* router.push(AppRoute.SettingsSection({ params: { section: "access" } }));
+      const picker = HtmlLocator.label("Environment");
+      yield* play.click(picker);
+      yield* play.click(HtmlLocator.role("option", { name: "שרת בנייה" }));
+      yield* play
+        .expect(Locator.inside(picker, Locator.text("שרת בנייה")))
+        .toHaveAttribute("dir", "rtl");
+    }).pipe(Effect.provide(hebrewMachine)),
+);

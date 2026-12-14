@@ -3,6 +3,8 @@ import type { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { textDirection } from "@t3tools/shared/textDirection";
+
 import { Select } from "../../ui/index.ts";
 import { MachineIcon } from "./AgentsMachineIcon.ts";
 
@@ -68,6 +70,7 @@ export const AccessEnvironmentPicker = <Msg>(
               size: "sm",
               width: "w-auto max-w-72",
               icon: selected === undefined ? null : MachineIcon(h, selected.machine, 14),
+              dir: selected === undefined ? undefined : textDirection(nameOf(selected)),
             }).attr("aria-label", m(msg("Environment"))),
             Select.Content(h, select, {
               children: candidates.map((candidate) =>
