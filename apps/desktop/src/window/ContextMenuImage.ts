@@ -145,6 +145,13 @@ async function encodePng(contents: Electron.WebContents, bytes: Buffer): Promise
   return Buffer.from(decoded);
 }
 
+async function readClipboardHtml(): Promise<string | null> {
+  const [item] = await Electron.clipboard.read();
+  if (!item?.types.includes("text/html")) return null;
+  const html = await item.getType("text/html");
+  return html instanceof Blob ? html.text() : null;
+}
+
 export async function copyContextMenuImage(
   contents: Electron.WebContents,
   params: Electron.ContextMenuParams,
@@ -154,8 +161,13 @@ export async function copyContextMenuImage(
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
   const copy = ++latestCopy;
   const stale = () => contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy;
-  const copyBytes = async (bytes: Buffer) => {
-    const dimensions = sourceDimensions(bytes, MAX_IMAGE_BYTES / 4);
+  const copyBytes = async (bytes: Buffer, canWrite = async () => true) => {
+    // The PNG fallback is a single frame, so a GIF is held to its canvas size, not its frame total.
+    const dimensions = isGif(bytes)
+      ? bytes.byteLength >= 13
+        ? { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) }
+        : null
+      : sourceDimensions(bytes, MAX_IMAGE_BYTES / 4);
     if (
       !dimensions ||
       dimensions.width <= 0 ||
@@ -167,22 +179,19 @@ export async function copyContextMenuImage(
     if (stale()) return;
     const png = await encodePng(contents, bytes);
     if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
-    if (stale()) return;
+    if (stale() || !(await canWrite())) return;
     await writeClipboardImage(platform, png, bytes);
   };
 
   if (frame === contents.mainFrame) {
-    // Chromium's copy keeps one GIF frame, so a GIF is resolved first and the clipboard written once.
-    const gif = /^(https?|data):/i.test(params.srcURL)
-      ? await readImage(contents.session, params.srcURL, true).catch(() => null)
-      : null;
-    const copied = gif
-      ? await copyBytes(gif).then(
-          () => true,
-          () => false,
-        )
-      : false;
-    if (!copied && !stale()) contents.copyImageAt(params.x, params.y);
+    contents.copyImageAt(params.x, params.y);
+    if (!/^(https?|data):/i.test(params.srcURL)) return;
+    // Chromium's copy keeps one GIF frame. A GIF replaces it only while that copy is still on the
+    // clipboard, identified by the image markup Chromium writes with it.
+    const copied = await readClipboardHtml();
+    const gif = await readImage(contents.session, params.srcURL, true).catch(() => null);
+    if (!gif || !copied) return;
+    await copyBytes(gif, async () => (await readClipboardHtml()) === copied).catch(() => undefined);
     return;
   }
   const bytes = await readImage(contents.session, params.srcURL, false);

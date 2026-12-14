@@ -9,12 +9,18 @@ const native = vi.hoisted(() => ({
   fetch: vi.fn(),
   createFromBuffer: vi.fn(),
   write: vi.fn(),
+  clipboardHtml: "",
   image: { isEmpty: vi.fn(() => false), toPNG: vi.fn(() => Buffer.from("png")) },
 }));
 
 vi.mock("electron", () => ({
   nativeImage: { createFromBuffer: native.createFromBuffer },
-  clipboard: { write: native.write },
+  clipboard: {
+    write: native.write,
+    read: async () => [
+      { types: ["text/html"], getType: async () => new Blob([native.clipboardHtml]) },
+    ],
+  },
   ClipboardItem: class {
     readonly blobs: Record<string, Blob>;
     constructor(blobs: Record<string, Blob>) {
@@ -58,6 +64,7 @@ beforeEach(() => {
   native.createFromBuffer.mockReturnValue(native.image);
   native.fetch.mockResolvedValue(new Response(Uint8Array.from(sourcePng)));
   native.write.mockResolvedValue(undefined);
+  native.clipboardHtml = '<img src="https://example.com/image.png"/>';
   contents.executeJavaScriptInIsolatedWorld.mockRejectedValue(
     new Error("Image could not be decoded"),
   );
@@ -129,18 +136,47 @@ it("rejects large decoded dimensions before image allocation", async () => {
   expect(native.write).not.toHaveBeenCalled();
 });
 
-it("copies a main-frame GIF once, as a PNG frame plus a file holding the GIF", async () => {
-  const gif = Buffer.from("R0lGODlhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=", "base64");
-  native.fetch.mockResolvedValue(new Response(Uint8Array.from(gif)));
+// A 640x360 animation of 40 frames: one frame is small, all frames together exceed the favicon budget.
+const animatedGif = Buffer.concat([
+  Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x80, 0x02, 0x68, 0x01, 0, 0, 0]),
+  ...Array.from({ length: 40 }, () =>
+    Buffer.from([0x2c, 0, 0, 0, 0, 0x80, 0x02, 0x68, 0x01, 0, 0x02, 0]),
+  ),
+  Buffer.from([0x3b]),
+]);
+
+const deferred = () => {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => (resolve = done));
+  return { promise, resolve };
+};
+
+it("copies with Chromium at once, then adds the file of a main-frame GIF", async () => {
+  const response = deferred();
+  native.fetch.mockReturnValue(response.promise);
   native.image.isEmpty.mockReturnValue(true);
   contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
-  await copyImage({ frame: mainFrame });
-  expect(contents.copyImageAt).not.toHaveBeenCalled();
+  const copying = copyImage({ frame: mainFrame });
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+  response.resolve(new Response(Uint8Array.from(animatedGif)));
+  await copying;
   expect(native.write).toHaveBeenCalledTimes(1);
   const blobs = native.write.mock.calls[0]?.[0][0].blobs as Record<string, Blob>;
   expect(Buffer.from(await blobs["image/png"]!.arrayBuffer())).toEqual(sourcePng);
   const uriList = await blobs['electron application/osclipboard;format="text/uri-list"']!.text();
-  expect(await NodeFSP.readFile(NodeURL.fileURLToPath(uriList.trim()))).toEqual(gif);
+  expect(await NodeFSP.readFile(NodeURL.fileURLToPath(uriList.trim()))).toEqual(animatedGif);
+});
+
+it("keeps a newer clipboard copy made while a main-frame GIF was read", async () => {
+  native.fetch.mockImplementation(async () => {
+    native.clipboardHtml = "<p>copied text</p>";
+    return new Response(Uint8Array.from(animatedGif));
+  });
+  native.image.isEmpty.mockReturnValue(true);
+  contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
+  await copyImage({ frame: mainFrame });
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+  expect(native.write).not.toHaveBeenCalled();
 });
 
 it("leaves a main-frame image that is not a GIF to Chromium", async () => {
@@ -151,12 +187,5 @@ it("leaves a main-frame image that is not a GIF to Chromium", async () => {
   );
   expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
   expect(native.createFromBuffer).not.toHaveBeenCalled();
-  expect(native.write).not.toHaveBeenCalled();
-});
-
-it("lets Chromium copy a main-frame image it cannot read again", async () => {
-  native.fetch.mockRejectedValue(new Error("offline"));
-  await copyImage({ frame: mainFrame });
-  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
   expect(native.write).not.toHaveBeenCalled();
 });
