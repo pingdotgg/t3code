@@ -57,12 +57,13 @@ export function useThreadTitleMenu(
         const current = appAtomRegistry.get(
           environmentThreadShells.threadShellAtom({ environmentId, threadId: thread.id }),
         );
-        if (
-          current &&
-          threadTitleActions(current, new Date().toISOString())?.secondary === "snooze"
-        ) {
-          await Actions.snoozeThread(current, until);
+        const actions = current && threadTitleActions(current, new Date().toISOString());
+        if (!current || !actions || actions.primary === "unsnooze") {
+          alert(m(msg("Could not snooze thread")), m(msg("This action is unavailable.")));
+          return;
         }
+        // The shared action explains pending requests and turns that are still starting.
+        await Actions.snoozeThread(current, until);
       };
       const shown = resolveThreadListV2SnoozePresets(
         {
