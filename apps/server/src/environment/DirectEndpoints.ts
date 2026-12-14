@@ -35,6 +35,11 @@ import {
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
+export const NetworkInterfaces = Context.Reference<() => NetworkInterfacesMap>(
+  "t3/environment/DirectEndpoints/NetworkInterfaces",
+  { defaultValue: () => NodeOS.networkInterfaces },
+);
+
 // Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
 const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
 
@@ -177,6 +182,7 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const platform = yield* HostProcess.Platform;
   const fileSystem = yield* FileSystem.FileSystem;
+  const networkInterfaces = yield* NetworkInterfaces;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   // Only the service default listens on every interface without being asked,
   // so only it checks once whether it runs in a cloud. The check starts now so
@@ -195,7 +201,7 @@ export const make = Effect.gen(function* () {
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
     const isCloudVm = yield* onCloudVm;
     const captureSeq = ++boundCaptureSeq;
-    const interfaces = NodeOS.networkInterfaces();
+    const interfaces = networkInterfaces();
     const isolatedBridges =
       platform === "linux" && isWildcardHost(config.host)
         ? yield* readIsolatedLinuxBridges(Object.keys(interfaces)).pipe(
