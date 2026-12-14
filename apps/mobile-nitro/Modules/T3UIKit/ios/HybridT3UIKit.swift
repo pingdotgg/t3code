@@ -367,6 +367,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
             guard field.secure else { return }
             let reveal = UIButton(type: .system)
             reveal.setImage(UIImage(systemName: "eye"), for: .normal)
+            reveal.tintColor = .secondaryLabel
             reveal.accessibilityLabel = "Show"
             reveal.addAction(
               UIAction { [weak textField, weak reveal] _ in
@@ -415,15 +416,16 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 
   func showToast(
-    message: String, actionTitle: String, onAction: any Callback<(), Void>,
+    message: String, actionTitle: String, inSidebar: Bool, onAction: any Callback<(), Void>,
     onDismiss: any Callback<(), Void>
   ) throws {
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
-        guard let host = topViewController()?.view else { return }
+        guard let top = topViewController(), let screen = top.view else { return }
+        let sidebar = inSidebar ? ToastView.sidebarScreenView(over: top) : nil
         ToastView.show(
-          in: host, message: message, actionTitle: actionTitle, onAction: onAction,
-          onDismiss: onDismiss)
+          in: sidebar ?? screen, clearingBottomSearch: sidebar != nil, message: message,
+          actionTitle: actionTitle, onAction: onAction, onDismiss: onDismiss)
       }
     }
   }
@@ -614,7 +616,7 @@ private final class DatePickerController: UIViewController,
     super.init(nibName: nil, bundle: nil)
     self.title = title
     picker.datePickerMode = .dateAndTime
-    picker.preferredDatePickerStyle = .inline
+    picker.preferredDatePickerStyle = .wheels
     picker.minimumDate = minimum
     picker.date = max(initial, minimum ?? initial)
   }
@@ -636,16 +638,18 @@ private final class DatePickerController: UIViewController,
     navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: .cancel,
       primaryAction: UIAction { [weak self] _ in self?.finish(nil) })
-    navigationItem.rightBarButtonItem = UIBarButtonItem(
+    let done = UIBarButtonItem(
       title: confirmTitle, style: .done, target: self, action: #selector(confirm))
+    done.tintColor = SheetController.confirmTint
+    navigationItem.rightBarButtonItem = done
   }
 
   @objc private func confirm() { finish(picker.date) }
 
   private func finish(_ date: Date?) {
-    onFinish?(date)
-    onFinish = nil
-    dismiss(animated: true)
+    guard let onFinish else { return }
+    self.onFinish = nil
+    dismiss(animated: true) { onFinish(date) }
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -678,9 +682,7 @@ private final class SheetNavigationController: UINavigationController {
   #endif
 }
 
-/// A page sheet around a Nitro view controller: system close button and search field in the
-/// navigation bar (iOS 26 moves them into its toolbars), medium and large detents. A sheet without
-/// a title has no bar: its content starts under the grabber.
+/// A page sheet around a Nitro view controller with an optional title bar and search field.
 @MainActor
 private final class SheetController: NSObject, UISearchResultsUpdating,
   UIAdaptivePresentationControllerDelegate
@@ -713,11 +715,13 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     super.init()
     root.title = title
     navigation.setNavigationBarHidden(title.isEmpty, animated: false)
-    // A sheet that applies its changes on confirm cancels them on close, as in apps/mobile. On
-    // iOS 26 the system draws Done as a prominent checkmark and Cancel as an X.
-    root.navigationItem.leftBarButtonItem = UIBarButtonItem(
-      systemItem: onConfirm == nil ? .close : .cancel,
-      primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+    if title.isEmpty {
+      root.navigationItem.leftBarButtonItem = nil
+    } else {
+      root.navigationItem.leftBarButtonItem = UIBarButtonItem(
+        systemItem: onConfirm == nil ? .close : .cancel,
+        primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+    }
     root.navigationItem.rightBarButtonItem = onConfirm.map { onConfirm in
       let done = UIBarButtonItem(
         systemItem: .done,
@@ -733,19 +737,31 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     if searchPlaceholder.isEmpty {
       root.navigationItem.searchController = nil
     } else {
-      let foldedDuo = ComposeTab.currentPosture() == "duo-folded"
+      let posture = ComposeTab.currentPosture()
       search.searchResultsUpdater = self
       search.obscuresBackgroundDuringPresentation = false
       search.searchBar.placeholder = searchPlaceholder
       SearchFieldTint.track(search.searchBar)
       root.navigationItem.searchController = search
       root.navigationItem.hidesSearchBarWhenScrolling = false
-      // The folded iPhone Duo's sheet is as wide as a phone's but shorter, so the field goes
-      // under the title instead of into a bottom toolbar over the options. It stays there while
-      // searching: in the title's row its cancel button would reach the corner the rail's clock
-      // floats over.
-      root.navigationItem.preferredSearchBarPlacement = foldedDuo ? .stacked : .automatic
-      search.hidesNavigationBarDuringPresentation = !foldedDuo
+      if #available(iOS 26.0, *), posture != "pad", posture != "duo-folded" {
+        root.navigationItem.preferredSearchBarPlacement = .integrated
+        root.navigationItem.searchBarPlacementAllowsToolbarIntegration = true
+        root.toolbarItems = [root.navigationItem.searchBarPlacementBarButtonItem]
+        navigation.setToolbarHidden(false, animated: false)
+        root.additionalSafeAreaInsets.top = title.isEmpty ? 12 : 0 // Clear the grabber.
+      } else {
+        root.toolbarItems = nil
+        root.additionalSafeAreaInsets.top = 0
+        navigation.setNavigationBarHidden(false, animated: false)
+        if #available(iOS 26.0, *) {
+          root.navigationItem.searchBarPlacementAllowsToolbarIntegration = false
+          root.navigationItem.preferredSearchBarPlacement = .integrated
+        } else {
+          root.navigationItem.preferredSearchBarPlacement = .inline
+        }
+        search.hidesNavigationBarDuringPresentation = false
+      }
     }
     navigation.modalPresentationStyle = .pageSheet
     if let sheet = navigation.sheetPresentationController {
@@ -1035,7 +1051,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
   }
 
   /// T3 Code's primary accent (#1b4ed8 light / #346bf1 dark), matching apps/mobile's tab bar tint.
-  private static let primaryTintColor = UIColor { traits in
+  static let primaryTintColor = UIColor { traits in
     traits.userInterfaceStyle == .dark
       ? UIColor(red: 0x34 / 255.0, green: 0x6b / 255.0, blue: 0xf1 / 255.0, alpha: 1)
       : UIColor(red: 0x1b / 255.0, green: 0x4e / 255.0, blue: 0xd8 / 255.0, alpha: 1)
@@ -1312,6 +1328,10 @@ final class ComposeTab: UIView, UITabBarDelegate {
     isUserInteractionEnabled = !hidden
     let apply = { self.alpha = hidden ? 0 : 1 }
     if animated { UIView.animate(withDuration: 0.2, animations: apply) } else { apply() }
+    #if DEBUG
+    // Lets nitro-ui-dev's warning pill re-measure the bar (patches/nitro-ui-dev@0.4.0.patch).
+    NotificationCenter.default.post(name: Notification.Name("NitroUIDevBottomChromeDidChange"), object: nil)
+    #endif
 
     let action: WorkspaceComposeAction.Action = (
       title, systemImage, { [onPress] in onPress.callAndForget(()) }

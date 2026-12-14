@@ -4,17 +4,23 @@ import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-const { registry, phaseAtom, configAtom, runAttachmentUploadCycle } = vi.hoisted(() => ({
-  registry: { current: undefined as unknown },
-  phaseAtom: { current: undefined as unknown },
-  configAtom: { current: undefined as unknown },
-  runAttachmentUploadCycle: vi.fn(),
-}));
+const { registry, phaseAtom, configAtom, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
+  () => ({
+    registry: { current: undefined as unknown },
+    phaseAtom: { current: undefined as unknown },
+    configAtom: { current: undefined as unknown },
+    runAttachmentUploadCycle: vi.fn(),
+    uploadCacheFile: vi.fn(),
+  }),
+);
 
 vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("./preferences.ts", () => ({
+  readPreferences: () => ({ resizeImageAttachments: true }),
+}));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
-  t3Platform: () => ({ writeCacheFile: async () => {} }),
+  t3Platform: () => ({ writeCacheFile: async () => {}, uploadCacheFile, cancelUpload: () => {} }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
@@ -41,6 +47,7 @@ vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => (
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/attachments")>()),
   createAttachmentEnvironmentAtoms: () => ({}),
   runAttachmentUploadCycle,
+  verifyPersistedAttachmentUpload: () => Effect.succeed({ status: "verified" }),
 }));
 
 it("uploads a picked attachment once, after its environment has reconnected", async () => {
@@ -117,4 +124,92 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
     expect.objectContaining({ type: "file", source: { _tag: "pasted-text" } }),
     expect.not.objectContaining({ source: expect.anything() }),
   ]);
+
+  // A queued message being edited keeps its attachments outside the draft.
+  await addPastedTextAttachment({
+    key: "queued-edit",
+    environmentId,
+    text: "a long paste",
+    existingAttachmentNames: ["pasted-text.txt"],
+  });
+  expect(readDraftAttachments("queued-edit").map(({ name }) => name)).toEqual([
+    "pasted-text-2.txt",
+  ]);
+});
+
+it("keeps a new chat queued when its upload hits a temporary server error", async () => {
+  vi.resetModules();
+  registry.current = AtomRegistry.make();
+  phaseAtom.current = Atom.make("reconnecting").pipe(Atom.keepAlive);
+  configAtom.current = Atom.make({
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  }).pipe(Atom.keepAlive);
+  runAttachmentUploadCycle.mockImplementation(
+    (input: { transport: (url: string) => Effect.Effect<void, Error> }) =>
+      input.transport("http://host/upload").pipe(
+        Effect.match({
+          onSuccess: () => ({ status: "uploaded", attachmentId: "uploaded" }),
+          onFailure: (error) => ({ status: "failed", attachmentId: null, error }),
+        }),
+      ),
+  );
+  const { uploadAttachmentsForSend } = await import("./composerAttachments.ts");
+  const send = () =>
+    uploadAttachmentsForSend(EnvironmentId.make("env"), [
+      {
+        id: "picked",
+        kind: "file",
+        path: "composer-attachments/RpcClientError.log",
+        name: "RpcClientError.log",
+        mimeType: "text/plain",
+        sizeBytes: 1,
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      },
+    ]);
+
+  uploadCacheFile.mockResolvedValueOnce(503);
+  expect(await send()).toMatchObject({ _tag: "Failed", temporary: true });
+
+  uploadCacheFile.mockResolvedValueOnce(413);
+  expect(await send()).toMatchObject({ _tag: "Failed", temporary: false });
+
+  // A missing cached file fails the same way on every attempt, whatever its name says.
+  uploadCacheFile.mockRejectedValueOnce(new Error("file not found"));
+  expect(await send()).toMatchObject({ _tag: "Failed", temporary: false });
+});
+
+it("keeps a refused send's finished upload when its attachments go back in the draft", async () => {
+  vi.resetModules();
+  registry.current = AtomRegistry.make();
+  phaseAtom.current = Atom.make("connected").pipe(Atom.keepAlive);
+  configAtom.current = Atom.make({ environment: { capabilities: {} } }).pipe(Atom.keepAlive);
+  runAttachmentUploadCycle.mockClear();
+  runAttachmentUploadCycle.mockReturnValue(
+    Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
+  );
+  const { restoreDraftAttachments, takeDraftAttachments, uploadAttachmentsForSend } =
+    await import("./composerAttachments.ts");
+  const environmentId = EnvironmentId.make("env");
+  const photo = {
+    id: "attachment",
+    kind: "image",
+    path: "composer-attachments/photo.png",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 1,
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  } as const;
+  restoreDraftAttachments("draft", environmentId, [photo]);
+  await uploadAttachmentsForSend(environmentId, [photo]);
+
+  // Composer releases a refused send's hold before it puts the attachments back.
+  takeDraftAttachments("draft", environmentId, [photo])();
+  restoreDraftAttachments("draft", environmentId, [photo]);
+
+  expect(await uploadAttachmentsForSend(environmentId, [photo])).toMatchObject({ _tag: "Ready" });
+  expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- the test stand-in signs DPoP proofs with Node's P-256 in place of the native module
 /// <reference types="node" />
 
 import * as NodeCrypto from "node:crypto";

@@ -3,7 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 // Through the entry apps import, which evaluates threadListV2.ts before threadList.ts.
-import { buildThreadListV2Items, buildThreadListV2ListItems } from "./threadList.ts";
+import {
+  buildThreadListV2Items,
+  buildThreadListV2ListItems,
+  changeThreadSwipe,
+  DEFAULT_THREAD_SWIPES,
+  resolveThreadSwipeButtons,
+} from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
 const [pinned, active, working, settledOpen, settledOther] = previewThreads({
@@ -12,6 +18,28 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   now: Date.parse(NOW),
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
+
+it("swaps Snooze into full swipe without promoting the second button when snooze is gated", () => {
+  const swipes = changeThreadSwipe(DEFAULT_THREAD_SWIPES, "full", "snooze");
+  expect(swipes).toEqual({ full: "snooze", secondary: "settle" });
+  const defaults = { primary: "settle", secondary: "snooze" } as const;
+  expect(resolveThreadSwipeButtons(defaults, swipes, active!, true, true)).toEqual({
+    primary: "snooze",
+    secondary: "settle",
+  });
+  const copy = changeThreadSwipe(swipes, "secondary", "copy-thread");
+  const gated = { primary: "settle", secondary: null } as const;
+  expect(resolveThreadSwipeButtons(gated, copy, active!, true, true)).toEqual({
+    primary: null,
+    secondary: "copy-thread",
+  });
+  expect(resolveThreadSwipeButtons(gated, copy, active!, false, true)).toEqual({
+    primary: null,
+    secondary: null,
+  });
+  const wake = { primary: "unsnooze", secondary: null } as const;
+  expect(resolveThreadSwipeButtons(wake, swipes, active!, true, true)).toEqual(wake);
+});
 
 describe("buildThreadListV2Items", () => {
   it("starts each shelf where its rows begin and keeps the open thread under a collapsed one", () => {
@@ -61,6 +89,68 @@ describe("buildThreadListV2Items", () => {
       working!.id,
       "v2-settled-shelf",
       settledOpen!.id,
+    ]);
+  });
+
+  it("lays out collapsible group headings and shares snooze wake labels", () => {
+    const groupA = { id: "group-a", name: "Alpha" };
+    const groupB = { id: "group-b", name: "Beta" };
+    const wakeAt = "2026-06-03T09:00:00.000Z";
+    const threads = [
+      { ...active!, group: groupA },
+      {
+        ...working!,
+        group: groupA,
+        pullRequests: [...working!.pullRequests, ...pinned!.pullRequests],
+      },
+      { ...pinned!, pinnedAt: null, group: null },
+      {
+        ...settledOther!,
+        id: settledOpen!.id,
+        snoozedUntil: wakeAt,
+        group: groupB,
+      },
+      {
+        ...settledOther!,
+        snoozedUntil: wakeAt,
+        group: groupB,
+      },
+    ];
+    const selectedKey = `${settledOpen!.environmentId}:${settledOpen!.id}`;
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      snoozedShelfExpanded: true,
+      selectedThreadKey: selectedKey,
+      toggledGroupKeys: new Set([groupA.id]),
+    });
+
+    const rows = buildThreadListV2ListItems({
+      ...layout,
+      pendingTasks: [],
+      snoozedShelfExpanded: true,
+      snoozeLabelNow: NOW,
+    });
+
+    expect(rows[0]).toMatchObject({ heading: { pullRequestCount: 2 } });
+    // Active groupA is toggled collapsed (no selected thread -> 0 rows under its heading).
+    // Snoozed groupB starts collapsed, keeping only the selected thread with groupEnd/groupActive.
+    expect(
+      rows.map((row) =>
+        row.type === "v2-group"
+          ? `group:${row.heading.section}:${row.heading.group.id}:${row.heading.collapsed}:${row.sharedWakeLabelText !== undefined}`
+          : row.type === "v2-thread"
+            ? `${row.item.thread.id}:end=${row.item.groupEnd === true}:active=${row.item.groupActive === true}:wake=${row.snoozeWakeLabelText !== undefined}:div=${row.showTrailingDivider}`
+            : row.type,
+      ),
+    ).toEqual([
+      "group:active:group-a:true:false",
+      `${pinned!.id}:end=false:active=false:wake=false:div=false`,
+      "v2-snoozed-shelf",
+      "group:snoozed:group-b:true:true",
+      `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
     ]);
   });
 });

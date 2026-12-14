@@ -1,9 +1,11 @@
-import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  workflowMemberCachedLabel,
+  type RuntimeSubagent,
+} from "@t3tools/client-runtime/state/subagentRuntime";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { msg, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { tickTextContent } from "~/lib/tickTextContent";
 
 function formatElapsedSeconds(totalSeconds: number, resolve: MessageResolver): string {
@@ -27,11 +29,7 @@ function formatElapsedSeconds(totalSeconds: number, resolve: MessageResolver): s
   );
 }
 
-function formatCompactElapsedSeconds(
-  totalSeconds: number,
-  resolve: MessageResolver,
-  decimal: Intl.NumberFormat,
-): string {
+function formatCompactElapsedSeconds(totalSeconds: number, resolve: MessageResolver): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
   if (seconds < 60) return resolve(msg({ context: "elapsed time, seconds" })`${{ seconds }}s`);
   const minutes = Math.floor(seconds / 60);
@@ -41,22 +39,27 @@ function formatCompactElapsedSeconds(
       msg({ context: "elapsed time, hours" })`${{ hours: Math.floor(minutes / 60) }}h`,
     );
   }
-  return resolve(
-    msg({
-      context: "elapsed time, hours",
-    })`${{ hours: decimal.format(Math.floor(minutes / 6) / 10) }}h`,
+  return formatElapsedSeconds(seconds, resolve);
+}
+
+type Timing = Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt">;
+
+export function BackgroundWorkStatus({ label, timing }: { label: string; timing: Timing | null }) {
+  const running = timing?.status === "running" && timing.startedAt;
+  return (
+    <span className="ms-auto flex shrink-0 items-baseline gap-2 text-xs text-muted-foreground">
+      {running ? null : label}
+      {timing?.startedAt ? (
+        <span className="min-w-14 text-right">
+          <AgentElapsed agent={timing} />
+        </span>
+      ) : null}
+    </span>
   );
 }
 
-export function AgentElapsed({
-  agent,
-  compact = false,
-}: {
-  agent: Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt">;
-  compact?: boolean;
-}) {
+export function AgentElapsed({ agent, compact = false }: { agent: Timing; compact?: boolean }) {
   const m = useMessages();
-  const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 1 });
   const format = compact ? formatCompactElapsedSeconds : formatElapsedSeconds;
   const live = isOrchestrationV2WorkActive(agent.status);
   const { status, startedAt, completedAt } = agent;
@@ -67,9 +70,25 @@ export function AgentElapsed({
     <span
       ref={tickTextContent((nowMs) => {
         const elapsedMs = deriveSubagentElapsedMs({ status, startedAt, completedAt }, nowMs);
-        return elapsedMs === null ? "" : format(elapsedMs / 1000, m, decimal);
+        return elapsedMs === null ? "" : format(elapsedMs / 1000, m);
       }, live)}
       className="tabular-nums"
     />
+  );
+}
+
+/** A workflow member's duration, or that a resumed run reused its answer instead of running it. */
+export function WorkflowMemberElapsed({
+  member,
+  compact = false,
+}: {
+  member: Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt" | "cached">;
+  compact?: boolean;
+}) {
+  const m = useMessages();
+  return member.cached ? (
+    <span>{workflowMemberCachedLabel(m)}</span>
+  ) : (
+    <AgentElapsed agent={member} compact={compact} />
   );
 }
