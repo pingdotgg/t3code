@@ -20,15 +20,18 @@ import {
   type AntigravityAuthRuntime,
 } from "./AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { withAntigravityAccountSelection } from "./antigravityAuthSupport.ts";
 
 const instanceId = ProviderInstanceId.make("antigravity-auth-test");
 const owner = "t3-auth-session-owner";
 const otherOwner = "t3-auth-session-other";
 const authorizationUrl =
   "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2F&state=test-state";
+const selectedAuthorizationUrl = withAntigravityAccountSelection(new URL(authorizationUrl));
 const callbackUrl = "http://127.0.0.1:51234/?state=test-state&code=test-code";
 const loginUrl =
   "https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=login-state";
+const selectedLoginUrl = withAntigravityAccountSelection(new URL(loginUrl));
 
 const initialized = {
   protocolVersion: 1,
@@ -178,7 +181,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       const harness = yield* makeHarness({ codeLogin: true });
       const state = yield* harness.auth.controller.start(owner);
       const waiting = yield* phase(harness.auth, "waiting");
-      assert.equal(waiting.authorizationUrl, loginUrl);
+      assert.equal(waiting.authorizationUrl, selectedLoginUrl);
       assert.equal(waiting.interaction?.type, "credentials");
       const respond = (code: string) =>
         harness.auth.controller.respond!(owner, {
@@ -215,7 +218,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       const state = yield* harness.auth.controller.start(owner);
       assert.isNotNull(state.flowId);
       const waiting = yield* phase(harness.auth, "waiting");
-      assert.equal(waiting.authorizationUrl, authorizationUrl);
+      assert.equal(waiting.authorizationUrl, selectedAuthorizationUrl);
 
       const other = yield* phase(harness.auth, "waiting", otherOwner);
       assert.isNull(other.authorizationUrl);
@@ -328,7 +331,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
         assert.isTrue(Exit.isFailure(result));
       }
       assert.equal(harness.forwarded(), 0);
-      assert.equal((yield* phase(harness.auth, "waiting")).authorizationUrl, authorizationUrl);
+      assert.equal(
+        (yield* phase(harness.auth, "waiting")).authorizationUrl,
+        selectedAuthorizationUrl,
+      );
       yield* harness.auth.controller.cancel(owner, state.flowId!);
     }),
   );

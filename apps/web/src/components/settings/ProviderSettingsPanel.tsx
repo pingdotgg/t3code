@@ -1379,6 +1379,10 @@ function ProviderInstanceRow({
     Boolean(recommendedVersion) &&
     liveProvider.versionAdvisory?.canInstallVersion === true;
 
+  const canDelete =
+    !isDefault ||
+    (driver !== "codex" && driver !== "claudeAgent" && explicitInstance !== undefined);
+
   return (
     <ProviderInstanceCard
       environmentId={environmentId}
@@ -1480,12 +1484,12 @@ function ProviderInstanceRow({
       }
       onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
       onDelete={
-        mode === "editor" && !isDefault
+        mode === "editor" && canDelete
           ? () => actions.deleteInstance(instanceId, instance)
           : undefined
       }
       headerAction={
-        mode === "editor" && isDefault && isDirty ? (
+        mode === "editor" && isDefault && !canDelete && isDirty ? (
           <SettingResetButton
             ariaLabel={gt`Reset ${{ provider: resetLabel }} provider settings to default`}
             onClick={() => actions.resetDefaultInstance(driver)}
