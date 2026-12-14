@@ -1062,7 +1062,12 @@ const layerMakeRoutes = Layer.mergeAll(
     Ws.layer,
     speechStreamRouteLayer,
     VoiceLiveStream.routeLayer.pipe(
-      Layer.provide(LocalVoiceModel.layer.pipe(Layer.provide(NetService.layer))),
+      Layer.provide(
+        LocalVoiceModel.layer.pipe(
+          Layer.provide(NetService.layer),
+          Layer.provide(SpeechModelStore.layer),
+        ),
+      ),
     ),
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
     productHttpRoutesLayer,

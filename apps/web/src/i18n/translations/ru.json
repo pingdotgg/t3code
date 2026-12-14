@@ -21121,7 +21121,7 @@
   "6601877529f4e924": "Двухстрочные строки в папках",
   "4d8fc9313e363b2d": "Откройте тред в отдельном окне из меню его названия или из контекстного меню.",
   "d5955ff43dc976f4": "Отдельные окна тредов",
-  "105a4b9a86d76e78": "Talk with a local voice model that hands real work to the chat's agent. Needs llama.cpp installed on the machine running the chat.",
+  "112c4fa7b071a118": "Talk with a private voice model that hands real work to the chat's agent. It runs on the machine hosting the chat, and the first start downloads about 2.5 GB.",
   "16fcba33f5f9d72b": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to Cue Connect to use guest links.",
   "8d64869059ad6f90": "Гостевые ссылки",
   "02110c8c39e0fcab": "Run multi-step workflows from files in the workflows folder of this server's Cue home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
