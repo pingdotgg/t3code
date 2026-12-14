@@ -756,12 +756,20 @@ const make = Effect.gen(function* () {
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
     const targetRepository = input.repository ?? branchRepository;
+    const projectHost =
+      project.repositoryIdentity == null
+        ? null
+        : sourceControlDefinitions
+            .changeRequestHost(project.repositoryIdentity, project.repositoryIdentity.provider)
+            ?.toLowerCase();
+    // A number names a PR on the project's own host when it has one; links only fill a missing host.
     const matchedLinks =
       input.number === undefined
         ? []
         : visibleThreadPullRequests(links).filter(
             (link) =>
               link.number === input.number &&
+              (projectHost == null || link.host.toLowerCase() === projectHost) &&
               (targetRepository === undefined ||
                 link.repository.toLowerCase() === targetRepository.toLowerCase()),
           );

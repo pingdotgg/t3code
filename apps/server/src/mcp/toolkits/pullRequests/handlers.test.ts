@@ -826,7 +826,7 @@ describe("source control tools", () => {
     }),
   );
 
-  it.effect("reads a linked PR by number in a project without a git remote", () =>
+  it.effect("reads a linked PR by number, keeping a recognised project host", () =>
     Effect.gen(function* () {
       const asked: Array<PullRequestRef> = [];
       const linked = {
@@ -876,6 +876,27 @@ describe("source control tools", () => {
       expect(asked).toMatchObject([
         { host: "github.com", repository: "pingdotgg/t3code", number: 55282 },
         { host: "github.com", repository: "pingdotgg/t3code", number: 55282 },
+      ]);
+
+      // A recognised project host wins over a link to the same repository and number elsewhere.
+      const projectAsked: Array<PullRequestRef> = [];
+      const onGitHub = yield* makeHarness({
+        thread: makeThread([
+          {
+            ...linked,
+            host: "gitlab.com",
+            repository: "t3tools/t3code",
+            url: "https://gitlab.com/t3tools/t3code/-/merge_requests/55282",
+          },
+        ]),
+        pullRequests: {
+          detail: (ref) => Effect.sync(() => projectAsked.push(ref)).pipe(Effect.as(detail)),
+          activity: () => Effect.succeed(activity),
+        },
+      });
+      yield* onGitHub.call("pull_request_read", { number: 55282 });
+      expect(projectAsked).toMatchObject([
+        { host: "github.com", repository: "t3tools/t3code", number: 55282 },
       ]);
     }),
   );
