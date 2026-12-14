@@ -305,6 +305,11 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     // Both take effect only when the agent negotiates ACP v2.
     followAgentWorkState: true,
     extractSubagentSessionEvent: extractAcpSubagentSessionEvent,
+    // A restart while the agent waited on an interactive tool (ask/question) leaves that
+    // call pending in the resumed session, and every later prompt then gets no answer.
+    // Cancel the resumed session before the restart-continuation prompt. Copilot is
+    // excluded: cancelling its prompt also kills the background agents it started.
+    ...(isCopilot ? {} : { cancelResumedSessionBeforeRestartContinuation: true }),
     ...(isClaude
       ? {
           extractSubagentUpdate: extractClaudeSubagentUpdate,

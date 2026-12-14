@@ -7,6 +7,7 @@ import {
   NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -35,7 +36,7 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
-import { restartContinuationRun } from "./RestartContinuation.ts";
+import { restartContinuationBlocked, restartContinuationRun } from "./RestartContinuation.ts";
 
 const layerTest = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
@@ -791,6 +792,36 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
       new Set([...idleShared, sharedWork]),
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not continue a run cut short while waiting on an interactive question", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const runId = RunId.make("run:thread:recovery:question:1");
+    const projection = {
+      thread: { archivedAt: null, deletedAt: null, settledOverride: null, snoozedUntil: null },
+      runtimeRequests: [],
+      providerTurns: [],
+      turnItems: [
+        {
+          type: "dynamic_tool",
+          runId,
+          toolName: "question",
+          status: "interrupted",
+          completedAt: now,
+        },
+      ],
+    };
+    const source = { id: runId, activeAttemptId: null } as unknown as OrchestrationV2Run;
+    assert.isTrue(
+      restartContinuationBlocked(
+        projection as unknown as OrchestrationV2ThreadProjection,
+        source,
+        now,
+        true,
+      ),
+    );
+  }),
 );
 
 it.effect("bounds streaming recovery reads by candidate runs and preserves message ordering", () =>

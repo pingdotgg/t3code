@@ -87,6 +87,22 @@ function restartContinuationBlockReason(
           DateTime.Equivalence(item.completedAt, source.completedAt))),
   );
   if (waitingSecret) return "secret-request";
+  // A turn cut short while it waited on the user (ask/question forms) cannot be
+  // resumed: the provider still holds the unanswered interactive tool call, so
+  // the continuation prompt would never produce output.
+  const waitingInteraction = projection.turnItems.some(
+    (item) =>
+      item.runId === source.id &&
+      (item.type === "user_input_request"
+        ? item.status === "pending" || item.status === "waiting" || item.status === "running"
+        : item.type === "dynamic_tool" &&
+          (item.toolName === "question" || item.toolName === "ask") &&
+          (item.status === "pending" ||
+            item.status === "waiting" ||
+            item.status === "running" ||
+            item.status === "interrupted")),
+  );
+  if (waitingInteraction) return "unanswered-interaction";
 }
 
 export function restartContinuationBlocked(
@@ -263,7 +279,11 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const projection = yield* threads.getThreadRecords(
       input.threadId,
       ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
-      { messageIds: [messageId], turnItemTypes: ["secret_request"] },
+      {
+        messageIds: [messageId],
+        turnItemTypes: ["secret_request", "user_input_request", "dynamic_tool"],
+        turnItemRunIds: [input.sourceRunId],
+      },
     );
     if (
       !resolveProjectSettings(enabled, projection.thread.projectId).settings
