@@ -90,6 +90,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "filePicker.toggle",
   "projectSearch.toggle",
   "usage.open",
+  "workflows.open",
   "theme.select",
   "appearance.cycle",
   "themeEditor.toggle",
