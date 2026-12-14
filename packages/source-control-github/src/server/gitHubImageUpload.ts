@@ -3,7 +3,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { gitHubMediaUrl } from "../shared/gitHubMedia.ts";
-import { rateLimitReset, type GitHubApiError } from "./GitHubRequestPolicy.ts";
+import {
+  credentialFailureReason,
+  rateLimitReset,
+  type GitHubApiError,
+} from "./GitHubRequestPolicy.ts";
 import type * as GitHubRest from "./GitHubRest.ts";
 
 const decodeRepository = Schema.decodeUnknownOption(
@@ -52,7 +56,9 @@ export class GitHubImageUploadError extends Schema.TaggedError<GitHubImageUpload
   "GitHubImageUploadError",
   {
     hint: Schema.String,
-    reason: Schema.optionalKey(Schema.Literal("rate-limited")),
+    reason: Schema.optionalKey(
+      Schema.Literals(["rate-limited", "unauthenticated", "missing-tool"]),
+    ),
     retryAt: Schema.optionalKey(Schema.Finite),
     uploaded: Schema.optionalKey(Schema.Array(Schema.String)),
     cause: Schema.optionalKey(Schema.Defect()),
@@ -70,6 +76,18 @@ export class GitHubImageUploadError extends Schema.TaggedError<GitHubImageUpload
         reason: "rate-limited",
         ...(cause.retryAt === undefined ? {} : { retryAt: cause.retryAt }),
         hint: `GitHub rate limited the request. Requests resume ${rateLimitReset(cause.retryAt)}.`,
+      });
+    }
+    const reason = credentialFailureReason(cause._tag);
+    if (reason !== undefined) {
+      return new GitHubImageUploadError({
+        ...progress,
+        cause,
+        reason,
+        hint:
+          reason === "missing-tool"
+            ? "Configure a GitHub credential on the server."
+            : "Reauthenticate with GitHub.com and retry.",
       });
     }
     return new GitHubImageUploadError({ ...progress, cause, hint: requestHint(cause) });

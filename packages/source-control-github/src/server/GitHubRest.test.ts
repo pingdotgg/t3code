@@ -176,6 +176,7 @@ describe("GitHub image uploads", () => {
   });
 
   it.effect.each([
+    { status: 401, body: { message: "sensitive" }, hint: "authenticate" },
     { status: 404, body: { message: "sensitive" }, hint: "write access" },
     { status: 422, body: { message: "sensitive" }, hint: "image format" },
     { status: 200, body: { url: `${asset}?token=sensitive` }, hint: "attachment URL" },
@@ -198,6 +199,11 @@ describe("GitHub image uploads", () => {
           uploadPullRequestImages(api, "acme/web", [image, image, image]),
         );
         expect(requests).toHaveLength(3);
+        if (status === 401)
+          expect(error).toMatchObject({
+            reason: "unauthenticated",
+            cause: { _tag: "GitHubApiAuthenticationError" },
+          });
         expect(error.message).toContain(hint);
         expect(error.message).toContain(asset);
         expect(error.message).not.toContain("sensitive");

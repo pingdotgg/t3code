@@ -374,13 +374,6 @@ export function gitHubProviderFailure(
       return { reason: error.reason ?? "failed", retryAt: error.retryAt };
     case "GitHubImageWriteError":
       return error.failure;
-    case "GitHubCliMissingError":
-      return { reason: "missing-tool" };
-    case "GitHubNotSignedInError":
-    case "GitHubHostDisabledError":
-    case "SettingsSecretUnresolvedError":
-    case "GitHubApiAuthenticationError":
-      return { reason: "unauthenticated" };
     case "GitHubApiRateLimitError":
       return {
         reason: "rate-limited",
@@ -395,7 +388,7 @@ export function gitHubProviderFailure(
     case "GitHubApiNotFoundError":
       return { reason: "not-found", accessHint: error.accessHint };
     default:
-      return { reason: "failed" };
+      return { reason: GitHubRequestPolicy.credentialFailureReason(error._tag) ?? "failed" };
   }
 }
 

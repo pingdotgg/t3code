@@ -351,7 +351,11 @@ class GitHubFailure extends Schema.TaggedError<GitHubFailure>()("GitHubFailure",
   reason: Schema.optional(SourceControlFailureReason),
   uploaded: Schema.optionalKey(Schema.Array(Schema.String)),
   cause: Schema.Defect(),
-}) {}
+}) {
+  override get message(): string {
+    return this.uploaded ? uploadProgress(this.uploaded) + " " + this.detail : this.detail;
+  }
+}
 
 class GitHubRepositoryLookupError extends Schema.TaggedError<GitHubRepositoryLookupError>()(
   "GitHubRepositoryLookupError",
@@ -1033,8 +1037,12 @@ export const make = Effect.gen(function* () {
       cwd: string,
       context?: { readonly reference?: string; readonly repository?: string },
     ) =>
-    (error: GitHubFailure) =>
-      new SourceControlProviderError({
+    (error: GitHubFailure | Effect.Error<ReturnType<typeof preparePullRequestImages>>) => {
+      const reason =
+        error._tag === "GitHubFailure" || error._tag === "GitHubImageUploadError"
+          ? error.reason
+          : undefined;
+      return new SourceControlProviderError({
         provider: SourceControlProviderKind.make("github"),
         operation,
         cwd,
@@ -1052,10 +1060,11 @@ export const make = Effect.gen(function* () {
                 context.repository,
               ),
             }),
-        ...(error.reason === undefined ? {} : { reason: error.reason }),
-        detail: error.uploaded ? uploadProgress(error.uploaded) + " " + error.detail : error.detail,
-        cause: error.cause,
+        ...(reason === undefined ? {} : { reason }),
+        detail: error.message,
+        cause: error._tag === "GitHubFailure" ? error.cause : error,
       });
+    };
 
   const readLinkSubject = Effect.fn("GitHubSourceControlProvider.readLinkSubject")(function* (
     input: { readonly cwd: string; readonly url: URL },
@@ -1232,15 +1241,7 @@ export const make = Effect.gen(function* () {
                 repository: locator.owner + "/" + locator.name,
                 body,
                 attachments: input.attachments,
-              }).pipe(
-                Effect.mapError((cause) =>
-                  failure(
-                    cause.message,
-                    cause,
-                    cause._tag === "GitHubImageUploadError" ? cause.reason : undefined,
-                  ),
-                ),
-              );
+              });
         yield* rest(
           {
             host: locator.host,

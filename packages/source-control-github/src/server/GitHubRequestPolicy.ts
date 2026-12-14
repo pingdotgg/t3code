@@ -175,6 +175,20 @@ function rateLimitAttributes(
   return attributes;
 }
 
+export function credentialFailureReason(tag: string) {
+  switch (tag) {
+    case "GitHubCliMissingError":
+      return "missing-tool";
+    case "GitHubNotSignedInError":
+    case "GitHubHostDisabledError":
+    case "SettingsSecretUnresolvedError":
+    case "GitHubApiAuthenticationError":
+      return "unauthenticated";
+    default:
+      return undefined;
+  }
+}
+
 export function rateLimitReset(retryAt: number | undefined): string {
   return Option.match(Option.flatMap(Option.fromNullishOr(retryAt), DateTime.make), {
     onNone: () => "when the limit resets",
