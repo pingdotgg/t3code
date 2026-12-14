@@ -37,6 +37,8 @@ import * as DateTime from "effect/DateTime";
 const CHARS_PER_TOKEN = 4;
 const COORDINATOR_TITLE_PREFIX = "[coordinator]";
 const HARD_AUTOCOMPACT_RATIO = 0.85;
+const AUTO_SUMMARY_SOFT_THRESHOLD_RATIO = 0.75;
+const AUTO_SUMMARY_MIN_NEW_TURNS = 3;
 const MAX_SUMMARY_ITEMS = 10;
 const MAX_TURN_SNIPPET_CHARS = 2_400;
 const MAX_KANBAN_WORKERS = 16;
@@ -263,6 +265,30 @@ export function hasBlockingNativeBackgroundWork(
       activeProviderThreadId: records.thread.activeProviderThreadId,
     }).length > 0
   );
+}
+
+export function shouldAutoRefreshRollingSummary(input: {
+  readonly status: Pick<
+    CoordinatorContextStatus,
+    "isCoordinator" | "usedTokens" | "rolloverRecommended" | "effectiveSettings"
+  >;
+  readonly existingSummary: CoordinatorRollingSummary | null;
+  readonly newTurnCount: number;
+}): boolean {
+  if (
+    !input.status.isCoordinator ||
+    !input.status.effectiveSettings.enabled ||
+    input.newTurnCount <= 0
+  ) {
+    return false;
+  }
+  if (input.status.rolloverRecommended) return true;
+  if (input.status.usedTokens === null) return false;
+  const triggerTokens = Math.floor(
+    input.status.effectiveSettings.softThresholdTokens * AUTO_SUMMARY_SOFT_THRESHOLD_RATIO,
+  );
+  if (input.status.usedTokens < triggerTokens) return false;
+  return input.existingSummary === null || input.newTurnCount >= AUTO_SUMMARY_MIN_NEW_TURNS;
 }
 
 export function evaluateCoordinatorContextStatus(input: {

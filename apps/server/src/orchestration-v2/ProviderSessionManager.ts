@@ -1909,9 +1909,18 @@ export const layerWithOptions = (
           const hasListeningAgentServer = runtimeProcessBound
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          const hasPendingDelegatedWake = Option.isSome(
+            yield* Effect.findFirst(entry.attachedThreadIds, (threadId) =>
+              projectionStore.getThreadRecords(threadId, ["runs", "subagents"]).pipe(
+                Effect.map(delegatedTaskWillWake),
+                Effect.orElseSucceed(() => false),
+              ),
+            ),
+          );
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
+            hasPendingDelegatedWake ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>

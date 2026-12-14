@@ -46,6 +46,7 @@ import {
   isCoordinatorThread,
   normalizeGeneratedSummary,
   selectCheapestSummaryModel,
+  shouldAutoRefreshRollingSummary,
   type CoordinatorRolloverRecords,
 } from "./CoordinatorRollover.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -635,6 +636,28 @@ const make = Effect.gen(function* () {
     return Option.isSome(row) ? row.value.seedText : null;
   });
 
+  const refreshSummaryIfDue = Effect.fn("CoordinatorRolloverService.refreshSummaryIfDue")(
+    function* (threadId: ThreadId) {
+      const records = yield* loadRecords(threadId);
+      const existing = yield* getRollingSummary(threadId);
+      const newTurns = extractCompletedTurnPairs(records.runs, records.turnItems, {
+        afterRunOrdinal: existing?.lastSummarizedRunOrdinal ?? 0,
+      });
+      if (newTurns.length === 0) return;
+      const status = yield* computeStatusForRecords(records, existing);
+      if (
+        !shouldAutoRefreshRollingSummary({
+          status,
+          existingSummary: existing,
+          newTurnCount: newTurns.length,
+        })
+      ) {
+        return;
+      }
+      yield* refreshSummaryForRecords(records);
+    },
+  );
+
   const start: CoordinatorRolloverService["Service"]["start"] = Effect.fn(
     "CoordinatorRolloverService.start",
   )(function* () {
@@ -645,7 +668,7 @@ const make = Effect.gen(function* () {
           ? FiberMap.run(
               summarizers,
               event.threadId,
-              refreshSummary(event.threadId).pipe(
+              refreshSummaryIfDue(event.threadId).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("coordinator rolling summary background update failed", {
                     threadId: event.threadId,

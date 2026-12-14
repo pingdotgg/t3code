@@ -39,6 +39,7 @@ import {
   deduplicateMemoryCandidates,
   evaluateCoordinatorContextStatus,
   selectCheapestSummaryModel,
+  shouldAutoRefreshRollingSummary,
   type CoordinatorRolloverRecords,
 } from "./CoordinatorRollover.ts";
 import * as CoordinatorRolloverService from "./CoordinatorRolloverService.ts";
@@ -148,38 +149,106 @@ describe("CoordinatorRollover", () => {
   it("keeps warm sessions intact and triggers cold_cache_threshold after provider TTL", () => {
     const records = makeRecords({
       driver: "antigravity",
-      contextUsage: { usedTokens: 72_000, maxTokens: 200_000 },
+      contextUsage: { usedTokens: 160_000, maxTokens: 400_000 },
       turnTokenUsage: {
         usageScope: "main_agent",
         usageStatus: "complete",
         hasSubagents: false,
-        inputTokens: 70_000,
+        inputTokens: 150_000,
         outputTokens: 2_000,
-        cachedInputTokens: 56_000,
+        cachedInputTokens: 120_000,
       },
     });
 
-    // 2 minutes later -> Antigravity 5m TTL is still warm -> no rollover
+    // 10 minutes later -> Antigravity 15m default TTL is still warm -> no rollover
     const warm = evaluateCoordinatorContextStatus({
       records,
       settings: DEFAULT_SERVER_SETTINGS,
       rollingSummary: null,
-      nowMs: DateTime.toEpochMillis(t0) + 2 * 60_000,
+      nowMs: DateTime.toEpochMillis(t0) + 10 * 60_000,
     });
     expect(warm.isCoordinator).toBe(true);
     expect(warm.cacheState).toBe("warm");
     expect(warm.cacheHitRatio).toBeCloseTo(0.8, 3);
     expect(warm.rolloverReason).toBeNull();
 
-    // 6 minutes later -> cold cache + 72k >= 60k soft threshold -> cold_cache_threshold
+    // 16 minutes later -> cold cache + 160k >= 150k soft threshold -> cold_cache_threshold
     const cold = evaluateCoordinatorContextStatus({
       records,
       settings: DEFAULT_SERVER_SETTINGS,
       rollingSummary: null,
-      nowMs: DateTime.toEpochMillis(t0) + 6 * 60_000,
+      nowMs: DateTime.toEpochMillis(t0) + 16 * 60_000,
     });
     expect(cold.cacheState).toBe("cold");
     expect(cold.rolloverReason).toBe("cold_cache_threshold");
+  });
+
+  it("gates background rolling summary refreshes until near threshold and batches subsequent updates", () => {
+    const baseSettings = DEFAULT_SERVER_SETTINGS.coordinatorRollover;
+    expect(
+      shouldAutoRefreshRollingSummary({
+        status: {
+          isCoordinator: true,
+          usedTokens: 40_000,
+          rolloverRecommended: false,
+          effectiveSettings: baseSettings,
+        },
+        existingSummary: null,
+        newTurnCount: 1,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoRefreshRollingSummary({
+        status: {
+          isCoordinator: true,
+          usedTokens: 120_000,
+          rolloverRecommended: false,
+          effectiveSettings: baseSettings,
+        },
+        existingSummary: null,
+        newTurnCount: 1,
+      }),
+    ).toBe(true);
+
+    const existingSummary: CoordinatorRollingSummary = {
+      threadId,
+      projectId,
+      summaryText: "Existing summary",
+      openItems: [],
+      keyDecisions: [],
+      userPreferences: [],
+      lastSummarizedRunOrdinal: NonNegativeInt.make(4),
+      pendingManualRollover: false,
+      source: "llm",
+      summaryModelSelection: null,
+      updatedAt: IsoDateTime.make("2026-12-13T10:05:00.000Z"),
+    };
+    expect(
+      shouldAutoRefreshRollingSummary({
+        status: {
+          isCoordinator: true,
+          usedTokens: 120_000,
+          rolloverRecommended: false,
+          effectiveSettings: baseSettings,
+        },
+        existingSummary,
+        newTurnCount: 2,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoRefreshRollingSummary({
+        status: {
+          isCoordinator: true,
+          usedTokens: 120_000,
+          rolloverRecommended: false,
+          effectiveSettings: baseSettings,
+        },
+        existingSummary,
+        newTurnCount: 3,
+      }),
+    ).toBe(true);
   });
 
   it("uses protocol promptCacheExpiresAt for Claude and 15m TTL for Codex", () => {
@@ -188,10 +257,10 @@ describe("CoordinatorRollover", () => {
       driver: "claudeAgent",
       instanceId: "claude-coordinator",
       tokenUsage: {
-        usedTokens: 85_000,
-        maxTokens: 200_000,
-        inputTokens: 80_000,
-        cachedInputTokens: 60_000,
+        usedTokens: 165_000,
+        maxTokens: 400_000,
+        inputTokens: 160_000,
+        cachedInputTokens: 120_000,
         outputTokens: 5_000,
         promptCacheTtlMs: 3_600_000,
         promptCacheExpiresAt: claudeExpires,
@@ -220,10 +289,10 @@ describe("CoordinatorRollover", () => {
       driver: "codex",
       instanceId: "codex-coordinator",
       tokenUsage: {
-        usedTokens: 65_000,
-        maxTokens: 200_000,
-        inputTokens: 64_000,
-        cachedInputTokens: 50_000,
+        usedTokens: 165_000,
+        maxTokens: 400_000,
+        inputTokens: 164_000,
+        cachedInputTokens: 130_000,
         outputTokens: 1_000,
         updatedAt: "2026-12-13T10:00:00.000Z",
       },
@@ -288,14 +357,14 @@ describe("CoordinatorRollover", () => {
 
     const withDelegatedWorker = makeRecords({
       driver: "antigravity",
-      contextUsage: { usedTokens: 80_000, maxTokens: 200_000 },
+      contextUsage: { usedTokens: 160_000, maxTokens: 400_000 },
       turnItems: [appOwnedSubagentItem],
     });
     const delegatedStatus = evaluateCoordinatorContextStatus({
       records: withDelegatedWorker,
       settings: DEFAULT_SERVER_SETTINGS,
       rollingSummary: null,
-      nowMs: DateTime.toEpochMillis(t0) + 10 * 60_000,
+      nowMs: DateTime.toEpochMillis(t0) + 20 * 60_000,
     });
     expect(delegatedStatus.blockedByBackgroundWork).toBe(false);
     expect(delegatedStatus.rolloverReason).toBe("cold_cache_threshold");
@@ -322,14 +391,14 @@ describe("CoordinatorRollover", () => {
 
     const withNativeCmd = makeRecords({
       driver: "antigravity",
-      contextUsage: { usedTokens: 80_000, maxTokens: 200_000 },
+      contextUsage: { usedTokens: 160_000, maxTokens: 400_000 },
       turnItems: [nativeBackgroundCommand],
     });
     const nativeCmdStatus = evaluateCoordinatorContextStatus({
       records: withNativeCmd,
       settings: DEFAULT_SERVER_SETTINGS,
       rollingSummary: null,
-      nowMs: DateTime.toEpochMillis(t0) + 10 * 60_000,
+      nowMs: DateTime.toEpochMillis(t0) + 20 * 60_000,
     });
     expect(nativeCmdStatus.blockedByBackgroundWork).toBe(true);
     expect(nativeCmdStatus.rolloverReason).toBeNull();
