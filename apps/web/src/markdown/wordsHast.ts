@@ -582,14 +582,18 @@ interface Walk {
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
 function utf16Offsets(source: string): (byte: number) => number {
   if (!/[^\x00-\x7f]/.test(source)) return (byte) => byte;
-  const offsets: number[] = [];
-  for (let index = 0; index < source.length; index++) {
-    const code = source.codePointAt(index)!;
-    const bytes = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-    for (let byte = 0; byte < bytes; byte++) offsets.push(index);
-    if (code >= 0x10000) index++;
+  const bytes = encoder.encode(source);
+  const offsets = new Uint32Array(bytes.length);
+  let index = 0;
+  for (let at = 0; at < bytes.length;) {
+    // Every byte maps to the same character start. Four-byte sequences span two UTF-16 units.
+    const lead = bytes[at]!;
+    offsets[at++] = index;
+    if (lead >= 0xc0) offsets[at++] = index;
+    if (lead >= 0xe0) offsets[at++] = index;
+    if (lead >= 0xf0) offsets[at++] = index;
+    index += lead >= 0xf0 ? 2 : 1;
   }
-  offsets.push(source.length);
   return (byte) => offsets[byte] ?? source.length;
 }
 
