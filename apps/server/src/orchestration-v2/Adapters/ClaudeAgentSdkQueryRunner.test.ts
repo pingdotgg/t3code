@@ -528,6 +528,59 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
+  // `echo` is a shell builtin, so the CLI says it is ready without starting a process.
+  const readyFifo = (dir: string) => {
+    NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "ready")]);
+    const ready = NodeFS.createReadStream(NodePath.join(dir, "ready"));
+    return new Promise<void>((resolve) => ready.once("data", () => resolve()));
+  };
+
+  // A fresh CLI with no job: its group watcher starts after the turn did, and is no work.
+  it.effect("finds no job on a CLI launched for the turn that started none", () =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli(['echo > "${0%/*}/ready"', "exec cat > /dev/null"].join("\n"));
+      const dir = NodePath.dirname(cli);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      );
+      const ready = readyFifo(dir);
+      const turnStart = DateTime.nowUnsafe();
+      const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
+      yield* Effect.promise(() => ready);
+      assert.isFalse(yield* session.jobsRunSince(turnStart));
+      yield* session.close;
+    }),
+  );
+
+  // A worker that left the tree in the CLI's group, with a clean environment and so no marker.
+  it.effect("finds a job in the running CLI's group that left its tree without the marker", () =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli(
+        [
+          'dir="${0%/*}"',
+          '( env -i /bin/sleep 600 < /dev/null > /dev/null 2>&1 & echo $! > "$dir/leftover.pid" )',
+          'echo > "$dir/ready"',
+          "exec cat > /dev/null",
+        ].join("\n"),
+      );
+      const dir = NodePath.dirname(cli);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          try {
+            process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "leftover.pid"), "utf8")));
+          } catch {}
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const ready = readyFifo(dir);
+      const turnStart = DateTime.nowUnsafe();
+      const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
+      yield* Effect.promise(() => ready);
+      assert.isTrue(yield* session.jobsRunSince(turnStart));
+      yield* session.close;
+    }),
+  );
+
   // In a scope the CLI's cgroup answers. The test's CLI shares the runner's cgroup, so only a
   // bound past every process proves the read; a failed read would answer true.
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(

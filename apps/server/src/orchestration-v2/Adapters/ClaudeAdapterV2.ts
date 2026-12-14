@@ -660,6 +660,31 @@ function indexClaudeProcessTable(rows: ReadonlyArray<ClaudeProcessRow>) {
 
 type ClaudeProcessTable = ReturnType<typeof indexClaudeProcessTable>;
 
+/**
+ * What in a running CLI's group started in `sinceSeconds` or later, other than the CLI and the
+ * watcher `CLAUDE_GROUP_WATCH_SCRIPT` forks before it execs the CLI, so the CLI's first child.
+ */
+function claudeGroupWorkSince(
+  rows: Iterable<ClaudeProcessRow>,
+  cli: ClaudeProcessRow,
+  sinceSeconds: number,
+): ReadonlyArray<ClaudeProcessRow> {
+  const group = [...rows].filter((row) => row.pgid === cli.pgid && row.pid !== cli.pid);
+  const watcher = group
+    .filter((row) => row.ppid === cli.pid)
+    .reduce<ClaudeProcessRow | undefined>(
+      (first, row) =>
+        first === undefined ||
+        row.startTimeSeconds < first.startTimeSeconds ||
+        (row.startTimeSeconds === first.startTimeSeconds &&
+          (row.startTimeMicros ?? 0) < (first.startTimeMicros ?? 0))
+          ? row
+          : first,
+      undefined,
+    );
+  return group.filter((row) => row !== watcher && row.startTimeSeconds >= sinceSeconds);
+}
+
 function claudeDescendants(
   { children }: ClaudeProcessTable,
   rootPids: ReadonlyArray<number>,
@@ -774,19 +799,24 @@ export function makeClaudeDescendantPoll(
           return exited ? Effect.void : refresh;
         }),
         /**
-         * Reads the table while the CLI runs: its descendants that started in `sinceSeconds` or
-         * later, and what else started then, which a job that left its tree may be among. The
-         * CLI's own group counts too: a worker an MCP server starts inherits it. Undefined when
-         * the read failed or no longer lists the CLI.
+         * Reads the table while the CLI runs. `work` is what started in `sinceSeconds` or later
+         * in the CLI's group, whatever its parent or environment, or outside it among the CLI's
+         * descendants. `startedSince` is what else started then, which a job that left its tree
+         * may be among. Undefined when the read failed or no longer lists the CLI.
          */
         startedSinceWhileRunning: (sinceSeconds: number) =>
           read((rows) => {
             tracker.record(rows, !exited);
-            if (exited || !rows.byPid.has(cliPid)) return undefined;
-            const since = (row: ClaudeProcessRow) => row.startTimeSeconds >= sinceSeconds;
+            const cli = rows.byPid.get(cliPid);
+            if (exited || cli === undefined) return undefined;
+            const outside = (row: ClaudeProcessRow) =>
+              row.pgid !== cli.pgid && row.startTimeSeconds >= sinceSeconds;
             return {
-              tracked: [...tracker.tracked.values()].filter(since),
-              startedSince: tracker.startedSince(rows).filter(since),
+              work: [
+                ...claudeGroupWorkSince(rows.byPid.values(), cli, sinceSeconds),
+                ...[...tracker.tracked.values()].filter(outside),
+              ],
+              startedSince: tracker.startedSince(rows).filter(outside),
             };
           }),
         /**
@@ -1990,7 +2020,7 @@ export const makeLayerQueryRunner = (
             .startedSinceWhileRunning(sinceSeconds)
             .pipe(
               Effect.flatMap((found) =>
-                found === undefined || found.tracked.length > 0
+                found === undefined || found.work.length > 0
                   ? Effect.succeed(true)
                   : withMarker(found.startedSince, marker).pipe(
                       Effect.map((rows) => rows.length > 0),
@@ -2012,10 +2042,16 @@ export const makeLayerQueryRunner = (
               .map(Number),
           );
           const rows = yield* readProcessTable;
-          if (!rows.some((row) => row.pid === cliPid)) return true;
-          return rows.some(
-            (row) =>
-              row.pid !== cliPid && members.has(row.pid) && row.startTimeSeconds >= sinceSeconds,
+          const cli = rows.find((row) => row.pid === cliPid);
+          if (cli === undefined) return true;
+          return (
+            claudeGroupWorkSince(rows, cli, sinceSeconds).length > 0 ||
+            rows.some(
+              (row) =>
+                members.has(row.pid) &&
+                row.pgid !== cli.pgid &&
+                row.startTimeSeconds >= sinceSeconds,
+            )
           );
         },
         Effect.orElseSucceed(() => true),
