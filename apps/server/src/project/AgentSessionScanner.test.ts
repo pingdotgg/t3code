@@ -371,6 +371,50 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("keeps at most two discovery stats in flight across overlapping scans", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        for (let index = 0; index < 12; index++) {
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", "-slug", `${index}.jsonl`),
+            contents: claudeSessionLine(workspace),
+            mtimeMs: Date.parse("2026-01-01T00:00:00.000Z") + index,
+          });
+        }
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const countingFileSystem = FileSystem.FileSystem.of({
+          ...fileSystem,
+          stat: (target) => {
+            if (!target.endsWith(".jsonl")) return fileSystem.stat(target);
+            return Effect.acquireUseRelease(
+              Effect.sync(() => {
+                inFlight += 1;
+                maxInFlight = Math.max(maxInFlight, inFlight);
+              }),
+              () => fileSystem.stat(target),
+              () =>
+                Effect.sync(() => {
+                  inFlight -= 1;
+                }),
+            );
+          },
+        });
+
+        const scanner = yield* AgentSessionScanner.AgentSessionScanner.pipe(
+          Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })),
+          Effect.provideService(FileSystem.FileSystem, countingFileSystem),
+        );
+        yield* Effect.all([scanner.scan, scanner.scan], { concurrency: "unbounded" });
+
+        expect(maxInFlight).toBe(2);
+      }),
+    );
+
     it.effect("merges the same cwd seen by both agents and flags imported projects", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
