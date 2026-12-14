@@ -656,6 +656,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const insets = useSafeAreaInsets();
   const bottomInset = useUnadjustedBottomInset();
   const { fileInspector } = useWorkspacePaneState();
+  const { showInspector } = useAdaptiveWorkspaceLayout();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
   const targetLine = normalizeRouteLine(firstRouteParam(params.line));
@@ -1094,12 +1095,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
 
   const handleReturnToThread = () => {
     if (environmentId !== null && threadId !== null) {
-      navigation.dispatch(
-        fileReturnToThreadAction(navigation.getState(), {
-          environmentId: String(environmentId),
-          threadId: String(threadId),
-        }),
-      );
+      const action = fileReturnToThreadAction(navigation.getState(), {
+        environmentId: String(environmentId),
+        threadId: String(threadId),
+      });
+      navigation.dispatch(action);
+      // The split keeps its inspector params, so its reveal effect won't undo "Hide file navigator".
+      if (action.type === "POP_TO") showInspector();
     }
   };
   const handleBack = () => {
