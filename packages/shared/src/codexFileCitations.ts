@@ -21,7 +21,7 @@ function citationLabel(path: string): string {
 }
 
 const ABSOLUTE_OR_URI_PATH_PATTERN =
-  /^(?:[a-z]:[\\/]|[\\/]|[a-z][a-z\d+.-]*:\/\/|(?:file|sandbox):\/)/i;
+  /^(?:[a-z]:[\\/]|[\\/]|[a-z][a-z\d+.-]*:\/\/|file:\/|sandbox:(?:\/|[a-z]:[\\/]))/i;
 const COLON_BEFORE_SLASH_PATTERN = /^[^/]*:/;
 const FILE_URL_PATTERN = /^file:\//i;
 const WEB_URL_PATTERN = /^https?:\/\//i;

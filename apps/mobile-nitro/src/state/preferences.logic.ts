@@ -1,3 +1,7 @@
+import {
+  DEFAULT_THREAD_SWIPES,
+  ThreadSwipePreferences,
+} from "@t3tools/client-runtime/state/thread-list";
 import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
   PullRequestListControls,
@@ -283,6 +287,7 @@ const Preferences = Schema.Struct({
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
   navigationTabOrder: Schema.Array(NavigationTabSchema),
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
+  threadSwipes: ThreadSwipePreferences,
   threadRowLayout: ThreadRowLayoutSchema,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
@@ -344,6 +349,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   lastThreadProject: null,
   navigationTabOrder: [],
   hiddenNavigationTabs: [],
+  threadSwipes: DEFAULT_THREAD_SWIPES,
   threadRowLayout: {},
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
@@ -493,6 +499,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
     ),
     navigationTabOrder: decodeNavigationTabs(record.navigationTabOrder),
     hiddenNavigationTabs: decodeNavigationTabs(record.hiddenNavigationTabs),
+    threadSwipes: fieldOr(ThreadSwipePreferences, record.threadSwipes, DEFAULT_THREAD_SWIPES),
     threadRowLayout: decodeThreadRowLayout(record.threadRowLayout),
     connectionTracesEnabled: fieldOr(
       Schema.Boolean,
