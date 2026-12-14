@@ -48,7 +48,8 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-import { makeRollbackAdapter } from "./testkit/checkpointFixtures.ts";
+import { makeProviderThread, makeRun, makeThread } from "./testkit/PersistenceFixtures.ts";
+import { makeRollbackAdapter, makeRootTurnNode } from "./testkit/CheckpointFixtures.ts";
 
 const threadId = ThreadId.make("thread:task-folder-rewind");
 const providerThreadId = ProviderThreadId.make("provider-thread:task-folder-rewind");
@@ -285,49 +286,23 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       .pipe(Effect.orDie);
   yield* apply({
     type: "thread.created",
-    payload: {
-      id: threadId,
-      createdBy: "user",
-      creationSource: "web",
+    payload: makeThread(threadId, now, {
       projectId,
       title: "Rewind",
       providerInstanceId,
       modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
       branch,
       worktreePath,
       activeProviderThreadId: providerThreadId,
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-      forkedFrom: null,
-      createdAt: now,
-      updatedAt: now,
-      archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      lastVisitedAt: null,
-      deletedAt: null,
-    },
+    }),
   });
   yield* apply({
     type: "provider-thread.updated",
-    payload: {
-      id: providerThreadId,
+    payload: makeProviderThread(threadId, providerThreadId, now, {
       driver,
       providerInstanceId,
       providerSessionId: ProviderSessionId.make("provider-session:rewind"),
-      appThreadId: threadId,
-      ownerNodeId: null,
-      nativeThreadRef: null,
-      nativeConversationHeadRef: null,
-      status: "idle",
-      firstRunOrdinal: 1,
-      lastRunOrdinal: 1,
-      handoffIds: [],
-      forkedFrom: null,
-      createdAt: now,
-      updatedAt: now,
-    },
+    }),
   });
   yield* apply({ type: "checkpoint-scope.created", payload: rootScope });
 
@@ -340,9 +315,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     const turnId = ProviderTurnId.make(`turn:rewind:${key}`);
     yield* apply({
       type: "run.created",
-      payload: {
-        id: runId,
-        threadId,
+      payload: makeRun(threadId, runId, now, {
         ordinal,
         providerInstanceId,
         modelSelection,
@@ -351,31 +324,15 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
         rootNodeId: nodeId,
         activeAttemptId: attemptId,
         status: "waiting",
-        requestedAt: now,
-        startedAt: now,
-        completedAt: null,
-        checkpointId: null,
-        contextHandoffId: null,
-      },
+      }),
     });
     yield* apply({
       type: "node.updated",
       payload: {
-        id: nodeId,
-        threadId,
-        runId,
-        parentNodeId: null,
-        rootNodeId: nodeId,
-        kind: "root_turn",
-        status: "waiting",
-        countsForRun: true,
-        providerThreadId,
+        ...makeRootTurnNode(threadId, runId, nodeId, rootScope.id, providerThreadId, now, {
+          status: "waiting",
+        }),
         providerTurnId: turnId,
-        nativeItemRef: null,
-        runtimeRequestId: null,
-        checkpointScopeId: rootScope.id,
-        startedAt: now,
-        completedAt: null,
       },
     });
     yield* apply({
