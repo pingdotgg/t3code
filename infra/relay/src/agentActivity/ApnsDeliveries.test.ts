@@ -1137,54 +1137,32 @@ describe("ApnsDeliveries", () => {
     },
   );
 
-  it.effect("keeps a Done alert when newer work pushes its thread off the card", () => {
-    const sentBodies: Array<{ aps: Record<string, unknown> }> = [];
+  // Processes queued jobs in order, saving each delivered card as the device's baseline.
+  const deliverInOrder = (input: {
+    readonly delivered: RelayAgentActivityAggregateState;
+    readonly states: ReadonlyArray<RelayAgentActivityState>;
+    readonly jobs: ReadonlyArray<{
+      readonly aggregate: RelayAgentActivityAggregateState;
+      readonly alert: { readonly title: string; readonly body: string } | null;
+    }>;
+  }) => {
+    const sent: Array<{ alert: unknown; card: RelayAgentActivityAggregateState }> = [];
     const markedDeliveries: Array<
       Parameters<LiveActivities.LiveActivities["Service"]["markDelivery"]>[0]
     > = [];
-    const others = ["b", "c", "d", "e"].map((id) =>
-      running(`thread-${id}`, "1970-01-01T01:59:00.000Z"),
-    );
-    const doneA = finished("thread-a", "1970-01-01T02:00:00.000Z");
-    const startedF = running("thread-f", "1970-01-01T02:00:00.500Z");
-    const delivered: RelayAgentActivityAggregateState = {
-      ...aggregate,
-      activeCount: 5,
-      activities: [running("thread-a", "1970-01-01T01:59:00.000Z"), ...others].map(rowFor),
-    };
-    const devices = [{ ...target, last_aggregate_json: JSON.stringify(delivered) }];
-    const jobs = [
-      {
-        aggregate: {
-          ...aggregate,
-          activeCount: 4,
-          updatedAt: doneA.updatedAt,
-          activities: [...others, doneA].map(rowFor),
-        },
-        alert: { title: "Thread", body: "Done: Project" },
-      },
-      {
-        aggregate: {
-          ...aggregate,
-          activeCount: 5,
-          updatedAt: startedF.updatedAt,
-          activities: [...others, startedF].map(rowFor),
-        },
-        alert: null,
-      },
-    ];
+    const devices = [{ ...target, last_aggregate_json: JSON.stringify(input.delivered) }];
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.sync(() => {
         if (request.body._tag === "Uint8Array") {
-          sentBodies.push(JSON.parse(new TextDecoder().decode(request.body.body)));
+          const { aps } = JSON.parse(new TextDecoder().decode(request.body.body));
+          sent.push({ alert: aps.alert, card: JSON.parse(aps["content-state"].props) });
         }
         return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
       });
-
     return Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("1970-01-01T02:00:01.000Z"));
       const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
-      for (const [index, job] of jobs.entries()) {
+      for (const [index, job] of input.jobs.entries()) {
         yield* deliveries.processSignedJob(
           yield* signApnsDeliveryJob({
             secret: config.apnsDeliveryJobSigningSecret,
@@ -1204,30 +1182,95 @@ describe("ApnsDeliveries", () => {
         const marked = markedDeliveries.at(-1)?.aggregate;
         if (marked) devices[0] = { ...devices[0]!, last_aggregate_json: JSON.stringify(marked) };
       }
-
-      expect(sentBodies.filter(({ aps }) => aps.alert !== undefined)).toHaveLength(1);
-      expect(sentBodies[0]?.aps.alert).toBeDefined();
-      const last = JSON.parse((sentBodies.at(-1)!.aps["content-state"] as { props: string }).props);
-      expect(last.activeCount).toBe(5);
-      expect(last.activities.map((row: { threadId: string }) => row.threadId)).toEqual([
-        "thread-b",
-        "thread-c",
-        "thread-d",
-        "thread-e",
-        "thread-f",
-      ]);
+      return sent;
     }).pipe(
       Effect.provide(
         layerFor({
           attempts: [],
           markedDeliveries,
-          activityStates: [startedF, doneA, ...others],
+          activityStates: input.states,
           currentTargets: devices,
           config: signingConfig,
           execute,
         }),
       ),
     );
+  };
+  const doneAlert = { title: "Thread", body: "Done: Project" };
+
+  it.effect("alerts a Done once when newer work pushes its thread off the card", () => {
+    const others = ["b", "c", "d"].map((id) => running(`thread-${id}`, "1970-01-01T01:59:00.000Z"));
+    const doneA = finished("thread-a", "1970-01-01T02:00:00.000Z");
+    const startedE = running("thread-e", "1970-01-01T02:00:00.250Z");
+    const startedF = running("thread-f", "1970-01-01T02:00:00.500Z");
+    const job = (
+      rows: ReadonlyArray<RelayAgentActivityState>,
+      activeCount: number,
+      alert: typeof doneAlert | null,
+    ) => ({
+      aggregate: {
+        ...aggregate,
+        activeCount,
+        updatedAt: rows.reduce((latest, row) => (row.updatedAt > latest.updatedAt ? row : latest))
+          .updatedAt,
+        activities: rows.map(rowFor),
+      },
+      alert,
+    });
+
+    return Effect.gen(function* () {
+      const sent = yield* deliverInOrder({
+        delivered: {
+          ...aggregate,
+          activeCount: 4,
+          activities: [running("thread-a", "1970-01-01T01:59:00.000Z"), ...others].map(rowFor),
+        },
+        states: [startedF, startedE, doneA, ...others],
+        jobs: [
+          job([...others, doneA], 3, doneAlert),
+          job([...others, startedE, doneA], 4, doneAlert),
+          job([...others, startedE, startedF], 5, null),
+        ],
+      });
+
+      expect(sent.map(({ alert }) => alert !== undefined)).toEqual([true, false, false]);
+      expect(sent.at(-1)?.card.activeCount).toBe(5);
+      expect(sent.at(-1)?.card.activities.map((row) => row.threadId)).toEqual([
+        "thread-b",
+        "thread-c",
+        "thread-d",
+        "thread-e",
+        "thread-f",
+      ]);
+    });
+  });
+
+  it.effect("keeps an approval the device already shows when an older Done arrives", () => {
+    const doneA = finished("thread-a", "1970-01-01T02:00:00.000Z");
+    const approvalB = {
+      ...running("thread-b", "1970-01-01T02:00:00.500Z"),
+      phase: "waiting_for_approval" as const,
+    };
+
+    return Effect.gen(function* () {
+      const sent = yield* deliverInOrder({
+        delivered: {
+          ...aggregate,
+          activeCount: 1,
+          updatedAt: approvalB.updatedAt,
+          activities: [approvalB, doneA].map(rowFor),
+        },
+        states: [approvalB, doneA],
+        jobs: [{ aggregate: doneJob(doneA), alert: doneAlert }],
+      });
+
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.alert).toBeUndefined();
+      expect(sent[0]?.card.activities.map((row) => [row.threadId, row.phase])).toEqual([
+        ["thread-b", "waiting_for_approval"],
+        ["thread-a", "completed"],
+      ]);
+    });
   });
 
   it.effect("invalidates dead Live Activity tokens after APNs unregisters them", () => {

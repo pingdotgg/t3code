@@ -24,6 +24,7 @@ import * as Stream from "effect/Stream";
 import {
   isExpiredAgentActivityState,
   isTerminalPhase,
+  MAX_ACTIVITY_ROWS,
   notificationForActivity,
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
@@ -221,6 +222,7 @@ const rowKey = (row: { readonly environmentId: string; readonly threadId: string
 function currentAggregateForJob(input: {
   readonly job: RelayAgentActivityAggregateState;
   readonly carriesAlert: boolean;
+  readonly delivered: RelayAgentActivityAggregateState | null;
   readonly currentStates: ReadonlyArray<RelayAgentActivityState>;
   readonly nowMs: number;
 }): RelayAgentActivityAggregateState | null {
@@ -238,14 +240,21 @@ function currentAggregateForJob(input: {
       ? isRecentTerminalState(state, nowMs)
       : !isExpiredAgentActivityState(state, nowMs),
   );
+  const liveKeys = new Set(liveStates.map(rowKey));
   const shownKeys = new Set(job.activities.map(rowKey));
+  const deliveredPhases = new Map(
+    (input.delivered?.activities ?? []).map((row) => [rowKey(row), row.phase]),
+  );
   const current = makeAggregateState({
     activeStates: input.currentStates,
     terminalState: null,
     nowMs,
   });
-  // An unshown row that can alert may be a transition from a slower clock; its own queued job
-  // carries the alert, and showing it here first would make that job look unchanged.
+  const canAlert = (row: Pick<RelayAgentActivityState, "phase">) =>
+    isTerminalPhase(row) || isAttentionPhase(row.phase);
+  // An unshown row that can alert, and that the device has not shown in that phase, may be a
+  // transition from a slower clock; its own queued job carries the alert, and showing it here
+  // first would make that job look unchanged.
   const currentCard =
     current === null
       ? null
@@ -253,10 +262,27 @@ function currentAggregateForJob(input: {
           ...current,
           activities: current.activities.filter(
             (row) =>
-              shownKeys.has(rowKey(row)) || (!isTerminalPhase(row) && !isAttentionPhase(row.phase)),
+              shownKeys.has(rowKey(row)) ||
+              deliveredPhases.get(rowKey(row)) === row.phase ||
+              !canAlert(row),
           ),
         });
-  const superseded = input.carriesAlert ? currentCard : null;
+  // The sent card becomes the alert baseline, so it keeps the rows this job alerts for;
+  // otherwise another queued job for the same transition would alert again.
+  const alertRows = job.activities.filter((row) => canAlert(row) && liveKeys.has(rowKey(row)));
+  const missingAlertRows = alertRows.filter(
+    (row) => !currentCard?.activities.some((shown) => rowKey(shown) === rowKey(row)),
+  );
+  const superseded =
+    !input.carriesAlert || currentCard === null
+      ? null
+      : sanitizeAgentActivityAggregateState({
+          ...currentCard,
+          activities: [
+            ...currentCard.activities.slice(0, MAX_ACTIVITY_ROWS - missingAlertRows.length),
+            ...missingAlertRows,
+          ],
+        });
   // A Done names only its own thread, so only live work supersedes it. Finish times come from
   // different machines' clocks, so they cannot order one Done against another.
   if (job.activeCount === 0) {
@@ -289,7 +315,6 @@ function currentAggregateForJob(input: {
     // Nothing the job showed expired, so any extra row is newer work, whatever its timestamp.
     return current.activities.length === job.activities.length ? job : superseded;
   }
-  const liveKeys = new Set(liveStates.map(rowKey));
   // A shown row that is still live but lost its slot was displaced by newer work, not expiry.
   if (job.activities.some((row) => !currentKeys.has(rowKey(row)) && liveKeys.has(rowKey(row)))) {
     return superseded;
@@ -662,6 +687,7 @@ const make = Effect.gen(function* () {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
     readonly carriesAlert: boolean;
+    readonly delivered: RelayAgentActivityAggregateState | null;
   }) {
     // Sample the clock after the read so rows that expired while it ran count as expired.
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
@@ -670,6 +696,7 @@ const make = Effect.gen(function* () {
         currentAggregateForJob({
           job: input.aggregate,
           carriesAlert: input.carriesAlert,
+          delivered: input.delivered,
           currentStates,
           nowMs: now.epochMilliseconds,
         }),
@@ -776,11 +803,13 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
+    const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
     if (queuedAggregate !== null) {
       aggregate = yield* resolveCurrentAggregate({
         userId: input.target.user_id,
         aggregate: queuedAggregate,
         carriesAlert: alert !== null,
+        delivered: previousAggregate,
       });
       if (aggregate === null) {
         yield* attempts.completeSourceJob({
@@ -792,7 +821,6 @@ const make = Effect.gen(function* () {
     }
     if (alert) {
       const preferences = parsePreferences(currentTarget.preferences_json);
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
         // The queued rows were just validated; the sent card may no longer show them.
         !preferences?.notificationsEnabled || !aggregate || !queuedAggregate
