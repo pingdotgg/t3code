@@ -3030,6 +3030,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ON CONFLICT (thread_id) DO UPDATE SET settled_at = excluded.settled_at
                 `);
               }
+              if (event.type === "thread.metadata-updated") {
+                // A queued settle script tears down the worktree it was settled in. Dropped with
+                // the move, so neither a restart nor a held retry runs it in the new folder.
+                writes.push(sql`
+                  DELETE FROM pending_settle_scripts
+                  WHERE thread_id = ${event.threadId}
+                    AND EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_threads
+                      WHERE thread_id = ${event.threadId}
+                        AND json_extract(payload_json, '$.worktreePath') IS NOT ${event.payload.worktreePath}
+                    )
+                `);
+              }
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_threads (
                 thread_id,
