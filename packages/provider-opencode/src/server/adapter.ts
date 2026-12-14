@@ -10,6 +10,7 @@ import type {
   ToolPart,
 } from "@opencode-ai/sdk/v2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { getModelSelectionStringOptionValue, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import {
@@ -40,7 +41,7 @@ import {
   type ThreadId,
   settingsSecretLiteral,
 } from "@t3tools/contracts";
-import { OpenCodeSettings } from "../settings.ts";
+import type { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -93,7 +94,6 @@ import { openCodeCommandFailed, openCodeToolOutput, openCodeToolTurnItem } from 
 export const OPENCODE_PROVIDER = ProviderDriverKind.make("opencode");
 export const OPENCODE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(OPENCODE_PROVIDER);
 export const OPENCODE_SDK_PROTOCOL = "opencode-sdk.sse" as const;
-const DEFAULT_OPENCODE_SETTINGS = Schema.decodeSync(OpenCodeSettings)({});
 const OPENCODE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 
 const makeOpenCodeMessageId = Effect.fnUntraced(function* (
@@ -4079,16 +4079,22 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
 
         // A fork is visible to other OpenCode clients. Only adopt or delete it while it still
         // contains exactly what we left there. A failed commit also needs the old registration.
-        const copies = new WeakMap<
-          ProviderAdapter.ProviderAdapterV2PreparedCompaction,
-          { snapshot: string; source?: OpenCodeThreadState }
-        >();
+        type Prepared = ProviderAdapter.ProviderAdapterV2PreparedCompaction;
+        type OwnedCopy = { snapshot: string } & (
+          | { state: "ready" | "discard" }
+          | { readonly state: "abort"; summaryId: string | undefined }
+        );
+        const cleanup = Semaphore.makeUnsafe(1);
+        const copyLock = yield* KeyedLock.make<Prepared>();
+        const copies = new Map<Prepared, OwnedCopy>();
+        // Turn start owns a claimed copy until commit or rollback. A committed fork is live
+        // history and must never be collected when the provider connection closes.
+        const claimed = new WeakMap<Prepared, { snapshot: string; source: OpenCodeThreadState }>();
         const readOwnedCopy = Effect.fnUntraced(function* (
-          prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction,
+          prepared: Prepared,
+          owned: OwnedCopy,
           tail?: { readonly id: string; readonly text: string; readonly source: string },
         ) {
-          const owned = copies.get(prepared);
-          if (owned === undefined) return;
           const id = prepared.nativeThreadId;
           // OpenCode deletes children recursively. A client can create one without touching the parent.
           const params = { sessionID: id };
@@ -4124,30 +4130,88 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             )
               return;
           }
-          const before = tail === undefined ? messages : messages.slice(0, -1);
-          if ((yield* openCodeSnapshot(before)) !== owned.snapshot) return;
+          let before = tail === undefined ? messages : messages.slice(0, -1);
+          if (owned.state === "abort") {
+            // The native summary can keep streaming after a failed abort.
+            const last = messages.at(-1)?.info;
+            const { summaryId } = owned;
+            if (last?.role === "assistant") {
+              if (
+                !last.summary ||
+                last.parentID !== messages.at(-2)?.info.id ||
+                (summaryId !== undefined && last.id !== summaryId)
+              )
+                return;
+              // The summary may first appear between the failed request and the abort.
+              owned.summaryId ??= last.id;
+              before = messages.slice(0, -1);
+            } else if (summaryId !== undefined) return;
+          }
+          if ((yield* openCodeSnapshot(before)) !== owned.snapshot) {
+            // OpenCode can add a retained-tail pointer when the summary finishes.
+            // Remove just that addition and check the original request and prefix again.
+            const summary = messages.at(-1)?.info;
+            const request = before.at(-1);
+            const part = request?.parts[0];
+            const prefix = before.slice(0, -1);
+            if (
+              owned.state !== "abort" ||
+              summary?.role !== "assistant" ||
+              summary.time.completed === undefined ||
+              request?.parts.length !== 1 ||
+              part?.type !== "compaction" ||
+              !prefix.some(({ info }) => info.id === part.tail_start_id)
+            )
+              return;
+            const original = { ...part };
+            delete original.tail_start_id;
+            if (
+              (yield* openCodeSnapshot([...prefix, { ...request, parts: [original] }])) !==
+              owned.snapshot
+            )
+              return;
+          }
           if (tail !== undefined) owned.snapshot = yield* openCodeSnapshot(messages);
-          return { session, messages, owned };
+          return { session, messages };
         });
-        const discardPreparedCompaction = Effect.fn("OpencodeAdapter.discardPreparedCompaction")(
-          function* (prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction) {
+        const discardCopy = Effect.fn("OpencodeAdapter.discardPreparedCompaction")(
+          function* (prepared: Prepared, reason: "discard" | "shutdown") {
             if (prepared.nativeThreadId === prepared.sourceNativeThreadId) return;
-            const source = copies.get(prepared)?.source;
-            if (source !== undefined) {
+            // A turn can claim a later fork while shutdown waits for an earlier abort.
+            const rollback = reason === "discard" ? claimed.get(prepared) : undefined;
+            if (rollback) {
+              claimed.delete(prepared);
               threads.delete(prepared.nativeThreadId);
-              threads.set(source.nativeSessionId, source);
+              threads.set(rollback.source.nativeSessionId, rollback.source);
+              copies.set(prepared, { state: "discard", snapshot: rollback.snapshot });
             }
+            const owned = copies.get(prepared);
+            if (owned === undefined) return;
+            // Keep failed deletes for shutdown without making the fork adoptable again.
+            if (owned.state === "ready") owned.state = "discard";
             yield* Effect.gen(function* () {
-              if (!(yield* readOwnedCopy(prepared))) return;
-              copies.delete(prepared);
+              if (!(yield* readOwnedCopy(prepared, owned))) return;
               const params = { sessionID: prepared.nativeThreadId };
+              if (owned.state === "abort") {
+                yield* sdkCall("session.abort", params, (signal) =>
+                  client.session.abort(params, { signal }),
+                );
+                // An external client can replace the request or summary while abort runs.
+                const stopped = yield* readOwnedCopy(prepared, owned);
+                if (!stopped) return;
+                copies.set(prepared, {
+                  state: "discard",
+                  snapshot: yield* openCodeSnapshot(stopped.messages),
+                });
+              }
               yield* sdkCall("session.delete", params, (signal) =>
                 client.session.delete(params, { signal }),
               );
             }).pipe(Effect.interruptible, Effect.timeout("10 seconds"));
+            copies.delete(prepared);
           },
           (effect, prepared) =>
-            effect.pipe(
+            copyLock.withLock(prepared, effect).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("OpenCode could not delete a background compaction copy.", {
                   nativeSessionId: prepared.nativeThreadId,
@@ -4157,9 +4221,25 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             ),
         );
 
+        const discardPreparedCompaction = (copy: Prepared) =>
+          cleanup.withPermit(discardCopy(copy, "discard"));
+
+        // Explicit detach can already be deleting a copy. Wait for that operation, then
+        // collect any remaining unused forks before the local server exits on idle expiry.
+        yield* Scope.addFinalizer(
+          scope,
+          cleanup.withPermit(
+            Effect.suspend(() =>
+              Effect.forEach([...copies.keys()], (copy) => discardCopy(copy, "shutdown"), {
+                discard: true,
+              }),
+            ),
+          ),
+        );
+
         // Forks the session at its latest completed step and summarizes the fork. OpenCode
         // serves the fork beside the busy source, so the live turn is never touched.
-        const prepareCompaction = Effect.fn("OpencodeAdapter.prepareCompaction")(
+        const prepareCopy = Effect.fn("OpencodeAdapter.prepareCompaction")(
           function* (prepareInput: {
             readonly providerThread: OrchestrationV2ProviderThread;
             readonly modelSelection: ModelSelection;
@@ -4187,11 +4267,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             }
             const messages = yield* readMessages(sourceId).pipe(Effect.timeout("10 seconds"));
             const cutIndex = openCodeCompactionCutIndex(messages);
-            if (cutIndex < 0) {
-              return yield* backgroundCompactionError(
-                "OpenCode's session has no completed step to compact up to",
-              );
-            }
+            if (cutIndex < 0) return null;
             const before = messages[cutIndex + 1]?.info.id;
             const prefix = messages.slice(0, cutIndex + 1);
             const cutPoint = yield* openCodeSnapshot(prefix);
@@ -4199,6 +4275,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               sessionID: sourceId,
               ...(before === undefined ? {} : { messageID: before }),
             };
+            const matchesCut = (fork: ReadonlyArray<OpenCodeMessageWithParts>) =>
+              fork.length === prefix.length &&
+              openCodeForkContent(fork) === openCodeForkContent(prefix);
+            let forkSnapshot: string | undefined;
             const prepared = yield* Effect.acquireRelease(
               sdkCall("session.fork", params, (signal) =>
                 client.session.fork(params, { signal }),
@@ -4211,20 +4291,75 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   cutPoint,
                 })),
               ),
-              (copy, exit) =>
-                Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
+              (copy, exit) => {
+                if (Exit.isSuccess(exit) || copy.nativeThreadId === sourceId) return Effect.void;
+                // Summarize may already have appended its request and partial response.
+                // Never claim any other new work, even on an interrupted copy.
+                const snapshot = forkSnapshot;
+                const readAbandoned = Effect.gen(function* () {
+                  const messages = yield* readMessages(copy.nativeThreadId);
+                  // The first read or hash can itself be interrupted, before we ask for a summary.
+                  if (snapshot === undefined) return matchesCut(messages) ? messages : undefined;
+                  if ((yield* openCodeSnapshot(messages.slice(0, prefix.length))) !== snapshot)
+                    return;
+                  const extra = messages.slice(prefix.length);
+                  if (extra.length > 0) {
+                    const [request, summary] = extra;
+                    if (
+                      extra.length > 2 ||
+                      request?.info.role !== "user" ||
+                      request.parts.length !== 1 ||
+                      request.parts[0]?.type !== "compaction" ||
+                      request.parts[0].auto ||
+                      (summary &&
+                        (summary.info.role !== "assistant" ||
+                          !summary.info.summary ||
+                          summary.info.parentID !== request.info.id))
+                    )
+                      return;
+                  }
+                  return messages;
+                });
+                return Effect.gen(function* () {
+                  // Allow one retry within the cleanup deadline before we give up on ownership.
+                  const messages = yield* readAbandoned.pipe(
+                    Effect.timeout("4 seconds"),
+                    Effect.retry({ times: 1 }),
+                  );
+                  if (!messages) return;
+                  // Cancelling the HTTP request leaves the native summary running. Stop only
+                  // our unfinished compaction, then validate the final messages again.
+                  const summary = messages[prefix.length + 1];
+                  if (
+                    messages.length > prefix.length &&
+                    (!summary || !openCodeMessageComplete(summary))
+                  ) {
+                    copies.set(copy, {
+                      state: "abort",
+                      snapshot: yield* openCodeSnapshot(messages.slice(0, prefix.length + 1)),
+                      summaryId: summary?.info.id,
+                    });
+                  } else {
+                    copies.set(copy, {
+                      state: "discard",
+                      snapshot: yield* openCodeSnapshot(messages),
+                    });
+                  }
+                  yield* discardPreparedCompaction(copy);
+                }).pipe(
+                  Effect.interruptible,
+                  Effect.timeout("10 seconds"),
+                  Effect.ignore({ log: true }),
+                );
+              },
             );
             yield* Effect.gen(function* () {
               // Without a following message the fork copies all; a step that began since overshoots.
               const fork = yield* readMessages(prepared.nativeThreadId);
-              if (
-                prepared.nativeThreadId === sourceId ||
-                fork.length !== prefix.length ||
-                openCodeForkContent(fork) !== openCodeForkContent(prefix)
-              ) {
+              if (prepared.nativeThreadId === sourceId || !matchesCut(fork)) {
                 return yield* backgroundCompactionError("OpenCode's copy does not match the cut");
               }
-              copies.set(prepared, { snapshot: yield* openCodeSnapshot(fork) });
+              forkSnapshot = yield* openCodeSnapshot(fork);
               const summarize = { sessionID: prepared.nativeThreadId, ...model, auto: false };
               yield* sdkCall("session.summarize", summarize, (signal) =>
                 client.session.summarize(summarize, { signal }),
@@ -4236,7 +4371,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               ) {
                 return yield* backgroundCompactionError("OpenCode did not compact the copy");
               }
-              copies.set(prepared, { snapshot: yield* openCodeSnapshot(compacted) });
+              copies.set(prepared, {
+                state: "ready",
+                snapshot: yield* openCodeSnapshot(compacted),
+              });
             }).pipe(Effect.timeout(OPENCODE_BACKGROUND_COMPACTION_TIMEOUT));
             return prepared;
           },
@@ -4253,6 +4391,22 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             ),
         );
 
+        // A session close must stop the in-flight summarize before collecting its forks.
+        const prepareCompaction = (input: Parameters<typeof prepareCopy>[0]) =>
+          Effect.acquireUseRelease(
+            Effect.forkIn(Effect.scoped(prepareCopy(input)), scope),
+            Fiber.join,
+            (fiber, exit) =>
+              Effect.gen(function* () {
+                if (Exit.isSuccess(exit)) return;
+                yield* Fiber.interrupt(fiber);
+                // The copy can finish just as its caller stops waiting for it.
+                const result = yield* Fiber.await(fiber);
+                if (Exit.isSuccess(result) && result.value !== null)
+                  yield* discardPreparedCompaction(result.value);
+              }),
+          );
+
         const applyPreparedCompaction = Effect.fn("OpencodeAdapter.applyPreparedCompaction")(
           function* (applyInput: {
             readonly providerThread: OrchestrationV2ProviderThread;
@@ -4260,6 +4414,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             readonly modelSelection: ModelSelection;
           }) {
             const { providerThread, prepared, modelSelection } = applyInput;
+            const owned = copies.get(prepared);
+            if (owned?.state !== "ready") return null;
             const sourceRef = providerThread.nativeThreadRef;
             const sourceId = sourceRef?.nativeId;
             const model = OpenCodeRuntime.parseOpenCodeModelSlug(modelSelection.model);
@@ -4285,7 +4441,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             }
             if ((yield* readSession(sourceId)).revert !== undefined) return null;
             const sourceMessages = yield* readMessages(sourceId);
-            const original = yield* readOwnedCopy(prepared);
+            const original = yield* readOwnedCopy(prepared, owned);
             if (original === undefined) return null;
             const copyMessages = original.messages;
             // The fork contains the original prefix, the compaction request, and its summary.
@@ -4376,7 +4532,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 client.session.prompt(payload, { signal }),
               );
             }
-            const copy = yield* readOwnedCopy(prepared, {
+            const copy = yield* readOwnedCopy(prepared, owned, {
               id: tailMessageId,
               text,
               source: tailLink,
@@ -4401,7 +4557,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             } satisfies OrchestrationV2ProviderThread;
             if (sourceBusy() || threads.get(sourceId) !== state) return null;
             const copyState = registerThread(copy.session, moved, state.appThread);
-            copy.owned.source = state;
+            copies.delete(prepared);
+            claimed.set(prepared, { snapshot: owned.snapshot, source: state });
             threads.delete(sourceId);
             // Its event may still be on the way; a known message starts no wake.
             if (!copyState.userMessageIds.includes(tailMessageId)) {
@@ -4413,6 +4570,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           (effect, applyInput) =>
             effect.pipe(
               Effect.timeout("10 seconds"),
+              (apply) => copyLock.withLock(applyInput.prepared, apply),
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterProtocolError({
@@ -5308,9 +5466,6 @@ export const OpenCodeAdapterV2Driver: ProviderAdapterDriver<
   OpenCodeSettings,
   OpenCodeAdapterV2DriverEnv
 > = {
-  driverKind: OPENCODE_PROVIDER,
-  configSchema: OpenCodeSettings,
-  defaultConfig: (): OpenCodeSettings => DEFAULT_OPENCODE_SETTINGS,
   create: Effect.fn("OpenCodeAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<OpenCodeSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
