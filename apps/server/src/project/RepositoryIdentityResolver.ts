@@ -389,7 +389,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   // Exits 1 when no key matches.
   const resolved =
     configResult._tag === "Some" && configResult.value.code === 0 ? configResult.value.stdout : "";
-  const version = /^remote\.[^ ]+\.url ?$/mu.test(resolved)
+  const version = /^remote\.[^ \r\n]+\.url ?$/mu.test(resolved)
     ? yield* runGit(["version"])
     : Option.none();
   const emptyClears = version._tag === "Some" && gitVersionAtLeast(version.value.stdout, 46);
