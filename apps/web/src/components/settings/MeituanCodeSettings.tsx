@@ -1,4 +1,3 @@
-import { meituanCodeSettingsPatch } from "@t3tools/client-runtime/meituanSettings";
 import { useAtomValue } from "@effect/atom-react";
 import {
   SourceControlProviderKind,
@@ -15,7 +14,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { SecretInput } from "./SecretInput";
 import { Spinner } from "../ui/spinner";
 
 export function MeituanCodeAuthorizationObserver(props: {
@@ -58,15 +56,11 @@ export function MeituanCodeSettings(props: {
   );
   const savedMis = readMis(saved);
   const [draft, setDraft] = useState<string | null>(null);
-  const [clientDraft, setClientDraft] = useState<string | null>(null);
-  const [secretDraft, setSecretDraft] = useState<string | null>(null);
-  const savedClientId = typeof saved?.moaClientId === "string" ? saved.moaClientId : "";
-  const clientId = clientDraft ?? savedClientId;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const value = draft ?? savedMis;
   const mis = readMis({ mis: value });
-  const dirty = value.trim() !== savedMis || clientDraft !== null || secretDraft !== null;
+  const dirty = value.trim() !== savedMis;
   const pending = props.item?.authorization?.status === "pending";
   const authenticated = props.item?.auth.status === "authenticated";
   const canSave = useAtomValue(
@@ -87,7 +81,7 @@ export function MeituanCodeSettings(props: {
       input: {
         patch: {
           sourceControlHosts: {
-            meituan: meituanCodeSettingsPatch(mis, clientDraft, secretDraft),
+            meituan: { mis },
           },
         },
       },
@@ -95,8 +89,6 @@ export function MeituanCodeSettings(props: {
     setBusy(false);
     if (result._tag === "Success") {
       setDraft(null);
-      setClientDraft(null);
-      setSecretDraft(null);
       props.onChanged();
     } else setError(t("Could not save authentication settings. Try again."));
   };
@@ -108,6 +100,7 @@ export function MeituanCodeSettings(props: {
       input: {
         provider: SourceControlProviderKind.make("meituan"),
         host: "git.sankuai.com",
+        ...(pending ? {} : { method: "browser" as const }),
       },
     });
     setBusy(false);
@@ -147,34 +140,6 @@ export function MeituanCodeSettings(props: {
           )}
         </p>
       </div>
-      <details>
-        <summary className="cursor-pointer text-xs text-muted-foreground">
-          {t("MOA for servers and sandboxes")}
-        </summary>
-        <div className="mt-3 grid gap-3 sm:max-w-sm">
-          <Label htmlFor={`moa-id-${props.environmentId}`}>{t("MOA client ID")}</Label>
-          <Input
-            id={`moa-id-${props.environmentId}`}
-            size="sm"
-            value={clientId}
-            disabled={!canSave || busy || pending}
-            autoComplete="off"
-            onChange={(event) => setClientDraft(event.target.value)}
-          />
-          <Label htmlFor={`moa-secret-${props.environmentId}`}>{t("MOA client secret")}</Label>
-          <SecretInput
-            id={`moa-secret-${props.environmentId}`}
-            size="sm"
-            value={secretDraft ?? ""}
-            placeholder={t("Enter a new client secret to update it.")}
-            disabled={!canSave || busy || pending}
-            onChange={(event) => setSecretDraft(event.target.value)}
-          />
-          <p className="text-xs text-muted-foreground">
-            {t("Leave the client ID empty to use OIDC with automatic renewal.")}
-          </p>
-        </div>
-      </details>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p role="status" className="text-xs text-muted-foreground">
           {t(
