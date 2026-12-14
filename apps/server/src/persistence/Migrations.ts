@@ -157,7 +157,7 @@ import Migration0138 from "./Migrations/138_ActiveShellIndexDelegatedFrom.ts";
 import Migration0139 from "./Migrations/139_TurnItemFoldPlanningIndexes.ts";
 import Migration0140 from "./Migrations/140_LimitRecoveryWakeIndex.ts";
 import Migration0141 from "./Migrations/141_PendingHandoffIndex.ts";
-import Migration0142 from "./Migrations/138_PeerDelegationLaunches.ts";
+import Migration0142 from "./Migrations/140_PeerDelegationLaunches.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],

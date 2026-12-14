@@ -8,7 +8,7 @@ import { migrationManifest, runMigrations } from "./Migrations.ts";
 import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import RemoveRedundantProjectionIndexes from "./Migrations/056_RemoveRedundantProjectionIndexes.ts";
 import OrchestrationV2 from "./Migrations/055_OrchestrationV2.ts";
-import PeerDelegationLaunches from "./Migrations/138_PeerDelegationLaunches.ts";
+import PeerDelegationLaunches from "./Migrations/140_PeerDelegationLaunches.ts";
 
 const seedPreview = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -27,7 +27,7 @@ const seedPreview = Effect.gen(function* () {
 });
 
 describe("V2 preview upgrade", () => {
-  it.effect.each([136, 137])(
+  it.effect.each([136, 137, 138])(
     "keeps pending launches when main took the draft's migration id %i",
     (draftId) =>
       Effect.gen(function* () {
@@ -58,6 +58,10 @@ describe("V2 preview upgrade", () => {
           SELECT sql FROM sqlite_master WHERE name = 'orchestration_v2_effect_outbox_claim_idx'
         `;
         assert.include(claimIndex?.sql, "status, available_at, created_at, effect_id");
+        const [shellIndex] = yield* sql<{ readonly sql: string }>`
+          SELECT sql FROM sqlite_master WHERE name = 'orchestration_v2_projection_threads_active_shell_idx'
+        `;
+        assert.include(shellIndex?.sql, "$.delegatedFrom.environmentId");
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

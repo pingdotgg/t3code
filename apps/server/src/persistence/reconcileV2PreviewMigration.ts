@@ -6,13 +6,15 @@ import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import AutoSettleDisabledAt from "./Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts";
 import DropUnusedNodeAndTurnItemIndexes from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts";
 import EffectClaimIndex from "./Migrations/137_EffectClaimIndex.ts";
+import ActiveShellIndexDelegatedFrom from "./Migrations/138_ActiveShellIndexDelegatedFrom.ts";
 
 type MigrationRow = { readonly id: number; readonly name: string };
 
-// Drafts of the remote launch table ran it at 136 or 137, ids main later gave these.
+// Drafts of the remote launch table ran it at 136, 137 or 138, ids main later gave these.
 const draftLaunchIds = new Map([
   [136, { name: "DropUnusedNodeAndTurnItemIndexes", migration: DropUnusedNodeAndTurnItemIndexes }],
   [137, { name: "EffectClaimIndex", migration: EffectClaimIndex }],
+  [138, { name: "ActiveShellIndexDelegatedFrom", migration: ActiveShellIndexDelegatedFrom }],
 ]);
 
 // Only known preview histories can move. Unexpected later migrations still block startup.
@@ -87,7 +89,7 @@ export const reconcileV2PreviewMigration = Effect.fn("reconcileV2PreviewMigratio
       const draft = draftLaunchIds.get(previewId);
       if (draft !== undefined) {
         // Apply main's migration for the draft's id atomically with the history correction.
-        // The idempotent 138 then keeps the existing launch rows.
+        // The idempotent 140 then keeps the existing launch rows.
         yield* draft.migration;
         yield* sql`UPDATE effect_sql_migrations SET name = ${draft.name}
           WHERE migration_id = ${previewId} AND name = 'PeerDelegationLaunches'`;
