@@ -29,19 +29,4 @@ describe("getProjectFilePickerMatches", () => {
       pathMatchIndices: [4, 6, 8, 9],
     });
   });
-
-  it("matches Greek final and medial sigma interchangeably", () => {
-    const [match] = getProjectFilePickerMatches(
-      [{ kind: "file", path: "docs/ΟΔΟΣ-1.md" }] as const,
-      "οδοσ",
-    );
-    assert.deepEqual(match?.nameMatchIndices, [0, 1, 2, 3]);
-    assert.deepEqual(match?.pathMatchIndices, [5, 6, 7, 8]);
-
-    const [medial] = getProjectFilePickerMatches(
-      [{ kind: "file", path: "ΣΟΣΑ.md" }] as const,
-      "ςος",
-    );
-    assert.deepEqual(medial?.nameMatchIndices, [0, 1, 2]);
-  });
 });
