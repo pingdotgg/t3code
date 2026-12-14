@@ -272,6 +272,19 @@ final class ChatController: UIViewController {
     required init?(coder: NSCoder) { fatalError() }
     deinit { subscription?.cancel(); history?.cancel() }
 
+    // UIKit can leave transcript links reachable under a menu from the navigation bar.
+    private final class ChatView: UIView {
+        override var accessibilityElementsHidden: Bool {
+            get {
+                if super.accessibilityElementsHidden { return true }
+                return (next as? ChatController)?.barMenus.contains { $0.menuAppearance != .unknown } == true
+            }
+            set { super.accessibilityElementsHidden = newValue }
+        }
+    }
+
+    override func loadView() { view = ChatView() }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .appBackground

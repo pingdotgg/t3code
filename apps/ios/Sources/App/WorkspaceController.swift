@@ -9,6 +9,14 @@ final class TrailingMenuButton: UIButton {
     }
 }
 
+// A popover can leave covered file or machine rows in the accessibility tree.
+final class AlertPresentingTable: UITableView {
+    override var accessibilityElementsHidden: Bool {
+        get { super.accessibilityElementsHidden || (delegate as? UIViewController)?.presentedViewController is UIAlertController }
+        set { super.accessibilityElementsHidden = newValue }
+    }
+}
+
 extension UIViewController {
     var enclosingWorkspace: WorkspaceController? {
         var current: UIViewController? = self

@@ -109,15 +109,7 @@ final class GitViewController: UITableViewController {
         if isViewLoaded { tableView.reloadData() }
     }
 
-    // A popover can leave the covered file rows in the accessibility tree.
-    private final class ChangesTable: UITableView {
-        override var accessibilityElementsHidden: Bool {
-            get { super.accessibilityElementsHidden || (delegate as? GitViewController)?.presentedViewController is UIAlertController }
-            set { super.accessibilityElementsHidden = newValue }
-        }
-    }
-
-    override func loadView() { tableView = ChangesTable(frame: .zero, style: .plain) }
+    override func loadView() { tableView = AlertPresentingTable(frame: .zero, style: .plain) }
 
     override func viewDidLoad() {
         super.viewDidLoad()

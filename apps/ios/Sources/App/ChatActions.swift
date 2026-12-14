@@ -71,24 +71,32 @@ extension ChatController {
         }
     }
 
+    var barMenus: [UIContextMenuInteraction] {
+        guard let bar = navigationController?.navigationBar, bar.topItem === navigationItem else { return [] }
+        var menus: [UIContextMenuInteraction] = []
+        func collect(_ view: UIView) {
+            for case let interaction as UIContextMenuInteraction in view.interactions {
+                menus.append(interaction)
+            }
+            for child in view.subviews { collect(child) }
+        }
+        collect(bar)
+        return menus
+    }
+
     // The cover title and the bar button both present this menu. Disable the
     // old turn's actions in place so another command cannot move under a tap.
     func expireTurnActions() {
-        guard let bar = navigationController?.navigationBar, bar.topItem === navigationItem else { return }
-        func update(_ view: UIView) {
-            for case let interaction as UIContextMenuInteraction in view.interactions {
-                interaction.updateVisibleMenu { menu in
-                    menu.replacingChildren(menu.children.map { item in
-                        guard let action = item as? UIAction,
-                              action.identifier == .stopTurn || action.identifier == .pauseFollow else { return item }
-                        return UIAction(title: action.title, subtitle: action.subtitle, image: action.image,
-                                        attributes: .disabled) { _ in }
-                    })
-                }
+        for interaction in barMenus {
+            interaction.updateVisibleMenu { menu in
+                menu.replacingChildren(menu.children.map { item in
+                    guard let action = item as? UIAction,
+                          action.identifier == .stopTurn || action.identifier == .pauseFollow else { return item }
+                    return UIAction(title: action.title, subtitle: action.subtitle, image: action.image,
+                                    attributes: .disabled) { _ in }
+                })
             }
-            for child in view.subviews { update(child) }
         }
-        update(bar)
     }
 
     func actions() -> [UIMenuElement] {

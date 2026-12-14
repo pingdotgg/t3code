@@ -60,6 +60,8 @@ final class ConnectViewController: UITableViewController {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func loadView() { tableView = AlertPresentingTable(frame: .zero, style: .plain) }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         tableView.backgroundColor = .appBackground
@@ -488,6 +490,7 @@ final class ConnectViewController: UITableViewController {
             cell.accessoryView = machineControl(environment, content: &content)
         }
         cell.contentConfiguration = content
+        cell.contentView.accessibilityElementsHidden = true
         cell.accessibilityLabel = content.text
         cell.accessibilityValue = content.secondaryText
         return cell

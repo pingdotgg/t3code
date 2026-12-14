@@ -1,12 +1,19 @@
 import UIKit
 
-// Both the label and the switch toggle the setting. Give VoiceOver the same target.
-private final class RowSwitch: UISwitch {
+// A settings row toggles everywhere. A machine row can open details, so only
+// extend its switch vertically inside the accessory column.
+final class RowSwitch: UISwitch {
     weak var row: UITableViewCell?
+
+    private var hitArea: CGRect { bounds.insetBy(dx: 0, dy: min(0, (bounds.height - 44) / 2)) }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        hitArea.contains(point) || super.point(inside: point, with: event)
+    }
 
     override var accessibilityFrame: CGRect {
         get {
-            guard let row else { return super.accessibilityFrame }
+            guard let row else { return UIAccessibility.convertToScreenCoordinates(hitArea, in: self) }
             return UIAccessibility.convertToScreenCoordinates(row.bounds, in: row)
         }
         set { super.accessibilityFrame = newValue }

@@ -350,6 +350,7 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
         default: break
         }
         cell.contentConfiguration = content
+        cell.contentView.accessibilityElementsHidden = true
         cell.accessibilityLabel = row.title
         cell.accessibilityValue = row.detail
         return cell
@@ -608,7 +609,7 @@ private final class RoutesViewController: SettingsList {
 
 @MainActor
 func machineSwitch(name: String, enabled: Bool, change: @escaping (Bool) -> Void) -> UISwitch {
-    let toggle = UISwitch()
+    let toggle = RowSwitch()
     toggle.isOn = enabled
     toggle.accessibilityLabel = String(localized: "Enable \(name)")
     toggle.addAction(UIAction { action in
