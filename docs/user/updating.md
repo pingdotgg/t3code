@@ -14,14 +14,18 @@ Click the **Update** button at the bottom of the sidebar (web or desktop) to upd
 
 In the desktop app, change **Settings → About → Update track** to switch connected machines together.
 
-- Moving a background service to an older Stable release requires running `t3 update --channel stable --allow-downgrade` on that host.
-- A switch is blocked if the machine's database has schema changes the target track doesn't support yet. macOS desktop apps must switch on that Mac.
+- On macOS, switch tracks on that Mac.
+- If the app blocks a switch because of database changes, wait for a compatible release.
+- To move a background service to an older compatible Stable release, run `t3 update --channel stable --allow-downgrade` on that host. This flag permits an older server version. It does not convert the database.
+
+If a prompt fails after a manual downgrade, stop the older server. Start the version you used before the downgrade and reconnect. Check the thread and its worktree before sending the prompt again.
 
 ## Continue threads after restarts
 
 **Settings → Maintenance → Continue threads after restarts** is enabled by default. After an update, crash, or reboot (once T3 Code starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped.
 
 - Threads waiting for your approval/answer/secret—or archived, snoozed, or settled—are not auto-resumed.
+- If an older server left an empty thread with a worktree, T3 Code may be unable to verify that setup finished. Check the worktree and send the first prompt yourself before you resume automated work.
 - After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.
 - Updating from V1? Read [Threads from older T3 Code versions](./thread-migration.md).
 
