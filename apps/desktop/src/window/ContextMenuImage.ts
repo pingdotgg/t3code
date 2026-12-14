@@ -6,46 +6,67 @@ const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 // The clipboard is shared, so only the most recent Copy Image may write to it.
 let latestCopy = 0;
 
-export async function copyContextMenuImage(
+/**
+ * Returns the Copy Image action for a context menu that is about to open.
+ *
+ * Chromium's own copy flattens a GIF to one frame, so a GIF in a page's top frame is copied from its
+ * bytes. They are read here, as the menu opens, because the click cannot wait for them: Chromium finds
+ * the image by position, and a late lookup would copy whatever has scrolled there since.
+ */
+export function prepareContextMenuImageCopy(
   contents: Electron.WebContents,
   params: Electron.ContextMenuParams,
   platform: NodeJS.Platform,
-): Promise<void> {
+): { readonly ready: Promise<void>; readonly copy: () => Promise<void> } {
   const frame = params.frame;
-  if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
-  const copy = ++latestCopy;
-  if (frame !== contents.mainFrame) {
-    await copyImageBytes(contents, frame, params, platform, copy, false);
-    return;
-  }
-  // Chromium's own copy flattens a GIF to one frame, so a GIF is copied from its bytes instead.
-  // It runs only when that is ruled out, never before: it finishes later and would replace the GIF.
-  const copied = await copyImageBytes(contents, frame, params, platform, copy, true).catch(
-    () => false,
-  );
-  if (copied || contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
-  contents.copyImageAt(params.x, params.y);
+  const inTopFrame = frame === contents.mainFrame;
+  let gif: Buffer | null = null;
+  const ready = inTopFrame
+    ? readImage(contents, params.srcURL, true)
+        .then((bytes) => {
+          if (bytes) assertStillFits(bytes);
+          gif = bytes;
+        })
+        // Any GIF that cannot be copied from its bytes is left to Chromium, as every other image is.
+        .catch(() => undefined)
+    : Promise.resolve();
+  const copy = async () => {
+    if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
+    const id = ++latestCopy;
+    if (inTopFrame && !gif) {
+      contents.copyImageAt(params.x, params.y);
+      return;
+    }
+    const bytes = gif ?? (await readImage(contents, params.srcURL, false));
+    if (!bytes) return;
+    assertStillFits(bytes);
+    if (contents.isDestroyed() || frame.isDestroyed()) return;
+    await writeClipboardImage(
+      platform,
+      await decodePng(contents, bytes),
+      bytes,
+      () => !contents.isDestroyed() && !frame.isDestroyed() && id === latestCopy,
+    );
+  };
+  return { ready, copy };
 }
 
-/** Resolves false, having written nothing, when `gifOnly` is set and the image is not a GIF. */
-async function copyImageBytes(
+/** Reads an image's bytes; with `gifOnly`, for a top frame, resolves null unless they are a GIF. */
+async function readImage(
   contents: Electron.WebContents,
-  frame: Electron.WebFrameMain,
-  params: Electron.ContextMenuParams,
-  platform: NodeJS.Platform,
-  copy: number,
+  srcURL: string,
   gifOnly: boolean,
-): Promise<boolean> {
-  const url = new URL(params.srcURL);
+): Promise<Buffer | null> {
+  const url = new URL(srcURL);
   if (
     !["https:", "http:", "data:"].includes(url.protocol) ||
     url.username ||
     url.password ||
-    (url.protocol === "data:" && params.srcURL.length > MAX_IMAGE_BYTES * 3)
+    (url.protocol === "data:" && srcURL.length > MAX_IMAGE_BYTES * 3)
   ) {
     throw new Error("Unsupported image URL");
   }
-  // The app's own page already loaded the image with its session; an embedded page gets no credentials.
+  // A top frame already loaded the image with its session; an embedded page gets no credentials.
   const fetchImage =
     url.protocol === "data:"
       ? globalThis.fetch
@@ -69,10 +90,10 @@ async function copyImageBytes(
     while (true) {
       const chunk = await reader.read();
       if (chunk.done) break;
-      // Decided on the first chunk so that any other image is handed back without a full download.
+      // Decided on the first chunk, so that no other image is downloaded when a menu opens.
       if (gifOnly && byteLength === 0 && !isGif(chunk.value)) {
         await reader.cancel();
-        return false;
+        return null;
       }
       byteLength += chunk.value.byteLength;
       if (byteLength > MAX_IMAGE_BYTES) {
@@ -84,10 +105,17 @@ async function copyImageBytes(
   } finally {
     reader.releaseLock();
   }
-  if (gifOnly && byteLength === 0) return false;
+  return gifOnly && byteLength === 0 ? null : Buffer.concat(chunks, byteLength);
+}
 
-  const bytes = Buffer.concat(chunks, byteLength);
-  const dimensions = sourceDimensions(bytes, MAX_IMAGE_BYTES / 4);
+function assertStillFits(bytes: Buffer): void {
+  // An animation's frames add up past any pixel budget, but only the first is decoded: the GIF's
+  // canvas bounds that one.
+  const dimensions = isGif(bytes)
+    ? bytes.byteLength < 10
+      ? null
+      : { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) }
+    : sourceDimensions(bytes, MAX_IMAGE_BYTES / 4);
   if (
     !dimensions ||
     dimensions.width <= 0 ||
@@ -96,10 +124,14 @@ async function copyImageBytes(
   ) {
     throw new Error("Image dimensions exceed the size limit");
   }
-  if (contents.isDestroyed() || frame.isDestroyed()) return true;
-  const image = Electron.nativeImage.createFromBuffer(bytes);
+}
+
+/** Decodes one still PNG; of a GIF, only its first frame. */
+async function decodePng(contents: Electron.WebContents, bytes: Buffer): Promise<Buffer> {
+  // nativeImage may decode every frame of a GIF; createImageBitmap stops at the first.
+  const image = isGif(bytes) ? null : Electron.nativeImage.createFromBuffer(bytes);
   let png: Buffer;
-  if (image.isEmpty()) {
+  if (!image || image.isEmpty()) {
     const decoded: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
       {
         code: `(async () => {
@@ -128,7 +160,5 @@ async function copyImageBytes(
     png = image.toPNG();
   }
   if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
-  if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return true;
-  await writeClipboardImage(platform, png, bytes);
-  return true;
+  return png;
 }

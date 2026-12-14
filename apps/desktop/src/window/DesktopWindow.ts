@@ -52,7 +52,7 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
-import { copyContextMenuImage } from "./ContextMenuImage.ts";
+import { prepareContextMenuImageCopy } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
@@ -756,12 +756,13 @@ export const make = Effect.gen(function* () {
         }
 
         if (params.mediaType === "image") {
+          const image = prepareContextMenuImageCopy(contents, params, environment.platform);
           menuTemplate.push({
             label: m(msg("Copy Image")),
             click: () => {
               void runPromise(
                 Effect.tryPromise({
-                  try: () => copyContextMenuImage(contents, params, environment.platform),
+                  try: image.copy,
                   catch: (cause) => new ContextMenuImageCopyError({ cause }),
                 }).pipe(Effect.catch(() => logWindowWarning("failed to copy context-menu image"))),
               );

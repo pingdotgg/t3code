@@ -1,6 +1,12 @@
+// oxlint-disable effecttsgo/node-builtin-import -- reads the real file the clipboard is pointed at.
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import type * as Electron from "electron";
-import { copyContextMenuImage } from "./ContextMenuImage.ts";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+import { writeClipboardImage } from "./ClipboardImage.ts";
+import { prepareContextMenuImageCopy } from "./ContextMenuImage.ts";
 
 const native = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -10,6 +16,7 @@ const native = vi.hoisted(() => ({
 }));
 
 vi.mock("electron", () => ({
+  app: { getPath: () => NodeOS.tmpdir() },
   net: { fetch: native.fetch },
   nativeImage: { createFromBuffer: native.createFromBuffer },
   clipboard: { write: native.write },
@@ -42,20 +49,24 @@ const sourcePng = Buffer.from(
 );
 
 const sourceGif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
-const writtenGif = async () => {
-  const blob: Blob | undefined =
-    native.write.mock.calls[0]?.[0][0].blobs[
-      'electron application/osclipboard;format="com.compuserve.gif"'
-    ];
-  return blob ? Buffer.from(await blob.arrayBuffer()) : null;
-};
+const written = () => native.write.mock.calls.at(-1)?.[0][0].blobs as Record<string, Blob>;
+const writtenGif = async () =>
+  Buffer.from(
+    await written()['electron application/osclipboard;format="com.compuserve.gif"']!.arrayBuffer(),
+  );
+const writtenGifFile = async () => NodeURL.fileURLToPath(await written()["text/uri-list"]!.text());
 
-const copyImage = (overrides: Partial<typeof params> = {}) =>
-  copyContextMenuImage(
+const prepare = (overrides: Partial<typeof params> = {}) =>
+  prepareContextMenuImageCopy(
     contents as unknown as Electron.WebContents,
     { ...params, ...overrides } as unknown as Electron.ContextMenuParams,
     "darwin",
   );
+const copyImage = async (overrides: Partial<typeof params> = {}) => {
+  const image = prepare(overrides);
+  await image.ready;
+  await image.copy();
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -138,34 +149,66 @@ it("rejects large decoded dimensions before image allocation", async () => {
 
 it.each([
   ["an iframe", frame],
-  ["the app's own page", mainFrame],
-])("keeps a GIF from %s animated by writing its bytes beside the PNG", async (_, target) => {
+  ["a top frame", mainFrame],
+])("keeps a GIF from %s animated: its bytes and a file beside the PNG", async (_, target) => {
   native.fetch.mockResolvedValue(new Response(Uint8Array.from(sourceGif)));
+  contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
   await copyImage({ srcURL: "https://example.com/image.gif", frame: target });
   expect(native.write).toHaveBeenCalledOnce();
   expect(await writtenGif()).toEqual(sourceGif);
-  expect(native.write.mock.calls[0]?.[0][0].blobs["image/png"]).toBeInstanceOf(Blob);
+  // Chromium apps paste a GIF only from a file.
+  expect(NodeFS.readFileSync(await writtenGifFile())).toEqual(sourceGif);
+  expect(Buffer.from(await written()["image/png"]!.arrayBuffer())).toEqual(sourcePng);
   // Chromium's copy lands after it is asked for and would replace the GIF with a still.
   expect(contents.copyImageAt).not.toHaveBeenCalled();
+  // nativeImage may decode every frame.
+  expect(native.createFromBuffer).not.toHaveBeenCalled();
 });
 
-it("leaves other images in the app's own page to Chromium", async () => {
+it("copies a GIF whose frames together exceed the still image's pixel budget", async () => {
+  const frames = 50;
+  const header = Buffer.from("GIF89a\0\0\0\0\0\0\0", "latin1");
+  header.writeUInt16LE(480, 6);
+  header.writeUInt16LE(360, 8);
+  const descriptor = Buffer.from([0x2c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 0, 0]);
+  descriptor.writeUInt16LE(480, 5);
+  descriptor.writeUInt16LE(360, 7);
+  const animation = Buffer.concat([
+    header,
+    ...Array.from({ length: frames }, () => descriptor),
+    Buffer.from([0x3b]),
+  ]);
+  expect(480 * 360 * frames).toBeGreaterThan((32 * 1024 * 1024) / 4);
+  native.fetch.mockResolvedValue(new Response(Uint8Array.from(animation)));
+  contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
   await copyImage({ frame: mainFrame });
-  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
-  expect(native.write).not.toHaveBeenCalled();
-
-  native.fetch.mockRejectedValue(new Error("offline"));
-  await copyImage({ frame: mainFrame, srcURL: "blob:https://example.com/id" });
-  expect(contents.copyImageAt).toHaveBeenCalledTimes(2);
+  expect(await writtenGif()).toEqual(animation);
+  expect(contents.copyImageAt).not.toHaveBeenCalled();
 });
 
-it("does not let Chromium replace a copy made while the image was being read", async () => {
-  let respond = (_: Response) => {};
-  native.fetch.mockReturnValueOnce(new Promise<Response>((resolve) => (respond = resolve)));
-  const first = copyImage({ frame: mainFrame });
-  await copyImage();
-  respond(new Response(Uint8Array.from(sourcePng)));
-  await first;
-  expect(contents.copyImageAt).not.toHaveBeenCalled();
-  expect(native.write).toHaveBeenCalledOnce();
+it("copies any other top-frame image through Chromium at the click, without waiting", async () => {
+  native.fetch.mockReturnValue(new Promise(() => {}));
+  await prepare({ frame: mainFrame }).copy();
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+
+  native.fetch.mockResolvedValue(new Response(Uint8Array.from(sourcePng)));
+  await copyImage({ frame: mainFrame });
+  await copyImage({ frame: mainFrame, srcURL: "blob:https://example.com/id" });
+  expect(contents.copyImageAt).toHaveBeenCalledTimes(3);
+  expect(native.write).not.toHaveBeenCalled();
+});
+
+it("leaves the clipboard alone when a newer copy was made while the GIF file was saved", async () => {
+  let current = true;
+  const stale = writeClipboardImage("darwin", sourcePng, sourceGif, () => current);
+  current = false;
+  await stale;
+  expect(native.write).not.toHaveBeenCalled();
+});
+
+it("removes the previous GIF file once another image replaces it on the clipboard", async () => {
+  await writeClipboardImage("darwin", sourcePng, sourceGif);
+  const file = await writtenGifFile();
+  await writeClipboardImage("darwin", sourcePng);
+  expect(NodeFS.existsSync(NodePath.dirname(file))).toBe(false);
 });
