@@ -282,7 +282,7 @@ export async function waitForThreadRollback({
         finish();
     };
     unsubscribe = subscribe(inspect);
-    // @effect-diagnostics-next-line globalTimers:off - Bounds a client atom subscription outside an Effect runtime.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Bounds a client atom subscription outside an Effect runtime.
     timeout = globalThis.setTimeout(() => {
       finish(new Error(resolveMessage(msg("Timed out waiting for the thread to rewind."))));
     }, timeoutMs);

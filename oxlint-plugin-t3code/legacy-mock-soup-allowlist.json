@@ -164,6 +164,7 @@
   "apps/mobile/src/state/queries.filesystem.test.ts",
   "apps/mobile/src/state/queued-run-edit.test.ts",
   "apps/mobile/src/state/session.test.ts",
+  "apps/mobile/src/state/thread-message-rewind.test.ts",
   "apps/mobile/src/state/thread-order.test.ts",
   "apps/mobile/src/state/thread-outbox-removal.test.ts",
   "apps/mobile/src/state/thread-outbox.test.ts",
