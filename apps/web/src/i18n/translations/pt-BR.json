@@ -10144,8 +10144,6 @@
   "06eaa31e4413f4f0": "Abrir a thread principal",
   "54667f9a590bed16": "Carregar turnos anteriores",
   "95e434270986b514": "Carregando turnos anteriores…",
-  "d4f75b155683fe16": "Carregando turnos ignorados…",
-  "d97ed11658559960": "Carregar turnos ignorados",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "be8f34b3eb795bd9": "Não foi possível carregar o trabalho. Clique para tentar novamente.",
   "af6bc7ae73374c91": "Carregando o histórico de trabalho",
@@ -23489,5 +23487,12 @@
     ["version"],
     " nesta máquina."
   ],
-  "280f5129804c69ed": [["label"], " (opcional)"]
+  "280f5129804c69ed": [["label"], " (opcional)"],
+  "025dcc42eb22e58a": "Abrir conversas na sua última mensagem",
+  "3b2d9ef9d4799c03": "Abrir conversas",
+  "a4b4399b75cd2179": "Mostra sua última mensagem no topo com a resposta abaixo, em vez de pular para o fim.",
+  "1b8cfc667adcf52e": "Redefinir abrir conversas na sua última mensagem para o padrão",
+  "e49e4b1059a2797c": "rolagem posição âncora pular baixo fim última mensagem resposta início ler",
+  "f2e105ed82b1ed6f": "Carregando itens ignorados…",
+  "6b499328e2821246": "Carregar itens ignorados"
 }
