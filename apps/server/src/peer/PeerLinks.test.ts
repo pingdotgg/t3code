@@ -603,7 +603,7 @@ it.effect(
         const pairing = yield* b.auth.issuePairingCredential();
         const input = {
           url: underName(b, "192.168.1.20"),
-          alternateUrls: [underName(b, "100.64.1.2")],
+          alternateUrls: [underName(b, "100.64.1.2"), underName(b, "100.64.1.4")],
           pairingCode: pairing.credential,
           access: "auto",
           expectedEnvironmentId: box.environmentId,
@@ -611,7 +611,7 @@ it.effect(
         const refused = yield* a.links
           .link({
             ...input,
-            alternateUrls: [underName(b, "100.64.1.3"), underName(b, "100.64.1.4")],
+            alternateUrls: [underName(b, "100.64.1.3"), underName(b, "100.64.1.9")],
           })
           .pipe(Effect.flip);
         expect(refused.message).toContain("plain http");
@@ -622,7 +622,10 @@ it.effect(
         expect(wrong.answeredAs).toBe(box.label);
         expect(yield* linkedSessions(b)).toEqual([]);
         const linked = yield* a.links.link(input);
-        expect(linked.urls).toEqual([underName(b, "box.tailnet.ts.net")]);
+        expect(linked.urls).toEqual([
+          underName(b, "box.tailnet.ts.net"),
+          underName(b, "remote.tailnet.ts.net"),
+        ]);
         expect(yield* linkedSessions(b)).toHaveLength(1);
         expect(yield* a.links.list).toMatchObject([{ status: "reachable", urls: linked.urls }]);
       }),

@@ -199,8 +199,9 @@ export type ServedPeer = Effect.Success<ReturnType<typeof servePeer>>;
 const TAILSCALE_STATUS_JSON = JSON.stringify({
   BackendState: "Running",
   TUN: true,
+  Self: { DNSName: "box.tailnet.ts.net.", TailscaleIPs: ["100.64.1.2"] },
   Peer: {
-    box: { DNSName: "box.tailnet.ts.net.", TailscaleIPs: ["100.64.1.2"] },
+    remote: { DNSName: "remote.tailnet.ts.net.", TailscaleIPs: ["100.64.1.4"] },
     other: { DNSName: "other.example.org.", TailscaleIPs: ["100.64.1.3"] },
   },
 });
