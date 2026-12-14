@@ -83,6 +83,33 @@ describe("blocks that a list item or quote cannot hold", () => {
 
 describe("Enter in a list item", () => {
   it.each([
+    [
+      "8. Plan\n9. Build\n   - Test\n     - Deep",
+      "8. Plan\n9. \n10. Build\n    - Test\n      - Deep",
+    ],
+    [
+      "- Root\n\t8. Plan\n\t9. Build\n\t    - Test",
+      "- Root\n\t8. Plan\n\t9. \n\t10. Build\n\t     - Test",
+    ],
+    ["1. Plan\n10. Build\n   - Test", "1. Plan\n2. \n3. Build\n   - Test"],
+  ])("keeps nested items under the sibling it renumbers in %j", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, "Plan", 4);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
+  it.each([
+    ["9. Build\n   - Test", "9. Bu\n10. ild\n    - Test"],
+    ["99. Build\n    - Test\n      - Deep", "99. Bu\n100. ild\n     - Test\n       - Deep"],
+  ])("keeps nested items under the item it splits off as 10 in %j", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, "Build", 2);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
+  it.each([
     ["* [x] done", "* [x] done\n* [ ] "],
     ["* [ ] ", ""],
   ])("continues or leaves the task list from %j", (value, expected) => {

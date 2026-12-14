@@ -569,9 +569,9 @@ function TerminalSessionViewport({
     readonly matches: readonly TerminalFindMatch[];
     readonly active: number;
   }>({ open: false, focusId: 0, query: "", matches: [], active: -1 });
-  const openFind = useEffectEvent(() =>
-    setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 })),
-  );
+  const showFind = () =>
+    setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 }));
+  const openFind = useEffectEvent(showFind);
   const metadataThreadRef = useContext(FileMetadataThreadContext);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const hostname = serverConfig?.hostname;
@@ -1391,7 +1391,17 @@ function TerminalSessionViewport({
   const findTotal = find.matches.length;
 
   return (
-    <div className="relative h-full w-full">
+    <div
+      className="relative h-full w-full"
+      onKeyDown={(event) => {
+        const native = event.nativeEvent;
+        if (event.defaultPrevented || native.isComposing || native.keyCode === 229) return;
+        if (!isTerminalFindShortcut(native)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        showFind();
+      }}
+    >
       <div
         ref={attachContainer}
         tabIndex={-1}
@@ -1649,7 +1659,7 @@ function TerminalSidebarGroup({
               className={cn(
                 "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs",
                 isActive
-                  ? "bg-accent text-foreground"
+                  ? "bg-accent text-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
                   : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
               )}
             >

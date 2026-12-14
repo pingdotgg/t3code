@@ -372,6 +372,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           SELECT 1
           FROM orchestration_v2_effect_outbox AS active
           WHERE active.thread_id = candidate.thread_id
+            AND active.status IN ('running', 'pending')
             AND (
               active.status = 'running'
               OR (
@@ -727,9 +728,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           maxRunningTitleGenerations,
         }: { readonly maxRunningTitleGenerations?: number } = {}) {
           const rows = yield* sql<{ readonly available_at: string | null }>`
-            SELECT MIN(candidate.available_at) AS available_at
+            SELECT candidate.available_at AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
             WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations)}
+            ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
+            LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
           const availableAt = rows[0]?.available_at;
           if (availableAt === undefined || availableAt === null) return Option.none();

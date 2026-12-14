@@ -30,7 +30,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -194,9 +194,9 @@ const seedOwner = Effect.fn(function* (
 });
 
 const makeSnapshotRuntime = (
-  input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
-  readThreadSnapshot: ProviderAdapter.ProviderAdapterV2SessionRuntime["readThreadSnapshot"],
-): ProviderAdapter.ProviderAdapterV2SessionRuntime => ({
+  input: ProviderAdapter.ProviderAdapterOpenSessionInput,
+  readThreadSnapshot: ProviderAdapter.ProviderAdapterSessionRuntime["readThreadSnapshot"],
+): ProviderAdapter.ProviderAdapterSessionRuntime => ({
   instanceId: CODEX_MODEL_SELECTION.instanceId,
   driver: ProviderDriverKind.make("codex"),
   providerSessionId: input.providerSessionId,
@@ -207,7 +207,7 @@ const makeSnapshotRuntime = (
     status: "ready",
     cwd: input.runtimePolicy.cwd ?? "/workspace/project",
     model: CODEX_MODEL_SELECTION.model,
-    capabilities: CodexProviderCapabilitiesV2,
+    capabilities: CodexProviderCapabilities,
     createdAt: now,
     updatedAt: now,
     lastError: null,
@@ -225,11 +225,11 @@ const makeSnapshotRuntime = (
 });
 
 const makeSnapshotAdapter = (
-  openSession: ProviderAdapter.ProviderAdapterV2["Service"]["openSession"],
-): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+  openSession: ProviderAdapter.ProviderAdapter["Service"]["openSession"],
+): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId: CODEX_MODEL_SELECTION.instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession,
 });
@@ -768,7 +768,7 @@ it.effect(
       const source = candidate(CODEX_MODEL_SELECTION, "native-history");
       const threadId = yield* seedOwner(source);
       const resolved: Array<ProviderInstanceId> = [];
-      const opened: Array<ProviderAdapter.ProviderAdapterV2OpenSessionInput> = [];
+      const opened: Array<ProviderAdapter.ProviderAdapterOpenSessionInput> = [];
       let closed = false;
       let failRead = true;
       const replayed = (role: "user" | "assistant", text: string) => ({
