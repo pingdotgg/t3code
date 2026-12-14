@@ -1,5 +1,6 @@
 import {
   CheckpointId,
+  CommandId,
   CheckpointRef,
   CheckpointScopeId,
   EventId,
@@ -883,6 +884,74 @@ describe("ThreadPullRequestServiceV2 reads", () => {
 
         expect(stamped()).toEqual([thread.id]);
       }),
+  );
+
+  it.effect("saves the open PR of a branch picked for a root thread that changed no files", () =>
+    Effect.gen(function* () {
+      const picked = "perf/date-hot-paths";
+      const thread = makeThread("root-picked-thread", { branch: "main" });
+      const project = defaultProject({ id: thread.projectId });
+      const activation = yield* Deferred.make<void>();
+      const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const lookedUp = yield* Deferred.make<void>();
+      const stamped: Array<ThreadId> = [];
+      const dependencies = makeHarnessLayer({
+        projects: [project],
+        threads: [thread],
+        domainEvents: Stream.fromQueue(domainEvents),
+        onDispatch: (command) => {
+          if (command.type === "thread.pull-request.sync" && command.branchPullRequest !== null) {
+            stamped.push(command.threadId);
+          }
+        },
+        gitManager: {
+          branchPullRequest: (input) =>
+            input.branch === picked
+              ? Deferred.succeed(lookedUp, undefined).pipe(
+                  Effect.as({
+                    number: 4407,
+                    url: "https://github.com/acme/project/pull/4407",
+                    title: "perf: date hot paths",
+                    baseRef: "main",
+                    headRef: picked,
+                    state: "open" as const,
+                    updatedAt: "2026-09-19T00:00:00.000Z",
+                    closedAt: null,
+                    mergedAt: null,
+                    repositoryKey: "github.com/acme/project",
+                  }),
+                )
+              : Effect.succeed(null),
+        },
+        resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+        activation: Deferred.await(activation),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* service.start();
+        yield* Deferred.succeed(activation, undefined);
+        // The branch picker moves the thread without a PR link or a worktree.
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:pick-branch"),
+          threadId: thread.id,
+          branch: picked,
+          worktreePath: null,
+        });
+        yield* Queue.offer(domainEvents, {
+          type: "thread.metadata-updated",
+          id: EventId.make(`event:${thread.id}:picked`),
+          threadId: thread.id,
+          occurredAt: NOW,
+          payload: { ...thread, branch: picked },
+        });
+        yield* Deferred.await(lookedUp);
+        yield* service.drain;
+      }).pipe(Effect.provide(dependencies));
+
+      expect(stamped).toEqual([thread.id]);
+    }),
   );
 
   const mergedPullRequest43 = {

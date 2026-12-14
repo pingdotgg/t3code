@@ -5843,6 +5843,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now }
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
+            // An empty thread following its checkout has not picked the branch it lands on.
+            ...(command.branch === undefined || command.branch === thread.branch
+              ? {}
+              : {
+                  branchChosen:
+                    command.branch !== null && command.expectedEmpty !== true ? true : undefined,
+                }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
             ...(command.linkedPullRequest === undefined
               ? {}

@@ -403,11 +403,13 @@ export const make = Effect.gen(function* () {
             Effect.gen(function* () {
               let branchPullRequest =
                 dropsHistorical && isHistoricalFor(thread) ? null : detectedReference;
-              // A thread at the project root gains the shared checkout's PR only once it linked
-              // that PR or changed files there; starting on the branch is not working on it.
+              // A thread at the project root gains the shared checkout's PR only once it picked
+              // that branch, linked that PR or changed files there; starting on the branch is not
+              // working on it.
               if (
                 branchPullRequest !== null &&
                 thread.worktreePath === null &&
+                thread.branchChosen !== true &&
                 !samePullRequest(thread.branchPullRequest, branchPullRequest) &&
                 !linksDetected(thread) &&
                 !(yield* changedProjectRootFiles(thread.id))

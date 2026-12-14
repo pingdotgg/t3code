@@ -8115,7 +8115,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (thread) => thread.id === readThreadId,
       )!;
       const metadata = discovery.threads.find((thread) => thread.id === readThreadId)!;
-      for (const key of Object.keys(metadata) as Array<keyof typeof metadata>) {
+      // branchChosen stays on the server; this thread never had a branch picked.
+      for (const key of Object.keys(metadata) as Array<
+        Exclude<keyof typeof metadata, "branchChosen">
+      >) {
         assert.deepEqual(metadata[key], fullShell[key]);
       }
       const narrow = yield* projectionStore.getPullRequestSnapshot({ threadId: readThreadId });
