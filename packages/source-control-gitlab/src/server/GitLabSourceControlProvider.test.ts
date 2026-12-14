@@ -15,12 +15,41 @@ import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
 import { definition } from "../shared/definition.ts";
 
-function makeProvider(gitlab: Partial<GitLabCli.GitLabCli["Service"]>) {
+function makeProvider(
+  gitlab: Partial<GitLabCli.GitLabCli["Service"]>,
+  host: Parameters<typeof TestSourceControlHost.layer>[0] = {},
+) {
   return GitLabSourceControlProvider.make.pipe(
     Effect.provide(
-      Layer.mergeAll(Layer.mock(GitLabCli.GitLabCli)(gitlab), TestSourceControlHost.layer()),
+      Layer.mergeAll(Layer.mock(GitLabCli.GitLabCli)(gitlab), TestSourceControlHost.layer(host)),
     ),
   );
+}
+
+/** glab with logins for `hosts`, each `[host, ssh_host]`. */
+function glabHosts(hosts: ReadonlyArray<readonly [string, string]>) {
+  return {
+    process: {
+      run: ({
+        command,
+        args,
+      }: {
+        readonly command: string;
+        readonly args: ReadonlyArray<string>;
+      }) =>
+        Effect.succeed(
+          command === "glab" && args.join(" ") === "auth status --all"
+            ? processOutput(
+                hosts
+                  .map(([host]) => `${host}\n  ✓ Logged in to ${host} as gitlab-user\n`)
+                  .join(""),
+              )
+            : command === "glab" && args.slice(0, 3).join(" ") === "config get ssh_host"
+              ? processOutput(`${hosts.find(([host]) => host === args[4])?.[1] ?? ""}\n`)
+              : processOutput("", { exitCode: ChildProcessSpawner.ExitCode(1) }),
+        ),
+    },
+  };
 }
 
 it("accepts authenticated GitLab hosts when another configured host fails", () => {
@@ -59,7 +88,7 @@ it.effect.each([
   "resolves MR numbers for %s with authenticated=%s as %s",
   ([remoteUrl, authenticated, expectedProvider, expectedAuthHost = "code.example.test"]) =>
     Effect.gen(function* () {
-      const provider = yield* makeProvider({});
+      const provider = yield* makeProvider({}, glabHosts([]));
       const identity = {
         canonicalKey: normalizeGitRemoteUrl(remoteUrl),
         locator: { source: "git-remote" as const, remoteName: "upstream", remoteUrl },
@@ -122,6 +151,39 @@ it.effect.each([
       });
       if (expectedProvider === "github") assert.strictEqual(authCalls, 0);
     }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
+);
+
+// regression: #56129 a server whose SSH host is not its web host reads issues on the web host
+it.effect("names the web host glab serves an SSH remote from", () =>
+  Effect.gen(function* () {
+    const remoteUrl = "ssh://git@ssh.git.example.com:2222/group/subgroup/project.git";
+    const identity = {
+      canonicalKey: normalizeGitRemoteUrl(remoteUrl),
+      locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl },
+      rootPath: "/repo",
+      provider: SourceControlProviderKind.make("unknown"),
+    };
+    const refine = (hosts: ReadonlyArray<readonly [string, string]>) =>
+      Effect.gen(function* () {
+        const provider = yield* makeProvider({}, glabHosts(hosts));
+        return yield* provider.refineRepositoryIdentity!({
+          identity,
+          resolveContext: () => Effect.succeed(null),
+        });
+      });
+    const refined = yield* refine([
+      ["gitlab.com", ""],
+      ["git.example.com", "ssh.git.example.com"],
+    ]);
+    assert.deepStrictEqual(refined, {
+      ...identity,
+      provider: SourceControlProviderKind.make("gitlab"),
+      webUrl: "https://git.example.com/group/subgroup/project",
+    });
+    assert.strictEqual(definition.changeRequestHost?.(refined), "git.example.com");
+    // No glab host vouches for the SSH host: nothing is guessed.
+    assert.strictEqual(yield* refine([["gitlab.b.example", "ssh.gitlab.b.example"]]), identity);
+  }),
 );
 
 it.effect.each(["merge_requests"])(

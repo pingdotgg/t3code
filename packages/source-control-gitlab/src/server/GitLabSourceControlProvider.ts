@@ -119,28 +119,29 @@ function unknownRemoteProvider(remoteUrl: string) {
 }
 
 // A glab login confirms a self-hosted GitLab whose hostname does not identify its provider.
-const refineRepositoryIdentity: NonNullable<
-  SourceControlProvider.SourceControlProvider["Service"]["refineRepositoryIdentity"]
-> = Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(function* ({
-  identity,
-  resolveContext,
-}) {
-  if (!identity.rootPath || (identity.provider !== undefined && identity.provider !== "unknown"))
-    return identity;
-  const provider = unknownRemoteProvider(identity.locator.remoteUrl);
-  if (!provider) return identity;
-  const context = yield* resolveContext({
-    cwd: identity.rootPath,
-    context: {
-      provider,
-      remoteName: identity.locator.remoteName,
-      remoteUrl: identity.locator.remoteUrl,
-    },
-  });
-  return context?.provider.kind === "gitlab"
-    ? { ...identity, provider: SourceControlProviderKind.make("gitlab") }
-    : identity;
-});
+const confirmUnknownRemote = Effect.fn("GitLabSourceControlProvider.confirmUnknownRemote")(
+  function* ({
+    identity,
+    resolveContext,
+  }: Parameters<
+    NonNullable<SourceControlProvider.SourceControlProvider["Service"]["refineRepositoryIdentity"]>
+  >[0]) {
+    if (!identity.rootPath) return identity;
+    const provider = unknownRemoteProvider(identity.locator.remoteUrl);
+    if (!provider) return identity;
+    const context = yield* resolveContext({
+      cwd: identity.rootPath,
+      context: {
+        provider,
+        remoteName: identity.locator.remoteName,
+        remoteUrl: identity.locator.remoteUrl,
+      },
+    });
+    return context?.provider.kind === "gitlab"
+      ? { ...identity, provider: SourceControlProviderKind.make("gitlab") }
+      : identity;
+  },
+);
 
 export const discovery = {
   type: "cli",
@@ -186,7 +187,71 @@ export const discovery = {
 
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
-  const { git } = yield* SourceControlHost.SourceControlHost;
+  const { git, process } = yield* SourceControlHost.SourceControlHost;
+
+  const glab = (operation: string, cwd: string, args: ReadonlyArray<string>) =>
+    process.run({
+      operation,
+      command: "glab",
+      args,
+      cwd,
+      env: GitLabCli.WITHOUT_ENVIRONMENT_TOKEN,
+      allowNonZeroExit: true,
+      timeoutMs: 5_000,
+      maxOutputBytes: 8_000,
+    });
+
+  /**
+   * The glab host whose `ssh_host` setting is `sshHost`: a server that serves Git over SSH from
+   * another hostname than its web pages and API. Null when glab knows no such host.
+   */
+  const webHostForSshHost = Effect.fn("GitLabSourceControlProvider.webHostForSshHost")(
+    function* (cwd: string, sshHost: string) {
+      const status = yield* glab("GitLabCli.authStatus", cwd, ["auth", "status", "--all"]);
+      for (const { host } of parseGitLabAuthStatusHosts(`${status.stdout}\n${status.stderr}`)) {
+        if (host === sshHost) return null;
+        const configured = yield* glab("GitLabCli.configGet", cwd, [
+          "config",
+          "get",
+          "ssh_host",
+          "--host",
+          host,
+        ]);
+        if (configured.exitCode === 0 && GitLabCli.hostOf(configured.stdout) === sshHost)
+          return host;
+      }
+      return null;
+    },
+    Effect.orElseSucceed(() => null),
+  );
+
+  const refineRepositoryIdentity: NonNullable<
+    SourceControlProvider.SourceControlProvider["Service"]["refineRepositoryIdentity"]
+  > = Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(function* (input) {
+    const { identity } = input;
+    const unclaimed = identity.provider === undefined || identity.provider === "unknown";
+    if (!identity.rootPath || (!unclaimed && identity.provider !== "gitlab")) return identity;
+    const remote = parseGitRemoteHost(identity.locator.remoteUrl);
+    const path = identity.canonicalKey.split("/").slice(1).join("/");
+    if (
+      identity.webUrl === undefined &&
+      remote !== null &&
+      path.length > 0 &&
+      !/^https?:\/\//iu.test(remote.remoteUrl) &&
+      remote.hostname !== "gitlab.com" &&
+      remote.hostname !== "altssh.gitlab.com"
+    ) {
+      const host = yield* webHostForSshHost(identity.rootPath, remote.hostname);
+      if (host !== null) {
+        return {
+          ...identity,
+          provider: SourceControlProviderKind.make("gitlab"),
+          webUrl: `https://${host}/${path}`,
+        };
+      }
+    }
+    return unclaimed ? yield* confirmUnknownRemote(input) : identity;
+  });
 
   const readLinkSubject = Effect.fn("GitLabSourceControlProvider.readLinkSubject")(function* (
     input: { readonly cwd: string; readonly url: URL },

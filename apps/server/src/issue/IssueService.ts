@@ -917,27 +917,6 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /**
-   * A self-hosted server can serve SSH from another hostname than its web pages, and a project's
-   * binding keeps its remote's. A link to that project's own repository still names it.
-   */
-  const ownRepositoryOnOtherHost = (
-    { definition, link }: NonNullable<ReturnType<typeof sourceControlDefinitions.parseIssueUrl>>,
-    tracker: IssueTrackerKind,
-  ) =>
-    link.host === definition.publicHost
-      ? Effect.succeed([])
-      : listProjects({}).pipe(
-          Effect.map(({ supported }) =>
-            supported.filter(
-              (project) =>
-                project.tracker === tracker &&
-                project.host !== definition.publicHost &&
-                project.scope.toLowerCase() === link.scope.toLowerCase(),
-            ),
-          ),
-        );
-
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fn("IssueService.resolveUrl")(
     function* (url, preferredProjectId) {
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
@@ -991,11 +970,7 @@ const make = Effect.gen(function* () {
         return { lender, served, resolved };
       };
       if (standalone === null) {
-        const found = serve(
-          onTracker.length > 0 || gitHost === null
-            ? onTracker
-            : yield* ownRepositoryOnOtherHost(gitHost, tracker),
-        );
+        const found = serve(onTracker);
         if (found === null) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",

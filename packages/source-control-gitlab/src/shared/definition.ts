@@ -11,6 +11,7 @@ import {
   repositoryUrlFromPagePath,
   projectChangeRequestHost,
   remoteWebOrigin,
+  type ChangeRequestHostIdentity,
 } from "@t3tools/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
@@ -55,6 +56,18 @@ function webHost(host: string): string {
   return host === "altssh.gitlab.com" ? "gitlab.com" : host;
 }
 
+/** A server whose SSH hostname is not its web host has its web URL resolved by the server. */
+function changeRequestHost(identity: ChangeRequestHostIdentity): string {
+  if (identity?.webUrl) {
+    try {
+      return new URL(identity.webUrl).host.toLowerCase();
+    } catch {
+      // Not a URL: fall back to the remote's host.
+    }
+  }
+  return projectChangeRequestHost(identity, KIND);
+}
+
 export const definition = defineSourceControl({
   kind: KIND,
   label: "GitLab",
@@ -78,6 +91,7 @@ export const definition = defineSourceControl({
       : `${remoteWebOrigin(webHost(host), remoteUrl)}/${repository}/-/merge_requests/${number}`,
   parseChangeRequestUrl: (url) => parseChangeRequestPath(url, CHANGE_REQUEST_PATH),
   parseIssueUrl: (url) => parseIssuePath(url, ISSUE_PATH),
+  changeRequestHost,
   commitUrl: (input) => buildCommitUrl({ ...input, host: webHost(input.host) }, "-/commit"),
   parseCommitUrl: (url) => parseCommitPath(url, COMMIT_PATH),
   repositoryUrlFromPage: (url) => repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH),

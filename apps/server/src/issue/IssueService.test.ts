@@ -380,31 +380,73 @@ describe("IssueService", () => {
     Effect.gen(function* () {
       const remoteUrl = "ssh://git@ssh.gitlab.example.com:2222/group/subgroup/project.git";
       const base = project({ id: "gl" });
+      const hosts: string[] = [];
       const service = yield* makeService({
         projects: [
           {
             ...base,
+            // As GitLab refines it when glab names the web host whose `ssh_host` this is.
             repositoryIdentity: {
               canonicalKey: normalizeGitRemoteUrl(remoteUrl),
               locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl },
+              webUrl: "https://gitlab.example.com/group/subgroup/project",
               provider: SourceControlProviderKind.make("gitlab"),
               displayName: "group/subgroup/project",
             },
           },
         ],
-        trackers: [fakeTracker({ kind: IssueTrackerKind.make("gitlab") })],
+        trackers: [
+          fakeTracker({
+            kind: IssueTrackerKind.make("gitlab"),
+            getIssue: (input) => {
+              hosts.push(input.host);
+              return input.host === "gitlab.example.com"
+                ? Effect.succeed(issue(input.key))
+                : Effect.fail(
+                    new IssueTrackerError({
+                      tracker: IssueTrackerKind.make("gitlab"),
+                      operation: "getIssue",
+                      reason: "failed",
+                      detail: `No GitLab API on ${input.host}.`,
+                    }),
+                  );
+            },
+          }),
+        ],
       });
-      expect(
-        yield* service.resolveUrl(
-          "https://gitlab.example.com/group/subgroup/project/-/work_items/320",
-          "gl" as ProjectId,
-        ),
-      ).toMatchObject({
+      const resolved = yield* service.resolveUrl(
+        "https://gitlab.example.com/group/subgroup/project/-/work_items/320",
+        "gl" as ProjectId,
+      );
+      expect(resolved).toMatchObject({
         projectId: "gl",
+        host: "gitlab.example.com",
         scope: "group/subgroup/project",
         key: "320",
         writable: true,
       });
+      yield* service.linkMetadata(resolved);
+      expect(hosts).toEqual(["gitlab.example.com"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not serve a GitLab issue URL from another server with the same path", () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "a",
+            repository: "group/project",
+            provider: "gitlab",
+            host: "gitlab.a.example",
+          }),
+        ],
+        trackers: [fakeTracker({ kind: IssueTrackerKind.make("gitlab") })],
+      });
+      const error = yield* service
+        .resolveUrl("https://gitlab.b.example/group/project/-/issues/320", "a" as ProjectId)
+        .pipe(Effect.flip);
+      expect(error.message).toContain("No project in T3 Code is on gitlab.b.example");
     }).pipe(Effect.scoped),
   );
 
