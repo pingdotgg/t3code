@@ -358,6 +358,21 @@ function layerBackgroundPolicy(shouldRunScopeWork: (scope: BackgroundScope) => b
   );
 }
 
+const exhaustIndexLockRetries = Effect.fn("test.exhaustIndexLockRetries")(function* <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  state: { onLocalStatusFailure?: Effect.Effect<void> },
+) {
+  const failed = yield* Deferred.make<void>();
+  state.onLocalStatusFailure = Deferred.succeed(failed, undefined).pipe(Effect.asVoid);
+  const clock = yield* Deferred.await(failed).pipe(
+    Effect.andThen(TestClock.adjust("2250 millis")),
+    Effect.forkChild,
+  );
+  const result = yield* effect;
+  yield* Fiber.join(clock);
+  return result;
+});
+
 describe("VcsStatusBroadcaster", () => {
   it.effect("does not replay an older status over the initial snapshot while connecting", () => {
     const state: Parameters<typeof layerTestFor>[0] = {
@@ -1665,6 +1680,38 @@ describe("VcsStatusBroadcaster", () => {
   );
 
   it.effect.each(["initial", "cached"] as const)(
+    "hides a transient index lock during a %s status refresh",
+    (mode) =>
+      Effect.gen(function* () {
+        const failed = yield* Deferred.make<void>();
+        const state: Parameters<typeof layerTestFor>[0] = {
+          currentLocalStatus: baseLocalStatus,
+          currentRemoteStatus: null,
+          localStatusCalls: 0,
+          remoteStatusCalls: 0,
+          localInvalidationCalls: 0,
+          remoteInvalidationCalls: 0,
+          fileSystem: FileSystem.makeNoop({ realPath: (cwd) => Effect.succeed(cwd) }),
+          onLocalStatusFailure: Deferred.succeed(failed, undefined).pipe(Effect.asVoid),
+        };
+        yield* Effect.gen(function* () {
+          const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+          if (mode === "cached") yield* broadcaster.getStatus({ cwd: "/repo" });
+          state.failLocalStatus = true;
+          const refresh = yield* broadcaster.refreshLocalStatus("/repo").pipe(Effect.forkChild);
+          yield* Deferred.await(failed);
+          state.failLocalStatus = false;
+          state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
+          yield* TestClock.adjust("150 millis");
+          const status = yield* Fiber.join(refresh);
+          assert.isUndefined(status.localStatusError);
+          assert.isTrue(status.hasWorkingTreeChanges);
+          assert.equal(state.localStatusCalls, mode === "cached" ? 3 : 2);
+        }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+      }),
+  );
+
+  it.effect.each(["initial", "cached"] as const)(
     "recovers %s status after an index lock without focus, HEAD changes, or remote polling",
     (mode) =>
       Effect.gen(function* () {
@@ -1683,27 +1730,23 @@ describe("VcsStatusBroadcaster", () => {
           const pull = yield* Stream.toPull(
             broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
           );
-          const initial = yield* pull.pipe(Effect.result);
-          assert.isTrue(initial._tag === "Success");
-          if (initial._tag !== "Success") return;
+          const initial = yield* mode === "initial" ? exhaustIndexLockRetries(pull, state) : pull;
+          let locked = applyGitStatusStreamEvent(null, initial[0]!);
           if (mode === "cached") {
             state.failLocalStatus = true;
-            const refresh = yield* broadcaster.refreshLocalStatus("/repo").pipe(Effect.result);
-            assert.isTrue(refresh._tag === "Success");
-            yield* pull;
+            const refresh = yield* exhaustIndexLockRetries(
+              broadcaster.refreshLocalStatus("/repo"),
+              state,
+            );
+            assert.include(refresh.localStatusError ?? "", "index is locked");
+            locked = applyGitStatusStreamEvent(locked, (yield* pull)[0]!);
           }
-          const locked = yield* broadcaster.getStatus({ cwd: "/repo" });
           assert.include(locked.localStatusError ?? "", "index is locked");
           const callsWhileLocked = state.localStatusCalls;
-          yield* TestClock.adjust(Duration.seconds(1));
-          assert.strictEqual(state.localStatusCalls, callsWhileLocked + 1);
-          yield* TestClock.adjust(Duration.seconds(1));
-          assert.strictEqual(state.localStatusCalls, callsWhileLocked + 2);
-          yield* TestClock.adjust(Duration.seconds(1));
-          assert.strictEqual(state.localStatusCalls, callsWhileLocked + 2);
+          assert.equal(callsWhileLocked, mode === "initial" ? 5 : 6);
           state.failLocalStatus = false;
           state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
-          yield* TestClock.adjust(Duration.seconds(30));
+          yield* TestClock.adjust(Duration.seconds(1));
           const updates = yield* pull;
           const event = updates[0]!;
           assert.equal(event._tag, "localUpdated");
@@ -1711,6 +1754,7 @@ describe("VcsStatusBroadcaster", () => {
             assert.isTrue(event.local.hasWorkingTreeChanges);
             assert.isUndefined(event.local.localStatusError);
           }
+          assert.equal(state.localStatusCalls, callsWhileLocked + 1);
         }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
       }),
   );
@@ -1734,29 +1778,29 @@ describe("VcsStatusBroadcaster", () => {
           const first = yield* Stream.toPull(
             broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
           );
-          yield* first;
+          yield* exhaustIndexLockRetries(first, state);
           const second = yield* Stream.toPull(
             broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
           );
           yield* second;
-          assert.strictEqual(state.localStatusCalls, 1);
+          assert.strictEqual(state.localStatusCalls, 5);
           yield* TestClock.adjust(Duration.seconds(1));
-          assert.strictEqual(state.localStatusCalls, 2);
+          assert.strictEqual(state.localStatusCalls, 6);
         }).pipe(Effect.scoped);
         yield* TestClock.adjust(Duration.minutes(1));
-        assert.strictEqual(state.localStatusCalls, 2);
+        assert.strictEqual(state.localStatusCalls, 6);
         state.failLocalStatus = false;
         state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
         const status = yield* broadcaster.getStatus({ cwd: "/repo" });
         assert.isUndefined(status.localStatusError);
         assert.isTrue(status.hasWorkingTreeChanges);
         state.failLocalStatus = true;
-        yield* broadcaster.refreshLocalStatus("/repo");
+        yield* exhaustIndexLockRetries(broadcaster.refreshLocalStatus("/repo"), state);
         yield* Effect.gen(function* () {
           const pull = yield* Stream.toPull(
             broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
           );
-          yield* pull;
+          yield* exhaustIndexLockRetries(pull, state);
           state.failLocalStatus = false;
           state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
           yield* TestClock.adjust(Duration.seconds(1));

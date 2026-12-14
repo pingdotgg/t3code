@@ -51,6 +51,7 @@ import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
 
+const isGitCommandError = Schema.is(GitCommandError);
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
 const decodeVcsListRefsResult = Schema.decodeUnknownSync(VcsListRefsResult);
@@ -114,6 +115,7 @@ const makeFailedHandle = (stderr: string) =>
 const makeDriverReleasingLock = (
   matches: (args: ReadonlyArray<string>) => boolean,
   lockPath: string,
+  onFailure: Effect.Effect<void> = Effect.void,
 ) =>
   Effect.gen(function* () {
     const failures = yield* Ref.make(0);
@@ -132,6 +134,7 @@ const makeDriverReleasingLock = (
                 ? Effect.void
                 : Ref.update(failures, (count) => count + 1).pipe(
                     Effect.andThen(fileSystem.remove(lockPath, { force: true })),
+                    Effect.andThen(onFailure),
                     Effect.orDie,
                   ),
             ),
@@ -155,6 +158,48 @@ describe("isNonRepositoryGitStderr", () => {
     assert.isTrue(isNonRepositoryGitStderr(stderr));
   });
 });
+
+it.effect.each([
+  { failure: "index.lock': File exists.", failures: 2, attempts: 3 },
+  { failure: "index.lock': File exists.", failures: 10, attempts: 5 },
+  { failure: "index.lock': Permission denied", failures: 10, attempts: 1 },
+  { failure: "config.lock': File exists.", failures: 10, attempts: 1 },
+])("retries only index contention with bounded backoff: $failure / $failures", (scenario) =>
+  Effect.gen(function* () {
+    let attempts = 0;
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.sync(() => {
+        attempts++;
+        return attempts <= scenario.failures
+          ? makeFailedHandle(`fatal: Unable to create '/repo/.git/${scenario.failure}`)
+          : makeSuccessfulHandle("done");
+      }),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provide(layerServerConfig),
+    );
+    const command = yield* driver
+      .execute({
+        operation: "LogicalCommitWorkflow.git",
+        cwd: "/repo",
+        args: ["read-tree", "HEAD"],
+      })
+      .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+    assert.equal(attempts, 1);
+    for (const [index, delay] of [150, 300, 600, 1200].entries()) {
+      yield* TestClock.adjust(`${delay - 1} millis`);
+      assert.equal(attempts, Math.min(index + 1, scenario.attempts));
+      yield* TestClock.adjust("1 millis");
+      assert.equal(attempts, Math.min(index + 2, scenario.attempts));
+    }
+    const result = yield* Fiber.join(command);
+    assert.equal(Exit.isSuccess(result), scenario.failures < scenario.attempts);
+    if (Exit.isFailure(result)) {
+      assert.isTrue(isGitCommandError(Cause.squash(result.cause)));
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("runs background Git in its own lane so user commands never queue behind it", () =>
   Effect.gen(function* () {
@@ -9644,6 +9689,37 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.include(status, "?? b.txt");
           assert.notInclude(status, "a.txt");
         }),
+    );
+
+    it.effect("retries a selected-file commit when another process releases the index lock", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* writeTextFile(cwd, "a.txt", "a\n");
+        yield* writeTextFile(cwd, "staged.txt", "staged\n");
+        yield* git(cwd, ["add", "staged.txt"]);
+        const lockPath = (yield* Path.Path).join(cwd, ".git", "index.lock");
+        yield* (yield* FileSystem.FileSystem).writeFileString(lockPath, "");
+        const failed = yield* Deferred.make<void>();
+        const { driver, failures } = yield* makeDriverReleasingLock(
+          (args) => args.includes("reset"),
+          lockPath,
+          Deferred.succeed(failed, undefined).pipe(Effect.asVoid),
+        );
+
+        const commit = yield* driver
+          .commit(cwd, "Add a", "", { stage: { filePaths: ["a.txt"] } })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(failed);
+        yield* TestClock.adjust("150 millis");
+        yield* Fiber.join(commit);
+
+        assert.equal(yield* Ref.get(failures), 1);
+        assert.notEqual(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+        assert.equal(yield* git(cwd, ["show", "--format=", "--name-only", "HEAD"]), "a.txt");
+        assert.equal(NodeFS.readFileSync(NodePath.join(cwd, "staged.txt"), "utf8"), "staged\n");
+      }),
     );
 
     it.effect.each([

@@ -42,6 +42,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { retryOnIndexLock } from "./GitIndexLockRetry.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
@@ -539,6 +540,7 @@ export const make = Effect.gen(function* () {
     const includeBranchChanges = wantsBranchChanges(cwd);
     const read = (includeBranchChanges: boolean) =>
       workflow.localStatus({ cwd }, { includeBranchChanges }).pipe(
+        retryOnIndexLock,
         Effect.catchIf(
           (error) => error._tag === "GitCommandError" && error.reason === "index_locked",
           () =>
