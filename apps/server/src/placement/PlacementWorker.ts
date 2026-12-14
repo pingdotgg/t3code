@@ -87,6 +87,12 @@ const recoveryOf = (thread: OrchestrationV2ThreadShell) => {
 const sweepArmed = (recovery: { readonly requestId?: string | undefined }) =>
   recovery.requestId?.startsWith("limit-arm:") === true;
 
+/** A same-account restart is limit recovery's to make: it resumes the run, or a person chose not to. */
+const recoveryOwnsResume = (thread: OrchestrationV2ThreadShell) => {
+  const recovery = recoveryOf(thread);
+  return recovery !== null && (recovery.autoResume || !sweepArmed(recovery));
+};
+
 interface Move {
   readonly runId: RunId;
   readonly from: ModelSelection;
@@ -268,6 +274,17 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         yield* engine.autoArmLimitRecovery({ commandId, threadId: thread.id, limitRecovery });
       } else if (recovery.snooze === true && !recovery.autoResume && sweepArmed(recovery)) {
         // With auto-resume off, the recovery sweep armed a snooze that never resumes.
+        // Stop keeps that record, so re-read for a Stop or a choice made since the snapshot.
+        const fresh = (yield* projections.getShellSnapshot({ location: "active" })).threads.find(
+          (candidate) => candidate.id === thread.id,
+        );
+        if (
+          fresh === undefined ||
+          fresh.latestRunStopRequested === true ||
+          recoveryOf(fresh)?.requestId !== recovery.requestId
+        ) {
+          return;
+        }
         yield* threads.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make(`placement-${commandId}`),
@@ -666,15 +683,8 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     }
     if (outcome.type === "waiting_for_reset") yield* waitForReset(thread, settings, nowMs);
     if (outcome.type !== "restart") return false;
-    // Limit recovery resumes it on this account, or a person chose not to.
-    const recovery = recoveryOf(thread);
-    if (
-      sameEntry(outcome.to, thread.modelSelection) &&
-      recovery !== null &&
-      (recovery.autoResume || !sweepArmed(recovery))
-    ) {
-      return false;
-    }
+    const sameAccount = sameEntry(outcome.to, thread.modelSelection);
+    if (sameAccount && recoveryOwnsResume(thread)) return false;
     // Re-read right before dispatch: the thread may have moved on since the snapshot.
     const fresh = (yield* projections.getShellSnapshot({ location: "active" })).threads.find(
       (candidate) => candidate.id === thread.id,
@@ -685,6 +695,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       fresh.latestRunId !== thread.latestRunId ||
       !sameEntry(fresh.modelSelection, thread.modelSelection) ||
       placementProfileOfTags(fresh.tags) !== profileId ||
+      (sameAccount && recoveryOwnsResume(fresh)) ||
       (yield* restartRefusalReason(fresh, nowMs)) !== null
     ) {
       return false;
