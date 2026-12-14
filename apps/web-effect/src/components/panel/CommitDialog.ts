@@ -313,6 +313,7 @@ export const CommitDialog = CommitDialogDef.make({
                 Textarea(h, { size: "sm" })
                   .attr("aria-label", m(msg("Commit message")))
                   .attr("placeholder", m(msg("Leave empty to auto-generate")))
+                  .attr("dir", "auto")
                   .value(model.message)
                   .on("input", ({ value }) => CommitDialogMessage.UpdatedMessage({ value }))
                   .on("keydown", ({ key, meta, ctrl, repeat, composing }) =>
