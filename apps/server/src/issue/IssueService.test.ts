@@ -376,6 +376,38 @@ describe("IssueService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("resolves a self-hosted GitLab issue URL when the SSH remote host differs", () =>
+    Effect.gen(function* () {
+      const remoteUrl = "ssh://git@ssh.gitlab.example.com:2222/group/subgroup/project.git";
+      const base = project({ id: "gl" });
+      const service = yield* makeService({
+        projects: [
+          {
+            ...base,
+            repositoryIdentity: {
+              canonicalKey: normalizeGitRemoteUrl(remoteUrl),
+              locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl },
+              provider: SourceControlProviderKind.make("gitlab"),
+              displayName: "group/subgroup/project",
+            },
+          },
+        ],
+        trackers: [fakeTracker({ kind: IssueTrackerKind.make("gitlab") })],
+      });
+      expect(
+        yield* service.resolveUrl(
+          "https://gitlab.example.com/group/subgroup/project/-/work_items/320",
+          "gl" as ProjectId,
+        ),
+      ).toMatchObject({
+        projectId: "gl",
+        scope: "group/subgroup/project",
+        key: "320",
+        writable: true,
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
       let reads = 0;
