@@ -376,8 +376,15 @@ function symbolCode(pairs: ReadonlyArray<Word>): string | undefined {
   const pieces = parsePieces(pairs);
   const doubleDash = (i: number) => pieces[i]?.text === "-" && pieces[i + 1]?.text === "-";
   const openDashes = pieces.length - 1 - pieces.findLastIndex((piece) => piece.text !== "-");
-  // A span can stop inside a flag ("build dash dash" before "watch"). Those dashes stay as spoken.
-  if (openDashes > 0 && openDashes < pieces.length && pieces.some((_, i) => doubleDash(i))) {
+  // A span can stop inside a flag ("build dash dash" before "watch"). Those dashes stay as spoken,
+  // but a one-letter head is a decrement like `i--`.
+  const decrement = pieces.length - openDashes === 1 && byteLength(pieces[0]!.text) === 1;
+  if (
+    openDashes > 0 &&
+    openDashes < pieces.length &&
+    !decrement &&
+    pieces.some((_, i) => doubleDash(i))
+  ) {
     const head = symbolCode(pairs.slice(0, -openDashes));
     return head && [head, ...pairs.slice(-openDashes).map((word) => word.raw)].join(" ");
   }
@@ -437,11 +444,13 @@ function symbolCode(pairs: ReadonlyArray<Word>): string | undefined {
   const splitsFlags =
     openDashes === 0 &&
     !pieces.some((piece, i) => piece.text === "_" && pieces[i + 1]?.text === "_");
+  let dashRun = 0;
   const joined = pieces
     .map((piece, i) => {
+      dashRun = piece.text === "-" ? dashRun + 1 : 0;
       const prev = pieces[i - 1]?.text;
       const startsFlag =
-        doubleDash(i) && prev !== undefined && prev !== "=" && (prev !== "-" || doubleDash(i - 2));
+        dashRun % 2 === 1 && doubleDash(i) && prev !== undefined && (dashRun > 1 || prev !== "=");
       return splitsFlags && startsFlag ? ` ${piece.cased}` : piece.cased;
     })
     .join("");
