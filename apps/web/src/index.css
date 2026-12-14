@@ -676,6 +676,34 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   will-change: var(--visible-animation-will-change, auto);
 }
 
+@keyframes minimap-wave {
+  to {
+    transform: translateY(-96px);
+  }
+}
+
+/* A single moving layer extends the stationary marks through a striped mask. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:is([data-music-playing], :has([data-audible], audio:playing:not(:muted, :buffering)))
+    [data-persistent-gutter="true"]:not(:hover, :focus-within)
+    .minimap-wave {
+    mask-image: linear-gradient(black 2px, transparent 2px);
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 -96px;
+      background:
+        radial-gradient(ellipse 6px 14px at left 16px, currentColor 95%, transparent),
+        radial-gradient(ellipse 12px 20px at left 48px, currentColor 95%, transparent),
+        radial-gradient(ellipse 4px 10px at left 80px, currentColor 95%, transparent);
+      background-size: 100% 96px;
+      color: color-mix(in oklab, var(--muted-foreground) 25%, transparent);
+      animation: minimap-wave 1.2s steps(12) infinite;
+      animation-play-state: var(--visible-animation-state, paused);
+    }
+  }
+}
+
 @keyframes live-activity-focus {
   from {
     transform: translateX(0);

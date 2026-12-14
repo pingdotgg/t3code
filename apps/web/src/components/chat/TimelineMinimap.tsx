@@ -8,13 +8,14 @@ import {
   resolveTimelineMinimapIndexFromPointer,
   resolveTimelineMinimapMarkCount,
   resolveTimelineMinimapMarkIndex,
-  resolveTimelineMinimapNavigationInteractive,
   resolveTimelineMinimapTopPercent,
   TIMELINE_MINIMAP_MIN_ITEMS,
 } from "./MessagesTimeline.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 // A release outside the window can skip `mouseup`, so the next button-free
 // `mousemove` also counts.
@@ -37,14 +38,14 @@ function onMouseButtonsReleased(target: HTMLElement, onRelease: () => void): () 
 export function TimelineMinimap({
   ref,
   hasPersistentGutter,
-  hitStrip: { left: hitStripLeft, width: hitStripWidth },
+  gutter,
   items,
   stripMap,
   onWheel,
   onSelect,
 }: {
   hasPersistentGutter: boolean;
-  hitStrip: { left: number; width: number };
+  gutter: number;
   ref: Ref<{ setCurrentIndex(index: number | null): void; setAtEnd(atEnd: boolean): void }>;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
@@ -80,8 +81,7 @@ export function TimelineMinimap({
   const activeItem = resolveTimelineMinimapPreview(
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
   );
-  const navigationInteractive =
-    resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;
+  const navigationInteractive = hasPersistentGutter && !passThrough;
   const activeTopPercent =
     resolvedActiveIndex === null
       ? 0
@@ -134,20 +134,33 @@ export function TimelineMinimap({
   return (
     <div
       className={cn(
-        "group/minimap pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40 w-18",
+        "group/minimap pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40",
         hasPersistentGutter
           ? "opacity-100"
           : "hidden opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 [@media(pointer:fine)]:block",
       )}
       data-testid="timeline-minimap"
+      style={{ width: gutter }}
       data-persistent-gutter={hasPersistentGutter ? "true" : "false"}
       ref={wheelTargetRef}
     >
-      <div className="relative h-full w-full select-none">
+      <div
+        className={cn(
+          "grid h-full w-full items-center select-none",
+          hasPersistentGutter && "grid-cols-[minmax(0,max-content)_minmax(1.5rem,1fr)]",
+        )}
+        ref={observeVisibleAnimation}
+      >
+        {hasPersistentGutter ? (
+          <div
+            className={cn("pl-(--workspace-gutter-start)", COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS)}
+          />
+        ) : null}
         <div
           className={cn(
-            "absolute top-1/2 -translate-y-1/2",
-            hitStripWidth > 0 && !passThrough ? "pointer-events-auto" : "pointer-events-none",
+            "relative w-full",
+            hasPersistentGutter ? "max-w-10" : "max-w-2",
+            gutter > 0 && !passThrough ? "pointer-events-auto" : "pointer-events-none",
           )}
           ref={railRef}
           onMouseDown={(event) => {
@@ -162,11 +175,7 @@ export function TimelineMinimap({
             setPassThrough(true);
             onMouseButtonsReleased(event.currentTarget, () => setPassThrough(false));
           }}
-          style={{
-            height: resolveTimelineMinimapHeightStyle(items.length),
-            left: hitStripLeft,
-            width: hitStripWidth,
-          }}
+          style={{ height: resolveTimelineMinimapHeightStyle(items.length) }}
         >
           <TimelineMinimapNavigationButton
             direction="previous"
@@ -225,6 +234,13 @@ export function TimelineMinimap({
             onMouseDown={(event) => event.preventDefault()}
             type="button"
           >
+            {hasPersistentGutter && railHeight > 0 ? (
+              <span
+                aria-hidden="true"
+                className="minimap-wave pointer-events-none absolute -inset-y-px left-2 w-3 overflow-hidden"
+                style={{ maskSize: `100% ${railHeight / (markCount - 1)}px` }}
+              />
+            ) : null}
             {marks.map((markItems, index) => {
               const top = `${resolveTimelineMinimapTopPercent(index, markCount)}%`;
               const activeDistance =

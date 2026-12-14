@@ -1236,6 +1236,7 @@ function RightPanelTab(
   return (
     <div
       data-active-tab={props.active}
+      data-audible={audio === "audible" || undefined}
       data-selected-tab={props.selected || undefined}
       onClick={(event) => {
         if (event.target === event.currentTarget) onActivate(surface, event.shiftKey);
