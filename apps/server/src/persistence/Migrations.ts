@@ -155,6 +155,7 @@ import Migration0136 from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts"
 import Migration0137 from "./Migrations/137_EffectClaimIndex.ts";
 import Migration0138 from "./Migrations/138_HistoryBlocks.ts";
 import Migration0139 from "./Migrations/139_HistoryNodes.ts";
+import Migration0140 from "./Migrations/140_HistoryItems.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -297,6 +298,7 @@ const migrationEntries = [
   [137, "EffectClaimIndex", Migration0137],
   [138, "HistoryBlocks", Migration0138],
   [139, "HistoryNodes", Migration0139],
+  [140, "HistoryItems", Migration0140],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
