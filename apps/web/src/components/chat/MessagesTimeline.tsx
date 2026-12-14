@@ -878,6 +878,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   if (nextOpening !== listOpening) setListOpening(nextOpening);
   const listOpenedOn = nextOpening.mounted ? nextOpening.identity : null;
   const viewportRef = useRef<TimelineViewport | null>(null);
+  // The list can attach twice on a cold open; a restore holding the first viewport would
+  // release follow where nothing listens.
+  const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const restoreReady = restoringThreadPosition && rows.length > 0;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
@@ -889,7 +892,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores LegendList's scroll position for the shown thread before paint, after the list's own layout
   useLayoutEffect(() => {
     const list = listRef.current;
-    const viewport = viewportRef.current;
+    const viewport = attachedViewport;
     if (!restoreReady || !list || !viewport) return;
     return startTimelinePositionRestore({
       list,
@@ -906,6 +909,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   }, [
     anchorLastUserMessage,
+    attachedViewport,
     citationRequest,
     findOpenAtOpening,
     listIdentityKey,
@@ -914,7 +918,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rememberedPosition,
     reportLeftEnd,
     restoreReady,
-    viewportRef,
   ]);
 
   const [timelineViewportElement, setTimelineViewportElement] = useState<HTMLDivElement | null>(
@@ -1605,6 +1608,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         })
       : null;
     viewportRef.current = viewport;
+    setAttachedViewport(viewport);
     const stopPreservingReadingPosition = scrollNode
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
@@ -1655,6 +1659,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       detachViewport?.();
       viewport?.dispose();
       if (viewportRef.current === viewport) viewportRef.current = null;
+      setAttachedViewport((current) => (current === viewport ? null : current));
       if (minimapRefreshFrameRef.current !== null) {
         cancelAnimationFrame(minimapRefreshFrameRef.current);
         minimapRefreshFrameRef.current = null;
