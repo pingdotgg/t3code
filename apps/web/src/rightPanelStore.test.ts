@@ -441,11 +441,15 @@ describe("rightPanelStore", () => {
   });
 
   // regression: #56014 a starting subagent switched an active side chat to the Subagents tab
-  it("keeps an active side chat in front when subagents are offered proactively", () => {
+  it.each([
+    { name: "subagents", request: { kind: "subagents", key: "c1" } as const },
+    { name: "turn diffs", request: completedDiff },
+    { name: "linked pull requests", request: linkedPullRequest },
+  ])("keeps an active side chat in front when $name are offered proactively", ({ request }) => {
     const store = useRightPanelStore.getState();
     store.openThread(refA, ThreadId.make("side"));
     const revisionAtTurnStart = store.getUserActionRevision(refA);
-    store.openProactive(refA, { kind: "subagents", key: "c1" }, revisionAtTurnStart);
+    expect(store.openProactive(refA, request, revisionAtTurnStart)).toBe(true);
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
       "thread:side",
     );

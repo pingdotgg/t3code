@@ -1053,8 +1053,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         let opened = false;
         set((state) => {
           const threadKey = scopedThreadKey(ref);
+          const current = selectThreadRightPanelState(state.byThreadKey, ref);
+          // Activating would unmount a side thread's composer mid-keystroke, so the tab joins behind it.
+          const activate =
+            (request.kind === "subagents" && request.activeThreadYields === true) ||
+            !current.isOpen ||
+            current.surfaces.find((entry) => entry.id === current.activeSurfaceId)?.kind !==
+              "thread";
           if (request.kind === "diff") {
-            const current = selectThreadRightPanelState(state.byThreadKey, ref);
             if (current.proactiveDiffTurnId === request.turnId) return state;
             const activePanel = selectActiveRightPanel(state.byThreadKey, ref);
             const pullRequestActive =
@@ -1066,12 +1072,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               !pullRequestActive;
             // Record the offer even when refused, so a revisit does not retry this turn.
             return automaticUpdate(state, threadKey, (thread) => ({
-              ...(opened ? upsertSurface(thread, singletonSurface("diff")) : thread),
+              ...(opened ? upsertSurface(thread, singletonSurface("diff"), activate) : thread),
               proactiveDiffTurnId: request.turnId,
             }));
           }
           if (request.kind === "subagents") {
-            const current = selectThreadRightPanelState(state.byThreadKey, ref);
             if (subagentsKeyAlreadySeen(current.proactiveSubagentsKey, request.key)) {
               // Keep a seen child's new aliases, so it stays seen once its older records drop out.
               const merged = mergeSubagentsKeys(current.proactiveSubagentsKey, request.key);
@@ -1088,19 +1093,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             opened =
               (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
                 expectedUserActionRevision && !alreadyInSurfaces;
-            // Activating would unmount a side thread's composer mid-keystroke, so the tab joins behind it.
-            const activate =
-              request.activeThreadYields === true ||
-              !current.isOpen ||
-              current.surfaces.find((entry) => entry.id === current.activeSurfaceId)?.kind !==
-                "thread";
             // Record the union of offered ids even when refused, so an omitted child shrinking the key does not reopen.
             return automaticUpdate(state, threadKey, (thread) => ({
               ...(opened ? upsertSurface(thread, singletonSurface("subagents"), activate) : thread),
               proactiveSubagentsKey: mergeSubagentsKeys(thread.proactiveSubagentsKey, request.key),
             }));
           }
-          const current = selectThreadRightPanelState(state.byThreadKey, ref);
           const offerKey =
             request.kind === "pull-requests" ? (request.key ?? request.id) : request.id;
           if (!activateExisting && current.proactivePullRequestsKey === offerKey) return state;
@@ -1112,7 +1110,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             request.kind === "pull-requests" ? { id: request.id, kind: request.kind } : request;
           // Record the offer even when refused, so a revisit does not reopen a closed tab.
           return automaticUpdate(state, threadKey, (thread) => ({
-            ...(opened ? upsertSurface(thread, surface) : thread),
+            ...(opened ? upsertSurface(thread, surface, activate) : thread),
             proactivePullRequestsKey: offerKey,
           }));
         });
