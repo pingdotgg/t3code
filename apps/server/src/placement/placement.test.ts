@@ -316,6 +316,7 @@ const harness = (input: {
     const dispatched: Array<Record<string, unknown> & { readonly type: string }> = [];
     const parentNotices: Array<Record<string, unknown>> = [];
     const recovered: Array<string> = [];
+    const arms: Array<Record<string, unknown>> = [];
     let readingRequests = 0;
     const state = {
       thread: input.thread,
@@ -399,6 +400,14 @@ const harness = (input: {
           Effect.sync(() => {
             recovered.push(threadId);
           }),
+        autoArmLimitRecovery: (arm: { readonly limitRecovery: Record<string, unknown> }) =>
+          Effect.sync(() => {
+            arms.push(arm.limitRecovery);
+            state.thread = {
+              ...state.thread,
+              limitRecovery: arm.limitRecovery,
+            } as unknown as OrchestrationV2ThreadShell;
+          }),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
     );
     const book = makePlacementBook();
@@ -412,6 +421,7 @@ const harness = (input: {
       dispatched,
       parentNotices,
       recovered,
+      arms,
       state,
       readingRequests: () => readingRequests,
     };
@@ -815,6 +825,75 @@ describe("local placement worker", () => {
         expectedLatestRunId: "run-active",
       });
     }),
+  );
+
+  it.effect("leaves a top-level run's wait for a near reset to limit recovery", () =>
+    Effect.gen(function* () {
+      const failedAt = 1_000_000;
+      const resetAt = DateTime.formatIso(DateTime.makeUnsafe(failedAt + 10 * 60_000));
+      let now = failedAt + 1_000;
+      const { worker, dispatched, arms } = yield* harness({
+        thread: profileThread({
+          status: "failed",
+          activityRunStatus: undefined,
+          activeRunId: null,
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: resetAt,
+          latestRunCompletedAt: DateTime.makeUnsafe(failedAt),
+        }),
+        settings: codingSettings(),
+        nowMs: () => now,
+      });
+      yield* worker.sweep();
+      now = failedAt + 11 * 60_000;
+      yield* worker.sweep();
+      expect(arms).toEqual([{ runId: "run-active", resetAt, autoResume: true, snooze: false }]);
+      expect(dispatched).toHaveLength(0);
+    }),
+  );
+
+  it.effect.each([
+    { stopped: false, resumes: true },
+    { stopped: true, resumes: false },
+  ])(
+    "turns the recovery sweep's snooze for a near reset into a resume: $resumes",
+    ({ stopped, resumes }) =>
+      Effect.gen(function* () {
+        const failedAt = 1_000_000;
+        const resetAt = DateTime.formatIso(DateTime.makeUnsafe(failedAt + 10 * 60_000));
+        const { worker, dispatched, arms } = yield* harness({
+          thread: profileThread({
+            status: "failed",
+            activityRunStatus: undefined,
+            activeRunId: null,
+            lastErrorClass: "usage_limit",
+            usageLimitResetAt: resetAt,
+            latestRunCompletedAt: DateTime.makeUnsafe(failedAt),
+            latestRunStopRequested: stopped,
+            limitRecovery: {
+              runId: "run-active",
+              resetAt,
+              autoResume: false,
+              snooze: true,
+              requestId: "limit-arm:thr-q",
+            },
+          }),
+          settings: { ...codingSettings(), snoozeLimitedThreads: true },
+          nowMs: () => failedAt + 1_000,
+        });
+        yield* worker.sweep();
+        expect(arms).toHaveLength(0);
+        expect(dispatched).toEqual(
+          resumes
+            ? [
+                expect.objectContaining({
+                  type: "thread.metadata.update",
+                  limitRecovery: { runId: "run-active", resetAt, autoResume: true },
+                }),
+              ]
+            : [],
+        );
+      }),
   );
 
   it.effect("asks for a usage reading while it holds a refusal a reading could end", () =>
@@ -1295,6 +1374,53 @@ describe("delegate auto-restart", () => {
         yield* worker.sweep();
         expect(dispatched).toHaveLength(1);
       }),
+  );
+
+  it.effect(
+    "leaves a delegate's resume on its own account after a near reset to limit recovery",
+    () =>
+      Effect.gen(function* () {
+        const resetAt = DateTime.formatIso(DateTime.makeUnsafe(failedAt + 10 * 60_000));
+        let now = failedAt + 1_000;
+        const { worker, dispatched, arms } = yield* harness({
+          thread: delegate({
+            lastErrorClass: "usage_limit",
+            lastError: null,
+            usageLimitResetAt: resetAt,
+          }),
+          settings: codingSettings(),
+          nowMs: () => now,
+        });
+        yield* worker.sweep();
+        expect(arms).toEqual([{ runId: "run-fail-1", resetAt, autoResume: true, snooze: false }]);
+        now = failedAt + 11 * 60_000;
+        yield* worker.sweep();
+        expect(dispatched).toHaveLength(0);
+      }),
+  );
+
+  it.effect("does not restart a delegate on its account after a person cancelled its resume", () =>
+    Effect.gen(function* () {
+      const resetAt = DateTime.formatIso(DateTime.makeUnsafe(failedAt + 10 * 60_000));
+      const { worker, dispatched } = yield* harness({
+        thread: delegate({
+          lastErrorClass: "usage_limit",
+          lastError: null,
+          usageLimitResetAt: resetAt,
+          limitRecovery: {
+            runId: "run-fail-1",
+            resetAt,
+            autoResume: false,
+            snooze: false,
+            requestId: "cancel-resume",
+          },
+        }),
+        settings: codingSettings(),
+        nowMs: () => failedAt + 11 * 60_000,
+      });
+      yield* worker.sweep();
+      expect(dispatched).toHaveLength(0);
+    }),
   );
 
   it.effect("hands a delegate's usage limit to its parent when no other account takes it", () =>

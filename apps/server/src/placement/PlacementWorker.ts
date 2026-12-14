@@ -39,6 +39,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { queuedRunsInDeliveryOrder } from "../orchestration-v2/QueuedRunOrder.ts";
+import { limitRecoveryCommand } from "../orchestration-v2/usageLimitRecovery.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -71,6 +72,26 @@ const encodeSettingsFingerprint = (value: unknown) => JSON.stringify(value);
 /** A usage-limit failure this recent is moved; older ones are left to limit recovery. */
 const LIMIT_FAILURE_WINDOW_MS = 10 * 60_000;
 const MAX_CAPACITY_WAIT_MS = 5 * 60 * 60_000;
+
+/** The limit-recovery choice for this failed run's reset, if one was made. */
+const recoveryOf = (thread: OrchestrationV2ThreadShell) => {
+  const recovery = thread.limitRecovery;
+  return recovery != null &&
+    recovery.runId === thread.latestRunId &&
+    recovery.resetAt === thread.usageLimitResetAt
+    ? recovery
+    : null;
+};
+
+/** Armed by a recovery sweep (`limitRecoveryCommand`), not by a person or Stop. */
+const sweepArmed = (recovery: { readonly requestId?: string | undefined }) =>
+  recovery.requestId?.startsWith("limit-arm:") === true;
+
+/** A same-account restart is limit recovery's to make: it resumes the run, or a person chose not to. */
+const recoveryOwnsResume = (thread: OrchestrationV2ThreadShell) => {
+  const recovery = recoveryOf(thread);
+  return recovery !== null && (recovery.autoResume || !sweepArmed(recovery));
+};
 
 interface Move {
   readonly runId: RunId;
@@ -231,6 +252,52 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           Effect.logWarning("placement.move-notice-failed", { threadId: thread.id, cause }),
         ),
       );
+  });
+
+  // Limit recovery owns the wait: it resumes at the reset, shows the wait, and Stop disarms it.
+  const waitForReset = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    settings: ServerSettingsData,
+    nowMs: number,
+  ) {
+    const recovery = recoveryOf(thread);
+    const command = limitRecoveryCommand(
+      { ...thread, limitRecovery: null },
+      true,
+      nowMs,
+      settings.snoozeLimitedThreads,
+    );
+    if (command?.type !== "thread.metadata.update" || command.limitRecovery == null) return;
+    const { commandId, limitRecovery } = command;
+    const armed = Effect.gen(function* () {
+      if (recovery === null) {
+        yield* engine.autoArmLimitRecovery({ commandId, threadId: thread.id, limitRecovery });
+      } else if (recovery.snooze === true && !recovery.autoResume && sweepArmed(recovery)) {
+        // With auto-resume off, the recovery sweep armed a snooze that never resumes.
+        // Stop keeps that record, so re-read for a Stop or a choice made since the snapshot.
+        const fresh = (yield* projections.getShellSnapshot({ location: "active" })).threads.find(
+          (candidate) => candidate.id === thread.id,
+        );
+        if (
+          fresh === undefined ||
+          fresh.latestRunStopRequested === true ||
+          recoveryOf(fresh)?.requestId !== recovery.requestId
+        ) {
+          return;
+        }
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`placement-${commandId}`),
+          threadId: thread.id,
+          limitRecovery: { runId: recovery.runId, resetAt: recovery.resetAt, autoResume: true },
+        });
+      }
+    });
+    yield* armed.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement.limit-arm-failed", { threadId: thread.id, cause }),
+      ),
+    );
   });
 
   const restartRefusalReason = Effect.fnUntraced(function* (
@@ -614,7 +681,10 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       });
       return false;
     }
+    if (outcome.type === "waiting_for_reset") yield* waitForReset(thread, settings, nowMs);
     if (outcome.type !== "restart") return false;
+    const sameAccount = sameEntry(outcome.to, thread.modelSelection);
+    if (sameAccount && recoveryOwnsResume(thread)) return false;
     // Re-read right before dispatch: the thread may have moved on since the snapshot.
     const fresh = (yield* projections.getShellSnapshot({ location: "active" })).threads.find(
       (candidate) => candidate.id === thread.id,
@@ -625,6 +695,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       fresh.latestRunId !== thread.latestRunId ||
       !sameEntry(fresh.modelSelection, thread.modelSelection) ||
       placementProfileOfTags(fresh.tags) !== profileId ||
+      (sameAccount && recoveryOwnsResume(fresh)) ||
       (yield* restartRefusalReason(fresh, nowMs)) !== null
     ) {
       return false;
@@ -837,10 +908,6 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         !isLive(thread) &&
         thread.status === "failed" &&
         thread.lastErrorClass === "usage_limit" &&
-        thread.latestRunId !== null &&
-        thread.pendingRuntimeRequest === null &&
-        thread.settledOverride !== "settled" &&
-        (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs) &&
         currentTarget !== undefined &&
         currentTarget.state !== "disabled" &&
         currentTarget.state !== "unavailable" &&
@@ -852,37 +919,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           resetAtMs: Date.parse(thread.usageLimitResetAt ?? ""),
         })
       ) {
-        const resetAtMs = Date.parse(thread.usageLimitResetAt ?? "");
-        if (nowMs < resetAtMs || nowMs - resetAtMs > LIMIT_FAILURE_WINDOW_MS) continue;
-        if (
-          !placementAcceptsNewWork(currentTarget) ||
-          placementLimitedUntil(book, thread.modelSelection, nowMs) !== null
-        ) {
-          continue;
-        }
-        const failureKey = `${thread.id}:${thread.latestRunId}`;
-        if (handledFailures.has(failureKey)) continue;
-        handledFailures.add(failureKey);
-        yield* threads
-          .dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make(`placement-resume:${failureKey}`),
-            messageId: MessageId.make(`placement-resume:${failureKey}`),
-            threadId: thread.id,
-            expectedLatestRunId: thread.latestRunId,
-            usageLimitContinuationOfRunId: thread.latestRunId,
-            modelSelection: thread.modelSelection,
-            text: "Continue where you left off. Your usage limit has reset.",
-            attachments: [],
-            dispatchMode: { type: "start_immediately" },
-            createdBy: "user",
-            creationSource: "server",
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("placement.limit-resume-failed", { threadId: thread.id, cause }),
-            ),
-          );
+        yield* waitForReset(thread, settings, nowMs);
         continue;
       }
 
