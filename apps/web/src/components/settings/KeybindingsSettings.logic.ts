@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   createKeybindingShortcutMatcher,
+  ctrlShiftPunctuationKey,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
@@ -636,11 +637,11 @@ function titleCaseCommandSegment(segment: string): string {
 }
 
 function recordedLayoutShortcutKey(
-  event: Pick<KeyboardEvent, "key" | "code" | "shiftKey" | "altKey">,
+  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
   platform: string,
 ): string {
   const physicalKey = shortcutKeyFromEvent(event, platform);
-  const layoutKey = event.key.toLowerCase();
+  const layoutKey = ctrlShiftPunctuationKey(event) ?? event.key.toLowerCase();
   if (layoutKey.length !== 1 || (event.altKey && isMacPlatform(platform))) return physicalKey;
   // A non-Latin letter (Cyrillic, Greek, ...) stops matching once the user switches to a Latin layout.
   if (/^\p{L}$/u.test(layoutKey) && !/\p{Script=Latin}/u.test(layoutKey)) {
