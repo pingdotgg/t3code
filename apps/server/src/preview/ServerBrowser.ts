@@ -479,7 +479,6 @@ interface Recording {
   readonly framesInFlight: Set<Promise<void>>;
   screencastParams: Promise<void>;
   title?: string;
-  chapterStartMs: number;
   readonly checkpoints: PreviewAutomationRecordingCheckpoint[];
 }
 
@@ -2701,7 +2700,6 @@ const make = Effect.gen(function* () {
           framesInFlight,
           screencastParams: Promise.resolve(),
           ...(input?.title ? { title: input.title } : {}),
-          chapterStartMs: 0,
           checkpoints: [],
         };
         tab.recording = recording;
@@ -2790,8 +2788,7 @@ const make = Effect.gen(function* () {
       const elapsedMs = await recording.encoder
         .evaluate(() => (globalThis as unknown as EncoderWindow).__t3Recorder.elapsedMs())
         .catch(() => fallbackElapsed);
-      const safeElapsedMs = Math.max(recording.chapterStartMs, Math.round(elapsedMs));
-      const offsetMs = recording.chapterStartMs;
+      const offsetMs = Math.max(recording.checkpoints.at(-1)?.offsetMs ?? 0, Math.round(elapsedMs));
       const status = input.status ?? "passed";
       const checkpoint: PreviewAutomationRecordingCheckpoint = {
         title: input.title,
@@ -2800,7 +2797,6 @@ const make = Effect.gen(function* () {
         ...(input.detail ? { detail: input.detail } : {}),
       };
       recording.checkpoints.push(checkpoint);
-      recording.chapterStartMs = safeElapsedMs;
       return {
         tabId: tab.tabId,
         title: checkpoint.title,

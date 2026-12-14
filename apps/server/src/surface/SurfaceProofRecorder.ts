@@ -101,7 +101,6 @@ interface ActiveSession {
   title?: string;
   width?: number;
   height?: number;
-  chapterStartMs: number;
   readonly checkpoints: RecordingProofCheckpoint[];
   readonly frames: CapturedFrame[];
   totalTempBytes: number;
@@ -412,7 +411,6 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
           tempDir,
           captureLock: Semaphore.makeUnsafe(1),
           ...(input.title ? { title: input.title } : {}),
-          chapterStartMs: 0,
           checkpoints: [],
           frames: [],
           totalTempBytes: 0,
@@ -579,11 +577,10 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
     if (session.captureNow && !session.captureHalted) {
       yield* session.captureNow().pipe(Effect.ignore);
     }
-    const elapsedMs = Math.max(
-      session.chapterStartMs,
+    const offsetMs = Math.max(
+      session.checkpoints.at(-1)?.offsetMs ?? 0,
       Math.round(performance.now() - session.startedAtMs),
     );
-    const offsetMs = session.chapterStartMs;
     const status = input.status ?? "passed";
     const entry: RecordingProofCheckpoint = {
       title: input.title,
@@ -592,7 +589,6 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
       ...(input.detail ? { detail: input.detail } : {}),
     };
     session.checkpoints.push(entry);
-    session.chapterStartMs = elapsedMs;
     return {
       title: entry.title,
       status: entry.status,

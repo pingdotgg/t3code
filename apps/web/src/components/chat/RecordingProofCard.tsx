@@ -52,11 +52,15 @@ function buildSegments(
   if (checkpoints.length === 0) return [];
   const lastOffsetSec = (checkpoints[checkpoints.length - 1]?.offsetMs ?? 0) / 1000;
   const effectiveDuration = Math.max(totalDurationSec, lastOffsetSec + 1, 1);
+  // Each checkpoint's chapter is the stretch leading up to it; the last one runs to the end.
   return checkpoints.map((checkpoint, index) => {
-    const startSec = Math.min(effectiveDuration, Math.max(0, checkpoint.offsetMs / 1000));
+    const startSec =
+      index === 0
+        ? 0
+        : Math.min(effectiveDuration, Math.max(0, checkpoints[index - 1]!.offsetMs / 1000));
     const nextStartSec =
       index + 1 < checkpoints.length
-        ? Math.min(effectiveDuration, Math.max(startSec, checkpoints[index + 1]!.offsetMs / 1000))
+        ? Math.min(effectiveDuration, Math.max(startSec, checkpoint.offsetMs / 1000))
         : effectiveDuration;
     const span = Math.max(0.25, nextStartSec - startSec);
     return {
@@ -238,7 +242,7 @@ function RecordingProofCheckpointList(props: {
                   </span>
                 ) : null}
                 <span className="font-mono text-2xs tabular-nums text-muted-foreground">
-                  {formatRecordingProofDuration(segment.startSec)}
+                  {formatRecordingProofDuration(segment.checkpoint.offsetMs / 1000)}
                 </span>
               </span>
             </span>
@@ -594,8 +598,9 @@ function RecordingProofExpandedBody(props: {
 }) {
   const gt = useGT();
   const { recordingProof, title } = props;
-  const firstFailed = recordingProof.checkpoints.find((cp) => cp.status === "failed");
-  const defaultTimeSec = firstFailed ? firstFailed.offsetMs / 1000 : 0;
+  const firstFailedIndex = recordingProof.checkpoints.findIndex((cp) => cp.status === "failed");
+  const defaultTimeSec =
+    firstFailedIndex > 0 ? recordingProof.checkpoints[firstFailedIndex - 1]!.offsetMs / 1000 : 0;
   const latestTimeRef = useRef(defaultTimeSec);
   const wasPlayingRef = useRef(false);
   const [handoff, setHandoff] = useState({ timeSec: defaultTimeSec, autoPlay: false });

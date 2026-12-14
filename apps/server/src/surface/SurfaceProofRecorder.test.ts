@@ -161,7 +161,7 @@ describe("SurfaceProofRecorder", () => {
             title: "Saved note",
             status: "passed",
           });
-          expect(cp.offsetMs).toBe(0);
+          expect(cp.offsetMs).toBeGreaterThanOrEqual(0);
           expect(cp.checkpointCount).toBe(1);
 
           const stopped = yield* recorder.stop({ key: `computer:${threadId}` });
