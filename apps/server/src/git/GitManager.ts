@@ -377,6 +377,11 @@ function parseRemoteNames(stdout: string): ReadonlyArray<string> {
     .filter((name) => name.length > 0);
 }
 
+// Git uses the first configured fetch URL after the last empty value, which clears the list.
+function configuredFetchUrl(urls: readonly string[]): string | null {
+  return urls[urls.lastIndexOf("") + 1]?.split("\n", 1)[0]?.trim() || null;
+}
+
 interface OpenPrInfo {
   number: number;
   title: string;
@@ -909,16 +914,21 @@ export const make = Effect.gen(function* () {
       ? yield* sourceControlProviders.get(parsed.definition.kind)
       : provider;
   });
-  // Git fetches from a remote's first URL; `config --get` returns the last of several.
   const readRemoteUrl = (cwd: string, remoteName: string) =>
     gitCore
       .execute({
         operation: "GitManager.readRemoteUrl",
         cwd,
-        args: ["config", "--get-all", `remote.${remoteName}.url`],
+        args: ["config", "-z", "--get-all", `remote.${remoteName}.url`],
         allowNonZeroExit: true,
       })
-      .pipe(Effect.map((result) => result.stdout.split("\n", 1)[0]?.trim() || null));
+      .pipe(
+        Effect.map((result) =>
+          result.stdoutTruncated
+            ? null
+            : configuredFetchUrl(result.stdout.split("\0").slice(0, -1)),
+        ),
+      );
   const changeRequestTermsFor = Effect.fn("GitManager.changeRequestTermsFor")(function* (
     cwd: string,
   ) {
@@ -2134,8 +2144,9 @@ export const make = Effect.gen(function* () {
         );
         reads.configValues.set(branchKey, { readAtMs, value: remote || null });
         for (const name of new Set([remote || "origin", "origin"])) {
-          const url = entries.find(([key]) => key === `remote.${name}.url`)?.[1]?.split("\n", 1)[0];
-          reads.remoteUrls.set(name, { readAtMs, value: url?.trim() || null });
+          const urlKey = `remote.${name}.url`;
+          const urls = entries.filter(([key]) => key === urlKey).map(([, value]) => value ?? "");
+          reads.remoteUrls.set(name, { readAtMs, value: configuredFetchUrl(urls) });
         }
       });
       return Effect.andThen(preload, resolveHostingProvider(cwd, branch)).pipe(

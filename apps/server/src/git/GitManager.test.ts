@@ -911,7 +911,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         commands.filter((args) => args.startsWith("config -z --get-regexp ")).length;
       expect(hostingConfigReads(gitCommands)).toBe(1);
       expect(count("config --get branch.feature/turn-end.remote")).toBe(0);
-      expect(count("config --get-all remote.origin.url")).toBe(0);
+      expect(count("config -z --get-all remote.origin.url")).toBe(0);
 
       // The thread's PR backfill can reach the lookup before the status refresh does.
       const backfillCommands: string[] = [];
@@ -939,7 +939,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { cwd: repoDir, branch: "feature/turn-end" },
         { freshGitState: true },
       );
-      expect(count("config --get-all remote.origin.url")).toBe(1);
+      expect(count("config -z --get-all remote.origin.url")).toBe(1);
     }),
   );
 
@@ -1547,12 +1547,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "git@github.example.com:team/repository.git",
         originDir,
       );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "fork",
-        "git@github.example.com:alice/repository.git",
-        forkDir,
-      );
+      // A local reset clears Bob's URL. Git fetches from Alice, not from the later mirror.
+      const forkUrl = "git@github.example.com:alice/repository.git";
+      yield* runGit(repoDir, [
+        "config",
+        "remote.fork.url",
+        "git@github.example.com:bob/repository.git",
+      ]);
+      for (const url of ["", forkUrl, "git@github.example.com:mirror/repository.git"]) {
+        yield* runGit(repoDir, ["config", "--add", "remote.fork.url", url]);
+      }
+      yield* runGit(repoDir, ["config", `url.${forkDir}.insteadOf`, forkUrl]);
       const output: FakeChangeRequest[] = [
         {
           number: 2,
