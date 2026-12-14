@@ -86,7 +86,7 @@ export interface ComposerScreenRecorderProps {
   /** The composer's own dictation, so the spoken words land in the draft as usual. */
   readonly dictation: {
     readonly available: boolean;
-    /** False while a dictation started by the user is running; the recorder then leaves it alone. */
+    /** False while a dictation runs; a failed one counts as idle. The recorder leaves running dictation alone. */
     readonly idle: boolean;
     readonly start: () => Promise<void>;
     /** Invalidates a start that is still preparing, such as a model status refresh. */
