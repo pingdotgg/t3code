@@ -85,6 +85,7 @@ import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
+import * as MeituanExternalStatusCache from "./persistence/MeituanExternalStatusCache.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
@@ -490,6 +491,11 @@ const layerPlatformServices = DocumentText.layer.pipe(
 
 const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
 
+const layerMeituanExternalStatusCache = MeituanExternalStatusCache.layer.pipe(
+  Layer.provide(layerPersistence),
+  Layer.provide(layerServerSettings),
+);
+
 const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer));
 
 const layerSourceControlProviderRegistry = SourceControlProviderRegistry.layer.pipe(
@@ -528,12 +534,14 @@ const layerPullRequestService = PullRequestService.layer.pipe(
   Layer.provide(PullRequestReadCache.layer),
   Layer.provide(layerSourceControlProviderRegistry),
   Layer.provide(SourceControlRateLimit.layer),
+  Layer.provide(layerMeituanExternalStatusCache),
 );
 
 // Both read the one registry, so a standalone tracker connected in Settings is the same
 // instance the listing reads through.
 const layerIssueService = Layer.merge(IssueService.layer, IssueTrackerConnections.layer).pipe(
   Layer.provide(Layer.merge(IssueTrackerRegistry.layer, IssueTrackerBindings.layer)),
+  Layer.provide(layerMeituanExternalStatusCache),
 );
 
 // One instance serves MCP link calls and refreshes snapshots on thread events.
@@ -547,6 +555,7 @@ const layerGitManager = GitManager.layer.pipe(
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(TextGeneration.layer.pipe(Layer.provide(layerSourceControlProviderRegistry))),
+  Layer.provide(layerMeituanExternalStatusCache),
 );
 
 const layerGit = Layer.empty.pipe(
@@ -566,6 +575,7 @@ const layerSourceControlRepositoryService = Layer.mergeAll(
     Layer.provide(ManagedProjectFolders.layer.pipe(Layer.provide(layerGitWorkflow))),
     Layer.provide(RuntimeLayer.layerProjectService),
     Layer.provide(layerServerSettings),
+    Layer.provide(layerMeituanExternalStatusCache),
   ),
 ).pipe(
   Layer.provideMerge(GitVcsDriver.layer),
@@ -849,7 +859,14 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerDeliveryAutomation,
   DeliverySync.layer.pipe(
     Layer.provide(layerSourceControlRepositoryService),
-    Layer.provide(McmRelease.layer.pipe(Layer.provide(ProcessRunner.layer))),
+    Layer.provide(layerPullRequestService),
+    Layer.provide(
+      McmRelease.layer.pipe(
+        Layer.provide(ProcessRunner.layer),
+        Layer.provide(layerMeituanExternalStatusCache),
+      ),
+    ),
+    Layer.provide(layerMeituanExternalStatusCache),
   ),
   WechatBridge.layer.pipe(
     Layer.provide(BotService.layer),

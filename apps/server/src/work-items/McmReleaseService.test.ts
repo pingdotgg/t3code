@@ -5,9 +5,53 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ExitCode } from "effect/process/ChildProcessSpawner";
+import { TestClock } from "effect/testing";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ProcessRunner } from "../processRunner.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
+import * as Settings from "../serverSettings.ts";
 import { layer, McmReleaseError, McmReleaseService, readMcmCoverage } from "./McmReleaseService.ts";
+
+const makeCacheHarness = (
+  respond: (input: { readonly count: number; readonly planId: string }) => unknown,
+) => {
+  const calls: ReadonlyArray<string>[] = [];
+  const sqlite = SqlitePersistence.layerMemory;
+  const settings = Settings.ServerSettingsService.layerTest({
+    meituanIntegrationEnabled: true,
+    meituanRequirementsEnabled: true,
+  });
+  const cache = MeituanExternalStatusCache.layer.pipe(
+    Layer.provide(sqlite),
+    Layer.provide(settings),
+  );
+  const testLayer = layer.pipe(
+    Layer.provide([
+      NodeServices.layer,
+      Layer.succeed(HostProcess.Environment, { PATH: "" }),
+      settings,
+      cache,
+      Layer.succeed(ProcessRunner, {
+        run: ({ args }) =>
+          Effect.sync(() => {
+            calls.push(args);
+            const payload = respond({ count: calls.length, planId: args[2] ?? "" });
+            return {
+              code: ExitCode(0),
+              stdout: typeof payload === "string" ? payload : JSON.stringify(payload),
+              stderr: "",
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            };
+          }),
+      }),
+    ]),
+  );
+  return { calls, layer: testLayer };
+};
 
 it.effect("refreshes expired MCM authentication before verifying release coverage", () =>
   Effect.gen(function* () {
@@ -16,7 +60,7 @@ it.effect("refreshes expired MCM authentication before verifying release coverag
       Layer.provide([
         NodeServices.layer,
         Layer.succeed(HostProcess.Environment, { PATH: "" }),
-        Layer.mock(ServerSettingsService)({
+        Layer.mock(Settings.ServerSettingsService)({
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
             meituanIntegrationEnabled: true,
@@ -76,7 +120,7 @@ it.effect.each([
         Layer.provide([
           NodeServices.layer,
           Layer.succeed(HostProcess.Environment, { PATH: "" }),
-          Layer.mock(ServerSettingsService)({
+          Layer.mock(Settings.ServerSettingsService)({
             getSettings: Effect.succeed({
               ...DEFAULT_SERVER_SETTINGS,
               meituanIntegrationEnabled: true,
@@ -132,3 +176,185 @@ it("requires successful operations matching the service, target and delivery PR"
   }
   expect(readMcmCoverage({ id: 123, status: 8, steps: [] }, [service])).toEqual([]);
 });
+
+it("matches branch releases and rejects non-branch or mismatched operations", () => {
+  const service = {
+    appkey: "acme.api",
+    target: "prod",
+    revision: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/22/overview",
+  };
+  const planWith = (operation: object) => ({
+    id: 123,
+    status: 8,
+    steps: [{ status: 3, stepOperation: { items: [operation] } }],
+  });
+  const covered = [{ ...service, planId: "123", completed: true }];
+  const branchOperation = {
+    appKey: service.appkey,
+    env: "prod",
+    status: "SUCCEED",
+    prList: [],
+    releaseType: "BRANCH",
+    releaseValue: "feature/login",
+    repos: "git.sankuai.com/scm/SA/Web.git",
+  };
+  expect(readMcmCoverage(planWith(branchOperation), [service])).toEqual(covered);
+  expect(
+    readMcmCoverage(planWith({ ...branchOperation, repos: "git.sankuai.com/scm/SA/Other" }), [
+      service,
+    ]),
+  ).toEqual([]);
+  expect(
+    readMcmCoverage(planWith({ ...branchOperation, releaseType: "LION", repos: "SA/Web" }), [
+      service,
+    ]),
+  ).toEqual([]);
+  expect(readMcmCoverage(planWith({ ...branchOperation, releaseValue: " " }), [service])).toEqual(
+    [],
+  );
+  expect(
+    readMcmCoverage(
+      planWith({
+        ...branchOperation,
+        prList: [{ link: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/23/overview" }],
+      }),
+      [service],
+    ),
+  ).toEqual([]);
+  expect(
+    readMcmCoverage(
+      planWith({
+        appKey: service.appkey,
+        env: "prod",
+        status: "SUCCEED",
+        prList: null,
+        repoData: {
+          repo: "scm/SA/Web",
+          releaseType: "branch",
+          value: "feature/login",
+        },
+      }),
+      [service],
+    ),
+  ).toEqual(covered);
+});
+
+it("normalizes PR URLs and matches environments directionally", () => {
+  const service = {
+    appkey: "acme.api",
+    target: "prod",
+    revision: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/22/overview",
+  };
+  const planWith = (env: string) => ({
+    id: 123,
+    status: 8,
+    steps: [
+      {
+        status: 3,
+        stepOperation: {
+          items: [
+            {
+              appKey: service.appkey,
+              env,
+              status: "SUCCEED",
+              prList: [{ link: `${service.revision}?codeArea=mcode` }],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const expectCovered = (env: string, target: string, expected: boolean) => {
+    expect(readMcmCoverage(planWith(env), [{ ...service, target }])).toEqual(
+      expected ? [{ ...service, target, planId: "123", completed: true }] : [],
+    );
+  };
+  expectCovered("prod", "prod", true);
+  for (const target of ["production", "prd", "online", "staging", "test", "dev", "PROD"]) {
+    expectCovered("prod", target, true);
+  }
+  expectCovered("production", "prod", true);
+  expectCovered("test", "prod", false);
+  expectCovered("test", "production", false);
+  expectCovered("testing", "production", false);
+  expectCovered("stage", "staging", true);
+  expectCovered("qa", "test", true);
+  expectCovered("development", "dev", true);
+  expectCovered("Custom", "custom", true);
+  expectCovered("custom", "other", false);
+});
+
+it.effect("caches terminal MCM plans across days without calling the CLI again", () => {
+  const statusByPlan: Readonly<Record<string, number>> = { "1": 8, "2": 4, "4": 7 };
+  const { calls, layer: testLayer } = makeCacheHarness(({ planId }) => ({
+    id: Number(planId),
+    status: statusByPlan[planId] ?? 1,
+    steps: [],
+  }));
+  return Effect.gen(function* () {
+    const service = yield* McmReleaseService;
+    for (const planId of ["1", "2", "4"]) {
+      expect(yield* service.read(planId, [])).toEqual([]);
+    }
+    expect(calls).toHaveLength(3);
+    yield* TestClock.adjust("10 days");
+    for (const planId of ["1", "2", "4"]) {
+      expect(yield* service.read(planId, [])).toEqual([]);
+    }
+    expect(calls).toHaveLength(3);
+  }).pipe(Effect.provide(testLayer), Effect.scoped);
+});
+
+it.effect(
+  "expires non-terminal MCM cache after 45 seconds, bypasses it on forceRefresh, and reuses the plan across services",
+  () => {
+    let status = 1;
+    const serviceSpec = {
+      appkey: "acme.api",
+      target: "prod",
+      revision: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/22/overview",
+    };
+    const { calls, layer: testLayer } = makeCacheHarness(() => ({
+      id: 123,
+      status,
+      steps: [
+        {
+          status: 3,
+          stepOperation: {
+            items: [
+              {
+                appKey: serviceSpec.appkey,
+                env: "prod",
+                status: "SUCCEED",
+                prList: [{ link: serviceSpec.revision }],
+              },
+            ],
+          },
+        },
+      ],
+    }));
+    return Effect.gen(function* () {
+      const service = yield* McmReleaseService;
+      expect(yield* service.read("123", [serviceSpec])).toEqual([]);
+      expect(calls).toHaveLength(1);
+      yield* TestClock.adjust("44 seconds");
+      expect(
+        yield* service.read("123", [{ ...serviceSpec, appkey: "acme.other", target: "test" }]),
+      ).toEqual([]);
+      expect(calls).toHaveLength(1);
+      yield* TestClock.adjust("1 second");
+      expect(yield* service.read("123", [serviceSpec])).toEqual([]);
+      expect(calls).toHaveLength(2);
+      status = 8;
+      expect(yield* service.read("123", [serviceSpec], { forceRefresh: true })).toEqual([
+        { ...serviceSpec, planId: "123", completed: true },
+      ]);
+      expect(calls).toHaveLength(3);
+      yield* TestClock.adjust("10 days");
+      expect(yield* service.read("123", [serviceSpec])).toEqual([
+        { ...serviceSpec, planId: "123", completed: true },
+      ]);
+      expect(calls).toHaveLength(3);
+    }).pipe(Effect.provide(testLayer), Effect.scoped);
+  },
+);

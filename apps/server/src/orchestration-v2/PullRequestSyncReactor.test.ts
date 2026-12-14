@@ -1364,4 +1364,50 @@ describe("PullRequestSyncReactor", () => {
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
+
+  it.effect(
+    "treats a merged Meituan pull request without mergedAt as final without re-invalidating it",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const kind = SourceControlProviderKind.make("meituan");
+        const invalidated = yield* Ref.make<ReadonlyArray<number>>([]);
+        const link = makeLink(
+          42,
+          { state: "open" },
+          {
+            host: "git.sankuai.com",
+            target: { provider: kind, origin: "https://git.sankuai.com" },
+            url: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/42/overview",
+          },
+        );
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([makeThread("one", { pullRequests: [link] })]),
+          summary: (input) =>
+            Effect.succeed(
+              makeSummary(input, {
+                provider: kind,
+                state: "merged",
+                url: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/42/overview",
+              }),
+            ),
+          invalidate: ({ reference }) =>
+            Ref.update(invalidated, (numbers) => [...numbers, reference?.number ?? -1]),
+        });
+        yield* Effect.gen(function* () {
+          const reactor = yield* startAndSweep(fixture);
+          const commands = yield* Ref.get(fixture.syncCommands);
+          assert.strictEqual(commands.length, 1);
+          assert.strictEqual(commands[0]?.snapshot.state, "merged");
+          assert.strictEqual(commands[0]?.snapshot.mergedAt, null);
+          assert.deepStrictEqual(yield* Ref.get(invalidated), []);
+          assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
+
+          yield* Ref.update(fixture.snapshots, (snapshot) => applySync(snapshot, commands));
+          yield* sweepAgain(fixture, reactor);
+          assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
+          assert.deepStrictEqual(yield* Ref.get(invalidated), []);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
 });

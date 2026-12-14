@@ -8,9 +8,15 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as Settings from "../serverSettings.ts";
+import {
+  canonicalPullRequestKeyFromUrl,
+  pullRequestUrlsMatch,
+} from "../sourceControl/threadPullRequests.ts";
 
 const Plan = Schema.Struct({
   id: Schema.Number,
@@ -26,7 +32,27 @@ const Plan = Schema.Struct({
                 appKey: Schema.String,
                 env: Schema.String,
                 status: Schema.String,
-                prList: Schema.optional(Schema.Array(Schema.Struct({ link: Schema.String }))),
+                repos: Schema.optional(Schema.NullOr(Schema.String)),
+                releaseType: Schema.optional(Schema.NullOr(Schema.String)),
+                releaseValue: Schema.optional(Schema.NullOr(Schema.String)),
+                prList: Schema.optional(
+                  Schema.NullOr(
+                    Schema.Array(
+                      Schema.Struct({
+                        link: Schema.optional(Schema.NullOr(Schema.String)),
+                      }),
+                    ),
+                  ),
+                ),
+                repoData: Schema.optional(
+                  Schema.NullOr(
+                    Schema.Struct({
+                      repo: Schema.optional(Schema.NullOr(Schema.String)),
+                      releaseType: Schema.optional(Schema.NullOr(Schema.String)),
+                      value: Schema.optional(Schema.NullOr(Schema.String)),
+                    }),
+                  ),
+                ),
               }),
             ),
           }),
@@ -38,6 +64,90 @@ const Plan = Schema.Struct({
 
 const decodePlan = Schema.decodeUnknownSync(Plan);
 const decodePlanJson = Schema.decodeEffect(Schema.fromJsonString(Plan));
+const encodePlanJson = Schema.encodeEffect(Schema.fromJsonString(Plan));
+
+type DecodedPlan = ReturnType<typeof decodePlan>;
+type PlanStepOperation = NonNullable<
+  NonNullable<DecodedPlan["steps"][number]["stepOperation"]>
+>["items"][number];
+
+const ENV_ALIASES: Readonly<Record<string, string>> = {
+  production: "prod",
+  prd: "prod",
+  online: "prod",
+  stage: "staging",
+  st: "staging",
+  testing: "test",
+  qa: "test",
+  development: "dev",
+};
+
+const ENV_RANKS: Readonly<Record<string, number>> = {
+  dev: 0,
+  test: 1,
+  staging: 2,
+  prod: 3,
+};
+
+const normalizeMcmEnv = (value: string) => {
+  const normalized = value.trim().toLowerCase();
+  return ENV_ALIASES[normalized] ?? normalized;
+};
+
+const mcmEnvMatchesTarget = (operationEnv: string, serviceTarget: string) => {
+  const actual = normalizeMcmEnv(operationEnv);
+  const expected = normalizeMcmEnv(serviceTarget);
+  if (actual === expected) return true;
+  const actualRank = ENV_RANKS[actual];
+  const expectedRank = ENV_RANKS[expected];
+  return actualRank !== undefined && expectedRank !== undefined && actualRank >= expectedRank;
+};
+
+const normalizeMcmRepository = (value: string) =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/^git\.sankuai\.com\//u, "")
+    .replace(/^scm\//u, "")
+    .replace(/\.git$/u, "")
+    .trim();
+
+const mcmOperationMatchesBranchRelease = (
+  operation: PlanStepOperation,
+  service: DeliveryScope["changedServices"][number],
+) => {
+  const releaseType = (operation.releaseType ?? operation.repoData?.releaseType ?? "")
+    .trim()
+    .toUpperCase();
+  if (releaseType !== "BRANCH") return false;
+  const releaseValue = (operation.releaseValue ?? operation.repoData?.value ?? "").trim();
+  if (releaseValue.length === 0) return false;
+  const rawRepos = operation.repos ?? operation.repoData?.repo ?? "";
+  const operationRepos = new Set(
+    rawRepos
+      .split(",")
+      .map(normalizeMcmRepository)
+      .filter((repo) => repo.length > 0),
+  );
+  const serviceRepository = canonicalPullRequestKeyFromUrl(service.revision)?.repository;
+  const normalizedServiceRepository =
+    serviceRepository === undefined ? "" : normalizeMcmRepository(serviceRepository);
+  return normalizedServiceRepository.length > 0 && operationRepos.has(normalizedServiceRepository);
+};
+
+const mcmOperationMatchesRevision = (
+  operation: PlanStepOperation,
+  service: DeliveryScope["changedServices"][number],
+) => {
+  const prLinks = (operation.prList ?? [])
+    .map((pr) => (pr.link ?? "").trim())
+    .filter((link) => link.length > 0);
+  if (prLinks.length > 0)
+    return prLinks.some((link) => pullRequestUrlsMatch(link, service.revision));
+  return mcmOperationMatchesBranchRelease(operation, service);
+};
+
+const isTerminalMcmPlanStatus = (status: number) => status === 8 || status === 4 || status === 7;
 
 export function readMcmCoverage(
   input: unknown,
@@ -52,9 +162,9 @@ export function readMcmCoverage(
         step.stepOperation?.items.some(
           (operation) =>
             operation.appKey === service.appkey &&
-            operation.env === service.target &&
+            mcmEnvMatchesTarget(operation.env, service.target) &&
             operation.status === "SUCCEED" &&
-            operation.prList?.some((pr) => pr.link === service.revision),
+            mcmOperationMatchesRevision(operation, service),
         ),
     )
       ? [{ ...service, planId: String(plan.id), completed: true }]
@@ -132,6 +242,7 @@ export class McmReleaseService extends Context.Service<
     readonly read: (
       planId: string,
       services: DeliveryScope["changedServices"],
+      options?: { readonly forceRefresh?: boolean },
     ) => Effect.Effect<DeliveryEvidence["releases"], McmReleaseError>;
   }
 >()("t3/work-items/McmReleaseService") {}
@@ -141,11 +252,18 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const runner = yield* ProcessRunner.ProcessRunner;
     const settings = yield* Settings.ServerSettingsService;
+    const meituanCache = yield* Effect.serviceOption(
+      MeituanExternalStatusCache.MeituanExternalStatusCache,
+    );
     const resolveMCodeCommand = yield* makeResolveMCodeCommand;
     const recoverMcmAuthentication = yield* makeRecoverMcmAuthentication;
     const cwd = yield* HostProcess.WorkingDirectory;
     const read = Effect.fn("McmReleaseService.read")(
-      function* (planId: string, services: DeliveryScope["changedServices"]) {
+      function* (
+        planId: string,
+        services: DeliveryScope["changedServices"],
+        options?: { readonly forceRefresh?: boolean },
+      ) {
         if (!isMeituanServiceEnabled(yield* settings.getSettings, "requirements"))
           return yield* new McmReleaseError({
             reason: "disabled",
@@ -156,6 +274,19 @@ export const layer = Layer.effect(
             reason: "invalid-plan",
             cause: new Error("Invalid MCM plan identifier"),
           });
+        const canonicalKey = MeituanExternalStatusCache.meituanMcmPlanCacheKey(planId);
+        if (options?.forceRefresh !== true && Option.isSome(meituanCache)) {
+          const cached = yield* meituanCache.value.get({
+            service: "requirements",
+            kind: "mcm_plan",
+            canonicalKey,
+            ttlMs: MeituanExternalStatusCache.MEITUAN_MCM_NON_TERMINAL_TTL_MS,
+          });
+          if (Option.isSome(cached)) {
+            const decoded = yield* decodePlanJson(cached.value.payloadJson).pipe(Effect.option);
+            if (Option.isSome(decoded)) return readMcmCoverage(decoded.value, services);
+          }
+        }
         const input = {
           operation: "McmReleaseService.read",
           cwd,
@@ -176,6 +307,19 @@ export const layer = Layer.effect(
         const plan = yield* decodePlanJson(result.stdout).pipe(
           Effect.mapError((cause) => new McmReleaseError({ reason: "invalid-response", cause })),
         );
+        if (Option.isSome(meituanCache)) {
+          const payload = yield* encodePlanJson(plan).pipe(Effect.option);
+          if (Option.isSome(payload)) {
+            yield* meituanCache.value.put({
+              service: "requirements",
+              kind: "mcm_plan",
+              canonicalKey,
+              state: String(plan.status),
+              isTerminal: isTerminalMcmPlanStatus(plan.status),
+              payloadJson: payload.value,
+            });
+          }
+        }
         return readMcmCoverage(plan, services);
       },
       Effect.mapError((cause) =>

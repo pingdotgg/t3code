@@ -4,12 +4,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import { assert, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type {
@@ -21,10 +23,11 @@ import type {
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { ServerSettings } from "@t3tools/contracts";
 import * as ServerSettingsService from "../serverSettings.ts";
-import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
+import { ProjectId, PullRequestOperationError, PullRequestSummary } from "@t3tools/contracts";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -55,6 +58,8 @@ const keyedByCanonicalKey = {
 
 // Mirrors the private bound in PullRequestFilesViewed.ts.
 const MAX_FILES_VIEWED_ROWS = 500;
+const encodePullRequestSummary = Schema.encodeEffect(Schema.fromJsonString(PullRequestSummary));
+const decodePullRequestSummary = Schema.decodeEffect(Schema.fromJsonString(PullRequestSummary));
 
 function project(input: {
   readonly id: string;
@@ -342,15 +347,28 @@ function makeService(input: {
   readonly topologyRevision?: () => number;
   readonly onReadCacheInvalidate?: (scope: string) => Effect.Effect<void>;
   readonly sourceControlProvider?: SourceControlProvider["Service"];
+  readonly meituanCache?: boolean;
+  readonly onMeituanCache?: (
+    cache: MeituanExternalStatusCache.MeituanExternalStatusCache["Service"],
+  ) => void;
 }) {
+  const sqlite = SqlitePersistence.layerMemory;
+  const serverSettingsLayer = Layer.mock(ServerSettingsService.ServerSettingsService)({
+    getSettings: Effect.succeed(input.settings ?? DEFAULT_SERVER_SETTINGS),
+  });
+  const meituanCacheLayer = input.meituanCache
+    ? MeituanExternalStatusCache.layer.pipe(
+        Layer.provide(sqlite),
+        Layer.provide(serverSettingsLayer),
+      )
+    : Layer.empty;
   // Build in the test scope; per-call Effect.provide would close the marks database on service acquisition.
   return Effect.flatMap(
     Layer.build(
       Layer.mergeAll(
         NodeCrypto.layer,
-        Layer.mock(ServerSettingsService.ServerSettingsService)({
-          getSettings: Effect.succeed(input.settings ?? DEFAULT_SERVER_SETTINGS),
-        }),
+        serverSettingsLayer,
+        meituanCacheLayer,
         Layer.succeed(
           PullRequestProviderRegistry.PullRequestProviderRegistry,
           PullRequestProviderRegistry.fromProviders(input.providers),
@@ -389,7 +407,7 @@ function makeService(input: {
         }),
         SourceControlRateLimit.layer,
         input.filesViewedStore === undefined
-          ? PullRequestFilesViewed.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))
+          ? PullRequestFilesViewed.layer.pipe(Layer.provide(sqlite))
           : Layer.succeed(
               PullRequestFilesViewed.PullRequestFilesViewedRepository,
               input.filesViewedStore,
@@ -415,7 +433,14 @@ function makeService(input: {
         ),
       ),
     ),
-    (context) => Effect.provideContext(PullRequestService.make, context),
+    (context) => {
+      if (input.meituanCache) {
+        input.onMeituanCache?.(
+          Context.get(context, MeituanExternalStatusCache.MeituanExternalStatusCache),
+        );
+      }
+      return Effect.provideContext(PullRequestService.make, context);
+    },
   );
 }
 
@@ -6654,4 +6679,280 @@ it.effect(
       assert.strictEqual((yield* service.summary(refP2)).title, "Fresh v3");
       assert.strictEqual(summaryReads, readsBeforeV3 + 1);
     }),
+);
+
+it.effect(
+  "caches Meituan PR summaries in SQLite and invalidates them on writes and global refresh",
+  () =>
+    Effect.gen(function* () {
+      const kind = SourceControlProviderKind.make("meituan");
+      let providerReads = 0;
+      const provider = fakePullRequestProvider(kind, {
+        getViewer: () => Effect.succeed("julius"),
+        getChangeRequest: () =>
+          Effect.sync(() => {
+            providerReads++;
+            return hostedChangeRequest("Body");
+          }),
+      });
+      let cache: MeituanExternalStatusCache.MeituanExternalStatusCache["Service"] | undefined;
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "p1",
+            title: "web",
+            workspaceRoot: "/a",
+            repository: "acme/web",
+            provider: kind,
+            host: "git.sankuai.com",
+          }),
+        ],
+        providers: [provider],
+        settings: { ...DEFAULT_SERVER_SETTINGS, meituanIntegrationEnabled: true },
+        meituanCache: true,
+        onMeituanCache: (value) => {
+          cache = value;
+        },
+      });
+      const ref = {
+        projectId: "p1" as ProjectId,
+        host: "git.sankuai.com",
+        repository: "acme/web",
+        number: 1,
+      };
+      const canonicalKey = MeituanExternalStatusCache.meituanPrCacheKey({
+        host: "git.sankuai.com",
+        repository: "acme/web",
+        number: 1,
+      });
+      const readCache = (
+        kindValue: MeituanExternalStatusCache.MeituanExternalStatusKind,
+        key: string,
+        ttlMs: number,
+      ) => cache!.get({ service: "sourceControl", kind: kindValue, canonicalKey: key, ttlMs });
+
+      const first = yield* service.summary(ref);
+      expect(first.state).toBe("open");
+      expect(providerReads).toBe(1);
+      const cached = yield* readCache(
+        "pr",
+        canonicalKey,
+        MeituanExternalStatusCache.MEITUAN_PR_OPEN_TTL_MS,
+      );
+      expect(Option.isSome(cached)).toBe(true);
+      if (Option.isSome(cached)) {
+        expect(cached.value.state).toBe("open");
+        const decoded = yield* decodePullRequestSummary(cached.value.payloadJson);
+        expect(decoded.title).toBe(first.title);
+      }
+
+      yield* service.detail(ref);
+      expect(providerReads).toBe(2);
+      expect(
+        Option.isSome(
+          yield* readCache("pr", canonicalKey, MeituanExternalStatusCache.MEITUAN_PR_OPEN_TTL_MS),
+        ),
+      ).toBe(true);
+
+      yield* service.invalidate({ reference: ref });
+      expect(
+        Option.isNone(
+          yield* readCache("pr", canonicalKey, MeituanExternalStatusCache.MEITUAN_PR_OPEN_TTL_MS),
+        ),
+      ).toBe(true);
+
+      const stored: PullRequestSummary = {
+        ...first,
+        title: "Cached title",
+        state: "merged",
+        mergedAt: "2026-07-02T00:00:00.000Z",
+      };
+      const payload = yield* encodePullRequestSummary(stored);
+      yield* cache!.put({
+        service: "sourceControl",
+        kind: "pr",
+        canonicalKey,
+        state: "merged",
+        isTerminal: true,
+        payloadJson: payload,
+      });
+      const fromCache = yield* service.summary(ref, { recoverTransientFailure: false });
+      expect(fromCache.title).toBe("Cached title");
+      expect(fromCache.state).toBe("merged");
+      expect(fromCache.projectId).toBe(ref.projectId);
+      expect(providerReads).toBe(2);
+
+      yield* cache!.put({
+        service: "sourceControl",
+        kind: "pr",
+        canonicalKey: "open-pr",
+        state: "open",
+        isTerminal: false,
+        payloadJson: "{}",
+      });
+      yield* cache!.put({
+        service: "sourceControl",
+        kind: "pr_branch",
+        canonicalKey: "open-branch",
+        state: "open",
+        isTerminal: false,
+        payloadJson: "{}",
+      });
+      yield* cache!.put({
+        service: "sourceControl",
+        kind: "pr_branch",
+        canonicalKey: "merged-branch",
+        state: "merged",
+        isTerminal: true,
+        payloadJson: "{}",
+      });
+      yield* service.invalidate({});
+      expect(Option.isNone(yield* readCache("pr", "open-pr", 60_000))).toBe(true);
+      expect(Option.isSome(yield* readCache("pr", canonicalKey, 0))).toBe(true);
+      expect(Option.isNone(yield* readCache("pr_branch", "open-branch", 60_000))).toBe(true);
+      expect(Option.isSome(yield* readCache("pr_branch", "merged-branch", 0))).toBe(true);
+    }),
+);
+
+it.effect("keeps a newer held summary when a stale Meituan SQLite cache entry is returned", () =>
+  Effect.gen(function* () {
+    const kind = SourceControlProviderKind.make("meituan");
+    let providerReads = 0;
+    const provider = fakePullRequestProvider(kind, {
+      getViewer: () => Effect.succeed("julius"),
+      getChangeRequest: () =>
+        Effect.sync(() => {
+          providerReads++;
+          return {
+            ...hostedChangeRequest("Body"),
+            title: "Fresh",
+            updatedAt: "2026-07-05T00:00:00.000Z",
+          };
+        }),
+    });
+    let cache: MeituanExternalStatusCache.MeituanExternalStatusCache["Service"] | undefined;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/a",
+          repository: "acme/web",
+          provider: kind,
+          host: "git.sankuai.com",
+        }),
+      ],
+      providers: [provider],
+      settings: { ...DEFAULT_SERVER_SETTINGS, meituanIntegrationEnabled: true },
+      meituanCache: true,
+      onMeituanCache: (value) => {
+        cache = value;
+      },
+    });
+    const ref = {
+      projectId: "p1" as ProjectId,
+      host: "git.sankuai.com",
+      repository: "acme/web",
+      number: 1,
+    };
+    const fresh = yield* service.summary(ref, { bypassCache: true });
+    expect(fresh.title).toBe("Fresh");
+    expect(providerReads).toBe(1);
+    const canonicalKey = MeituanExternalStatusCache.meituanPrCacheKey({
+      host: "git.sankuai.com",
+      repository: "acme/web",
+      number: 1,
+    });
+    const stale: PullRequestSummary = {
+      ...fresh,
+      title: "Stale",
+      state: "open",
+      updatedAt: "2026-07-02T00:00:00.000Z",
+    };
+    yield* cache!.put({
+      service: "sourceControl",
+      kind: "pr",
+      canonicalKey,
+      state: "open",
+      isTerminal: false,
+      payloadJson: yield* encodePullRequestSummary(stale),
+    });
+    const fromSqlite = yield* service.summary(ref, { recoverTransientFailure: false });
+    expect(fromSqlite.title).toBe("Stale");
+    const held = yield* service.summary(ref);
+    expect(held.title).toBe("Fresh");
+    expect(providerReads).toBe(1);
+  }),
+);
+
+it.effect("reads and writes Meituan PR SQLite cache under the canonical host key", () =>
+  Effect.gen(function* () {
+    const kind = SourceControlProviderKind.make("meituan");
+    let providerReads = 0;
+    const provider = fakePullRequestProvider(kind, {
+      getViewer: () => Effect.succeed("julius"),
+      getChangeRequest: () =>
+        Effect.sync(() => {
+          providerReads++;
+          return hostedChangeRequest("Body");
+        }),
+    });
+    let cache: MeituanExternalStatusCache.MeituanExternalStatusCache["Service"] | undefined;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/a",
+          repository: "acme/web",
+          provider: kind,
+          host: "dev.sankuai.com",
+        }),
+        project({
+          id: "p2",
+          title: "web-canonical",
+          workspaceRoot: "/b",
+          repository: "acme/web",
+          provider: kind,
+          host: "git.sankuai.com",
+        }),
+      ],
+      providers: [provider],
+      settings: { ...DEFAULT_SERVER_SETTINGS, meituanIntegrationEnabled: true },
+      meituanCache: true,
+      onMeituanCache: (value) => {
+        cache = value;
+      },
+    });
+    const readCache = (host: string) =>
+      cache!.get({
+        service: "sourceControl",
+        kind: "pr",
+        canonicalKey: MeituanExternalStatusCache.meituanPrCacheKey({
+          host,
+          repository: "acme/web",
+          number: 1,
+        }),
+        ttlMs: MeituanExternalStatusCache.MEITUAN_PR_OPEN_TTL_MS,
+      });
+    const first = yield* service.summary({
+      projectId: "p1" as ProjectId,
+      host: "dev.sankuai.com",
+      target: { provider: kind, origin: "https://dev.sankuai.com" },
+      repository: "acme/web",
+      number: 1,
+    });
+    expect(first.state).toBe("open");
+    expect(providerReads).toBe(1);
+    expect(Option.isSome(yield* readCache("git.sankuai.com"))).toBe(true);
+    expect(Option.isNone(yield* readCache("dev.sankuai.com"))).toBe(true);
+    const viaCanonicalHost = yield* service.summary({
+      projectId: "p2" as ProjectId,
+      host: "git.sankuai.com",
+      repository: "acme/web",
+      number: 1,
+    });
+    expect(viaCanonicalHost.title).toBe(first.title);
+    expect(providerReads).toBe(1);
+  }),
 );

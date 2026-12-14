@@ -1,10 +1,13 @@
 import { expect, it } from "@effect/vitest";
 import {
   ProjectId,
+  SourceControlProviderKind,
   WorkItemId,
   WorkItem,
   type RequirementIssueDetail,
   type IssueProvider,
+  type PullRequestRef,
+  type PullRequestSummary,
   WorkItemError,
   RequirementIssueError,
   ThreadId,
@@ -20,7 +23,10 @@ import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Issues from "../sourceControl/IssueService.ts";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as WorkItems from "./WorkItemService.ts";
 import * as Mcm from "./McmReleaseService.ts";
 import * as DeliverySync from "./DeliverySyncReactor.ts";
@@ -29,15 +35,45 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 const encodeItemJson = Schema.encodeEffect(Schema.fromJsonString(WorkItem));
 const isWorkItemError = Schema.is(WorkItemError);
 
+const meituanPrUrl = (number: number) =>
+  `https://dev.sankuai.com/code/repo-detail/SA/Web/pr/${number}/overview`;
+
+const meituanPrSummary = (input: PullRequestRef, state: "open" | "merged"): PullRequestSummary => ({
+  provider: SourceControlProviderKind.make("meituan"),
+  projectId: input.projectId,
+  repository: input.repository,
+  number: input.number,
+  title: "PR",
+  url: `https://dev.sankuai.com/code/repo-detail/${input.repository}/pr/${input.number}/overview`,
+  state,
+  headBranch: "feature",
+  baseBranch: "main",
+  updatedAt: "2026-11-13T00:00:00.000Z",
+  ...(state === "merged" ? { mergedAt: "2026-11-13T00:00:00.000Z" } : {}),
+});
+
+interface SetupOptions {
+  readonly prs?: ReadonlyArray<string>;
+  readonly linkUrl?: (url: string, index: number) => string;
+  readonly settled?: boolean;
+  readonly reopen?: boolean;
+  readonly summary?: PullRequestService.PullRequestService["Service"]["summary"];
+}
+
 function setup(
   provider: IssueProvider,
   mergedCount?: number,
   invalidCompletion = false,
   setting: "meituanIntegrationEnabled" | "meituanRequirementsEnabled" = "meituanIntegrationEnabled",
+  options: SetupOptions = {},
 ) {
   const sourceId = ThreadId.make("source");
-  const prs = ["https://github.com/acme/app/pull/1", "https://github.com/acme/app/pull/2"];
+  const prs = options.prs ?? [
+    "https://github.com/acme/app/pull/1",
+    "https://github.com/acme/app/pull/2",
+  ];
   let currentMergedCount = mergedCount;
+  let threadSettled = options.settled ?? false;
   let published = 0;
   let item: WorkItem = {
     id: WorkItemId.make("delivery-1"),
@@ -86,11 +122,17 @@ function setup(
         anomaly: null,
       },
       completionState: invalidCompletion ? "open" : "completed",
+      ...(options.reopen ? { reopenRequest: { scopeRevision: 1, state: "open" } } : {}),
     },
   };
   let closed = 0;
   let reads = 0;
   const readTransitions: boolean[] = [];
+  const issueReadCalls: Array<{
+    readonly includeTransitions: boolean;
+    readonly forceRefresh?: boolean;
+  }> = [];
+  const mcmReadForceRefresh: Array<boolean | undefined> = [];
   let mcmReads = 0;
   let mcmFailure: Mcm.McmReleaseError["reason"] | undefined;
   let failWrite = false;
@@ -113,40 +155,50 @@ function setup(
     bodyFormat: "markdown",
     transitions: [{ value: "completed", label: "Complete", category: "DONE" }],
   };
+  const settingsLayer = Layer.mock(Settings.ServerSettingsService)({
+    getSettings: Effect.sync(() => ({
+      ...DEFAULT_SERVER_SETTINGS,
+      meituanIntegrationEnabled: true,
+      [setting]: enabled,
+    })),
+  });
   const deps = Layer.unwrap(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const cacheLayer = MeituanExternalStatusCache.layer.pipe(
+        Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+        Layer.provide(settingsLayer),
+      );
       return Layer.mergeAll(
-        Layer.mock(Settings.ServerSettingsService)({
-          getSettings: Effect.sync(() => ({
-            ...DEFAULT_SERVER_SETTINGS,
-            meituanIntegrationEnabled: true,
-            [setting]: enabled,
-          })),
-        }),
+        settingsLayer,
+        cacheLayer,
         Layer.mock(Threads.ThreadManagementService)({
           getThreadShell: () =>
             Effect.succeed({
               ...liveThreadShell(sourceId),
-              pullRequests: prs.map((url, index) => ({
-                host: "github.com",
-                repository: "acme/app",
-                number: index + 1,
-                url,
-                source: "agent" as const,
-                linkedAt: item.createdAt,
-                stack: null,
-                snapshot: {
-                  state:
-                    index < (currentMergedCount ?? 0) ? ("merged" as const) : ("open" as const),
-                  title: "Feature",
-                  headBranch: "feature",
-                  baseBranch: "main",
-                  isDraft: false,
-                  updatedAt: null,
-                  syncedAt: item.updatedAt,
-                },
-              })),
+              settledOverride: threadSettled ? ("settled" as const) : null,
+              pullRequests: prs.map((url, index) => {
+                const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
+                return {
+                  host: parsed?.host ?? "github.com",
+                  repository: parsed?.repository ?? "acme/app",
+                  number: parsed?.number ?? index + 1,
+                  url: options.linkUrl ? options.linkUrl(url, index) : url,
+                  source: "agent" as const,
+                  linkedAt: item.createdAt,
+                  stack: null,
+                  snapshot: {
+                    state:
+                      index < (currentMergedCount ?? 0) ? ("merged" as const) : ("open" as const),
+                    title: "Feature",
+                    headBranch: "feature",
+                    baseBranch: "main",
+                    isDraft: false,
+                    updatedAt: null,
+                    syncedAt: item.updatedAt,
+                  },
+                };
+              }),
             }),
         }),
         Layer.mock(Issues.IssueService)({
@@ -154,6 +206,10 @@ function setup(
             Effect.sync(() => {
               reads++;
               readTransitions.push(input.includeTransitions ?? true);
+              issueReadCalls.push({
+                includeTransitions: input.includeTransitions ?? true,
+                ...(input.forceRefresh === undefined ? {} : { forceRefresh: input.forceRefresh }),
+              });
               return detail;
             }).pipe(Effect.tap(() => (onReadHandler ? onReadHandler() : Effect.void))),
           setState: () =>
@@ -168,9 +224,10 @@ function setup(
                 }),
         }),
         Layer.mock(Mcm.McmReleaseService)({
-          read: () =>
+          read: (_planId, _services, readOptions) =>
             Effect.gen(function* () {
               mcmReads++;
+              mcmReadForceRefresh.push(readOptions?.forceRefresh);
               if (onMcmReadHandler) yield* onMcmReadHandler();
               if (mcmFailure !== undefined) {
                 return yield* new Mcm.McmReleaseError({
@@ -208,6 +265,13 @@ function setup(
               ),
             ),
         }),
+        ...(options.summary === undefined
+          ? []
+          : [
+              Layer.succeed(PullRequestService.PullRequestService, {
+                summary: options.summary,
+              } as unknown as PullRequestService.PullRequestService["Service"]),
+            ]),
       );
     }),
   );
@@ -218,7 +282,9 @@ function setup(
     closed: () => closed,
     reads: () => reads,
     readTransitions: () => readTransitions,
+    issueReadCalls: () => issueReadCalls,
     mcmReads: () => mcmReads,
+    mcmReadForceRefresh: () => mcmReadForceRefresh,
     failMcm: (reason: Mcm.McmReleaseError["reason"]) => {
       mcmFailure = reason;
     },
@@ -246,6 +312,9 @@ function setup(
     },
     setMergedCount: (count: number) => {
       currentMergedCount = count;
+    },
+    setThreadSettled: (value: boolean) => {
+      threadSettled = value;
     },
     onGet: (handler: (id: WorkItemId) => Effect.Effect<void>) => {
       onGetHandler = handler;
@@ -936,3 +1005,144 @@ it.effect(
     }).pipe(Effect.provide(test.layer), Effect.scoped);
   },
 );
+
+it.effect("matches required PR URLs across query string differences in both directions", () => {
+  const test = setup("github", 2, false, "meituanIntegrationEnabled", {
+    prs: [meituanPrUrl(22), `${meituanPrUrl(23)}?codeArea=mcode`],
+    linkUrl: (_url, index) =>
+      index === 0 ? `${meituanPrUrl(22)}?codeArea=mcode` : meituanPrUrl(23),
+  });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const item = test.item();
+    const json = yield* encodeItemJson(item);
+    yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* sync.drain();
+    expect(test.closed()).toBe(1);
+    expect(test.item().delivery?.syncedRevision).toBe(1);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect(
+  "resolves merged Meituan PRs through the provider when a settled source thread still shows open",
+  () => {
+    const summaryCalls: Array<{
+      readonly bypassCache?: boolean;
+      readonly target?: PullRequestRef["target"];
+    }> = [];
+    const test = setup("meituan", 0, false, "meituanIntegrationEnabled", {
+      prs: [meituanPrUrl(22), meituanPrUrl(23)],
+      settled: true,
+      summary: (input, readOptions) =>
+        Effect.sync(() => {
+          summaryCalls.push({
+            ...(readOptions?.bypassCache === undefined
+              ? {}
+              : { bypassCache: readOptions.bypassCache }),
+            ...(input.target === undefined ? {} : { target: input.target }),
+          });
+          return meituanPrSummary(input, "merged");
+        }),
+    });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const item = test.item();
+      const json = yield* encodeItemJson(item);
+      yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      test.publish(2);
+      yield* sync.drain();
+      expect(test.closed()).toBe(1);
+      expect(summaryCalls).toHaveLength(2);
+      expect(summaryCalls.every((call) => call.bypassCache === false)).toBe(true);
+      expect(summaryCalls.map((call) => call.target)).toEqual([
+        { provider: "meituan", origin: "https://git.sankuai.com" },
+        { provider: "meituan", origin: "https://git.sankuai.com" },
+      ]);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect("uses cached merged Meituan PR state when the source thread is settled", () => {
+  const test = setup("meituan", 0, false, "meituanIntegrationEnabled", {
+    prs: [meituanPrUrl(22), meituanPrUrl(23)],
+    settled: true,
+  });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    for (const number of [22, 23]) {
+      const key = MeituanExternalStatusCache.meituanPrCacheKey({
+        host: "git.sankuai.com",
+        repository: "sa/web",
+        number,
+      });
+      yield* sql`
+        INSERT INTO meituan_external_status_cache (
+          kind, canonical_key, state, is_terminal, payload_json, fetched_at, last_accessed_at
+        ) VALUES ('pr', ${key}, 'merged', 1, '{}', 0, 0)
+      `;
+    }
+    const item = test.item();
+    const json = yield* encodeItemJson(item);
+    yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    test.publish(2);
+    yield* sync.drain();
+    expect(test.closed()).toBe(1);
+    expect(test.item().delivery?.syncedRevision).toBe(1);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("explicit refresh bypasses issue, MCM, and PR caches while drain does not", () => {
+  const summaryBypassCache: Array<boolean | undefined> = [];
+  const test = setup("meituan", 0, false, "meituanIntegrationEnabled", {
+    prs: [meituanPrUrl(22), meituanPrUrl(23)],
+    settled: true,
+    summary: (input, readOptions) =>
+      Effect.sync(() => {
+        summaryBypassCache.push(readOptions?.bypassCache);
+        return meituanPrSummary(input, "open");
+      }),
+  });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const item = test.item();
+    const json = yield* encodeItemJson(item);
+    yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* sync.drain();
+    expect(test.issueReadCalls().every((call) => call.forceRefresh !== true)).toBe(true);
+    expect(test.mcmReadForceRefresh().every((value) => value !== true)).toBe(true);
+    expect(summaryBypassCache.every((value) => value !== true)).toBe(true);
+
+    const issueReadsBefore = test.issueReadCalls().length;
+    const mcmReadsBefore = test.mcmReadForceRefresh().length;
+    const summaryCallsBefore = summaryBypassCache.length;
+    yield* sync.refresh(item.id);
+    expect(
+      test
+        .issueReadCalls()
+        .slice(issueReadsBefore)
+        .some((call) => call.forceRefresh === true),
+    ).toBe(true);
+    expect(test.mcmReadForceRefresh().slice(mcmReadsBefore)).toEqual([true]);
+    expect(summaryBypassCache.slice(summaryCallsBefore).every((value) => value === true)).toBe(
+      true,
+    );
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("reopenRequest forces issue reads to bypass the cache", () => {
+  const test = setup("github", 0, false, "meituanIntegrationEnabled", { reopen: true });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const item = test.item();
+    const json = yield* encodeItemJson(item);
+    yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* sync.drain();
+    expect(test.item().delivery?.reopenRequest).toBeUndefined();
+    expect(test.issueReadCalls().map((call) => call.forceRefresh)).toEqual([true, true]);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});

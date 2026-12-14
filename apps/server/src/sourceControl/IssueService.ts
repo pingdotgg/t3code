@@ -1,6 +1,7 @@
 import {
   dedupeIssueSources,
   RequirementIssueError,
+  RequirementIssueDetail,
   normalizeGithubIssueHost,
   normalizeGithubIssueSource,
   issueSourceKey,
@@ -45,6 +46,7 @@ import * as Persistence from "effect/persistence/Persistence";
 import * as ServerConfig from "../config.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Providers from "./SourceControlProviderRegistry.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
@@ -54,6 +56,12 @@ import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
 type Board = NonNullable<Provider.SourceControlProvider["Service"]["issueBoard"]>;
 const isUnsupportedVcsOperation = Schema.is(VcsUnsupportedOperationError);
+const decodeRequirementIssueDetail = Schema.decodeEffect(
+  Schema.fromJsonString(RequirementIssueDetail),
+);
+const encodeRequirementIssueDetail = Schema.encodeEffect(
+  Schema.fromJsonString(RequirementIssueDetail),
+);
 class DiscoveryKey extends Persistable.Class<{
   payload: {
     readonly cwd: string;
@@ -92,7 +100,10 @@ export class IssueService extends Context.Service<
       input: RequirementIssueListInput,
     ) => Effect.Effect<typeof RequirementIssueListResult.Type, RequirementIssueError>;
     readonly read: (
-      input: typeof IssueReadInput.Type & { readonly includeTransitions?: boolean },
+      input: typeof IssueReadInput.Type & {
+        readonly includeTransitions?: boolean;
+        readonly forceRefresh?: boolean;
+      },
     ) => ReturnType<Board["read"]>;
     readonly people: (input: typeof IssuePeopleInput.Type) => ReturnType<Board["people"]>;
     readonly metadata: (input: typeof IssueMetadataInput.Type) => ReturnType<Board["metadata"]>;
@@ -110,6 +121,9 @@ export const make = Effect.gen(function* () {
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const settings = yield* Settings.ServerSettingsService;
   const providers = yield* Providers.SourceControlProviderRegistry;
+  const meituanCache = yield* Effect.serviceOption(
+    MeituanExternalStatusCache.MeituanExternalStatusCache,
+  );
   const digester = yield* Digest.Digest;
   const discovery = yield* PersistedCache.make(
     Effect.fn("IssueService.discover")(function* (key: DiscoveryKey) {
@@ -454,7 +468,83 @@ export const make = Effect.gen(function* () {
     }),
     read: Effect.fn("IssueService.read")(function* (input) {
       const target = yield* resolve(input);
-      return yield* target.board.read({ ...input, ...target });
+      if (target.source.provider !== "meituan" || Option.isNone(meituanCache)) {
+        return yield* target.board.read({ ...input, ...target });
+      }
+      const cache = meituanCache.value;
+      const includeTransitions = input.includeTransitions !== false;
+      const cacheKey = (transitions: boolean) =>
+        MeituanExternalStatusCache.meituanMepIssueCacheKey({
+          scope: target.source.scope,
+          id: input.id,
+          includeTransitions: transitions,
+        });
+      const readCache = (transitions: boolean) =>
+        cache.get({
+          service: "requirements",
+          kind: "mep_issue",
+          canonicalKey: cacheKey(transitions),
+          ttlMs: MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_NON_TERMINAL_TTL_MS,
+        });
+      if (input.forceRefresh !== true) {
+        const hit = yield* readCache(includeTransitions);
+        if (Option.isSome(hit)) {
+          const decoded = yield* decodeRequirementIssueDetail(hit.value.payloadJson).pipe(
+            Effect.option,
+          );
+          if (Option.isSome(decoded)) return decoded.value;
+        }
+        if (!includeTransitions) {
+          const transitionsHit = yield* readCache(true);
+          if (Option.isSome(transitionsHit)) {
+            const decoded = yield* decodeRequirementIssueDetail(
+              transitionsHit.value.payloadJson,
+            ).pipe(Effect.option);
+            if (Option.isSome(decoded)) return { ...decoded.value, transitions: [] };
+          }
+        }
+      }
+      const { forceRefresh: _forceRefresh, ...boardInput } = input;
+      const detail = yield* target.board.read({ ...boardInput, ...target });
+      const isTerminal = detail.stateCategory === "done";
+      const state = detail.stateCategory;
+      const put = (transitions: boolean, value: RequirementIssueDetail) =>
+        encodeRequirementIssueDetail(value).pipe(
+          Effect.option,
+          Effect.flatMap((encoded) =>
+            Option.isSome(encoded)
+              ? cache.put({
+                  service: "requirements",
+                  kind: "mep_issue",
+                  canonicalKey: cacheKey(transitions),
+                  state,
+                  isTerminal,
+                  payloadJson: encoded.value,
+                })
+              : Effect.void,
+          ),
+        );
+      if (includeTransitions) {
+        yield* put(true, detail);
+        yield* put(false, { ...detail, transitions: [] });
+      } else {
+        yield* put(false, detail);
+      }
+      if (input.forceRefresh === true || !isTerminal) {
+        yield* cache.invalidate([
+          ...(includeTransitions
+            ? []
+            : [{ kind: "mep_issue" as const, canonicalKey: cacheKey(true) }]),
+          {
+            kind: "mep_tracker_issue",
+            canonicalKey: MeituanExternalStatusCache.meituanMepTrackerIssueCacheKey({
+              scope: target.source.scope,
+              id: input.id,
+            }),
+          },
+        ]);
+      }
+      return detail;
     }),
     people: Effect.fn("IssueService.people")(function* (input) {
       const target = yield* resolve(input);
@@ -470,7 +560,19 @@ export const make = Effect.gen(function* () {
     }),
     setState: Effect.fn("IssueService.setState")(function* (input) {
       const target = yield* resolve(input, true);
-      return yield* target.board.setState({ ...input, ...target });
+      const write = target.board.setState({ ...input, ...target });
+      return yield* target.source.provider === "meituan" && Option.isSome(meituanCache)
+        ? write.pipe(
+            Effect.ensuring(
+              meituanCache.value.invalidate(
+                MeituanExternalStatusCache.meituanMepIssueInvalidationEntries(
+                  target.source.scope,
+                  input.id,
+                ),
+              ),
+            ),
+          )
+        : write;
     }),
   });
 });
