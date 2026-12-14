@@ -888,12 +888,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each([false, "failed", "burst", "thread", "poll"] as const)(
+  it.effect.each([false, "failed", "burst", "thread", "poll", "stream"] as const)(
     "tracks native background shells after turn settlement (stop=%s)",
     (stop) =>
       Effect.gen(function* () {
         const stopped = stop === "thread" || stop === "poll";
         const shellID = "sh_background";
+        const streamShell = shellInfo(shellID, { command: "echo retained" });
         const gate = makeProviderReplayGate(["shell-exit"]);
         const { harness, thread, session } = yield* openResumed(
           [
@@ -908,7 +909,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ),
             ...shellOut("retained\n", 9),
             ...(stop === "poll" ? req("shell.output", "<any>", "<hang>") : []),
+            ...(stop === "stream"
+              ? [
+                  { type: "runtime_exit", status: "success" } as const,
+                  out("event.subscribe"),
+                  ...req("shell.list", "<any>", dirResp([streamShell])),
+                  ...req("shell.get", { id: shellID }, dirResp(streamShell)),
+                  ...shellOut("reconnected\n", 21, 21, { id: shellID, cursor: "9" }),
+                  ...activeSeq({ [SESSION]: { type: "running" } }),
+                  ...msgList(
+                    [
+                      {
+                        id: "msg_assistant",
+                        time: { created: 2 },
+                        type: "assistant",
+                        agent: "build",
+                        model: defaultModel,
+                        content: [
+                          {
+                            type: "tool",
+                            id: "call-shell",
+                            name: "shell",
+                            executed: false,
+                            state: {
+                              status: "completed",
+                              input: { command: "echo retained", background: true },
+                              content: [{ type: "text", text: "Launched" }],
+                              metadata: { shellID },
+                            },
+                            time: { created: 2, ran: 2, completed: 2 },
+                          },
+                        ],
+                        finish: "stop",
+                      },
+                      userMsg(PROMPT_ID, "hi"),
+                    ],
+                    { limit: "50" },
+                  ),
+                  ...openRequests(),
+                ]
+              : []),
             execOk(),
+            ...(stop === "stream"
+              ? shellOut("polled\n", 28, 28, { id: shellID, cursor: "21" })
+              : []),
             ...(stopped
               ? []
               : [
@@ -927,7 +971,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                     { cursor: String(9 + p * 65536) },
                   ),
                 ).flat()
-              : shellOut("", 9)),
+              : stop === "stream"
+                ? shellOut("done\n", 33, 33, { id: shellID, cursor: "28" })
+                : shellOut("", 9)),
             ...(stopped
               ? [
                   out("shell.remove", { id: shellID, "location[directory]": WORK }),
@@ -936,7 +982,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ]
               : []),
           ],
-          { replayGate: gate },
+          { replayGate: gate, ...(stop === "stream" ? { version: "2.2.1" as const } : {}) },
         );
         const turn = yield* thread.startTurn("hi");
         if (stop === "poll") {
@@ -947,6 +993,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           yield* TestClock.adjust("2 seconds");
         }
         yield* turn.awaitTerminal();
+        const commandItemsOf = () =>
+          harness
+            .eventsOf("turn_item.updated")
+            .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem] : []));
+        const commandCountAtLaunch = commandItemsOf().length;
         const pt = thread.currentProviderThread();
         assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(pt));
         const initialShell = pt.pendingBackgroundTasks?.find((t) => t.taskId === shellID);
@@ -987,7 +1038,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { matched: [] },
         );
         const seen = new Set(harness.events());
-        if (stop === "thread") yield* turn.interrupt({ requestRuntimeRestart: true });
+        if (stop === "stream") {
+          yield* TestClock.adjust("2 seconds");
+          yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "polled\n");
+          gate.release("shell-exit");
+        } else if (stop === "thread") yield* turn.interrupt({ requestRuntimeRestart: true });
         else if (stopped) yield* session.stopTask!({ providerThread: pt, taskId: shellID });
         else gate.release("shell-exit");
         yield* harness.awaitEventOf(
@@ -1003,18 +1058,42 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           }),
           { matched: [] },
         );
-        assert.deepInclude(
-          harness
-            .turnItems()
-            .filter((i) => i.type === "command_execution")
-            .at(-1),
-          {
-            type: "command_execution",
-            status: stopped ? "interrupted" : stop === "failed" ? "failed" : "completed",
-            ...(stop === "failed" ? { exitCode: 7 } : {}),
-            output: stop === "burst" ? "x".repeat(262127) + "FINAL DIAGNOSTIC\n" : "retained\n",
-          },
+        const commandItems = commandItemsOf();
+        const finalCommand = commandItems.at(-1);
+        // Polling and reconnect add no running command snapshots; only settlement writes another row.
+        assert.equal(commandItems.length, commandCountAtLaunch + 1);
+        // One running row stores output so the wire flags it fetchable for detail-only views.
+        assert.lengthOf(
+          commandItems.filter((i) => i.status === "running" && i.output !== undefined),
+          1,
         );
+        assert.deepEqual(
+          harness.eventsOf("command_output.delta").map((d) => ({
+            threadId: d.threadId,
+            itemId: d.itemId,
+            chunk: d.chunk,
+            replace: d.replace,
+          })),
+          (stop === "stream" ? ["retained\n", "reconnected\n", "polled\n"] : ["retained\n"]).map(
+            (chunk, index) => ({
+              threadId,
+              itemId: finalCommand?.id,
+              chunk,
+              replace: index === 0 ? true : undefined,
+            }),
+          ),
+        );
+        assert.deepInclude(finalCommand, {
+          type: "command_execution",
+          status: stopped ? "interrupted" : stop === "failed" ? "failed" : "completed",
+          ...(stop === "failed" ? { exitCode: 7 } : {}),
+          output:
+            stop === "burst"
+              ? "x".repeat(262127) + "FINAL DIAGNOSTIC\n"
+              : stop === "stream"
+                ? "retained\nreconnected\npolled\ndone\n"
+                : "retained\n",
+        });
         assert.isFalse(harness.turnItems().some((i) => i.type === "subagent"));
       }),
   );
@@ -1142,6 +1221,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           cmds.every(
             (c) => c.runId === (awaited ? idAllocator.derive.run({ threadId, ordinal: 7 }) : null),
           ),
+        );
+        const deltas = harness.eventsOf("command_output.delta").map((d) => ({
+          threadId: d.threadId,
+          itemId: d.itemId,
+          chunk: d.chunk,
+          replace: d.replace,
+        }));
+        assert.deepEqual(
+          deltas,
+          discovery === "settled"
+            ? []
+            : [
+                {
+                  threadId: cmds[0]!.threadId,
+                  itemId: cmds[0]!.id,
+                  chunk: "retained",
+                  replace: true,
+                },
+              ],
         );
       }),
   );
