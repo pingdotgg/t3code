@@ -42187,7 +42187,7 @@
     [
       "organization"
     ],
-    " tillåter inte T3 Connect."
+    " tillåter inte Cue Connect."
   ],
   "5ca851d41763ed6e": "Ge T3 Code Full skivåtkomst i Systeminställningar → Integritet och säkerhet och försök sedan igen.",
   "127f416f5b8ac336": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för T3 Code.",
@@ -42200,10 +42200,10 @@
   ],
   "ae5217891f33d8de": "Agentåtkomst i 24 h",
   "e2e8254c030c566c": "Dolt för agenten",
-  "b4dc01021faf4127": "Länka den här miljön till T3 Connect för en publik URL.",
-  "c197c95f5ed66584": "Bara den här datorn kan anropa den här adressen. Länka T3 Connect för en publik URL.",
-  "656bc2938fa43ab7": "Fungerar där den här miljöns adress kan nås, till exempel via Tailscale eller din egen proxy. Länka T3 Connect för en publik URL.",
-  "b333695edbedd54d": "Väntar på att inloggningen till T3 Connect ska laddas.",
+  "b4dc01021faf4127": "Länka den här miljön till Cue Connect för en publik URL.",
+  "c197c95f5ed66584": "Bara den här datorn kan anropa den här adressen. Länka Cue Connect för en publik URL.",
+  "656bc2938fa43ab7": "Fungerar där den här miljöns adress kan nås, till exempel via Tailscale eller din egen proxy. Länka Cue Connect för en publik URL.",
+  "b333695edbedd54d": "Väntar på att inloggningen till Cue Connect ska laddas.",
   "c74f5d4944999841": [
     "Den här klienten kräver en nyare server. Uppdatera T3 Code på ",
     [
@@ -42211,7 +42211,7 @@
     ],
     " för att ansluta."
   ],
-  "7ada273df5553bca": "Den här enheten läser fortfarande in sin T3 Connect-inloggning",
+  "7ada273df5553bca": "Den här enheten läser fortfarande in sin Cue Connect-inloggning",
   "48914c27b7c236c1": [
     [
       "host"
@@ -42222,11 +42222,11 @@
     [
       "host"
     ],
-    " är inte länkad till ditt T3 Connect-konto"
+    " är inte länkad till ditt Cue Connect-konto"
   ],
-  "a74cb03733de05dd": "T3 Connect returnerade ett fel",
+  "a74cb03733de05dd": "Cue Connect returnerade ett fel",
   "57dea97fc7fb406f": [
-    "T3 Connect är inte aktiverat för ",
+    "Cue Connect är inte aktiverat för ",
     [
       "host"
     ]
@@ -42245,10 +42245,10 @@
     ],
     " skickade ett oväntat svar"
   ],
-  "232d79ff914c910d": "T3 Connect godtog inte den här enhetens inloggning",
-  "c987a6d0235cc6c4": "Den här enheten når inte T3 Connect",
+  "232d79ff914c910d": "Cue Connect godtog inte den här enhetens inloggning",
+  "c987a6d0235cc6c4": "Den här enheten når inte Cue Connect",
   "5ec39810fe974f5c": [
-    "T3 Connect kunde inte nå tunneln för ",
+    "Cue Connect kunde inte nå tunneln för ",
     [
       "host"
     ]
@@ -42272,13 +42272,13 @@
     [
       "host"
     ],
-    " eller kör `t3 connect status`."
+    " eller kör `cue connect status`."
   ],
   "b3fb340aca1c3cf1": "Anslut den här enheten till internet. T3 Code återansluter av sig själv.",
   "6c121f1343c70355": "Vänta en stund. T3 Code försöker igen av sig själv.",
   "50aa3d832d08ed63": "Om den fortsätter att vänta, läs in igen eller starta om T3 Code på den här enheten.",
   "f3e316ff9ac84c8f": [
-    "Eller kör `t3 auth connect-device approve ",
+    "Eller kör `cue auth connect-device approve ",
     [
       "code"
     ],
@@ -42295,13 +42295,13 @@
     ],
     "."
   ],
-  "959db46811a67482": "Kontrollera att den här enheten är inloggad på samma T3 Connect-konto som värden.",
+  "959db46811a67482": "Kontrollera att den här enheten är inloggad på samma Cue Connect-konto som värden.",
   "08623649139481e8": [
     "Öppna Inställningar > Delning och åtkomst på ",
     [
       "host"
     ],
-    " och aktivera T3 Connect."
+    " och aktivera Cue Connect."
   ],
   "5aa542d96a0586e4": "Vänta en minut. T3 Code försöker igen av sig själv.",
   "da20a85d67fc4a71": "Vänta några minuter. T3 Code försöker igen av sig själv.",
@@ -42320,8 +42320,8 @@
     "."
   ],
   "66be29976146fa46": "Starta om T3 Code på den här enheten.",
-  "a300aff809415eee": "Logga ut från T3 Connect och logga in igen.",
-  "886730f4461ac81a": "Ett VPN, en brandvägg eller en annonsblockerare på den här enheten kan blockera T3 Connect.",
+  "a300aff809415eee": "Logga ut från Cue Connect och logga in igen.",
+  "886730f4461ac81a": "Ett VPN, en brandvägg eller en annonsblockerare på den här enheten kan blockera Cue Connect.",
   "af6e26f55b8534f4": [
     "Se till att T3 Code körs på ",
     [
@@ -42384,7 +42384,7 @@
     ]
   ],
   "1519e7e4a83d00bb": "Det gick inte att ansluta. Återansluter...",
-  "d3136d981487784d": "Din DNS eller brandvägg kanske blockerar T3 Connect. Prova ett annat nätverk, till exempel ett annat wifi eller mobildata.",
+  "d3136d981487784d": "Din DNS eller brandvägg kanske blockerar Cue Connect. Prova ett annat nätverk, till exempel ett annat wifi eller mobildata.",
   "4b158536bcdefb51": "Reläet avvisade molnsessionens token.",
   "cf2d0f7908e7e145": "Reläet avvisade DPoP-beviset.",
   "c0f95819f7b40c4a": "Reläet avvisade den autentiserade begäran.",
@@ -42396,9 +42396,9 @@
     ],
     ")."
   ],
-  "f1d9007e232392b0": "Reläet har ingen aktiv länk för den här miljön. Om den avregistrerades från T3 Connect, länka den igen på den datorn.",
-  "8589743dd6d95593": "Miljöns T3 Connect-tunnel håller fortfarande på att konfigureras.",
-  "7ce2293d65777d54": "Den här miljön är bara länkad för att publicera agentaktivitet, så den kan inte ta emot anslutningar. Öppna Inställningar > Delning och åtkomst på den datorn och aktivera T3 Connect.",
+  "f1d9007e232392b0": "Reläet har ingen aktiv länk för den här miljön. Om den avregistrerades från Cue Connect, länka den igen på den datorn.",
+  "8589743dd6d95593": "Miljöns Cue Connect-tunnel håller fortfarande på att konfigureras.",
+  "7ce2293d65777d54": "Den här miljön är bara länkad för att publicera agentaktivitet, så den kan inte ta emot anslutningar. Öppna Inställningar > Delning och åtkomst på den datorn och aktivera Cue Connect.",
   "0185144978496216": [
     "Reläet avvisade miljöns anslutningsbegäran (",
     [
@@ -42445,7 +42445,7 @@
     [
       "maxTunnels"
     ],
-    " hanterade tunnlar. Ta bort länken till en miljö, eller länka ett betalt T3 Chat-konto i kontoinställningarna för T3 Connect på webben eller i skrivbordsappen. Pro höjer standardgränsen till ",
+    " hanterade tunnlar. Ta bort länken till en miljö, eller länka ett betalt T3 Chat-konto i kontoinställningarna för Cue Connect på webben eller i skrivbordsappen. Pro höjer standardgränsen till ",
     [
       "pro"
     ],
@@ -42486,15 +42486,15 @@
     "."
   ],
   "9aaa21da01497d8d": "Har varit offline ett tag, så dess T3 Connect-tunnel togs bort. Starta T3 Code på den datorn och uppdatera till den senaste versionen för att återansluta.",
-  "6901989f53524711": "Kunde inte hämta sessionstoken för T3 Connect.",
-  "33a1468c910c1c59": "Tidsgränsen nåddes när sessionstoken för T3 Connect skulle hämtas.",
-  "8d8c6560ae7c6983": "Sessionstoken för T3 Connect är inte tillgänglig.",
-  "5dcd1920bf4390e5": "Logga in på T3 Connect innan du avregistrerar en miljö.",
-  "90eecee7de5a621f": "Logga in på T3 Connect innan du länkar T3 Chat.",
-  "165d0f587b040a74": "Logga in på T3 Connect innan du tar bort länken till T3 Chat.",
-  "4ab74e5b04bcbbdb": "Logga in på T3 Connect innan du läser in reläets data.",
-  "f50c2c167df8c59e": "Kunde inte läsa in data från T3 Connect.",
-  "7a852a806bf97a90": "Kunde inte nå den miljön via T3 Connect med det här kontot.",
+  "6901989f53524711": "Kunde inte hämta sessionstoken för Cue Connect.",
+  "33a1468c910c1c59": "Tidsgränsen nåddes när sessionstoken för Cue Connect skulle hämtas.",
+  "8d8c6560ae7c6983": "Sessionstoken för Cue Connect är inte tillgänglig.",
+  "5dcd1920bf4390e5": "Logga in på Cue Connect innan du avregistrerar en miljö.",
+  "90eecee7de5a621f": "Logga in på Cue Connect innan du länkar T3 Chat.",
+  "165d0f587b040a74": "Logga in på Cue Connect innan du tar bort länken till T3 Chat.",
+  "4ab74e5b04bcbbdb": "Logga in på Cue Connect innan du läser in reläets data.",
+  "f50c2c167df8c59e": "Kunde inte läsa in data från Cue Connect.",
+  "7a852a806bf97a90": "Kunde inte nå den miljön via Cue Connect med det här kontot.",
   "6f99299bcc321604": "Den här miljöns T3-server väljer versioner av enhetsverktygen för sig själv och sina SSH-värdar. Uppdatera den servern för att få nyare verktygsversioner; att bara uppdatera webbläsaren eller mobilappen uppdaterar inte en fjärrserver.",
   "883dcb0264d65bf1": "De trådarna och eventuella arkiverade trådar tas bort från T3 Code. Leverantörssessioner behålls.",
   "f8991a490732b907": "Eventuella arkiverade trådar tas bort från T3 Code. Leverantörssessioner behålls.",
@@ -42648,8 +42648,8 @@
       }
     ]
   ],
-  "33b60e0f1fb5dd0a": "Ändra reläinställningar eller koppla från T3 Connect.",
-  "e1b7c11173f4c01a": "Konfigurera eller ersätt T3 Connect, inklusive dess betrodda utfärdare av parkopplingsuppgifter.",
+  "33b60e0f1fb5dd0a": "Ändra reläinställningar eller koppla från Cue Connect.",
+  "e1b7c11173f4c01a": "Konfigurera eller ersätt Cue Connect, inklusive dess betrodda utfärdare av parkopplingsuppgifter.",
   "1d532ae8b2574e59": [
     "Den här prompten är längre än ",
     [
@@ -42756,7 +42756,7 @@
     ")"
   ],
   "e053282fe38fdc95": "Versionerna matchar inte. Försök synka klienten och servern till samma T3 Code-version.",
-  "fe1dd442722d35a9": "Kunde inte läsa T3 Connect-länkens status.",
+  "fe1dd442722d35a9": "Kunde inte läsa Cue Connect-länkens status.",
   "a70625f38285bc8f": [
     "T3 Code kan inte installera reläklienten automatiskt på ",
     [
@@ -42768,24 +42768,24 @@
     ],
     "."
   ],
-  "f99a177868fc0817": "Kunde inte kontrollera T3 Connect.",
+  "f99a177868fc0817": "Kunde inte kontrollera Cue Connect.",
   "06a651fec1e45057": [
-    "Kunde inte kontrollera T3 Connect: ",
+    "Kunde inte kontrollera Cue Connect: ",
     [
       "detail"
     ]
   ],
-  "df6ab8940d546eec": "Frånkopplad lokalt, men T3 Connect bekräftade inte att miljön togs bort",
-  "e8ff40bafb2c5f3f": "T3 Connect fick timeout. Försök igen.",
-  "a5caf3bdb8b7f889": "Kunde inte nå T3 Connect. Kontrollera nätverket.",
-  "f8dffda1d3226be0": "T3 Connect är inte tillgängligt. Försök igen.",
-  "23b3f2a1a09d7f81": "Kunde inte uppdatera åtkomsten till T3 Connect.",
-  "ebd5f3f3d85b74f5": "Kunde inte uppdatera T3 Connect",
-  "1bd57949b37ef271": "Den här anslutningen behöver behörighet att visa och hantera T3 Connect-inställningar.",
-  "5bc460c4c96a778f": "Vänta tills de aktuella T3 Connect-inställningarna kan läsas.",
-  "835eef455a42162d": "Frånkopplad här, men T3 Connect listar den fortfarande. Ta bort den under Konto.",
-  "05b23bfec4b2894d": "Logga in på T3 Connect innan du aktiverar det här.",
-  "36d30c17a8318d98": "Den här anslutningen behöver behörighet att konfigurera reläet för att konfigurera T3 Connect.",
+  "df6ab8940d546eec": "Frånkopplad lokalt, men Cue Connect bekräftade inte att miljön togs bort",
+  "e8ff40bafb2c5f3f": "Cue Connect fick timeout. Försök igen.",
+  "a5caf3bdb8b7f889": "Kunde inte nå Cue Connect. Kontrollera nätverket.",
+  "f8dffda1d3226be0": "Cue Connect är inte tillgängligt. Försök igen.",
+  "23b3f2a1a09d7f81": "Kunde inte uppdatera åtkomsten till Cue Connect.",
+  "ebd5f3f3d85b74f5": "Kunde inte uppdatera Cue Connect",
+  "1bd57949b37ef271": "Den här anslutningen behöver behörighet att visa och hantera Cue Connect-inställningar.",
+  "5bc460c4c96a778f": "Vänta tills de aktuella Cue Connect-inställningarna kan läsas.",
+  "835eef455a42162d": "Frånkopplad här, men Cue Connect listar den fortfarande. Ta bort den under Konto.",
+  "05b23bfec4b2894d": "Logga in på Cue Connect innan du aktiverar det här.",
+  "36d30c17a8318d98": "Den här anslutningen behöver behörighet att konfigurera reläet för att konfigurera Cue Connect.",
   "b3b403f3da9bdafa": "Det gick inte att byta ref.",
   "ea8f9e590847b239": "Det gick inte att skapa och byta ref.",
   "d8eefaa63f4e7c6d": "Uppdatera den här miljöns T3 Code-server för att använda sidochattar.",
@@ -42896,8 +42896,8 @@
     ],
     " och försök sedan igen."
   ],
-  "c491de1edb2de01a": "Logga in på T3 Connect för att ansluta den här miljön.",
-  "1ffd2114f5398807": "T3 Connect-sessionen är inte tillgänglig.",
+  "c491de1edb2de01a": "Logga in på Cue Connect för att ansluta den här miljön.",
+  "1ffd2114f5398807": "Cue Connect-sessionen är inte tillgänglig.",
   "d2c9a067a5175e4c": "T3 Code kunde inte lägga till projektet.",
   "39c2d2c7b54388eb": [
     [
@@ -42912,16 +42912,16 @@
   "540d71acaee1e158": "T3 Code kunde inte öppna en ny tråd.",
   "207c38a9d85f6d9a": "Ett oväntat routerfel uppstod.",
   "5941315e5a7107f4": "Öppna T3 Code i skrivbordsappen för att använda förhandsvisningen i appen.",
-  "a8a2b3f10923f3d5": "T3 Connect-inloggningen lästes inte in. Kontrollera anslutningen och försök igen.",
-  "d932b7ebd3eaf0d5": "Ansluter till T3 Connect",
-  "28febb238a1a8954": "Logga in på T3 Connect med kontot som den här miljön är länkad till.",
+  "a8a2b3f10923f3d5": "Cue Connect-inloggningen lästes inte in. Kontrollera anslutningen och försök igen.",
+  "d932b7ebd3eaf0d5": "Ansluter till Cue Connect",
+  "28febb238a1a8954": "Logga in på Cue Connect med kontot som den här miljön är länkad till.",
   "33194f3e1b80f838": [
     "Hämta en från Använd T3 Code i en annan app (MCP), Inställningar → Delning och åtkomst eller",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "cue auth pairing create"
     },
     " på den här datorn."
   ],
@@ -43031,11 +43031,11 @@
   "23461ee9ffbb6b52": "Det gick inte att stänga frågan.",
   "b83f5703f97a76a1": "server",
   "3260726e13a6882b": "Installera T3 Code på telefonen och logga in på T3 Connect för att få push-aviseringar och liveaktiviteter.",
-  "789f6d23627d33da": "T3 Connect-inställningar",
-  "095fd3460c161958": "Den finns inte längre på ditt T3 Connect-konto.",
-  "fba00de8e861f8c1": "T3 Connect-inställningar",
+  "789f6d23627d33da": "Cue Connect-inställningar",
+  "095fd3460c161958": "Den finns inte längre på ditt Cue Connect-konto.",
+  "fba00de8e861f8c1": "Cue Connect-inställningar",
   "eb464eca3db75e1b": [
-    "Den finns kvar på ditt T3 Connect-konto och behåller sin värdplats. Avregistrera den under",
+    "Den finns kvar på ditt Cue Connect-konto och behåller sin värdplats. Avregistrera den under",
     " ",
     {
       "i": 1,
@@ -43044,7 +43044,7 @@
     " för att frigöra den."
   ],
   "2addce828118b02b": [
-    "Det här ändrar inte ditt T3 Connect-konto. Använd",
+    "Det här ändrar inte ditt Cue Connect-konto. Använd",
     " ",
     {
       "i": 1,
@@ -43053,7 +43053,7 @@
     " för att avregistrera den där."
   ],
   "16a86ee8ddca9ea4": [
-    "Länka ett betalt T3 Chat-konto för fler T3 Connect-tunnlar: upp till ",
+    "Länka ett betalt T3 Chat-konto för fler Cue Connect-tunnlar: upp till ",
     [
       "pro"
     ],
@@ -43063,38 +43063,38 @@
     ],
     " med Premier."
   ],
-  "2b1386a3500f4e07": "Den här T3 Connect-servern stöder inte länkning till T3 Chat.",
-  "cf09d31e268af127": "Försök med T3 Connect igen",
-  "6fa695d3a822bb9e": "Logga in på T3 Connect",
-  "e9942aa9c39c7e16": "Åtkomsten till T3 Connect återkallades och en värdplats är nu ledig.",
-  "f5dfd8cd69fc27fd": "Åtkomsten till T3 Connect återkallas, eventuella hanterade tunnlar tas bort och en värdplats blir ledig. Lokala anslutningar på dina enheter ändras inte.",
-  "aba7671e39196e96": "Kunde inte läsa in T3 Connect-miljöer",
-  "9a436356fa2081b5": "Inga T3 Connect-miljöer",
-  "a781423e2493c002": "Länka en miljö från dess lokala inställningar för att göra den tillgänglig via T3 Connect.",
-  "afae21a9147c094f": "T3 Connect-rutt tillagd",
+  "2b1386a3500f4e07": "Den här Cue Connect-servern stöder inte länkning till T3 Chat.",
+  "cf09d31e268af127": "Försök med Cue Connect igen",
+  "6fa695d3a822bb9e": "Logga in på Cue Connect",
+  "e9942aa9c39c7e16": "Åtkomsten till Cue Connect återkallades och en värdplats är nu ledig.",
+  "f5dfd8cd69fc27fd": "Åtkomsten till Cue Connect återkallas, eventuella hanterade tunnlar tas bort och en värdplats blir ledig. Lokala anslutningar på dina enheter ändras inte.",
+  "aba7671e39196e96": "Kunde inte läsa in Cue Connect-miljöer",
+  "9a436356fa2081b5": "Inga Cue Connect-miljöer",
+  "a781423e2493c002": "Länka en miljö från dess lokala inställningar för att göra den tillgänglig via Cue Connect.",
+  "afae21a9147c094f": "Cue Connect-rutt tillagd",
   "156c6b6e6375a621": [
     [
       "environment"
     ],
-    " faller tillbaka på T3 Connect när dess andra rutter inte kan nås."
+    " faller tillbaka på Cue Connect när dess andra rutter inte kan nås."
   ],
   "a6a6f858f8f062a2": [
     "Ansluter till ",
     [
       "environment"
     ],
-    " via T3 Connect."
+    " via Cue Connect."
   ],
-  "a66adbf37d8ff53b": "Kunde inte ansluta T3 Connect-miljön.",
-  "8085d385a04ac120": "Sparad utan T3 Connect",
-  "44a4ac4b96c80f53": "Länken saknar sin auktoriseringsbegäran. Kör `t3 connect` igen i terminalen och öppna den nyutskrivna URL:en.",
-  "1bde34f41322fad2": "Omdirigerar för att auktorisera T3 Connect för ditt CLI…",
-  "b46b0a7d4c171cdd": "Logga in för att fortsätta auktorisera T3 Connect för ditt CLI.",
-  "b0ad338a0a19ec63": "T3 Connect är aktiverat",
-  "550072068803281e": "Den här miljön är tillgänglig för dina andra enheter via T3 Connect.",
-  "0dfb79192e603a95": "Konfigurera T3 Connect",
-  "f2b1b2f5a90c10f5": "Gör den här miljön tillgänglig för dina andra enheter via T3 Connect.",
-  "24cb12984b89efcc": "Enheter som loggar in på ditt T3 Connect-konto väntar tills någon som redan är ansluten här godkänner dem.",
+  "a66adbf37d8ff53b": "Kunde inte ansluta Cue Connect-miljön.",
+  "8085d385a04ac120": "Sparad utan Cue Connect",
+  "44a4ac4b96c80f53": "Länken saknar sin auktoriseringsbegäran. Kör `cue connect` igen i terminalen och öppna den nyutskrivna URL:en.",
+  "1bde34f41322fad2": "Omdirigerar för att auktorisera Cue Connect för ditt CLI…",
+  "b46b0a7d4c171cdd": "Logga in för att fortsätta auktorisera Cue Connect för ditt CLI.",
+  "b0ad338a0a19ec63": "Cue Connect är aktiverat",
+  "550072068803281e": "Den här miljön är tillgänglig för dina andra enheter via Cue Connect.",
+  "0dfb79192e603a95": "Konfigurera Cue Connect",
+  "f2b1b2f5a90c10f5": "Gör den här miljön tillgänglig för dina andra enheter via Cue Connect.",
+  "24cb12984b89efcc": "Enheter som loggar in på ditt Cue Connect-konto väntar tills någon som redan är ansluten här godkänner dem.",
   "cf6558acffa20924": "T3 Code förbereder den här miljön för säker åtkomst via T3 Connect.",
   "c9916e8ceda11dc2": "T3 Code behöver reläklienten för att göra den här miljön tillgänglig via T3 Connect.",
   "2eadb8e0944eeee6": "Håll T3 Code öppet medan reläklienten installeras.",
@@ -43107,7 +43107,7 @@
     },
     " lokalt."
   ],
-  "40dbbd6107c419b3": "T3 Connect-tunnlar som används",
+  "40dbbd6107c419b3": "Cue Connect-tunnlar som används",
   "cfbb06329c48922a": [
     "Ange lösenordet eller verifieringskoden som krävs av",
     " ",
@@ -43121,23 +43121,23 @@
     },
     ". T3 Code skickar ditt svar till den lokala SSH-processen och behåller det i minnet för att återanvända det för den här värden. T3 Code skriver det inte till disk."
   ],
-  "035b7343f23df8b2": "T3 Connect är inte tillgängligt i den här versionen.",
+  "035b7343f23df8b2": "Cue Connect är inte tillgängligt i den här versionen.",
   "c93c25f45e6809ae": [
-    "T3 Connect på ",
+    "Cue Connect på ",
     [
       "environment"
     ],
     " är offline"
   ],
   "9a99e1e22d33fb41": [
-    "Kan inte kontrollera T3 Connect på ",
+    "Kan inte kontrollera Cue Connect på ",
     [
       "environment"
     ]
   ],
-  "e1c4765720caf75a": "Logga in på T3 Connect",
+  "e1c4765720caf75a": "Logga in på Cue Connect",
   "411a35d2618dc960": [
-    "T3 Connect ger ",
+    "Cue Connect ger ",
     [
       "environment"
     ],
@@ -43150,21 +43150,21 @@
     ]
   ],
   "36416b5a3acb3ea3": [
-    "Aktivera T3 Connect för ",
+    "Aktivera Cue Connect för ",
     [
       "environment"
     ]
   ],
-  "f035d15b725e7af5": "När appen öppnar inloggningssidan väljer du vad den får göra och godkänner med ditt T3 Connect-konto.",
+  "f035d15b725e7af5": "När appen öppnar inloggningssidan väljer du vad den får göra och godkänner med ditt Cue Connect-konto.",
   "815797a8ec35954c": [
     "När ",
     [
       "app"
     ],
-    " öppnar inloggningssidan väljer du vad den får göra och godkänner med ditt T3 Connect-konto."
+    " öppnar inloggningssidan väljer du vad den får göra och godkänner med ditt Cue Connect-konto."
   ],
-  "88f60e3d23ebcdd8": "Kontrollerar T3 Connect…",
-  "5492129175e04f8d": "Ditt T3 Connect-konto har slut på tunnlar.",
+  "88f60e3d23ebcdd8": "Kontrollerar Cue Connect…",
+  "5492129175e04f8d": "Ditt Cue Connect-konto har slut på tunnlar.",
   "303d2bfe3f92dfd1": [
     "Starta om T3 Code på ",
     {
@@ -43173,14 +43173,14 @@
     },
     "."
   ],
-  "1049e069e412a33c": "Kunde inte nå T3 Connect.",
+  "1049e069e412a33c": "Kunde inte nå Cue Connect.",
   "4c55f95d7bf70897": "Kunde inte läsa inställningarna",
   "a88b5d1676f9a308": "Ansluter fortfarande",
   "a57764994115b134": "Dina sparade inställningar kunde inte läsas in.",
   "ea18b97c64846a15": "T3 Code kunde inte bekräfta den här arbetsytan.",
   "a561dea696a57dbd": "T3 Code-appen för iPhone och Android",
-  "d555ef79e7e50037": "Kontrollera T3 Connect",
-  "13cf23e550bff7c3": "T3 Connect är på, men appen kan inte nå den här datorn.",
+  "d555ef79e7e50037": "Kontrollera Cue Connect",
+  "13cf23e550bff7c3": "Cue Connect är på, men appen kan inte nå den här datorn.",
   "3ea437f214bc0c1d": "Tillbaka",
   "b089e0792d542bed": [
     "T3 Code samlar in pseudonyma produktanvändningsdata för att förbättra appen. Se",
@@ -43201,9 +43201,9 @@
     " för att hitta mapparna du arbetat i och deras git-remotes."
   ],
   "0070a15f6b693068": "Använd T3 Code på telefonen",
-  "1b4364ef89b07f35": "Kunde inte kontrollera T3 Connect.",
-  "8330812e7b81f020": "T3 Connect är på för den här datorn. Logga in i appen med samma konto.",
-  "b625d6ba3be34a56": "Logga in på T3 Connect här och sedan i appen med samma konto.",
+  "1b4364ef89b07f35": "Kunde inte kontrollera Cue Connect.",
+  "8330812e7b81f020": "Cue Connect är på för den här datorn. Logga in i appen med samma konto.",
+  "b625d6ba3be34a56": "Logga in på Cue Connect här och sedan i appen med samma konto.",
   "08f60905277199d4": "Förhandsvisning finns bara i skrivbordsappen T3 Code.",
   "770d6036de8dbcb7": "Den här fliken är öppen i skrivbordsappen T3 Code.",
   "f66c1ed8d17e4dd5": "Den öppnas i T3 Code om du är ansluten till datorn den körs på.",
@@ -43306,10 +43306,10 @@
     [
       "environment"
     ],
-    ", i dess Inställningar → Delning och åtkomst eller med `t3 auth pairing create`, och ange den här."
+    ", i dess Inställningar → Delning och åtkomst eller med `cue auth pairing create`, och ange den här."
   ],
-  "4573320c3e8ab4b7": "Den här datorn finns på ditt T3 Connect-konto. Använd den som reservväg.",
-  "7a790e431eace2aa": "Lägg till T3 Connect",
+  "4573320c3e8ab4b7": "Den här datorn finns på ditt Cue Connect-konto. Använd den som reservväg.",
+  "7a790e431eace2aa": "Lägg till Cue Connect",
   "c01765f188188dcf": "Det gick inte att skapa parkopplings-URL.",
   "78664316c3e044ca": "Kunde inte skapa parkopplings-URL",
   "77251d338cdf52b3": "Åtkomst krävs fortfarande. Avsluta och öppna T3 Code igen om du precis tillät det, och försök sedan importera igen.",
@@ -43362,8 +43362,8 @@
   "1e1898a41b16669f": "Vald av T3 Code.",
   "631ca7968ee42f73": "Om inloggningen inte återvänder till T3 Code, klistra in URL:en från den sista localhost-sidan.",
   "90ad13e5c4703e22": "Använd T3-skrivbordsappen för automatisk återgång",
-  "a7c971fa72a5be93": "T3 Connect-enheter",
-  "220872060b083701": "Ingen enhet har anslutit via T3 Connect än.",
+  "a7c971fa72a5be93": "Cue Connect-enheter",
+  "220872060b083701": "Ingen enhet har anslutit via Cue Connect än.",
   "55db22de95835682": "Ange en backend-värd.",
   "b09a0f4fc8e2dfd5": "Det gick inte att uppdatera nätverksexponeringen.",
   "b676c03278242d7b": "Det gick inte att konfigurera Tailscale HTTPS.",
@@ -43423,7 +43423,7 @@
     [
       "label"
     ],
-    ", på ditt T3 Connect-konto, inte tillagd i den här appen. ",
+    ", på ditt Cue Connect-konto, inte tillagd i den här appen. ",
     [
       "status"
     ]
@@ -43438,13 +43438,13 @@
   "2538540e3b2f58ed": "Slå på enkelt sidofält",
   "163de303cac06994": "Välj ”Lägg till i grupp…” eller ”Flytta till grupp…” i sidofältet (under ”Organisera” om det visas). Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "5e44213d3518a6cd": "beta grupp relaterade trådar sidofält datorer lägg till i grupp flytta till grupp organisera efter ämne projekt förgreningar subagenter",
-  "53d1365efb943e75": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på T3 Connect för att använda gästlänkar.",
+  "53d1365efb943e75": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på Cue Connect för att använda gästlänkar.",
   "612cd1682e2c6ea7": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "8c876bf61f962449": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång, för leverantörer som stöder det. Tab använder det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang. Öppna trådar kan behöva startas om för att ta in en ändring.",
   "4674823505f89562": "Agenter når HTTP MCP-servrar via T3 Code, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "ec7623deed751c05": [
-    "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Kräver T3 Connect: logga in och länka den här datorn under",
+    "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Kräver Cue Connect: logga in och länka den här datorn under",
     " ",
     {
       "t": "Link",
@@ -43472,7 +43472,7 @@
     ". En alfaversion som kan ändras eller sluta fungera. T3 Code installerar aldrig Simlock."
   ],
   "d50466100b38d76a": "Länka en annan dator som kör T3 Code, till exempel en VPS, så att agenter här kan starta och styra trådar där.",
-  "d7417ba9f3a49bf5": "Från Delning och åtkomst där, eller t3 pair",
+  "d7417ba9f3a49bf5": "Från Delning och åtkomst där, eller cue pair",
   "17acf807aa38a29a": [
     "Återkalla ”T3 Code · …” under Delning och åtkomst på ",
     [
@@ -43524,7 +43524,7 @@
   "82d18b1120d49c38": "T3-process",
   "2b067fba95e3312b": "T3:s systemavtryck",
   "1f9cf5bf4b81c465": "Inbyggda räknare visar vilken process som läser eller skriver. De här räknarna på applikationsnivå identifierar kända T3-åtgärder så att processtoppar kan kopplas till specifika lagrings- och loggningsvägar.",
-  "e3349eb2353ee27c": "Godkännande för nya enheter är avstängt, så en återkallad enhet som är inloggad på ditt T3 Connect-konto kan ansluta igen på egen hand.",
+  "e3349eb2353ee27c": "Godkännande för nya enheter är avstängt, så en återkallad enhet som är inloggad på ditt Cue Connect-konto kan ansluta igen på egen hand.",
   "1c2db511899e1153": [
     "Lägg till den i en agent, t.ex. claude mcp add --transport http t3 ",
     [
@@ -43538,31 +43538,31 @@
     ]
   ],
   "eda6494582f84615": [
-    "T3 Connect kan inte nås just nu. En molnbaserad agent kan använda denna URL när tunneln fungerar igen: ",
+    "Cue Connect kan inte nås just nu. En molnbaserad agent kan använda denna URL när tunneln fungerar igen: ",
     [
       "url"
     ]
   ],
-  "b8f44a763ace96d3": "Aktivera T3 Connect",
-  "fc5549cab6822df0": "Din session har inte behörighet att hantera åtkomst till T3 Connect.",
-  "9b086ada248a0cfa": "T3 Connect länkat",
-  "74d6d38817869b6c": "T3 Connect-tunneln inaktiverad",
-  "7ef07a30b9120e57": "T3 Connect avlänkat",
-  "9ce3c5d5f38998ec": "Miljön är tillgänglig via T3 Connect.",
-  "6268eb400821094a": "Miljön är inte längre tillgänglig via T3 Connect.",
-  "f871334ad1caf132": "T3 Connect behåller webhook-begäranden i upp till 24 timmar medan miljön är offline.",
-  "edb54d5ea6d50d9e": "Logga in för att göra miljön tillgänglig för dina andra enheter via T3 Connect.",
-  "4f96b56e5ee2e4dc": "Miljön togs bort från T3 Connect. Slå på den för att länka den igen.",
-  "ab9e1df2e5b6ad0b": "T3 Connect är på, men andra enheter kan inte nå den här miljön.",
-  "62af7bbbac72b205": "T3 Connect är på. Nåbarheten har inte kontrollerats än.",
-  "fecead165d17a845": "T3 Connect är inte synkroniserat. Miljön är bara länkad för att publicera agentaktivitet, så andra enheter kan inte ansluta. Slå på T3 Connect för att reparera det.",
-  "96c9afd98d0a44c0": "Miljön togs bort från T3 Connect. Kör `t3 connect link` på värden för att länka den igen.",
+  "b8f44a763ace96d3": "Aktivera Cue Connect",
+  "fc5549cab6822df0": "Din session har inte behörighet att hantera åtkomst till Cue Connect.",
+  "9b086ada248a0cfa": "Cue Connect länkat",
+  "74d6d38817869b6c": "Cue Connect-tunneln inaktiverad",
+  "7ef07a30b9120e57": "Cue Connect avlänkat",
+  "9ce3c5d5f38998ec": "Miljön är tillgänglig via Cue Connect.",
+  "6268eb400821094a": "Miljön är inte längre tillgänglig via Cue Connect.",
+  "f871334ad1caf132": "Cue Connect behåller webhook-begäranden i upp till 24 timmar medan miljön är offline.",
+  "edb54d5ea6d50d9e": "Logga in för att göra miljön tillgänglig för dina andra enheter via Cue Connect.",
+  "4f96b56e5ee2e4dc": "Miljön togs bort från Cue Connect. Slå på den för att länka den igen.",
+  "ab9e1df2e5b6ad0b": "Cue Connect är på, men andra enheter kan inte nå den här miljön.",
+  "62af7bbbac72b205": "Cue Connect är på. Nåbarheten har inte kontrollerats än.",
+  "fecead165d17a845": "Cue Connect är inte synkroniserat. Miljön är bara länkad för att publicera agentaktivitet, så andra enheter kan inte ansluta. Slå på Cue Connect för att reparera det.",
+  "96c9afd98d0a44c0": "Miljön togs bort från Cue Connect. Kör `cue connect link` på värden för att länka den igen.",
   "a34cfac991ecd766": "Kör `t3 connect link` på värden och starta sedan om T3 Code där.",
-  "ca17332d83eb1bd3": "Skicka aktivitet till mobilaviseringar och liveaktiviteter utan T3 Connect.",
-  "27a7289166eacd48": "Behåll webhook-begäranden i upp till 24 timmar medan miljön är offline och leverera dem sedan. Av: T3 Connect vidarebefordrar bara begäranden och lagrar ingenting.",
-  "3d1d92c9a884cd2a": "Kräv godkännande för nya T3 Connect-enheter",
-  "02e1b594e2acb6ed": "T3 Connect",
-  "381a8aa201ad37bb": "Klicka på ”Lägg till miljö” för att parkoppla en annan miljö, eller anslut en från T3 Connect.",
+  "ca17332d83eb1bd3": "Skicka aktivitet till mobilaviseringar och liveaktiviteter utan Cue Connect.",
+  "27a7289166eacd48": "Behåll webhook-begäranden i upp till 24 timmar medan miljön är offline och leverera dem sedan. Av: Cue Connect vidarebefordrar bara begäranden och lagrar ingenting.",
+  "3d1d92c9a884cd2a": "Kräv godkännande för nya Cue Connect-enheter",
+  "02e1b594e2acb6ed": "Cue Connect",
+  "381a8aa201ad37bb": "Klicka på ”Lägg till miljö” för att parkoppla en annan miljö, eller anslut en från Cue Connect.",
   "6b8a454421a668d0": [
     "Återanslut ",
     [
@@ -43671,12 +43671,12 @@
   "954a6cf2ca4a8afd": "Lägg till",
   "b5e89aa812a44aa8": "Om T3 Code inte öppnas igen efter omstarten öppnar du det igen.",
   "c0e943a50a58a9bf": "Leverantören är installerad men inaktiverad för nya sessioner i T3 Code.",
-  "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
+  "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta cue connect tunnel",
   "57e546f4a6e5972e": "Kommandot t3",
   "53950e7deed2d40e": "cli terminal skal sökväg installera kommandorad",
-  "837fdf5088c8882a": "t3 connect enheter godkänn neka lita på återkalla parkopplingskod säkerhet konto",
-  "60669bf712200346": "webhook automatiseringar offline kö brevlåda t3 connect",
-  "e20f0878193be8ee": "lägg till parkoppla backend värd kod ssh-konfiguration agent tunnel sparad t3 connect",
+  "837fdf5088c8882a": "cue connect enheter godkänn neka lita på återkalla parkopplingskod säkerhet konto",
+  "60669bf712200346": "webhook automatiseringar offline kö brevlåda cue connect",
+  "e20f0878193be8ee": "lägg till parkoppla backend värd kod ssh-konfiguration agent tunnel sparad cue connect",
   "18600b36873c0a35": "T3 Code start",
   "b77bc7ec08065beb": "T3 Code kunde inte läsa mappens sökväg.",
   "54088d2b7b56b87b": [
@@ -43839,7 +43839,7 @@
   "2bebb2c9c65ced7b": "T3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "df402692553d8fd4": "Övriga utdata",
   "6dee991a67aeabcf": "Miljö",
-  "92ec6fee3f2afee1": "Logga in på T3 Connect innan du lägger till eller avvisar en dator.",
+  "92ec6fee3f2afee1": "Logga in på Cue Connect innan du lägger till eller avvisar en dator.",
   "d0f0ffdbc8828415": [
     "Rapporterat: ",
     {
@@ -43864,7 +43864,7 @@
     ],
     " tog inte emot den här enhetens inloggning"
   ],
-  "96b19540d3b0d48b": "T3 Connect avvisade den här enhetens inloggningsbevis",
+  "96b19540d3b0d48b": "Cue Connect avvisade den här enhetens inloggningsbevis",
   "133b5b6c6db541b9": [
     "T3 Code på ",
     [
@@ -43877,31 +43877,31 @@
     [
       "host"
     ],
-    " har gått ut. Försök igen, eller logga ut från T3 Connect och logga in igen."
+    " har gått ut. Försök igen, eller logga ut från Cue Connect och logga in igen."
   ],
-  "2e7dc4607c528a79": "Försök igen. Om det fortsätter att misslyckas, logga ut från T3 Connect och logga in igen.",
+  "2e7dc4607c528a79": "Försök igen. Om det fortsätter att misslyckas, logga ut från Cue Connect och logga in igen.",
   "cfce15ec99663778": [
     "Den här enhetens inloggning till ",
     [
       "host"
     ],
-    " ger inte den åtkomst som krävs. Försök igen, eller logga ut från T3 Connect och logga in igen."
+    " ger inte den åtkomst som krävs. Försök igen, eller logga ut från Cue Connect och logga in igen."
   ],
   "a424fe10a4cfed9d": [
     "T3 Code på ",
     [
       "host"
     ],
-    " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från T3 Connect och logga in igen."
+    " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från Cue Connect och logga in igen."
   ],
   "184c28e16922152d": "Det här är T3 Code. Agentens svar är redo att läsas upp.",
   "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön.",
-  "a00650204a67f954": "Bara en adress som T3 Connect hittat kan parkopplas direkt.",
+  "a00650204a67f954": "Bara en adress som Cue Connect hittat kan parkopplas direkt.",
   "19ec7f443ee94399": "Uppdatera T3 Code i den här miljön för att parkoppla direkt.",
-  "1ed563e1ec14a8ef": "Parkoppla adressen så att den fortsätter fungera utan T3 Connect. Värden listar enheten under Delning och åtkomst.",
-  "4d46008614db6682": "Anslut till den här miljön via T3 Connect innan du parkopplar direkt.",
-  "392aee0f679754d8": "Du loggade ut från T3 Connect under parkopplingen.",
-  "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
+  "1ed563e1ec14a8ef": "Parkoppla adressen så att den fortsätter fungera utan Cue Connect. Värden listar enheten under Delning och åtkomst.",
+  "4d46008614db6682": "Anslut till den här miljön via Cue Connect innan du parkopplar direkt.",
+  "392aee0f679754d8": "Du loggade ut från Cue Connect under parkopplingen.",
+  "cae9a2562d292fb2": "Tas bort när du loggar ut från Cue Connect eller byter konto.",
   "dff03ea9a1e7f90c": "Stäng högerpanelen",
   "291741e84bb0c0fd": "Ändra storlek på bifogade bilder",
   "0385e3e3daecde0e": "Skala bifogade bilder till högst 2000px på den längsta sidan. Stäng av för att behålla originalmåtten upp till 10 MB; vissa leverantörer avvisar för stora bilder i långa trådar. Sparas på den här enheten.",

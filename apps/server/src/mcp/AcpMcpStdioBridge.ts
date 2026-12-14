@@ -437,7 +437,7 @@ export async function runAcpMcpCliFastPath(
     const missing = rpcError?.code === -32602 && rpcError.message === `Tool '${tool}' not found`;
     process.stderr.write(
       missing
-        ? `acp-mcp-call: Tool '${tool}' not found. This command reaches only T3 Code's own tools; tools of other MCP servers are not served here.\n`
+        ? `acp-mcp-call: Tool '${tool}' not found. This command reaches only Cue's own tools; tools of other MCP servers are not served here.\n`
         : `acp-mcp-call ${tool} failed: ${message.replaceAll(/\s*\n\s*/g, " ")}\n`,
     );
     process.exitCode = 1;

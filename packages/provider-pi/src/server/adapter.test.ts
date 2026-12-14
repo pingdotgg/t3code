@@ -378,7 +378,7 @@ describe("PiAdapterV2", () => {
       const b = yield* openSession("b");
       assert.notEqual(a.path, b.path);
       const note =
-        "[T3 Code onboarding note: this is not the user's first conversation. Do not make the onboarding offer; just answer the message.]";
+        "[Cue onboarding note: this is not the user's first conversation. Do not make the onboarding offer; just answer the message.]";
 
       const firstA = yield* startInstructedTurn(
         a.harness,

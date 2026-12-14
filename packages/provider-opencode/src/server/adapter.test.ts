@@ -1169,8 +1169,8 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
 
         assert.isTrue(mcpAdded);
         assert.include(system ?? "", "<runtime_info>");
-        if (orchestrationInstructions) assert.include(system ?? "", "T3 Code orchestration");
-        else assert.notInclude(system ?? "", "T3 Code orchestration");
+        if (orchestrationInstructions) assert.include(system ?? "", "Cue orchestration");
+        else assert.notInclude(system ?? "", "Cue orchestration");
       }),
   );
 

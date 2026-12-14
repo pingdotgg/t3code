@@ -560,7 +560,7 @@ function RemoveMcpServer({
         variant={compact ? "ghost" : "outline"}
         size={compact ? "icon-sm" : "sm"}
         disabled={disabled}
-        aria-label={gt`Remove ${{ server: name }} from T3 Code`}
+        aria-label={gt`Remove ${{ server: name }} from Cue`}
         onClick={() => setRemoving("confirm")}
       >
         <Trash2Icon aria-hidden />
@@ -581,13 +581,13 @@ function RemoveMcpServer({
               ) : null}
               {source === "agent" ? (
                 <T>
-                  Agents in T3 Code will stop loading this server. The original config stays in
+                  Agents in Cue will stop loading this server. The original config stays in
                   place. You can turn it back on under Found in your agents.
                 </T>
               ) : source.transport.type === "http" ? (
-                <T>T3 Code signs out unless another configuration uses this sign-in.</T>
+                <T>Cue signs out unless another configuration uses this sign-in.</T>
               ) : (
-                <T>Agents stop getting it from T3 Code.</T>
+                <T>Agents stop getting it from Cue.</T>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>

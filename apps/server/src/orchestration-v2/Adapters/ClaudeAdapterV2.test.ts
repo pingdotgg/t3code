@@ -928,8 +928,8 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
 
     const withBlock = appendFor(true);
     const withoutBlock = appendFor(false);
-    assert.include(withBlock.append, "T3 Code orchestration");
-    assert.notInclude(withoutBlock.append, "T3 Code orchestration");
+    assert.include(withBlock.append, "Cue orchestration");
+    assert.notInclude(withoutBlock.append, "Cue orchestration");
     assert.isTrue(withoutBlock.hasMcpServers);
     // The system prompt is fixed per process, so a change must open a new query.
     assert.notEqual(withBlock.key, withoutBlock.key);
@@ -960,7 +960,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     assert.equal(systemPrompt.preset, "claude_code");
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
-    assert.notInclude(systemPrompt.append ?? "", "## T3 Code devices");
+    assert.notInclude(systemPrompt.append ?? "", "## Cue devices");
 
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
@@ -4831,7 +4831,7 @@ describe("ClaudeAdapterV2 MCP apps, startup status & elicitations", () => {
         }).pipe(Effect.provide(layerAdapterTest)),
     );
 
-    it.effect("shows T3 Code's own recorded approval without server name and asks every time", () =>
+    it.effect("shows Cue's own recorded approval without server name and asks every time", () =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         yield* h.startTurn("Push branch.");
@@ -4892,14 +4892,14 @@ describe("ClaudeAdapterV2 MCP apps, startup status & elicitations", () => {
 
         // Unregistered server or unrecorded t3-code prompt shows server name without pushHooks.
         const foreign = yield* h.claude
-          .requestElicitation({ ...own, serverName: "deploys", displayName: "T3 Code" })
+          .requestElicitation({ ...own, serverName: "deploys", displayName: "Cue" })
           .pipe(Effect.forkScoped);
         const req3 = yield* h.harness.awaitRequest((r) => r.id !== req1.id && r.id !== req2.id);
         const card3 = yield* h.harness.awaitEventOf(
           "turn_item.updated",
-          (e) => e.turnItem.type === "approval_request" && e.turnItem.appName === "T3 Code",
+          (e) => e.turnItem.type === "approval_request" && e.turnItem.appName === "Cue",
         );
-        assert.deepInclude(card3.turnItem, { prompt: message, appName: "T3 Code" });
+        assert.deepInclude(card3.turnItem, { prompt: message, appName: "Cue" });
         assert.notProperty(card3.turnItem, "pushHooks");
         yield* h.runtime.respondToRuntimeRequest({ requestId: req3.id, decision: "decline" });
         yield* Fiber.join(foreign);

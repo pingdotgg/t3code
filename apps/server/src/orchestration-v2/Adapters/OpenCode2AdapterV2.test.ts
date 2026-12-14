@@ -1685,7 +1685,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.equal(ended.status, "failed");
       assert.equal(
         ended.failure?.message,
-        "OpenCode is waiting on a request T3 Code couldn't answer.",
+        "OpenCode is waiting on a request Cue couldn't answer.",
       );
       assert.equal(response._tag, s.outcome);
     }),
@@ -2749,7 +2749,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     () =>
       Effect.gen(function* () {
         const note =
-          "[T3 Code onboarding note: this is the user's first conversation. Make the one-time onboarding offer from your instructions in this reply.]";
+          "[Cue onboarding note: this is the user's first conversation. Make the one-time onboarding offer from your instructions in this reply.]";
         const runtimeInstructions = buildRuntimeInstructions({
           harness: "OpenCode",
           model: bigPickle.model,

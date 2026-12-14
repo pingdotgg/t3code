@@ -49523,7 +49523,7 @@
     [
       "organization"
     ],
-    " nie zezwalają na T3 Connect."
+    " nie zezwalają na Cue Connect."
   ],
   "5ca851d41763ed6e": "Nadaj T3 Code pełny dostęp do dysku w Ustawienia systemowe → Prywatność i ochrona, a następnie spróbuj ponownie.",
   "127f416f5b8ac336": "macOS może wliczać pamięć lokalnych agentów i ich narzędzi do pamięci używanej przez T3 Code.",
@@ -49536,10 +49536,10 @@
   ],
   "ae5217891f33d8de": "Dostęp agenta 24 h",
   "e2e8254c030c566c": "Ukryte przed agentem",
-  "b4dc01021faf4127": "Powiąż to środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
-  "c197c95f5ed66584": "Tylko ten komputer może wywołać ten adres. Powiąż środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
-  "656bc2938fa43ab7": "Działa wszędzie tam, gdzie dostępny jest adres tego środowiska, na przykład przez Tailscale lub własne proxy. Powiąż środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
-  "b333695edbedd54d": "Oczekiwanie na załadowanie logowania T3 Connect.",
+  "b4dc01021faf4127": "Powiąż to środowisko z Cue Connect, aby uzyskać publiczny adres URL.",
+  "c197c95f5ed66584": "Tylko ten komputer może wywołać ten adres. Powiąż środowisko z Cue Connect, aby uzyskać publiczny adres URL.",
+  "656bc2938fa43ab7": "Działa wszędzie tam, gdzie dostępny jest adres tego środowiska, na przykład przez Tailscale lub własne proxy. Powiąż środowisko z Cue Connect, aby uzyskać publiczny adres URL.",
+  "b333695edbedd54d": "Oczekiwanie na załadowanie logowania Cue Connect.",
   "c74f5d4944999841": [
     "Ten klient wymaga nowszego serwera. Zaktualizuj T3 Code na ",
     [
@@ -49547,7 +49547,7 @@
     ],
     ", aby się połączyć."
   ],
-  "7ada273df5553bca": "To urządzenie nadal ładuje logowanie T3 Connect",
+  "7ada273df5553bca": "To urządzenie nadal ładuje logowanie Cue Connect",
   "48914c27b7c236c1": [
     [
       "host"
@@ -49558,11 +49558,11 @@
     [
       "host"
     ],
-    " nie jest powiązany z Twoim kontem T3 Connect"
+    " nie jest powiązany z Twoim kontem Cue Connect"
   ],
-  "a74cb03733de05dd": "T3 Connect zwróciło błąd",
+  "a74cb03733de05dd": "Cue Connect zwróciło błąd",
   "57dea97fc7fb406f": [
-    "T3 Connect nie jest włączone na ",
+    "Cue Connect nie jest włączone na ",
     [
       "host"
     ]
@@ -49581,10 +49581,10 @@
     ],
     " wysłał nieoczekiwaną odpowiedź"
   ],
-  "232d79ff914c910d": "T3 Connect nie zaakceptowało logowania tego urządzenia",
-  "c987a6d0235cc6c4": "To urządzenie nie może połączyć się z T3 Connect",
+  "232d79ff914c910d": "Cue Connect nie zaakceptowało logowania tego urządzenia",
+  "c987a6d0235cc6c4": "To urządzenie nie może połączyć się z Cue Connect",
   "5ec39810fe974f5c": [
-    "T3 Connect nie mogło połączyć się z tunelem hosta ",
+    "Cue Connect nie mogło połączyć się z tunelem hosta ",
     [
       "host"
     ]
@@ -49608,13 +49608,13 @@
     [
       "host"
     ],
-    " sprawdź Ustawienia > Udostępnianie i dostęp albo uruchom `t3 connect status`."
+    " sprawdź Ustawienia > Udostępnianie i dostęp albo uruchom `cue connect status`."
   ],
   "b3fb340aca1c3cf1": "Połącz to urządzenie z internetem. T3 Code połączy się ponownie samodzielnie.",
   "6c121f1343c70355": "Odczekaj chwilę. T3 Code spróbuje ponownie samodzielnie.",
   "50aa3d832d08ed63": "Jeśli nadal czeka, odśwież lub uruchom ponownie T3 Code na tym urządzeniu.",
   "f3e316ff9ac84c8f": [
-    "Albo uruchom `t3 auth connect-device approve ",
+    "Albo uruchom `cue auth connect-device approve ",
     [
       "code"
     ],
@@ -49631,13 +49631,13 @@
     ],
     "."
   ],
-  "959db46811a67482": "Sprawdź, czy to urządzenie jest zalogowane na to samo konto T3 Connect co host.",
+  "959db46811a67482": "Sprawdź, czy to urządzenie jest zalogowane na to samo konto Cue Connect co host.",
   "08623649139481e8": [
     "Na ",
     [
       "host"
     ],
-    " otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect."
+    " otwórz Ustawienia > Udostępnianie i dostęp i włącz Cue Connect."
   ],
   "5aa542d96a0586e4": "Odczekaj minutę. T3 Code spróbuje ponownie samodzielnie.",
   "da20a85d67fc4a71": "Odczekaj kilka minut. T3 Code spróbuje ponownie samodzielnie.",
@@ -49656,8 +49656,8 @@
     "."
   ],
   "66be29976146fa46": "Uruchom ponownie T3 Code na tym urządzeniu.",
-  "a300aff809415eee": "Wyloguj się z T3 Connect i zaloguj ponownie.",
-  "886730f4461ac81a": "VPN, zapora sieciowa lub blokada reklam na tym urządzeniu może blokować T3 Connect.",
+  "a300aff809415eee": "Wyloguj się z Cue Connect i zaloguj ponownie.",
+  "886730f4461ac81a": "VPN, zapora sieciowa lub blokada reklam na tym urządzeniu może blokować Cue Connect.",
   "af6e26f55b8534f4": [
     "Upewnij się, że na ",
     [
@@ -49720,7 +49720,7 @@
     ]
   ],
   "1519e7e4a83d00bb": "Nie udało się połączyć. Ponowne łączenie...",
-  "d3136d981487784d": "Twoje DNS lub zapora sieciowa może blokować T3 Connect. Spróbuj innej sieci, na przykład innego Wi-Fi lub danych komórkowych.",
+  "d3136d981487784d": "Twoje DNS lub zapora sieciowa może blokować Cue Connect. Spróbuj innej sieci, na przykład innego Wi-Fi lub danych komórkowych.",
   "4b158536bcdefb51": "Relay odrzuciło token sesji chmury.",
   "cf2d0f7908e7e145": "Relay odrzuciło dowód DPoP.",
   "c0f95819f7b40c4a": "Relay odrzuciło uwierzytelnione żądanie.",
@@ -49732,9 +49732,9 @@
     ],
     ")."
   ],
-  "f1d9007e232392b0": "Relay nie ma aktywnego powiązania dla tego środowiska. Jeśli zostało wyrejestrowane z T3 Connect, powiąż je ponownie na tej maszynie.",
-  "8589743dd6d95593": "Tunel T3 Connect tego środowiska jest nadal konfigurowany.",
-  "7ce2293d65777d54": "To środowisko jest powiązane tylko do publikowania aktywności agenta, więc nie może przyjmować połączeń. Na tym komputerze otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect.",
+  "f1d9007e232392b0": "Relay nie ma aktywnego powiązania dla tego środowiska. Jeśli zostało wyrejestrowane z Cue Connect, powiąż je ponownie na tej maszynie.",
+  "8589743dd6d95593": "Tunel Cue Connect tego środowiska jest nadal konfigurowany.",
+  "7ce2293d65777d54": "To środowisko jest powiązane tylko do publikowania aktywności agenta, więc nie może przyjmować połączeń. Na tym komputerze otwórz Ustawienia > Udostępnianie i dostęp i włącz Cue Connect.",
   "0185144978496216": [
     "Relay odrzuciło żądanie połączenia ze środowiskiem (",
     [
@@ -49781,7 +49781,7 @@
     [
       "maxTunnels"
     ],
-    " zarządzanych tuneli. Usuń powiązanie jakiegoś środowiska albo powiąż płatne konto T3 Chat w ustawieniach konta T3 Connect w wersji webowej lub desktopowej. Pro podnosi domyślny limit do ",
+    " zarządzanych tuneli. Usuń powiązanie jakiegoś środowiska albo powiąż płatne konto T3 Chat w ustawieniach konta Cue Connect w wersji webowej lub desktopowej. Pro podnosi domyślny limit do ",
     [
       "pro"
     ],
@@ -49822,15 +49822,15 @@
     "."
   ],
   "9aaa21da01497d8d": "Było offline przez dłuższy czas, więc jego tunel T3 Connect został usunięty. Uruchom T3 Code na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć się ponownie.",
-  "6901989f53524711": "Nie udało się uzyskać tokena sesji T3 Connect.",
-  "33a1468c910c1c59": "Przekroczono limit czasu podczas uzyskiwania tokena sesji T3 Connect.",
-  "8d8c6560ae7c6983": "Token sesji T3 Connect jest niedostępny.",
-  "5dcd1920bf4390e5": "Zaloguj się do T3 Connect przed wyrejestrowaniem środowiska.",
-  "90eecee7de5a621f": "Zaloguj się do T3 Connect przed powiązaniem T3 Chat.",
-  "165d0f587b040a74": "Zaloguj się do T3 Connect przed usunięciem powiązania T3 Chat.",
-  "4ab74e5b04bcbbdb": "Zaloguj się do T3 Connect przed załadowaniem danych relay.",
-  "f50c2c167df8c59e": "Nie udało się załadować danych T3 Connect.",
-  "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
+  "6901989f53524711": "Nie udało się uzyskać tokena sesji Cue Connect.",
+  "33a1468c910c1c59": "Przekroczono limit czasu podczas uzyskiwania tokena sesji Cue Connect.",
+  "8d8c6560ae7c6983": "Token sesji Cue Connect jest niedostępny.",
+  "5dcd1920bf4390e5": "Zaloguj się do Cue Connect przed wyrejestrowaniem środowiska.",
+  "90eecee7de5a621f": "Zaloguj się do Cue Connect przed powiązaniem T3 Chat.",
+  "165d0f587b040a74": "Zaloguj się do Cue Connect przed usunięciem powiązania T3 Chat.",
+  "4ab74e5b04bcbbdb": "Zaloguj się do Cue Connect przed załadowaniem danych relay.",
+  "f50c2c167df8c59e": "Nie udało się załadować danych Cue Connect.",
+  "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez Cue Connect z tego konta.",
   "6f99299bcc321604": "Serwer T3 tego środowiska sam wybiera wersje narzędzi urządzenia dla siebie i swoich hostów SSH. Zaktualizuj ten serwer, aby otrzymać nowsze wersje narzędzi; aktualizacja samej przeglądarki lub aplikacji mobilnej nie aktualizuje zdalnego serwera.",
   "883dcb0264d65bf1": "Te wątki i wszystkie zarchiwizowane wątki zostaną usunięte z T3 Code. Sesje dostawców są zachowywane.",
   "f8991a490732b907": "Wszystkie zarchiwizowane wątki zostaną usunięte z T3 Code. Sesje dostawców są zachowywane.",
@@ -49984,8 +49984,8 @@
       }
     ]
   ],
-  "33b60e0f1fb5dd0a": "Aktualizowanie preferencji Relay lub odwiązywanie T3 Connect.",
-  "e1b7c11173f4c01a": "Konfigurowanie lub zastępowanie T3 Connect, w tym zaufanego wystawcy poświadczeń parowania.",
+  "33b60e0f1fb5dd0a": "Aktualizowanie preferencji Relay lub odwiązywanie Cue Connect.",
+  "e1b7c11173f4c01a": "Konfigurowanie lub zastępowanie Cue Connect, w tym zaufanego wystawcy poświadczeń parowania.",
   "1d532ae8b2574e59": [
     "Ten prompt jest dłuższy niż ",
     [
@@ -50134,7 +50134,7 @@
     ")"
   ],
   "e053282fe38fdc95": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji T3 Code.",
-  "fe1dd442722d35a9": "Nie udało się odczytać stanu linku T3 Connect.",
+  "fe1dd442722d35a9": "Nie udało się odczytać stanu linku Cue Connect.",
   "a70625f38285bc8f": [
     "T3 Code nie może automatycznie zainstalować klienta relay na ",
     [
@@ -50146,24 +50146,24 @@
     ],
     "."
   ],
-  "f99a177868fc0817": "Nie udało się sprawdzić T3 Connect.",
+  "f99a177868fc0817": "Nie udało się sprawdzić Cue Connect.",
   "06a651fec1e45057": [
-    "Nie udało się sprawdzić T3 Connect: ",
+    "Nie udało się sprawdzić Cue Connect: ",
     [
       "detail"
     ]
   ],
-  "df6ab8940d546eec": "Rozłączono lokalnie, ale T3 Connect nie potwierdziło usunięcia tego środowiska",
-  "e8ff40bafb2c5f3f": "Upłynął limit czasu T3 Connect. Spróbuj ponownie.",
-  "a5caf3bdb8b7f889": "Nie udało się uzyskać połączenia z T3 Connect. Sprawdź sieć.",
-  "f8dffda1d3226be0": "T3 Connect jest niedostępne. Spróbuj ponownie.",
-  "23b3f2a1a09d7f81": "Nie udało się zaktualizować dostępu T3 Connect.",
-  "ebd5f3f3d85b74f5": "Nie udało się zaktualizować T3 Connect",
-  "1bd57949b37ef271": "To połączenie wymaga uprawnienia do wyświetlania i zarządzania ustawieniami T3 Connect.",
-  "5bc460c4c96a778f": "Poczekaj, aż będzie można odczytać bieżące ustawienia T3 Connect.",
-  "835eef455a42162d": "Rozłączono tutaj, ale T3 Connect nadal je wyświetla. Usuń je w sekcji Konto.",
-  "05b23bfec4b2894d": "Zaloguj się do T3 Connect przed włączeniem tego.",
-  "36d30c17a8318d98": "To połączenie wymaga uprawnienia konfiguracji relay, aby skonfigurować T3 Connect.",
+  "df6ab8940d546eec": "Rozłączono lokalnie, ale Cue Connect nie potwierdziło usunięcia tego środowiska",
+  "e8ff40bafb2c5f3f": "Upłynął limit czasu Cue Connect. Spróbuj ponownie.",
+  "a5caf3bdb8b7f889": "Nie udało się uzyskać połączenia z Cue Connect. Sprawdź sieć.",
+  "f8dffda1d3226be0": "Cue Connect jest niedostępne. Spróbuj ponownie.",
+  "23b3f2a1a09d7f81": "Nie udało się zaktualizować dostępu Cue Connect.",
+  "ebd5f3f3d85b74f5": "Nie udało się zaktualizować Cue Connect",
+  "1bd57949b37ef271": "To połączenie wymaga uprawnienia do wyświetlania i zarządzania ustawieniami Cue Connect.",
+  "5bc460c4c96a778f": "Poczekaj, aż będzie można odczytać bieżące ustawienia Cue Connect.",
+  "835eef455a42162d": "Rozłączono tutaj, ale Cue Connect nadal je wyświetla. Usuń je w sekcji Konto.",
+  "05b23bfec4b2894d": "Zaloguj się do Cue Connect przed włączeniem tego.",
+  "36d30c17a8318d98": "To połączenie wymaga uprawnienia konfiguracji relay, aby skonfigurować Cue Connect.",
   "b3b403f3da9bdafa": "Nie udało się przełączyć referencji.",
   "ea8f9e590847b239": "Nie udało się utworzyć i przełączyć referencji.",
   "d8eefaa63f4e7c6d": "Zaktualizuj serwer T3 Code tego środowiska, aby korzystać z czatów bocznych.",
@@ -50304,8 +50304,8 @@
     ],
     ", a następnie ponów."
   ],
-  "c491de1edb2de01a": "Zaloguj się do T3 Connect, aby połączyć to środowisko.",
-  "1ffd2114f5398807": "Sesja T3 Connect jest niedostępna.",
+  "c491de1edb2de01a": "Zaloguj się do Cue Connect, aby połączyć to środowisko.",
+  "1ffd2114f5398807": "Sesja Cue Connect jest niedostępna.",
   "d2c9a067a5175e4c": "T3 Code nie mógł dodać projektu.",
   "39c2d2c7b54388eb": [
     [
@@ -50320,16 +50320,16 @@
   "540d71acaee1e158": "T3 Code nie mógł otworzyć nowego wątku.",
   "207c38a9d85f6d9a": "Wystąpił nieoczekiwany błąd routera.",
   "5941315e5a7107f4": "Otwórz T3 Code w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
-  "a8a2b3f10923f3d5": "Logowanie T3 Connect nie zostało wczytane. Sprawdź połączenie, a następnie spróbuj ponownie.",
-  "d932b7ebd3eaf0d5": "Łączenie z T3 Connect",
-  "28febb238a1a8954": "Zaloguj się do T3 Connect kontem, z którym powiązane jest to środowisko.",
+  "a8a2b3f10923f3d5": "Logowanie Cue Connect nie zostało wczytane. Sprawdź połączenie, a następnie spróbuj ponownie.",
+  "d932b7ebd3eaf0d5": "Łączenie z Cue Connect",
+  "28febb238a1a8954": "Zaloguj się do Cue Connect kontem, z którym powiązane jest to środowisko.",
   "33194f3e1b80f838": [
     "Uzyskaj go w opcji Użyj T3 Code w innej aplikacji (MCP), w Ustawienia → Udostępnianie i dostęp albo po wykonaniu",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "cue auth pairing create"
     },
     " na tym komputerze."
   ],
@@ -50451,11 +50451,11 @@
   "23461ee9ffbb6b52": "Nie udało się zamknąć pytania.",
   "b83f5703f97a76a1": "serwer",
   "3260726e13a6882b": "Zainstaluj T3 Code na telefonie i zaloguj się do T3 Connect, aby otrzymywać powiadomienia push i Live Activities.",
-  "789f6d23627d33da": "Ustawienia T3 Connect",
-  "095fd3460c161958": "Nie ma go już na Twoim koncie T3 Connect.",
-  "fba00de8e861f8c1": "Ustawienia T3 Connect",
+  "789f6d23627d33da": "Ustawienia Cue Connect",
+  "095fd3460c161958": "Nie ma go już na Twoim koncie Cue Connect.",
+  "fba00de8e861f8c1": "Ustawienia Cue Connect",
   "eb464eca3db75e1b": [
-    "Pozostaje na Twoim koncie T3 Connect i zachowuje swoje miejsce hosta. Wyrejestruj go w",
+    "Pozostaje na Twoim koncie Cue Connect i zachowuje swoje miejsce hosta. Wyrejestruj go w",
     " ",
     {
       "i": 1,
@@ -50464,7 +50464,7 @@
     " aby go zwolnić."
   ],
   "2addce828118b02b": [
-    "To nie zmienia Twojego konta T3 Connect. Aby wyrejestrować go tam, użyj",
+    "To nie zmienia Twojego konta Cue Connect. Aby wyrejestrować go tam, użyj",
     " ",
     {
       "i": 1,
@@ -50473,7 +50473,7 @@
     "."
   ],
   "16a86ee8ddca9ea4": [
-    "Powiąż płatne konto T3 Chat, aby mieć więcej tuneli T3 Connect: do ",
+    "Powiąż płatne konto T3 Chat, aby mieć więcej tuneli Cue Connect: do ",
     [
       "pro"
     ],
@@ -50483,38 +50483,38 @@
     ],
     " z Premier."
   ],
-  "2b1386a3500f4e07": "Ten serwer T3 Connect nie obsługuje powiązania z T3 Chat.",
-  "cf09d31e268af127": "Ponów T3 Connect",
-  "6fa695d3a822bb9e": "Zaloguj się do T3 Connect",
-  "e9942aa9c39c7e16": "Dostęp T3 Connect został cofnięty, a miejsce hosta jest teraz dostępne.",
-  "f5dfd8cd69fc27fd": "Dostęp T3 Connect zostanie cofnięty, każdy zarządzany tunel zostanie usunięty, a miejsce hosta stanie się dostępne. Lokalne połączenia na Twoich urządzeniach nie zostaną zmienione.",
-  "aba7671e39196e96": "Nie udało się wczytać środowisk T3 Connect",
-  "9a436356fa2081b5": "Brak środowisk T3 Connect",
-  "a781423e2493c002": "Powiąż środowisko z jego lokalnych Ustawień, aby było dostępne przez T3 Connect.",
-  "afae21a9147c094f": "Trasa T3 Connect dodana",
+  "2b1386a3500f4e07": "Ten serwer Cue Connect nie obsługuje powiązania z T3 Chat.",
+  "cf09d31e268af127": "Ponów Cue Connect",
+  "6fa695d3a822bb9e": "Zaloguj się do Cue Connect",
+  "e9942aa9c39c7e16": "Dostęp Cue Connect został cofnięty, a miejsce hosta jest teraz dostępne.",
+  "f5dfd8cd69fc27fd": "Dostęp Cue Connect zostanie cofnięty, każdy zarządzany tunel zostanie usunięty, a miejsce hosta stanie się dostępne. Lokalne połączenia na Twoich urządzeniach nie zostaną zmienione.",
+  "aba7671e39196e96": "Nie udało się wczytać środowisk Cue Connect",
+  "9a436356fa2081b5": "Brak środowisk Cue Connect",
+  "a781423e2493c002": "Powiąż środowisko z jego lokalnych Ustawień, aby było dostępne przez Cue Connect.",
+  "afae21a9147c094f": "Trasa Cue Connect dodana",
   "156c6b6e6375a621": [
     [
       "environment"
     ],
-    " przechodzi na T3 Connect, gdy jego pozostałe trasy są nieosiągalne."
+    " przechodzi na Cue Connect, gdy jego pozostałe trasy są nieosiągalne."
   ],
   "a6a6f858f8f062a2": [
     "Łączenie z ",
     [
       "environment"
     ],
-    " przez T3 Connect."
+    " przez Cue Connect."
   ],
-  "a66adbf37d8ff53b": "Nie udało się połączyć środowiska T3 Connect.",
-  "8085d385a04ac120": "Zapisano bez T3 Connect",
-  "44a4ac4b96c80f53": "W tym linku brakuje prośby o autoryzację. Uruchom ponownie \\`t3 connect\\` w terminalu i otwórz świeżo wypisany adres URL.",
-  "1bde34f41322fad2": "Przekierowanie, aby autoryzować T3 Connect dla Twojego CLI…",
-  "b46b0a7d4c171cdd": "Zaloguj się, aby kontynuować autoryzację T3 Connect dla Twojego CLI.",
-  "b0ad338a0a19ec63": "T3 Connect włączone",
-  "550072068803281e": "To środowisko jest dostępne dla Twoich pozostałych urządzeń przez T3 Connect.",
-  "0dfb79192e603a95": "Skonfiguruj T3 Connect",
-  "f2b1b2f5a90c10f5": "Udostępnij to środowisko pozostałym urządzeniom przez T3 Connect.",
-  "24cb12984b89efcc": "Urządzenia, które logują się na Twoje konto T3 Connect, czekają, aż ktoś już połączony tutaj je zatwierdzi.",
+  "a66adbf37d8ff53b": "Nie udało się połączyć środowiska Cue Connect.",
+  "8085d385a04ac120": "Zapisano bez Cue Connect",
+  "44a4ac4b96c80f53": "W tym linku brakuje prośby o autoryzację. Uruchom ponownie \\`cue connect\\` w terminalu i otwórz świeżo wypisany adres URL.",
+  "1bde34f41322fad2": "Przekierowanie, aby autoryzować Cue Connect dla Twojego CLI…",
+  "b46b0a7d4c171cdd": "Zaloguj się, aby kontynuować autoryzację Cue Connect dla Twojego CLI.",
+  "b0ad338a0a19ec63": "Cue Connect włączone",
+  "550072068803281e": "To środowisko jest dostępne dla Twoich pozostałych urządzeń przez Cue Connect.",
+  "0dfb79192e603a95": "Skonfiguruj Cue Connect",
+  "f2b1b2f5a90c10f5": "Udostępnij to środowisko pozostałym urządzeniom przez Cue Connect.",
+  "24cb12984b89efcc": "Urządzenia, które logują się na Twoje konto Cue Connect, czekają, aż ktoś już połączony tutaj je zatwierdzi.",
   "cf6558acffa20924": "T3 Code przygotowuje to środowisko do bezpiecznego dostępu przez T3 Connect.",
   "c9916e8ceda11dc2": "T3 Code potrzebuje klienta relay, aby udostępnić to środowisko przez T3 Connect.",
   "2eadb8e0944eeee6": "Trzymaj T3 Code otwarte podczas instalacji klienta relay.",
@@ -50527,7 +50527,7 @@
     },
     " lokalnie."
   ],
-  "40dbbd6107c419b3": "Tunele T3 Connect w użyciu",
+  "40dbbd6107c419b3": "Tunele Cue Connect w użyciu",
   "cfbb06329c48922a": [
     "Wpisz hasło lub kod weryfikacyjny wymagany przez",
     " ",
@@ -50541,23 +50541,23 @@
     },
     ". T3 Code przekazuje Twoją odpowiedź do lokalnego procesu SSH i trzyma ją w pamięci, aby ponownie użyć dla tego hosta. T3 Code nie zapisuje jej na dysk."
   ],
-  "035b7343f23df8b2": "T3 Connect nie jest dostępne w tej kompilacji.",
+  "035b7343f23df8b2": "Cue Connect nie jest dostępne w tej kompilacji.",
   "c93c25f45e6809ae": [
-    "T3 Connect w ",
+    "Cue Connect w ",
     [
       "environment"
     ],
     " jest offline"
   ],
   "9a99e1e22d33fb41": [
-    "Nie można sprawdzić T3 Connect w ",
+    "Nie można sprawdzić Cue Connect w ",
     [
       "environment"
     ]
   ],
-  "e1c4765720caf75a": "Zaloguj się do T3 Connect",
+  "e1c4765720caf75a": "Zaloguj się do Cue Connect",
   "411a35d2618dc960": [
-    "T3 Connect przydziela ",
+    "Cue Connect przydziela ",
     [
       "environment"
     ],
@@ -50570,21 +50570,21 @@
     ]
   ],
   "36416b5a3acb3ea3": [
-    "Włącz T3 Connect dla ",
+    "Włącz Cue Connect dla ",
     [
       "environment"
     ]
   ],
-  "f035d15b725e7af5": "Gdy aplikacja otworzy stronę logowania, wybierz, co może robić, i zatwierdź kontem T3 Connect.",
+  "f035d15b725e7af5": "Gdy aplikacja otworzy stronę logowania, wybierz, co może robić, i zatwierdź kontem Cue Connect.",
   "815797a8ec35954c": [
     "Gdy ",
     [
       "app"
     ],
-    " otworzy stronę logowania, wybierz, co może robić, i zatwierdź kontem T3 Connect."
+    " otworzy stronę logowania, wybierz, co może robić, i zatwierdź kontem Cue Connect."
   ],
-  "88f60e3d23ebcdd8": "Sprawdzanie T3 Connect…",
-  "5492129175e04f8d": "Konto T3 Connect wykorzystało już wszystkie tunele.",
+  "88f60e3d23ebcdd8": "Sprawdzanie Cue Connect…",
+  "5492129175e04f8d": "Konto Cue Connect wykorzystało już wszystkie tunele.",
   "303d2bfe3f92dfd1": [
     "Zrestartuj T3 Code w ",
     {
@@ -50593,14 +50593,14 @@
     },
     "."
   ],
-  "1049e069e412a33c": "Nie udało się połączyć z T3 Connect.",
+  "1049e069e412a33c": "Nie udało się połączyć z Cue Connect.",
   "4c55f95d7bf70897": "Nie udało się odczytać ustawień",
   "a88b5d1676f9a308": "Nadal trwa łączenie",
   "a57764994115b134": "Nie udało się wczytać zapisanych ustawień.",
   "ea18b97c64846a15": "T3 Code nie mógł potwierdzić tego obszaru roboczego.",
   "a561dea696a57dbd": "Aplikacja T3 Code na iPhone'a i Androida",
-  "d555ef79e7e50037": "Sprawdź T3 Connect",
-  "13cf23e550bff7c3": "T3 Connect jest włączone, ale aplikacja nie może uzyskać dostępu do tego komputera.",
+  "d555ef79e7e50037": "Sprawdź Cue Connect",
+  "13cf23e550bff7c3": "Cue Connect jest włączone, ale aplikacja nie może uzyskać dostępu do tego komputera.",
   "3ea437f214bc0c1d": "Wstecz",
   "b089e0792d542bed": [
     "T3 Code zbiera pseudonimowe dane o użytkowaniu produktu, aby ulepszać aplikację. Jak z tego zrezygnować, opisuje",
@@ -50621,9 +50621,9 @@
     ", aby znaleźć foldery, w których pracowano, oraz ich zdalne repozytoria git."
   ],
   "0070a15f6b693068": "Korzystaj z T3 Code na telefonie",
-  "1b4364ef89b07f35": "Nie udało się sprawdzić T3 Connect.",
-  "8330812e7b81f020": "T3 Connect jest włączone dla tego komputera. Zaloguj się do aplikacji tym samym kontem.",
-  "b625d6ba3be34a56": "Zaloguj się do T3 Connect tutaj, a następnie w aplikacji tym samym kontem.",
+  "1b4364ef89b07f35": "Nie udało się sprawdzić Cue Connect.",
+  "8330812e7b81f020": "Cue Connect jest włączone dla tego komputera. Zaloguj się do aplikacji tym samym kontem.",
+  "b625d6ba3be34a56": "Zaloguj się do Cue Connect tutaj, a następnie w aplikacji tym samym kontem.",
   "08f60905277199d4": "Podgląd jest dostępny tylko w aplikacji komputerowej T3 Code.",
   "770d6036de8dbcb7": "Ta karta jest otwarta w aplikacji komputerowej T3 Code.",
   "f66c1ed8d17e4dd5": "Otwiera się w T3 Code, jeśli jesteś połączony z komputerem, na którym działa.",
@@ -50764,10 +50764,10 @@
     [
       "environment"
     ],
-    ", w jego Ustawienia → Udostępnianie i dostęp albo poleceniem `t3 auth pairing create`, i wprowadź go tutaj."
+    ", w jego Ustawienia → Udostępnianie i dostęp albo poleceniem `cue auth pairing create`, i wprowadź go tutaj."
   ],
-  "4573320c3e8ab4b7": "Ten komputer jest na Twoim koncie T3 Connect. Użyj go jako trasy zapasowej.",
-  "7a790e431eace2aa": "Dodaj T3 Connect",
+  "4573320c3e8ab4b7": "Ten komputer jest na Twoim koncie Cue Connect. Użyj go jako trasy zapasowej.",
+  "7a790e431eace2aa": "Dodaj Cue Connect",
   "c01765f188188dcf": "Nie udało się utworzyć adresu URL parowania.",
   "78664316c3e044ca": "Nie udało się utworzyć adresu URL parowania",
   "77251d338cdf52b3": "Dostęp jest nadal wymagany. Zamknij i otwórz ponownie T3 Code, jeśli właśnie na to zezwoliłeś, a następnie ponów import.",
@@ -50821,8 +50821,8 @@
   "1e1898a41b16669f": "Wybrany przez T3 Code.",
   "631ca7968ee42f73": "Jeśli logowanie nie wraca do T3 Code, wklej adres URL z końcowej strony localhost.",
   "90ad13e5c4703e22": "Użyj T3 na komputerze do automatycznego powrotu",
-  "a7c971fa72a5be93": "Urządzenia T3 Connect",
-  "220872060b083701": "Żadne urządzenie nie połączyło się jeszcze przez T3 Connect.",
+  "a7c971fa72a5be93": "Urządzenia Cue Connect",
+  "220872060b083701": "Żadne urządzenie nie połączyło się jeszcze przez Cue Connect.",
   "55db22de95835682": "Podaj host backendu.",
   "b09a0f4fc8e2dfd5": "Nie udało się zaktualizować ekspozycji sieciowej.",
   "b676c03278242d7b": "Nie udało się skonfigurować Tailscale HTTPS.",
@@ -50876,13 +50876,13 @@
     },
     " min. Działające agenty zatrzymują się przy restarcie."
   ],
-  "9dc8e988e685158a": "Ten proces nie jest procesem potomnym T3 Server. Mógł już zakończyć działanie.",
+  "9dc8e988e685158a": "Ten proces nie jest procesem potomnym Cue server. Mógł już zakończyć działanie.",
   "4721d7f4ca1f7953": "Przybliżony aktywny czas CPU głównego procesu serwera T3 i jego procesów potomnych w wybranym oknie. Rośnie tylko wtedy, gdy próbkowane procesy używają CPU, a starsze próbki wychodzą wraz z przesuwaniem okna.",
   "63227b6956602b1e": [
     [
       "label"
     ],
-    ", na Twoim koncie T3 Connect, niedodany do tej aplikacji. ",
+    ", na Twoim koncie Cue Connect, niedodany do tej aplikacji. ",
     [
       "status"
     ]
@@ -50897,13 +50897,13 @@
   "2538540e3b2f58ed": "Włącz nieciekawy panel boczny",
   "163de303cac06994": "Na pasku bocznym wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” (w „Uporządkuj”, jeśli jest widoczne). Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
   "5e44213d3518a6cd": "beta grupa powiązane wątki panel boczny komputery dodaj do grupy przenieś do grupy organizuj uporządkuj według tematu projekty forki subagenci",
-  "53d1365efb943e75": "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Zaloguj się do T3 Connect, aby korzystać z linków gości.",
+  "53d1365efb943e75": "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Zaloguj się do Cue Connect, aby korzystać z linków gości.",
   "612cd1682e2c6ea7": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym T3 tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
   "8c876bf61f962449": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze, u dostawców, którzy to obsługują. W przeglądarce i na komputerze wpisuje ją Tab, na telefonie spacja. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Otwarte wątki mogą wymagać restartu, by uwzględnić zmianę.",
   "4674823505f89562": "Agenci łączą się z serwerami HTTP MCP przez T3 Code, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
   "852caba091be79ab": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego T3, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
   "ec7623deed751c05": [
-    "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Wymaga T3 Connect: zaloguj się i powiąż ten komputer w",
+    "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Wymaga Cue Connect: zaloguj się i powiąż ten komputer w",
     " ",
     {
       "t": "Link",
@@ -50931,7 +50931,7 @@
     ". Wersja alfa, która może się zmienić lub zepsuć. T3 Code nigdy nie instaluje Simlock."
   ],
   "d50466100b38d76a": "Powiąż inny komputer z uruchomionym T3 Code, np. VPS, aby agenci tutaj mogli tam uruchamiać wątki i sterować nimi.",
-  "d7417ba9f3a49bf5": "Tam w sekcji Udostępnianie i dostęp, albo t3 pair",
+  "d7417ba9f3a49bf5": "Tam w sekcji Udostępnianie i dostęp, albo cue pair",
   "17acf807aa38a29a": [
     "Odwołaj \"T3 Code · …\" w Udostępnianiu i dostępie ",
     [
@@ -50983,7 +50983,7 @@
   "82d18b1120d49c38": "Proces T3",
   "2b067fba95e3312b": "Ślad systemu T3",
   "1f9cf5bf4b81c465": "Natywne liczniki wskazują, który proces odczytuje lub zapisuje. Te liczniki na poziomie aplikacji wskazują znane operacje T3, dzięki czemu skoki procesów można powiązać z konkretnymi ścieżkami trwałości i logowania.",
-  "e3349eb2353ee27c": "Zatwierdzanie nowych urządzeń jest wyłączone, więc odwołane urządzenie zalogowane do Twojego konta T3 Connect może połączyć się ponownie samodzielnie.",
+  "e3349eb2353ee27c": "Zatwierdzanie nowych urządzeń jest wyłączone, więc odwołane urządzenie zalogowane do Twojego konta Cue Connect może połączyć się ponownie samodzielnie.",
   "1c2db511899e1153": [
     "Dodaj go do agenta, np. claude mcp add --transport http t3 ",
     [
@@ -50997,31 +50997,31 @@
     ]
   ],
   "eda6494582f84615": [
-    "T3 Connect jest teraz nieosiągalny, więc hostowany agent będzie mógł użyć tego URL, gdy tunel zostanie przywrócony: ",
+    "Cue Connect jest teraz nieosiągalny, więc hostowany agent będzie mógł użyć tego URL, gdy tunel zostanie przywrócony: ",
     [
       "url"
     ]
   ],
-  "b8f44a763ace96d3": "Włącz T3 Connect",
-  "fc5549cab6822df0": "Twoja sesja nie ma uprawnień do zarządzania dostępem T3 Connect.",
-  "9b086ada248a0cfa": "T3 Connect powiązane",
-  "74d6d38817869b6c": "Tunel T3 Connect wyłączony",
-  "7ef07a30b9120e57": "T3 Connect niepowiązane",
-  "9ce3c5d5f38998ec": "To środowisko jest dostępne przez T3 Connect.",
-  "6268eb400821094a": "To środowisko nie jest już dostępne przez T3 Connect.",
-  "f871334ad1caf132": "T3 Connect przechowuje żądania webhooków do 24 godzin, gdy to środowisko jest offline.",
-  "edb54d5ea6d50d9e": "Zaloguj się, aby to środowisko było dostępne dla Twoich innych urządzeń przez T3 Connect.",
-  "4f96b56e5ee2e4dc": "To środowisko zostało usunięte z T3 Connect. Włącz je, aby powiązać ponownie.",
-  "ab9e1df2e5b6ad0b": "T3 Connect jest włączone, ale inne urządzenia nie mogą uzyskać dostępu do tego środowiska.",
-  "62af7bbbac72b205": "T3 Connect jest włączone. Dostępność nie została jeszcze sprawdzona.",
-  "fecead165d17a845": "T3 Connect jest poza synchronizacją. To środowisko jest powiązane tylko w celu publikowania aktywności agenta, więc inne urządzenia nie mogą się połączyć. Włącz T3 Connect, aby to naprawić.",
-  "96c9afd98d0a44c0": "To środowisko zostało usunięte z T3 Connect. Uruchom `t3 connect link` na hoście, aby powiązać je ponownie.",
+  "b8f44a763ace96d3": "Włącz Cue Connect",
+  "fc5549cab6822df0": "Twoja sesja nie ma uprawnień do zarządzania dostępem Cue Connect.",
+  "9b086ada248a0cfa": "Cue Connect powiązane",
+  "74d6d38817869b6c": "Tunel Cue Connect wyłączony",
+  "7ef07a30b9120e57": "Cue Connect niepowiązane",
+  "9ce3c5d5f38998ec": "To środowisko jest dostępne przez Cue Connect.",
+  "6268eb400821094a": "To środowisko nie jest już dostępne przez Cue Connect.",
+  "f871334ad1caf132": "Cue Connect przechowuje żądania webhooków do 24 godzin, gdy to środowisko jest offline.",
+  "edb54d5ea6d50d9e": "Zaloguj się, aby to środowisko było dostępne dla Twoich innych urządzeń przez Cue Connect.",
+  "4f96b56e5ee2e4dc": "To środowisko zostało usunięte z Cue Connect. Włącz je, aby powiązać ponownie.",
+  "ab9e1df2e5b6ad0b": "Cue Connect jest włączone, ale inne urządzenia nie mogą uzyskać dostępu do tego środowiska.",
+  "62af7bbbac72b205": "Cue Connect jest włączone. Dostępność nie została jeszcze sprawdzona.",
+  "fecead165d17a845": "Cue Connect jest poza synchronizacją. To środowisko jest powiązane tylko w celu publikowania aktywności agenta, więc inne urządzenia nie mogą się połączyć. Włącz Cue Connect, aby to naprawić.",
+  "96c9afd98d0a44c0": "To środowisko zostało usunięte z Cue Connect. Uruchom `cue connect link` na hoście, aby powiązać je ponownie.",
   "a34cfac991ecd766": "Uruchom `t3 connect link` na hoście, a następnie uruchom tam ponownie T3 Code.",
-  "ca17332d83eb1bd3": "Wysyła aktywność do powiadomień mobilnych i Live Activities bez T3 Connect.",
-  "27a7289166eacd48": "Przechowuj żądania webhooków do 24 godzin, gdy to środowisko jest offline, a następnie je dostarczaj. Wyłączone: T3 Connect tylko przekazuje żądania i nic nie przechowuje.",
-  "3d1d92c9a884cd2a": "Wymagaj zatwierdzenia nowych urządzeń T3 Connect",
-  "02e1b594e2acb6ed": "T3 Connect",
-  "381a8aa201ad37bb": "Kliknij „Dodaj środowisko”, aby sparować inne środowisko, albo połącz je z T3 Connect.",
+  "ca17332d83eb1bd3": "Wysyła aktywność do powiadomień mobilnych i Live Activities bez Cue Connect.",
+  "27a7289166eacd48": "Przechowuj żądania webhooków do 24 godzin, gdy to środowisko jest offline, a następnie je dostarczaj. Wyłączone: Cue Connect tylko przekazuje żądania i nic nie przechowuje.",
+  "3d1d92c9a884cd2a": "Wymagaj zatwierdzenia nowych urządzeń Cue Connect",
+  "02e1b594e2acb6ed": "Cue Connect",
+  "381a8aa201ad37bb": "Kliknij „Dodaj środowisko”, aby sparować inne środowisko, albo połącz je z Cue Connect.",
   "6b8a454421a668d0": [
     "Połącz ponownie ",
     [
@@ -51143,12 +51143,12 @@
   "954a6cf2ca4a8afd": "Dodaj",
   "b5e89aa812a44aa8": "Jeśli T3 Code nie otworzy się ponownie po restarcie, otwórz go jeszcze raz.",
   "c0e943a50a58a9bf": "Ten dostawca jest zainstalowany, ale wyłączony dla nowych sesji w T3 Code.",
-  "88a0f175a2ee5030": "beta udostępnianie gość zaproszenie link współpracownik oglądaj t3 connect tunel",
+  "88a0f175a2ee5030": "beta udostępnianie gość zaproszenie link współpracownik oglądaj cue connect tunel",
   "57e546f4a6e5972e": "komenda t3",
   "53950e7deed2d40e": "cli terminal shell ścieżka instalacja wiersz poleceń",
-  "837fdf5088c8882a": "t3 connect urządzenia zatwierdź odrzuć zaufanie cofnij kod parowania bezpieczeństwo konto",
-  "60669bf712200346": "webhook automatyzacje offline kolejka skrzynka t3 connect",
-  "e20f0878193be8ee": "dodaj sparuj backend host kod ssh konfiguracja agent tunel zapisany t3 connect",
+  "837fdf5088c8882a": "cue connect urządzenia zatwierdź odrzuć zaufanie cofnij kod parowania bezpieczeństwo konto",
+  "60669bf712200346": "webhook automatyzacje offline kolejka skrzynka cue connect",
+  "e20f0878193be8ee": "dodaj sparuj backend host kod ssh konfiguracja agent tunel zapisany cue connect",
   "18600b36873c0a35": "Strona główna T3 Code",
   "b77bc7ec08065beb": "T3 Code nie mógł odczytać ścieżki folderu.",
   "54088d2b7b56b87b": [
@@ -51314,7 +51314,7 @@
   "2bebb2c9c65ced7b": "T3 Code nie może pokazać limitów dla połączeń ChatGPT. Sprawdź użycie w ChatGPT albo użyj logowania subskrypcją Codex CLI, aby zobaczyć limity tutaj.",
   "df402692553d8fd4": "Pozostałe wyjście",
   "6dee991a67aeabcf": "Środowisko",
-  "92ec6fee3f2afee1": "Zaloguj się do T3 Connect, zanim dodasz lub odrzucisz komputer.",
+  "92ec6fee3f2afee1": "Zaloguj się do Cue Connect, zanim dodasz lub odrzucisz komputer.",
   "d0f0ffdbc8828415": [
     "Zgłoszone: ",
     {
@@ -51339,7 +51339,7 @@
     ],
     " nie otrzymał logowania tego urządzenia"
   ],
-  "96b19540d3b0d48b": "T3 Connect odrzuciło dowód logowania tego urządzenia",
+  "96b19540d3b0d48b": "Cue Connect odrzuciło dowód logowania tego urządzenia",
   "133b5b6c6db541b9": [
     "T3 Code na ",
     [
@@ -51352,31 +51352,31 @@
     [
       "host"
     ],
-    " wygasła. Spróbuj ponownie albo wyloguj się z T3 Connect i zaloguj się ponownie."
+    " wygasła. Spróbuj ponownie albo wyloguj się z Cue Connect i zaloguj się ponownie."
   ],
-  "2e7dc4607c528a79": "Spróbuj ponownie. Jeśli błąd nadal występuje, wyloguj się z T3 Connect i zaloguj się ponownie.",
+  "2e7dc4607c528a79": "Spróbuj ponownie. Jeśli błąd nadal występuje, wyloguj się z Cue Connect i zaloguj się ponownie.",
   "cfce15ec99663778": [
     "Logowanie tego urządzenia do ",
     [
       "host"
     ],
-    " nie przyznaje wymaganego dostępu. Spróbuj ponownie albo wyloguj się z T3 Connect i zaloguj się ponownie."
+    " nie przyznaje wymaganego dostępu. Spróbuj ponownie albo wyloguj się z Cue Connect i zaloguj się ponownie."
   ],
   "a424fe10a4cfed9d": [
     "T3 Code na ",
     [
       "host"
     ],
-    " nie zaakceptował logowania tego urządzenia. Spróbuj ponownie albo wyloguj się z T3 Connect i zaloguj się ponownie."
+    " nie zaakceptował logowania tego urządzenia. Spróbuj ponownie albo wyloguj się z Cue Connect i zaloguj się ponownie."
   ],
   "184c28e16922152d": "To jest T3 Code. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
   "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska.",
-  "a00650204a67f954": "Bezpośrednio można sparować tylko adres znaleziony przez T3 Connect.",
+  "a00650204a67f954": "Bezpośrednio można sparować tylko adres znaleziony przez Cue Connect.",
   "19ec7f443ee94399": "Zaktualizuj T3 Code w tym środowisku, aby sparować bezpośrednio.",
-  "1ed563e1ec14a8ef": "Sparuj ten adres, aby działał także bez T3 Connect. Host pokaże to urządzenie w sekcji Udostępnianie i dostęp.",
-  "4d46008614db6682": "Połącz się z tym środowiskiem przez T3 Connect przed bezpośrednim parowaniem.",
-  "392aee0f679754d8": "Wylogowano z T3 Connect podczas parowania.",
-  "cae9a2562d292fb2": "Usuwane po wylogowaniu z T3 Connect lub zmianie konta.",
+  "1ed563e1ec14a8ef": "Sparuj ten adres, aby działał także bez Cue Connect. Host pokaże to urządzenie w sekcji Udostępnianie i dostęp.",
+  "4d46008614db6682": "Połącz się z tym środowiskiem przez Cue Connect przed bezpośrednim parowaniem.",
+  "392aee0f679754d8": "Wylogowano z Cue Connect podczas parowania.",
+  "cae9a2562d292fb2": "Usuwane po wylogowaniu z Cue Connect lub zmianie konta.",
   "dff03ea9a1e7f90c": "Zamknij prawy panel",
   "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
   "0385e3e3daecde0e": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach. Zapisane na tym urządzeniu.",
