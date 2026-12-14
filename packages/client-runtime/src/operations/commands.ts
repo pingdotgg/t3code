@@ -94,6 +94,8 @@ export interface UpdateProjectInput extends CommandMetadata {
 export interface DeleteProjectInput extends CommandMetadata {
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  readonly expectedThreadIds?: ReadonlyArray<ThreadId>;
+  readonly unloadedThreadCount?: number;
 }
 
 export interface CreateThreadInput extends CommandMetadata {
@@ -501,6 +503,8 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
         readonly commandId: CommandId;
         readonly projectId: ProjectId;
         readonly force?: boolean;
+        readonly expectedThreadIds?: ReadonlyArray<ThreadId>;
+        readonly unloadedThreadCount?: number;
       },
 ) {
   return yield* request(WS_METHODS.projectsMutate, mutation);
@@ -561,6 +565,12 @@ export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(func
     commandId: yield* allocateCommandId(input),
     projectId: input.projectId,
     ...(input.force === undefined ? {} : { force: input.force }),
+    ...(input.expectedThreadIds === undefined
+      ? {}
+      : { expectedThreadIds: input.expectedThreadIds }),
+    ...(input.unloadedThreadCount === undefined
+      ? {}
+      : { unloadedThreadCount: input.unloadedThreadCount }),
   });
 });
 

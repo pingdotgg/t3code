@@ -601,3 +601,66 @@ it.effect("force-deletes a project without reading its threads' finished-run his
     }).pipe(Effect.provide(layerServices));
   }).pipe(Effect.provide(layerDatabase)),
 );
+
+it.effect("force-delete refuses more unheld threads than the confirm counted", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:expected-threads");
+    const shown = ThreadId.make("thread:expected-shown");
+    const older = ThreadId.make("thread:expected-older-settled");
+    const added = ThreadId.make("thread:expected-added-backdated");
+    yield* seedProject(projectId);
+    yield* TestClock.setTime(Date.parse("2026-09-04T12:00:00.000Z"));
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const service = yield* ProjectService.make;
+      // An imported session arrives settled at its old time, like a thread a shell leaves out.
+      const settled = (threadId: ThreadId, settledAt: string) => {
+        const event = nativeThreadCreated(projectId, threadId);
+        return {
+          ...event,
+          payload: {
+            ...event.payload,
+            settledOverride: "settled" as const,
+            settledAt: DateTime.makeUnsafe(settledAt),
+          },
+        };
+      };
+      yield* eventSink.write({
+        events: [
+          nativeThreadCreated(projectId, shown),
+          settled(older, "2026-01-02T00:00:00.000Z"),
+          settled(added, "2026-01-03T00:00:00.000Z"),
+        ],
+      });
+
+      const refused = yield* service
+        .delete({
+          commandId: CommandId.make("command:expected-threads:stale"),
+          projectId,
+          force: true,
+          expectedThreadIds: [shown],
+          unloadedThreadCount: 1,
+        })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "ProjectInvalidError");
+      assert.isTrue(Option.isSome(yield* service.getById(projectId)));
+      for (const threadId of [shown, older, added]) {
+        assert.isNull((yield* projections.getThread(threadId)).deletedAt);
+      }
+
+      yield* service.delete({
+        commandId: CommandId.make("command:expected-threads:current"),
+        projectId,
+        force: true,
+        expectedThreadIds: [shown, added],
+        unloadedThreadCount: 1,
+      });
+      assert.isTrue(Option.isNone(yield* service.getById(projectId)));
+      for (const threadId of [shown, older, added]) {
+        assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+      }
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
+);

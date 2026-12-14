@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isListedThreadLineage,
   type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
@@ -75,6 +76,8 @@ export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  readonly expectedThreadIds?: ReadonlyArray<ThreadId>;
+  readonly unloadedThreadCount?: number;
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
@@ -883,6 +886,20 @@ export const make = Effect.gen(function* () {
     );
     if (projectThreads.length > 0 && input.force !== true) {
       return yield* new ProjectNotEmptyError({ projectId });
+    }
+    // Clients may not hold subagent, side-chat, or older settled threads; they count the last.
+    const expected = input.expectedThreadIds && new Set(input.expectedThreadIds);
+    const unheldThreads = expected
+      ? snapshot.threads.filter(
+          (thread) => !expected.has(thread.id) && isListedThreadLineage(thread.lineage),
+        ).length
+      : 0;
+    if (unheldThreads > (input.unloadedThreadCount ?? 0)) {
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail:
+          "The project has new threads since removal was confirmed. Review them and try again.",
+      });
     }
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(

@@ -363,6 +363,9 @@ function ProjectDetail({
     if (!api) return;
 
     const threads = readThreadShells();
+    const unloadedThreadCounts = new Map(
+      members.map((member) => [member, readUnloadedThreadCount([member], threads)]),
+    );
     const { projectThreads, isWholeGroup, confirmationMessage } = planProjectRemoval(
       {
         members,
@@ -370,7 +373,10 @@ function ProjectDetail({
         hasOtherMembers,
         displayName: group.displayName,
         threads,
-        unloadedThreadCount: readUnloadedThreadCount(members, threads),
+        unloadedThreadCount: [...unloadedThreadCounts.values()].reduce(
+          (sum, count) => sum + count,
+          0,
+        ),
       },
       resolveMessage,
     );
@@ -399,6 +405,8 @@ function ProjectDetail({
           input: {
             projectId: member.id,
             force: true,
+            expectedThreadIds: memberThreads.map((thread) => thread.id),
+            unloadedThreadCount: unloadedThreadCounts.get(member) ?? 0,
           },
         }),
         () => undefined,

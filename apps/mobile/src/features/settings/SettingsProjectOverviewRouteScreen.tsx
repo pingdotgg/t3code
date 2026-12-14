@@ -235,6 +235,9 @@ function ProjectOverviewContent(props: {
   const removeMembers = (members: readonly EnvironmentProject[]) => {
     if (!checkRemovalAccess(members) || !startRemoval()) return;
     const projectKey = props.projectKey;
+    const unloadedThreadCounts = new Map(
+      members.map((member) => [member, readUnloadedThreadCount([member], threads)]),
+    );
     const plan = planProjectRemoval(
       {
         members: members.map((member) => ({
@@ -247,7 +250,10 @@ function ProjectOverviewContent(props: {
         hasOtherMembers: props.hasOtherMembers,
         displayName,
         threads,
-        unloadedThreadCount: readUnloadedThreadCount(members, threads),
+        unloadedThreadCount: [...unloadedThreadCounts.values()].reduce(
+          (sum, count) => sum + count,
+          0,
+        ),
       },
       m,
     );
@@ -265,7 +271,16 @@ function ProjectOverviewContent(props: {
             if (!checkRemovalAccess([member])) return;
             const result = await deleteProject({
               environmentId: member.environmentId,
-              input: { projectId: member.id, force: true },
+              input: {
+                projectId: member.id,
+                force: true,
+                expectedThreadIds: threads.flatMap((thread) =>
+                  thread.environmentId === member.environmentId && thread.projectId === member.id
+                    ? [thread.id]
+                    : [],
+                ),
+                unloadedThreadCount: unloadedThreadCounts.get(member) ?? 0,
+              },
             });
             if (result._tag === "Failure") {
               if (!isAtomCommandInterrupted(result)) {
