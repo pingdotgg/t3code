@@ -110,9 +110,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       requirements: [
         "The name and the icon are the same in the browser, on the desktop and on phones.",
       ],
-      acceptance: [
-        "Given both apps are installed, When a person looks for one, Then its name and icon say which it is.",
-      ],
+      acceptance: ["With both apps installed, their names and icons say which is which."],
     },
     record: {
       feature: 2,
@@ -141,8 +139,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       problem: "Opening the second app closed the first.",
       requirements: ["Starting, updating or closing one app leaves the other one running."],
       acceptance: [
-        "Given T3 Code is open with a running thread, When Moorage Next starts, Then the thread goes on.",
-        "Given both are open, When one is closed, Then the other one still answers.",
+        "A running thread in T3 Code goes on when Moorage Next starts.",
+        "Closing one app leaves the other one working.",
       ],
     },
     record: {
@@ -174,7 +172,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       problem: "The first installer wrote into T3 Code's folder.",
       requirements: ["Moorage Next keeps its threads and settings in a folder of its own."],
       acceptance: [
-        "Given T3 Code with threads, When Moorage Next is installed and removed again, Then every thread is still there.",
+        "After Moorage Next is installed and removed again, every T3 Code thread is still there.",
       ],
     },
     record: {
@@ -256,8 +254,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
         "The Project is named after its repository.",
       ],
       acceptance: [
-        "Given the address of a repository, When a person adds it, Then the Project is in the list with its name.",
-        "Given a repository that is already a Project, When a person adds it again, Then the app says so and opens it.",
+        "Adding a repository's address puts the Project in the list with its name.",
+        "Adding the same repository again says so and opens its Project.",
       ],
     },
     record: {
@@ -292,8 +290,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
         "What was found can be changed, and a change is kept.",
       ],
       acceptance: [
-        "Given a repository that says how it is checked, When it becomes a Project, Then its checks are filled in.",
-        "Given a command a person changed, When the repository is read again, Then the person's command stays.",
+        "A repository that says how it is checked has its checks filled in.",
+        "A command you changed stays when the repository is read again.",
       ],
     },
     record: {
@@ -328,8 +326,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       problem: "A Project could only be used on the computer where somebody had copied its code.",
       requirements: ["The first thread on a computer copies the code before it starts."],
       acceptance: [
-        "Given a computer without the code, When a thread starts there, Then the code is copied and the thread begins.",
-        "Given a copy that takes long, When a person looks at the thread, Then it says how far the copy is.",
+        "A thread on a computer without the code copies it first and then begins.",
+        "While the copy runs, the thread says how far it is.",
       ],
     },
     record: {
@@ -368,9 +366,9 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
         "The Project says how much room its folders take.",
       ],
       acceptance: [
-        "Given a Project, When two threads start, Then each works in a folder of its own.",
-        "Given a thread whose work landed a week ago, When the clean-up runs, Then its folder is gone.",
-        "Given a folder with a changed file, When the clean-up runs, Then the folder stays and the Project says why.",
+        "Two threads of one Project each work in a folder of their own.",
+        "A folder is gone a week after its work landed.",
+        "A folder with a changed file stays, and the Project says why.",
       ],
     },
     record: {
@@ -492,8 +490,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
         "The setup can be tried again from there.",
       ],
       acceptance: [
-        "Given a setup whose second step fails, When a person opens the thread, Then it names that step and the reason.",
-        "Given a failed setup, When a person chooses Try again, Then it starts at the step that failed.",
+        "When a setup step fails, the thread names the step and the reason.",
+        "Try again starts at the step that failed.",
       ],
     },
     record: {
@@ -518,9 +516,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "Any repository can be added, whatever its main branch is called.",
       problem: "Adding a repository that has no branch called “main” ends with “Not found”.",
       requirements: [],
-      acceptance: [
-        "Given a repository whose main branch is called “trunk”, When it is added, Then the Project uses “trunk”.",
-      ],
+      acceptance: ["A repository whose main branch is called “trunk” uses “trunk”."],
     },
     record: {
       ask: { by: "Sam", words: "It says my repository does not exist. It does." },
@@ -553,9 +549,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "The setup works wherever the folder is.",
       problem: "When the folder's path has a space in it, the setup stops at its first step.",
       requirements: [],
-      acceptance: [
-        "Given a folder called “My work”, When a thread starts in it, Then the setup runs to its end.",
-      ],
+      acceptance: ["The setup runs to its end in a folder called “My work”."],
     },
     record: {
       ask: { by: "Sam", words: "It stops right away on my Mac." },
@@ -627,8 +621,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
         "The app refuses to open data that T3 Code has open.",
       ],
       acceptance: [
-        "Given T3 Code with threads, When Moorage Next starts from the menu, Then none of those threads show.",
-        "Given a setting that names T3 Code's folder, When Moorage Next starts, Then it says so and stops.",
+        "Moorage Next shows none of T3 Code's threads.",
+        "If a setting names T3 Code's folder, Moorage Next says so and stops.",
       ],
     },
     record: {
@@ -677,8 +671,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
         "At most two buttons stand beside it.",
       ],
       acceptance: [
-        "Given an item that waits for a person, When it is opened, Then the sentence says so and the button is beside it.",
-        "Given an item that is being built, When it is opened, Then the sentence says who builds it and how far it is.",
+        "An item that waits for you says so, with the button beside it.",
+        "An item that is being built says who builds it and how far it is.",
       ],
     },
     record: {
@@ -718,8 +712,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
         "A changed answer keeps the old one and the reason.",
       ],
       acceptance: [
-        "Given a Story with a spec, When a person accepts it, Then they have seen the lines they agree to.",
-        "Given an answer that changed, When a person opens History, Then it shows both answers and why.",
+        "Before you accept a Story with a spec, you see the lines you agree to.",
+        "When an answer changed, History shows both answers and why.",
       ],
     },
     record: {
@@ -775,9 +769,9 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
         "A proof that no longer holds is taken away.",
       ],
       acceptance: [
-        "Given a line with a picture, When a person chooses it, Then the picture shows under the line.",
-        "Given a line without proof, When the item is opened, Then the line says that it is not proved yet.",
-        "Given a proof from a commit that was undone, When the item is opened, Then the line is not proved any more.",
+        "Choosing a line's picture shows it under the line.",
+        "A line without proof says that it is not proved yet.",
+        "When a proof's commit is undone, its line is not proved any more.",
       ],
     },
     record: {
@@ -829,8 +823,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
         "Arrows go to the next and the previous item of the same list.",
       ],
       acceptance: [
-        "Given an open item, When a person chooses the arrow, Then the next item of that list opens in its place.",
-        "Given a choice of “over the list”, When another item is opened, Then it opens over the list too.",
+        "The arrow opens the next item of the list in the same place.",
+        "If you chose “over the list”, the next item opens over the list too.",
       ],
     },
     record: {
@@ -861,9 +855,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "Months later it is still clear who decided what, and why.",
       problem: "The reason for a decision stays in a thread that nobody finds again.",
       requirements: ["A decision keeps the words it was made with."],
-      acceptance: [
-        "Given an item that was rejected, When a person opens History, Then it shows who rejected it and their words.",
-      ],
+      acceptance: ["History shows who rejected an item and their words."],
     },
     record: {
       feature: 20,
@@ -892,9 +884,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "Nothing is built twice.",
       problem: "The same wish gets written down again a few weeks later, in other words.",
       requirements: ["The item that stays names the one that went into it."],
-      acceptance: [
-        "Given two items about the same thing, When a person joins them, Then one stays and links to the other.",
-      ],
+      acceptance: ["When two items are joined, one stays and links to the other."],
     },
     record: {
       ask: { by: "Sam", words: "I think I have asked for this before." },
@@ -915,9 +905,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "Work can be added up over weeks.",
       problem: "Sizes such as S and L can't be added.",
       requirements: ["An item has a number from 1 to 13."],
-      acceptance: [
-        "Given five finished items, When a person looks at the week, Then it shows the sum of their points.",
-      ],
+      acceptance: ["The week shows the points of its finished items together."],
     },
     record: {
       ask: { by: "Sam", words: "Other tools have them." },
@@ -970,9 +958,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "The phone shows Moorage Next next to T3 Code, not instead of it.",
       problem: "Installing one phone app removed the other.",
       requirements: ["The phone treats the two as different apps."],
-      acceptance: [
-        "Given a phone with T3 Code, When Moorage Next is installed, Then both apps are on the phone.",
-      ],
+      acceptance: ["T3 Code and Moorage Next can both be on one phone."],
     },
     record: {
       feature: 30,
@@ -1002,9 +988,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "Nobody types a command to start the app.",
       problem: "The app had to be started in a terminal that then stayed open.",
       requirements: ["The app is in the computer's menu, with its icon."],
-      acceptance: [
-        "Given the app is installed, When a person opens it from the menu, Then its window shows and no terminal does.",
-      ],
+      acceptance: ["Opening the app from the menu shows its window and no terminal."],
     },
     record: {
       feature: 30,
@@ -1034,8 +1018,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       problem: "Each app had a list of its own.",
       requirements: ["A change in one app shows in the other within a few seconds."],
       acceptance: [
-        "Given both apps are open, When a thread gets an answer on the phone, Then the desktop shows the answer.",
-        "Given a phone without a connection, When it is back, Then it shows what happened meanwhile.",
+        "An answer on the phone also shows on the desktop.",
+        "After a lost connection, the phone shows what happened meanwhile.",
       ],
     },
     record: {
@@ -1068,8 +1052,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
         "Two checks on one computer use the same temporary folder. One of them deletes what the other still needs, and main turns red for no reason.",
       requirements: ["Each check works in a folder of its own."],
       acceptance: [
-        "Given two checks that start together, When both end, Then each gives the answer it gives alone.",
-        "Given fifty runs in a row, When they end, Then none has failed without a reason.",
+        "Two checks that run together give the same answers as alone.",
+        "In fifty runs, none fails without a reason.",
       ],
     },
     record: {
@@ -1104,9 +1088,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "A red main is understood from the list, without opening a log.",
       problem: "One broken test makes thirty others fail, and the list shows all of them.",
       requirements: ["The first failure stands on its own, above the others."],
-      acceptance: [
-        "Given a check with thirty failures, When a person opens it, Then the first one is on top with its message.",
-      ],
+      acceptance: ["When a check has many failures, the first one is on top with its message."],
     },
     record: {
       goal: "main-green",
@@ -1127,9 +1109,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "A small change has its answer in minutes.",
       problem: "A changed word ran every test, and the long ones sometimes failed by chance.",
       requirements: ["The full set still runs every night."],
-      acceptance: [
-        "Given a change to one page, When its checks run, Then only the tests that use this page run.",
-      ],
+      acceptance: ["A change to one page runs only the tests that use this page."],
     },
     record: {
       goal: "main-green",
@@ -1158,9 +1138,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "There is something to read the moment the app opens.",
       problem: "The app showed nothing until every computer had answered.",
       requirements: ["The list from last time shows first, and new threads are added to it."],
-      acceptance: [
-        "Given a computer that answers slowly, When the app opens, Then the list from last time shows right away.",
-      ],
+      acceptance: ["On a slow computer, the list from last time shows right away."],
     },
     record: {
       goal: "opens-fast",
@@ -1190,9 +1168,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "The first page doesn't wait for pages nobody opened.",
       problem: "Opening the app loaded every page, also the ones for settings and usage.",
       requirements: ["A page that is not open is loaded when a person goes there."],
-      acceptance: [
-        "Given a new browser, When the app opens, Then it loads less than half of what it did before.",
-      ],
+      acceptance: ["A new browser loads less than half of what it did before."],
     },
     record: {
       goal: "opens-fast",
@@ -1250,8 +1226,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       problem: "Starting means making a thread and a branch, and pasting the item's text.",
       requirements: ["The agent gets the item's text, its spec and its proof so far."],
       acceptance: [
-        "Given a Ready Story, When a person chooses Start, Then a thread builds it on a branch of its own.",
-        "Given an item that is being built, When a person opens it, Then Start is gone and the thread is linked.",
+        "Start on a Ready Story opens a thread on a branch of its own.",
+        "While an item is being built, Start is gone and its thread is linked.",
       ],
     },
     record: {
@@ -1273,8 +1249,8 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       problem: "A person finds the mistakes that a check would have found.",
       requirements: ["Another agent than the builder reads the change."],
       acceptance: [
-        "Given a build whose checks fail, When it ends, Then the agent repairs it before anybody is asked.",
-        "Given a build that passes, When it ends, Then a second agent has read it and its remarks are there.",
+        "When checks fail, the agent repairs them before anybody is asked.",
+        "A second agent reads every finished build and leaves its remarks.",
       ],
     },
     record: {
@@ -1295,9 +1271,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "A stuck build costs a person one answer, not an hour of reading.",
       problem: "A stuck agent goes on trying, or stops and says nothing.",
       requirements: ["The question offers two or three answers to choose from."],
-      acceptance: [
-        "Given an agent that can't go on, When it asks, Then the question can be answered without opening the thread.",
-      ],
+      acceptance: ["A stuck agent's question can be answered without opening its thread."],
     },
     record: {
       feature: 40,
@@ -1344,9 +1318,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "Two agents never undo each other's work.",
       problem: "Two changes to the same file have to be put together by hand.",
       requirements: ["The order can be seen before the run starts."],
-      acceptance: [
-        "Given two items that change the same page, When a run starts, Then the second waits until the first has landed.",
-      ],
+      acceptance: ["Of two items that change the same page, the second waits for the first."],
     },
     record: {
       feature: 45,
@@ -1365,9 +1337,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "One look in the morning says how the night went.",
       problem: "Ten threads would have to be opened to find the one that stopped.",
       requirements: ["A run can be stopped, and goes on where it was."],
-      acceptance: [
-        "Given a run with one stuck item, When a person opens the run, Then that item is on top with its question.",
-      ],
+      acceptance: ["A stuck item is on top of its run, with its question."],
     },
     record: {
       feature: 45,
@@ -1386,9 +1356,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "The app opens as fast after a year as on its first day.",
       problem: "The more threads there were, the longer the first page took.",
       requirements: [],
-      acceptance: [
-        "Given a thousand threads, When the app opens, Then it reads only those in the list.",
-      ],
+      acceptance: ["With a thousand threads, opening the app reads only those in the list."],
     },
     record: {
       ask: { by: "Sam", words: "It gets slower every week." },
@@ -1419,9 +1387,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "Opening a thread shows what is new.",
       problem: "A long thread loads from its start and then scrolls.",
       requirements: ["Older messages load when a person scrolls up."],
-      acceptance: [
-        "Given a thread with a thousand messages, When it opens, Then its last message shows within a second.",
-      ],
+      acceptance: ["A thread with a thousand messages shows its last one within a second."],
     },
     record: {
       goal: "opens-fast",
@@ -1468,9 +1434,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "Nothing has to be looked for.",
       problem: "A question is only seen by somebody who opens its thread.",
       requirements: ["What has waited longest is on top."],
-      acceptance: [
-        "Given a question in one thread and a failed check in another, When a person opens the Inbox, Then both are there.",
-      ],
+      acceptance: ["Questions and failed checks from every thread are in the Inbox."],
     },
     record: {
       feature: 50,
@@ -1490,9 +1454,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "An agent doesn't wait until a person is back at the desk.",
       problem: "The phone says that something waits, and not what.",
       requirements: ["The answers to choose from are in the message itself."],
-      acceptance: [
-        "Given a question on the phone, When a person chooses an answer, Then the agent goes on with it.",
-      ],
+      acceptance: ["Choosing an answer on the phone lets the agent go on."],
     },
     record: {
       feature: 50,
@@ -1512,9 +1474,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "Nobody answers a question twice.",
       problem: "A question answered at the desk still shows on the phone.",
       requirements: ["An answer that came second is refused, and says who was first."],
-      acceptance: [
-        "Given a question on two devices, When it is answered on one, Then it is gone from the other.",
-      ],
+      acceptance: ["A question answered on one device is gone from the others."],
     },
     record: {
       feature: 50,
@@ -1533,9 +1493,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "A thread stays where it is until the person looks away.",
       problem: "A thread that gets an answer moves to the top, and the click lands on another one.",
       requirements: [],
-      acceptance: [
-        "Given the pointer is over the list, When a thread gets an answer, Then no thread moves.",
-      ],
+      acceptance: ["No thread moves while the pointer is over the list."],
     },
     record: {
       ask: { by: "Sam", words: "I keep opening the wrong one." },
@@ -1555,7 +1513,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "Dark mode is dark from edge to edge.",
       problem: "A thin white line stays at the bottom of the screen.",
       requirements: [],
-      acceptance: ["Given dark mode, When any page is open on a phone, Then no edge is white."],
+      acceptance: ["In dark mode, no page has a white edge on a phone."],
     },
     record: {
       affects: "Phones with a rounded screen.",
@@ -1583,9 +1541,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "The window opens where the person is looking.",
       problem: "With two screens, the window opens on the one it was closed on.",
       requirements: [],
-      acceptance: [
-        "Given two screens, When the app opens, Then its window is on the one with the pointer.",
-      ],
+      acceptance: ["With two screens, the window opens on the one with the pointer."],
     },
     record: {
       affects: "People with two screens.",

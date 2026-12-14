@@ -172,8 +172,8 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       problem: "Photos wait in memory until the app reconnects. Closing the app first drops them.",
       requirements: ["Waiting photos are kept on the device until they are uploaded."],
       acceptance: [
-        "Given three photos added offline, When the app is closed and opened again, Then all three still wait to upload.",
-        "Given waiting photos, When the connection returns, Then each is uploaded once.",
+        "Photos added offline still wait to upload after the app was closed.",
+        "Each waiting photo is uploaded once when the connection returns.",
       ],
     },
   ),
@@ -190,9 +190,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       purpose: "A day that cannot fit is visible before the trip starts.",
       problem: "People plan stops an hour apart that are two hours away from each other.",
       requirements: ["Travel time shows between two stops that both have a place."],
-      acceptance: [
-        "Given two stops with places, When the day opens, Then the travel time shows between them.",
-      ],
+      acceptance: ["The travel time shows between two stops."],
     },
   ),
   item(
@@ -238,9 +236,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       purpose: "The map stays where it was left.",
       problem: "Two seconds after zooming, the map moves back to the first stop of the day.",
       requirements: [],
-      acceptance: [
-        "Given a day with three stops, When a person zooms to the third, Then the map stays there.",
-      ],
+      acceptance: ["The map stays where you zoomed."],
     },
   ),
   item(119, "story", "done", "A trip keeps its own time zone", "planning", "p2", "m", 120, {
@@ -262,9 +258,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       purpose: "A day's photos are together, whoever took them.",
       problem: "Photos are in the order they were uploaded, which is nobody's order.",
       requirements: [],
-      acceptance: [
-        "Given photos of two days, When the trip opens, Then each photo is under its own day.",
-      ],
+      acceptance: ["Photos of two days are each under their own day."],
     },
   ),
   item(
@@ -292,7 +286,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
     purpose: "Opening a link shows the trip and nothing to fill in.",
     problem: "",
     requirements: [],
-    acceptance: ["Given a link, When somebody opens it in a browser, Then the trip shows."],
+    acceptance: ["The link shows the trip in any browser."],
   }),
   item(
     123,
@@ -307,18 +301,14 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       purpose: "The owner knows whether a link arrived.",
       problem: "After sending a link, nothing says that anybody used it.",
       requirements: ["The trip says when its link was opened last."],
-      acceptance: [
-        "Given a link somebody opened, When the owner looks at the trip, Then it says when that was.",
-      ],
+      acceptance: ["The owner sees when the link was last opened."],
     },
   ),
   item(124, "story", "accepted", "A shared trip shows the map", "sharing", "p2", "m", 50, {
     purpose: "People at home see where everybody is.",
     problem: "",
     requirements: [],
-    acceptance: [
-      "Given a shared trip with places, When somebody opens it, Then the map shows them.",
-    ],
+    acceptance: ["A shared trip shows its places on the map."],
   }),
   item(
     125,
@@ -333,9 +323,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       purpose: "Nothing is cut off on the smallest phone in use.",
       problem: "",
       requirements: [],
-      acceptance: [
-        "Given a shared trip, When it opens on a narrow phone, Then every day can be read.",
-      ],
+      acceptance: ["Every day can be read on a narrow phone."],
     },
   ),
   item(
@@ -351,7 +339,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       purpose: "A good trip is easy to do again.",
       problem: "",
       requirements: [],
-      acceptance: ["Given a trip, When it is copied, Then the copy has its days and no photos."],
+      acceptance: ["A copied trip has its days and no photos."],
     },
   ),
   item(
@@ -367,9 +355,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       purpose: "A long trip opens as fast as a short one.",
       problem: "Every photo is read before the first day shows.",
       requirements: ["Only the photos on the screen are read."],
-      acceptance: [
-        "Given a trip with a thousand photos, When it opens, Then its first day shows within a second.",
-      ],
+      acceptance: ["A trip with a thousand photos shows its first day within a second."],
     },
   ),
   item(
@@ -405,9 +391,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       purpose: "Every photo ends up on the map.",
       problem: "",
       requirements: [],
-      acceptance: [
-        "Given a photo without a place, When it is added, Then the app suggests the stops of that day.",
-      ],
+      acceptance: ["A photo without a place gets the stops of its day as suggestions."],
     },
   ),
   item(113, "story", "rejected", "Photos are sorted by who is in them", "photos", "p3", "l", 200),
@@ -434,7 +418,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
     purpose: "The whole trip is on the device.",
     problem: "",
     requirements: [],
-    acceptance: ["Given no connection, When a trip is opened, Then all its days show."],
+    acceptance: ["Without a connection, all days of a trip still show."],
   }),
   item(
     102,
@@ -459,9 +443,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       purpose: "Nobody waits for the phone.",
       problem: "",
       requirements: ["Changes to different stops are both kept."],
-      acceptance: [
-        "Given two people on one day, When each moves another stop, Then both see both changes.",
-      ],
+      acceptance: ["When two people change the same day, both see both changes."],
     },
   ),
   item(
@@ -477,9 +459,7 @@ const APP_ITEMS: ReadonlyArray<WorkRow> = [
       purpose: "The photos of everybody who was there are in one place.",
       problem: "",
       requirements: ["A guest sees and removes only photos of their own."],
-      acceptance: [
-        "Given a shared trip, When a guest adds a photo, Then the owner sees it on its day.",
-      ],
+      acceptance: ["A guest's photo shows on its day for the owner."],
     },
   ),
 ];
@@ -489,9 +469,7 @@ const API_ITEMS: ReadonlyArray<WorkRow> = [
     purpose: "An ended link shows nothing, whichever app opens it.",
     problem: "The app alone cannot be trusted to hide a trip whose link has ended.",
     requirements: ["The server refuses a link that ended or was switched off."],
-    acceptance: [
-      "Given an ended link, When the server is asked for its trip, Then it answers that the link has ended and nothing else.",
-    ],
+    acceptance: ["For an ended link, the server says only that it has ended."],
   }),
   item(
     66,
@@ -510,8 +488,8 @@ const API_ITEMS: ReadonlyArray<WorkRow> = [
         "Copies made so far are taken out.",
       ],
       acceptance: [
-        "Given a photo that was uploaded, When it is sent again, Then the trip still shows it once.",
-        "Given a trip with copies, When it opens, Then each photo shows once.",
+        "A photo that is sent twice shows once.",
+        "A trip that has copies shows each photo once.",
       ],
     },
   ),
