@@ -794,6 +794,8 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       [{ latestRunLimit: 2 }, [4, 5]],
       [{ latestRunLimit: 2, runStatuses: ["rolled_back"] as const }, [1, 4, 5]],
       [{ includeLatestExecutedRun: true, runStatuses: ["rolled_back"] as const }, [1, 4]],
+      [{ includeLatestRun: true, runStatuses: ["rolled_back"] as const }, [1, 4]],
+      [{ includeLatestRun: true, runStatuses: [] as const }, [4]],
     ] as const) {
       const traced = traceSqlStatements();
       const recent = yield* store
