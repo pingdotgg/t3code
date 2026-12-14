@@ -15,17 +15,19 @@ import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 
 const INSTANCE_ID = ProviderInstanceId.make("codex");
 const MISSING_CLI_ID = ProviderInstanceId.make("codexMissing");
+const UNPROVEN_ID = ProviderInstanceId.make("codexUnproven");
 const OTHER_BUN_ID = ProviderInstanceId.make("codexOtherBun");
 const UNRELATED_ID = ProviderInstanceId.make("claudeAgent");
-const PI = ProviderDriverKind.make("pi");
-const PI_PACKAGE = "@earendil-works/pi-coding-agent";
+const OPENCODE = ProviderDriverKind.make("opencode");
+const OPENCODE_PACKAGE = "@opencode/cli";
+const INSTALLED_AT = "/opt/a/.bun/bin/opencode";
 
 const bunInstall = (commandPath: string) => ({
   ...makeProviderMaintenanceCapabilities({
-    provider: PI,
-    packageName: PI_PACKAGE,
+    provider: OPENCODE,
+    packageName: OPENCODE_PACKAGE,
     updateExecutable: "bun",
-    updateArgs: ["i", "-g", `${PI_PACKAGE}@latest`],
+    updateArgs: ["i", "-g", `${OPENCODE_PACKAGE}@latest`],
     updateLockKey: "bun-global",
   }),
   commandPath,
@@ -75,38 +77,45 @@ it.effect("waits while another server on the machine replaces the installation i
   Effect.gen(function* () {
     const held = new Set<string>();
     const marker: ProviderInstallationGate.InstallingMarker = {
-      isInstalling: ({ packageKey, location }) =>
+      isInstalling: ({ provider, location }) =>
         Effect.sync(() =>
           location === null
-            ? Array.from(held).some((key) => key.startsWith(`${packageKey}\0`))
-            : held.has(`${packageKey}\0${location}`),
+            ? Array.from(held).some((key) => key.startsWith(`${provider}\0`))
+            : held.has(`${provider}\0${location}`),
         ),
-      hold: ({ packageKey, location }) =>
+      hold: ({ provider, location }) =>
         Effect.acquireRelease(
-          Effect.sync(() => held.add(`${packageKey}\0${location}`)),
-          () => Effect.sync(() => held.delete(`${packageKey}\0${location}`)),
+          Effect.sync(() => held.add(`${provider}\0${location}`)),
+          () => Effect.sync(() => held.delete(`${provider}\0${location}`)),
         ).pipe(Effect.asVoid),
     };
     const otherServer = ProviderInstallationGate.make(marker);
     const thisServer = ProviderInstallationGate.make(marker);
-    const installation = ProviderInstallationGate.installingIdentity(
-      bunInstall("/opt/a/.bun/bin/pi"),
-    );
+    const installation = ProviderInstallationGate.installingIdentity(bunInstall(INSTALLED_AT));
     const launched = new Map([
-      [
-        INSTANCE_ID,
-        ProviderInstallationGate.launchedInstallation(bunInstall("/opt/a/.bun/bin/pi")),
-      ],
-      // Its shim moved aside mid-install, so no lookup names where the CLI lives.
+      [INSTANCE_ID, ProviderInstallationGate.launchedInstallation(bunInstall(INSTALLED_AT))],
+      // Its CLI moved aside mid-install, so its version probe fails and names no package.
       [
         MISSING_CLI_ID,
         ProviderInstallationGate.launchedInstallation(
-          makeManualOnlyProviderMaintenanceCapabilities({ provider: PI, packageName: PI_PACKAGE }),
+          makeManualOnlyProviderMaintenanceCapabilities({ provider: OPENCODE, packageName: null }),
         ),
+      ],
+      // Mid-install this server cannot prove who installed the same command, but still runs it.
+      [
+        UNPROVEN_ID,
+        ProviderInstallationGate.launchedInstallation({
+          ...makeManualOnlyProviderMaintenanceCapabilities({
+            provider: OPENCODE,
+            packageName: OPENCODE_PACKAGE,
+            installPath: "/opt/a/.bun/install/global/node_modules/@opencode/cli/bin/opencode",
+          }),
+          commandPath: INSTALLED_AT,
+        }),
       ],
       [
         OTHER_BUN_ID,
-        ProviderInstallationGate.launchedInstallation(bunInstall("/opt/b/.bun/bin/pi")),
+        ProviderInstallationGate.launchedInstallation(bunInstall("/opt/b/.bun/bin/opencode")),
       ],
     ]);
     yield* thisServer.setInstallationResolver((instanceId) =>
@@ -134,7 +143,7 @@ it.effect("waits while another server on the machine replaces the installation i
           Effect.sync(() => log.push(instanceId)),
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
-    const waiting = yield* Effect.forEach([INSTANCE_ID, MISSING_CLI_ID], launch);
+    const waiting = yield* Effect.forEach([INSTANCE_ID, MISSING_CLI_ID, UNPROVEN_ID], launch);
     const unaffected = yield* Effect.forEach([OTHER_BUN_ID, UNRELATED_ID], launch);
     yield* Fiber.joinAll(unaffected);
     yield* TestClock.adjust("1 second");
@@ -145,7 +154,7 @@ it.effect("waits while another server on the machine replaces the installation i
     yield* TestClock.adjust("1 second");
     yield* Fiber.joinAll(waiting);
     assert.strictEqual(log[2], "install finished");
-    assert.sameMembers(log.slice(3), [INSTANCE_ID, MISSING_CLI_ID]);
+    assert.sameMembers(log.slice(3), [INSTANCE_ID, MISSING_CLI_ID, UNPROVEN_ID]);
   }),
 );
 
@@ -154,8 +163,8 @@ it.effect("an installing marker is visible to other processes only while held", 
     const fileSystem = yield* FileSystem.FileSystem;
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-installing-" });
     const marker = ProviderInstallationGate.fileInstallingMarker(directory);
-    const installation = { packageKey: PI_PACKAGE, location: "/opt/a/.bun/bin/pi" };
-    const anywhere = { packageKey: PI_PACKAGE, location: null };
+    const installation = { provider: OPENCODE, location: INSTALLED_AT };
+    const anywhere = { provider: OPENCODE, location: null };
     assert.isFalse(yield* marker.isInstalling(anywhere));
     yield* Effect.scoped(
       Effect.gen(function* () {
@@ -163,9 +172,9 @@ it.effect("an installing marker is visible to other processes only while held", 
         assert.isTrue(yield* marker.isInstalling(installation));
         assert.isTrue(yield* marker.isInstalling(anywhere));
         assert.isFalse(
-          yield* marker.isInstalling({ ...installation, location: "/opt/b/.bun/bin/pi" }),
+          yield* marker.isInstalling({ ...installation, location: "/opt/b/.bun/bin/opencode" }),
         );
-        assert.isFalse(yield* marker.isInstalling({ packageKey: "other", location: null }));
+        assert.isFalse(yield* marker.isInstalling({ provider: "pi", location: null }));
       }),
     );
     assert.isFalse(yield* marker.isInstalling(installation));

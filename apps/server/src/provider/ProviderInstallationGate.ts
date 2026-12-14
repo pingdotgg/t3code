@@ -23,9 +23,9 @@ interface InstanceGate {
 
 const ROOM_PERMITS = Number.MAX_SAFE_INTEGER;
 
-/** One package at one location; a `null` location matches the package wherever it installs. */
+/** One driver's CLI at one location; a `null` location matches the driver's CLI anywhere. */
 export interface Installation {
-  readonly packageKey: string;
+  readonly provider: string;
   readonly location: string | null;
 }
 
@@ -64,13 +64,11 @@ export class ProviderInstallationGate extends Context.Service<
 
 const INSTALLING_STALE_MS = 20_000;
 
+// Keyed by driver, not package: a driver whose probe fails cannot name the package it runs.
 type MaintenanceIdentity = Pick<
   ProviderMaintenanceCapabilities,
-  "provider" | "packageName" | "update" | "commandPath"
+  "provider" | "update" | "commandPath"
 >;
-
-const packageKey = (capabilities: MaintenanceIdentity) =>
-  capabilities.packageName ?? capabilities.provider;
 
 /**
  * The installation a command update replaces. Most lock keys name only the package manager (one
@@ -79,25 +77,28 @@ const packageKey = (capabilities: MaintenanceIdentity) =>
 export const installingIdentity = (capabilities: MaintenanceIdentity): LocatedInstallation | null =>
   capabilities.update
     ? {
-        packageKey: packageKey(capabilities),
+        provider: capabilities.provider,
         location: capabilities.commandPath ?? capabilities.update.lockKey,
       }
     : null;
 
 /**
- * The installation an instance launches. A CLI not found now may be one an update is replacing, so
- * it waits on that package at any location: its launch would fail anyway.
+ * The installation an instance launches, whether or not this server could prove who installed it.
+ * A CLI not found now may be one an update is replacing, so it waits on the driver's CLI at any
+ * location: its launch would fail anyway.
  */
 export const launchedInstallation = (
   capabilities: MaintenanceIdentity &
     Pick<ProviderMaintenanceCapabilities, "managedUpdate" | "installPath">,
 ): Installation | null => {
+  if (capabilities.commandPath !== undefined) {
+    return { provider: capabilities.provider, location: capabilities.commandPath };
+  }
   const found =
-    capabilities.commandPath !== undefined ||
     capabilities.update !== null ||
     capabilities.managedUpdate !== undefined ||
     capabilities.installPath !== undefined;
-  if (!found) return { packageKey: packageKey(capabilities), location: null };
+  if (!found) return { provider: capabilities.provider, location: null };
   return installingIdentity(capabilities);
 };
 
@@ -105,7 +106,7 @@ const hash = (value: string) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 32);
 
 export const fileInstallingMarker = (directory: string): InstallingMarker => {
-  const prefix = (installation: Installation) => `installing-${hash(installation.packageKey)}-`;
+  const prefix = (installation: Installation) => `installing-${hash(installation.provider)}-`;
   const file = (installation: LocatedInstallation) =>
     NodePath.join(directory, `${prefix(installation)}${hash(installation.location)}`);
   // A marker that cannot be read is not waited for: an unusable directory must not stop sessions.
