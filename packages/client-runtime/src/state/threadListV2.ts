@@ -152,7 +152,7 @@ export function threadTitleDeadline(thread: EnvironmentThreadShell | null) {
   return grace === null ? null : grace + 1;
 }
 
-export function threadTitleActions(thread: EnvironmentThreadShell, now: string, m: M) {
+export function threadTitleActions(thread: EnvironmentThreadShell, now: string) {
   if (
     thread.archivedAt !== null ||
     !isListedThreadLineage(thread.lineage) ||
@@ -163,20 +163,14 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string, 
 
   const snoozed = effectiveSnoozed(thread, { now });
   if (snoozed && threadLimitRecoveryOwnsSnooze(thread)) return null;
-  const primary = snoozed
-    ? ({ id: "unsnoozeThread", title: m(msg("Wake thread")), icon: "clock" } as const)
-    : thread.settledOverride === "settled"
-      ? ({
-          id: "unsettleThread",
-          title: m(msg({ context: "verb, thread action" })`Un-settle`),
-          icon: "arrow.uturn.backward",
-        } as const)
-      : ({
-          id: "settleThread",
-          title: m(msg({ context: "verb, thread action" })`Settle`),
-          icon: "checkmark",
-        } as const);
-  return { primary, snooze: !snoozed && canSnooze(thread, { now }) };
+  return {
+    primary: snoozed
+      ? "unsnoozeThread"
+      : thread.settledOverride === "settled"
+        ? "unsettleThread"
+        : "settleThread",
+    snooze: !snoozed && canSnooze(thread, { now }),
+  } as const;
 }
 
 export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {

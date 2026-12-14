@@ -70,7 +70,7 @@ export function ThreadHeader(props: {
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread ?? null));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
-  const menu = thread && threadTitleActions(thread, now, m);
+  const menu = thread && threadTitleActions(thread, now);
   const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
@@ -103,7 +103,17 @@ export function ThreadHeader(props: {
         ],
       });
     }
-    titleMenu.push({ ...menu.primary, onPress: () => void triage[menu.primary.id](thread) });
+    const id = menu.primary;
+    const action =
+      id === "unsnoozeThread"
+        ? { title: gt`Wake thread`, icon: "clock" }
+        : id === "unsettleThread"
+          ? {
+              title: gt({ context: "verb, thread action" })`Un-settle`,
+              icon: "arrow.uturn.backward",
+            }
+          : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
+    titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });

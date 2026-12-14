@@ -26,9 +26,17 @@ export function useThreadTitleMenu(
   const gateNow = useNowAfter(threadTitleDeadline(thread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
   if (!thread || denied || !config) return undefined;
-  const menu = threadTitleActions(thread, now, m);
+  const menu = threadTitleActions(thread, now);
   if (!menu) return undefined;
-  const { primary } = menu;
+  const primary = {
+    id: menu.primary,
+    title:
+      menu.primary === "unsnoozeThread"
+        ? m(msg("Wake thread"))
+        : menu.primary === "unsettleThread"
+          ? m(msg({ context: "verb, thread action" })`Un-settle`)
+          : m(msg({ context: "verb, thread action" })`Settle`),
+  };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
   const items = menu.snooze ? [snooze, primary] : [primary];
   return {
@@ -58,8 +66,8 @@ export function useThreadTitleMenu(
       const current = appAtomRegistry.get(
         environmentThreadShells.threadShellAtom({ environmentId, threadId: thread.id }),
       );
-      const live = current && threadTitleActions(current, new Date().toISOString(), m);
-      if (!current || !live || live.primary.id === "unsnoozeThread") {
+      const live = current && threadTitleActions(current, new Date().toISOString());
+      if (!current || !live || live.primary === "unsnoozeThread") {
         alert(m(msg("Could not snooze thread")), m(msg("This action is unavailable.")));
         return;
       }
