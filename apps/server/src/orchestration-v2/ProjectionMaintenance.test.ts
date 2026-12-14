@@ -652,77 +652,80 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("expires only earlier completed root turns covered in the same native session", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const sink = yield* EventSink.EventSinkV2;
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-    const threadId = ThreadId.make("thread:compact");
-    const providerThreadId = ProviderThreadId.make("provider:compact");
-    const now = yield* DateTime.now;
-    const thread = { ...makeThread(threadId, now), activeProviderThreadId: providerThreadId };
-    yield* sink.write({ events: [threadCreated(thread, now)] });
-    yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
+it.effect.each(["completed", "rolled_back"] as const)(
+  "expires only covered root turns in the same session when the turn after compaction is %s",
+  (laterStatus) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const threadId = ThreadId.make("thread:compact");
+      const providerThreadId = ProviderThreadId.make("provider:compact");
+      const now = yield* DateTime.now;
+      const thread = { ...makeThread(threadId, now), activeProviderThreadId: providerThreadId };
+      yield* sink.write({ events: [threadCreated(thread, now)] });
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
       (provider_thread_id, thread_id, provider, provider_instance_id, status, updated_at, payload_json)
       VALUES (${providerThreadId}, ${threadId}, ${providerInstanceId}, ${providerInstanceId}, 'idle',
               ${DateTime.formatIso(now)}, '{"nativeThreadRef":{"nativeId":"current"}}')`;
 
-    const events: OrchestrationV2DomainEvent[] = [];
-    for (const ordinal of [1, 2, 3, 4]) {
-      const runId = RunId.make(`run:${ordinal}`);
-      const nodeId = NodeId.make(`root:${ordinal}`);
-      const providerTurnId = ProviderTurnId.make(`turn:${ordinal}`);
-      const attempt = `attempt:${ordinal}`;
-      const at = DateTime.add(now, { seconds: ordinal });
-      const time = DateTime.formatIso(at);
-      yield* sql`INSERT INTO orchestration_v2_projection_runs
+      const events: OrchestrationV2DomainEvent[] = [];
+      for (const ordinal of [1, 2, 3, 4]) {
+        const runId = RunId.make(`run:${ordinal}`);
+        const nodeId = NodeId.make(`root:${ordinal}`);
+        const providerTurnId = ProviderTurnId.make(`turn:${ordinal}`);
+        const attempt = `attempt:${ordinal}`;
+        const at = DateTime.add(now, { seconds: ordinal });
+        const time = DateTime.formatIso(at);
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
         (run_id, thread_id, ordinal, provider, provider_instance_id, provider_thread_id, status, requested_at, payload_json)
         VALUES (${runId}, ${threadId}, ${ordinal}, ${providerInstanceId}, ${providerInstanceId},
-                ${providerThreadId}, 'completed', ${time}, json_object('activeAttemptId', ${attempt}))`;
-      yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+                ${providerThreadId}, ${ordinal === 4 ? laterStatus : "completed"}, ${time}, json_object('activeAttemptId', ${attempt}))`;
+        yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
         (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_instance_id, provider_thread_id, status, payload_json)
         VALUES (${attempt}, ${threadId}, ${runId}, 1, ${nodeId}, ${providerInstanceId}, ${providerInstanceId},
                 ${providerThreadId}, 'completed', json_object('nativeThreadId', ${ordinal === 1 ? "old" : "current"}))`;
-      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+        yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
         (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, started_at, completed_at, payload_json)
         VALUES (${providerTurnId}, ${threadId}, ${providerThreadId}, ${nodeId}, ${attempt}, ${ordinal},
                 'completed', ${time}, ${time}, '{}')`;
-      const event = itemEvent(threadId, at, itemSpecs[0], 69, `event:${ordinal}`);
-      if (event.type !== "turn-item.updated") return assert.fail("Expected tool item");
-      const id = TurnItemId.make(`result:${ordinal}`);
-      const payload = {
-        ...event.payload,
-        id,
-        ordinal: ordinal * 10,
-        runId,
-        providerThreadId,
-        providerTurnId,
-      };
-      events.push({ ...event, payload });
-      if (ordinal >= 3) {
-        events.push({
-          ...event,
-          id: EventId.make(`compact:${ordinal}`),
-          payload: {
-            ...payload,
-            id: TurnItemId.make(`compact:${ordinal}`),
-            nodeId,
-            ordinal: ordinal * 10 + 1,
-            type: "compaction",
-            driver: providerDriver,
-            ...(ordinal === 3 ? { compactedNativeThreadId: "current" } : {}),
-          },
-        });
+        const event = itemEvent(threadId, at, itemSpecs[0], 69, `event:${ordinal}`);
+        if (event.type !== "turn-item.updated") return assert.fail("Expected tool item");
+        const id = TurnItemId.make(`result:${ordinal}`);
+        const payload = {
+          ...event.payload,
+          id,
+          ordinal: ordinal * 10,
+          runId,
+          providerThreadId,
+          providerTurnId,
+        };
+        events.push({ ...event, payload });
+        if (ordinal >= 3) {
+          events.push({
+            ...event,
+            id: EventId.make(`compact:${ordinal}`),
+            payload: {
+              ...payload,
+              id: TurnItemId.make(`compact:${ordinal}`),
+              nodeId,
+              ordinal: ordinal * 10 + 1,
+              type: "compaction",
+              driver: providerDriver,
+              ...(ordinal === 3 ? { compactedNativeThreadId: "current" } : {}),
+            },
+          });
+        }
       }
-    }
-    yield* sink.write({ events });
-    const result = store.getTurnItem({ threadId, itemId: TurnItemId.make("result:2") });
-    const before = yield* result;
-    assert.isNotNull(before);
-    assert.equal((yield* maintenance.pruneEventStore()).expiredOutputCount, 0);
-    yield* TestClock.adjust("2 days");
-    assert.equal((yield* maintenance.pruneEventStore()).expiredOutputCount, 1);
-    assert.deepEqual(yield* result, limitCommandOutput(before));
-  }).pipe(Effect.provide(layerTest)),
+      yield* sink.write({ events });
+      const result = store.getTurnItem({ threadId, itemId: TurnItemId.make("result:2") });
+      const before = yield* result;
+      assert.isNotNull(before);
+      assert.equal((yield* maintenance.pruneEventStore()).expiredOutputCount, 0);
+      yield* TestClock.adjust("2 days");
+      const rewound = laterStatus === "rolled_back";
+      assert.equal((yield* maintenance.pruneEventStore()).expiredOutputCount, rewound ? 0 : 1);
+      assert.deepEqual(yield* result, rewound ? before : limitCommandOutput(before));
+    }).pipe(Effect.provide(layerTest)),
 );

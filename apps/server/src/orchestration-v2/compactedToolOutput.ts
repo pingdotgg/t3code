@@ -48,6 +48,14 @@ export const compactedToolOutput = Effect.fn("ProjectionMaintenance.compactedToo
         AND root.native_id = json_extract(active.payload_json, '$.nativeThreadRef.nativeId')
         AND root.native_id = json_extract(boundary.payload_json, '$.compactedNativeThreadId')
         AND root.started_at IS NOT NULL
+        -- Rewinding to /compact can resume before it. The next turn clears the pinned
+        -- head, but the discarded runs still show that the boundary may no longer apply.
+        AND json_extract(active.payload_json, '$.nativeConversationHeadRef') IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs AS later
+          WHERE later.thread_id = thread.thread_id AND later.status = 'rolled_back'
+            AND later.ordinal > root.run_ordinal
+        )
       ORDER BY root.ordinal DESC LIMIT 1
     `.pipe(NodeSqliteClient.readOnly);
     if (cut === undefined) return undefined;
