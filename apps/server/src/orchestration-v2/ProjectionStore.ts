@@ -6389,6 +6389,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
+    // The retry and its queue must agree on the last executed turn and its root failure.
+    const latestExecutedRunId = sql`
+      SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+      WHERE latest.thread_id = t.thread_id
+        AND latest.status <> 'queued'
+        AND NOT (
+          latest.status = 'cancelled'
+          AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+        )
+      ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+        latest.ordinal DESC, latest.run_id DESC
+      LIMIT 1
+    `;
+    const latestRootErrorId = sql`
+      SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
+      WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
+        AND error.type = 'error' AND error.status = 'failed'
+        AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+      ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+      LIMIT 1
+    `;
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -6412,27 +6434,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               LIMIT 1
             ) AS last_error
           FROM orchestration_v2_projection_threads t
-          INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
-            SELECT latest.run_id FROM orchestration_v2_projection_runs latest
-            WHERE latest.thread_id = t.thread_id
-              AND latest.status <> 'queued'
-              AND NOT (
-                latest.status = 'cancelled'
-                AND json_extract(latest.payload_json, '$.startedAt') IS NULL
-              )
-            -- latestExecutedRun: the run that ended last (runRanAfter).
-            ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
-              latest.ordinal DESC, latest.run_id DESC
-            LIMIT 1
-          ) AND r.status = 'failed'
-          INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
-            SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
-            WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
-              AND error.type = 'error' AND error.status = 'failed'
-              AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
-            ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
-            LIMIT 1
-          )
+          INNER JOIN orchestration_v2_projection_runs r
+            ON r.run_id = (${latestExecutedRunId}) AND r.status = 'failed'
+          INNER JOIN orchestration_v2_projection_turn_items item
+            ON item.turn_item_id = (${latestRootErrorId})
           WHERE t.deleted_at IS NULL
             AND ${options.threadId === undefined ? sql`1` : sql`t.thread_id = ${options.threadId}`}
             AND t.provider_instance_id = r.provider_instance_id
@@ -6533,27 +6538,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getLimitHeldQueues = Effect.fn("ProjectionStore.getLimitHeldQueues")(
       function* () {
         return yield* sql<LimitHeldQueue>`
-        SELECT DISTINCT q.thread_id AS threadId,
-          json_extract(error.payload_json, '$.failure.resetAt') AS resetAt,
-          json_extract(t.payload_json, '$.snoozedUntil') AS snoozedUntil
-        FROM (${recoveryRuns}) AS q
-        CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = q.thread_id
-        CROSS JOIN orchestration_v2_projection_turn_items error
-          ON error.thread_id = q.thread_id AND error.run_id = json_extract(q.payload_json, '$.queueHoldOwner.runId')
-        WHERE q.status = 'queued' AND json_extract(q.payload_json, '$.queueHoldOwner.reason') = 'usage_limit'
-          AND error.type = 'error' AND error.status = 'failed'
-          AND json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
-          AND t.archived_at IS NULL AND t.deleted_at IS NULL
-          AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
-          AND (SELECT status = 'completed' OR (
-                status = 'failed' AND run_id = error.run_id AND
-                julianday(json_extract(error.payload_json, '$.failure.resetAt')) > julianday(completed_at)
-              ) FROM orchestration_v2_projection_runs
-            WHERE thread_id = q.thread_id AND status <> 'queued'
-              AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
-            ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC, run_id DESC
-            LIMIT 1)
-      `;
+          SELECT DISTINCT q.thread_id AS threadId,
+            json_extract(item.payload_json, '$.failure.resetAt') AS resetAt,
+            json_extract(t.payload_json, '$.snoozedUntil') AS snoozedUntil
+          FROM (${recoveryRuns}) AS q
+          CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = q.thread_id
+          CROSS JOIN orchestration_v2_projection_runs r
+            ON r.run_id = json_extract(q.payload_json, '$.queueHoldOwner.runId')
+              AND r.thread_id = t.thread_id AND r.status = 'failed'
+          CROSS JOIN orchestration_v2_projection_turn_items item
+            ON item.turn_item_id = (${latestRootErrorId})
+          CROSS JOIN orchestration_v2_projection_runs last_run
+            ON last_run.run_id = (${latestExecutedRunId})
+          WHERE q.status = 'queued' AND json_extract(q.payload_json, '$.queueHoldOwner.reason') = 'usage_limit'
+            AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
+            AND t.archived_at IS NULL AND t.deleted_at IS NULL
+            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            AND (last_run.status = 'completed' OR (
+              last_run.run_id = r.run_id AND
+              julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(r.completed_at)
+            ))
+        `;
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );

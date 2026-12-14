@@ -407,26 +407,36 @@ function resultOfRun(
   };
 }
 
+type CompletionTask = Pick<
+  OrchestrationV2ThreadProjection["subagents"][number],
+  "id" | "runId" | "status" | "completionDelivery"
+>;
+
+/** The failed turn holding this task's claimed wake, which can differ from the turn that spawned it. */
+export function quotaHeldCompletionOwner(
+  task: CompletionTask,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+) {
+  if (task.completionDelivery?.state !== "claimed") return;
+  const delivery = runs.find((run) => run.id === task.runId)?.delegatedCompletion?.delivery;
+  if (!delivery?.taskIds.includes(task.id)) return;
+  const wake = runs.find(
+    (run) => run.status === "queued" && run.queueHeld && run.userMessageId === delivery.messageId,
+  );
+  const owner = wake?.queueHoldOwner;
+  return owner?.reason === "usage_limit" ? owner.runId : undefined;
+}
+
 export function subagentHoldsCompletion(
-  task: Pick<
-    OrchestrationV2ThreadProjection["subagents"][number],
-    "runId" | "status" | "completionDelivery"
-  >,
+  task: CompletionTask,
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): boolean {
   if (isOrchestrationV2WorkActive(task.status)) return true;
   if (task.status === "idle") return false;
   // The result commits before its wake. Keep waiting until the wake runs or is held by quota.
-  if (task.completionDelivery?.state !== "claimed")
-    return task.completionDelivery?.state === "pending";
-  const delivery = runs.find((run) => run.id === task.runId)?.delegatedCompletion?.delivery;
-  return !runs.some(
-    (run) =>
-      run.status === "queued" &&
-      run.queueHeld === true &&
-      run.queueHoldOwner?.reason === "usage_limit" &&
-      run.userMessageId === delivery?.messageId,
-  );
+  return task.completionDelivery?.state === "claimed"
+    ? quotaHeldCompletionOwner(task, runs) === undefined
+    : task.completionDelivery?.state === "pending";
 }
 
 /**
@@ -440,12 +450,7 @@ export function delegatedTaskProgress(
     readonly messages: ReadonlyArray<
       Pick<OrchestrationV2ConversationMessage, "runId" | "notification" | "createdBy">
     >;
-    readonly subagents: ReadonlyArray<
-      Pick<
-        OrchestrationV2ThreadProjection["subagents"][number],
-        "runId" | "status" | "completionDelivery"
-      >
-    >;
+    readonly subagents: ReadonlyArray<CompletionTask>;
     readonly providerThreads: ReadonlyArray<
       Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
     >;

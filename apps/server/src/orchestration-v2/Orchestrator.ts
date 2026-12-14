@@ -14588,7 +14588,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const snoozeBlocker = Effect.fn("orchestrationV2.snoozeBlocker")(function* (
     command: OrchestrationV2ServerCommand,
-    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "runtimeRequests">,
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
   ) {
     if (
       projection.runtimeRequests.some(
@@ -14624,10 +14624,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             turnItemTypes: ["error"],
             turnItemRunIds: [latest.id],
           });
+    const queue = { thread: projection.thread, messages: queuedMessages };
     const heldBehindLimit =
       limitRecords !== null &&
       userRuns.every((run) =>
-        queueUsageLimit({ ...limitRecords, runs: projection.runs }, run.providerInstanceId),
+        queueUsageLimit(
+          { ...limitRecords, runs: projection.runs },
+          queuedRunModelSelection(queue, run).instanceId,
+        ),
       );
     if (userRuns.length > 0 && !heldBehindLimit) {
       return "has a queued run";

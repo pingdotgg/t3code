@@ -107,7 +107,7 @@ it("truncates long subagent titles at a grapheme boundary", () => {
 
 it("waits for nested work and retains the report across monitor acknowledgements", () => {
   const { projection, run } = taskFixture();
-  const nested = { runId: run.id };
+  const nested = { id: NodeId.make("nested"), runId: run.id };
   assert.equal(
     delegatedTaskProgress({ ...projection, subagents: [{ ...nested, status: "running" }] }).state,
     "waiting_for_children",

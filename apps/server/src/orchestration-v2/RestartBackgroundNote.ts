@@ -390,7 +390,7 @@ export function delegatedTaskAwaitsWork(
   runs: ReadonlyArray<OrchestrationV2Run>,
   child: {
     readonly subagents: ReadonlyArray<
-      Pick<OrchestrationV2Subagent, "runId" | "status" | "completionDelivery">
+      Pick<OrchestrationV2Subagent, "id" | "runId" | "status" | "completionDelivery">
     >;
     readonly providerThreads: ReadonlyArray<
       Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks">

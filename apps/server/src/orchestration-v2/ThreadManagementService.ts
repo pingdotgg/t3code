@@ -45,7 +45,10 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
-import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  delegatedTaskProgress,
+  quotaHeldCompletionOwner,
+} from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestExecutedRun,
@@ -1229,23 +1232,9 @@ const make = Effect.gen(function* () {
       )
         return true;
       const owners = new Set<RunId>();
-      for (const run of runs) {
-        if (
-          run.status !== "queued" ||
-          !run.queueHeld ||
-          run.queueHoldOwner?.reason !== "usage_limit"
-        )
-          continue;
-        const source = runs.find(
-          (candidate) => candidate.delegatedCompletion?.delivery?.messageId === run.userMessageId,
-        );
-        if (
-          source &&
-          subagents.some(
-            (task) => task.runId === source.id && task.completionDelivery?.state === "claimed",
-          )
-        )
-          owners.add(run.queueHoldOwner.runId);
+      for (const task of subagents) {
+        const owner = quotaHeldCompletionOwner(task, runs);
+        if (owner !== undefined) owners.add(owner);
       }
       if (owners.size === 0) return false;
       const latest = latestExecutedRun(allRuns);
