@@ -379,19 +379,38 @@ export const make = Effect.gen(function* () {
             group.some(isHistoricalFor) &&
             !(yield* git.checkedOutPullRequest({ cwd, branch: first.branch, url: detected.url }));
 
+          // Project-root threads share one checkout, and its checkpoints hold every thread's
+          // edits. So the branch's PR goes to the earliest of them that changed files, not to
+          // the threads that arrived after it on the same branch.
+          let rootOwner: ThreadId | null | undefined;
+          const findRootOwner = Effect.gen(function* () {
+            const rootThreads = group
+              .filter((thread) => thread.worktreePath === null)
+              .toSorted(
+                (left, right) =>
+                  DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt),
+              );
+            for (const thread of rootThreads) {
+              const { checkpoints } = yield* orchestrator.getThreadRecords(thread.id, [
+                "checkpoints",
+              ]);
+              if (checkpoints.some((checkpoint) => checkpoint.files.length > 0)) return thread.id;
+            }
+            return null;
+          });
+
           const plans = yield* Effect.forEach(group, (thread) =>
             Effect.gen(function* () {
               let branchPullRequest =
                 dropsHistorical && isHistoricalFor(thread) ? null : detectedReference;
-              // Every project-root thread shares the checkout's branch, so only a thread that
-              // links the branch's PR itself (it created or checked it out) takes it.
               if (
                 branchPullRequest !== null &&
                 thread.worktreePath === null &&
                 !samePullRequest(thread.branchPullRequest, branchPullRequest) &&
                 !linksPullRequest(thread, branchPullRequest)
               ) {
-                branchPullRequest = null;
+                if (rootOwner === undefined) rootOwner = yield* findRootOwner;
+                if (rootOwner !== thread.id) branchPullRequest = null;
               }
               if (
                 branchPullRequest === null &&

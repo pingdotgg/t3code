@@ -706,13 +706,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       }),
   );
 
-  it.effect.each([
-    { work: "did no work", changedFiles: false },
-    // A checkpoint diffs the shared checkout, so it also holds other threads' edits.
-    { work: "has a checkpoint with changed files", changedFiles: true },
-  ] as const)(
-    "does not give the shared checkout's open PR to a project-root thread that $work",
-    ({ changedFiles }) =>
+  it.effect(
+    "does not give the shared checkout's open PR to a project-root thread that did no work",
+    () =>
       Effect.gen(function* () {
         // Every project-root thread shares one checkout, so its branch is not this thread's.
         const reference = {
@@ -729,7 +725,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const dependencies = makeHarnessLayer({
           projects: [project],
           threads: [thread],
-          threadsWithChanges: changedFiles ? [thread.id] : [],
           onPullRequestSnapshot: () =>
             Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
           onDispatch: (command) => {
@@ -767,6 +762,72 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               command.type === "thread.pull-request.sync" && command.branchPullRequest != null,
           ),
         ).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "gives the shared checkout's PR to the earliest project-root thread that changed files",
+    () =>
+      Effect.gen(function* () {
+        const reference = {
+          projectId: ProjectId.make("project-1"),
+          repository: "acme/project",
+          number: 4407,
+          url: "https://github.com/acme/project/pull/4407",
+        };
+        const branch = "perf/date-hot-paths";
+        // The reviewer's checkpoint holds the owner's uncommitted edits to the shared checkout.
+        const owner = makeThread("owner-thread", {
+          branch,
+          createdAt: DateTime.makeUnsafe("2026-09-18T00:00:00Z"),
+        });
+        const reviewer = makeThread("review-thread", { branch });
+        const project = defaultProject({ id: reference.projectId });
+        const activation = yield* Deferred.make<void>();
+        const sweepStarted = yield* Deferred.make<void>();
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = makeHarnessLayer({
+          projects: [project],
+          threads: [reviewer, owner],
+          threadsWithChanges: [reviewer.id, owner.id],
+          onPullRequestSnapshot: () =>
+            Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
+          onDispatch: (command) => {
+            commands.push(command);
+          },
+          gitManager: {
+            branchPullRequest: () =>
+              Effect.succeed({
+                number: reference.number,
+                url: reference.url,
+                title: "Owner's work",
+                baseRef: "main",
+                headRef: branch,
+                state: "open" as const,
+                updatedAt: null,
+                closedAt: null,
+                mergedAt: null,
+                repositoryKey: "github.com/acme/project",
+              }),
+          },
+          resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+          activation: Deferred.await(activation),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Deferred.await(sweepStarted);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        expect(
+          commands.flatMap((command) =>
+            command.type === "thread.pull-request.sync"
+              ? [[command.threadId, command.branchPullRequest] as const]
+              : [],
+          ),
+        ).toEqual([[owner.id, reference]]);
       }),
   );
 
