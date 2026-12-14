@@ -4,6 +4,8 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { autoUpdater } from "electron-updater";
@@ -72,7 +74,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
           assert.equal(nativeUpdater.listenerCount("update-downloaded"), before);
           assert.equal(quitAndInstall.mock.calls.length, 0);
           checkForUpdates.mockClear();
-          yield* updater.prepareInstall;
+          checkForUpdates.mockImplementationOnce(() => true);
+          const slow = yield* updater.prepareInstall.pipe(Effect.flip, Effect.forkChild);
+          yield* TestClock.adjust("45 seconds");
+          assert.equal((yield* Fiber.join(slow))._tag, "ElectronUpdaterQuitAndInstallError");
+          const retry = yield* updater.prepareInstall.pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          assert.equal(checkForUpdates.mock.calls.length, 1);
+          nativeUpdater.emit("update-downloaded");
+          yield* Fiber.join(retry);
           assert.equal(nativeUpdater.listenerCount("update-downloaded"), before);
           assert.equal(quitAndInstall.mock.calls.length, 0);
           const onError = vi.fn();

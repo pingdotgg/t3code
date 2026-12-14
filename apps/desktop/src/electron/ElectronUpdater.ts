@@ -210,10 +210,10 @@ export class ElectronUpdater extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronUpdater") {}
 
-// MacUpdater serves the ZIP on loopback. Its native update-downloaded listener marks it
-// ready, so quitAndInstall can finish without fetching the same archive a second time.
-const stageMacUpdate = Effect.fn("ElectronUpdater.prepareInstall")(function* () {
-  const native = Electron.autoUpdater;
+const prepareInstall = (() => {
+  type Preparation = Deferred.Deferred<void, ElectronUpdaterQuitAndInstallError>;
+  let current: Preparation | undefined;
+  let inFlight: Preparation | undefined;
   const failure = (cause: unknown) =>
     new ElectronUpdaterQuitAndInstallError({
       channel: autoUpdater.channel,
@@ -221,46 +221,58 @@ const stageMacUpdate = Effect.fn("ElectronUpdater.prepareInstall")(function* () 
       isForceRunAfter: true,
       cause,
     });
-  const staged = yield* Deferred.make<void, ElectronUpdaterQuitAndInstallError>();
-  const ready = () => Deferred.doneUnsafe(staged, Effect.void);
-  const fail = (cause: unknown) => Deferred.doneUnsafe(staged, Effect.fail(failure(cause)));
-  const unavailable = () => fail(new Error("The downloaded macOS update is unavailable."));
-  yield* Effect.try({
-    try: () => {
-      native.once("update-downloaded", ready);
-      native.once("update-not-available", unavailable);
-      autoUpdater.once("error", fail);
+
+  const start = () => {
+    const native = Electron.autoUpdater;
+    const staged = Deferred.makeUnsafe<void, ElectronUpdaterQuitAndInstallError>();
+    current = staged;
+    inFlight = staged;
+    const invalidate = () => {
+      current = undefined;
+    };
+    const cleanup = () => {
+      inFlight = undefined;
+      native.removeListener("update-downloaded", ready);
+      native.removeListener("update-not-available", unavailable);
+      native.removeListener("error", fail);
+    };
+    const ready = () => {
+      cleanup();
+      Deferred.doneUnsafe(staged, Effect.void);
+    };
+    const fail = (cause: unknown) => {
+      cleanup();
+      autoUpdater.removeListener("update-downloaded", invalidate);
+      invalidate();
+      Deferred.doneUnsafe(staged, Effect.fail(failure(cause)));
+    };
+    const unavailable = () => fail(new Error("The downloaded macOS update is unavailable."));
+    // MacUpdater closes its loopback feed on quitAndInstall. Reuse success until a new ZIP arrives.
+    autoUpdater.once("update-downloaded", invalidate);
+    native.once("update-downloaded", ready);
+    native.once("update-not-available", unavailable);
+    native.once("error", fail);
+    try {
       native.checkForUpdates();
+    } catch (cause) {
+      fail(cause);
+    }
+    return staged;
+  };
+
+  // Timing out a caller cannot cancel Squirrel. Even a replacement ZIP must wait its turn.
+  return Effect.fn("ElectronUpdater.prepareInstall")(
+    function* () {
+      if (!(autoUpdater instanceof MacUpdater)) return;
+      if (!current && inFlight) yield* Deferred.await(inFlight).pipe(Effect.ignore);
+      yield* Deferred.await(current ?? start());
     },
-    catch: failure,
-  }).pipe(
-    Effect.andThen(Deferred.await(staged)),
     Effect.timeoutOrElse({
       duration: "45 seconds",
       orElse: () => Effect.fail(failure(new Error("Timed out preparing the macOS update."))),
     }),
-    Effect.ensuring(
-      Effect.sync(() => {
-        native.removeListener("update-downloaded", ready);
-        native.removeListener("update-not-available", unavailable);
-        autoUpdater.removeListener("error", fail);
-      }),
-    ),
   );
-});
-
-function makePrepareInstall() {
-  let prepared = false;
-  return Effect.gen(function* () {
-    if (!(autoUpdater instanceof MacUpdater) || prepared) return;
-    yield* stageMacUpdate();
-    // quitAndInstall closes the local feed even when relaunch fails. Only a new ZIP needs staging.
-    prepared = true;
-    autoUpdater.once("update-downloaded", () => {
-      prepared = false;
-    });
-  });
-}
+})();
 
 /** @public */
 export const make = ElectronUpdater.of({
@@ -341,7 +353,7 @@ export const make = ElectronUpdater.of({
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
-  prepareInstall: makePrepareInstall(),
+  prepareInstall: prepareInstall(),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,
     isForceRunAfter,
