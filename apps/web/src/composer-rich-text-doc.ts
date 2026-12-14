@@ -338,10 +338,7 @@ export function surroundSelectionWithMark(
   });
   const paragraph = state.schema.nodes.paragraph!.create(null, children);
   const markdown = serializeEditorDoc(state.doc.type.create(null, paragraph)).value;
-  const rebuilt = buildTiptapContent(markdown, () => null, {
-    blocks: false,
-    underscoreEmphasis: false,
-  });
+  const rebuilt = buildTiptapContent(markdown, () => null, { blocks: false });
   const restored = state.schema.nodeFromJSON({ type: "doc", content: rebuilt });
   return paragraph.content.eq(restored.firstChild!.content) ? tr : null;
 }
@@ -932,7 +929,6 @@ export function buildTiptapContent(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
-    underscoreEmphasis?: boolean;
   },
 ): Record<string, unknown>[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
@@ -989,9 +985,8 @@ export function buildTiptapContent(
     .join("");
   let atomIndex = 0;
   const buildInline = (content: string): InlineJson[] => {
-    const spans = styling
-      ? parseInlineMarkdown(content, options?.underscoreEmphasis ?? true)
-      : [{ text: content, marks: [] }];
+    // The composer writes emphasis with `*`, so `_` stays text: pasted `__init__` must not become `**init**`.
+    const spans = styling ? parseInlineMarkdown(content, false) : [{ text: content, marks: [] }];
     const inline: InlineJson[] = [];
     for (const span of spans) {
       span.text.split(sentinel).forEach((piece, index) => {
@@ -1201,11 +1196,7 @@ export function buildDocJson(
   skillLabelFor: (name: string) => SkillMeta | null,
   options?: { styling?: boolean; literalText?: boolean; isKnownModel?: IsKnownModel },
 ) {
-  // The composer writes emphasis with `*`, so an underscore in its draft was typed as text.
-  const content = buildTiptapContent(value, skillLabelFor, {
-    ...options,
-    underscoreEmphasis: false,
-  });
+  const content = buildTiptapContent(value, skillLabelFor, options);
   if (content.at(-1)?.type === "horizontalRule") content.push({ type: "paragraph" });
   return { type: "doc", content };
 }
