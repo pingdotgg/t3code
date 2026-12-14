@@ -40,6 +40,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
+import * as ArtifactCapture from "../moorage/artifacts/ArtifactCapture.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -646,6 +647,7 @@ const screenshotSiteSlug = (rawUrl: string): string => {
 const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
   pageUrl: string,
   data: Uint8Array,
+  threadId: ThreadId | undefined,
 ) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -659,6 +661,8 @@ const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
     Effect.andThen(fileSystem.writeFile(screenshotPath, data)),
     Effect.mapError((cause) => new PreviewScreenshotSaveError({ screenshotPath, cause })),
   );
+  const artifacts = yield* ArtifactCapture.ArtifactCapture;
+  yield* artifacts.capture({ type: "screenshot", threadId, path: screenshotPath, pageUrl });
   return screenshotPath;
 });
 
@@ -822,6 +826,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                       fullScreenshot
                         ? new Uint8Array(Buffer.from(fullScreenshot.data, "base64"))
                         : png,
+                      invocation.thread?.threadId,
                     )
                   : undefined;
               // Providers replay images on later requests, and some reject them; include images only when requested.
