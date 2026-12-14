@@ -4294,7 +4294,13 @@ export default function ChatView(props: ChatViewProps) {
                           inert={queuedRunEdit.isSaving}
                           aria-busy={queuedRunEdit.isSaving}
                         >
-                          <div className="relative z-10">
+                          <div
+                            className={cn(
+                              "relative z-10",
+                              !isDraftHeroState &&
+                                "before:pointer-events-none before:absolute before:inset-0 before:rounded-b-2xl before:shadow-composer-corners before:[clip-path:inset(0)]",
+                            )}
+                          >
                             {showProviderSubagentBar ? (
                               <ProviderSubagentBar
                                 provider={selectedProviderEntry ?? null}
@@ -4579,7 +4585,10 @@ export default function ChatView(props: ChatViewProps) {
                     </div>
                     <div
                       aria-hidden
-                      className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
+                      className={cn(
+                        "h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]",
+                        !isDraftHeroState && "bg-background",
+                      )}
                     />
                   </div>
                 </div>
