@@ -1134,7 +1134,10 @@ export function escapeFileLinkDollars(
     delimiters ??= new Set(mathRanges().flatMap(({ start, end }) => [start, end - 1]));
     const markers = delimiters;
     const link = text.slice(start + 1, to);
-    const dollars = Array.from(link.matchAll(/(?<!\\)\$/g), (match) => start + 1 + match.index);
+    const dollars = Array.from(
+      link.matchAll(/(?<!\\)(?:\\\\)*\$/g),
+      (match) => start + match.index + match[0].length,
+    );
     if (!dollars.some((index) => markers.has(index))) return;
     for (const index of dollars) {
       source += text.slice(cursor, index) + dollar;

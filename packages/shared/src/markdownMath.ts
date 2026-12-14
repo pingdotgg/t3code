@@ -18,13 +18,16 @@ export function parseMarkdownWithMath(source: string, parser = mathParser) {
   const escaped = escapeFileLinkDollars(source, () => markdownMathRanges(source, original));
   if (!escaped) return original;
   const tree = parser.parse(escaped.source);
+  // Remark offsets exclude the BOM, but the escape map includes it.
+  const bom = source.startsWith("\uFEFF") ? 1 : 0;
+  const toOriginal = (offset: number) => escaped.toOriginal(offset + bom) - bom;
   const restore = (node: Root | Root["children"][number]) => {
     if (node.position) {
       for (const point of [node.position.start, node.position.end]) {
         if (point.offset === undefined) continue;
         const start = point.offset - point.column + 1;
-        point.offset = escaped.toOriginal(point.offset);
-        point.column = point.offset - escaped.toOriginal(start) + 1;
+        point.offset = toOriginal(point.offset);
+        point.column = point.offset - toOriginal(start) + 1;
       }
     }
     if ("children" in node) node.children.forEach(restore);
