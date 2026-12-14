@@ -1484,15 +1484,43 @@ it.effect.each(["accept", "decline"] as const)(
 );
 
 it.effect(
-  "defaults omitted mode to form on elicitation/create when requestedSchema is present",
+  "normalizes omitted mode and inferred or nullable property schemas on elicitation/create",
   () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const acp = yield* AcpClient.make(stdio);
-      const { mode: _omitted, ...modeOmittedForm } = elicitationForm;
-      const response = { action: "accept" as const, content: { choice: "yes" } };
+      const wireParams = {
+        sessionId: elicitationForm.sessionId,
+        message: "Approve drive mutation?",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            approval_choice: { enum: ["approve", "deny"] },
+            reason: { type: ["string", "null"], title: "Reason" },
+            strategy: { anyOf: [{ const: "fast", title: "Fast" }] },
+            scopes: { items: { enum: ["read", "write"] } },
+          },
+          required: ["approval_choice"],
+        },
+      };
+      const expectedRequest: AcpSchema.CreateElicitationRequest = {
+        sessionId: elicitationForm.sessionId,
+        mode: "form",
+        message: "Approve drive mutation?",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            approval_choice: { type: "string", enum: ["approve", "deny"] },
+            reason: { type: "string", title: "Reason" },
+            strategy: { type: "string", oneOf: [{ const: "fast", title: "Fast" }] },
+            scopes: { type: "array", items: { type: "string", enum: ["read", "write"] } },
+          },
+          required: ["approval_choice"],
+        },
+      };
+      const response = { action: "accept" as const, content: { approval_choice: "approve" } };
       yield* acp.handleElicitation((request) => {
-        assert.deepEqual(request, elicitationForm);
+        assert.deepEqual(request, expectedRequest);
         return Effect.succeed(response);
       });
       yield* Queue.offer(
@@ -1502,7 +1530,7 @@ it.effect(
             jsonrpc: "2.0",
             id: 72,
             method: "elicitation/create",
-            params: modeOmittedForm,
+            params: wireParams,
           })}\n`,
         ),
       );

@@ -109,9 +109,10 @@ function titledOption(entry: unknown): Option | undefined {
 function resolveFieldType(property: Readonly<Record<string, unknown>>): string | undefined {
   if (typeof property.type === "string") return property.type;
   if (Array.isArray(property.type)) {
-    const nonNull = property.type.filter(
-      (entry): entry is string => typeof entry === "string" && entry !== "null",
-    );
+    if (!property.type.every((entry): entry is string => typeof entry === "string")) {
+      return undefined;
+    }
+    const nonNull = property.type.filter((entry) => entry !== "null");
     return nonNull.length === 1 ? nonNull[0] : undefined;
   }
   if (property.type !== undefined) return undefined;

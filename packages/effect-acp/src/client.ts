@@ -32,17 +32,97 @@ import { makeChildStdio, makeTerminationError } from "./_internal/stdio.ts";
 const decodeElicitationRequest = Schema.decodeUnknownEffect(
   Schema.Union([AcpSchemaV2.CreateElicitationRequest, AcpSchemaV1.CreateElicitationRequest]),
 );
-// MCP 2025-06-18 form elicitations may omit `mode` when `requestedSchema` is present.
-function normalizeElicitationPayload(payload: unknown): unknown {
-  if (
-    Predicate.isObject(payload) &&
-    (!("mode" in payload) || payload.mode === undefined) &&
-    "requestedSchema" in payload &&
-    payload.requestedSchema != null
-  ) {
-    return { ...payload, mode: "form" };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Predicate.isObject(value) && !Array.isArray(value);
+}
+
+function unwrapNullableType(type: unknown): string | undefined {
+  if (typeof type === "string") return type;
+  if (!Array.isArray(type) || !type.every((entry): entry is string => typeof entry === "string")) {
+    return undefined;
   }
-  return payload;
+  const nonNull = type.filter((entry) => entry !== "null");
+  return nonNull.length === 1 ? nonNull[0] : undefined;
+}
+
+function normalizeMultiSelectItems(items: unknown): unknown {
+  if (!isRecord(items)) return items;
+  let next: Record<string, unknown> = items;
+  const unwrappedType = unwrapNullableType(items.type);
+  if (Array.isArray(items.type) && unwrappedType !== undefined) {
+    next = { ...next, type: unwrappedType };
+  } else if (items.type === undefined && Array.isArray(items.enum)) {
+    next = { ...next, type: "string" };
+  }
+  if (next.anyOf == null && Array.isArray(next.oneOf)) {
+    const { oneOf, ...rest } = next;
+    next = { ...rest, anyOf: oneOf };
+  }
+  return next;
+}
+
+function normalizeElicitationPropertySchema(property: unknown): unknown {
+  if (!isRecord(property)) return property;
+  let next: Record<string, unknown> = property;
+  const unwrappedType = unwrapNullableType(property.type);
+  let resolvedType = unwrappedType;
+  if (Array.isArray(property.type) && unwrappedType !== undefined) {
+    next = { ...next, type: unwrappedType };
+  } else if (property.type === undefined) {
+    if ("items" in property && property.items != null) {
+      resolvedType = "array";
+      next = { ...next, type: "array" };
+    } else if (
+      Array.isArray(property.enum) ||
+      Array.isArray(property.oneOf) ||
+      Array.isArray(property.anyOf)
+    ) {
+      resolvedType = "string";
+      next = { ...next, type: "string" };
+    }
+  }
+  if (resolvedType === "string" && next.oneOf == null && Array.isArray(next.anyOf)) {
+    const { anyOf, ...rest } = next;
+    next = { ...rest, oneOf: anyOf };
+  }
+  if (resolvedType === "array" && "items" in next && next.items != null) {
+    const normalizedItems = normalizeMultiSelectItems(next.items);
+    if (normalizedItems !== next.items) {
+      next = { ...next, items: normalizedItems };
+    }
+  }
+  return next;
+}
+
+// MCP 2025-06-18 form elicitations may omit `mode` or field `type`, use nullable type arrays,
+// or declare titled string choices via `anyOf` instead of `oneOf`.
+function normalizeElicitationPayload(payload: unknown): unknown {
+  if (!isRecord(payload)) return payload;
+  if (!("requestedSchema" in payload) || !isRecord(payload.requestedSchema)) return payload;
+  let next: Record<string, unknown> = payload;
+  if (!("mode" in payload) || payload.mode === undefined) {
+    next = { ...next, mode: "form" };
+  }
+  const schema = payload.requestedSchema;
+  if (isRecord(schema.properties)) {
+    let changed = false;
+    const normalizedProperties: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(schema.properties)) {
+      const normalized = normalizeElicitationPropertySchema(value);
+      if (normalized !== value) changed = true;
+      normalizedProperties[key] = normalized;
+    }
+    if (changed) {
+      next = {
+        ...next,
+        requestedSchema: {
+          ...schema,
+          properties: normalizedProperties,
+        },
+      };
+    }
+  }
+  return next;
 }
 // ACP session notices postdate the pinned v1.21 and v2 alpha.3 schemas, so they arrive as unknown updates.
 const decodeNoticeUpdate = Schema.decodeUnknownOption(
