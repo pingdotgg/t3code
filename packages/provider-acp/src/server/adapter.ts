@@ -2397,6 +2397,7 @@ interface ActiveAcpSubagent {
   childSessionId: string | null;
   /** One swarm launch can share a task across multiple worker sessions. */
   workerIds?: ReadonlyArray<string>;
+  wakeObserved: boolean;
   assistantText: string;
   readonly assistantMessages: Map<string, string>;
   // Messages whose latest text waits for a delayed flush.
@@ -5636,6 +5637,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             providerTurnId: context.providerTurnId,
             parentProviderThreadId: context.input.providerThread.id,
             childSessionId: null,
+            wakeObserved: false,
             assistantText: "",
             assistantMessages: new Map(),
             pendingAssistantMessages: new Set(),
@@ -6423,6 +6425,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             const workers = reported.workerIds?.get(taskId);
             if (workers !== undefined) subagent.workerIds = workers;
+            // A worker can finish and park again before the queued wake starts. No running
+            // transcript follower will pick up its reply in that case.
+            if (subagent.wakeObserved && (parked.has(taskId) || ended.has(taskId))) {
+              subagent.wakeObserved = false;
+              yield* drainSubagentTranscript(subagent, true);
+            }
             if (canIdleOutlivingSubagent(context, taskId, subagent, allowIdle)) {
               if (atWork.has(taskId)) continue;
               yield* emitSubagent(context, {
@@ -6454,6 +6462,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               continue;
             }
             if (subagent.task.status === "idle" && atWork.has(taskId)) {
+              subagent.wakeObserved = false;
               yield* stopSubagentTranscriptFollower(subagent);
               if (!(yield* isTurnActive)) return;
               if (
@@ -6577,14 +6586,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }
                       return;
                     }
+                    let sawWake = false;
                     for (const [taskId, { subagent }] of unchanged) {
                       if (reported.ended.includes(taskId)) {
                         yield* setSubagentParked(subagent, false, true);
+                      } else if (reported.atWork.includes(taskId)) {
+                        subagent.wakeObserved = true;
+                        sawWake = true;
                       }
                     }
-                    if ([...unchanged.keys()].some((taskId) => reported.atWork.includes(taskId))) {
-                      yield* offerContinuationRun(sessionId, "worker");
-                    }
+                    if (sawWake) yield* offerContinuationRun(sessionId, "worker");
                   }),
                 );
               }

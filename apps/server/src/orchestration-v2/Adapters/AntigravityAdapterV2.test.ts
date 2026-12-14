@@ -2588,10 +2588,8 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.isString(parked?.childThreadId);
         assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
 
-        yield* profile.writeTranscript("worker-1", [
-          ...first,
-          tStep(2, "PLANNER_RESPONSE", "Second."),
-        ]);
+        const second = [...first, tStep(2, "PLANNER_RESPONSE", "Second.")];
+        yield* profile.writeTranscript("worker-1", second);
         yield* profile.writeMembers("worker-1", "working");
         yield* TestClock.adjust("3 seconds");
         yield* Queue.take(agy.offered);
@@ -2632,6 +2630,27 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         );
         assert.equal(new Set(replies.map((e) => e.turnItem.id)).size, 1);
 
+        // The worker can reply and park again before its queued continuation starts.
+        yield* profile.writeMembers("worker-1", "working");
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.take(agy.offered);
+        yield* agy.offers[2]!.dispatchIfCurrent!(Effect.void);
+        yield* profile.writeTranscript("worker-1", [
+          ...second,
+          tStep(3, "PLANNER_RESPONSE", "Third."),
+        ]);
+        yield* profile.writeMembers("worker-1", "mentions");
+        const quick = yield* agy.thread.startTurn("quick", agy.continuation);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* quick.awaitTerminal()).status, "completed");
+        const third = agy.harness
+          .eventsOf("turn_item.updated")
+          .filter((e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Third.");
+        assert.deepEqual(
+          third.map((e) => e.turnItem.threadId),
+          [parked?.childThreadId],
+        );
+
         yield* profile.writeJson(SESSION_ID, "swarm", "members.json", {
           members: { author: { conversation_id: "worker-1", role: "worker", killed: true } },
         });
@@ -2641,7 +2660,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           (e) => e.sessionScoped === true && e.subagent.status === "idle" && !e.subagent.parked,
         );
         assert.equal(killed.subagent.childThreadId, parked?.childThreadId);
-        assert.lengthOf(agy.offers, 2);
+        assert.lengthOf(agy.offers, 3);
       }).pipe(Effect.provide(layerSession)),
   );
 
