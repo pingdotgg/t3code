@@ -1,9 +1,12 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { render } from "../../../test/render";
+import { PortalContainerContext } from "../ui/portal-container";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import { ZoomableImage } from "./ZoomableImage";
 
@@ -236,5 +239,61 @@ describe("ExpandedImageDialog", () => {
     }
     expect(redPixels).toBeGreaterThan(0);
     expect(bluePixels).toBe(0);
+  });
+
+  it("returns focus to the opener when closing an expanded image in a thread pop-out", async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const src = canvas.toDataURL("image/png");
+    const popout = document.createElement("iframe");
+    popout.style.cssText = "width: 600px; height: 480px; border: 0;";
+    document.body.append(popout);
+    using _popout = { [Symbol.dispose]: () => popout.remove() };
+    const popoutWindow = popout.contentWindow;
+    if (popoutWindow === null) throw new Error("expected pop-out iframe window");
+    const popoutChat = popoutWindow.document.createElement("div");
+    const popoutPopups = popoutWindow.document.createElement("div");
+    popoutWindow.document.body.append(popoutChat, popoutPopups);
+
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return createPortal(
+        <OwnerWindowContext value={popoutWindow}>
+          <PortalContainerContext value={popoutPopups}>
+            <button type="button" onClick={() => setOpen(true)}>
+              Open preview
+            </button>
+            {open ? (
+              <ExpandedImageDialog
+                preview={{
+                  images: [{ src, name: "shot.png", mimeType: "image/png" }],
+                  index: 0,
+                }}
+                onClose={() => setOpen(false)}
+              />
+            ) : null}
+          </PortalContainerContext>
+        </OwnerWindowContext>,
+        popoutChat,
+      );
+    }
+
+    await using _screen = await render(<Harness />, { router: false });
+    const opener = popoutWindow.document.querySelector<HTMLButtonElement>("button");
+    if (opener === null) throw new Error("expected pop-out opener button");
+    opener.focus();
+    opener.click();
+
+    const closeButton = () =>
+      popoutWindow.document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Close image preview"]',
+      );
+    await vi.waitFor(() => expect(closeButton()).not.toBeNull());
+    await vi.waitFor(() => expect(popoutWindow.document.activeElement).toBe(closeButton()));
+
+    closeButton()!.click();
+    await vi.waitFor(() => expect(closeButton()).toBeNull());
+    expect(popoutWindow.document.activeElement).toBe(opener);
   });
 });
