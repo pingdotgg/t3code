@@ -207,7 +207,11 @@ function setup() {
   state.diffWorkersReady = true;
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
-  state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.writeFile
+    .mockReset()
+    .mockImplementation(async (request: { input: { relativePath: string } }) =>
+      AsyncResult.success({ relativePath: request.input.relativePath }),
+    );
   return {
     [Symbol.dispose]() {
       for (const [index, key] of keys.entries()) {
