@@ -19,10 +19,10 @@ function AutocompleteInput({
   showTrigger?: boolean;
   showClear?: boolean;
   startAddon?: React.ReactNode;
-  size?: "sm" | "default" | "lg" | number;
+  size?: "sm" | "compact" | "default" | "lg" | number;
   ref?: React.Ref<HTMLInputElement>;
 }) {
-  const sizeValue = (size ?? "default") as "sm" | "default" | "lg" | number;
+  const sizeValue = size ?? "default";
 
   return (
     <div className="relative not-has-[>*.w-full]:w-fit w-full text-foreground has-disabled:opacity-64">
@@ -82,6 +82,7 @@ function AutocompletePopup({
   alignOffset,
   align = "start",
   anchor,
+  collisionAvoidance,
   ...props
 }: AutocompletePrimitive.Popup.Props & {
   align?: AutocompletePrimitive.Positioner.Props["align"];
@@ -89,6 +90,7 @@ function AutocompletePopup({
   alignOffset?: AutocompletePrimitive.Positioner.Props["alignOffset"];
   side?: AutocompletePrimitive.Positioner.Props["side"];
   anchor?: AutocompletePrimitive.Positioner.Props["anchor"];
+  collisionAvoidance?: AutocompletePrimitive.Positioner.Props["collisionAvoidance"];
 }) {
   return (
     <AutocompletePrimitive.Portal container={usePortalContainer()}>
@@ -96,6 +98,7 @@ function AutocompletePopup({
         align={align}
         alignOffset={alignOffset}
         anchor={anchor}
+        collisionAvoidance={collisionAvoidance}
         className="z-[130] select-none data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
         data-slot="autocomplete-positioner"
         side={side}

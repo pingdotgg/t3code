@@ -565,7 +565,8 @@ export function UsagePage() {
       )}
       {priceDialog ? (
         <UsagePriceOverrides
-          usage={environments}
+          usage={showingKept ? shown.environments : environments}
+          hiddenProviders={hiddenProviders}
           initialSelectedEnvironmentIds={selectedEnvironmentIds}
           initialModel={priceDialog.model}
           onOpenChange={(open) => {

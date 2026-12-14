@@ -17,7 +17,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 ## Custom model prices and filtering
 
-- In **Usage → Cost** or **Tokens**, use the environment and provider filters to choose which history to include. Open the environment menu and select **Model prices** to set prices per million tokens or map a model alias to another model. You can also click **Set price** on an unpriced model.
+- **Custom prices & model mapping** (web/desktop): In **Usage → Cost** or **Tokens**, use the environment and provider filters to choose which history to include. Select a model and choose **Set price** or **Edit price** to enter USD per million tokens or use **Map to** to count usage under another model. Suggestions come from the selected period, visible providers, and chosen environments, or you can type a model ID. Open the environment menu and select **Model prices** to manage all saved prices and mappings, including models outside the period. Changes apply to past and future usage.
 - **Filter models**: Add `usageModelFilter` to `<t3-home>/userdata/settings.json` (applied before **Map to**):
 
 ```json

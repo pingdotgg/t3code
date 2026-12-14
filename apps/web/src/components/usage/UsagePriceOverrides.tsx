@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthSettingsWriteScope, type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type UsageProviderKind,
+  sessionGrantsScope,
+} from "@t3tools/contracts";
 import { ChevronDownIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
@@ -26,6 +31,7 @@ import { Label } from "../ui/label";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { UsageModelInput } from "./UsageModelInput";
 import { isUsagePriceEdit, USAGE_PRICE_FIELDS } from "./usagePriceForm";
 import {
   isEmptyUsagePriceDraft,
@@ -105,11 +111,13 @@ type SaveAttempt = {
 
 export function UsagePriceOverrides({
   usage,
+  hiddenProviders,
   initialSelectedEnvironmentIds,
   initialModel,
   onOpenChange,
 }: {
   readonly usage: readonly EnvironmentUsageStatus[];
+  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly initialSelectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly initialModel?: string | undefined;
   readonly onOpenChange: (open: boolean) => void;
@@ -133,29 +141,39 @@ export function UsagePriceOverrides({
   const focusRowRef = useRef<string | null>(null);
   const nextRowId = useRef(0);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const customModels = [
-    ...new Set(
-      selected.flatMap((environment) => [
-        ...Object.keys(environment.prices ?? {}),
-        ...Object.keys(environment.aliases ?? {}),
-      ]),
-    ),
-  ].sort();
-  const models = [
-    ...new Set([
-      ...customModels,
-      ...usage
-        .filter((environment) =>
-          selected.some((target) => target.environmentId === environment.environmentId),
-        )
-        .flatMap((environment) => environment.summary?.buckets.map((bucket) => bucket.model) ?? []),
+  const customModels = new Set(
+    selected.flatMap((environment) => [
+      ...Object.keys(environment.prices ?? {}),
+      ...Object.keys(environment.aliases ?? {}),
     ]),
-  ].sort();
+  );
+  const usedModels = new Set<string>();
+  for (const environment of usage) {
+    if (selectedIds !== null && !selectedIds.has(environment.environmentId)) continue;
+    for (const bucket of environment.summary?.buckets ?? []) {
+      if (!hiddenProviders.has(bucket.provider)) usedModels.add(bucket.model);
+    }
+  }
+  const models = [...usedModels].sort();
+  const priceModels = models.filter((model) => !customModels.has(model));
+  const aliasModels = models.filter((model) =>
+    selected.every((environment) => !Object.hasOwn(environment.aliases ?? {}, model)),
+  );
   const newModels = new Set(
     drafts.filter((draft) => draft.isNew).map((draft) => draft.model.trim()),
   );
+  const isInitialRow = (row: UsagePriceDraft) =>
+    row.isNew ? row.id === "new:initial" : row.model === initialModel;
   const rows: readonly UsagePriceDraft[] = [
-    ...customModels
+    ...[...customModels]
+      .sort()
+      .filter(
+        (model) =>
+          initialModel === undefined ||
+          model === initialModel ||
+          usedModels.has(model) ||
+          drafts.some((draft) => draft.model.trim() === model),
+      )
       .filter((model) => attempt === null || !newModels.has(model))
       .map(
         (model) =>
@@ -167,7 +185,7 @@ export function UsagePriceOverrides({
           },
       ),
     ...drafts.filter((draft) => draft.isNew),
-  ];
+  ].sort((a, b) => Number(isInitialRow(b)) - Number(isInitialRow(a)));
   const stagedDrafts = drafts.filter((draft) => !isEmptyUsagePriceDraft(draft));
   const errors = usagePriceTableErrors(selected, stagedDrafts, messages);
   // New rows still block Save, but show a price error only once a price or mapping is typed.
@@ -177,7 +195,7 @@ export function UsagePriceOverrides({
     if (draft.model.trim() === "") errors.set(draft.id, gt`Enter a model ID.`);
     else if (
       attempt === null &&
-      (customModels.includes(draft.model.trim()) ||
+      (customModels.has(draft.model.trim()) ||
         drafts.some((other) => other.id !== draft.id && other.model.trim() === draft.model.trim()))
     )
       errors.set(draft.id, gt`This model already has a row. Edit its prices there.`);
@@ -393,7 +411,7 @@ export function UsagePriceOverrides({
               <div className="min-w-0 overflow-hidden rounded-lg border border-border">
                 <Table className="min-w-180 table-fixed" aria-label={gt`Custom model prices`}>
                   <colgroup>
-                    <col className="w-[22%]" />
+                    <col className="w-[25%]" />
                     <col className="w-[18%]" />
                     {USAGE_PRICE_FIELDS.map((field) => (
                       <col key={field.key} />
@@ -448,8 +466,8 @@ export function UsagePriceOverrides({
                           <TableRow key={row.id} data-row-id={row.id}>
                             <TableCell className="whitespace-normal">
                               {row.isNew ? (
-                                <Input
-                                  size="compact"
+                                <UsageModelInput
+                                  models={priceModels}
                                   value={row.model}
                                   ref={(node) => {
                                     if (node && focusRowRef.current === row.id) {
@@ -459,14 +477,9 @@ export function UsagePriceOverrides({
                                   }}
                                   aria-label={gt`New model ID`}
                                   aria-invalid={error !== undefined || undefined}
-                                  list="usage-price-models"
                                   placeholder={gt`Model ID`}
-                                  autoComplete="off"
-                                  spellCheck={false}
                                   disabled={locked}
-                                  onChange={(event) =>
-                                    updateDraft({ ...row, model: event.target.value })
-                                  }
+                                  onValueChange={(model) => updateDraft({ ...row, model })}
                                 />
                               ) : (
                                 <span
@@ -492,16 +505,14 @@ export function UsagePriceOverrides({
                               </TableCell>
                             ) : (
                               <TableCell>
-                                <Input
-                                  size="compact"
+                                <UsageModelInput
+                                  models={aliasModels}
+                                  source={row.model}
                                   value={row.alias ?? aliasCell.value}
                                   aria-label={gt`Map ${{ model: row.model || gt`new model` }} to model`}
-                                  list="usage-alias-models"
                                   placeholder={row.isNew ? gt`Optional` : aliasCell.placeholder}
-                                  autoComplete="off"
-                                  spellCheck={false}
                                   disabled={locked}
-                                  onChange={(event) => editAlias(row, event.target.value)}
+                                  onValueChange={(model) => editAlias(row, model)}
                                 />
                               </TableCell>
                             )}
@@ -593,24 +604,6 @@ export function UsagePriceOverrides({
                   </TableBody>
                 </Table>
               </div>
-              <datalist id="usage-price-models">
-                {models
-                  .filter((model) => !customModels.includes(model))
-                  .map((model) => (
-                    <option key={model} value={model} />
-                  ))}
-              </datalist>
-              <datalist id="usage-alias-models">
-                {models
-                  .filter((model) =>
-                    selected.every(
-                      (environment) => !Object.hasOwn(environment.aliases ?? {}, model),
-                    ),
-                  )
-                  .map((model) => (
-                    <option key={model} value={model} />
-                  ))}
-              </datalist>
               <p className="text-xs text-muted-foreground">
                 {gt`Blank cache rates use the input price. Enter 0 for free tokens. A mapped model’s usage counts as the model it maps to.`}
                 {selected.length > 1
