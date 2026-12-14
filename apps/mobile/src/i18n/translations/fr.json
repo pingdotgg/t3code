@@ -14164,5 +14164,8 @@
   ],
   "21b356f469c39669": "Non lu",
   "32f0cde520fa2f89": "Ouvrir l’automatisation",
-  "280f5129804c69ed": [["label"], " (facultatif)"]
+  "280f5129804c69ed": [["label"], " (facultatif)"],
+  "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
+  "3b2d9ef9d4799c03": "Ouverture des fils",
+  "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin."
 }
