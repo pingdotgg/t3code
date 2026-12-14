@@ -1465,8 +1465,8 @@ async function fetchMain(cwd, remote, branch, name, call) {
 }
 
 /**
- * Deletes a ref only this landing wrote, once it has been read. A lock held past the wait costs a warning, and the ref
- * that worktree handoff then refuses, never the landing.
+ * Deletes a ref this landing's own git wrote, once nothing needs it. A lock held past the wait costs a warning, and the
+ * ref that worktree handoff then refuses, never the landing.
  */
 async function dropTransientRef(cwd, ref, { lockWaitMs = PACKED_REFS_WAIT_MS } = {}) {
   // Deleting a ref that a stopped or failed fetch never wrote still waits for the lock.
@@ -1480,6 +1480,18 @@ async function dropTransientRef(cwd, ref, { lockWaitMs = PACKED_REFS_WAIT_MS } =
     const command = `git -C ${shellQuote(cwd)} update-ref -d ${ref}`;
     warnLanding(`delete ${ref} (\`${command}\` removes it)`, dropped.stderr);
   }
+}
+
+/**
+ * Finishes the deletions a rebase, its abort or `reset --keep` gave up on: git waits one second for another worktree's
+ * packed-refs lock, then exits 0 and leaves the refs that worktree handoff refuses. The AUTO_MERGE even a clean
+ * rebase leaves goes too, as handoff refuses it once HEAD moves.
+ */
+async function dropRebaseRefs(cwd) {
+  if (stoppedRebase(cwd)) return;
+  await Promise.all(
+    ["REBASE_HEAD", "CHERRY_PICK_HEAD", "AUTO_MERGE"].map((ref) => dropTransientRef(cwd, ref)),
+  );
 }
 
 /** Remote commit of `refs/heads/${branch}`, keeping the event loop free for lease renewals. */
@@ -2080,77 +2092,77 @@ async function rebaseOnto(
   // The rebase rewrites the hooks too, so a conflict in one would leave git unable to run it, even to abort.
   // The lander holds the worktree's lock, which is all they check.
   const noHooks = ["core.hooksPath", "/dev/null"];
-  // Their ends delete REBASE_HEAD, CHERRY_PICK_HEAD and an abort's AUTO_MERGE, each of which worktree handoff refuses.
-  const lockWait = ["core.packedRefsTimeout", PACKED_REFS_WAIT_MS];
   const abort = () =>
-    gitAsync(cwd, ["rebase", "--abort"], {
-      config: [noHooks, lockWait],
-      allowFailure: true,
-      trackChild,
-    });
+    gitAsync(cwd, ["rebase", "--abort"], { config: [noHooks], allowFailure: true, trackChild });
   let args = ["rebase", base];
-  for (;;) {
-    try {
-      // Main gains tool text while a lander waits; the driver merges it, whatever git config says.
-      await gitAsync(cwd, args, {
-        // Without autostash the rebase refuses a dirty worktree, so undoing it below cannot lose an edit.
-        config: [...BUDGET_MERGE_CONFIG, ["rebase.autoStash", "false"], noHooks, lockWait],
-        env: { GIT_EDITOR: "true" },
-        signal,
-        trackChild,
-      });
-      break;
-    } catch (error) {
-      if (!stoppedRebase(cwd)) throw error;
-      let moved = null;
+  // Cleared once at the end, not by giving git a longer wait: it deletes them three times a commit, and a lock held for
+  // minutes would hold main's turn that long each time.
+  try {
+    for (;;) {
       try {
-        if (!signal?.aborted) moved = renumberMigrations(cwd, state, since);
-        if (moved) since = git(cwd, ["write-tree"]).stdout;
-      } catch (renumberError) {
-        await abort();
-        throw renumberError;
-      }
-      if (moved) {
-        moves.push(...moved);
-        args = ["rebase", "--continue"];
-        continue;
-      }
-      if (!signal?.aborted) {
-        error.landingStatus = "conflict";
-        // Git prints the CONFLICT lines to stdout, which the error drops, and the abort below erases the index that
-        // names them. Without them the agent cannot tell what to resolve and lands the same branch again.
-        error.conflictFiles = unmergedFiles(cwd);
-        if (error.conflictFiles.length > 0) {
-          const names = error.conflictFiles.map((file) => JSON.stringify(file).slice(1, -1));
-          error.message += `\nconflicting files: ${names.join(", ")}`;
+        // Main gains tool text while a lander waits; the driver merges it, whatever git config says.
+        await gitAsync(cwd, args, {
+          // Without autostash the rebase refuses a dirty worktree, so undoing it below cannot lose an edit.
+          config: [...BUDGET_MERGE_CONFIG, ["rebase.autoStash", "false"], noHooks],
+          env: { GIT_EDITOR: "true" },
+          signal,
+          trackChild,
+        });
+        break;
+      } catch (error) {
+        if (!stoppedRebase(cwd)) throw error;
+        let moved = null;
+        try {
+          if (!signal?.aborted) moved = renumberMigrations(cwd, state, since);
+          if (moved) since = git(cwd, ["write-tree"]).stdout;
+        } catch (renumberError) {
+          await abort();
+          throw renumberError;
         }
+        if (moved) {
+          moves.push(...moved);
+          args = ["rebase", "--continue"];
+          continue;
+        }
+        if (!signal?.aborted) {
+          error.landingStatus = "conflict";
+          // Git prints the CONFLICT lines to stdout, which the error drops, and the abort below erases the index that
+          // names them. Without them the agent cannot tell what to resolve and lands the same branch again.
+          error.conflictFiles = unmergedFiles(cwd);
+          if (error.conflictFiles.length > 0) {
+            const names = error.conflictFiles.map((file) => JSON.stringify(file).slice(1, -1));
+            error.message += `\nconflicting files: ${names.join(", ")}`;
+          }
+        }
+        await abort();
+        throw error;
       }
-      await abort();
+    }
+    if (moves.length === 0) return;
+    // Kept rebased, the branch would hold main, and the next landing would not check it again.
+    const undo = () => git(cwd, ["reset", "-q", "--keep", tip]);
+    let stale;
+    try {
+      const forkPoint = git(cwd, ["merge-base", tip, base]).stdout;
+      stale = staleMigrations(cwd, state, { forkPoint, tip, base });
+    } catch (error) {
+      undo();
       throw error;
     }
+    if (stale.length > 0) {
+      undo();
+      const error = new Error(
+        `git rebase stopped: renumbering migrations would leave old numbers in ${stale.join(", ")}`,
+      );
+      error.landingStatus = "conflict";
+      error.conflictFiles = stale.slice(0, CONFLICT_FILES_MAX);
+      throw error;
+    }
+    for (const { registry, from, id } of moves)
+      report(`renumbered ${registry.label} ${from} -> ${id}`);
+  } finally {
+    await dropRebaseRefs(cwd);
   }
-  if (moves.length === 0) return;
-  // Kept rebased, the branch would hold main, and the next landing would not check it again.
-  const undo = () => git(cwd, ["reset", "-q", "--keep", tip]);
-  let stale;
-  try {
-    const forkPoint = git(cwd, ["merge-base", tip, base]).stdout;
-    stale = staleMigrations(cwd, state, { forkPoint, tip, base });
-  } catch (error) {
-    undo();
-    throw error;
-  }
-  if (stale.length > 0) {
-    undo();
-    const error = new Error(
-      `git rebase stopped: renumbering migrations would leave old numbers in ${stale.join(", ")}`,
-    );
-    error.landingStatus = "conflict";
-    error.conflictFiles = stale.slice(0, CONFLICT_FILES_MAX);
-    throw error;
-  }
-  for (const { registry, from, id } of moves)
-    report(`renumbered ${registry.label} ${from} -> ${id}`);
 }
 
 /**
@@ -6173,6 +6185,8 @@ async function syncLocalAfterRemoteLand({
       const reset = git(cwd, ["reset", "--keep", "--quiet", landedCommit], { allowFailure: true });
       if (!reset.ok) {
         warnLanding("sync local branch to remotely landed commit", new Error(reset.stderr));
+      } else {
+        await dropRebaseRefs(cwd);
       }
     }
   } catch (error) {

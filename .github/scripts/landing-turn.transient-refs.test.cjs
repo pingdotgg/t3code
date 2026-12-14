@@ -4,7 +4,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
-  testing: { dropTransientRef, fetchMain, rebaseOnto },
+  testing: { dropTransientRef, fetchMain, rebaseOnto, syncLocalAfterRemoteLand },
 } = require("./landing-turn.cjs");
 const { setup } = require("./landing-turn.repo.testkit.cjs");
 
@@ -169,6 +169,40 @@ test("a rebase whose abort meets another worktree's packed-refs lock leaves noth
 
     assert.equal(git(cwd, "rev-parse", "HEAD"), tip);
     assert.deepEqual(rebaseLeftovers(git, cwd), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("syncing to a remote landing under another worktree's packed-refs lock leaves nothing that blocks handoff", async () => {
+  const { root, origin, git, clone, commit } = setup();
+  try {
+    const cwd = clone("synced");
+    const mover = clone("remote-lander");
+    git(cwd, "switch", "-q", "-c", "cs/synced");
+    commit(cwd, "mine.txt");
+    const tip = git(cwd, "rev-parse", "HEAD");
+    // As the rebase before a landing leaves it; handoff keeps it only while HEAD stays on that tree.
+    git(cwd, "update-ref", "AUTO_MERGE", git(cwd, "rev-parse", "HEAD^{tree}"));
+    commit(mover, "landed.txt");
+    git(mover, "push", "-q", "origin", "HEAD:main");
+    const landedCommit = git(origin, "rev-parse", "main");
+    // Past the fetch and the two deletions `reset --keep` makes at git's default one-second wait each.
+    const released = holdLock(packedRefsLock(git, cwd), 4000);
+
+    await syncLocalAfterRemoteLand({
+      cwd,
+      remote: "origin",
+      branch: "main",
+      tip,
+      topic: "cs/synced",
+      landedCommit,
+    });
+    await released;
+
+    assert.equal(git(cwd, "rev-parse", "HEAD"), landedCommit);
+    assert.deepEqual(rebaseLeftovers(git, cwd), []);
+    assert.equal(git(cwd, "for-each-ref", PREFIX), "");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
