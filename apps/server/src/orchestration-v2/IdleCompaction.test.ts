@@ -196,6 +196,17 @@ describe("idleCompactionWindow", () => {
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
   });
+
+  it("schedules an idle side chat like its parent thread", () => {
+    const cache = { cacheExpiresInMs: 60 * MINUTE_MS };
+    const main = records(cache);
+    const sideChat = records(cache);
+    sideChat.thread = {
+      ...sideChat.thread,
+      lineage: { ...sideChat.thread.lineage, relationshipToParent: "fork", sideChat: true },
+    };
+    expect(idleCompactionWindow(sideChat, NOW_MS)).toEqual(idleCompactionWindow(main, NOW_MS));
+  });
 });
 
 describe("IdleCompactionService", () => {
