@@ -121,7 +121,10 @@ vi.mock("./uuid", () => ({
   uuidv4: () => "attachment-id",
 }));
 
-import { convertPastedImagesToAttachments } from "./composerImages";
+import {
+  convertPastedImagesToAttachments,
+  convertPastedMediaToAttachments,
+} from "./composerImages";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
 
@@ -243,6 +246,56 @@ describe("native pasted image cleanup", () => {
       resize: ReturnType<typeof vi.fn>;
     };
     expect(context.resize).not.toHaveBeenCalled();
+  });
+
+  it("attaches pasted videos with their filename, cleans owned temp files, and enforces server support", async () => {
+    const iosVideo =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/550e8400-e29b-41d4-a716-446655440000-ScreenRecording_12-14-2026%2019-09-14_1.MP4";
+    const androidVideo = "content://media/external/video/media/99";
+    files.set(iosVideo, { base64: "AAAAIGZ0eXBtcDQy", deleted: false });
+    files.set(androidVideo, {
+      base64: "AAAAIGZ0eXBxdCAg",
+      deleted: false,
+      mimeType: "video/quicktime",
+    });
+
+    const pasted = await convertPastedMediaToAttachments({
+      uris: [iosVideo, androidVideo],
+      existingCount: 0,
+      maxVideoBytes: 1024 * 1024,
+    });
+
+    expect(pasted.error).toBeNull();
+    expect(pasted.hasVideo).toBe(true);
+    expect(pasted.attachments).toEqual([
+      expect.objectContaining({
+        type: "file",
+        name: "ScreenRecording_12-14-2026 19-09-14_1.MP4",
+        mimeType: "video/mp4",
+        fileUri: `${STORED}-ScreenRecording_12-14-2026 19-09-14_1.MP4`,
+      }),
+      expect.objectContaining({
+        type: "file",
+        name: "pasted-video.mov",
+        mimeType: "video/quicktime",
+      }),
+    ]);
+    expect(files.get(iosVideo)?.deleted).toBe(true);
+    expect(files.get(androidVideo)?.deleted).toBe(false);
+
+    const rejectedUri =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/550e8400-e29b-41d4-a716-446655440000.mp4";
+    files.set(rejectedUri, { base64: "AAAAIGZ0eXBtcDQy", deleted: false });
+
+    const rejected = await convertPastedMediaToAttachments({
+      uris: [rejectedUri],
+      existingCount: 0,
+    });
+
+    expect(rejected.attachments).toEqual([]);
+    expect(rejected.hasVideo).toBe(true);
+    expect(rejected.error).toBe("Video attachments are unavailable here.");
+    expect(files.get(rejectedUri)?.deleted).toBe(true);
   });
 });
 

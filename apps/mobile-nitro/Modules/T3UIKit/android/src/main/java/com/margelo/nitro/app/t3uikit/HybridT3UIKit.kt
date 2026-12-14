@@ -1000,9 +1000,26 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         else Uri.fromFile(File(raw))
       }
       withContext(Dispatchers.IO) {
-        AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = true)
+        try {
+          AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = true)
+        } finally {
+          cleanupTemporaryPasteFiles(AndroidHost.context, uris)
+        }
       }
     }
+
+  private fun cleanupTemporaryPasteFiles(context: Context, uris: List<Uri>) {
+    val root = runCatching { File(context.cacheDir, "t3code/pasted-images").canonicalFile }.getOrNull() ?: return
+    val rootPrefix = root.path + File.separator
+    for (uri in uris) {
+      if (uri.scheme != "file") continue
+      val path = uri.path ?: continue
+      val file = runCatching { File(path).canonicalFile }.getOrNull() ?: continue
+      if (!file.path.startsWith(rootPrefix)) continue
+      val parent = file.parentFile
+      if (parent != null && parent != root) parent.deleteRecursively() else file.delete()
+    }
+  }
 
   override fun previewCacheFiles(paths: Array<String>, names: Array<String>, index: Double) {
     mainHandler.post {

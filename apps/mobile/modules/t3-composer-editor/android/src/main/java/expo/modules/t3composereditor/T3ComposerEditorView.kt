@@ -2,6 +2,7 @@ package expo.modules.t3composereditor
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
@@ -890,11 +891,15 @@ internal class SelectionAwareEditText(
     selectionListener?.invoke(selStart, selEnd)
   }
 
+  private fun hasMediaMimeType(description: ClipDescription?): Boolean =
+    description?.hasMimeType("image/*") == true || description?.hasMimeType("video/*") == true
+
+  private fun isMediaMimeType(mimeType: String?): Boolean =
+    mimeType?.startsWith("image/") == true || mimeType?.startsWith("video/") == true
+
   override fun onDragEvent(event: DragEvent): Boolean = when {
     readOnly || !isEnabled -> false
-    event.action == DragEvent.ACTION_DROP && event.clipDescription?.hasMimeType(
-      "image/*"
-    ) == true ->
+    event.action == DragEvent.ACTION_DROP && hasMediaMimeType(event.clipDescription) ->
       dropImages(event)
     else -> super.onDragEvent(event)
   }
@@ -904,19 +909,19 @@ internal class SelectionAwareEditText(
     val activity = currentActivity()
     val listener = pasteImagesListener
     if (clip == null || activity == null || listener == null) return false
-    val imageUris = try {
+    val mediaUris = try {
       // Keep the activity-scoped grant while JavaScript asynchronously reads the dropped images.
       activity.requestDragAndDropPermissions(event)
       (0 until clip.itemCount).mapNotNull { index ->
         clip.getItemAt(index).uri?.takeIf { uri ->
-          context.contentResolver.getType(uri)?.startsWith("image/") == true
+          isMediaMimeType(context.contentResolver.getType(uri))
         }?.toString()
       }
     } catch (_: SecurityException) {
       emptyList()
     }
-    return if (imageUris.size == clip.itemCount) {
-      listener(imageUris)
+    return if (mediaUris.size == clip.itemCount) {
+      listener(mediaUris)
       true
     } else {
       false
@@ -975,19 +980,18 @@ internal class SelectionAwareEditText(
   private fun pasteImagesOrInterceptedText(): Boolean {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     val clip = clipboard?.primaryClip
-    val imageUris = buildList {
+    val mediaUris = buildList {
       if (clip != null) {
         for (index in 0 until clip.itemCount) {
           clip.getItemAt(index).uri?.let { uri ->
-            val mimeType = context.contentResolver.getType(uri)
-            if (mimeType?.startsWith("image/") == true) add(uri.toString())
+            if (isMediaMimeType(context.contentResolver.getType(uri))) add(uri.toString())
           }
         }
       }
     }
     return when {
-      imageUris.isNotEmpty() -> {
-        pasteImagesListener?.invoke(imageUris)
+      mediaUris.isNotEmpty() -> {
+        pasteImagesListener?.invoke(mediaUris)
         true
       }
       else -> pasteInterceptedText(clip)

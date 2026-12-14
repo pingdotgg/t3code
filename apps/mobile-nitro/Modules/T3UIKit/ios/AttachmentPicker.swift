@@ -31,8 +31,22 @@ extension HybridT3UIKit {
   func importAttachmentFiles(fileURLs: [String], options: AttachmentPickerOptions) throws
     -> any Promise<AttachmentPickResult>
   {
+    let pasteRoot = FileManager.default.temporaryDirectory
+      .appendingPathComponent("t3-composer-paste", isDirectory: true)
+      .standardizedFileURL
     let picks = fileURLs.compactMap(URL.init(string:)).filter(\.isFileURL).map { url in
       PendingPick(name: url.lastPathComponent) { destination in
+        defer {
+          let standardized = url.standardizedFileURL
+          if standardized.path.hasPrefix(pasteRoot.path + "/") {
+            let parent = standardized.deletingLastPathComponent()
+            if parent != pasteRoot {
+              try? FileManager.default.removeItem(at: parent)
+            } else {
+              try? FileManager.default.removeItem(at: standardized)
+            }
+          }
+        }
         try FileManager.default.copyItem(at: url, to: destination)
       }
     }
@@ -183,7 +197,7 @@ private enum AttachmentPicker {
     let size = fileSize(file)
     guard size > 0 else { throw RuntimeError("\(name) is empty.") }
     let thumbnail = directory.appendingPathComponent("\(id)-thumbnail.jpg")
-    if type?.conforms(to: .movie) == true {
+    if type?.conforms(to: .movie) == true || mimeType.hasPrefix("video/") {
       let dimensions = videoSize(file)
       let thumbnailPath = writeVideoThumbnail(file, to: thumbnail) ? relativePath(thumbnail) : ""
       return PickedAttachment(

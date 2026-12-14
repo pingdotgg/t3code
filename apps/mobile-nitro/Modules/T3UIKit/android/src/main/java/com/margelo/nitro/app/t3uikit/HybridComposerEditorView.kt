@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
@@ -483,18 +484,14 @@ class ComposerEditText(context: Context) : EditText(context) {
     setSingleLine(false)
     setHorizontallyScrolling(false)
 
-    ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/plain")) { _, payload ->
+    ViewCompat.setOnReceiveContentListener(
+      this,
+      arrayOf("image/*", "video/*", "text/plain"),
+    ) { _, payload ->
       val clip = payload.clip
-      val imageUrls = ArrayList<String>()
-      for (i in 0 until clip.itemCount) {
-        val uri = clip.getItemAt(i).uri ?: continue
-        val mime = context.contentResolver.getType(uri) ?: ""
-        if (mime.startsWith("image/")) {
-          copyImageUriToTempFile(uri, mime)?.let { imageUrls.add(it) }
-        }
-      }
-      if (imageUrls.isNotEmpty() && hasImagePasteHandler) {
-        onImagePaste?.invoke(imageUrls)
+      val mediaItems = extractMediaItems(clip)
+      if (mediaItems.isNotEmpty() && hasImagePasteHandler) {
+        dispatchPastedMedia(mediaItems, payload)
         return@setOnReceiveContentListener null
       }
       if (hasTextPasteHandler) {
@@ -624,16 +621,9 @@ class ComposerEditText(context: Context) : EditText(context) {
       val clip = cm?.primaryClip
       if (clip != null && clip.itemCount > 0) {
         if (hasImagePasteHandler) {
-          val urls = ArrayList<String>()
-          for (i in 0 until clip.itemCount) {
-            val uri = clip.getItemAt(i).uri ?: continue
-            val mime = context.contentResolver.getType(uri) ?: ""
-            if (mime.startsWith("image/")) {
-              copyImageUriToTempFile(uri, mime)?.let { urls.add(it) }
-            }
-          }
-          if (urls.isNotEmpty()) {
-            onImagePaste?.invoke(urls)
+          val mediaItems = extractMediaItems(clip)
+          if (mediaItems.isNotEmpty()) {
+            dispatchPastedMedia(mediaItems)
             return true
           }
         }
@@ -649,6 +639,38 @@ class ComposerEditText(context: Context) : EditText(context) {
     return super.onTextContextMenuItem(id)
   }
 
+  private fun extractMediaItems(clip: android.content.ClipData): List<Pair<Uri, String>> {
+    val items = ArrayList<Pair<Uri, String>>()
+    for (i in 0 until clip.itemCount) {
+      val uri = clip.getItemAt(i).uri ?: continue
+      val mime = context.contentResolver.getType(uri) ?: ""
+      if (mime.startsWith("image/") || mime.startsWith("video/")) {
+        items.add(uri to mime)
+      }
+    }
+    return items
+  }
+
+  private fun dispatchPastedMedia(items: List<Pair<Uri, String>>, retainedPayload: Any? = null) {
+    val appContext = context.applicationContext
+    Thread {
+      val urls = try {
+        items.mapNotNull { (uri, mime) -> copyMediaUriToTempFile(appContext, uri, mime) }
+      } finally {
+        retainedPayload?.hashCode()
+      }
+      if (urls.isNotEmpty()) {
+        post {
+          if (isEnabled && hasImagePasteHandler) {
+            onImagePaste?.invoke(urls)
+          } else {
+            removeTemporaryPasteFiles(appContext, urls)
+          }
+        }
+      }
+    }.start()
+  }
+
   private fun shouldInterceptLargeTextPaste(pasted: String): Boolean {
     if (pasted.isEmpty()) return false
     if (textPasteThresholdBytes > 0 && pasted.toByteArray(Charsets.UTF_8).size >= textPasteThresholdBytes) {
@@ -662,16 +684,54 @@ class ComposerEditText(context: Context) : EditText(context) {
     return false
   }
 
-  private fun copyImageUriToTempFile(uri: Uri, mime: String): String? {
+  private fun resolvePastedDisplayName(appContext: Context, uri: Uri, mime: String): String {
+    val fallbackExt = if (mime.startsWith("video/")) "mp4" else "png"
+    val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: fallbackExt
+    val rawName = runCatching {
+      appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull()?.trim()
+    if (rawName.isNullOrEmpty()) return "paste-${UUID.randomUUID()}.$ext"
+    val safe = rawName.replace(Regex("[/\\\\:\\p{Cntrl}]"), "_").trim().trim('.')
+    if (safe.isEmpty()) return "paste-${UUID.randomUUID()}.$ext"
+    val suffix = ".$ext"
+    return if (safe.contains('.')) safe else "$safe$suffix"
+  }
+
+  private fun removeStaleTemporaryPastes(root: File) {
+    val cutoff = System.currentTimeMillis() - 60L * 60L * 1000L
+    root.listFiles()?.forEach { entry ->
+      if (entry.lastModified() < cutoff) entry.deleteRecursively()
+    }
+  }
+
+  private fun removeTemporaryPasteFiles(appContext: Context, urls: List<String>) {
+    val root = File(appContext.cacheDir, "t3code/pasted-images").canonicalFile
+    val rootPrefix = root.path + File.separator
+    for (raw in urls) {
+      val path = runCatching { Uri.parse(raw).path }.getOrNull() ?: continue
+      val file = runCatching { File(path).canonicalFile }.getOrNull() ?: continue
+      if (!file.path.startsWith(rootPrefix)) continue
+      val parent = file.parentFile
+      if (parent != null && parent != root) parent.deleteRecursively() else file.delete()
+    }
+  }
+
+  private fun copyMediaUriToTempFile(appContext: Context, uri: Uri, mime: String): String? {
+    val root = File(appContext.cacheDir, "t3code/pasted-images").apply { mkdirs() }
+    removeStaleTemporaryPastes(root)
+    val batch = File(root, UUID.randomUUID().toString()).apply { mkdirs() }
+    val dest = File(batch, resolvePastedDisplayName(appContext, uri, mime))
     return try {
-      val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
-      val dir = File(context.cacheDir, "t3code/pasted-images").apply { mkdirs() }
-      val dest = File(dir, "paste-${UUID.randomUUID()}.$ext")
-      context.contentResolver.openInputStream(uri)?.use { input ->
+      appContext.contentResolver.openInputStream(uri)?.use { input ->
         dest.outputStream().use { output -> input.copyTo(output) }
-      } ?: return null
+      } ?: run {
+        batch.deleteRecursively()
+        return null
+      }
       Uri.fromFile(dest).toString()
     } catch (_: Throwable) {
+      batch.deleteRecursively()
       null
     }
   }

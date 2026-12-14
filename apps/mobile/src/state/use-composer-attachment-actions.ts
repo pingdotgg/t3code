@@ -7,9 +7,11 @@ import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ServerConfig } from "@t3tools/
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { imageMimeType } from "@t3tools/shared/image";
+import { videoMimeType } from "@t3tools/shared/video";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
 import {
   convertPastedImagesToAttachments,
+  convertPastedMediaToAttachments,
   createComposerFileAttachment,
   createPastedTextComposerAttachment,
   pickComposerFiles,
@@ -123,21 +125,28 @@ export function useComposerAttachmentActions(props: {
     const key = props.draftKey;
     if (!key || props.locked || !uris.length) return false;
     const insertion = captureComposerDraftInsertion(key);
+    const maxVideoBytes = capabilities?.fileAttachments?.maxUploadBytes;
+    const fallbackHasVideo = uris.some(
+      (uri) => videoMimeType({ name: uri, mimeType: "" }) !== null,
+    );
+    const pasteAlertTitle = (hasVideo: boolean) =>
+      hasVideo ? m(msg("Could not attach photo or video")) : m(msg("Could not paste images"));
     return withDraftOperation(key, async (signal) => {
       try {
-        const result = await convertPastedImagesToAttachments({
+        const result = await convertPastedMediaToAttachments({
           uris,
+          maxVideoBytes,
           resizeImages: await loadResizeImageAttachments(),
         });
         const rejected = await append(key, signal, result.attachments, insertion);
-        report(m(msg("Could not paste images")), result.error, rejected);
+        report(pasteAlertTitle(result.hasVideo), result.error, rejected);
         if (signal.aborted) return false;
         if (result.error) return false;
         if (rejected > 0) return false;
         return result.attachments.length > 0;
       } catch (error) {
         Dialog.alert(
-          m(msg("Could not paste images")),
+          pasteAlertTitle(fallbackHasVideo),
           errorDisplayMessage(error, m) ?? m(msg("Try again.")),
         );
         return false;

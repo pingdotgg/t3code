@@ -5,6 +5,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  addPastedImages,
   addPastedTextAttachment,
   readDraftAttachments,
   restoreDraftAttachments,
@@ -12,25 +13,44 @@ import {
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
 
-const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
-  () => ({
-    registry: { current: undefined as unknown },
-    phaseAtoms: new Map<string, unknown>(),
-    configAtoms: new Map<string, unknown>(),
-    runAttachmentUploadCycle: vi.fn(),
-    uploadCacheFile: vi.fn(),
-  }),
-);
+const {
+  registry,
+  phaseAtoms,
+  configAtoms,
+  runAttachmentUploadCycle,
+  uploadCacheFile,
+  importAttachmentFiles,
+  removeCacheFiles,
+  showAlert,
+} = vi.hoisted(() => ({
+  registry: { current: undefined as unknown },
+  phaseAtoms: new Map<string, unknown>(),
+  configAtoms: new Map<string, unknown>(),
+  runAttachmentUploadCycle: vi.fn(),
+  uploadCacheFile: vi.fn(),
+  importAttachmentFiles: vi.fn(),
+  removeCacheFiles: vi.fn(async () => {}),
+  showAlert: vi.fn(async () => {}),
+}));
 
-vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("app-t3uikit", () => ({
+  T3UIKit: vi.fn(function () {
+    return { importAttachmentFiles };
+  }),
+}));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
-  t3Platform: () => ({ writeCacheFile: async () => {}, uploadCacheFile, cancelUpload: () => {} }),
+  t3Platform: () => ({
+    writeCacheFile: async () => {},
+    removeCacheFiles,
+    uploadCacheFile,
+    cancelUpload: () => {},
+  }),
 }));
-vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
+vi.mock("../ui/uikit.ts", () => ({ showAlert }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
 vi.mock("../connection/runtime.ts", () => ({ connectionAtomRuntime: {} }));
 vi.mock("./assets.ts", () => ({ assetEnvironment: {} }));
@@ -223,4 +243,53 @@ it("keeps a refused send's finished upload when its attachments go back in the d
 
   expect(await uploadAttachmentsForSend(environmentId, [photo])).toMatchObject({ _tag: "Ready" });
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("keeps pasted videos as video attachments and enforces server file-attachment capabilities", async () => {
+  const { environmentId, configAtom: config } = environment<
+    "reconnecting",
+    { environment: { capabilities: { fileAttachments?: { maxUploadBytes: number } } } }
+  >("video-paste", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  importAttachmentFiles.mockReset();
+  removeCacheFiles.mockClear();
+  showAlert.mockClear();
+  const video = {
+    path: "composer-attachments/id-ScreenRecording.mp4",
+    name: "ScreenRecording.mp4",
+    mimeType: "video/mp4",
+    sizeBytes: 2048,
+    kind: "video",
+    width: 1179,
+    height: 2556,
+    thumbnailPath: "composer-attachments/id-thumbnail.jpg",
+  };
+  importAttachmentFiles.mockResolvedValue({ attachments: [video], failedNames: [] });
+
+  await addPastedImages({
+    key: "video-draft",
+    environmentId,
+    fileURLs: ["file:///tmp/t3-composer-paste/batch/ScreenRecording.mp4"],
+  });
+
+  expect(readDraftAttachments("video-draft")).toEqual([
+    expect.objectContaining({
+      kind: "video",
+      name: "ScreenRecording.mp4",
+      mimeType: "video/mp4",
+    }),
+  ]);
+
+  atoms.set(config, { environment: { capabilities: {} } });
+  await addPastedImages({
+    key: "unsupported-draft",
+    environmentId,
+    fileURLs: ["file:///tmp/t3-composer-paste/batch/ScreenRecording.mp4"],
+  });
+
+  expect(readDraftAttachments("unsupported-draft")).toEqual([]);
+  expect(removeCacheFiles).toHaveBeenCalledWith(video.path);
+  expect(removeCacheFiles).toHaveBeenCalledWith(video.thumbnailPath);
+  expect(showAlert).toHaveBeenCalled();
 });

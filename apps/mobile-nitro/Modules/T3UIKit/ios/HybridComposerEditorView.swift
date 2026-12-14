@@ -250,7 +250,7 @@ final class ComposerTextView: UITextView {
     if action == #selector(paste(_:)), isEditable {
       let pasteboard = UIPasteboard.general
       if pasteboard.hasImages
-        || pasteboard.itemProviders.contains(where: { $0.canLoadObject(ofClass: UIImage.self) })
+        || pasteboard.itemProviders.contains(where: Self.isMediaProvider)
       {
         return true
       }
@@ -262,7 +262,7 @@ final class ComposerTextView: UITextView {
     guard isEditable else { return false }
     // UIKit checks canPaste before forwarding a drag to UITextDropDelegate.
     if !itemProviders.isEmpty,
-      itemProviders.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) })
+      itemProviders.allSatisfy(Self.isMediaProvider)
     {
       return true
     }
@@ -272,9 +272,9 @@ final class ComposerTextView: UITextView {
   override func paste(itemProviders: [NSItemProvider]) {
     guard isEditable else { return }
     if !itemProviders.isEmpty,
-      itemProviders.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) })
+      itemProviders.allSatisfy(Self.isMediaProvider)
     {
-      loadImages(from: itemProviders)
+      loadMedia(from: itemProviders)
       return
     }
     super.paste(itemProviders: itemProviders)
@@ -283,9 +283,9 @@ final class ComposerTextView: UITextView {
   override func paste(_ sender: Any?) {
     guard isEditable else { return }
     let pasteboard = UIPasteboard.general
-    let imageProviders = pasteboard.itemProviders.filter { $0.canLoadObject(ofClass: UIImage.self) }
-    if !imageProviders.isEmpty {
-      loadImages(from: imageProviders)
+    let mediaProviders = pasteboard.itemProviders.filter(Self.isMediaProvider)
+    if !mediaProviders.isEmpty {
+      loadMedia(from: mediaProviders)
       return
     }
     let images = pasteboard.images ?? []
@@ -358,22 +358,47 @@ final class ComposerTextView: UITextView {
     replaceDisplayRange(selectedRange)
   }
 
-  func loadImages(from providers: [NSItemProvider]) {
+  func loadMedia(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
     let group = DispatchGroup()
     let lock = NSLock()
-    var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
+    var urls = [String?](repeating: nil, count: providers.count)
     for (index, provider) in providers.enumerated() {
       group.enter()
-      let store = { (image: (data: Data, fileExtension: String)?) in
+      let store = { (url: String?) in
         lock.lock()
-        images[index] = image
+        urls[index] = url
         lock.unlock()
         group.leave()
       }
+      if let video = Self.videoType(of: provider) {
+        let suggestedName = provider.suggestedName
+        let loadData = {
+          _ = provider.loadDataRepresentation(forTypeIdentifier: video.identifier) { data, _ in
+            store(
+              data.flatMap {
+                Self.writeTemporaryVideo(
+                  $0, suggestedName: suggestedName, fileExtension: video.fileExtension)
+              })
+          }
+        }
+        _ = provider.loadFileRepresentation(forTypeIdentifier: video.identifier) { url, _ in
+          if let url {
+            store(
+              Self.copyTemporaryVideo(
+                from: url, suggestedName: suggestedName, fallbackExtension: video.fileExtension))
+          } else {
+            loadData()
+          }
+        }
+        continue
+      }
       let loadPNG = {
         _ = provider.loadObject(ofClass: UIImage.self) { object, _ in
-          store((object as? UIImage)?.pngData().map { ($0, "png") })
+          store(
+            (object as? UIImage)?.pngData().flatMap {
+              Self.writeTemporaryImage($0, fileExtension: "png")
+            })
         }
       }
       // Re-encoding a photo as PNG inflates it and keeps only a GIF's first frame, so pass the
@@ -381,18 +406,23 @@ final class ComposerTextView: UITextView {
       if let original = Self.passthroughImageType(of: provider) {
         _ = provider.loadDataRepresentation(forTypeIdentifier: original.type.identifier) {
           data, _ in
-          if let data { store((data, original.fileExtension)) } else { loadPNG() }
+          if let data {
+            store(Self.writeTemporaryImage(data, fileExtension: original.fileExtension))
+          } else {
+            loadPNG()
+          }
         }
       } else {
         loadPNG()
       }
     }
     group.notify(queue: .main) { [weak self] in
-      guard let self, self.isEditable else { return }
-      let urls = images.compactMap { $0 }.compactMap {
-        Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension)
+      let resolved = urls.compactMap { $0 }
+      guard let self, self.isEditable else {
+        Self.removeTemporaryMedia(urls: resolved)
+        return
       }
-      if !urls.isEmpty { self.onPasteImages?(urls) }
+      if !resolved.isEmpty { self.onPasteImages?(resolved) }
     }
   }
 
@@ -429,6 +459,53 @@ final class ComposerTextView: UITextView {
     return offset
   }
 
+  private static let videoExtensions: Set<String> = [
+    "3gp", "avi", "m2t", "m2ts", "m4v", "mkv", "mov", "mp4", "ogv", "webm",
+  ]
+
+  static func isMediaProvider(_ provider: NSItemProvider) -> Bool {
+    provider.canLoadObject(ofClass: UIImage.self) || videoType(of: provider) != nil
+  }
+
+  private static func isVideoType(_ type: UTType) -> Bool {
+    if type.conforms(to: .movie) || type.conforms(to: .video) {
+      return true
+    }
+    if type.preferredMIMEType?.hasPrefix("video/") == true {
+      return true
+    }
+    if let ext = type.preferredFilenameExtension?.lowercased(), videoExtensions.contains(ext) {
+      return true
+    }
+    return false
+  }
+
+  private static let livePhotoTypeIdentifiers: Set<String> = [
+    "com.apple.live-photo",
+    "com.apple.live-photo-bundle",
+  ]
+
+  private static func videoType(
+    of provider: NSItemProvider
+  ) -> (identifier: String, fileExtension: String)? {
+    if provider.registeredTypeIdentifiers.contains(where: { livePhotoTypeIdentifiers.contains($0) }) {
+      return nil
+    }
+    for identifier in provider.registeredTypeIdentifiers {
+      guard let registered = UTType(identifier) else { continue }
+      if isVideoType(registered) {
+        return (identifier, registered.preferredFilenameExtension ?? "mp4")
+      }
+    }
+    if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+      return (UTType.movie.identifier, "mp4")
+    }
+    if provider.hasItemConformingToTypeIdentifier(UTType.video.identifier) {
+      return (UTType.video.identifier, "mp4")
+    }
+    return nil
+  }
+
   private static let passthroughImageTypes: [(type: UTType, fileExtension: String)] = [
     (.gif, "gif"), (.jpeg, "jpg"), (.heic, "heic"), (.png, "png"), (.webP, "webp"),
   ]
@@ -460,15 +537,116 @@ final class ComposerTextView: UITextView {
     }
   }
 
+  private static func writeTemporaryVideo(
+    _ data: Data, suggestedName: String?, fileExtension: String
+  ) -> String? {
+    guard let url = makeTemporaryVideoURL(suggestedName: suggestedName, fileExtension: fileExtension)
+    else { return nil }
+    do {
+      try data.write(to: url, options: .atomic)
+      return url.absoluteString
+    } catch {
+      try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+      return nil
+    }
+  }
+
+  private static func copyTemporaryVideo(
+    from sourceURL: URL, suggestedName: String?, fallbackExtension: String
+  ) -> String? {
+    let sourceExt = sourceURL.pathExtension.lowercased()
+    let fileExtension =
+      !sourceExt.isEmpty && videoExtensions.contains(sourceExt) ? sourceExt : fallbackExtension
+    let candidateName =
+      suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+      ? suggestedName : sourceURL.lastPathComponent
+    guard let destination = makeTemporaryVideoURL(
+      suggestedName: candidateName, fileExtension: fileExtension)
+    else { return nil }
+    do {
+      try FileManager.default.copyItem(at: sourceURL, to: destination)
+      return destination.absoluteString
+    } catch {
+      try? FileManager.default.removeItem(at: destination.deletingLastPathComponent())
+      return nil
+    }
+  }
+
+  private static func makeTemporaryVideoURL(
+    suggestedName: String?, fileExtension: String
+  ) -> URL? {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent(pastedImageDirectoryName, isDirectory: true)
+    let batch = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    do {
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      removeStaleTemporaryImages(in: root)
+      try FileManager.default.createDirectory(at: batch, withIntermediateDirectories: true)
+      let fileName = temporaryVideoFileName(
+        suggestedName: suggestedName, fileExtension: fileExtension)
+      return batch.appendingPathComponent(fileName)
+    } catch {
+      return nil
+    }
+  }
+
+  private static func temporaryVideoFileName(
+    suggestedName: String?, fileExtension: String
+  ) -> String {
+    guard let raw = suggestedName else { return "pasted-video.\(fileExtension)" }
+    let forbidden = CharacterSet(charactersIn: "/\\:")
+      .union(.controlCharacters)
+      .union(.newlines)
+    let cleaned = String(raw.unicodeScalars.map { forbidden.contains($0) ? "_" : Character($0) })
+      .trimmingCharacters(
+        in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+    guard !cleaned.isEmpty else { return "pasted-video.\(fileExtension)" }
+    let extSuffix = ".\(fileExtension)"
+    let hasMatchingExt = cleaned.lowercased().hasSuffix(extSuffix.lowercased())
+    let stem = hasMatchingExt ? String(cleaned.dropLast(extSuffix.count)) : cleaned
+    let chosenExt = hasMatchingExt ? String(cleaned.suffix(extSuffix.count)) : extSuffix
+    let cappedStem = truncateUTF8(stem, maxBytes: 160)
+    guard !cappedStem.isEmpty else { return "pasted-video.\(fileExtension)" }
+    return "\(cappedStem)\(chosenExt)"
+  }
+
+  private static func truncateUTF8(_ text: String, maxBytes: Int) -> String {
+    var result = ""
+    var byteCount = 0
+    for character in text {
+      let charBytes = character.utf8.count
+      if byteCount + charBytes > maxBytes { break }
+      result.append(character)
+      byteCount += charBytes
+    }
+    return result
+  }
+
+  private static func removeTemporaryMedia(urls: [String]) {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent(pastedImageDirectoryName, isDirectory: true)
+      .standardizedFileURL
+    for raw in urls {
+      guard let url = URL(string: raw)?.standardizedFileURL else { continue }
+      let parent = url.deletingLastPathComponent()
+      if parent != root, parent.path.hasPrefix(root.path + "/") {
+        try? FileManager.default.removeItem(at: parent)
+      } else {
+        try? FileManager.default.removeItem(at: url)
+      }
+    }
+  }
+
   private static func removeStaleTemporaryImages(in directory: URL) {
     let cutoff = Date().addingTimeInterval(-stalePastedImageAge)
-    let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+    let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey]
     guard
       let urls = try? FileManager.default.contentsOfDirectory(
         at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
     else { return }
     for url in urls {
-      guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
+      guard let values = try? url.resourceValues(forKeys: Set(keys)),
+        values.isRegularFile == true || values.isDirectory == true,
         let modifiedAt = values.contentModificationDate, modifiedAt < cutoff
       else { continue }
       try? FileManager.default.removeItem(at: url)
@@ -939,7 +1117,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     _ textDroppableView: UIView & UITextDroppable, proposalForDrop drop: UITextDropRequest
   ) -> UITextDropProposal {
     guard textView.isEditable else { return UITextDropProposal(operation: .cancel) }
-    guard droppedImageProviders(in: drop) != nil else { return drop.suggestedProposal }
+    guard droppedMediaProviders(in: drop) != nil else { return drop.suggestedProposal }
     // The composer owns image drops so UIKit does not insert attachments the text can't carry.
     let proposal = UITextDropProposal(operation: .copy)
     proposal.dropAction = .insert
@@ -950,14 +1128,14 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   func textDroppableView(
     _ textDroppableView: UIView & UITextDroppable, willPerformDrop drop: UITextDropRequest
   ) {
-    guard textView.isEditable, let providers = droppedImageProviders(in: drop) else { return }
-    textView.loadImages(from: providers)
+    guard textView.isEditable, let providers = droppedMediaProviders(in: drop) else { return }
+    textView.loadMedia(from: providers)
   }
 
-  private func droppedImageProviders(in drop: UITextDropRequest) -> [NSItemProvider]? {
+  private func droppedMediaProviders(in drop: UITextDropRequest) -> [NSItemProvider]? {
     let providers = drop.dropSession.items.map(\.itemProvider)
     guard !providers.isEmpty,
-      providers.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) })
+      providers.allSatisfy(ComposerTextView.isMediaProvider)
     else { return nil }
     return providers
   }

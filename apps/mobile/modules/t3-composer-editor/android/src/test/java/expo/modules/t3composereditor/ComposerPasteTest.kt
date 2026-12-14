@@ -403,19 +403,25 @@ class ComposerPasteTest {
     }
   }
 
-  private fun imageClip(vararg names: String): ClipData {
+  private fun mediaClip(mimeTypes: Array<String>, vararg names: String): ClipData {
     val provider = DropImageProvider().apply {
       attachInfo(this@ComposerPasteTest.context, ProviderInfo().apply { authority = "images" })
     }
     ShadowContentResolver.registerProviderInternal("images", provider)
     return ClipData(
-      "images",
-      arrayOf("image/png", "image/jpeg"),
+      "media",
+      mimeTypes,
       ClipData.Item(Uri.parse("content://images/${names.first()}")),
     ).apply {
       names.drop(1).forEach { addItem(ClipData.Item(Uri.parse("content://images/$it"))) }
     }
   }
+
+  private fun imageClip(vararg names: String): ClipData =
+    mediaClip(arrayOf("image/png", "image/jpeg"), *names)
+
+  private fun videoClip(vararg names: String): ClipData =
+    mediaClip(arrayOf("video/mp4"), *names)
 
   private fun dragEvent(clip: ClipData, action: Int = DragEvent.ACTION_DROP): DragEvent =
     DragEventBuilder.newBuilder()
@@ -440,6 +446,15 @@ class ComposerPasteTest {
       listOf(listOf("content://images/screenshot.png", "content://images/photo.jpg")),
       received
     )
+    assertEquals("before", target.text.toString())
+
+    val video = videoClip("ScreenRecording.mp4")
+    clipboard.setPrimaryClip(video)
+    assertTrue(target.onTextContextMenuItem(android.R.id.paste))
+    assertTrue(target.onDragEvent(dragEvent(video, DragEvent.ACTION_DRAG_STARTED)))
+    assertTrue(target.onDragEvent(dragEvent(video)))
+    assertEquals(listOf("content://images/ScreenRecording.mp4"), received.last())
+    assertEquals(3, received.size)
     assertEquals("before", target.text.toString())
   }
 
@@ -505,7 +520,11 @@ class ComposerPasteTest {
 
     override fun getType(uri: Uri): String {
       if (uri.lastPathSegment == "denied.png") throw SecurityException("No image read grant")
-      return if (uri.lastPathSegment?.endsWith(".jpg") == true) "image/jpeg" else "image/png"
+      return when {
+        uri.lastPathSegment?.endsWith(".mp4") == true -> "video/mp4"
+        uri.lastPathSegment?.endsWith(".jpg") == true -> "image/jpeg"
+        else -> "image/png"
+      }
     }
 
     override fun query(
