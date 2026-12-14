@@ -103,7 +103,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   const preferZeditor = platform === "linux" && editor.id === "zed";
   const probeCursor = editor.id === "cursor" && platform !== "win32";
   // Under WSL the Windows launcher downloads Cursor Server before it answers `--version`, and a
-  // killed probe leaves the archive behind. Recognize the launcher by its install layout instead.
+  // killed probe leaves the archive behind. A launcher in the IDE's install layout is not run.
   const isWsl =
     platform === "linux" && (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined);
   if (platform === "win32" && editor.id === "zed") {
@@ -276,11 +276,10 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     for (const resolved of matches) {
       if (resolved === null || rejected.has(resolved)) continue;
       const probed = probeCursor || (probeZed && path.basename(candidate) === "zed");
-      const accepted = !probed
-        ? true
-        : probeCursor && isWsl
-          ? yield* isIdeLauncher(resolved)
-          : yield* isEditorCommand(resolved, probeZed);
+      const accepted =
+        !probed ||
+        (probeCursor && isWsl && (yield* isIdeLauncher(resolved))) ||
+        (yield* isEditorCommand(resolved, probeZed));
       if (!accepted) {
         rejected.add(resolved);
         continue;
