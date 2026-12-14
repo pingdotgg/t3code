@@ -90,6 +90,8 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.settled":
     case "thread.snoozed":
     case "thread.unsnoozed":
+    /** A guest's pending message wakes a snoozed thread. */
+    case "thread.guest-share-updated":
     case "thread.model-selection-updated":
     case "thread.provider-switched":
     case "run.created":
@@ -100,7 +102,6 @@ function shouldPublishAgentAwarenessEvent(
       return true;
     // Unsettling must not re-alert a dismissed result.
     case "thread.unsettled":
-    case "thread.guest-share-updated":
     case "thread.auto-settle-set":
     case "thread.pinned":
     case "thread.unpinned":
